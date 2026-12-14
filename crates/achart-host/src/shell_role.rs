@@ -1,5 +1,6 @@
 //! Runs the shell plugin, which arranges every window, and answers its calls (ADR 0064).
 
+use achart_abi::commands::MenuContext;
 use achart_abi::panel::{Handled, ThemeValues};
 use achart_abi::shell::{
     Installed, Item, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest,
@@ -18,6 +19,14 @@ use crate::link::ShellMessage;
 use crate::node::call_export;
 use crate::{NodeLink, Plugin, PluginError};
 
+/// The most bytes the shell's state may take, as its answer to Save gives it.
+///
+/// The app writes the state into the workspace file as hex on every save, so a state of this
+/// size adds 128 KiB to it. A shell keeps which tabs, sidebars and lists are open, a few hundred
+/// bytes a window, so the limit holds the layout of hundreds of windows. A larger answer fails
+/// that Save only, and the app keeps the state it had.
+pub const MAX_SHELL_STATE_BYTES: usize = 64 * 1024;
+
 /// What carries out the shell's calls for the app: opening and closing windows and panels,
 /// changing charts, running commands and opening the host's screens (ADR 0064).
 ///
@@ -25,7 +34,24 @@ use crate::{NodeLink, Plugin, PluginError};
 /// [`with_shell`](crate::HostServices::with_shell), only while the shell handles an Input that
 /// [`acts`](ShellInput::acts) or one of its commands, and answer the shell at once with what it
 /// returns. It answers with the kind of [`ShellCallAnswer`] that [`ShellCall::answer`] names, or
-/// a [`HostError`], such as Malformed for a window or chart that doesn't exist.
+/// a [`HostError`].
+///
+/// # What the host checks, and what the app must refuse
+///
+/// The host passes on [`ShellCall::OpenPanel`] only for a plugin the app's last
+/// [`Installed`] lists as a panel, and [`ShellCall::RunCommand`] only for a command it lists,
+/// with a node only if that command is in [`MenuContext::Node`]'s menu. Before the first
+/// Installed it refuses both. Leave every action of a chord the host reserves, such as save,
+/// the settings screen and the panic key, out of Installed, so the shell can't run it.
+///
+/// The rest only the app knows, so `act` refuses, with Denied or Malformed:
+///
+/// - a `node` in [`ShellCall::ClosePanel`], [`ShellCall::MovePanel`],
+///   [`KeyboardTarget::Panel`](achart_abi::shell::KeyboardTarget::Panel) or
+///   [`ShellCall::RunCommand`] that isn't a panel in one of the app's windows, such as a broker
+///   or a strategy;
+/// - [`ShellCall::OpenSettings`] for a node the user can't reach from a window;
+/// - a window or chart that doesn't exist.
 pub trait ShellActions {
     /// Carries out `call` and returns its answer.
     ///
@@ -35,9 +61,11 @@ pub trait ShellActions {
     fn act(&mut self, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError>;
 }
 
-/// The answer to the shell's `call`, which `actions` carry out.
+/// The answer to the shell's `call`, which `actions` carry out if `installed`, what the app
+/// last sent the shell, offers what it names.
 pub(crate) fn answer_shell_call(
     actions: Option<&Rc<RefCell<dyn ShellActions>>>,
+    installed: Option<&Installed>,
     call: ShellCall<'_>,
 ) -> HostResponse {
     let failed = |message: String| {
@@ -46,6 +74,12 @@ pub(crate) fn answer_shell_call(
             message,
         })
     };
+    if let Some(refusal) = refuse_unoffered(installed, call) {
+        return HostResponse::Error(HostError {
+            kind: ErrorKind::Denied,
+            message: refusal,
+        });
+    }
     let Some(actions) = actions else {
         return failed("the app takes no shell calls".into());
     };
@@ -79,6 +113,54 @@ pub(crate) fn answer_shell_call(
     )
 }
 
+/// Why the shell may not make `call`, if it names a panel plugin or a command `installed`
+/// doesn't offer it.
+fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Option<String> {
+    let offered = |plugin: &str| {
+        installed
+            .is_some_and(|installed| installed.panels.iter().any(|panel| panel.plugin == plugin))
+    };
+    match call {
+        ShellCall::OpenPanel { plugin, .. } if !offered(plugin) => Some(format!(
+            "the app didn't offer the shell {plugin} as a panel"
+        )),
+        ShellCall::RunCommand { command, node, .. } => {
+            let listed = installed.and_then(|installed| {
+                installed.commands.iter().find(|listed| {
+                    listed.plugin.as_deref() == command.plugin && listed.id == command.id
+                })
+            });
+            let (who, id) = (command.plugin.unwrap_or("the app"), command.id);
+            match listed {
+                None => Some(format!(
+                    "the app didn't offer the shell {who}'s command {id}"
+                )),
+                Some(listed) if node.is_some() && !listed.menus.contains(&MenuContext::Node) => {
+                    Some(format!(
+                        "{who}'s command {id} isn't in a node's menu, so it takes no node"
+                    ))
+                }
+                Some(_) => None,
+            }
+        }
+        ShellCall::OpenWindow
+        | ShellCall::CloseWindow(_)
+        | ShellCall::KeyboardTarget { .. }
+        | ShellCall::OpenPanel { .. }
+        | ShellCall::ClosePanel { .. }
+        | ShellCall::MovePanel { .. }
+        | ShellCall::SplitChart { .. }
+        | ShellCall::RemoveChart(_)
+        | ShellCall::MoveChart { .. }
+        | ShellCall::SetSymbol { .. }
+        | ShellCall::SetTimeframe { .. }
+        | ShellCall::SetLinkGroup { .. }
+        | ShellCall::OpenSettings { .. }
+        | ShellCall::PluginManager
+        | ShellCall::Install => None,
+    }
+}
+
 /// The shell plugin: one instance outside the graph that arranges every window (ADR 0064).
 ///
 /// The app starts the plugin with [`HostServices`](crate::HostServices) that have no grants and
@@ -91,7 +173,8 @@ pub(crate) fn answer_shell_call(
 /// Installed or View, and an answer that doesn't decode or answers another request fail the
 /// shell: every later message returns [`ShellCallError::Failed`] with the same
 /// [`ShellFailure`], and the app shows the plain window. An error answer to Input, Command or
-/// Save fails only that message. Calls the shell made before it failed stay done.
+/// Save, and a state larger than [`MAX_SHELL_STATE_BYTES`], fail only that message. Calls the
+/// shell made before it failed stay done.
 ///
 /// While the shell answers a message its services answer a log and a measure, and its own calls
 /// only during an Input that [`acts`](ShellInput::acts) or a Command.
@@ -161,7 +244,8 @@ impl<P: Plugin> PluginShell<P> {
         self.expect_done("Theme", &answer)
     }
 
-    /// Sends the installed panel plugins and commands.
+    /// Sends the installed panel plugins and commands, which are then the only panels the
+    /// shell may open and the only commands it may run (see [`ShellActions`]).
     ///
     /// # Errors
     ///
@@ -169,7 +253,11 @@ impl<P: Plugin> PluginShell<P> {
     pub fn installed(&mut self, installed: Installed) -> Result<(), ShellCallError> {
         let request = ShellRequest::Installed(installed);
         let answer = self.ask(ShellMessage::Installed, &request, true)?;
-        self.expect_done("Installed", &answer)
+        self.expect_done("Installed", &answer)?;
+        if let ShellRequest::Installed(installed) = request {
+            self.link.set_shell_installed(installed);
+        }
+        Ok(())
     }
 
     /// Asks the shell to arrange a window, and returns its items.
@@ -235,12 +323,17 @@ impl<P: Plugin> PluginShell<P> {
     ///
     /// # Errors
     ///
-    /// As [`command`](Self::command). The app then keeps the state it had.
+    /// As [`command`](Self::command), and [`ShellCallError::StateTooLarge`] for a state larger
+    /// than [`MAX_SHELL_STATE_BYTES`], which fails only this message. The app then keeps the
+    /// state it had.
     pub fn save(&mut self) -> Result<Vec<u8>, ShellCallError> {
         let answer = self.ask(ShellMessage::Save, &ShellRequest::Save, false)?;
         let ShellResponse::Saved(state) = answer else {
             return Err(self.fail(wrong_answer("Save", &answer)));
         };
+        if state.len() > MAX_SHELL_STATE_BYTES {
+            return Err(ShellCallError::StateTooLarge(state.len()));
+        }
         Ok(state)
     }
 
@@ -341,6 +434,9 @@ pub enum ShellCallError {
     Failed(ShellFailure),
     /// The request has a list or a string longer than `u32::MAX`, which the ABI can't carry.
     TooLarge,
+    /// The shell answered Save with a state of this many bytes, more than
+    /// [`MAX_SHELL_STATE_BYTES`]. Only this message failed.
+    StateTooLarge(usize),
 }
 
 impl fmt::Display for ShellCallError {
@@ -349,6 +445,11 @@ impl fmt::Display for ShellCallError {
             Self::Plugin(message) => f.write_str(message),
             Self::Failed(failure) => write!(f, "the shell failed: {failure}"),
             Self::TooLarge => f.write_str("the request is too large for the ABI"),
+            Self::StateTooLarge(bytes) => write!(
+                f,
+                "the shell's state takes {bytes} bytes, more than the {MAX_SHELL_STATE_BYTES} \
+                 it may"
+            ),
         }
     }
 }

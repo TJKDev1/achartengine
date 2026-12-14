@@ -356,6 +356,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::SeriesCallError
 pub enum achart_host::ShellCallError
 pub achart_host::ShellCallError::Failed(achart_host::ShellFailure)
 pub achart_host::ShellCallError::Plugin(alloc::string::String)
+pub achart_host::ShellCallError::StateTooLarge(usize)
 pub achart_host::ShellCallError::TooLarge
 impl core::clone::Clone for achart_host::ShellCallError
 pub fn achart_host::ShellCallError::clone(&self) -> Self
@@ -1711,6 +1712,7 @@ pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
+pub const achart_host::MAX_SHELL_STATE_BYTES: usize
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_SUBSCRIPTIONS_PER_NODE: usize

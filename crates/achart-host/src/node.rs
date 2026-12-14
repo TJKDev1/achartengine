@@ -87,10 +87,11 @@ impl<P: Plugin> PluginNode<P> {
     ///
     /// # Errors
     ///
-    /// That `role` is [`Role::Tool`], [`Role::Series`] or [`Role::Shell`], that `link` is a catalog's, the
-    /// plugin's own error if it refuses the settings, why the request failed (a trap, a limit,
-    /// or a response that breaks the ABI), that a sink declared outputs, that a port has a tag
-    /// the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no time key.
+    /// That `role` is [`Role::Tool`], [`Role::Series`] or [`Role::Shell`], that `link` is a
+    /// catalog's, the plugin's own error if it refuses the settings, why the request failed (a
+    /// trap, a limit, or a response that breaks the ABI), that a sink declared outputs, that a
+    /// port has a tag the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no
+    /// time key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -421,7 +422,6 @@ pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec
     copy_out(plugin, Region::unpack(response))
 }
 
-/// The error for a plugin of a role that isn't a node, such as `tool`.
 /// Refuses a role that isn't a node's. A match, so a new role must be placed on one side or the
 /// other.
 fn check_node_role(role: Role) -> Result<(), NodeError> {
@@ -433,6 +433,7 @@ fn check_node_role(role: Role) -> Result<(), NodeError> {
     }
 }
 
+/// The error for a plugin of a role that isn't a node, such as `tool`.
 fn not_a_node(role: &str) -> NodeError {
     NodeError {
         message: format!("a {role} plugin isn't a node; run it as a {role}"),

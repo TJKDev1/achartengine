@@ -559,7 +559,7 @@ fn only_a_secondary_press_names_a_chart() {
 }
 
 #[test]
-fn presses_keys_and_typed_text_act() {
+fn presses_key_presses_and_typed_text_act() {
     let acts = |event: Event| {
         ShellInput {
             window: WindowId(0),
@@ -570,14 +570,19 @@ fn presses_keys_and_typed_text_act() {
     };
     assert!(acts(pointer(PointerAction::Pressed(Button::Primary))));
     assert!(acts(pointer(PointerAction::Released(Button::Secondary))));
-    for state in [KeyState::Pressed, KeyState::Repeated, KeyState::Released] {
-        assert!(
+    for (state, expected) in [
+        (KeyState::Pressed, true),
+        (KeyState::Repeated, true),
+        (KeyState::Released, false),
+    ] {
+        assert_eq!(
             acts(Event::Input(Input::Key(KeyEvent {
                 key: Key::Other,
                 unmodified: Key::Other,
                 state,
                 modifiers: Modifiers::NONE,
             }))),
+            expected,
             "{state:?}"
         );
     }

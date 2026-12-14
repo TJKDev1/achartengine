@@ -2,6 +2,7 @@
 
 use achart_abi::CallValue;
 use achart_abi::manifest::{Permission, valid_id};
+use achart_abi::shell::ShellCall;
 use achart_abi::{
     Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
     Services, SocketMessage,
@@ -194,7 +195,9 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// [`ShellActions`] [`with_shell`](Self::with_shell) gives, during an Input that
 /// [`acts`](achart_abi::shell::ShellInput::acts) or a Command, and are refused as Denied during
 /// any other message and from any plugin that isn't answering a shell message, and as Failed
-/// if the app gave no actions. An answer is a value at once, `()` or the id the call adds.
+/// if the app gave no actions. A panel or command the app's last Installed didn't offer the
+/// shell is refused as Denied too, as [`ShellActions`] says. An answer is a value at once, `()`
+/// or the id the call adds.
 ///
 /// # Commands
 ///
@@ -393,8 +396,8 @@ impl HostServices {
     }
 
     /// The same services, for the shell: its calls that change the app, 17 to 32, go to
-    /// `actions` while it handles a press, a key or one of its commands (ADR 0064). Give the
-    /// shell no grants: it may ask for no permissions.
+    /// `actions` while it handles a button press or release, a key press, typed text or one of
+    /// its commands (ADR 0064). Give the shell no grants: it may ask for no permissions.
     #[must_use]
     pub fn with_shell(mut self, actions: Rc<RefCell<dyn ShellActions>>) -> Self {
         self.shell = Some(Actions(actions));
@@ -498,6 +501,15 @@ impl HostServices {
         })
     }
 
+    /// The answer to the shell's `call`, from the app's actions.
+    fn answer_shell_call(&self, call: ShellCall<'_>) -> HostResponse {
+        answer_shell_call(
+            self.shell.as_ref().map(|actions| &actions.0),
+            self.link.shell_installed().as_ref(),
+            call,
+        )
+    }
+
     /// The refusal of `call` for the shell or panel message the plugin is answering, or `None`
     /// for a call it may make then.
     fn refuse_for_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
@@ -506,8 +518,8 @@ impl HostServices {
             Some(message) => refuse_for_shell_message(message, call),
             None if shell_call => Some(refuse(
                 ErrorKind::Denied,
-                "only the shell makes this call, while it handles a press, a key or one of its \
-                 commands"
+                "only the shell makes this call, while it handles a button press or release, a key \
+                 press, typed text or one of its commands"
                     .into(),
             )),
             None => self.refuse_for_panel_message(call),
@@ -639,7 +651,7 @@ impl HostServices {
             | HostRequest::Respond { .. }
             | HostRequest::HandleCommands => self.answer_bus_call(call),
             HostRequest::MeasureText(run) => self.measure_text(&run),
-            HostRequest::Shell(call) => answer_shell_call(self.shell.as_ref().map(|a| &a.0), call),
+            HostRequest::Shell(call) => self.answer_shell_call(call),
         }
     }
 
@@ -1406,8 +1418,8 @@ fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Op
     (!message.acts()).then(|| {
         refuse(
             ErrorKind::Denied,
-            "the shell changes the app only while it handles a press, a key or one of its \
-             commands"
+            "the shell changes the app only while it handles a button press or release, a key \
+             press, typed text or one of its commands"
                 .into(),
         )
     })

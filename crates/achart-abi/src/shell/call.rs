@@ -31,6 +31,18 @@ pub(crate) const INSTALL: u64 = 32;
 
 const EXPECTED_TAG: &str = "a shell call's tag: 17 to 32";
 
+/// The most bytes a symbol in [`ShellCall::SetSymbol`] may take; a longer one doesn't decode.
+///
+/// Exchange symbols, futures and option codes such as `SPY 251219C00650000` take under 32 bytes.
+/// The cap leaves room for a long prefix, and keeps a shell from sending a networked source a
+/// whole screen of what it shows, packed into one symbol (ADR 0064's amendment).
+pub const MAX_SYMBOL_BYTES: usize = 64;
+
+/// The most bytes a timeframe in [`ShellCall::SetTimeframe`] may take; a longer one doesn't
+/// decode. A timeframe such as `15m` or `1D` takes a few bytes, and the cap bounds what it can
+/// carry to a source as [`MAX_SYMBOL_BYTES`] does.
+pub const MAX_TIMEFRAME_BYTES: usize = 16;
+
 /// A call the shell makes to change the app for the user, which crosses as one of
 /// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 32.
 ///
@@ -93,14 +105,14 @@ pub enum ShellCall<'a> {
     SetSymbol {
         /// The chart.
         chart: ChartId,
-        /// The symbol, not empty.
+        /// The symbol, 1 to [`MAX_SYMBOL_BYTES`] bytes.
         symbol: &'a str,
     },
     /// Sets a chart's timeframe.
     SetTimeframe {
         /// The chart.
         chart: ChartId,
-        /// The timeframe, such as `1h`, not empty.
+        /// The timeframe, such as `1h`, 1 to [`MAX_TIMEFRAME_BYTES`] bytes.
         timeframe: &'a str,
     },
     /// Puts a chart in a link group, or in none.
@@ -369,11 +381,15 @@ impl ShellCall<'_> {
             },
             SET_SYMBOL => ShellCall::SetSymbol {
                 chart: read_chart(reader)?,
-                symbol: read_filled(reader, "a symbol: a str that isn't empty")?,
+                symbol: read_filled(reader, MAX_SYMBOL_BYTES, "a symbol: a str of 1 to 64 bytes")?,
             },
             SET_TIMEFRAME => ShellCall::SetTimeframe {
                 chart: read_chart(reader)?,
-                timeframe: read_filled(reader, "a timeframe: a str that isn't empty")?,
+                timeframe: read_filled(
+                    reader,
+                    MAX_TIMEFRAME_BYTES,
+                    "a timeframe: a str of 1 to 16 bytes",
+                )?,
             },
             SET_LINK_GROUP => ShellCall::SetLinkGroup {
                 chart: read_chart(reader)?,
@@ -409,14 +425,15 @@ fn chart_str(writer: &mut Writer, tag: u64, chart: ChartId, value: &str) {
     writer.str(value);
 }
 
-/// Reads a str that isn't empty.
+/// Reads a str that isn't empty and takes at most `max` bytes.
 fn read_filled<'a>(
     reader: &mut Reader<'a>,
+    max: usize,
     expected: &'static str,
 ) -> Result<&'a str, DecodeError> {
     let at = reader.at();
     let value = reader.str(expected)?;
-    if value.is_empty() {
+    if value.is_empty() || value.len() > max {
         return Err(malformed(expected, at));
     }
     Ok(value)

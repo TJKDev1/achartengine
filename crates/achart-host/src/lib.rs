@@ -27,8 +27,8 @@
 //! The app's shell, a plugin with the `shell` role, runs as a [`PluginShell`] outside the
 //! graph: the app starts it with its saved state, sends it the theme's lengths, the installed
 //! panels and commands, asks it to arrange each window and passes it input events and its
-//! commands. While it handles a press, a key or a command, its calls that change the app go to
-//! the app's [`ShellActions`] (ADR 0064).
+//! commands. While it handles a button press or release, a key press, typed text or one of its
+//! commands, its calls that change the app go to the app's [`ShellActions`] (ADR 0064).
 //!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
@@ -156,7 +156,9 @@ pub use settings_stack::{
     DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
     Source, Warning, WarningKind, migrate, resolve,
 };
-pub use shell_role::{PluginShell, ShellActions, ShellCallError, ShellFailure};
+pub use shell_role::{
+    MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure,
+};
 pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
     SocketId, SocketRequest, StreamEnded,

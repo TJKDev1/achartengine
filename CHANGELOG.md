@@ -66,8 +66,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   so exhaustive matches on either need new arms, and `HostRequest` is no longer `Eq`, since a
   run of text has an `f32` size. `Plugin` gains `set_deadline`, which a backend without
   deadlines needn't implement (#300, ADR 0063).
-- **abi and host:** `Role` has a `Shell` variant, tag 5, and `ManifestError::UnsupportedRole` is
-  gone. A manifest that lists the shell role with any permission doesn't decode, and
+- **abi and host:** `Role` has a `Shell` variant, tag 5. `ManifestError` is `#[non_exhaustive]`,
+  and `UnknownRole(u64)` replaces `UnsupportedRole`: a manifest that lists a role this host has
+  no number for, which a later minor version may add, says the plugin needs a newer host. A
+  manifest that lists the shell role with any permission doesn't decode, and
   `read_services` refuses a shell that provides or needs a service. `HostRequest` gains
   `Shell`, the calls 17 to 32, so exhaustive matches on `Role` or `HostRequest` need new arms.
   `PluginNode::new` refuses `Role::Shell` (#306, ADR 0064).
@@ -438,8 +440,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   flow, which the crate docs lay out. In `achart-host`, `PluginShell` runs the messages with
   fresh fuel each and a deadline for Views, fails the shell as ADR 0064 says, and refuses items
   that place a chart or panel the View didn't list. `HostServices::with_shell` sends the calls
-  to the app's `ShellActions`, only while the shell handles a press, a key, typed text or one
-  of its commands, and answers each at once with the value form.
+  to the app's `ShellActions`, only while the shell handles a button press or release, a key
+  press, typed text or one of its commands, and answers each at once with the value form. The
+  host passes on Open panel and Run command only for what the app's last Installed offered,
+  caps a Set symbol at `MAX_SYMBOL_BYTES` and a Set timeframe at `MAX_TIMEFRAME_BYTES`, and
+  fails a Save whose state is over `MAX_SHELL_STATE_BYTES`.
 - **Plugins:** `plugins/candles` and `plugins/line` build the native candles and line as
   series plugins, `chart.candles` and `chart.line`, with the same settings (#291, ADR 0065).
   `achart_host_wasmtime::testing` gains `frames`, `sessions_on` and `exact_text`, which series

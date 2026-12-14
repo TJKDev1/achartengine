@@ -346,15 +346,26 @@ fn decode_refuses_bad_roles() {
         "no roles"
     );
     assert_eq!(
-        malformed_at(&sma_with(&[0x91, 6], &[0x90])),
+        malformed_at(&sma_with(&[0x91, 0xc0], &[0x90])),
         roles_at + 1,
-        "an unknown role"
+        "a role that isn't an integer"
     );
     assert_eq!(
         malformed_at(&sma_with(&[0x92, 0, 0], &[0x90])),
         roles_at + 2,
         "a role twice"
     );
+}
+
+#[test]
+fn a_role_this_host_doesnt_know_needs_a_newer_host() {
+    for tag in [6, 0x7f] {
+        assert_eq!(
+            Manifest::decode(&sma_with(&[0x92, 0, tag], &[0x90])),
+            Err(ManifestError::UnknownRole(tag.into())),
+            "{tag}"
+        );
+    }
 }
 
 #[test]
@@ -421,6 +432,10 @@ fn errors_say_what_went_wrong() {
     assert_eq!(
         ManifestError::AbiVersion(2).to_string(),
         "the plugin was built for ABI version 2, but the host speaks 11"
+    );
+    assert_eq!(
+        ManifestError::UnknownRole(6).to_string(),
+        "the plugin exports role 6, which this host doesn't know; it needs a newer host"
     );
     assert_eq!(
         ManifestError::Decode(DecodeError::TrailingBytes { at: 5 }).to_string(),

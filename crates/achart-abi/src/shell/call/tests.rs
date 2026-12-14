@@ -3,7 +3,10 @@ use achart_view::{Direction, LinkGroup, Place};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{CommandName, FormView, SettingsTarget, SettingsVariant, ShellCall, ShellCallAnswer};
+use super::{
+    CommandName, FormView, MAX_SYMBOL_BYTES, MAX_TIMEFRAME_BYTES, SettingsTarget, SettingsVariant,
+    ShellCall, ShellCallAnswer,
+};
 use crate::read::Reader;
 use crate::shell::KeyboardTarget;
 use crate::{ErrorKind, HostRequest};
@@ -300,8 +303,8 @@ fn values_out_of_range_are_malformed() {
     assert_malformed(&chart, "a chart: an integer below 2^53");
     assert_malformed(&[0x93, 20, 1, 0xa1, b'P'], "a plugin's id");
     assert_malformed(&[0x93, 20, 1, 0xa0], "a plugin's id");
-    assert_malformed(&[0x93, 26, 5, 0xa0], "a symbol: a str that isn't empty");
-    assert_malformed(&[0x93, 27, 5, 0xa0], "a timeframe: a str that isn't empty");
+    assert_malformed(&[0x93, 26, 5, 0xa0], "a symbol: a str of 1 to 64 bytes");
+    assert_malformed(&[0x93, 27, 5, 0xa0], "a timeframe: a str of 1 to 16 bytes");
     assert_malformed(&[0x94, 23, 5, 2, 0], "a direction");
     assert_malformed(&[0x94, 23, 5, 0, 2], "a place");
     assert_malformed(&[0x95, 30, 8, 6, 0, 0], "a settings target");
@@ -313,6 +316,49 @@ fn values_out_of_range_are_malformed() {
         &[0x94, 29, 1, 0x92, 0xc0, 0xa1, b'M', 0xc0],
         "a command's id",
     );
+}
+
+#[test]
+fn symbols_and_timeframes_have_a_longest() {
+    let longest_symbol = "S".repeat(MAX_SYMBOL_BYTES);
+    let longest_timeframe = "1".repeat(MAX_TIMEFRAME_BYTES);
+    for call in [
+        ShellCall::SetSymbol {
+            chart: ChartId(5),
+            symbol: &longest_symbol,
+        },
+        ShellCall::SetTimeframe {
+            chart: ChartId(5),
+            timeframe: &longest_timeframe,
+        },
+    ] {
+        let bytes = HostRequest::Shell(call).encode().unwrap();
+        assert_eq!(
+            HostRequest::decode(&bytes).unwrap(),
+            HostRequest::Shell(call),
+            "{call:?}"
+        );
+    }
+    let longer_symbol = "S".repeat(MAX_SYMBOL_BYTES + 1);
+    let longer_timeframe = "1".repeat(MAX_TIMEFRAME_BYTES + 1);
+    for (call, what) in [
+        (
+            ShellCall::SetSymbol {
+                chart: ChartId(5),
+                symbol: &longer_symbol,
+            },
+            "a symbol: a str of 1 to 64 bytes",
+        ),
+        (
+            ShellCall::SetTimeframe {
+                chart: ChartId(5),
+                timeframe: &longer_timeframe,
+            },
+            "a timeframe: a str of 1 to 16 bytes",
+        ),
+    ] {
+        assert_malformed(&HostRequest::Shell(call).encode().unwrap(), what);
+    }
 }
 
 #[test]

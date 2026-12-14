@@ -752,9 +752,10 @@ pub const achart_abi::commands::MAX_TITLE_BYTES: usize
 pub const achart_abi::commands::SECTION: &str
 pub const fn achart_abi::commands::primary_fits(achart_draw::input::Modifiers, bool) -> bool
 pub mod achart_abi::manifest
-pub enum achart_abi::manifest::ManifestError
+#[non_exhaustive] pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)
 pub achart_abi::manifest::ManifestError::Decode(achart_abi::DecodeError)
+pub achart_abi::manifest::ManifestError::UnknownRole(u64)
 impl core::clone::Clone for achart_abi::manifest::ManifestError
 pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::ManifestError
@@ -2313,6 +2314,8 @@ impl core::marker::Unpin for achart_abi::shell::WindowView
 impl core::marker::UnsafeUnpin for achart_abi::shell::WindowView
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::WindowView
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::WindowView
+pub const achart_abi::shell::MAX_SYMBOL_BYTES: usize
+pub const achart_abi::shell::MAX_TIMEFRAME_BYTES: usize
 pub mod achart_abi::tags
 pub const achart_abi::tags::LIVE_ORDERS: &str
 pub const achart_abi::tags::ORDERS: &str
@@ -2567,9 +2570,10 @@ impl core::marker::Unpin for achart_abi::MacAlgorithm
 impl core::marker::UnsafeUnpin for achart_abi::MacAlgorithm
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::MacAlgorithm
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::MacAlgorithm
-pub enum achart_abi::ManifestError
+#[non_exhaustive] pub enum achart_abi::ManifestError
 pub achart_abi::ManifestError::AbiVersion(u32)
 pub achart_abi::ManifestError::Decode(achart_abi::DecodeError)
+pub achart_abi::ManifestError::UnknownRole(u64)
 impl core::clone::Clone for achart_abi::manifest::ManifestError
 pub fn achart_abi::manifest::ManifestError::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::ManifestError

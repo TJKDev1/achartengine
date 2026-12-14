@@ -24,7 +24,7 @@
 pub(crate) mod call;
 
 use achart_core::{ChartId, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
-use achart_draw::input::{Button, Input, PointerAction, TextEvent};
+use achart_draw::input::{Button, Input, KeyState, PointerAction, TextEvent};
 use achart_draw::{Command, Rect};
 use achart_view::LinkGroup;
 use alloc::collections::BTreeSet;
@@ -33,7 +33,8 @@ use alloc::vec::Vec;
 
 pub(crate) use call::is_shell_call;
 pub use call::{
-    CommandName, FormView, SettingsTarget, SettingsVariant, ShellCall, ShellCallAnswer,
+    CommandName, FormView, MAX_SYMBOL_BYTES, MAX_TIMEFRAME_BYTES, SettingsTarget, SettingsVariant,
+    ShellCall, ShellCallAnswer,
 };
 
 use crate::commands::{Chord, MenuContext};
@@ -279,9 +280,10 @@ pub struct ShellInput {
 }
 
 impl ShellInput {
-    /// Whether the shell may make its [`ShellCall`]s while it handles this event: a pointer
-    /// press or release, a key, or the input method's preedit or committed text (ADR 0064). A
-    /// pointer move, the pointer leaving, a wheel, a touch, and focus gained or lost act for no
+    /// Whether the shell may make its [`ShellCall`]s while it handles this event: a button
+    /// press or release, a key press, which includes the platform's repeats of a held key, or
+    /// typed text, the input method's preedit or committed text (ADR 0064). A pointer move, the
+    /// pointer leaving, a wheel, a touch, a key coming up, and focus gained or lost act for no
     /// one, so the host refuses the calls during them.
     #[must_use]
     pub fn acts(&self) -> bool {
@@ -290,7 +292,10 @@ impl ShellInput {
                 PointerAction::Pressed(_) | PointerAction::Released(_) => true,
                 PointerAction::Moved | PointerAction::Left => false,
             },
-            Event::Input(Input::Key(_)) => true,
+            Event::Input(Input::Key(key)) => match key.state {
+                KeyState::Pressed | KeyState::Repeated => true,
+                KeyState::Released => false,
+            },
             Event::Input(Input::Wheel(_) | Input::Touch(_)) => false,
             Event::Text(text) => match text {
                 TextEvent::Preedit { .. } | TextEvent::Commit(_) => true,
@@ -421,7 +426,10 @@ pub struct ShellViewed {
 /// One thing the shell puts in a window. Areas and draw commands are in the window's pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// What the shell draws itself.
+    /// What the shell draws itself. It has no area of its own: the host clips the draw list
+    /// and the regions to the window's content area and its title-bar area, the parts it gives
+    /// the shell, and draws its own marks and controls after every item, so a drawing can't
+    /// cover them (ADR 0064's amendment).
     Drawing {
         /// The step of the ladder of surfaces it draws on, 0 to
         /// [`Theme::TOP_STEP`](achart_draw::theme::Theme::TOP_STEP).

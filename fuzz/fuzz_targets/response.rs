@@ -1,6 +1,5 @@
-//! `Response::decode` the panel's `PanelResponse::decode` and the shell's
-//! `ShellResponse::decode` on any bytes: what the host reads
-//! back from a plugin's `call`.
+//! `Response::decode`, the panel's `PanelResponse::decode` and the shell's
+//! `ShellResponse::decode` on any bytes: what the host reads back from a plugin's `call`.
 
 #![no_main]
 

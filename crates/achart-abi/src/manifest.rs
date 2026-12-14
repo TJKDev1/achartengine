@@ -154,7 +154,8 @@ impl Manifest {
     ///
     /// # Errors
     ///
-    /// [`ManifestError::AbiVersion`] if the plugin was built for another [`ABI_VERSION`], and
+    /// [`ManifestError::AbiVersion`] if the plugin was built for another [`ABI_VERSION`],
+    /// [`ManifestError::UnknownRole`] if it exports a role this host has no number for, and
     /// [`ManifestError::Decode`] if `bytes` isn't exactly one manifest that follows ADR 0012,
     /// such as a shell's that asks for a permission (ADR 0064).
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
@@ -196,23 +197,25 @@ impl Manifest {
     }
 }
 
-fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, DecodeError> {
+/// Reads the roles. A role this host has no number for is [`ManifestError::UnknownRole`]
+/// rather than a decode error, since new roles come in minor versions (DESIGN §6.5).
+fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, ManifestError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
-    const EXPECTED_ROLE: &str = "a role: 0 to 5";
+    const EXPECTED_ROLE: &str = "a role: an integer";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
         let tag = reader.uint(EXPECTED_ROLE)?;
-        let role = Role::from_tag(tag).ok_or(malformed(EXPECTED_ROLE, at))?;
+        let role = Role::from_tag(tag).ok_or(ManifestError::UnknownRole(tag))?;
         if roles.contains(&role) {
-            return Err(malformed(EXPECTED, at));
+            return Err(malformed(EXPECTED, at).into());
         }
         roles.push(role);
     }
     if roles.is_empty() {
-        return Err(malformed(EXPECTED, at));
+        return Err(malformed(EXPECTED, at).into());
     }
     Ok(roles)
 }
@@ -340,10 +343,16 @@ pub const fn valid_id(id: &str) -> bool {
 }
 
 /// Why a plugin's manifest couldn't be read.
+///
+/// It is `#[non_exhaustive]`, so a later host can add a reason without breaking a match.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ManifestError {
     /// The ABI version the plugin was built for, which isn't [`ABI_VERSION`].
     AbiVersion(u32),
+    /// The plugin exports a role by this number, which this host doesn't know. A host with a
+    /// later minor version of the ABI may (DESIGN §6.5).
+    UnknownRole(u64),
     /// The manifest isn't one that ADR 0012 describes.
     Decode(DecodeError),
 }
@@ -360,6 +369,10 @@ impl fmt::Display for ManifestError {
             Self::AbiVersion(version) => write!(
                 f,
                 "the plugin was built for ABI version {version}, but the host speaks {ABI_VERSION}"
+            ),
+            Self::UnknownRole(tag) => write!(
+                f,
+                "the plugin exports role {tag}, which this host doesn't know; it needs a newer host"
             ),
             Self::Decode(error) => write!(f, "invalid manifest: {error}"),
         }

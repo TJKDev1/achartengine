@@ -67,8 +67,8 @@
 //!   area;
 //! - **Command**, one of the shell's own commands.
 //!
-//! While it handles a press, a key or a Command, the shell may change the app through the host
-//! calls 17 to 32, [`HostRequest::Shell`].
+//! While it handles a button press or release, a key press, typed text or one of its commands,
+//! the shell may change the app through the host calls 17 to 32, [`HostRequest::Shell`].
 //!
 //! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
 //! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its
@@ -205,7 +205,7 @@
 //! | Respond host call | `[14, request, response: bin]` |
 //! | Handle commands host call | `[15]` |
 //! | Measure text host call | `[16, content: str, size: f32, font, weight]` |
-//! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]`, `[27, chart, timeframe: str]`, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full |
+//! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]` of 1 to 64 bytes, `[27, chart, timeframe: str]` of 1 to 16, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |

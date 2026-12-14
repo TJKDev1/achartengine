@@ -1,6 +1,7 @@
 //! What a plugin's [`HostServices`](crate::HostServices) and its node share.
 
 use achart_abi::manifest::Orders;
+use achart_abi::shell::Installed;
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError, ServiceRequest, SocketEvent};
 use achart_core::Licence;
 use alloc::collections::{BTreeMap, VecDeque};
@@ -8,7 +9,7 @@ use alloc::format;
 use alloc::rc::{Rc, Weak};
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
@@ -65,6 +66,9 @@ pub struct NodeLink {
     /// The shell message the plugin is answering, which decides the host calls it may make
     /// (ADR 0064).
     shell_message: Rc<Cell<Option<ShellMessage>>>,
+    /// The panel plugins and commands the app last sent the shell, which bound the panels it
+    /// may open and the commands it may run (ADR 0064). `None` before the first Installed.
+    shell_installed: Rc<RefCell<Option<Installed>>>,
 }
 
 /// A message the host sends a panel between steps (ADR 0063).
@@ -91,7 +95,8 @@ pub(crate) enum ShellMessage {
     View,
     /// An input event, which may act for the user or not.
     Input {
-        /// Whether the event is a press, a key or typed text, which lets the shell make its calls.
+        /// Whether the event is a button press or release, a key press or typed text, which lets
+        /// the shell make its calls.
         acts: bool,
     },
     /// One of the shell's own commands.
@@ -238,6 +243,15 @@ impl NodeLink {
 
     pub(crate) fn set_shell_message(&self, message: Option<ShellMessage>) {
         self.shell_message.set(message);
+    }
+
+    /// The panel plugins and commands the app last sent the shell, or `None` before the first.
+    pub(crate) fn shell_installed(&self) -> Ref<'_, Option<Installed>> {
+        self.shell_installed.borrow()
+    }
+
+    pub(crate) fn set_shell_installed(&self, installed: Installed) {
+        *self.shell_installed.borrow_mut() = Some(installed);
     }
 
     /// The licence of what the node read by its last Update or Init.

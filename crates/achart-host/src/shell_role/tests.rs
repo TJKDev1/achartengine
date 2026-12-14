@@ -1,13 +1,16 @@
+use achart_abi::commands::MenuContext;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
-    Installed, Item, KeyboardTarget, PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand,
-    ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+    CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall,
+    ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
+    WindowChart, WindowPanel, WindowView,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
 use achart_draw::Rect;
 use achart_draw::input::{
-    Button, Input, Modifiers, PointerAction, PointerEvent, TextEvent, WheelDelta, WheelEvent,
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TextEvent,
+    WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, WeightToken};
@@ -19,7 +22,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use super::{PluginShell, ShellActions, ShellCallError, ShellFailure};
+use super::{MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{Grants, HostServices, Limits, Logs, Plugin, PluginError, Runtime};
 
@@ -217,7 +220,10 @@ fn denied(message: &str) -> HostResponse {
 }
 
 fn only_on_presses() -> HostResponse {
-    denied("the shell changes the app only while it handles a press, a key or one of its commands")
+    denied(
+        "the shell changes the app only while it handles a button press or release, a key press, \
+         typed text or one of its commands",
+    )
 }
 
 /// One item of each kind, naming what [`window_view`] lists.
@@ -286,6 +292,25 @@ fn each_message_reaches_the_shell_and_comes_back() {
             ShellRequest::Command(command()),
             ShellRequest::Save,
         ]
+    );
+}
+
+#[test]
+fn a_state_over_the_limit_fails_only_that_save() {
+    let mut fixture = Fixture::new(&[
+        ShellResponse::Saved(vec![0; MAX_SHELL_STATE_BYTES + 1]),
+        ShellResponse::Saved(vec![0; MAX_SHELL_STATE_BYTES]),
+    ]);
+    let shell = &mut fixture.shell;
+    assert_eq!(
+        shell.save(),
+        Err(ShellCallError::StateTooLarge(MAX_SHELL_STATE_BYTES + 1))
+    );
+    assert_eq!(shell.failed(), None);
+    assert_eq!(
+        shell.save(),
+        Ok(vec![0; MAX_SHELL_STATE_BYTES]),
+        "the limit"
     );
 }
 
@@ -517,7 +542,7 @@ fn a_view_places_only_what_it_lists() {
 
 #[test]
 fn the_shell_acts_during_a_press_a_key_or_a_command() {
-    let mut fixture = Fixture::new(&[handled(), ShellResponse::Done]);
+    let mut fixture = Fixture::new(&[ShellResponse::Done, handled(), ShellResponse::Done]);
     let split = HostRequest::Shell(ShellCall::SplitChart {
         chart: ChartId(2),
         direction: achart_view::Direction::LeftToRight,
@@ -528,7 +553,8 @@ fn the_shell_acts_during_a_press_a_key_or_a_command() {
         window: WindowId(1),
         plugin: "achart.watchlist",
     });
-    fixture.calls(vec![vec![OPEN, split, panel], vec![close]]);
+    fixture.calls(vec![Vec::new(), vec![OPEN, split, panel], vec![close]]);
+    fixture.shell.installed(watchlist()).unwrap();
     assert!(fixture.shell.input(press()).is_ok());
     assert!(fixture.shell.command(command()).is_ok());
     assert_eq!(
@@ -551,6 +577,89 @@ fn the_shell_acts_during_a_press_a_key_or_a_command() {
     );
 }
 
+/// What the app offers the shell: the watchlist panel, an app command with no menu and a
+/// plugin's command in a node's menu.
+fn watchlist() -> Installed {
+    let command = |plugin: Option<&str>, id: &str, menus: Vec<MenuContext>| InstalledCommand {
+        plugin: plugin.map(Into::into),
+        id: id.into(),
+        title: id.into(),
+        chords: Vec::new(),
+        menus,
+    };
+    Installed {
+        panels: vec![PanelPlugin {
+            plugin: "achart.watchlist".into(),
+            name: "Watchlist".into(),
+        }],
+        commands: vec![
+            command(None, "zoom-in", Vec::new()),
+            command(Some("achart.sma"), "reset", vec![MenuContext::Node]),
+        ],
+    }
+}
+
+#[test]
+fn the_shell_opens_and_runs_only_what_installed_offers() {
+    let open = |plugin| {
+        HostRequest::Shell(ShellCall::OpenPanel {
+            window: WindowId(1),
+            plugin,
+        })
+    };
+    let run = |plugin, id, node| {
+        HostRequest::Shell(ShellCall::RunCommand {
+            window: WindowId(1),
+            command: CommandName { plugin, id },
+            node,
+        })
+    };
+    let mut fixture = Fixture::new(&[handled(), ShellResponse::Done, handled()]);
+    fixture.calls(vec![
+        vec![open("achart.watchlist"), run(None, "zoom-in", None)],
+        Vec::new(),
+        vec![
+            open("achart.watchlist"),
+            open("achart.sma"),
+            run(None, "zoom-in", None),
+            run(None, "zoom-in", Some(3)),
+            run(Some("achart.sma"), "reset", Some(3)),
+            run(None, "reset", None),
+            run(Some("achart.sma"), "zoom-in", None),
+            run(None, "save", None),
+        ],
+    ]);
+    fixture.shell.input(press()).unwrap();
+    fixture.shell.installed(watchlist()).unwrap();
+    fixture.shell.input(press()).unwrap();
+    let done = HostResponse::Value(().encode().unwrap());
+    assert_eq!(
+        fixture.answers(),
+        [
+            denied("the app didn't offer the shell achart.watchlist as a panel"),
+            denied("the app didn't offer the shell the app's command zoom-in"),
+            HostResponse::Value(7_u64.encode().unwrap()),
+            denied("the app didn't offer the shell achart.sma as a panel"),
+            done.clone(),
+            denied("the app's command zoom-in isn't in a node's menu, so it takes no node"),
+            done,
+            denied("the app didn't offer the shell the app's command reset"),
+            denied("the app didn't offer the shell achart.sma's command zoom-in"),
+            denied("the app didn't offer the shell the app's command save"),
+        ]
+    );
+    assert_eq!(
+        fixture.acted(),
+        [
+            "OpenPanel { window: WindowId(1), plugin: \"achart.watchlist\" }",
+            "RunCommand { window: WindowId(1), command: CommandName { plugin: None, id: \
+             \"zoom-in\" }, node: None }",
+            "RunCommand { window: WindowId(1), command: CommandName { plugin: Some(\
+             \"achart.sma\"), id: \"reset\" }, node: Some(3) }",
+        ]
+    );
+}
+
 #[test]
 fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
     let moved = pointer(PointerAction::Moved);
@@ -566,6 +675,15 @@ fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
         event: Event::Text(TextEvent::FocusGained),
         ..press()
     };
+    let key_up = ShellInput {
+        event: Event::Input(Input::Key(KeyEvent {
+            key: Key::Other,
+            unmodified: Key::Other,
+            state: KeyState::Released,
+            modifiers: Modifiers::NONE,
+        })),
+        ..press()
+    };
     let mut fixture = Fixture::new(&[
         ShellResponse::Done,
         ShellResponse::Done,
@@ -574,9 +692,10 @@ fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
         handled(),
         handled(),
         handled(),
+        handled(),
         ShellResponse::Saved(Vec::new()),
     ]);
-    fixture.calls(vec![vec![OPEN]; 8]);
+    fixture.calls(vec![vec![OPEN]; 9]);
     let shell = &mut fixture.shell;
     shell.start(None).unwrap();
     shell.theme(ThemeValues::default()).unwrap();
@@ -585,8 +704,9 @@ fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
     shell.input(moved).unwrap();
     shell.input(wheel).unwrap();
     shell.input(focus).unwrap();
+    shell.input(key_up).unwrap();
     shell.save().unwrap();
-    assert_eq!(fixture.answers(), vec![only_on_presses(); 8]);
+    assert_eq!(fixture.answers(), vec![only_on_presses(); 9]);
     assert!(fixture.acted().is_empty());
 }
 
@@ -667,8 +787,8 @@ fn only_the_shell_makes_shell_calls() {
     assert_eq!(
         HostResponse::decode(&bytes),
         Ok(denied(
-            "only the shell makes this call, while it handles a press, a key or one of its \
-             commands"
+            "only the shell makes this call, while it handles a button press or release, a key \
+             press, typed text or one of its commands"
         ))
     );
     assert!(actions.borrow().calls.is_empty());
@@ -755,6 +875,10 @@ fn errors_say_what_went_wrong() {
     assert_eq!(
         ShellCallError::TooLarge.to_string(),
         "the request is too large for the ABI"
+    );
+    assert_eq!(
+        ShellCallError::StateTooLarge(70_000).to_string(),
+        "the shell's state takes 70000 bytes, more than the 65536 it may"
     );
 }
 
