@@ -20,7 +20,7 @@ use super::wiring::{self, Connection, Edge};
 use super::{AppEdit, ConnectError, Graph, InputPort, NodeError, NodeId};
 use crate::chart::{ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, WindowId};
 use crate::description::{NodeDescription, NodeFactory};
-use crate::drawing::{Drawing, DrawingId};
+use crate::drawing::{Drawing, DrawingId, DrawingPlacement};
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
 use crate::series::{MAX_SERIES_ID, Placement, Series, SeriesId};
@@ -38,7 +38,8 @@ pub struct SavedGraph {
     pub connections: Vec<Connection>,
     /// The drawings, in the order they are drawn. Their ids aren't saved: a load numbers them
     /// again from 0 in this order. The history names drawings by these numbers, and a drawing
-    /// it puts back that the graph doesn't have gets a number after them (ADR 0045).
+    /// it puts back that the graph doesn't have gets a number after them (ADR 0045). Each is on
+    /// a chart of [`charts`](Self::charts): a load drops one whose chart isn't.
     pub drawings: Vec<Drawing>,
     /// The windows the host added (ADR 0062).
     pub windows: BTreeSet<WindowId>,
@@ -245,6 +246,37 @@ pub struct Loaded {
     /// saved series and of each series' placements (ADR 0065). The series stays with its other
     /// placements, or none.
     pub unplaced: Vec<Unplaced>,
+    /// The drawings the load dropped because their chart wasn't saved, in drawing order
+    /// (#421). The others keep their order and are numbered from 0 without them.
+    pub dropped_drawings: Vec<DroppedDrawing>,
+}
+
+/// A drawing a load dropped because its chart or its pane is gone (#421).
+///
+/// [`Graph::load`] drops a drawing whose chart wasn't saved. The graph keeps pane ids without
+/// reading them, so a host drops the drawings on a pane its chart's layout doesn't have before it
+/// loads, with [`SavedGraph::take_drawings`], as it does the placements of series ([`Unplaced`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DroppedDrawing {
+    /// The drawing as it was saved.
+    pub drawing: Drawing,
+    /// Whether its chart or its pane is gone.
+    pub missing: Missing,
+}
+
+impl fmt::Display for DroppedDrawing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let DrawingPlacement { chart, pane, .. } = self.drawing.placement;
+        let gone = match self.missing {
+            Missing::Chart => "which is gone",
+            Missing::Pane => "which has no such pane",
+        };
+        write!(
+            f,
+            "a drawing made with the tool {} was on pane {} of {chart}, {gone}",
+            self.drawing.tool, pane.0
+        )
+    }
 }
 
 /// A placement a load dropped because its chart or its pane is gone (ADR 0065, ADR 0066).
@@ -574,11 +606,14 @@ impl Graph {
     /// [`SavedGraph::keep_unbuilt`] puts the unbuilt nodes and their connections back when the
     /// graph is saved again, so loading without a plugin and saving doesn't lose its nodes.
     ///
-    /// The drawings are added in their saved order and numbered from 0. The graph keeps a
-    /// drawing without reading it, so one whose tool the app doesn't have is loaded too, and
-    /// saved again with the graph. The windows are added next, then the charts with their saved
-    /// ids, then the owners, then the series in their saved order with their saved ids, then
-    /// the settings layers. A node the factory couldn't build keeps its owner and its layers in
+    /// The windows are added first, then the charts with their saved ids, then the drawings in
+    /// their saved order, numbered from 0, then the owners, then the series in their saved order
+    /// with their saved ids, then the settings layers. The graph keeps a drawing without reading
+    /// it, so one whose tool the app doesn't have is loaded too, and saved again with the graph.
+    /// A drawing on a chart that wasn't saved is dropped and reported in
+    /// [`Loaded::dropped_drawings`], as [`SavedGraph::take_drawings`] takes it, so the history
+    /// keeps naming the other drawings by their numbers and doesn't fit if it names the dropped
+    /// one. A node the factory couldn't build keeps its owner and its layers in
     /// [`Unbuilt`]. A series keeps its kind without the graph reading it, so one whose kind the
     /// app doesn't have is loaded too, and a series bound to an output of an unbuilt node has
     /// no rows on that input. A placement on a chart that wasn't saved is dropped and reported
@@ -622,14 +657,17 @@ impl Graph {
             })
             .collect();
         let unconnected = graph.load_connections(&saved.connections);
-        for drawing in &saved.drawings {
-            graph.add_drawing(drawing.clone());
-        }
         for &window in &saved.windows {
             graph.add_window(window);
         }
         for (&id, chart) in &saved.charts {
             graph.put_chart(id, chart.clone());
+        }
+        let (placed, dropped_drawings) = without_chartless_drawings(saved);
+        let saved = placed.as_ref().unwrap_or(saved);
+        for drawing in &saved.drawings {
+            // Every chart is in, so no drawing is refused.
+            graph.put_drawing(DrawingId(graph.next_drawing), drawing.clone());
         }
         for (&node, &owner) in &saved.owners {
             // An unbuilt node keeps its owner in `unbuilt` instead.
@@ -655,6 +693,7 @@ impl Graph {
             unconnected,
             history_dropped,
             unplaced,
+            dropped_drawings,
         })
     }
 
@@ -766,8 +805,9 @@ impl Graph {
     /// steps to redo from the next to redo, keeping track of what the edits before have removed
     /// or put back. A restore and an add of a drawing, a chart, a window or a series need what
     /// they put back absent, and every other edit needs what it names there, as does a chart
-    /// for the window it is in, a series for its owner and its placements' charts and a layer
-    /// for its scope. A layer's key mustn't be empty. Node ids at or above the next free id
+    /// for the window it is in, a drawing for its chart, a series for its owner and its
+    /// placements' charts and a layer for its scope. A chart's remove needs every drawing on it
+    /// gone, since the graph refuses to remove a chart with a drawing on it (#421). A layer's key mustn't be empty. Node ids at or above the next free id
     /// count as absent, since the load reserves them. Node ids above [`MAX_LOADED_ID`] don't
     /// fit, nor do chart, window and series ids at or above [`MAX_CHART_ID`],
     /// [`MAX_WINDOW_ID`] and [`MAX_SERIES_ID`].
@@ -789,6 +829,9 @@ impl Graph {
         // Whether each node, drawing, chart, window or layer the edits so far have removed or
         // put back is there now.
         let mut presence: BTreeMap<Named, bool> = BTreeMap::new();
+        // The chart of each drawing the edits so far have put back, which wins over the
+        // graph's.
+        let mut put_back: BTreeMap<DrawingId, ChartId> = BTreeMap::new();
         for edit in steps.iter().rev().flatten() {
             let there = |named: Named| {
                 presence
@@ -798,6 +841,20 @@ impl Graph {
             };
             if !edit.finds_what_it_names(there) {
                 return false;
+            }
+            if let SavedEdit::RemoveChart { id } = edit {
+                let mut on_chart = self
+                    .drawings
+                    .iter()
+                    .filter(|(drawing, _)| !put_back.contains_key(drawing))
+                    .map(|(&drawing, kept)| (drawing, kept.placement.chart))
+                    .chain(put_back.iter().map(|(&drawing, &chart)| (drawing, chart)));
+                if on_chart.any(|(drawing, chart)| chart == *id && there(Named::Drawing(drawing))) {
+                    return false;
+                }
+            }
+            if let SavedEdit::AddDrawing { id, drawing } = edit {
+                put_back.insert(*id, drawing.placement.chart);
             }
             if let Some((named, there)) = edit.presence_after() {
                 presence.insert(named, there);
@@ -852,6 +909,48 @@ impl SavedGraph {
             .chain(self.history.chart_ids())
             .max();
         ChartId(top.map_or(0, |top| top.0.saturating_add(1)))
+    }
+
+    /// Takes the drawings `gone` picks out of the saved graph and returns them in drawing
+    /// order, as a host drops the drawings on a pane that is gone before it loads (#421).
+    ///
+    /// The others keep their order, so a load numbers them from 0 without the ones taken, and
+    /// the history's drawing ids change to match: each drawing the graph keeps gets its new
+    /// number, the drawings only the history names follow in the same order, and each one taken
+    /// gets a number after all of them. So the history never names another drawing in place of
+    /// one taken, and a step that names one taken as there doesn't fit, which drops the history
+    /// at the load ([`HistoryDropped::Mismatched`]).
+    pub fn take_drawings(&mut self, mut gone: impl FnMut(&Drawing) -> bool) -> Vec<Drawing> {
+        let saved = core::mem::take(&mut self.drawings);
+        let count = u64::try_from(saved.len()).unwrap_or(u64::MAX);
+        let mut taken = Vec::new();
+        let mut kept_ids = Vec::new();
+        let mut taken_ids = Vec::new();
+        for (id, drawing) in (0..).map(DrawingId).zip(saved) {
+            if gone(&drawing) {
+                taken.push(drawing);
+                taken_ids.push(id);
+            } else {
+                self.drawings.push(drawing);
+                kept_ids.push(id);
+            }
+        }
+        if taken.is_empty() {
+            return taken;
+        }
+        let only_in_history: BTreeSet<DrawingId> = self
+            .history
+            .drawing_ids()
+            .filter(|id| id.0 >= count)
+            .collect();
+        let numbers: BTreeMap<DrawingId, DrawingId> = kept_ids
+            .into_iter()
+            .chain(only_in_history)
+            .chain(taken_ids)
+            .zip((0..).map(DrawingId))
+            .collect();
+        self.history = core::mem::take(&mut self.history).with_drawings_numbered(&numbers);
+        taken
     }
 
     /// Adds back what a [`Graph::load`] couldn't build: the `unbuilt` nodes, and the
@@ -1053,6 +1152,27 @@ impl SavedHistory {
     }
 }
 
+/// `saved` without the drawings on charts it doesn't hold, taken as
+/// [`SavedGraph::take_drawings`] takes them, and those drawings, or `None` and no drawings if
+/// every drawing's chart is saved. Taking one renumbers the history, so the saved graph is
+/// copied only when one has to go.
+fn without_chartless_drawings(saved: &SavedGraph) -> (Option<SavedGraph>, Vec<DroppedDrawing>) {
+    let gone = |drawing: &Drawing| !saved.charts.contains_key(&drawing.placement.chart);
+    if !saved.drawings.iter().any(gone) {
+        return (None, Vec::new());
+    }
+    let mut copy = saved.clone();
+    let dropped = copy
+        .take_drawings(gone)
+        .into_iter()
+        .map(|drawing| DroppedDrawing {
+            drawing,
+            missing: Missing::Chart,
+        })
+        .collect();
+    (Some(copy), dropped)
+}
+
 /// Why `history` doesn't fit the settings versions `factory` builds at, if it doesn't: the
 /// first description whose kind the factory builds at another settings version.
 fn other_settings_version(
@@ -1073,7 +1193,7 @@ impl SavedEdit {
     /// Whether what the edit names is where it needs it, given `there`, which says whether a
     /// node, a drawing, a chart, a window or a settings layer is in the graph: absent for a
     /// restore or an add, there for every other edit. A chart's window must be there too, and a
-    /// layer's scope, and a layer's key mustn't be empty.
+    /// drawing's chart and a layer's scope, and a layer's key mustn't be empty.
     fn finds_what_it_names(&self, there: impl Fn(Named) -> bool) -> bool {
         let node_there = |id: NodeId| there(Named::Node(id));
         match self {
@@ -1087,7 +1207,9 @@ impl SavedEdit {
                 node_there(connection.from.node) && node_there(connection.to.node)
             }
             Self::Disconnect { input } => node_there(input.node),
-            Self::AddDrawing { id, .. } => !there(Named::Drawing(*id)),
+            Self::AddDrawing { id, drawing } => {
+                !there(Named::Drawing(*id)) && there(Named::Chart(drawing.placement.chart))
+            }
             Self::SetDrawing { id, .. } | Self::RemoveDrawing { id } => there(Named::Drawing(*id)),
             Self::AddWindow { id } => !there(Named::Window(*id)),
             // It doesn't check that no chart is left in the window, as the wiring isn't checked:
@@ -1162,9 +1284,10 @@ impl SavedEdit {
                 Named::Node(connection.to.node),
             ],
             Self::Disconnect { input } => vec![Named::Node(input.node)],
-            Self::AddDrawing { id, .. }
-            | Self::SetDrawing { id, .. }
-            | Self::RemoveDrawing { id } => {
+            Self::AddDrawing { id, drawing } => {
+                vec![Named::Drawing(*id), Named::Chart(drawing.placement.chart)]
+            }
+            Self::SetDrawing { id, .. } | Self::RemoveDrawing { id } => {
                 vec![Named::Drawing(*id)]
             }
             Self::AddWindow { id } | Self::RemoveWindow { id } => vec![Named::Window(*id)],

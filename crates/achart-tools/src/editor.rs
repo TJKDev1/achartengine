@@ -1,6 +1,6 @@
 //! The editor: turns input events into new, moved and deleted drawings (ADR 0038).
 
-use achart_core::{Drawing, DrawingId, Graph};
+use achart_core::{AxisId, ChartId, Drawing, DrawingId, DrawingPlacement, Graph, PaneId};
 use achart_draw::input::{Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction};
 use achart_draw::{Command, Point};
 use achart_view::{Frame, HitShape, Target, hit_test};
@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 
 use crate::{Drag, Look, Part, Tool, ToolError};
 
-/// Creates, selects, drags and deletes the drawings in a graph, from input events.
+/// Creates, selects, drags and deletes the drawings on one pane of a chart, from input events.
 ///
-/// Call [`handle`](Self::handle) with each event on the plot. A primary press on a drawing
+/// Call [`handle`](Self::handle) with each event on the pane's plot, and the [`Plot`] it is. A primary press on a drawing
 /// selects it and grabs the handle or body under the pointer. With a tool [armed](Self::arm), a
 /// press starts a new drawing instead, which the user places by dragging from one end to the
 /// other or by clicking at each end. Delete or Backspace removes the selected drawing. Escape
@@ -42,6 +42,39 @@ pub enum Response {
     Ignored,
 }
 
+/// The pane of a chart the editor works on, with the frames of its axes (#421).
+///
+/// The editor draws and edits the drawings on this pane only. A drawing on no axis is placed
+/// by the pane's main axis, its first, and a new drawing goes there too, so it follows
+/// whichever axis is the main one.
+#[derive(Clone, Copy, Debug)]
+pub struct Plot<'a> {
+    /// The chart.
+    pub chart: ChartId,
+    /// The pane of the chart.
+    pub pane: PaneId,
+    /// The frame of the pane's main axis.
+    pub frame: &'a Frame,
+    /// The frame of each axis of the pane by its id, the main axis among them or not. A
+    /// drawing on an axis that isn't here isn't drawn, as one whose tool the editor wasn't
+    /// given isn't.
+    pub axes: &'a [(AxisId, Frame)],
+}
+
+impl<'a> Plot<'a> {
+    /// The frame that places a drawing on `axis`, `None` for the main axis.
+    fn frame_of(&self, axis: Option<AxisId>) -> Option<&'a Frame> {
+        match axis {
+            None => Some(self.frame),
+            Some(axis) => self
+                .axes
+                .iter()
+                .find(|(id, _)| *id == axis)
+                .map(|(_, frame)| frame),
+        }
+    }
+}
+
 /// What [`Editor::draw`] draws: every drawing, and the shapes [`hit_test`] searches.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layer {
@@ -61,6 +94,8 @@ struct Gesture {
     drawing: Option<DrawingId>,
     /// The kind of tool that made it.
     tool: String,
+    /// The axis that places it, `None` for the pane's main axis.
+    axis: Option<AxisId>,
     /// The part the pointer drags.
     part: Part,
     /// Where the pointer pressed. Each move drags from here and from `start`, so rounding to
@@ -117,7 +152,8 @@ impl Editor {
     }
 
     /// Acts on `input`: a press, move or release of the primary button, or Delete, Backspace or
-    /// Escape. `tools` are the tools the app knows, and `frame` maps the plot's pixels.
+    /// Escape. `tools` are the tools the app knows, and `plot` is the pane the event is on, with
+    /// the frames that map its pixels. A new drawing goes on `plot`'s pane and main axis.
     ///
     /// # Errors
     ///
@@ -128,7 +164,7 @@ impl Editor {
         input: &Input,
         graph: &mut Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
         self.selected = self.selected.filter(|&id| graph.drawing(id).is_some());
         let Input::Pointer(pointer) = input else {
@@ -145,21 +181,23 @@ impl Editor {
         };
         let point = pointer.point;
         match pointer.action {
-            PointerAction::Pressed(Button::Primary) => self.press(point, graph, tools, frame),
-            PointerAction::Moved => self.drag(point, tools, frame),
-            PointerAction::Released(Button::Primary) => self.release(point, graph, tools, frame),
+            PointerAction::Pressed(Button::Primary) => self.press(point, graph, tools, plot),
+            PointerAction::Moved => self.drag(point, tools, plot),
+            PointerAction::Released(Button::Primary) => self.release(point, graph, tools, plot),
             PointerAction::Pressed(_) | PointerAction::Released(_) | PointerAction::Left => {
                 Ok(Response::Ignored)
             }
         }
     }
 
-    /// Draws every drawing in `graph` whose tool is in `tools`, the drafts in place of what
-    /// they stand for, and the selected one with its handles.
+    /// Draws every drawing on `plot`'s pane whose tool is in `tools`, each with the frame of
+    /// its axis, the drafts in place of what they stand for, and the selected one with its
+    /// handles.
     ///
     /// A drawing whose tool isn't in `tools`, such as one from a plugin that isn't installed,
-    /// isn't drawn, and the graph keeps it as it is. A drawing its tool fails to draw goes in
-    /// [`Layer::failed`].
+    /// or whose axis isn't in `plot`, isn't drawn, and the graph keeps it as it is. A drawing
+    /// its tool fails to draw goes in [`Layer::failed`]. A new drawing being placed is drawn on
+    /// the pane it was started on.
     ///
     /// # Errors
     ///
@@ -168,11 +206,12 @@ impl Editor {
         &self,
         graph: &Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Layer, ToolError> {
         let mut layer = Layer::default();
-        for (id, drawing) in graph.drawings() {
-            let Some(tool) = find(tools, &drawing.tool) else {
+        for (id, axis, drawing) in graph.drawings_in_pane(plot.chart, plot.pane) {
+            let (Some(tool), Some(frame)) = (find(tools, &drawing.tool), plot.frame_of(axis))
+            else {
                 continue;
             };
             let state = match &self.gesture {
@@ -198,7 +237,7 @@ impl Editor {
         if let Some(gesture) = self.gesture.as_ref().filter(|g| g.drawing.is_none()) {
             let tool = find_known(tools, &gesture.tool)?;
             // A new drawing can't be hit until it is made, so its shapes are left out.
-            let drawn = tool.draw(&gesture.draft, frame, Look::Selected)?;
+            let drawn = tool.draw(&gesture.draft, plot.frame, Look::Selected)?;
             layer.commands.extend(drawn.commands);
         }
         Ok(layer)
@@ -211,19 +250,19 @@ impl Editor {
         point: Point,
         graph: &mut Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
         match self.gesture.as_ref().map(|gesture| gesture.ends_on) {
-            Some(Ending::NextPress) => return self.finish(point, graph, tools, frame),
+            Some(Ending::NextPress) => return self.finish(point, graph, tools, plot),
             // A second press during a drag can only come from a lost release; the drag goes on
             // until the next one.
             Some(Ending::Release) => return Ok(Response::Used),
             None => {}
         }
         if let Some(kind) = self.armed.clone() {
-            return self.start_new(kind, point, tools, frame);
+            return self.start_new(kind, point, tools, plot.frame);
         }
-        self.grab(point, graph, tools, frame)
+        self.grab(point, graph, tools, plot)
     }
 
     /// Starts a drawing with the tool of kind `kind` where the user pressed, at `point`.
@@ -238,6 +277,7 @@ impl Editor {
         self.gesture = Some(Gesture {
             drawing: None,
             tool: kind,
+            axis: None,
             part: created.dragging,
             from: point,
             start: created.state.clone(),
@@ -254,10 +294,10 @@ impl Editor {
         point: Point,
         graph: &Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
-        // The shapes come from drawing the chart, so a press hits what is on screen.
-        let shapes = self.draw(graph, tools, frame)?.shapes;
+        // The shapes come from drawing the pane, so a press hits what is on screen.
+        let shapes = self.draw(graph, tools, plot)?.shapes;
         let hit = hit_test(&shapes, point, self.tolerance).map(|hit| hit.target);
         let (id, part) = match hit {
             Some(Target::Handle { drawing, handle }) => (drawing, Part::Handle(handle)),
@@ -267,13 +307,19 @@ impl Editor {
                 return Ok(response(self.selected.take().is_some()));
             }
         };
-        let Some(Drawing { tool, state }) = graph.drawing(id).cloned() else {
+        let Some(Drawing {
+            tool,
+            state,
+            placement,
+        }) = graph.drawing(id).cloned()
+        else {
             return Ok(Response::Ignored);
         };
         self.selected = Some(id);
         self.gesture = Some(Gesture {
             drawing: Some(id),
             tool,
+            axis: placement.axis,
             part,
             from: point,
             start: state.clone(),
@@ -288,13 +334,22 @@ impl Editor {
         &mut self,
         point: Point,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
         let Some(gesture) = &mut self.gesture else {
             return Ok(Response::Ignored);
         };
+        let Some(frame) = plot.frame_of(gesture.axis) else {
+            return Ok(self.cancel());
+        };
         gesture.draft = gesture.dragged_to(point, tools, frame)?;
         Ok(Response::Used)
+    }
+
+    /// Drops the gesture under way without an edit, as when the axis it drags on is gone.
+    fn cancel(&mut self) -> Response {
+        self.gesture = None;
+        Response::Used
     }
 
     /// A primary release at `point`, which ends a drag. A release where a new drawing was
@@ -304,7 +359,7 @@ impl Editor {
         point: Point,
         graph: &mut Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
         let Some(gesture) = &mut self.gesture else {
             return Ok(Response::Ignored);
@@ -314,22 +369,27 @@ impl Editor {
             gesture.ends_on = Ending::NextPress;
             return Ok(Response::Used);
         }
-        self.finish(point, graph, tools, frame)
+        self.finish(point, graph, tools, plot)
     }
 
-    /// Ends the gesture with the pointer at `point`, and makes its edit.
+    /// Ends the gesture with the pointer at `point`, and makes its edit. A new drawing goes on
+    /// `plot`'s pane and main axis.
     ///
     /// A new drawing still as it was created, such as a line whose two clicks landed on the
-    /// same pixel, isn't added, and its tool stays armed.
+    /// same pixel, isn't added, and its tool stays armed. One `graph` refuses, since it lacks
+    /// `plot`'s chart, isn't added either.
     fn finish(
         &mut self,
         point: Point,
         graph: &mut Graph,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
         let Some(gesture) = &self.gesture else {
             return Ok(Response::Ignored);
+        };
+        let Some(frame) = plot.frame_of(gesture.axis) else {
+            return Ok(self.cancel());
         };
         let state = gesture.dragged_to(point, tools, frame)?;
         let Some(gesture) = self.gesture.take() else {
@@ -338,9 +398,20 @@ impl Editor {
         match gesture.drawing {
             None if state == gesture.start => {}
             None => {
+                let placement = DrawingPlacement {
+                    chart: plot.chart,
+                    pane: plot.pane,
+                    axis: None,
+                };
                 let tool = gesture.tool;
-                self.selected = Some(graph.add_drawing(Drawing { tool, state }));
-                self.armed = None;
+                if let Ok(id) = graph.add_drawing(Drawing {
+                    tool,
+                    state,
+                    placement,
+                }) {
+                    self.selected = Some(id);
+                    self.armed = None;
+                }
             }
             Some(id) => {
                 let changed = graph.drawing(id).is_some_and(|old| old.state != state);

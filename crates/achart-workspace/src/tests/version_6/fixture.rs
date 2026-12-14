@@ -10,9 +10,9 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    AppEdit, ChartState, Connection, Drawing, DrawingId, LayerScope, NodeDescription, NodeId,
-    Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Series,
-    SeriesId, SettingsLayer, Timestamp, WindowId,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, LayerScope,
+    NodeDescription, NodeId, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
@@ -283,10 +283,17 @@ fn node(id: usize, kind: &str, settings: Vec<u8>, settings_version: u32) -> Save
     }
 }
 
+/// A trendline of `state`, on the top pane and main axis of window 4's first chart, which
+/// becomes the graph's chart 2, as a version 6 file's drawings are placed (#421).
 fn trendline(state: Vec<u8>) -> Drawing {
     Drawing {
         tool: String::from("trendline"),
         state,
+        placement: DrawingPlacement {
+            chart: ChartId(2),
+            pane: PaneId(0),
+            axis: None,
+        },
     }
 }
 

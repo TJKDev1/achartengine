@@ -11,7 +11,10 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use achart_core::{ColumnValues, Dataset, Drawing, Graph, Node, NodeError, Timestamp};
+use achart_core::{
+    ChartId, ChartState, ColumnValues, Dataset, Drawing, DrawingPlacement, Graph, Node, NodeError,
+    PaneId, Timestamp,
+};
 use achart_core::{NodeDescription, NodeFactory, NodeId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, PointerAction, PointerEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
@@ -21,7 +24,7 @@ use achart_indicators::Sma;
 use achart_market_series::{CandleStyle, candles};
 use achart_series::line;
 use achart_sources::RandomWalk;
-use achart_tools::{ChartPoint, Editor, Frame, Response, Tool, Trendline, TrendlineState};
+use achart_tools::{ChartPoint, Editor, Frame, Plot, Response, Tool, Trendline, TrendlineState};
 use achart_view::{
     HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, XScale, hit_test,
 };
@@ -107,7 +110,17 @@ impl Chart {
         }
         let output = |port| graph.output(port).cloned().ok_or("no output");
         let (bars, average) = (output(walk.output(0))?, output(sma.output(0))?);
-        graph.add_drawing(saved_trendline(&bars)?);
+        // The chart and its one pane, which the drawings are on.
+        graph.add_window(achart_core::WindowId(0));
+        let chart = ChartState {
+            symbol: "walk".to_owned(),
+            timeframe: "1m".to_owned(),
+            window: achart_core::WindowId(0),
+        };
+        if graph.add_chart(chart)? != CHART {
+            return Err("the chart got another id".into());
+        }
+        graph.add_drawing(saved_trendline(&bars)?)?;
         // Building the chart isn't something to undo, so the history starts after it: a limit
         // of 0 drops every step so far, and the real limit comes back next.
         graph.set_undo_limit(0);
@@ -133,7 +146,8 @@ impl Chart {
         let on_x = XScale::Time(x);
         let mut commands = candles(&self.bars, &on_x, &y, CandleStyle::default())?;
         commands.extend(line(&self.average, "sma", &on_x, &y, AVERAGE_STROKE)?);
-        commands.extend(editor.draw(&self.graph, tools, &frame(x, y))?.commands);
+        let frame = frame(x, y);
+        commands.extend(editor.draw(&self.graph, tools, &plot(&frame))?.commands);
         commands.push(self.title()?);
         Ok(commands)
     }
@@ -238,6 +252,11 @@ fn saved_trendline(bars: &Dataset) -> Result<Drawing, Failure> {
     Ok(Drawing {
         tool: Trendline::KIND.to_owned(),
         state: state.encode(),
+        placement: DrawingPlacement {
+            chart: CHART,
+            pane: PANE,
+            axis: None,
+        },
     })
 }
 
@@ -255,6 +274,21 @@ fn column<'a>(bars: &'a Dataset, name: &str) -> Result<&'a [f64], Failure> {
         return Err(format!("the bars have no {name} column").into());
     };
     Ok(values)
+}
+
+/// The example's one chart, which the graph keeps for the drawings.
+const CHART: ChartId = ChartId(0);
+/// The chart's one pane.
+const PANE: PaneId = PaneId(0);
+
+/// The chart's pane with `frame` as its main axis's, the one the drawings are on.
+fn plot(frame: &Frame) -> Plot<'_> {
+    Plot {
+        chart: CHART,
+        pane: PANE,
+        frame,
+        axes: &[],
+    }
 }
 
 /// The frame drawings are placed in, from the chart's scales.
@@ -387,9 +421,9 @@ impl App {
             return Ok(false);
         };
         let tools: [&dyn Tool; 1] = [&self.trendline];
-        let response = self
-            .editor
-            .handle(input, &mut self.chart.graph, &tools, &frame(x, y))?;
+        let response =
+            self.editor
+                .handle(input, &mut self.chart.graph, &tools, &plot(&frame(x, y)))?;
         Ok(response == Response::Used)
     }
 

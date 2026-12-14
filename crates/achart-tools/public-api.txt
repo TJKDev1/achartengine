@@ -157,8 +157,8 @@ pub struct achart_tools::Editor
 impl achart_tools::Editor
 pub fn achart_tools::Editor::arm(&mut self, &str)
 pub fn achart_tools::Editor::armed(&self) -> core::option::Option<&str>
-pub fn achart_tools::Editor::draw(&self, &achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_view::frame::Frame) -> core::result::Result<achart_tools::Layer, achart_tools::ToolError>
-pub fn achart_tools::Editor::handle(&mut self, &achart_draw::input::Input, &mut achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_view::frame::Frame) -> core::result::Result<achart_tools::Response, achart_tools::ToolError>
+pub fn achart_tools::Editor::draw(&self, &achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Plot<'_>) -> core::result::Result<achart_tools::Layer, achart_tools::ToolError>
+pub fn achart_tools::Editor::handle(&mut self, &achart_draw::input::Input, &mut achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Plot<'_>) -> core::result::Result<achart_tools::Response, achart_tools::ToolError>
 pub fn achart_tools::Editor::new(f64) -> Self
 pub const fn achart_tools::Editor::selected(&self) -> core::option::Option<achart_core::drawing::DrawingId>
 impl core::fmt::Debug for achart_tools::Editor
@@ -214,6 +214,25 @@ impl core::marker::Unpin for achart_tools::PartShape
 impl core::marker::UnsafeUnpin for achart_tools::PartShape
 impl core::panic::unwind_safe::RefUnwindSafe for achart_tools::PartShape
 impl core::panic::unwind_safe::UnwindSafe for achart_tools::PartShape
+pub struct achart_tools::Plot<'a>
+pub achart_tools::Plot::axes: &'a [(achart_core::series::AxisId, achart_view::frame::Frame)]
+pub achart_tools::Plot::chart: achart_core::chart::ChartId
+pub achart_tools::Plot::frame: &'a achart_view::frame::Frame
+pub achart_tools::Plot::pane: achart_core::series::PaneId
+impl<'a> core::clone::Clone for achart_tools::Plot<'a>
+pub fn achart_tools::Plot<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_tools::Plot<'a>
+pub fn achart_tools::Plot<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_tools::Plot<'a>
+impl<'a> core::marker::Forget for achart_tools::Plot<'a>
+impl<'a> core::marker::Freeze for achart_tools::Plot<'a>
+impl<'a> core::marker::Move for achart_tools::Plot<'a>
+impl<'a> core::marker::Send for achart_tools::Plot<'a>
+impl<'a> core::marker::Sync for achart_tools::Plot<'a>
+impl<'a> core::marker::Unpin for achart_tools::Plot<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_tools::Plot<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_tools::Plot<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_tools::Plot<'a>
 pub struct achart_tools::Trendline
 impl achart_tools::Trendline
 pub const achart_tools::Trendline::HANDLE_OUTLINE: f32

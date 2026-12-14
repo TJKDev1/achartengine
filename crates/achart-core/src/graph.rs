@@ -57,8 +57,8 @@ use run::{
     input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
-    HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit, SavedGraph, SavedHistory,
-    SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
+    DroppedDrawing, HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit,
+    SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;
 use wiring::{Built, Ports, Signature};
@@ -1985,6 +1985,8 @@ mod revision_tests;
 mod app_edit_tests;
 #[cfg(test)]
 mod chart_tests;
+#[cfg(test)]
+mod drawing_place_tests;
 #[cfg(test)]
 mod layer_tests;
 #[cfg(test)]

@@ -11,9 +11,9 @@ use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
-    AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, InputPort, LayerScope,
-    NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory,
-    SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, Edge, InputPort,
+    LayerScope, NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph,
+    SavedHistory, SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
@@ -21,10 +21,13 @@ use achart_view::{
 };
 
 use crate::json::Json;
+use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
     MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace,
     check_windows, check_workspace,
 };
+
+mod placement;
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -48,13 +51,14 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
 /// ids the graph's, so a layout's chart has no `symbol`: the graph's chart has it (ADR 0066).
 fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let mut graph = graph_6_on(root)?;
+    let mut graph = graph_6_on(root, Format::Seven)?;
     let mut windows = Vec::new();
     for read in root.items("layouts", |json, path| {
-        saved_window(json, path, Format::SixOn, Layouts::Graph)
+        saved_window(json, path, Format::Seven, Layouts::Graph)
     })? {
         windows.push(read.into_graph(&mut graph, &root.path("layouts"))?);
     }
+    place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     for window in &mut windows {
         window.panels = crate::panels_of(&graph, window.key);
     }
@@ -73,15 +77,16 @@ fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
 /// owners put in it. A layout's key and chart ids are its own, which [`adopt`] makes the
 /// graph's.
 fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let mut graph = graph_6_on(root)?;
+    let mut graph = graph_6_on(root, Format::Six)?;
     let mut windows = root.items("layouts", |json, path| {
-        saved_window(json, path, Format::SixOn, Layouts::Own)
+        saved_window(json, path, Format::Six, Layouts::Own)
     })?;
     for window in &mut windows {
         window.saved.panels = crate::panels_of(&graph, window.saved.key);
     }
     check_windows(&saved_of(&windows)).map_err(ReadError::Windows)?;
-    let windows = adopt(&mut graph, windows, &root.path("layouts"))?;
+    let mut windows = adopt(&mut graph, windows, &root.path("layouts"))?;
+    place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     let workspace = Workspace {
         graph,
         windows,
@@ -273,8 +278,8 @@ fn renumber(node: &mut LayoutNode, ids: &BTreeMap<ChartId, ChartId>) {
     }
 }
 
-/// The graph of version 6 and later.
-fn graph_6_on(root: &Object<'_>) -> Result<SavedGraph, ReadError> {
+/// The graph of version 6 and later, read in `format`.
+fn graph_6_on(root: &Object<'_>, format: Format) -> Result<SavedGraph, ReadError> {
     let owned_nodes = root.items("nodes", owned_node)?;
     let owners = owned_nodes
         .iter()
@@ -284,7 +289,7 @@ fn graph_6_on(root: &Object<'_>) -> Result<SavedGraph, ReadError> {
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: owned_nodes.into_iter().map(|(node, _)| node).collect(),
         connections: root.items("connections", connection_2)?,
-        drawings: root.items("drawings", drawing)?,
+        drawings: root.items("drawings", |json, path| drawing(json, path, format))?,
         windows: unique(
             root.items("windows", |json, path| {
                 id_below_bound(json, path).map(|id| (WindowId(id), ()))
@@ -307,7 +312,7 @@ fn graph_6_on(root: &Object<'_>) -> Result<SavedGraph, ReadError> {
         series: root.items("series", |json, path| {
             saved_series(&Object::new(json, path)?)
         })?,
-        history: saved_history(root, Format::SixOn)?,
+        history: saved_history(root, format)?,
     })
 }
 
@@ -317,8 +322,10 @@ enum Format {
     /// Versions 1 to 5: descriptions have no settings version, a window lists its panels, and
     /// the history has no edits of windows, charts, owners, layers or series and no app edits.
     BeforeSix,
-    /// Version 6 and later.
-    SixOn,
+    /// Version 6.
+    Six,
+    /// Version 7, whose drawings may have a placement (#421).
+    Seven,
 }
 
 /// Whose ids a file's layouts have.
@@ -387,7 +394,7 @@ fn owned_node(json: &Json, path: String) -> Result<(SavedNode, Option<Owner>), R
         None => None,
         Some(json) => Some(owner(json, node_object.path("owner"))?),
     };
-    Ok((node(json, path, Format::SixOn)?, owner))
+    Ok((node(json, path, Format::Six)?, owner))
 }
 
 /// What an owner must be.
@@ -554,7 +561,8 @@ fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
         }
     }
     windows.retain(|read| read.saved.layout.is_some() || !read.saved.panels.is_empty());
-    let windows = adopt(&mut graph, windows, &root.path("windows"))?;
+    let mut windows = adopt(&mut graph, windows, &root.path("windows"))?;
+    place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     let mut workspace = Workspace {
         graph,
         windows,
@@ -605,7 +613,8 @@ fn saved_window(
     };
     let panels = match (format, window.get("panels")) {
         (Format::BeforeSix, Some(_)) => window.items("panels", panel)?,
-        (Format::BeforeSix | Format::SixOn, None) | (Format::SixOn, Some(_)) => Vec::new(),
+        (Format::BeforeSix | Format::Six | Format::Seven, None)
+        | (Format::Six | Format::Seven, Some(_)) => Vec::new(),
     };
     let mut read = ReadWindow::new(SavedWindow::new(key, layout, panels));
     if let Some(json) = window.get("theme") {
@@ -707,12 +716,14 @@ fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
             Some(read)
         }
     };
+    let mut windows = adopt(
+        &mut graph,
+        window.into_iter().collect(),
+        &root.path("layout"),
+    )?;
+    place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     Ok(Workspace {
-        windows: adopt(
-            &mut graph,
-            window.into_iter().collect(),
-            &root.path("layout"),
-        )?,
+        windows,
         graph,
         shells: BTreeMap::new(),
     })
@@ -752,12 +763,14 @@ fn old_chart(
         ))
     });
     let mut graph = graph;
+    let mut windows = adopt(
+        &mut graph,
+        window.into_iter().collect(),
+        &root.path("viewport"),
+    )?;
+    place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     Ok(Workspace {
-        windows: adopt(
-            &mut graph,
-            window.into_iter().collect(),
-            &root.path("viewport"),
-        )?,
+        windows,
         graph,
         shells: BTreeMap::new(),
     })
@@ -773,7 +786,9 @@ fn graph(
         seed: root.field("seed", "an unsigned integer", as_u64)?,
         nodes: root.items("nodes", |json, path| node(json, path, Format::BeforeSix))?,
         connections: root.items("connections", connection)?,
-        drawings: root.items("drawings", drawing)?,
+        drawings: root.items("drawings", |json, path| {
+            drawing(json, path, Format::BeforeSix)
+        })?,
         windows: BTreeSet::new(),
         charts: BTreeMap::new(),
         owners: BTreeMap::new(),
@@ -803,7 +818,9 @@ fn node(json: &Json, path: String, format: Format) -> Result<SavedNode, ReadErro
     let kind = node.field("kind", "a string", as_string)?;
     let settings_version = match format {
         Format::BeforeSix => 1,
-        Format::SixOn => node.field("settings_version", "an unsigned 32-bit integer", as_u32)?,
+        Format::Six | Format::Seven => {
+            node.field("settings_version", "an unsigned 32-bit integer", as_u32)?
+        }
     };
     Ok(SavedNode {
         id: NodeId::from_index(id),
@@ -1106,7 +1123,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
     let edit = Object::new(json, path.clone())?;
     let kinds = match format {
         Format::BeforeSix => EDIT_KINDS,
-        Format::SixOn => EDIT_KINDS_6,
+        Format::Six | Format::Seven => EDIT_KINDS_6,
     };
     let node_id = |name: &str| {
         edit.field(name, "an unsigned integer", as_usize)
@@ -1140,7 +1157,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
         }
         "add-drawing" => Ok(SavedEdit::AddDrawing {
             id: drawing_id()?,
-            drawing: drawing(json, path)?,
+            drawing: drawing(json, path, format)?,
         }),
         "set-drawing" => Ok(SavedEdit::SetDrawing {
             id: drawing_id()?,
@@ -1149,7 +1166,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
         "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
         other => {
             let graph_edit = match format {
-                Format::SixOn => graph_edit(&edit, other),
+                Format::Six | Format::Seven => graph_edit(&edit, other),
                 Format::BeforeSix => None,
             };
             graph_edit.unwrap_or_else(|| {
@@ -1231,11 +1248,31 @@ fn app_edit(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {
     }))
 }
 
-fn drawing(json: &Json, path: String) -> Result<Drawing, ReadError> {
+/// A drawing: `tool`, `state` in hex and, from version 7 on, an optional `placement`. One
+/// without a placement gets [`UNPLACED`], which [`place_drawings`] replaces.
+fn drawing(json: &Json, path: String, format: Format) -> Result<Drawing, ReadError> {
     let drawing = Object::new(json, path)?;
+    let placement = match (format, drawing.get("placement")) {
+        (Format::Seven, Some(json)) => drawing_placement(json, drawing.path("placement"))?,
+        (Format::Seven, None) | (Format::BeforeSix | Format::Six, _) => UNPLACED,
+    };
     Ok(Drawing {
         tool: drawing.field("tool", "a string", as_string)?,
         state: drawing.field("state", "a string of hex digits", as_hex)?,
+        placement,
+    })
+}
+
+/// A drawing's placement: `chart`, below 2^53, `pane` and an optional `axis`, which is the
+/// pane's main axis when it is missing.
+fn drawing_placement(json: &Json, path: String) -> Result<DrawingPlacement, ReadError> {
+    let placement = Object::new(json, path)?;
+    Ok(DrawingPlacement {
+        chart: ChartId(bounded(&placement, "chart")?),
+        pane: PaneId(placement.field("pane", "an unsigned integer", as_u64)?),
+        axis: placement
+            .optional("axis", "an unsigned integer", as_u64)?
+            .map(AxisId),
     })
 }
 

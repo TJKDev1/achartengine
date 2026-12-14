@@ -1,15 +1,18 @@
 //! Tests of the editor: creating, selecting, dragging and deleting drawings, and undoing it.
 
-use super::{Editor, Response};
-use crate::tests::{at, frame};
+use super::{Editor, Plot, Response};
+use crate::tests::{CHART, PANE_0, at, charted, frame, plot};
 use crate::{Look, Tool, ToolError, Trendline, TrendlineState};
-use achart_core::{Drawing, DrawingId, Graph, Node, NodeDescription, NodeError};
+use achart_core::{
+    AxisId, ChartId, ChartState, Drawing, DrawingId, DrawingPlacement, Graph, Node,
+    NodeDescription, NodeError, PaneId, WindowId,
+};
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     WheelDelta, WheelEvent,
 };
-use achart_view::Target;
+use achart_view::{Frame, Target};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -64,7 +67,7 @@ impl Chart {
     fn new() -> Self {
         Self {
             editor: Editor::new(5.0),
-            graph: Graph::new(),
+            graph: charted(0),
             trendline: Trendline,
         }
     }
@@ -75,7 +78,8 @@ impl Chart {
         let mut chart = Self::new();
         let id = chart
             .graph
-            .add_drawing(line(at(100, 200.0), at(300, 400.0)));
+            .add_drawing(line(at(100, 200.0), at(300, 400.0)))
+            .unwrap();
         chart.graph.set_undo_limit(0);
         chart.graph.set_undo_limit(10);
         (chart, id)
@@ -83,7 +87,8 @@ impl Chart {
 
     fn send(&mut self, input: &Input) -> Result<Response, ToolError> {
         let tools: [&dyn Tool; 1] = [&self.trendline];
-        self.editor.handle(input, &mut self.graph, &tools, &frame())
+        self.editor
+            .handle(input, &mut self.graph, &tools, &plot(&frame()))
     }
 
     /// Sends each of `inputs`, which must all succeed, and returns the last response.
@@ -109,7 +114,9 @@ impl Chart {
 
     fn draw(&self) -> super::Layer {
         let tools: [&dyn Tool; 1] = [&self.trendline];
-        self.editor.draw(&self.graph, &tools, &frame()).unwrap()
+        self.editor
+            .draw(&self.graph, &tools, &plot(&frame()))
+            .unwrap()
     }
 }
 
@@ -123,6 +130,7 @@ fn line(start: crate::ChartPoint, end: crate::ChartPoint) -> Drawing {
             color: None,
         }
         .encode(),
+        placement: PANE_0,
     }
 }
 
@@ -233,7 +241,10 @@ fn grabbing_a_handle_moves_that_end_in_one_step() {
     ];
     assert_eq!(chart.send_all(&drag), Response::Used, "the editor's drag");
     let tools: [&dyn Tool; 1] = [&chart.trendline];
-    let layer = chart.editor.draw(&chart.graph, &tools, &frame()).unwrap();
+    let layer = chart
+        .editor
+        .draw(&chart.graph, &tools, &plot(&frame()))
+        .unwrap();
     assert_eq!(
         layer.shapes.get(2).map(|shape| shape.target),
         Some(Target::Handle {
@@ -333,10 +344,14 @@ fn a_press_away_from_the_selected_line_unselects_it() {
 #[test]
 fn a_line_its_tool_cannot_read_leaves_the_others_working() {
     let (mut chart, _) = Chart::with_line();
-    let broken = chart.graph.add_drawing(Drawing {
-        tool: Trendline::KIND.to_owned(),
-        state: vec![0xc3],
-    });
+    let broken = chart
+        .graph
+        .add_drawing(Drawing {
+            tool: Trendline::KIND.to_owned(),
+            state: vec![0xc3],
+            placement: PANE_0,
+        })
+        .unwrap();
     let layer = chart.draw();
     assert_eq!(layer.commands.len(), 1, "the good line draws");
     assert_eq!(
@@ -529,10 +544,14 @@ fn a_tool_the_editor_was_not_given_fails_or_is_skipped() {
         Err(ToolError::UnknownTool(String::from("fibonacci"))),
         "it can't create"
     );
-    chart.graph.add_drawing(Drawing {
-        tool: String::from("fibonacci"),
-        state: vec![1, 2, 3],
-    });
+    chart
+        .graph
+        .add_drawing(Drawing {
+            tool: String::from("fibonacci"),
+            state: vec![1, 2, 3],
+            placement: PANE_0,
+        })
+        .unwrap();
     assert_eq!(chart.draw().commands, vec![], "it isn't drawn");
 }
 
@@ -542,9 +561,12 @@ fn a_drawing_in_progress_needs_its_tool() {
     chart.send(&press(200.0, 700.0)).unwrap();
     let tools: [&dyn Tool; 0] = [];
     assert_eq!(
-        chart
-            .editor
-            .handle(&move_to(210.0, 700.0), &mut chart.graph, &tools, &frame()),
+        chart.editor.handle(
+            &move_to(210.0, 700.0),
+            &mut chart.graph,
+            &tools,
+            &plot(&frame())
+        ),
         Err(ToolError::UnknownTool(String::from("trendline"))),
         "the drag can't move it"
     );
@@ -553,10 +575,16 @@ fn a_drawing_in_progress_needs_its_tool() {
 #[test]
 fn the_draft_is_drawn_in_place_of_the_line() {
     let (mut chart, _) = Chart::with_line();
-    let second = chart.graph.add_drawing(line(at(0, 0.0), at(10, 10.0)));
+    let second = chart
+        .graph
+        .add_drawing(line(at(0, 0.0), at(10, 10.0)))
+        .unwrap();
     chart.send_all(&[press(200.0, 700.0), move_to(220.0, 700.0)]);
     let tools: [&dyn Tool; 1] = [&chart.trendline];
-    let layer = chart.editor.draw(&chart.graph, &tools, &frame()).unwrap();
+    let layer = chart
+        .editor
+        .draw(&chart.graph, &tools, &plot(&frame()))
+        .unwrap();
     let moved = chart
         .trendline
         .draw(
@@ -600,5 +628,262 @@ fn the_draft_is_drawn_in_place_of_the_line() {
             handle: 1
         }),
         "each line's shapes carry its id"
+    );
+}
+
+/// A frame like [`frame`] whose values run from 0 to 100, so value `v` is at y `1000 - 10v`.
+fn tenfold() -> Frame {
+    let mut tenfold = frame();
+    tenfold.y = achart_view::YScale::Linear(
+        achart_view::LinearScale::new(
+            achart_view::Span::new(0.0, 100.0),
+            achart_view::Span::new(1000.0, 0.0),
+        )
+        .unwrap(),
+    );
+    tenfold
+}
+
+/// [`line`] from `start` to `end` at `placement`.
+fn placed(
+    start: crate::ChartPoint,
+    end: crate::ChartPoint,
+    placement: DrawingPlacement,
+) -> Drawing {
+    Drawing {
+        placement,
+        ..line(start, end)
+    }
+}
+
+#[test]
+fn only_the_drawings_on_the_plots_pane_are_drawn_and_hit() {
+    let (mut chart, id) = Chart::with_line();
+    assert!(chart.graph.add_window(WindowId(1)));
+    let other_chart = ChartState {
+        symbol: String::new(),
+        timeframe: String::new(),
+        window: WindowId(1),
+    };
+    let other = chart.graph.add_chart(other_chart).unwrap();
+    let elsewhere = [
+        DrawingPlacement {
+            pane: PaneId(1),
+            ..PANE_0
+        },
+        DrawingPlacement {
+            chart: other,
+            ..PANE_0
+        },
+    ];
+    for placement in elsewhere {
+        chart
+            .graph
+            .add_drawing(placed(at(100, 200.0), at(300, 400.0), placement))
+            .unwrap();
+    }
+    let layer = chart.draw();
+    assert_eq!(layer.commands.len(), 1, "the line on pane 0 alone");
+    assert!(
+        layer.shapes.iter().all(|shape| match shape.target {
+            Target::Drawing(drawing) | Target::Handle { drawing, .. } => drawing == id,
+            Target::Series { .. } | Target::Control(_) => false,
+        }),
+        "and only its shapes"
+    );
+    let main = frame();
+    let theirs = Plot {
+        pane: PaneId(1),
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    let layer = chart.editor.draw(&chart.graph, &tools, &theirs).unwrap();
+    assert_eq!(layer.commands.len(), 1, "pane 1 has its own line");
+}
+
+#[test]
+fn a_drawing_on_an_axis_is_drawn_and_dragged_with_that_axis_frame() {
+    let mut chart = Chart::new();
+    let on_axis = DrawingPlacement {
+        axis: Some(AxisId(3)),
+        ..PANE_0
+    };
+    // At pixels (100, 800) to (300, 600) on the tenfold axis.
+    let id = chart
+        .graph
+        .add_drawing(placed(at(100, 20.0), at(300, 40.0), on_axis))
+        .unwrap();
+    let main = frame();
+    let axes = [(AxisId(3), tenfold())];
+    let with_axis = Plot {
+        axes: &axes,
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    let layer = chart.editor.draw(&chart.graph, &tools, &with_axis).unwrap();
+    let expected = chart
+        .trendline
+        .draw(
+            &chart.graph.drawing(id).unwrap().state,
+            &tenfold(),
+            Look::Plain,
+        )
+        .unwrap();
+    assert_eq!(layer.commands, expected.commands, "placed by axis 3");
+    let drag = [
+        press(300.0, 600.0),
+        move_to(300.0, 500.0),
+        release(300.0, 500.0),
+    ];
+    for input in &drag {
+        chart
+            .editor
+            .handle(input, &mut chart.graph, &tools, &with_axis)
+            .unwrap();
+    }
+    assert_eq!(
+        chart.lines(),
+        [TrendlineState {
+            start: at(100, 20.0),
+            end: at(300, 50.0),
+            color: None,
+        }],
+        "100 pixels up is 10 on axis 3"
+    );
+    assert_eq!(
+        chart.graph.drawing(id).map(|drawing| drawing.placement),
+        Some(on_axis),
+        "a drag keeps the placement"
+    );
+    let layer = chart
+        .editor
+        .draw(&chart.graph, &tools, &plot(&main))
+        .unwrap();
+    assert_eq!(layer.commands, [], "without axis 3's frame it isn't drawn");
+}
+
+#[test]
+fn a_gesture_whose_axis_goes_ends_without_an_edit() {
+    let mut chart = Chart::new();
+    let on_axis = DrawingPlacement {
+        axis: Some(AxisId(3)),
+        ..PANE_0
+    };
+    chart
+        .graph
+        .add_drawing(placed(at(100, 20.0), at(300, 40.0), on_axis))
+        .unwrap();
+    chart.graph.set_undo_limit(0);
+    chart.graph.set_undo_limit(10);
+    let main = frame();
+    let axes = [(AxisId(3), tenfold())];
+    let with_axis = Plot {
+        axes: &axes,
+        ..plot(&main)
+    };
+    let trendline = Trendline;
+    let tools: [&dyn Tool; 1] = [&trendline];
+    let pressed = chart
+        .editor
+        .handle(&press(300.0, 600.0), &mut chart.graph, &tools, &with_axis)
+        .unwrap();
+    assert_eq!(pressed, Response::Used, "the handle is grabbed");
+    assert_eq!(
+        chart.send(&move_to(300.0, 500.0)),
+        Ok(Response::Used),
+        "the plot has lost axis 3, which ends the drag"
+    );
+    assert_eq!(
+        chart.send(&release(300.0, 500.0)),
+        Ok(Response::Ignored),
+        "the gesture is over"
+    );
+    assert!(!chart.undo(), "no edit was made");
+    chart
+        .editor
+        .handle(&press(300.0, 600.0), &mut chart.graph, &tools, &with_axis)
+        .unwrap();
+    assert_eq!(
+        chart.send(&release(300.0, 500.0)),
+        Ok(Response::Used),
+        "a release without axis 3 ends the drag too"
+    );
+    assert!(!chart.undo(), "still no edit");
+    assert_eq!(chart.send(&move_to(310.0, 500.0)), Ok(Response::Ignored));
+}
+
+#[test]
+fn a_new_drawing_goes_on_the_plots_pane_and_main_axis() {
+    let mut chart = Chart::new();
+    chart.editor.arm(Trendline::KIND);
+    let main = frame();
+    let axes = [(AxisId(3), tenfold())];
+    let pane_2 = Plot {
+        pane: PaneId(2),
+        axes: &axes,
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    for input in [
+        press(100.0, 800.0),
+        move_to(300.0, 600.0),
+        release(300.0, 600.0),
+    ] {
+        chart
+            .editor
+            .handle(&input, &mut chart.graph, &tools, &pane_2)
+            .unwrap();
+    }
+    let placements: Vec<DrawingPlacement> = chart
+        .graph
+        .drawings()
+        .map(|(_, drawing)| drawing.placement)
+        .collect();
+    assert_eq!(
+        placements,
+        [DrawingPlacement {
+            chart: CHART,
+            pane: PaneId(2),
+            axis: None,
+        }],
+        "pane 2 of the chart, on its main axis"
+    );
+    assert_eq!(
+        chart.lines(),
+        [TrendlineState {
+            start: at(100, 200.0),
+            end: at(300, 400.0),
+            color: None,
+        }],
+        "placed by the main axis's frame"
+    );
+}
+
+#[test]
+fn a_new_drawing_on_a_chart_the_graph_lacks_is_not_added() {
+    let mut chart = Chart::new();
+    chart.editor.arm(Trendline::KIND);
+    let main = frame();
+    let gone = Plot {
+        chart: ChartId(9),
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    for input in [
+        press(100.0, 800.0),
+        move_to(300.0, 600.0),
+        release(300.0, 600.0),
+    ] {
+        chart
+            .editor
+            .handle(&input, &mut chart.graph, &tools, &gone)
+            .unwrap();
+    }
+    assert_eq!(chart.lines(), [], "nothing added");
+    assert_eq!(chart.editor.selected(), None, "nothing selected");
+    assert_eq!(
+        chart.editor.armed(),
+        Some(Trendline::KIND),
+        "the tool stays armed"
     );
 }

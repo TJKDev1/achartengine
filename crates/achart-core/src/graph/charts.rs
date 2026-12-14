@@ -4,7 +4,8 @@
 //! The journal records them, so a replay ends with the same charts, windows and owners, and the
 //! history takes them back in the order the user made them, with the node and drawing edits.
 //! Removing a chart or a window removes the nodes and series it owns in the same group, and
-//! removing a chart takes it out of the placements of the other series.
+//! removing a chart removes the drawings on it and takes it out of the placements of the other
+//! series.
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -35,9 +36,9 @@ impl Graph {
         true
     }
 
-    /// Removes window `id`, every chart in it, every node and series it or its charts own and
-    /// every settings layer scoped to any of them, as one undo step. Returns `false` if there is
-    /// no such window.
+    /// Removes window `id`, every chart in it with the drawings on them, every node and series
+    /// it or its charts own and every settings layer scoped to any of them, as one undo step.
+    /// Returns `false` if there is no such window.
     ///
     /// A window with charts, nodes, series or layers is removed in a group: the journal records
     /// the remove of each chart in order of id, as [`remove_chart`](Self::remove_chart) does
@@ -164,25 +165,31 @@ impl Graph {
         self.set_chart(id, changed)
     }
 
-    /// Removes chart `id`, every node and series it owns and every settings layer scoped to it
-    /// or its nodes, and takes it out of the placements of every other series, as one undo
-    /// step. Returns what the graph kept of the chart, or `None` if there is no such chart.
+    /// Removes chart `id`, every drawing on it, every node and series it owns and every
+    /// settings layer scoped to it or its nodes, and takes it out of the placements of every
+    /// other series, as one undo step. Returns what the graph kept of the chart, or `None` if
+    /// there is no such chart.
     ///
-    /// A chart that owns nodes or series, has series placed on it or has layers is removed in
-    /// a group: the journal records the remove of each series it owns, then a
-    /// [`set_series`](Self::set_series) of each other series placed on it, both in the graph's
-    /// order, then the remove of each node it owns in order of id, then of each of the chart's
-    /// layers in order of key, then the remove of the chart. An undo puts the chart back first,
-    /// then its layers and nodes, the placements on it and the series it owned.
+    /// A chart that has drawings, owns nodes or series, has series placed on it or has layers
+    /// is removed in a group: the journal records the remove of each drawing on it in drawing
+    /// order, then of each series it owns, then a [`set_series`](Self::set_series) of each
+    /// other series placed on it, both in the graph's order, then the remove of each node it
+    /// owns in order of id, then of each of the chart's layers in order of key, then the remove
+    /// of the chart. An undo puts the chart back first, then its layers and nodes, the
+    /// placements on it, the series it owned and its drawings.
     pub fn remove_chart(&mut self, id: ChartId) -> Option<ChartState> {
         let nodes = self.owned_by(Owner::Chart(id));
         let scope = LayerScope::Chart(id);
         if !self.charts.contains_key(&id)
-            || (nodes.is_empty() && !self.chart_has_series(id) && !self.has_layers_scoped(scope))
+            || (nodes.is_empty()
+                && !self.chart_has_series(id)
+                && !self.chart_has_drawings(id)
+                && !self.has_layers_scoped(scope))
         {
             return self.remove_unowning_chart(id);
         }
         self.begin_group();
+        self.remove_drawings_where(|drawing| drawing.placement.chart == id);
         self.clear_chart_from_series(id);
         for node in nodes {
             self.remove(node);
@@ -306,10 +313,12 @@ impl Graph {
 
     /// Removes chart `id` and records the edit, for [`remove_chart`](Self::remove_chart) and
     /// for an undo or a replay of a remove. Returns `None`, changing nothing, if there is no
-    /// such chart, it owns a node or a series, a series is placed on it or it has a layer.
+    /// such chart, it owns a node or a series, a series or a drawing is on it or it has a
+    /// layer.
     pub(super) fn remove_unowning_chart(&mut self, id: ChartId) -> Option<ChartState> {
         if self.owners.values().any(|&owner| owner == Owner::Chart(id))
             || self.chart_has_series(id)
+            || self.chart_has_drawings(id)
             || self.has_layers_scoped(LayerScope::Chart(id))
         {
             return None;

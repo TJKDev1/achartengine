@@ -8,9 +8,9 @@ use core::fmt::Write as _;
 
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
-    AppEdit, ChartState, Connection, Drawing, DrawingId, Edge, LayerScope, NodeId, OutputPort,
-    Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Series,
-    SeriesId, SettingsLayer, WindowId,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, Edge, LayerScope,
+    NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedSeries, Series, SeriesId, SettingsLayer, WindowId,
 };
 use achart_view::{
     AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
@@ -482,11 +482,26 @@ fn span_json(span: Span) -> Json {
     object([("start", float(span.start)), ("end", float(span.end))])
 }
 
+/// A drawing: its `tool`, its `state` in hex and its `placement`.
 fn drawing(drawing: &Drawing) -> Json {
     object([
         ("tool", Json::Str(drawing.tool.clone())),
         ("state", Json::Str(hex(&drawing.state))),
+        ("placement", drawing_placement(drawing.placement)),
     ])
+}
+
+/// A drawing's placement: `chart`, `pane` and `axis`, which is left out for the pane's main
+/// axis (#421).
+fn drawing_placement(placement: DrawingPlacement) -> Json {
+    let mut placed = members([
+        ("chart", number(placement.chart.0)),
+        ("pane", number(placement.pane.0)),
+    ]);
+    if let Some(axis) = placement.axis {
+        placed.push(("axis".into(), number(axis.0)));
+    }
+    Json::Object(placed)
 }
 
 /// An `f64` as a JSON number with a decimal point or an exponent, which reads back to the same

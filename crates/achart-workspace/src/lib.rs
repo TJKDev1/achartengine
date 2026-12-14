@@ -212,6 +212,19 @@
 //! - `drawings` are the graph's drawings in the order they are drawn (ADR 0038). A drawing's
 //!   state is its tool's MessagePack bytes, in hex, which the engine keeps without reading, as
 //!   it does a node's settings. A drawing's id isn't written: a load numbers the drawings again.
+//!   From version 7 on a drawing has a `placement` (#421): its `chart`, below 2^53, its `pane`
+//!   and its `axis`, which is left out for the pane's main axis. A drawing in the history's
+//!   `add-drawing` has one too.
+//! - A file has a placement on every drawing or on none, in the history too: a read refuses one
+//!   with some of each. Versions 1 to 6, and version 7 files written before #421, have none,
+//!   and a read places every drawing on the first chart, in reading order, of the layout with
+//!   the lowest key, on that chart's top pane and the pane's main axis; a file without a layout
+//!   gets a window of one chart with the default panes for them, numbered after every window
+//!   and chart the graph has or its history names. Before #421 removing a chart left its
+//!   drawings, so a read puts a `remove-drawing` of each drawing on the chart right before each
+//!   `remove-chart` of it in the history, as a live graph records a close; a history this
+//!   doesn't fit, such as one that puts a drawing back while its chart is gone, fails the check
+//!   a load makes, which drops it and says so.
 //! - `history` is the undo history (ADR 0045): the steps to undo and to redo, the latest last,
 //!   each a list of the edits that take it back or make it again. An edit's `edit` member is
 //!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
@@ -230,8 +243,9 @@
 //!   `to`). An app edit's bytes are the app's: the engine keeps them as they are and can't
 //!   renumber ids inside them, so an app puts a version of its own in them. `achart-desktop`'s
 //!   windows start theirs with `achart-desktop.layouts.1`, from version 7 on.
-//! - Version 7 adds no member to version 6. A host drops each series' placement on a pane its
-//!   chart's layout doesn't have, and reports it ([`Workspace::drop_missing_panes`]).
+//! - Version 7 adds a drawing's `placement` to version 6. A host drops each series' placement
+//!   and each drawing on a pane its chart's layout doesn't have, and reports them
+//!   ([`Workspace::drop_missing_panes`]).
 
 #![no_std]
 
@@ -247,8 +261,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
-use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
+use achart_core::{DroppedDrawing, Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
+use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, PaneId, ViewportError};
 
 pub use json::SyntaxError;
 pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
@@ -579,12 +593,16 @@ impl Workspace {
             .collect()
     }
 
-    /// Drops each series' placement on a pane that its chart's layout doesn't have, and returns
-    /// them, in the order of the series and of each series' placements, with
-    /// [`Missing::Pane`]. A host calls it before it loads the graph, whose load drops the
-    /// placements on a chart that is gone (ADR 0065, ADR 0066). A chart in no layout, as in a
-    /// headless run, keeps its placements, since nothing says which panes it has.
-    pub fn drop_missing_panes(&mut self) -> Vec<Unplaced> {
+    /// Drops each series' placement and each drawing on a pane that its chart's layout doesn't
+    /// have, and returns them with [`Missing::Pane`]: the placements in the order of the series
+    /// and of each series' placements, and the drawings in drawing order. A host calls it before
+    /// it loads the graph, whose load drops the placements and the drawings on a chart that is
+    /// gone (ADR 0065, ADR 0066, #421). A chart in no layout, as in a headless run, keeps its
+    /// placements and its drawings, since nothing says which panes it has.
+    ///
+    /// The drawings go as [`SavedGraph::take_drawings`] takes them, so the history names the
+    /// others by their new numbers, and a load drops a history that names one dropped as there.
+    pub fn drop_missing_panes(&mut self) -> MissingPanes {
         let panes: BTreeMap<ChartId, BTreeSet<_>> = self
             .windows
             .iter()
@@ -592,15 +610,18 @@ impl Workspace {
             .flat_map(ChartLayout::charts)
             .map(|(id, chart)| (id, chart.panes.panes().iter().map(|pane| pane.id).collect()))
             .collect();
-        let mut unplaced = Vec::new();
+        let gone = |chart: ChartId, pane: PaneId| {
+            panes
+                .get(&chart)
+                .is_some_and(|panes: &BTreeSet<PaneId>| !panes.contains(&pane))
+        };
+        let mut placements = Vec::new();
         for saved in &mut self.graph.series {
             let series = saved.id;
             saved.series.placements.retain(|&placement| {
-                let gone = panes
-                    .get(&placement.chart)
-                    .is_some_and(|panes| !panes.contains(&placement.pane));
+                let gone = gone(placement.chart, placement.pane);
                 if gone {
-                    unplaced.push(Unplaced {
+                    placements.push(Unplaced {
                         series,
                         placement,
                         missing: Missing::Pane,
@@ -609,8 +630,29 @@ impl Workspace {
                 !gone
             });
         }
-        unplaced
+        let drawings = self
+            .graph
+            .take_drawings(|drawing| gone(drawing.placement.chart, drawing.placement.pane))
+            .into_iter()
+            .map(|drawing| DroppedDrawing {
+                drawing,
+                missing: Missing::Pane,
+            })
+            .collect();
+        MissingPanes {
+            placements,
+            drawings,
+        }
     }
+}
+
+/// What [`Workspace::drop_missing_panes`] dropped because its pane is gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MissingPanes {
+    /// The series' placements, in the order of the series and of each series' placements.
+    pub placements: Vec<Unplaced>,
+    /// The drawings, in drawing order.
+    pub drawings: Vec<DroppedDrawing>,
 }
 
 /// `layout` as `workspace.json` writes a window's `layout`, for an app that keeps layouts in
