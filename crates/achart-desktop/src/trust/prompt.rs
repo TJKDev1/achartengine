@@ -347,8 +347,9 @@ impl PermissionPrompt {
     }
 
     /// Applies `input` to the prompt drawn by [`draw`](Self::draw) with `theme` in a window of
-    /// `size` and its text measured by `measure`, and says whether the prompt changed: a click on a control, a wheel that scrolls the
-    /// list, or Escape, which refuses, or goes back from confirming live orders.
+    /// `size` and its text measured by `measure`, and says whether the prompt changed: a click
+    /// on a control, a wheel that scrolls the list, or Escape, which refuses, or goes back from
+    /// confirming live orders.
     ///
     /// Enter doesn't approve: a key the user may press for another window mustn't grant
     /// anything.

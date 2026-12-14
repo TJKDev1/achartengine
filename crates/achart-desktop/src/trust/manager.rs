@@ -147,8 +147,8 @@ impl PluginManager {
     }
 
     /// Applies `input` to the manager drawn by [`draw`](Self::draw) with `theme` in a window of
-    /// `size` and its text measured by `measure`: a click on a button, a wheel that scrolls the list, or Escape, which goes
-    /// back from asking about a removal.
+    /// `size` and its text measured by `measure`: a click on a button, a wheel that scrolls the
+    /// list, or Escape, which goes back from asking about a removal.
     pub fn input(
         &mut self,
         input: &Input,

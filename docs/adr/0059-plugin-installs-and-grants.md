@@ -121,9 +121,9 @@ must land inside a control. The screens were first laid out by an estimate of 0.
 character; since #305 they are drawn with `achart-ui` and measure their text with the
 frontend's shaper, so text wraps where it runs out of room and a button is as wide as its label
 ([ADR 0063](0063-panel-role-and-achart-ui.md)). A column that doesn't fit scrolls with the wheel
-and says so. A window too small to show each row and
-button whole at some scroll, or a confirmation whose text doesn't fit, shows only a note asking
-for a larger window, with nothing to click, so the user can't approve what they haven't seen.
+and says so. A window too small to show each row and button whole at some scroll, or a
+confirmation whose text doesn't fit, shows only a note asking for a larger window, with nothing
+to click, so the user can't approve what they haven't seen.
 
 **Hit-testing.** `achart_view::Target` gains `Control(ControlId)`, which wins over handles,
 drawings and series rows because a control is drawn over the chart.

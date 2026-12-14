@@ -526,6 +526,45 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
 }
 
 #[test]
+#[expect(clippy::float_cmp, reason = "the test needs the edge to the bit")]
+fn a_control_overflows_only_past_the_slack() {
+    let theme = Theme::default();
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+    let tree = super::button_row(&close).0;
+    let mut panel = Panel::new(&theme, &Halves, size(600, 400), 0.0);
+    // The fake measurer gives whole pixels, so the button's right edge is exact.
+    let wide = panel.lay(&tree, 600.0, &[ControlId(1)]);
+    let button = wide
+        .controls
+        .first()
+        .map_or(0.0, |(_, rect)| rect.x + rect.width);
+    assert!(!wide.overflows, "a wide column");
+    // The column `SLACK` narrower than the button, to the bit.
+    let mut width = button - super::SLACK;
+    while width + super::SLACK > button {
+        width = width.next_down();
+    }
+    while width + super::SLACK < button {
+        width = width.next_up();
+    }
+    assert_eq!(width + super::SLACK, button, "{width}");
+    let at = |width: f32, panel: &mut Panel<'_>| {
+        let laid = panel.lay(&tree, width, &[ControlId(1)]);
+        let right = laid
+            .controls
+            .first()
+            .map_or(0.0, |(_, rect)| rect.x + rect.width);
+        assert_eq!(right, button, "the button keeps its width at {width}");
+        laid.overflows
+    };
+    assert!(!at(width, &mut panel), "exactly the slack past the column");
+    assert!(
+        at(width.next_down(), &mut panel),
+        "a bit more than the slack"
+    );
+}
+
+#[test]
 fn a_screen_that_doesnt_scroll_must_fit_whole() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
