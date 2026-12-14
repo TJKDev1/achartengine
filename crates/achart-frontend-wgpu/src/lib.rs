@@ -17,6 +17,11 @@
 //! A [`TextMeasurer`] measures text with the same shaper and font, for a host that lays out
 //! text before it draws, such as with the widget library.
 //!
+//! A [`Tessellator`] builds the triangles and vertex bytes the renderer uploads, without a GPU.
+//! The renderer uses one itself, so counting it counts the renderer's CPU work. A
+//! [`TextureRenderer`] draws into a texture instead of a window, for benchmarks now and for
+//! rendering a chart to an image later (ADR 0070).
+//!
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
 mod frame;
@@ -24,11 +29,13 @@ mod input;
 mod measure;
 mod mesh;
 mod renderer;
+mod tessellator;
 mod text;
 
 pub use input::InputTranslator;
 pub use measure::TextMeasurer;
-pub use renderer::{Gpu, WindowRenderer};
+pub use renderer::{Gpu, TextureRenderer, WindowRenderer};
+pub use tessellator::Tessellator;
 
 use core::fmt;
 
@@ -56,6 +63,14 @@ pub enum RendererError {
     DrawListTooLarge,
     /// The font built into the renderer didn't load.
     FontUnreadable,
+    /// A [`TextureRenderer`]'s texture would be `width` by `height` pixels, which is empty or
+    /// larger than the GPU's textures go.
+    TextureSize {
+        /// The width asked for.
+        width: u32,
+        /// The height asked for.
+        height: u32,
+    },
 }
 
 impl fmt::Display for RendererError {
@@ -70,6 +85,10 @@ impl fmt::Display for RendererError {
             Self::SurfaceInvalid => write!(f, "wgpu rejected the window's next frame"),
             Self::DrawListTooLarge => write!(f, "the draw list doesn't fit in one vertex buffer"),
             Self::FontUnreadable => write!(f, "the built-in font didn't load"),
+            Self::TextureSize { width, height } => write!(
+                f,
+                "a texture of {width} by {height} pixels is empty or larger than the GPU allows"
+            ),
         }
     }
 }
@@ -83,6 +102,7 @@ impl std::error::Error for RendererError {
             Self::UnsupportedSurface
             | Self::SurfaceLost
             | Self::DeviceLost
+            | Self::TextureSize { .. }
             | Self::SurfaceInvalid
             | Self::DrawListTooLarge
             | Self::FontUnreadable => None,

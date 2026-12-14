@@ -89,6 +89,8 @@ declare -A allowed=(
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
   [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-series achart-view"
+  # The benchmark scenarios (ADR 0070): never published, so they may use any crate.
+  [achart-bench]="achart-abi achart-chart achart-core achart-draw achart-frontend-canvas achart-frontend-wgpu achart-host achart-host-wasmtime achart-indicators achart-market-series achart-series achart-sources achart-tools achart-view achart-workspace"
 )
 
 # crate -> space-separated patterns that no crate in its resolved dependency tree may match.

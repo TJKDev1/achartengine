@@ -8,6 +8,9 @@ pub achart_frontend_wgpu::RendererError::NoAdapter(wgpu_types::adapter::RequestA
 pub achart_frontend_wgpu::RendererError::NoDevice(wgpu::api::device::RequestDeviceError)
 pub achart_frontend_wgpu::RendererError::SurfaceInvalid
 pub achart_frontend_wgpu::RendererError::SurfaceLost
+pub achart_frontend_wgpu::RendererError::TextureSize
+pub achart_frontend_wgpu::RendererError::TextureSize::height: u32
+pub achart_frontend_wgpu::RendererError::TextureSize::width: u32
 pub achart_frontend_wgpu::RendererError::UnsupportedSurface
 impl core::error::Error for achart_frontend_wgpu::RendererError
 pub fn achart_frontend_wgpu::RendererError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
@@ -57,6 +60,21 @@ impl core::marker::Unpin for achart_frontend_wgpu::InputTranslator
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::InputTranslator
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::InputTranslator
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::InputTranslator
+pub struct achart_frontend_wgpu::Tessellator
+impl achart_frontend_wgpu::Tessellator
+pub fn achart_frontend_wgpu::Tessellator::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::Tessellator::vertex_bytes(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command], u32, u32) -> alloc::vec::Vec<u8>
+impl core::fmt::Debug for achart_frontend_wgpu::Tessellator
+pub fn achart_frontend_wgpu::Tessellator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::Tessellator
+impl core::marker::Freeze for achart_frontend_wgpu::Tessellator
+impl core::marker::Move for achart_frontend_wgpu::Tessellator
+impl core::marker::Send for achart_frontend_wgpu::Tessellator
+impl core::marker::Sync for achart_frontend_wgpu::Tessellator
+impl core::marker::Unpin for achart_frontend_wgpu::Tessellator
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::Tessellator
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::Tessellator
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::Tessellator
 pub struct achart_frontend_wgpu::TextMeasurer
 impl achart_frontend_wgpu::TextMeasurer
 pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
@@ -73,6 +91,21 @@ impl core::marker::Unpin for achart_frontend_wgpu::TextMeasurer
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextMeasurer
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
 impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
+pub struct achart_frontend_wgpu::TextureRenderer
+impl achart_frontend_wgpu::TextureRenderer
+pub fn achart_frontend_wgpu::TextureRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::TextureRenderer::new(u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
+impl core::fmt::Debug for achart_frontend_wgpu::TextureRenderer
+pub fn achart_frontend_wgpu::TextureRenderer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::TextureRenderer
+impl core::marker::Freeze for achart_frontend_wgpu::TextureRenderer
+impl core::marker::Move for achart_frontend_wgpu::TextureRenderer
+impl core::marker::Send for achart_frontend_wgpu::TextureRenderer
+impl core::marker::Sync for achart_frontend_wgpu::TextureRenderer
+impl core::marker::Unpin for achart_frontend_wgpu::TextureRenderer
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextureRenderer
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextureRenderer
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextureRenderer
 pub struct achart_frontend_wgpu::WindowRenderer
 impl achart_frontend_wgpu::WindowRenderer
 pub fn achart_frontend_wgpu::WindowRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>

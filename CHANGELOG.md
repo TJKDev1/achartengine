@@ -226,6 +226,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   need a new arm. `WindowRenderer::new` takes the display the windows are on first, such as
   winit's `ActiveEventLoop::owned_display_handle`, since the GPU holds it as long as it lives
   and a window held there stayed on screen after it closed (#249).
+- **frontend-wgpu:** `RendererError` has a `TextureSize` variant, so exhaustive matches on it
+  need a new arm (#409).
 - **workspace, desktop:** `workspace.json` is format version 6. It saves the graph's windows,
   charts, owners, series and settings layers, each description's settings version, and the
   history's edits of them and app edits. The app's windows move from `windows` to `layouts`
@@ -625,6 +627,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   network's responses on before it runs the catalogs, and closing a catalog closes its
   connections. The catalog test plugin asks for `user-hosts` and fetches the URL in its `url`
   setting (#430, ADR 0067, ADR 0072).
+- **frontend-wgpu:** `Tessellator` builds the triangles and vertex bytes of a draw list on the
+  CPU, and `WindowRenderer` draws through one, so benchmarks can count a frame's frontend work
+  under Valgrind. `TextureRenderer` draws into a texture on the GPU without a window, for
+  benchmarks that time a frame up to `Queue::submit`. It refuses an empty texture or one larger
+  than the GPU allows with `RendererError::TextureSize` (#409, ADR 0070).
 
 ### Changed
 
@@ -682,3 +689,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 - The workspace, strict lints and CI. CI also checks the crates build for `wasm32`, snapshots
   each crate's public API and runs mutation tests.
+- `achart-bench` holds the scenarios of ADR 0070's budgets once, timed with criterion
+  (`benches/times.rs`) and counted with gungraun on Linux (`benches/counts.rs`): frames, crosshair
+  moves, graph steps, dataset edits, settings resolution, workspace open and save, series, both
+  frontends' work per draw command, ABI messages and plugin calls of every role that exists.
+  `bench/budgets.toml` lists every time and memory budget, and `scripts/check-budgets.sh`
+  compares criterion's medians with them before a release. `scripts/public-api.sh` leaves out
+  crates with `publish = false` (#408, #409, #410).

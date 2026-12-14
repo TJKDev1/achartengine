@@ -1,0 +1,44 @@
+[package]
+name = "achart-bench"
+description = "The engine's benchmark scenarios, timed with criterion and counted with gungraun (ADR 0070)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+achart-abi = { path = "../crates/achart-abi" }
+achart-chart = { path = "../crates/achart-chart" }
+achart-core = { path = "../crates/achart-core" }
+achart-draw = { path = "../crates/achart-draw" }
+achart-frontend-canvas = { path = "../crates/achart-frontend-canvas" }
+achart-frontend-wgpu = { path = "../crates/achart-frontend-wgpu" }
+achart-host = { path = "../crates/achart-host" }
+achart-host-wasmtime = { path = "../crates/achart-host-wasmtime" }
+achart-indicators = { path = "../plugins/indicators" }
+achart-market-series = { path = "../plugins/market-series" }
+achart-series = { path = "../crates/achart-series" }
+achart-tools = { path = "../crates/achart-tools" }
+achart-sources = { path = "../plugins/sources" }
+achart-view = { path = "../crates/achart-view" }
+achart-workspace = { path = "../crates/achart-workspace" }
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gungraun = "0.20.1"
+
+[[bench]]
+name = "times"
+harness = false
+
+[[bench]]
+name = "counts"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,142 @@
+//! Drawing into a texture of the renderer's own, without a window.
+
+use achart_draw::Command;
+use achart_draw::theme::Theme;
+
+use super::{Gpu, Painter};
+use crate::RendererError;
+use crate::frame::Device;
+
+/// The format the texture stores: sRGB bytes as they are, as a window's surface does.
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// Draws draw lists into a texture on the GPU, with the same pipeline, tessellator and glyph
+/// atlas a [`WindowRenderer`](crate::WindowRenderer) draws a window with.
+///
+/// It needs no window. A benchmark times a frame on the real GPU up to the point where the
+/// frame is handed to it (ADR 0070), and an app will render a chart to an image with it (#264).
+/// The texture isn't read back yet.
+#[derive(Debug)]
+pub struct TextureRenderer {
+    painter: Painter,
+    view: wgpu::TextureView,
+    width: u32,
+    height: u32,
+}
+
+impl TextureRenderer {
+    /// Opens the GPU and makes a texture `width` by `height` pixels to draw into. This blocks
+    /// until the GPU is ready.
+    ///
+    /// # Errors
+    ///
+    /// [`RendererError::TextureSize`] if a side is 0 or larger than the GPU's textures go, and
+    /// otherwise if wgpu finds no adapter or can't open a device, or the built-in font doesn't
+    /// load.
+    pub fn new(width: u32, height: u32) -> Result<Self, RendererError> {
+        let wrong_size = RendererError::TextureSize { width, height };
+        if width == 0 || height == 0 {
+            return Err(wrong_size);
+        }
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let gpu = pollster::block_on(Gpu::open(instance, None))?;
+        let largest = gpu.device.limits().max_texture_dimension_2d;
+        if width > largest || height > largest {
+            return Err(wrong_size);
+        }
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(super::LABEL),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Ok(Self {
+            painter: Painter::new(gpu, FORMAT)?,
+            view,
+            width,
+            height,
+        })
+    }
+
+    /// Draws one frame into the texture, as [`WindowRenderer::draw`](crate::WindowRenderer::draw)
+    /// draws one into a window, and returns once it is submitted to the GPU's queue. Work the GPU
+    /// finished since the last frame is cleaned up first, without waiting for any.
+    ///
+    /// # Errors
+    ///
+    /// [`RendererError::DeviceLost`] once the GPU device is gone, and
+    /// [`RendererError::DrawListTooLarge`] if the draw list doesn't fit on the GPU.
+    pub fn draw(&mut self, theme: &Theme, commands: &[Command]) -> Result<(), RendererError> {
+        if self.painter.gpu.device_state() == Device::Lost {
+            return Err(RendererError::DeviceLost);
+        }
+        // Frees the buffers of frames the GPU has finished, without waiting for any. It doesn't
+        // hold the next frame back while the GPU is behind, as a window's surface does.
+        let _status = self.painter.gpu.device.poll(wgpu::PollType::Poll);
+        let triangles = self
+            .painter
+            .prepare(theme, commands, self.width, self.height)?;
+        self.painter.submit(&self.view, theme, &triangles);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use achart_draw::theme::{ColorToken, Mode, Theme};
+    use achart_draw::{Command, Rect};
+
+    use super::TextureRenderer;
+    use crate::RendererError;
+
+    #[test]
+    fn an_empty_texture_is_refused_before_the_gpu_opens() {
+        for (width, height) in [(0, 10), (10, 0)] {
+            assert!(
+                matches!(
+                    TextureRenderer::new(width, height),
+                    Err(RendererError::TextureSize { .. })
+                ),
+                "{width} by {height}"
+            );
+        }
+    }
+
+    /// Draws a rectangle into a texture, on a machine with a GPU. CI's runners have none, so
+    /// the test does nothing where no adapter opens.
+    #[test]
+    fn a_frame_draws_into_the_texture_where_there_is_a_gpu() {
+        let mut renderer = match TextureRenderer::new(64, 32) {
+            Ok(renderer) => renderer,
+            Err(RendererError::NoAdapter(_) | RendererError::NoDevice(_)) => return,
+            Err(error) => panic!("{error}"),
+        };
+        let rect = Command::FillRects {
+            color: ColorToken::Line.into(),
+            rects: vec![Rect {
+                x: 4.0,
+                y: 4.0,
+                width: 16.0,
+                height: 8.0,
+            }],
+        };
+        renderer.draw(&Theme::new(Mode::Dark), &[rect]).unwrap();
+        assert!(
+            matches!(
+                TextureRenderer::new(u32::MAX, 32),
+                Err(RendererError::TextureSize { .. })
+            ),
+            "wider than the GPU's textures"
+        );
+    }
+}

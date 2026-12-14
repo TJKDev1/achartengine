@@ -100,6 +100,15 @@ pub(crate) fn triangles(
     mesh.finish()
 }
 
+/// A surface size in pixels as the `f32` the mesh works in.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "surfaces are far smaller than 2^24 pixels, where f32 starts to round"
+)]
+pub(crate) const fn pixels(size: u32) -> f32 {
+    size as f32
+}
+
 /// The bytes of `vertices` laid out as the pipeline reads them.
 pub(crate) fn to_bytes(vertices: &[Vertex]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(vertices.len().saturating_mul(VERTEX_SIZE));
