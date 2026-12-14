@@ -15,7 +15,9 @@
 //! a workspace may be copied to another machine and compiled code is only good on this one.
 //!
 //! With `--install`, the demo shows the permission prompt for the plugin over every window, and
-//! installs it into `installed/` under the data folder if you approve it.
+//! installs it into `installed/` under the data folder if you approve it. E opens the moving
+//! average's settings form over the window, where you edit its settings in any layer of its
+//! stack.
 //!
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press Home
 //! to see every bar again. N opens another window on the same graph, and M moves the chart last
@@ -38,15 +40,17 @@ use std::{env, fs};
 use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
 use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
 use achart_desktop::{
-    APPEARANCE, Appearance, Beside, ChartWindow, Decision, DesktopError, FileStorage, Host, Keymap,
-    ModeSetting, MultiWindowApp, NewChart, Owner, PLUGINS_FOLDER, PermissionPrompt, PhysicalSize,
-    PluginFile, PluginFolder, Preferences, SavedWindow, ThemeFiles, ThemeOptions, ThemeStack,
-    WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text,
-    monotonic_clock, run_windows,
+    APPEARANCE, Appearance, Beside, ChartWindow, Cursor, Decision, DesktopError, FileStorage,
+    FormContext, FormEdit, Host, Keymap, LayerTarget, ModeSetting, MultiWindowApp, NewChart, Owner,
+    PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile, PluginFolder, Preferences,
+    SavedWindow, SettingsScreen, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
+    ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows,
+    chord_from_text, monotonic_clock, run_windows, target_label,
 };
-use achart_draw::input::Input;
+use achart_draw::input::{Input, TextEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Length, Paint, Point};
+use achart_host::View;
 use achart_host::settings_schema::{SettingsSchema, StaticSettingsSchema};
 use achart_host::{Commands, Keybinding, SettingsCodec, read_manifest, read_settings_schema};
 use achart_series::{Histogram, Line};
@@ -73,6 +77,8 @@ const SAVE: &str = "save";
 const NEW_WINDOW: &str = "new-window";
 /// The demo's command that moves the chart last clicked into another window.
 const MOVE_CHART: &str = "move-chart";
+/// The demo's command that opens the moving average's settings form.
+const EDIT_SETTINGS: &str = "edit-settings";
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1).peekable();
@@ -109,6 +115,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let demo = Demo {
         walk,
+        sma,
+        form: None,
         windows,
         charts,
         data,
@@ -349,13 +357,14 @@ fn node_of(host: &Host, plugin: &str) -> Result<NodeId, Box<dyn Error>> {
 }
 
 /// The demo's commands, which it declares as a plugin does: T switches the theme, Ctrl+S
-/// saves the workspace, N opens a window and M moves a chart.
+/// saves the workspace, N opens a window, M moves a chart and E edits the average's settings.
 fn app_commands() -> Result<Commands, String> {
     let commands = [
         (TOGGLE_THEME, "Switch between light and dark", "t"),
         (SAVE, "Save the workspace", "control+s"),
         (NEW_WINDOW, "Open another window", "n"),
         (MOVE_CHART, "Move the chart into the next window", "m"),
+        (EDIT_SETTINGS, "Edit the moving average's settings", "e"),
     ];
     let mut keybindings = Vec::new();
     for (id, _, text) in commands {
@@ -494,6 +503,10 @@ impl Charts {
 /// a plugin being installed.
 struct Demo {
     walk: NodeId,
+    /// The moving average, whose settings form E opens.
+    sma: NodeId,
+    /// The moving average's settings form, while it is open.
+    form: Option<Form>,
     windows: Windows,
     /// What each chart shows.
     charts: Charts,
@@ -516,6 +529,58 @@ struct Demo {
     install: Option<Install>,
     /// What became of the install, shown at the bottom of each window.
     status: Option<String>,
+}
+
+/// A settings form that is open: the layers of the node's stack, the one it edits, and what
+/// the form keeps.
+struct Form {
+    stack: Vec<LayerTarget>,
+    labels: Vec<String>,
+    target: usize,
+    screen: SettingsScreen,
+    /// The pointer's cursor over it.
+    cursor: Cursor,
+    /// The focused field's caret, where the input method's window goes.
+    text_area: Option<TextArea>,
+}
+
+impl Form {
+    /// The form of `node`'s settings, editing the node's own layer.
+    fn open(host: &Host, node: NodeId) -> Result<Self, Box<dyn Error>> {
+        let stack = host.settings_stack(Subject::Node(node))?;
+        let target = stack
+            .iter()
+            .rposition(|layer| matches!(layer.scope, TargetScope::Node(_)))
+            .unwrap_or(0);
+        Ok(Self {
+            labels: stack.iter().map(target_label).collect(),
+            stack,
+            target,
+            screen: SettingsScreen::new(),
+            cursor: Cursor::Arrow,
+            text_area: None,
+        })
+    }
+
+    /// Makes `edits` in the host, and says whether the form should close.
+    fn make(&mut self, host: &mut Host, edits: Vec<FormEdit>) -> Result<bool, Box<dyn Error>> {
+        for edit in edits {
+            let Some(layer) = self.stack.get(self.target) else {
+                return Ok(true);
+            };
+            match edit {
+                FormEdit::Set { field, value } => {
+                    host.set_layer_value(layer, &field, Some(value))?
+                }
+                FormEdit::Reset { field } => host.set_layer_value(layer, &field, None)?,
+                FormEdit::Target(index) => self.target = index,
+                // The demo has no colour picker; the colour is typed.
+                FormEdit::PickColour { .. } => {}
+                FormEdit::Close => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
 }
 
 /// A plugin being installed, and its prompt.
@@ -575,6 +640,10 @@ impl Demo {
                 }
             }
             MOVE_CHART => self.move_focused_chart(host, window),
+            EDIT_SETTINGS => match Form::open(host, self.sma) {
+                Ok(form) => self.form = Some(form),
+                Err(error) => report(&format!("couldn't open the settings: {error}")),
+            },
             _ => return false,
         }
         true
@@ -675,9 +744,38 @@ impl MultiWindowApp for Demo {
         // The prompt covers every window and takes their events while it's open, so the charts
         // can't be used around it.
         if let Some(install) = &mut self.install {
-            let changed = install.prompt.input(input, &self.theme, size);
+            let changed = install
+                .prompt
+                .input(input, &self.theme, size, host.measurer());
             self.finish_install(host);
             return Ok(changed);
+        }
+        if let Some(form) = &mut self.form {
+            // The form covers the windows and takes their events while it's open.
+            let layer = form.stack.get(form.target).cloned();
+            let Some(layer) = layer else {
+                self.form = None;
+                return Ok(true);
+            };
+            let response = {
+                let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+                let built = built?;
+                let context = FormContext {
+                    form: &built,
+                    title: "Moving average",
+                    targets: &form.labels,
+                    target: form.target,
+                };
+                form.screen
+                    .input(&context, input, &self.theme, host.measurer())
+            };
+            form.cursor = response.cursor;
+            match form.make(host, response.edits) {
+                Ok(false) => {}
+                Ok(true) => self.form = None,
+                Err(error) => report(&format!("couldn't change the setting: {error}")),
+            }
+            return Ok(response.redraw);
         }
         if let Input::Key(key) = input {
             // A plugin's command is on the bus now, and reaches its nodes at the next step.
@@ -723,9 +821,7 @@ impl MultiWindowApp for Demo {
         for problem in series.take_problems() {
             report(&format!("{}: {}", problem.series, problem.kind));
         }
-        if let Some(install) = &self.install {
-            commands.extend(install.prompt.draw(&self.theme, size).commands);
-        }
+        // The status line goes under the prompt and the form, which cover the window.
         if let Some(status) = &self.status {
             // Window heights are far below where `f32` loses whole pixels.
             #[expect(clippy::cast_precision_loss, reason = "window heights fit in f32")]
@@ -738,6 +834,31 @@ impl MultiWindowApp for Demo {
                 font: FontToken::Ui.into(),
                 weight: WeightToken::Text.into(),
             });
+        }
+        if let Some(install) = &self.install {
+            commands.extend(
+                install
+                    .prompt
+                    .draw(&self.theme, size, host.measurer())
+                    .commands,
+            );
+        }
+        if let Some(form) = &mut self.form
+            && let Some(layer) = form.stack.get(form.target).cloned()
+        {
+            let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+            let built = built?;
+            let context = FormContext {
+                form: &built,
+                title: "Moving average",
+                targets: &form.labels,
+                target: form.target,
+            };
+            let frame = form
+                .screen
+                .draw(&context, &self.theme, size, host.measurer());
+            form.text_area = frame.text_area;
+            commands.extend(frame.commands);
         }
         Ok(commands)
     }
@@ -767,5 +888,50 @@ impl MultiWindowApp for Demo {
 
     fn window_theme(&self, window: WindowKey) -> Option<&Theme> {
         self.windows.theme(window).or(Some(&self.theme))
+    }
+
+    fn text(
+        &mut self,
+        host: &mut Host,
+        window: WindowKey,
+        event: TextEvent,
+    ) -> Result<bool, DesktopError> {
+        let Some(form) = &mut self.form else {
+            return Ok(self.windows.text(host, window, event).redraw);
+        };
+        let Some(layer) = form.stack.get(form.target).cloned() else {
+            return Ok(false);
+        };
+        let response = {
+            let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+            let built = built?;
+            let context = FormContext {
+                form: &built,
+                title: "Moving average",
+                targets: &form.labels,
+                target: form.target,
+            };
+            form.screen
+                .text(&context, &event, &self.theme, host.measurer())
+        };
+        match form.make(host, response.edits) {
+            Ok(false) => {}
+            Ok(true) => self.form = None,
+            Err(error) => report(&format!("couldn't change the setting: {error}")),
+        }
+        Ok(response.redraw)
+    }
+
+    fn cursor(&self, window: WindowKey) -> Cursor {
+        self.form
+            .as_ref()
+            .map_or_else(|| self.windows.cursor(window), |form| form.cursor)
+    }
+
+    fn text_area(&self, host: &Host, window: WindowKey) -> Option<TextArea> {
+        match &self.form {
+            Some(form) => form.text_area,
+            None => self.windows.text_area(host, window),
+        }
     }
 }

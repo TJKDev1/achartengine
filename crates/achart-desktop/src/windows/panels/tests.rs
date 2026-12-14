@@ -9,6 +9,8 @@ use achart_draw::input::{
     Button, Input, Key, KeyState, NamedKey, PointerAction, TextEvent, TouchPhase,
 };
 use achart_draw::text::{Measure, Metrics, Run};
+
+use crate::host::Estimate;
 use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::read_manifest;
@@ -16,8 +18,8 @@ use achart_view::{Chart, PaneLayout};
 use winit::dpi::PhysicalSize;
 
 use super::{
-    Captor, Estimate, NoticeButton, PanelState, PlacedPanel, Placement, Routed, has_area, notice,
-    on_step, panel_list, pointer_target,
+    Captor, NoticeButton, PanelState, PlacedPanel, Placement, Routed, has_area, notice, on_step,
+    panel_list, pointer_target,
 };
 use crate::host::tests::{host, no_settings, wasm};
 use crate::tests::empty_folder;
@@ -214,12 +216,22 @@ fn a_notice_button_is_pressed_inside_it_and_text_is_estimated_without_a_measurer
     );
     assert_eq!(buttons.hit(Point::new(0.0, 0.0)), None);
     let estimate = Estimate.measure(&Run {
-        content: "abcde",
+        content: "abé",
         ..super::run("", 10.0)
     });
     assert_eq!(
         (estimate.advance, estimate.ascent, estimate.descent),
-        (30.0, 8.0, 2.0)
+        (18.0, 8.0, 2.0)
+    );
+    let boundaries: Vec<(usize, f32)> = estimate
+        .boundaries
+        .iter()
+        .map(|boundary| (boundary.offset, boundary.x))
+        .collect();
+    assert_eq!(
+        boundaries,
+        [(0, 0.0), (1, 6.0), (2, 12.0), (4, 18.0)],
+        "one after each character, at its byte offset"
     );
 }
 

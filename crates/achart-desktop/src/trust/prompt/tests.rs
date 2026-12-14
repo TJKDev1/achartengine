@@ -10,7 +10,7 @@ use achart_host::Grants;
 use achart_host::manifest::{Orders, Permission};
 use achart_view::ControlId;
 
-use super::super::layout::tests::{all_tokens, center_of, texts};
+use super::super::layout::tests::{all_tokens, center_of, measure, texts};
 use super::{
     APPROVE, BACK, CONFIRM_LIVE, Choice, Decision, PAPER_ONLY, PermissionPrompt, PromptStage,
     Purpose, REFUSE, toggle_id,
@@ -56,8 +56,8 @@ fn key(key: NamedKey, state: KeyState) -> Input {
 /// Clicks the centre of control `id` as the prompt draws it, and says whether it changed.
 fn click(prompt: &mut PermissionPrompt, id: ControlId) -> bool {
     let theme = Theme::default();
-    let point = center_of(&prompt.draw(&theme, window()), id);
-    prompt.input(&press(point), &theme, window())
+    let point = center_of(&prompt.draw(&theme, window(), measure()), id);
+    prompt.input(&press(point), &theme, window(), measure())
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn an_upgrade_starts_from_the_old_choices_and_marks_what_is_new() {
         [Choice::Allow, Choice::Refuse, Choice::PaperOnly],
         "new ones start allowed, storage stays refused, live starts as paper"
     );
-    let shown = texts(&prompt.draw(&Theme::default(), window())).join("\n");
+    let shown = texts(&prompt.draw(&Theme::default(), window(), measure())).join("\n");
     assert!(shown.contains("This replaces version 1.0.0."), "{shown}");
     assert!(shown.contains("New: Connect to these servers"), "{shown}");
     assert!(!shown.contains("older"), "{shown}");
@@ -161,7 +161,7 @@ fn each_install_says_what_it_replaces() {
     ];
     for (replaces, line, case) in cases {
         let prompt = PermissionPrompt::install(&plugin(&encoded!(PLAIN)), replaces, None);
-        let screen = prompt.draw(&Theme::default(), window());
+        let screen = prompt.draw(&Theme::default(), window(), measure());
         let shown = texts(&screen);
         assert_eq!(
             shown.first(),
@@ -197,7 +197,7 @@ fn a_review_starts_from_the_approval_and_saves() {
         [Choice::Refuse, Choice::Allow, Choice::Refuse],
         "the user's choices"
     );
-    let drawn = prompt.draw(&Theme::default(), window());
+    let drawn = prompt.draw(&Theme::default(), window(), measure());
     let shown = texts(&drawn);
     assert_eq!(
         shown.first(),
@@ -296,7 +296,7 @@ fn the_hosts_a_user_names_become_net_grants() {
         "a host with a space"
     );
     assert!(prompt.user_hosts().is_empty(), "nothing changed");
-    let drawn = prompt.draw(&Theme::default(), window());
+    let drawn = prompt.draw(&Theme::default(), window(), measure());
     let shown = texts(&drawn);
     assert!(
         shown.contains(&"You haven't named any servers yet."),
@@ -334,7 +334,7 @@ fn the_hosts_a_user_names_become_net_grants() {
         ]))),
         "the host grants them"
     );
-    let drawn = prompt.draw(&Theme::default(), window());
+    let drawn = prompt.draw(&Theme::default(), window(), measure());
     let shown = texts(&drawn);
     assert!(
         shown.contains(&"localhost, port 9000: a program on this computer"),
@@ -488,7 +488,10 @@ fn approving_without_live_orders_decides_at_once() {
         "paper orders"
     );
     assert!(
-        prompt.draw(&Theme::default(), window()).commands.is_empty(),
+        prompt
+            .draw(&Theme::default(), window(), measure())
+            .commands
+            .is_empty(),
         "nothing to draw"
     );
     assert!(!prompt.toggle(0), "choices are fixed once decided");
@@ -505,7 +508,7 @@ fn live_orders_need_a_second_confirmation() {
     prompt.choose(0, Choice::Allow);
     assert!(click(&mut prompt, APPROVE), "approve");
     assert_eq!(prompt.stage(), &PromptStage::ConfirmLive, "asks again");
-    let screen = prompt.draw(&Theme::default(), window());
+    let screen = prompt.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
     assert_eq!(
         shown.first(),
@@ -564,12 +567,12 @@ fn a_double_click_on_install_never_allows_live_orders() {
             .find(|shape| shape.target == achart_view::Target::Control(id))
             .map(|shape| shape.shape)
     };
-    let review = prompt.draw(&theme, window());
+    let review = prompt.draw(&theme, window(), measure());
     let Some(achart_view::Shape::Rect(install)) = rect_of(&review, APPROVE) else {
         panic!("no install button");
     };
     prompt.approve();
-    let confirm = prompt.draw(&theme, window());
+    let confirm = prompt.draw(&theme, window(), measure());
     let Some(achart_view::Shape::Rect(live)) = rect_of(&confirm, CONFIRM_LIVE) else {
         panic!("no live orders button");
     };
@@ -606,11 +609,14 @@ fn nothing_changes_while_live_orders_are_confirmed() {
         delta: WheelDelta::Lines { x: 0.0, y: -100.0 },
         modifiers: Modifiers::default(),
     });
-    assert!(prompt.input(&wheel, &theme, small), "the list scrolls");
-    let scrolled = prompt.draw(&theme, small);
+    assert!(
+        prompt.input(&wheel, &theme, small, measure()),
+        "the list scrolls"
+    );
+    let scrolled = prompt.draw(&theme, small, measure());
     prompt.approve();
     assert!(
-        !prompt.input(&wheel, &theme, small),
+        !prompt.input(&wheel, &theme, small, measure()),
         "the second screen doesn't scroll"
     );
     assert_eq!(
@@ -621,7 +627,7 @@ fn nothing_changes_while_live_orders_are_confirmed() {
     assert!(prompt.user_hosts().is_empty(), "isn't taken once approved");
     prompt.back();
     assert_eq!(
-        prompt.draw(&theme, small),
+        prompt.draw(&theme, small, measure()),
         scrolled,
         "the list kept its place"
     );
@@ -652,16 +658,16 @@ fn a_click_on_a_row_toggles_it_and_a_miss_does_nothing() {
     );
     let theme = Theme::default();
     assert!(
-        !prompt.input(&press(Point::new(1.0, 1.0)), &theme, window()),
+        !prompt.input(&press(Point::new(1.0, 1.0)), &theme, window(), measure()),
         "outside the panel"
     );
     let secondary = Input::Pointer(PointerEvent {
         action: PointerAction::Pressed(Button::Secondary),
-        point: center_of(&prompt.draw(&theme, window()), APPROVE),
+        point: center_of(&prompt.draw(&theme, window(), measure()), APPROVE),
         modifiers: Modifiers::default(),
     });
     assert!(
-        !prompt.input(&secondary, &theme, window()),
+        !prompt.input(&secondary, &theme, window(), measure()),
         "the secondary button"
     );
     assert_eq!(prompt.decision(), None, "nothing decided");
@@ -672,27 +678,52 @@ fn escape_refuses_or_goes_back_and_enter_does_nothing() {
     let theme = Theme::default();
     let mut prompt = fresh(&encoded!(TRADER));
     assert!(
-        !prompt.input(&key(NamedKey::Enter, KeyState::Pressed), &theme, window()),
+        !prompt.input(
+            &key(NamedKey::Enter, KeyState::Pressed),
+            &theme,
+            window(),
+            measure()
+        ),
         "enter"
     );
     assert!(
-        !prompt.input(&key(NamedKey::Escape, KeyState::Released), &theme, window()),
+        !prompt.input(
+            &key(NamedKey::Escape, KeyState::Released),
+            &theme,
+            window(),
+            measure()
+        ),
         "release"
     );
     prompt.choose(0, Choice::Allow);
     prompt.approve();
     assert!(
-        prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        prompt.input(
+            &key(NamedKey::Escape, KeyState::Pressed),
+            &theme,
+            window(),
+            measure()
+        ),
         "escape"
     );
     assert_eq!(prompt.stage(), &PromptStage::Review, "back from confirming");
     assert!(
-        prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        prompt.input(
+            &key(NamedKey::Escape, KeyState::Pressed),
+            &theme,
+            window(),
+            measure()
+        ),
         "again"
     );
     assert_eq!(prompt.decision(), Some(&Decision::Refused), "refused");
     assert!(
-        !prompt.input(&key(NamedKey::Escape, KeyState::Pressed), &theme, window()),
+        !prompt.input(
+            &key(NamedKey::Escape, KeyState::Pressed),
+            &theme,
+            window(),
+            measure()
+        ),
         "done"
     );
 }
@@ -709,19 +740,25 @@ fn a_long_list_scrolls_with_the_wheel() {
             modifiers: Modifiers::default(),
         })
     };
-    assert!(!prompt.input(&wheel(1.0), &theme, small), "up at the top");
     assert!(
-        prompt.input(&wheel(-100.0), &theme, small),
+        !prompt.input(&wheel(1.0), &theme, small, measure()),
+        "up at the top"
+    );
+    assert!(
+        prompt.input(&wheel(-100.0), &theme, small, measure()),
         "down to the end"
     );
-    let drawn = prompt.draw(&theme, small);
+    let drawn = prompt.draw(&theme, small, measure());
     let shown = texts(&drawn);
     assert!(
         shown.contains(&"Send paper orders") || shown.iter().any(|line| line.contains("orders")),
         "{shown:?}"
     );
     assert!(!shown.contains(&"More below: scroll down"), "at the end");
-    assert!(!prompt.input(&wheel(-1.0), &theme, small), "past the end");
+    assert!(
+        !prompt.input(&wheel(-1.0), &theme, small, measure()),
+        "past the end"
+    );
 }
 
 #[test]
@@ -729,7 +766,7 @@ fn each_row_shows_its_choice_in_words_and_a_filled_box_when_on() {
     let theme = Theme::default();
     let mut prompt = fresh(&encoded!(FEED_2));
     prompt.choose(1, Choice::Refuse);
-    let screen = prompt.draw(&theme, window());
+    let screen = prompt.draw(&theme, window(), measure());
     let shown = texts(&screen);
     let states: Vec<&str> = shown
         .iter()
@@ -766,5 +803,84 @@ fn paper_only_changes_only_live_orders() {
         choices(&prompt),
         [Choice::Allow, Choice::Allow, Choice::PaperOnly],
         "the other choices stay"
+    );
+}
+
+/// A plugin with an id as long as an id may be, long host names, and every kind of permission.
+const SPRAWLING: StaticManifest = StaticManifest {
+    id: "com.example.a-plugin-with-a-name-as-long-as-any-id-may-be-xyz",
+    version: "10.20.30-rc.1+build.5",
+    roles: &[achart_abi::manifest::Role::Compute],
+    permissions: &[
+        StaticPermission::Net(&[
+            "a-very-long-subdomain-name-without-any-spaces-in-it.market-data.feeds.example.com:8443",
+            "stream.example.com",
+        ]),
+        StaticPermission::Storage,
+        StaticPermission::Secrets(&["exchange-api-key-for-the-primary-trading-account"]),
+        StaticPermission::ReadGraph,
+        StaticPermission::Notify,
+        StaticPermission::Clipboard,
+        StaticPermission::FilesPick,
+        StaticPermission::Bus {
+            publish: &["signals.momentum-breakouts-across-every-watched-symbol"],
+            subscribe: &["alerts"],
+        },
+        StaticPermission::UserHosts,
+        StaticPermission::Orders(Orders::Live),
+    ],
+};
+
+#[test]
+fn a_long_name_and_many_permissions_stay_inside_the_panel_at_every_scroll() {
+    let theme = Theme::default();
+    let small = PhysicalSize::new(520, 420);
+    let mut prompt = fresh(&encoded!(SPRAWLING));
+    assert_eq!(
+        prompt.set_user_hosts(strs(&[
+            "my-own-server-with-a-long-name.internal.example.org:9443"
+        ])),
+        Ok(())
+    );
+    let mut seen = Vec::new();
+    let mut last = None;
+    loop {
+        let screen = prompt.draw(&theme, small, measure());
+        assert_eq!(
+            super::super::layout::tests::outside_the_column(&screen, &theme, measure()),
+            [],
+            "no line reaches past the column"
+        );
+        assert!(
+            screen.max_scroll > 0.0,
+            "the list is longer than the window"
+        );
+        for shape in &screen.controls {
+            if !seen.contains(&shape.target) {
+                seen.push(shape.target);
+            }
+        }
+        let shown: Vec<String> = texts(&screen).into_iter().map(String::from).collect();
+        if last.as_ref() == Some(&shown) {
+            break;
+        }
+        last = Some(shown);
+        let wheel = Input::Wheel(WheelEvent {
+            point: Point::new(10.0, 10.0),
+            delta: WheelDelta::Lines { x: 0.0, y: -1.0 },
+            modifiers: Modifiers::default(),
+        });
+        prompt.input(&wheel, &theme, small, measure());
+    }
+    for index in 0..prompt.items().len() {
+        assert!(
+            seen.contains(&achart_view::Target::Control(toggle_id(index))),
+            "permission {index} can be clicked at some scroll"
+        );
+    }
+    let shown = last.unwrap_or_default().join(" ");
+    assert!(
+        shown.contains("paper only"),
+        "the end shows live orders: {shown}"
     );
 }

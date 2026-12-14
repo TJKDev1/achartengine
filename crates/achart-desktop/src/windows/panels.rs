@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use achart_abi::panel::{Cursor, Event, TextArea, View, Viewed};
 use achart_core::{NodeId, WindowId};
 use achart_draw::input::{Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase};
-use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_view::{Area, Span};
@@ -764,7 +764,7 @@ fn draw_panel(
         }
         PanelFrame::Failed { plugin } => {
             let plugin = plugin.to_owned();
-            let measure = host.measurer().unwrap_or(&Estimate);
+            let measure = host.measurer();
             let (list, buttons) = notice(&plugin, theme, measure);
             state.notices.insert(placed.node, buttons);
             state.drawn.remove(&placed.node);
@@ -1062,25 +1062,6 @@ fn text(content: &str, origin: Point, size: f32, color: Paint) -> Command {
         color,
         font: Font::Token(FontToken::Ui),
         weight: Weight::Token(WeightToken::Text),
-    }
-}
-
-/// Measures text when the host has no measurer, which happens only if the renderer's built-in
-/// font didn't load: 0.6 font sizes a character, as ADR 0059 estimated before text was measured.
-struct Estimate;
-
-impl Measure for Estimate {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a notice's text is far shorter than 2^24 characters"
-    )]
-    fn measure(&self, run: &Run<'_>) -> Metrics {
-        Metrics {
-            advance: 0.6 * run.size * run.content.chars().count() as f32,
-            ascent: 0.8 * run.size,
-            descent: 0.2 * run.size,
-            boundaries: Vec::new(),
-        }
     }
 }
 

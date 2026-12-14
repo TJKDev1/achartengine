@@ -117,11 +117,11 @@ each permission allowed, except live orders, which start as paper only. Approvin
 orders allowed opens a second screen that says they spend real money, where the user confirms
 them, allows paper orders only, or goes back. Paper orders only sits where the approve button
 was, and is wider, so a double-click can't allow live orders. Enter never approves, and a click
-must land inside a control. Text can't be measured in a draw list, so the layout wraps text and
-sizes buttons by an estimate of 0.6 font sizes a character, and a column that doesn't fit
-scrolls with the wheel and says so. Once the screens are drawn with `achart-ui`, they measure
-their text through the frontend's shaper instead of estimating it
-([ADR 0063](0063-panel-role-and-achart-ui.md), #305). A window too small to show each row and
+must land inside a control. The screens were first laid out by an estimate of 0.6 font sizes a
+character; since #305 they are drawn with `achart-ui` and measure their text with the
+frontend's shaper, so text wraps where it runs out of room and a button is as wide as its label
+([ADR 0063](0063-panel-role-and-achart-ui.md)). A column that doesn't fit scrolls with the wheel
+and says so. A window too small to show each row and
 button whole at some scroll, or a confirmation whose text doesn't fit, shows only a note asking
 for a larger window, with nothing to click, so the user can't approve what they haven't seen.
 

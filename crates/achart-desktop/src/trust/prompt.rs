@@ -2,6 +2,7 @@
 
 use achart_draw::Point;
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction};
+use achart_draw::text::Measure;
 use achart_draw::theme::Theme;
 use achart_host::manifest::{Orders, Permission};
 use achart_view::ControlId;
@@ -346,15 +347,23 @@ impl PermissionPrompt {
     }
 
     /// Applies `input` to the prompt drawn by [`draw`](Self::draw) with `theme` in a window of
-    /// `size`, and says whether the prompt changed: a click on a control, a wheel that scrolls the
+    /// `size` and its text measured by `measure`, and says whether the prompt changed: a click on a control, a wheel that scrolls the
     /// list, or Escape, which refuses, or goes back from confirming live orders.
     ///
     /// Enter doesn't approve: a key the user may press for another window mustn't grant
     /// anything.
-    pub fn input(&mut self, input: &Input, theme: &Theme, size: PhysicalSize<u32>) -> bool {
+    pub fn input(
+        &mut self,
+        input: &Input,
+        theme: &Theme,
+        size: PhysicalSize<u32>,
+        measure: &dyn Measure,
+    ) -> bool {
         match input {
             Input::Pointer(event) => match event.action {
-                PointerAction::Pressed(Button::Primary) => self.click(theme, size, event.point),
+                PointerAction::Pressed(Button::Primary) => {
+                    self.click(theme, size, measure, event.point)
+                }
                 PointerAction::Pressed(_)
                 | PointerAction::Released(_)
                 | PointerAction::Moved
@@ -363,7 +372,7 @@ impl PermissionPrompt {
             // Only the list scrolls; the second screen fits without it.
             Input::Wheel(event) => match self.stage {
                 PromptStage::Review => {
-                    let max = self.draw(theme, size).max_scroll;
+                    let max = self.draw(theme, size, measure).max_scroll;
                     scroll_by(&mut self.scroll, event.delta, max)
                 }
                 PromptStage::ConfirmLive | PromptStage::Decided(_) => false,
@@ -385,19 +394,22 @@ impl PermissionPrompt {
         }
     }
 
-    /// The prompt in a window of `size`, with the colours and sizes of `theme`'s tokens. A
+    /// The prompt in a window of `size`, with the colours and sizes of `theme`'s tokens, laid out
+    /// with `achart-ui` and its text measured by `measure`, such as [`Host::measurer`]. A
     /// decided prompt draws nothing.
+    ///
+    /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
-    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
+    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
         match self.stage {
-            PromptStage::Review => self.draw_review(theme, size),
-            PromptStage::ConfirmLive => self.draw_confirm_live(theme, size),
+            PromptStage::Review => self.draw_review(theme, size, measure),
+            PromptStage::ConfirmLive => self.draw_confirm_live(theme, size, measure),
             PromptStage::Decided(_) => Screen::default(),
         }
     }
 
-    fn draw_review(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
-        let mut panel = Panel::new(theme, size, self.scroll);
+    fn draw_review(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+        let mut panel = Panel::new(theme, measure, size, self.scroll);
         let (heading, (refuse, approve)) = match &self.purpose {
             Purpose::Install(_) => (
                 format!("Install {} {}?", self.plugin, self.version),
@@ -478,8 +490,13 @@ impl PermissionPrompt {
         }
     }
 
-    fn draw_confirm_live(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
-        let mut panel = Panel::new(theme, size, 0.0);
+    fn draw_confirm_live(
+        &self,
+        theme: &Theme,
+        size: PhysicalSize<u32>,
+        measure: &dyn Measure,
+    ) -> Screen {
+        let mut panel = Panel::new(theme, measure, size, 0.0);
         panel.heading(&format!("Allow {} to trade with real money?", self.plugin));
         panel.gap();
         panel.text(
@@ -504,8 +521,14 @@ impl PermissionPrompt {
         ])
     }
 
-    fn click(&mut self, theme: &Theme, size: PhysicalSize<u32>, point: Point) -> bool {
-        let Some(control) = self.draw(theme, size).control_at(point) else {
+    fn click(
+        &mut self,
+        theme: &Theme,
+        size: PhysicalSize<u32>,
+        measure: &dyn Measure,
+        point: Point,
+    ) -> bool {
+        let Some(control) = self.draw(theme, size, measure).control_at(point) else {
             return false;
         };
         let before = self.clone();
