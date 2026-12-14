@@ -21,8 +21,8 @@ use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
 use crate::widget::{
-    Axis, CheckLook, Choices, Gap, Grid, List, NumberField, Scroll, Stack, Text, TextField,
-    TextStyle, Widget,
+    Axis, CheckLook, Checkbox, Choices, Gap, Grid, List, NumberField, Scroll, Stack, Text,
+    TextField, TextStyle, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
@@ -55,7 +55,8 @@ pub(crate) struct Laid<'w, M> {
 pub(crate) enum Part {
     /// Nothing more.
     None,
-    /// A text's lines, each with its width, and the font's ascent and line height.
+    /// A text's or a checkbox label's lines, each with its width, and the font's ascent and
+    /// line height.
     Lines {
         lines: Vec<(String, f32)>,
         ascent: f32,
@@ -206,7 +207,9 @@ impl<'a> Ctx<'a> {
 /// The size and weight of text in `style`.
 pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
     match style {
-        TextStyle::Body | TextStyle::Muted => (LengthToken::TextMd, WeightToken::Text),
+        TextStyle::Body | TextStyle::Muted | TextStyle::Warning => {
+            (LengthToken::TextMd, WeightToken::Text)
+        }
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
 }
@@ -410,7 +413,8 @@ impl Placer<'_, '_> {
         match widget {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
-            Widget::Checkbox(_) | Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
+            Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
             Widget::Dropdown(choices) => {
                 let chosen = choices.options.get(choices.selected);
@@ -448,6 +452,25 @@ impl Placer<'_, '_> {
         if text.style == TextStyle::Heading && rule > 0.0 {
             height += self.ctx.space(Gap::Small) + rule;
         }
+        let part = Part::Lines {
+            lines,
+            ascent: metrics.ascent,
+            line: metrics.height(),
+        };
+        laid(widget, slot.rect(height), part)
+    }
+
+    /// A checkbox, with its label wrapped beside its mark, as tall as the label's lines.
+    fn checkbox<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        checkbox: &Checkbox<'_, M>,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let indent = self.ctx.mark_width(checkbox.look) + self.ctx.space(Gap::Small);
+        let metrics = self.ctx.measure(&checkbox.label, TextStyle::Body);
+        let lines = wrap(&checkbox.label, &metrics, slot.width - indent);
+        let height = float(lines.len()) * metrics.height();
         let part = Part::Lines {
             lines,
             ascent: metrics.ascent,
@@ -602,13 +625,21 @@ impl Placer<'_, '_> {
         let growing = children.clone().filter(|(child, _)| grows(child)).count();
         let asked: f32 = children.clone().map(|(_, wants)| wants.width).sum();
         let left_over = slot.width - asked - gaps(gap, count);
-        // Nothing shrinks: a row too narrow for its widgets lets them overflow.
         let share = left_over.max(0.0) / float(growing.max(1));
+        // A row too narrow for its widgets takes what it lacks from those that wrap.
+        let wrapping: Vec<f32> = children
+            .clone()
+            .filter(|(child, _)| wraps(child))
+            .map(|(_, wants)| wants.width)
+            .collect();
+        let cap = shrink_to(&wrapping, -left_over);
         let mut placed = Vec::with_capacity(count);
         let mut x = slot.x;
         for (child, wants) in children {
             let width = if grows(child) {
                 wants.width + share
+            } else if wraps(child) {
+                wants.width.min(cap)
             } else {
                 wants.width
             };
@@ -629,7 +660,32 @@ impl Placer<'_, '_> {
         let gap = self.ctx.space(grid.gap);
         let columns = grid.columns.max(1);
         let mut widths = column_widths(columns, &wants.children);
-        let used: f32 = widths.iter().sum::<f32>() + gaps(gap, widths.len());
+        let spacing = gaps(gap, widths.len());
+        // A grid too narrow for its columns takes what it lacks from those that only wrap.
+        let wrapping: Vec<bool> = (0..widths.len())
+            .map(|column| {
+                grid.children
+                    .iter()
+                    .skip(column)
+                    .step_by(columns)
+                    .all(|child| wraps(child))
+            })
+            .collect();
+        let shrinkable: Vec<f32> = widths
+            .iter()
+            .zip(&wrapping)
+            .filter_map(|(&width, &wraps)| wraps.then_some(width))
+            .collect();
+        let cap = shrink_to(
+            &shrinkable,
+            widths.iter().sum::<f32>() + spacing - slot.width,
+        );
+        for (width, &wraps) in widths.iter_mut().zip(&wrapping) {
+            if wraps {
+                *width = width.min(cap);
+            }
+        }
+        let used: f32 = widths.iter().sum::<f32>() + spacing;
         if let Some(last) = widths.last_mut() {
             *last = (*last + slot.width - used).max(*last);
         }
@@ -697,6 +753,47 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
     }
 }
 
+/// Whether `widget`'s text wraps, so a row or a grid too narrow for it may give it less width
+/// than it asks for.
+fn wraps<M>(widget: &Widget<'_, M>) -> bool {
+    match widget {
+        Widget::Text(_) | Widget::Checkbox(_) => true,
+        Widget::Button(_)
+        | Widget::TextField(_)
+        | Widget::NumberField(_)
+        | Widget::Segmented(_)
+        | Widget::Dropdown(_)
+        | Widget::Swatch(_)
+        | Widget::List(_)
+        | Widget::Scroll(_)
+        | Widget::Stack(_)
+        | Widget::Grid(_)
+        | Widget::Fill
+        | Widget::Divider => false,
+    }
+}
+
+/// The widest any of `widths` may be so that together they give up `lack` pixels, taking from
+/// the widest first: no limit when nothing lacks, and 0 when they can't give up enough.
+pub(crate) fn shrink_to(widths: &[f32], lack: f32) -> f32 {
+    if lack <= 0.0 {
+        return f32::INFINITY;
+    }
+    let mut sorted = widths.to_vec();
+    sorted.sort_by(|a, b| b.total_cmp(a));
+    let mut sum = 0.0;
+    for (count, &width) in sorted.iter().enumerate() {
+        sum += width;
+        let next = sorted.get(count + 1).copied().unwrap_or(0.0);
+        // The widest `count + 1` all at `cap` give up `lack`, and none of the rest is wider.
+        let cap = (sum - lack) / float(count + 1);
+        if cap >= next {
+            return cap.max(0.0);
+        }
+    }
+    0.0
+}
+
 /// Centres each of `placed` vertically in the height of the tallest, and returns that height.
 fn centre<M>(placed: &mut [Laid<'_, M>], top: f32) -> f32 {
     let height = placed
@@ -761,19 +858,23 @@ impl FieldPart {
 }
 
 /// `content` broken into lines no wider than `width` at runs of whitespace, each with its
-/// width. A word wider than `width` gets a line of its own.
+/// width. A word wider than `width`, such as a long host name, is broken where the measurer
+/// gives a boundary, so it stays inside; only a character wider than `width` sticks out.
 pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String, f32)> {
-    let words = words(content);
+    let pieces: Vec<(usize, usize)> = words(content)
+        .into_iter()
+        .flat_map(|word| pieces(content, word, metrics, width))
+        .collect();
     let mut lines = Vec::new();
-    let mut next = words.iter().peekable();
+    let mut next = pieces.iter().peekable();
     while let Some(&(start, first_end)) = next.next() {
         let left = x_at(metrics, start);
         let mut end = first_end;
-        while let Some(&&(_, word_end)) = next.peek() {
-            if x_at(metrics, word_end) - left > width {
+        while let Some(&&(_, piece_end)) = next.peek() {
+            if x_at(metrics, piece_end) - left > width {
                 break;
             }
-            end = word_end;
+            end = piece_end;
             next.next();
         }
         let line = content.get(start..end).unwrap_or_default();
@@ -783,6 +884,33 @@ pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String,
         lines.push((String::new(), 0.0));
     }
     lines
+}
+
+/// `word`, from its start to its end in `content`, in pieces no wider than `width`, broken at
+/// the measurer's boundaries: the word itself if it fits.
+fn pieces(
+    content: &str,
+    (start, end): (usize, usize),
+    metrics: &Metrics,
+    width: f32,
+) -> Vec<(usize, usize)> {
+    let mut pieces = Vec::new();
+    let mut from = start;
+    let mut last = start;
+    let inside = metrics.boundaries.iter().filter(|boundary| {
+        start < boundary.offset
+            && boundary.offset <= end
+            && content.is_char_boundary(boundary.offset)
+    });
+    for boundary in inside {
+        if boundary.x - x_at(metrics, from) > width && last > from {
+            pieces.push((from, last));
+            from = last;
+        }
+        last = boundary.offset;
+    }
+    pieces.push((from, end));
+    pieces
 }
 
 /// Each word's start and end: the runs of characters between whitespace.

@@ -168,6 +168,7 @@ fn text_takes_its_style_and_a_heading_its_rule() {
             Widget::text("Body text"),
             Widget::styled("Muted", TextStyle::Muted),
             Widget::styled("Head", TextStyle::Heading),
+            Widget::styled("Stop", TextStyle::Warning),
         ])
     };
     let expected = lines(
@@ -175,6 +176,7 @@ fn text_takes_its_style_and_a_heading_its_rule() {
         |text "Body text" 0,9 12px Text/Text
         |text "Muted" 0,29 12px TextMuted/Text
         |text "Head" 0,50.5 14px Text/Strong
+        |text "Stop" 0,71 12px DownText/Text
         "#,
     );
     assert_eq!(looks(texts, &[]), expected);
@@ -312,6 +314,33 @@ fn checkboxes_and_switches_show_their_state() {
         "#,
     );
     assert_eq!(looks(checks, &[moved(5.0, 5.0)]), expected);
+}
+
+#[test]
+fn a_checkbox_label_wraps_beside_its_mark() {
+    let mut panel = fixed(|| {
+        Widget::Checkbox(Checkbox {
+            key: Key(1),
+            label: "send live orders".into(),
+            checked: true,
+            look: CheckLook::Box,
+            on_toggle: Some(Handler::new(Message::Toggled)),
+        })
+    });
+    // The mark and its gap take 16 pixels, leaving 11 characters of 6 a line.
+    panel.area.width = 16.0 + 66.0;
+    let expected = lines(
+        r#"
+        |fill Accent 0,0 12x12
+        |line OnAccent/LineWidth 3,6 5.04,8.16 9,3.84
+        |text "send live" 16,9 12px Text/Text
+        |text "orders" 16,21 12px Text/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), expected);
+    let tree = panel.tree();
+    let height = tree.children.first().map(|node| node.rect.height);
+    assert_eq!(height, Some(24.0), "two lines tall");
 }
 
 #[test]

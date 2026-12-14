@@ -277,8 +277,26 @@ fn text_wraps_at_spaces_to_its_width() {
         (
             "abcdefghij  x",
             3.0,
-            vec![line("abcdefghij"), line("x")],
-            "a long word",
+            vec![line("abc"), line("def"), line("ghi"), line("j"), line("x")],
+            "a long word breaks inside",
+        ),
+        (
+            "ab abcdef",
+            4.0,
+            vec![line("ab"), line("abcd"), line("ef")],
+            "a long word after a short one starts a line",
+        ),
+        (
+            "abc",
+            0.5,
+            vec![line("a"), line("b"), line("c")],
+            "a character a line at least",
+        ),
+        (
+            "é é é",
+            3.0,
+            vec![line("é é"), line("é")],
+            "characters, not bytes",
         ),
         (
             "  lead  trail  ",

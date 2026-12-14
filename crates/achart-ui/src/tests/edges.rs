@@ -74,6 +74,99 @@ fn growing_widgets_split_the_spare_width_and_nothing_shrinks() {
 }
 
 #[test]
+fn a_row_too_narrow_wraps_its_widest_text_first() {
+    let row = || {
+        Widget::row(vec![
+            Widget::checkbox(Key(1), "aaaa aaaa aaaa", false, Message::Toggled),
+            Widget::text("bb"),
+            Widget::button(Key(2), "Go", Message::Pressed(2)),
+        ])
+    };
+    let mut panel = fixed(row);
+    // The checkbox asks 16 + 84, the text 12 and the button 12 + 16, with 8 between each: 156.
+    panel.area.width = 156.0;
+    let widths = |panel: &mut Panel<()>| -> Vec<f32> {
+        rects_of(panel).iter().skip(2).map(|r| r.width).collect()
+    };
+    assert_eq!(widths(&mut panel), [100.0, 12.0, 28.0], "it fits");
+    panel.area.width = 156.0 - 30.0;
+    assert_eq!(
+        widths(&mut panel),
+        [70.0, 12.0, 28.0],
+        "the checkbox gives up the 30 pixels"
+    );
+    let rects = rects_of(&mut panel);
+    assert_eq!(
+        rects.get(2).map(|r| r.height),
+        Some(24.0),
+        "its label wraps to two lines"
+    );
+    panel.area.width = 30.0;
+    assert_eq!(
+        widths(&mut panel),
+        [0.0, 0.0, 28.0],
+        "texts give up all they have, and the button overflows"
+    );
+}
+
+#[test]
+fn a_grid_too_narrow_wraps_the_columns_of_text() {
+    let grid = || {
+        Widget::Grid(Grid {
+            columns: 3,
+            gap: Gap::Small,
+            children: vec![
+                Widget::text("aaaa aaaa"),
+                Widget::text("bb"),
+                Widget::button(Key(1), "Go", Message::Pressed(1)),
+                Widget::text("cc"),
+                Widget::text_field(Key(2), "F", "", Message::Typed),
+                Widget::button(Key(3), "Go", Message::Pressed(3)),
+            ],
+        })
+    };
+    let mut panel = fixed(grid);
+    // The first column holds only texts and asks 54; the second has a field, 144; the third
+    // a button, 28; with 4 between each: 234.
+    panel.area.width = 234.0 - 18.0;
+    let rects = rects_of(&mut panel);
+    let widths: Vec<f32> = rects.iter().skip(2).take(3).map(|r| r.width).collect();
+    assert_eq!(widths, [36.0, 144.0, 28.0], "{rects:?}");
+    assert_eq!(
+        rects.get(2).map(|r| r.height),
+        Some(24.0),
+        "the label wraps"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the widths are whole pixels and the caps come out exact"
+)]
+fn shrinking_takes_from_the_widest_first() {
+    let cases = [
+        (vec![50.0, 10.0], 0.0, f32::INFINITY, "nothing lacks"),
+        (vec![50.0, 10.0], -5.0, f32::INFINITY, "room to spare"),
+        (vec![50.0, 10.0], 20.0, 30.0, "the widest alone"),
+        (vec![50.0, 10.0], 40.0, 10.0, "down to the next"),
+        (vec![50.0, 10.0], 44.0, 8.0, "then both"),
+        (
+            vec![10.0, 50.0, 30.0],
+            30.0,
+            25.0,
+            "the two widest, in any order",
+        ),
+        (vec![50.0, 10.0], 60.0, 0.0, "everything"),
+        (vec![50.0, 10.0], 90.0, 0.0, "more than there is"),
+        (Vec::new(), 10.0, 0.0, "nothing to take from"),
+    ];
+    for (widths, lack, cap, case) in cases {
+        assert_eq!(crate::layout::shrink_to(&widths, lack), cap, "{case}");
+    }
+}
+
+#[test]
 fn a_padded_row_asks_for_its_padding_too() {
     let row = || {
         Widget::column(vec![Widget::row(vec![Widget::Stack(Stack {
@@ -106,8 +199,13 @@ fn natural_widths_of_fields_lists_dropdowns_and_checkboxes() {
     let mut panel = fixed(row);
     panel.area.width = 0.0;
     let widths: Vec<f32> = rects_of(&mut panel).iter().map(|r| r.width).collect();
-    // A field 144, a checkbox 12 + 4 + 12, a dropdown 30 + 16 + 4 + 8.
-    assert_eq!(widths.get(2..), Some(&[144.0, 28.0, 58.0][..]));
+    // A field 144 and a dropdown 30 + 16 + 4 + 8. The checkbox gives the row the width it
+    // lacks, since its label wraps.
+    assert_eq!(widths.get(2..), Some(&[144.0, 0.0, 58.0][..]));
+    panel.area.width = 300.0;
+    let rects = rects_of(&mut panel);
+    // A checkbox 12 + 4 + 12, the field taking what is left.
+    assert_eq!(rects.get(3).map(|r| r.width), Some(28.0), "{rects:?}");
 }
 
 #[test]

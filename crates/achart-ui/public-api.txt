@@ -114,6 +114,7 @@ pub enum achart_ui::TextStyle
 pub achart_ui::TextStyle::Body
 pub achart_ui::TextStyle::Heading
 pub achart_ui::TextStyle::Muted
+pub achart_ui::TextStyle::Warning
 impl core::clone::Clone for achart_ui::TextStyle
 pub fn achart_ui::TextStyle::clone(&self) -> Self
 impl core::cmp::Eq for achart_ui::TextStyle
