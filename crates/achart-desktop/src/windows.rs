@@ -18,7 +18,7 @@ use achart_core::{AppEdit, ChartState, Graph, NodeId, Owner, Timestamp, WindowId
 use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
-use achart_host::{Bus, Listener};
+use achart_host::{Bus, Listener, MAX_LAYER_BYTES};
 use achart_view::{Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, LinkGroup};
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, check_windows,
@@ -101,17 +101,11 @@ impl fmt::Display for WindowError {
             Self::Saved(error) => write!(f, "{error}"),
             Self::Edit(error) => write!(f, "{error}"),
             Self::NoSuchPanel(node) => write!(f, "the window has no panel with {node}"),
-            Self::Unwritable(scope) => {
-                let (kind, id) = match scope {
-                    ThemeScope::Window(window) => ("window", window.0),
-                    ThemeScope::Chart(chart) => ("chart", chart.0),
-                };
-                write!(
-                    f,
-                    "the theme layer of {kind} {id} is from a newer version or doesn't read, \
-                     so an edit would lose it"
-                )
-            }
+            Self::Unwritable(scope) => write!(
+                f,
+                "the theme layer of {scope} is from a newer version or doesn't read, so an \
+                 edit would lose it"
+            ),
         }
     }
 }
@@ -293,7 +287,7 @@ impl ChartWindow {
         let read = |scope: ThemeScope, name| {
             graph
                 .layer(&scope.key())
-                .and_then(SavedTheme::from_layer)
+                .and_then(|layer| SavedTheme::from_layer(layer, scope))
                 .map_or_else(
                     || ThemeLayer::new(name),
                     |saved| ThemeLayer::read(name, &saved),
@@ -564,7 +558,7 @@ impl Windows {
         let layer_key = scope.key();
         let unreadable = graph
             .layer(&layer_key)
-            .is_some_and(|saved| SavedTheme::from_layer(saved).is_none());
+            .is_some_and(|saved| SavedTheme::from_layer(saved, scope).is_none());
         old.set(layer);
         if old.is_empty() {
             let _removed = graph.remove_layer(&layer_key);
@@ -575,6 +569,10 @@ impl Windows {
                 .saved()
                 .layer(scope)
                 .map_err(|_too_large| StackError::Unencodable)?;
+            let len = saved.values.len();
+            if len > MAX_LAYER_BYTES {
+                return Err(StackError::TooLarge { len }.into());
+            }
             graph
                 .set_layer(layer_key, saved)
                 .map_err(StackError::Layer)?;
@@ -755,11 +753,12 @@ impl Windows {
 
     /// Closes every window and opens `windows` in their place, as
     /// [`Host::open_workspace`](crate::Host::open_workspace) gives them, each with its saved
-    /// key and layout and the theme layers `graph` holds for it and its charts, and a window of panels alone for each of `graph`'s windows
-    /// that owns a node and isn't among them (ADR 0066). `view` gives what each chart plots, from
-    /// its window's key, its id and its state. No window has the keyboard until the event loop
-    /// says which does. Panels don't open yet: each window keeps the ids of its panels for
-    /// [`saved`](Self::saved) to give back (#309).
+    /// key and layout and the theme layers `graph` holds for it and its charts, and a window of
+    /// panels alone for each of `graph`'s windows that owns a node and isn't among them
+    /// (ADR 0066). `view` gives what each chart plots, from its window's key, its id and its
+    /// state. No window has the keyboard until the event loop says which does. Panels don't open
+    /// yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give back
+    /// (#309).
     ///
     /// Windows opened later get keys above every saved one.
     ///
@@ -968,9 +967,9 @@ impl Windows {
     }
 
     /// Moves the chart `chart` from the window it is in to the window `to`, beside a chart there,
-    /// with its view, link group and theme layer, which the graph keeps by the chart's id, and returns the key of the window it left if
-    /// that closed. In a window with no chart, it becomes the only chart, wherever `beside` puts
-    /// it.
+    /// with its view, link group and theme layer, which the graph keeps by the chart's id, and
+    /// returns the key of the window it left if that closed. In a window with no chart, it
+    /// becomes the only chart, wherever `beside` puts it.
     ///
     /// The host moves the graph's chart ([`Host::move_chart`]), which settles the settings of
     /// what the chart owns, in one undo group with the two windows' new layouts. The chart keeps

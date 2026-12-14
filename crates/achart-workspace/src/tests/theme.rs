@@ -3,7 +3,7 @@
 
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -11,9 +11,12 @@ use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{LayerScope, SettingsLayer, WindowId};
 use achart_view::ChartId;
 
+mod history;
+
 use super::{strings, with};
 use crate::{
-    ReadError, SavedTheme, SavedWindow, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope, Workspace,
+    MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, THEME_LAYER_VERSION, THEME_PLUGIN,
+    ThemeScope, Workspace,
 };
 
 /// The end of [`BASE`](super::BASE)'s first window, after its panels.
@@ -105,7 +108,8 @@ fn a_layer_beats_a_theme_member() {
     ] {
         let read = Workspace::from_json(&with_window_layer(fixture)).unwrap();
         let layers = &read.graph.layers;
-        let theme = |scope: ThemeScope| SavedTheme::from_layer(layers.get(&scope.key()).unwrap());
+        let theme =
+            |scope: ThemeScope| SavedTheme::from_layer(layers.get(&scope.key()).unwrap(), scope);
         assert_eq!(theme(window), Some(up.clone()), "the layer, not the member");
         assert_eq!(
             theme(chart).unwrap().light,
@@ -136,7 +140,7 @@ fn a_theme_layer_holds_a_string_for_each_token_by_part() {
         .with("values/plugin/achart.rsi/overbought", "1");
     assert_eq!(Settings::decode(&layer.values), Ok(values));
     assert_eq!(
-        SavedTheme::from_layer(&layer),
+        SavedTheme::from_layer(&layer, ThemeScope::Chart(ChartId(12))),
         Some(theme),
         "a plugin token's name reads back whole"
     );
@@ -144,24 +148,52 @@ fn a_theme_layer_holds_a_string_for_each_token_by_part() {
         .layer(ThemeScope::Window(WindowId(0)))
         .unwrap();
     assert_eq!(empty.scope, LayerScope::Window(WindowId(0)));
-    assert_eq!(SavedTheme::from_layer(&empty), Some(SavedTheme::new()));
+    assert_eq!(
+        SavedTheme::from_layer(&empty, ThemeScope::Window(WindowId(0))),
+        Some(SavedTheme::new())
+    );
 }
 
 #[test]
 fn a_theme_layer_this_engine_cant_read_is_none() {
     let encoded = |settings: Settings| settings.encode().unwrap();
-    let read = |version, values| {
-        SavedTheme::from_layer(&SettingsLayer {
-            scope: LayerScope::Window(WindowId(0)),
-            version,
-            values,
-        })
+    let read_scoped = |scope, version, values| {
+        SavedTheme::from_layer(
+            &SettingsLayer {
+                scope,
+                version,
+                values,
+            },
+            ThemeScope::Window(WindowId(0)),
+        )
     };
+    let read = |version, values| read_scoped(LayerScope::Window(WindowId(0)), version, values);
     let one = || Settings::new().with("values/color.up", "#000000");
     assert!(read(1, encoded(one())).is_some(), "a layer it reads");
     assert_eq!(read(2, encoded(one())), None, "a newer version");
     assert_eq!(read(0, encoded(one())), None, "an older version");
     assert_eq!(read(1, vec![0xc1]), None, "values that don't decode");
+    for scope in [
+        LayerScope::Workspace,
+        LayerScope::Window(WindowId(1)),
+        LayerScope::Chart(ChartId(0)),
+    ] {
+        assert_eq!(
+            read_scoped(scope, 1, encoded(one())),
+            None,
+            "{scope:?}: another scope than its key's"
+        );
+    }
+    // One long value, shortened by what its longer string header takes, fills 64 KiB.
+    let long =
+        |len: usize| encoded(Settings::new().with("values/color.up", "x".repeat(len).as_str()));
+    let guess = MAX_THEME_LAYER_BYTES - long(0).len();
+    let fits = long(guess - (long(guess).len() - MAX_THEME_LAYER_BYTES));
+    assert_eq!(fits.len(), MAX_THEME_LAYER_BYTES);
+    assert!(read(1, fits.clone()).is_some(), "values of 64 KiB");
+    let mut past = fits;
+    past.push(0);
+    assert_eq!(read(1, past), None, "values past 64 KiB");
     for (name, value) in [
         ("contrast/color.up", Setting::from("#000000")),
         ("color.up", Setting::from("#000000")),
@@ -194,6 +226,8 @@ fn a_theme_layer_s_key_is_made_as_adr_0062_makes_keys() {
         ThemeScope::Chart(ChartId(7)).layer_scope(),
         LayerScope::Chart(ChartId(7))
     );
+    assert_eq!(ThemeScope::Window(WindowId(3)).to_string(), "window 3");
+    assert_eq!(ThemeScope::Chart(ChartId(1234)).to_string(), "chart 1234");
 }
 
 #[test]
@@ -258,4 +292,36 @@ fn a_new_window_and_a_new_theme_set_nothing() {
     ] {
         assert!(!theme.is_empty(), "{theme:?}");
     }
+}
+
+#[test]
+fn a_theme_member_past_64_kib_as_a_layer_is_refused() {
+    let scope = ThemeScope::Window(WindowId(2));
+    let size = |len: usize| {
+        let theme = SavedTheme {
+            values: strings(&[("color.up", &"x".repeat(len))]),
+            ..SavedTheme::new()
+        };
+        theme.layer(scope).unwrap().values.len()
+    };
+    assert_eq!(MAX_THEME_LAYER_BYTES, 65_536, "64 KiB");
+    let guess = MAX_THEME_LAYER_BYTES - size(0);
+    let fits = guess - (size(guess) - MAX_THEME_LAYER_BYTES);
+    assert_eq!(size(fits), MAX_THEME_LAYER_BYTES);
+    let member = |len: usize| {
+        let value = "x".repeat(len);
+        themed(
+            &alloc::format!(r#"{{"values": {{"color.up": "{value}"}}}}"#),
+            "{}",
+        )
+    };
+    let read = Workspace::from_json(&member(fits)).unwrap();
+    assert_eq!(read.graph.layers.len(), 1, "a layer of 64 KiB");
+    assert_eq!(
+        Workspace::from_json(&member(fits + 1)),
+        Err(ReadError::Field {
+            path: "windows".into(),
+            expected: "themes that take at most 64 KiB as a settings layer",
+        })
+    );
 }

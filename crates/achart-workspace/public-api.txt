@@ -46,6 +46,8 @@ impl core::cmp::PartialOrd for achart_workspace::ThemeScope
 pub fn achart_workspace::ThemeScope::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
 impl core::fmt::Debug for achart_workspace::ThemeScope
 pub fn achart_workspace::ThemeScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::hash::Hash for achart_workspace::ThemeScope
 pub fn achart_workspace::ThemeScope::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for achart_workspace::ThemeScope
@@ -95,7 +97,7 @@ pub achart_workspace::SavedTheme::dark: alloc::collections::btree::map::BTreeMap
 pub achart_workspace::SavedTheme::light: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub achart_workspace::SavedTheme::values: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 impl achart_workspace::SavedTheme
-pub fn achart_workspace::SavedTheme::from_layer(&achart_core::layer::SettingsLayer) -> core::option::Option<Self>
+pub fn achart_workspace::SavedTheme::from_layer(&achart_core::layer::SettingsLayer, achart_workspace::ThemeScope) -> core::option::Option<Self>
 pub fn achart_workspace::SavedTheme::layer(&self, achart_workspace::ThemeScope) -> core::result::Result<achart_core::layer::SettingsLayer, achart_abi::TooLarge>
 impl achart_workspace::SavedTheme
 pub fn achart_workspace::SavedTheme::is_empty(&self) -> bool
@@ -192,6 +194,7 @@ impl core::marker::UnsafeUnpin for achart_workspace::Workspace
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Workspace
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Workspace
 pub const achart_workspace::FORMAT_VERSION: u64
+pub const achart_workspace::MAX_THEME_LAYER_BYTES: usize
 pub const achart_workspace::MAX_WINDOW_KEY: u64
 pub const achart_workspace::THEME_LAYER_VERSION: u32
 pub const achart_workspace::THEME_PLUGIN: &str

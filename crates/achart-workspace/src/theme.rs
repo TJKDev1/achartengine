@@ -4,6 +4,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::fmt;
 
 use achart_abi::{Setting, Settings, SettingsCodec, TooLarge};
 use achart_core::{LayerScope, SettingsLayer, WindowId};
@@ -18,6 +19,12 @@ pub const THEME_PLUGIN: &str = "achart.theme";
 /// from another engine: [`SavedTheme::from_layer`] doesn't read it, and a host keeps it as it
 /// is.
 pub const THEME_LAYER_VERSION: u32 = 1;
+
+/// The most bytes a theme layer's values take: 64 KiB, the limit a host's resolver reads every
+/// settings layer up to (`achart_host::MAX_LAYER_BYTES`). A host refuses to set a larger one, a
+/// read refuses a `theme` member that would make one, and [`SavedTheme::from_layer`] doesn't
+/// read one.
+pub const MAX_THEME_LAYER_BYTES: usize = 64 * 1024;
 
 /// What a theme layer is for: a window or a chart of the graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,10 +41,7 @@ impl ThemeScope {
     /// is `12:achart.theme,6:window,1:3,3:all,`.
     #[must_use]
     pub fn key(self) -> Vec<u8> {
-        let (kind, id) = match self {
-            Self::Window(window) => ("window", window.0),
-            Self::Chart(chart) => ("chart", chart.0),
-        };
+        let (kind, id) = self.kind_and_id();
         let mut key = Vec::new();
         for part in [THEME_PLUGIN, kind, &id.to_string(), "all"] {
             key.extend_from_slice(part.len().to_string().as_bytes());
@@ -55,6 +59,22 @@ impl ThemeScope {
             Self::Window(window) => LayerScope::Window(window),
             Self::Chart(chart) => LayerScope::Chart(chart),
         }
+    }
+
+    /// The scope's kind, `window` or `chart`, and its id.
+    const fn kind_and_id(self) -> (&'static str, u64) {
+        match self {
+            Self::Window(window) => ("window", window.0),
+            Self::Chart(chart) => ("chart", chart.0),
+        }
+    }
+}
+
+/// `window 3` or `chart 3`.
+impl fmt::Display for ThemeScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (kind, id) = self.kind_and_id();
+        write!(f, "{kind} {id}")
     }
 }
 
@@ -84,13 +104,17 @@ impl SavedTheme {
         })
     }
 
-    /// The theme `layer` holds, as [`layer`](Self::layer) writes it, or `None` if it isn't one
-    /// this engine reads: its version isn't [`THEME_LAYER_VERSION`], its values don't decode,
-    /// or one of them isn't a string or has a part other than `values`, `light` or `dark`, as
-    /// from a newer engine. A host keeps such a layer as it is.
+    /// The theme `layer` holds for `scope`, as [`layer`](Self::layer) writes it, or `None` if
+    /// it isn't one this engine reads: its scope isn't `scope`'s, its version isn't
+    /// [`THEME_LAYER_VERSION`], its values take more than [`MAX_THEME_LAYER_BYTES`] or don't
+    /// decode, or one of them isn't a string or has a part other than `values`, `light` or
+    /// `dark`, as from a newer engine. A host keeps such a layer as it is.
     #[must_use]
-    pub fn from_layer(layer: &SettingsLayer) -> Option<Self> {
-        if layer.version != THEME_LAYER_VERSION {
+    pub fn from_layer(layer: &SettingsLayer, scope: ThemeScope) -> Option<Self> {
+        if layer.scope != scope.layer_scope()
+            || layer.version != THEME_LAYER_VERSION
+            || layer.values.len() > MAX_THEME_LAYER_BYTES
+        {
             return None;
         }
         let settings = Settings::decode(&layer.values).ok()?;

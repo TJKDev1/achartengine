@@ -173,12 +173,17 @@
 //!   values are one string for each token, its name after the part `values/` for both modes or
 //!   `light/` or `dark/` for one, such as `"dark/color.up": "#000000"`, holding the value as a
 //!   theme file writes it in quotes ([`SavedTheme`]). Removing the window or the chart takes its
-//!   layer, and an undo brings it back.
+//!   layer, and an undo brings it back. A layer's values take at most
+//!   [`MAX_THEME_LAYER_BYTES`], 64 KiB.
 //! - Before #458, versions 5 to 7 kept them as an optional `theme` member of a window, or of a
 //!   chart in its layout, with `values`, `light` and `dark` objects of those strings. The writer
 //!   no longer writes one. A read turns each that sets something into its layer, keyed by the
 //!   graph's ids once a version 5 or 6 file's charts have them, unless the graph has a layer
-//!   under that key: the layer wins. This needs no new version: an engine from before #458 that
+//!   under that key: the layer wins. A member whose layer would take more than 64 KiB is refused.
+//!   The saved history from before #458 never removed those layers, so a read puts the removal
+//!   of each layer it adds into the step that removes its window or chart, right before that
+//!   removal, as a live graph records a close; otherwise the undo or redo of that step would
+//!   fail. This needs no new version: an engine from before #458 that
 //!   opens a newer file keeps its theme layers and saves them again, though it doesn't draw them
 //!   (ADR 0066).
 //! - `shells` holds each shell's state in hex by the shell's id (#309). Nothing in the engine
@@ -246,7 +251,7 @@ use achart_core::{Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
-pub use theme::{THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
+pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
 
 /// Version of this crate, as set in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

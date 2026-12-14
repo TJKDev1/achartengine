@@ -22,7 +22,8 @@ use achart_view::{
 
 use crate::json::Json;
 use crate::{
-    ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace, check_windows, check_workspace,
+    MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace,
+    check_windows, check_workspace,
 };
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
@@ -119,7 +120,9 @@ impl ReadWindow {
 
     /// The window, with its chart ids the graph's, after its `theme` members join `graph`'s
     /// settings layers (ADR 0066, #458). A member that sets nothing adds no layer, and neither
-    /// does one whose key the graph has a layer under: the layer wins.
+    /// does one whose key the graph has a layer under: the layer wins. The saved history then
+    /// removes each layer it adds where it removes the layer's window or chart
+    /// ([`remove_layer_first`]).
     fn into_graph(self, graph: &mut SavedGraph, path: &str) -> Result<SavedWindow, ReadError> {
         let window = ThemeScope::Window(WindowId(self.saved.key));
         let charts = self
@@ -131,13 +134,59 @@ impl ReadWindow {
             if theme.is_empty() || graph.layers.contains_key(&key) {
                 continue;
             }
-            let layer = theme.layer(scope).map_err(|_too_large| ReadError::Field {
-                path: path.into(),
-                expected: "themes whose names and values each take less than 4 GiB",
-            })?;
-            graph.layers.insert(key, layer);
+            let layer = theme
+                .layer(scope)
+                .ok()
+                .filter(|layer| layer.values.len() <= MAX_THEME_LAYER_BYTES)
+                .ok_or_else(|| ReadError::Field {
+                    path: path.into(),
+                    expected: "themes that take at most 64 KiB as a settings layer",
+                })?;
+            graph.layers.insert(key.clone(), layer);
+            remove_layer_first(&mut graph.history.undo, scope, &key);
+            remove_layer_first(&mut graph.history.redo, scope, &key);
         }
         Ok(self.saved)
+    }
+}
+
+/// Makes `steps`, the saved history's steps to undo or to redo, remove the layer under `key`,
+/// which a read just added for `scope`, before the edit that removes the window or the chart,
+/// as a live graph records a close. Without that edit, the graph refuses to remove a window or a
+/// chart that still has a layer, and the undo or redo fails.
+///
+/// It walks the steps as an undo or a redo runs them, the latest first, and puts the edit only
+/// where the layer is there: before the first removal of `scope`. A history from before #458
+/// that puts the window or the chart back after that doesn't put its theme layer back with it,
+/// so a later removal needs no edit. Edits of the layer itself, which only a history written
+/// after #458 holds, count too. A history this doesn't fit fails the check a load makes, which
+/// drops it and says so ([`HistoryDropped`](achart_core::HistoryDropped)).
+fn remove_layer_first(steps: &mut [Vec<SavedEdit>], scope: ThemeScope, key: &[u8]) {
+    let mut there = true;
+    for step in steps.iter_mut().rev() {
+        for edit in core::mem::take(step) {
+            if let SavedEdit::SetLayer { key: edited, .. } = &edit
+                && edited.as_slice() == key
+            {
+                there = true;
+            } else if let SavedEdit::RemoveLayer { key: edited } = &edit
+                && edited.as_slice() == key
+            {
+                there = false;
+            } else if there && removes(&edit, scope) {
+                step.push(SavedEdit::RemoveLayer { key: key.to_vec() });
+                there = false;
+            }
+            step.push(edit);
+        }
+    }
+}
+
+/// Whether `edit` removes the window or the chart `scope`.
+fn removes(edit: &SavedEdit, scope: ThemeScope) -> bool {
+    match scope {
+        ThemeScope::Window(window) => *edit == SavedEdit::RemoveWindow { id: window },
+        ThemeScope::Chart(chart) => *edit == SavedEdit::RemoveChart { id: chart },
     }
 }
 

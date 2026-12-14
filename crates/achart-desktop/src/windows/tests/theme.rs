@@ -4,6 +4,7 @@ use achart_draw::theme::{Layer, LengthToken, Mode, Theme, Value};
 use achart_draw::{Color, Length};
 
 use achart_core::SettingsLayer;
+use achart_host::MAX_LAYER_BYTES;
 
 use super::*;
 use crate::tests::empty_folder;
@@ -192,7 +193,7 @@ fn a_chart_with_a_layer_fills_its_area_with_its_background() {
 
 /// The theme the graph of `host` holds for `scope`, if it holds one this engine reads.
 fn graph_theme(host: &Host, scope: ThemeScope) -> Option<SavedTheme> {
-    SavedTheme::from_layer(host.graph().layer(&scope.key())?)
+    SavedTheme::from_layer(host.graph().layer(&scope.key())?, scope)
 }
 
 /// Sets `scope`'s layer in the graph of `host` to `theme` directly, as a file could hold it.
@@ -327,6 +328,85 @@ fn a_layer_this_engine_cant_read_is_kept_and_only_removed() {
 }
 
 #[test]
+fn a_theme_layer_under_another_scope_than_its_key_s_is_unwritable() {
+    let mut app = App::new("theme-scope", true);
+    let left = app.two_charts(None);
+    let two = app.charts(left)[1];
+    let scope = ThemeScope::Chart(two);
+    let theme = SavedTheme {
+        values: BTreeMap::from([("color.line".into(), "#020202".into())]),
+        ..SavedTheme::new()
+    };
+    let mut misplaced = theme.layer(scope).unwrap();
+    misplaced.scope = ThemeScope::Window(WindowId(left.0)).layer_scope();
+    app.host
+        .graph_mut()
+        .set_layer(scope.key(), misplaced.clone())
+        .unwrap();
+    let saved = app.windows.saved();
+    app.windows
+        .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+        .unwrap();
+    assert_eq!(app.windows.window(left).unwrap().chart_theme(two), None);
+    assert_eq!(
+        app.windows
+            .set_chart_theme(&mut app.host, left, two, text_in("c", DARK_TEXT)),
+        Err(WindowError::Unwritable(scope))
+    );
+    assert_eq!(app.host.graph().layer(&scope.key()), Some(&misplaced));
+}
+
+/// A theme that sets a token of a newer engine alone, to a value that makes its layer for
+/// `scope` take `len` bytes.
+fn theme_of_size(scope: ThemeScope, len: usize) -> SavedTheme {
+    let theme = |value_len: usize| SavedTheme {
+        values: BTreeMap::from([("color.future".into(), "x".repeat(value_len))]),
+        ..SavedTheme::new()
+    };
+    let size = |value_len| theme(value_len).layer(scope).unwrap().values.len();
+    let guess = len - size(0);
+    let fits = theme(guess - (size(guess) - len));
+    assert_eq!(fits.layer(scope).unwrap().values.len(), len);
+    fits
+}
+
+#[test]
+fn a_theme_layer_past_64_kib_is_refused() {
+    assert_eq!(achart_workspace::MAX_THEME_LAYER_BYTES, MAX_LAYER_BYTES);
+    let mut app = App::new("theme-large", true);
+    let left = app.two_charts(None);
+    let scope = ThemeScope::Window(WindowId(left.0));
+    // Setting `color.line` adds 26 bytes to what the old layer couldn't read.
+    let reread = |app: &mut App| {
+        let saved = app.windows.saved();
+        app.windows
+            .restore(app.host.graph(), &saved, |_, _, _| ChartView::new())
+            .unwrap();
+    };
+    let full = theme_of_size(scope, MAX_LAYER_BYTES - 26);
+    put_theme(&mut app.host, scope, &full);
+    reread(&mut app);
+    app.windows
+        .set_window_theme(&mut app.host, left, text_in("w", DARK_TEXT))
+        .unwrap();
+    let layer = app.host.graph().layer(&scope.key()).unwrap();
+    assert_eq!(layer.values.len(), MAX_LAYER_BYTES, "64 KiB fits");
+
+    let over = theme_of_size(scope, MAX_LAYER_BYTES - 25);
+    put_theme(&mut app.host, scope, &over);
+    reread(&mut app);
+    let before = app.host.graph().layer(&scope.key()).cloned();
+    assert_eq!(
+        app.windows
+            .set_window_theme(&mut app.host, left, text_in("w", DARK_TEXT)),
+        Err(WindowError::Edit(StackError::TooLarge {
+            len: MAX_LAYER_BYTES + 1
+        }))
+    );
+    assert_eq!(app.host.graph().layer(&scope.key()).cloned(), before);
+}
+
+#[test]
 fn layers_are_refused_for_a_window_or_chart_that_isnt_there() {
     let mut app = App::new("theme-refused", true);
     let left = app.two_charts(None);
@@ -456,12 +536,13 @@ fn setting_a_layer_is_an_undo_step() {
     );
 }
 
-#[test]
-fn closing_a_window_or_a_chart_takes_its_layer_and_an_undo_brings_it_back() {
-    let mut app = App::new("theme-undo-close", true);
+/// An app of two charts in window `left`, with a theme layer for the window and one for its
+/// second chart, `two`, and the graph's two layers.
+fn themed_window(test: &str) -> (App, WindowKey, ChartId, [SettingsLayer; 2]) {
+    let mut app = App::new(test, true);
     let left = app.two_charts(None);
-    app.windows
-        .set_theme(stack("windows-undo-close", ModeSetting::Dark));
+    let windows = format!("windows-{test}");
+    app.windows.set_theme(stack(&windows, ModeSetting::Dark));
     let two = app.charts(left)[1];
     app.windows
         .set_window_theme(&mut app.host, left, text_in("w", DARK_TEXT))
@@ -469,13 +550,35 @@ fn closing_a_window_or_a_chart_takes_its_layer_and_an_undo_brings_it_back() {
     app.windows
         .set_chart_theme(&mut app.host, left, two, text_in("c", LIGHT_TEXT))
         .unwrap();
-    let window_key = ThemeScope::Window(WindowId(left.0)).key();
-    let chart_key = ThemeScope::Chart(two).key();
+    let layers = [ThemeScope::Window(WindowId(left.0)), ThemeScope::Chart(two)]
+        .map(|scope| graph_layer(&app, scope).unwrap());
+    (app, left, two, layers)
+}
+
+/// The layer the graph of `app` holds for `scope`.
+fn graph_layer(app: &App, scope: ThemeScope) -> Option<SettingsLayer> {
+    app.host.graph().layer(&scope.key()).cloned()
+}
+
+#[test]
+fn closing_a_chart_takes_its_layer_and_an_undo_brings_it_back() {
+    let (mut app, left, two, [_, chart_layer]) = themed_window("theme-undo-close-chart");
+    let chart = ThemeScope::Chart(two);
 
     app.windows.close_chart(&mut app.host, left, two).unwrap();
-    assert_eq!(app.host.graph().layer(&chart_key), None, "the chart's went");
+    assert_eq!(graph_layer(&app, chart), None, "the chart's went");
     assert_eq!(app.windows.window(left).unwrap().chart_theme(two), None);
     app.undo();
+    assert_eq!(
+        graph_layer(&app, chart),
+        Some(chart_layer.clone()),
+        "the same bytes back"
+    );
+    app.redo();
+    assert_eq!(graph_layer(&app, chart), None, "closed again");
+    assert_eq!(app.windows.window(left).unwrap().chart_theme(two), None);
+    app.undo();
+    assert_eq!(graph_layer(&app, chart), Some(chart_layer));
     assert_eq!(
         app.windows.window(left).unwrap().chart_theme(two),
         Some(&text_in("This chart", LIGHT_TEXT)),
@@ -486,15 +589,27 @@ fn closing_a_window_or_a_chart_takes_its_layer_and_an_undo_brings_it_back() {
         text_colors(&app.draw(left, TWO)),
         [text, Paint::Color(LIGHT_TEXT)]
     );
+}
+
+#[test]
+fn closing_a_window_takes_its_layers_and_an_undo_brings_them_back() {
+    let (mut app, left, two, layers) = themed_window("theme-undo-close-window");
+    let scopes = [ThemeScope::Window(WindowId(left.0)), ThemeScope::Chart(two)];
+    let graph_layers = |app: &App| scopes.map(|scope| graph_layer(app, scope));
+    let saved = layers.map(Some);
 
     assert!(app.windows.close(&mut app.host, left));
     assert_eq!(
-        app.host.graph().layer(&window_key),
-        None,
-        "the window's went"
+        graph_layers(&app),
+        [None, None],
+        "the window's and its chart's went"
     );
-    assert_eq!(app.host.graph().layer(&chart_key), None, "and its chart's");
     app.undo();
+    assert_eq!(graph_layers(&app), saved, "the same bytes back");
+    app.redo();
+    assert_eq!(graph_layers(&app), [None, None], "closed again");
+    app.undo();
+    assert_eq!(graph_layers(&app), saved);
     assert_eq!(
         app.windows
             .theme(left)

@@ -259,7 +259,7 @@ changed, so `Graph::end_repair_with` drops them (ADR 0045, #465). It reads them 
 any other bytes, and reads every tag `walked` reads. The format stays `achart-desktop`'s, so an
 app never parses it and a new tag needs no change in the app (#473).
 
-Three items wait for their own changes, which block the first release with #357:
+Three items needed changes of their own, which block the first release with #357:
 
 - **Theme layers (#458), done.** A window's and a chart's theme layers are the graph's settings
   layers, as below, so setting one is a host edit the history takes back, closing a window or a
@@ -283,21 +283,30 @@ docs left three points open, and each takes the stricter option:
   its name prefixed with its table: `values/color.up` for both modes, `light/color.up` and
   `dark/color.up` for one. The table ends at the first `/`, so a plugin token such as
   `plugin/achart.rsi/overbought` reads back whole.
-- **What a reader can't read.** The layer is at settings version 1. A layer of another version,
-  values that don't decode, a value that isn't a string or a name whose table isn't one of the
-  three are from another engine: `SavedTheme::from_layer` gives `None`, the windows draw as if
-  the layer set nothing, and the graph keeps it as it is. Setting such a layer is refused
-  (`WindowError::Unwritable`) and setting one that sets nothing removes it, as ADR 0062's
-  settings stack refuses to write a layer it can't read. A name within a table that isn't a
-  token stays readable and is kept for the next save, as ADR 0060 keeps it.
+- **What a reader can't read.** The layer is at settings version 1. A layer of another version
+  or of another scope than its key names, values past 64 KiB or that don't decode, a value that
+  isn't a string or a name whose table isn't one of the three are from another engine:
+  `SavedTheme::from_layer` gives `None`, the windows draw as if the layer set nothing, and the
+  graph keeps it as it is. Setting such a layer is refused (`WindowError::Unwritable`) and
+  setting one that sets nothing removes it, as ADR 0062's settings stack refuses to write a
+  layer it can't read. A name within a table that isn't a token stays readable and is kept for
+  the next save, as ADR 0060 keeps it.
 - **Empty layers.** A `theme` member that sets nothing adds no layer, and setting a layer that
   sets nothing removes the graph's, so the graph never holds an empty theme layer.
 
 The reader turns a `theme` member into its layer only if the graph has no layer under that key,
 after a version 5 or 6 file's charts get their graph ids, and the writer writes no `theme`
-member. `fixtures/version-7.json`, written before #458 with `theme` members, stays frozen
-beside `fixtures/version-7-theme-layers.json`, which the writer writes now, and both read as the
-same workspace.
+member. A member whose layer would take more than 64 KiB, the most a host's settings stack reads
+of any layer, is refused as a read error, as the host refuses to set such a layer: keeping it
+unconverted would need the `theme` member the windows no longer hold. The saved history was
+recorded without the layer, so a later undo or redo of a step that removes its window or chart
+would fail, since the graph refuses to remove one that still has a layer. The reader puts the
+layer's removal right before that removal, in the first step of each stack that removes it, as a
+live graph records a close; that step's inverse then puts the layer back. A history that doesn't
+fit even then fails the check a load makes, which drops it and says so.
+`fixtures/version-7.json`, written before #458 with `theme` members, stays frozen beside
+`fixtures/version-7-theme-layers.json`, which the writer writes now, and both read as the same
+workspace.
 
 ## Consequences
 
