@@ -346,15 +346,26 @@ fn decode_refuses_bad_roles() {
         "no roles"
     );
     assert_eq!(
-        malformed_at(&sma_with(&[0x91, 6], &[0x90])),
+        malformed_at(&sma_with(&[0x91, 0xc0], &[0x90])),
         roles_at + 1,
-        "an unknown role"
+        "a role that isn't an integer"
     );
     assert_eq!(
         malformed_at(&sma_with(&[0x92, 0, 0], &[0x90])),
         roles_at + 2,
         "a role twice"
     );
+}
+
+#[test]
+fn a_role_this_host_doesnt_know_needs_a_newer_host() {
+    for tag in [6, 0x7f] {
+        assert_eq!(
+            Manifest::decode(&sma_with(&[0x92, 0, tag], &[0x90])),
+            Err(ManifestError::UnknownRole(tag.into())),
+            "{tag}"
+        );
+    }
 }
 
 #[test]
@@ -423,31 +434,82 @@ fn errors_say_what_went_wrong() {
         "the plugin was built for ABI version 2, but the host speaks 11"
     );
     assert_eq!(
+        ManifestError::UnknownRole(6).to_string(),
+        "the plugin exports role 6, which this host doesn't know; it needs a newer host"
+    );
+    assert_eq!(
         ManifestError::Decode(DecodeError::TrailingBytes { at: 5 }).to_string(),
         "invalid manifest: the message is complete at byte 5, but more bytes follow"
     );
 }
 
 #[test]
-fn abi_11_reserves_the_series_panel_and_shell_roles() {
+fn abi_11_numbers_every_role_once() {
     let mut tags = vec![
         Role::Compute.tag(),
         Role::Sink.tag(),
         Role::Tool.tag(),
         Role::Series.tag(),
         Role::Panel.tag(),
-        super::SHELL,
+        Role::Shell.tag(),
     ];
     tags.sort_unstable();
     assert_eq!(tags, [0, 1, 2, 3, 4, 5]);
 }
 
+const SHELL: StaticManifest = StaticManifest {
+    id: "shell.default",
+    roles: &[Role::Shell],
+    ..SMA
+};
+
 #[test]
-fn a_reserved_role_is_refused_by_name() {
-    let error = Manifest::decode(&sma_with(&[0x92, 0, 5], &[0x90]));
-    assert_eq!(error, Err(ManifestError::UnsupportedRole("shell")));
-    assert_eq!(
-        error.map_err(|error| error.to_string()),
-        Err("the plugin exports the shell role, which this host doesn't support yet".into()),
-    );
+fn the_shell_role_is_tag_5_and_decodes() {
+    let bytes = encode(&SHELL);
+    // Roles: [5]. Permissions: [].
+    assert!(bytes.ends_with(&[0x91, 5, 0x90]), "{bytes:x?}");
+    let manifest = Manifest::decode(&bytes).unwrap();
+    assert_eq!(manifest.roles, vec![Role::Shell], "the role reads back");
+}
+
+#[test]
+fn a_shell_asks_for_no_permissions() {
+    let permissions_at = encode(&SMA).len() - 1;
+    for roles in [&[0x91, 5][..], &[0x92, 4, 5]] {
+        let bytes = sma_with(roles, &[0x91, 0x91, 1]);
+        let at = permissions_at + roles.len() - 2;
+        assert_eq!(
+            Manifest::decode(&bytes),
+            Err(ManifestError::Decode(DecodeError::Malformed {
+                expected: "a shell's permissions: none",
+                at
+            })),
+            "{roles:x?}"
+        );
+    }
+    assert!(Manifest::decode(&sma_with(&[0x91, 4], &[0x91, 0x91, 1])).is_ok());
+    for permissions in [
+        &[StaticPermission::Storage][..],
+        &[StaticPermission::Clipboard],
+    ] {
+        for roles in [&[Role::Shell][..], &[Role::Panel, Role::Shell]] {
+            let manifest = StaticManifest {
+                roles,
+                permissions,
+                ..SHELL
+            };
+            assert_eq!(
+                manifest.check(),
+                Err("a shell may ask for no permissions"),
+                "{roles:?} {permissions:?}"
+            );
+        }
+    }
+    assert_eq!(SHELL.check(), Ok(()));
+    let panel = StaticManifest {
+        roles: &[Role::Panel, Role::Compute],
+        permissions: &[StaticPermission::Storage],
+        ..SHELL
+    };
+    assert_eq!(panel.check(), Ok(()));
 }

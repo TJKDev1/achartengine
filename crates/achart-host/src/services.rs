@@ -2,6 +2,7 @@
 
 use achart_abi::CallValue;
 use achart_abi::manifest::{Permission, valid_id};
+use achart_abi::shell::ShellCall;
 use achart_abi::{
     Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
     Services, SocketMessage,
@@ -19,10 +20,11 @@ use core::fmt;
 
 use crate::bus::{Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
-use crate::link::{Caller, Inbox, PanelMessage, StreamState};
+use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::secrets::{Keyring, Target};
+use crate::shell_role::{ShellActions, answer_shell_call};
 use crate::socket::check_connect;
 use crate::{
     Bus, Completion, Delivered, Grants, HostCall, HttpRequest, MAX_SOCKETS_PER_NODE,
@@ -177,13 +179,25 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// A panel's text-measure call ([`HostRequest::MeasureText`]) is answered at once with the
 /// run's metrics from the measurer [`with_measure`](Self::with_measure) gives, during the
 /// panel's Theme, View and Input (ADR 0063). A size that isn't a positive number is refused as
-/// Malformed, and text longer than [`MAX_MEASURED_BYTES`] as Too large. It is refused as Denied during Init, an Update or
-/// an `OutputsFor`, and from any plugin that isn't answering a panel message, so a node's
+/// Malformed, and text longer than [`MAX_MEASURED_BYTES`] as Too large. It is answered during
+/// the shell's messages too, and refused as Denied during Init, an Update or an `OutputsFor`,
+/// and from any plugin that isn't answering a panel or shell message, so a node's
 /// outputs can't come to depend on the fonts of the machine, and as Failed if the app gave
 /// plugins no measurer. While a panel answers a Theme or a View, the services refuse every call
 /// but a log and a measure as Denied, since the host asks for a View whenever it needs a
 /// frame. During an Input the panel may make any call its grants allow, with the licence of
 /// what its node read by its last Update.
+///
+/// # The shell
+///
+/// While the shell answers one of its messages, the services answer a log and a measure, and
+/// refuse every other call as Denied but the shell's own, 17 to 32 (ADR 0064). Those go to the
+/// [`ShellActions`] [`with_shell`](Self::with_shell) gives, during an Input that
+/// [`acts`](achart_abi::shell::ShellInput::acts) or a Command, and are refused as Denied during
+/// any other message and from any plugin that isn't answering a shell message, and as Failed
+/// if the app gave no actions. A panel or command the app's last Installed didn't offer the
+/// shell is refused as Denied too, as [`ShellActions`] says. An answer is a value at once, `()`
+/// or the id the call adds.
 ///
 /// # Commands
 ///
@@ -228,6 +242,17 @@ pub struct HostServices {
     next_id: u64,
     /// What measures a panel's text, if the app gave one.
     measure: Option<Measurer>,
+    /// What carries out the shell's calls, if these are the shell's services.
+    shell: Option<Actions>,
+}
+
+/// The app's shell actions, wrapped so that `HostServices` can derive `Debug`.
+struct Actions(Rc<RefCell<dyn ShellActions>>);
+
+impl fmt::Debug for Actions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Actions")
+    }
 }
 
 /// The app's text measurer, wrapped so that `HostServices` can derive `Debug`.
@@ -328,6 +353,7 @@ impl HostServices {
             sockets: BTreeMap::new(),
             next_id: 0,
             measure: None,
+            shell: None,
         }
     }
 
@@ -366,6 +392,15 @@ impl HostServices {
     #[must_use]
     pub fn with_measure(mut self, measure: Rc<dyn Measure>) -> Self {
         self.measure = Some(Measurer(measure));
+        self
+    }
+
+    /// The same services, for the shell: its calls that change the app, 17 to 32, go to
+    /// `actions` while it handles a button press or release, a key press, typed text or one of
+    /// its commands (ADR 0064). Give the shell no grants: it may ask for no permissions.
+    #[must_use]
+    pub fn with_shell(mut self, actions: Rc<RefCell<dyn ShellActions>>) -> Self {
+        self.shell = Some(Actions(actions));
         self
     }
 
@@ -460,10 +495,35 @@ impl HostServices {
         Ok(match HostRequest::decode(&bytes) {
             Ok(call) => self
                 .refuse_while_probing(&call)
-                .or_else(|| self.refuse_for_panel_message(&call))
+                .or_else(|| self.refuse_for_message(&call))
                 .unwrap_or_else(|| self.answer_call(&call)),
             Err(error) => HostResponse::Error(error),
         })
+    }
+
+    /// The answer to the shell's `call`, from the app's actions.
+    fn answer_shell_call(&self, call: ShellCall<'_>) -> HostResponse {
+        answer_shell_call(
+            self.shell.as_ref().map(|actions| &actions.0),
+            self.link.shell_installed().as_ref(),
+            call,
+        )
+    }
+
+    /// The refusal of `call` for the shell or panel message the plugin is answering, or `None`
+    /// for a call it may make then.
+    fn refuse_for_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
+        let shell_call = matches!(call, HostRequest::Shell(_));
+        match self.link.shell_message() {
+            Some(message) => refuse_for_shell_message(message, call),
+            None if shell_call => Some(refuse(
+                ErrorKind::Denied,
+                "only the shell makes this call, while it handles a button press or release, a key \
+                 press, typed text or one of its commands"
+                    .into(),
+            )),
+            None => self.refuse_for_panel_message(call),
+        }
     }
 
     /// The refusal of `call` for the panel message the plugin is answering, or `None` for a
@@ -591,6 +651,7 @@ impl HostServices {
             | HostRequest::Respond { .. }
             | HostRequest::HandleCommands => self.answer_bus_call(call),
             HostRequest::MeasureText(run) => self.measure_text(&run),
+            HostRequest::Shell(call) => self.answer_shell_call(call),
         }
     }
 
@@ -632,7 +693,8 @@ impl HostServices {
             | HostRequest::Connect { .. }
             | HostRequest::Send { .. }
             | HostRequest::EventStream { .. }
-            | HostRequest::MeasureText(_) => refuse(
+            | HostRequest::MeasureText(_)
+            | HostRequest::Shell(_) => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
             ),
@@ -1338,6 +1400,29 @@ fn pending_or_refused(outcome: Result<u64, HostError>) -> HostResponse {
 /// Done, or the refusal.
 fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
     outcome.map_or_else(HostResponse::Error, |()| HostResponse::Done)
+}
+
+/// The refusal of `call` while the shell answers `message`, or `None` for a call it may make
+/// then: a log or a measure during any message, and its own calls during an Input that acts or a
+/// Command (ADR 0064).
+fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Option<HostResponse> {
+    if matches!(call, HostRequest::Log { .. } | HostRequest::MeasureText(_)) {
+        return None;
+    }
+    if !matches!(call, HostRequest::Shell(_)) {
+        return Some(refuse(
+            ErrorKind::Denied,
+            "the shell makes only log, measure and its own calls".into(),
+        ));
+    }
+    (!message.acts()).then(|| {
+        refuse(
+            ErrorKind::Denied,
+            "the shell changes the app only while it handles a button press or release, a key \
+             press, typed text or one of its commands"
+                .into(),
+        )
+    })
 }
 
 fn refuse(kind: ErrorKind, message: String) -> HostResponse {

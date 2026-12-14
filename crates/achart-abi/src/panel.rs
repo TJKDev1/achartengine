@@ -42,7 +42,7 @@ pub(crate) const VIEW: u64 = 10;
 pub(crate) const INPUT: u64 = 11;
 
 // The tags of `PanelResponse`'s variants, beside the compute messages' error, 2.
-/// The answer to Theme, and later to the shell's Start, Installed and Command.
+/// The answer to Theme, and to the shell's Start, Installed and Command.
 pub(crate) const DONE: u64 = 10;
 pub(crate) const VIEWED: u64 = 11;
 /// `[12, used, redraw, wake, cursor]`, wake always false for a shell.
@@ -58,8 +58,8 @@ pub enum PanelRequest {
     /// Asks the panel what to draw in its area, answered with [`PanelResponse::Viewed`].
     View(View),
     /// One input event, answered with [`PanelResponse::Handled`]. It crosses as
-    /// `[11, window or nil, event]`; the window is nil for a panel, and a request with another
-    /// doesn't decode until the shell role reads it (#306).
+    /// `[11, nil, event]`: a panel's input names no window, and the shell's, which does, is
+    /// [`ShellRequest::Input`](crate::shell::ShellRequest::Input).
     Input(Event),
 }
 
@@ -357,7 +357,7 @@ pub enum Cursor {
 }
 
 impl Cursor {
-    const ALL: [Self; 5] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::Arrow,
         Self::Hand,
         Self::Text,
@@ -377,7 +377,7 @@ impl Cursor {
 }
 
 /// Writes `lengths, durations, plugin lengths, plugin durations` into the caller's array.
-fn write_theme(writer: &mut Writer, theme: &ThemeValues) {
+pub(crate) fn write_theme(writer: &mut Writer, theme: &ThemeValues) {
     write_named(writer, &theme.lengths, |writer, &pixels| writer.f32(pixels));
     write_named(writer, &theme.durations, |writer, &millis| {
         writer.uint(millis.into());
@@ -391,7 +391,7 @@ fn write_theme(writer: &mut Writer, theme: &ThemeValues) {
 }
 
 /// Reads what [`write_theme`] wrote.
-fn read_theme(reader: &mut Reader<'_>) -> Result<ThemeValues, DecodeError> {
+pub(crate) fn read_theme(reader: &mut Reader<'_>) -> Result<ThemeValues, DecodeError> {
     Ok(ThemeValues {
         lengths: read_named(reader, read_pixels)?,
         durations: read_named(reader, read_millis)?,
@@ -442,15 +442,10 @@ fn write_view(writer: &mut Writer, view: &View) {
 
 /// Reads what [`write_view`] wrote. A step past [`Theme::TOP_STEP`] doesn't decode.
 fn read_view(reader: &mut Reader<'_>) -> Result<View, DecodeError> {
-    const EXPECTED_STEP: &str = "a surface step: 0 to 3";
     reader.fields(2, "a panel's size: [width: f32, height: f32]")?;
     let width = reader.f32("a width: an f32")?;
     let height = reader.f32("a height: an f32")?;
-    let at = reader.at();
-    let step = u8::try_from(reader.uint(EXPECTED_STEP)?)
-        .ok()
-        .filter(|&step| step <= Theme::TOP_STEP)
-        .ok_or(malformed(EXPECTED_STEP, at))?;
+    let step = read_step(reader)?;
     Ok(View {
         width,
         height,
@@ -459,18 +454,21 @@ fn read_view(reader: &mut Reader<'_>) -> Result<View, DecodeError> {
     })
 }
 
+/// Reads a step of the ladder of surfaces. A step past [`Theme::TOP_STEP`] doesn't decode.
+pub(crate) fn read_step(reader: &mut Reader<'_>) -> Result<u8, DecodeError> {
+    const EXPECTED: &str = "a surface step: 0 to 3";
+    let at = reader.at();
+    u8::try_from(reader.uint(EXPECTED)?)
+        .ok()
+        .filter(|&step| step <= Theme::TOP_STEP)
+        .ok_or(malformed(EXPECTED, at))
+}
+
 /// Writes `commands, title, text area or nil, popover or nil` into the caller's array.
 fn write_viewed(writer: &mut Writer, viewed: &Viewed) {
     write_commands(writer, &viewed.commands);
     writer.str(&viewed.title);
-    match viewed.text_area {
-        Some(area) => {
-            writer.array(2);
-            write_rect(writer, area.field);
-            write_rect(writer, area.caret);
-        }
-        None => writer.nil(),
-    }
+    write_text_area(writer, viewed.text_area);
     match &viewed.popover {
         Some(popover) => {
             writer.array(2);
@@ -485,15 +483,7 @@ fn write_viewed(writer: &mut Writer, viewed: &Viewed) {
 fn read_viewed(reader: &mut Reader<'_>) -> Result<Viewed, DecodeError> {
     let commands = read_list(reader, "draw commands: an array", read_command)?;
     let title = reader.str("a panel's title: a str")?.into();
-    let text_area = if reader.nil() {
-        None
-    } else {
-        reader.fields(2, "a text area: nil or [field: rect, caret: rect]")?;
-        Some(TextArea {
-            field: read_rect(reader)?,
-            caret: read_rect(reader)?,
-        })
-    };
+    let text_area = read_text_area(reader)?;
     let popover = if reader.nil() {
         None
     } else {
@@ -511,7 +501,31 @@ fn read_viewed(reader: &mut Reader<'_>) -> Result<Viewed, DecodeError> {
     })
 }
 
-fn write_commands(writer: &mut Writer, commands: &[Command]) {
+/// Writes a text area as `[field: rect, caret: rect]`, or nil.
+pub(crate) fn write_text_area(writer: &mut Writer, text_area: Option<TextArea>) {
+    match text_area {
+        Some(area) => {
+            writer.array(2);
+            write_rect(writer, area.field);
+            write_rect(writer, area.caret);
+        }
+        None => writer.nil(),
+    }
+}
+
+/// Reads what [`write_text_area`] wrote.
+pub(crate) fn read_text_area(reader: &mut Reader<'_>) -> Result<Option<TextArea>, DecodeError> {
+    if reader.nil() {
+        return Ok(None);
+    }
+    reader.fields(2, "a text area: nil or [field: rect, caret: rect]")?;
+    Ok(Some(TextArea {
+        field: read_rect(reader)?,
+        caret: read_rect(reader)?,
+    }))
+}
+
+pub(crate) fn write_commands(writer: &mut Writer, commands: &[Command]) {
     writer.array(commands.len());
     for command in commands {
         write_command(writer, command);
@@ -519,7 +533,7 @@ fn write_commands(writer: &mut Writer, commands: &[Command]) {
 }
 
 /// Writes `handled, redraw, wake, cursor` into the caller's array.
-fn write_handled(writer: &mut Writer, handled: Handled) {
+pub(crate) fn write_handled(writer: &mut Writer, handled: Handled) {
     writer.bool(handled.used);
     writer.bool(handled.redraw);
     writer.bool(handled.wake);
@@ -527,7 +541,7 @@ fn write_handled(writer: &mut Writer, handled: Handled) {
 }
 
 /// Reads what [`write_handled`] wrote.
-fn read_handled(reader: &mut Reader<'_>) -> Result<Handled, DecodeError> {
+pub(crate) fn read_handled(reader: &mut Reader<'_>) -> Result<Handled, DecodeError> {
     const EXPECTED_CURSOR: &str = "a cursor: 0 to 4";
     let used = reader.bool("whether the panel used the event: a bool")?;
     let redraw = reader.bool("whether the panel needs a View: a bool")?;
@@ -557,7 +571,7 @@ const PREEDIT: u64 = 6;
 const COMMIT: u64 = 7;
 
 /// Writes an event as an array of its tag and its fields.
-fn write_event(writer: &mut Writer, event: &Event) {
+pub(crate) fn write_event(writer: &mut Writer, event: &Event) {
     match event {
         Event::Input(input) => write_input_event(writer, input),
         Event::Text(text) => write_text_event(writer, text),
@@ -656,7 +670,7 @@ fn read_input(reader: &mut Reader<'_>) -> Result<Event, DecodeError> {
 }
 
 /// Reads what [`write_event`] wrote.
-fn read_event(reader: &mut Reader<'_>) -> Result<Event, DecodeError> {
+pub(crate) fn read_event(reader: &mut Reader<'_>) -> Result<Event, DecodeError> {
     const EXPECTED: &str = "an event: tag 0 to 7, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;

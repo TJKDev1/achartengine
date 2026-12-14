@@ -24,6 +24,12 @@
 //! the theme's lengths, asks it what to draw and passes it input events (ADR 0063). Its
 //! [`HostServices`] answer its text-measure calls with the app's [`Measure`].
 //!
+//! The app's shell, a plugin with the `shell` role, runs as a [`PluginShell`] outside the
+//! graph: the app starts it with its saved state, sends it the theme's lengths, the installed
+//! panels and commands, asks it to arrange each window and passes it input events and its
+//! commands. While it handles a button press or release, a key press, typed text or one of its
+//! commands, its calls that change the app go to the app's [`ShellActions`] (ADR 0064).
+//!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
 //! describes a form for them that an app draws with its own widgets (ADR 0040). [`resolve`]
@@ -74,6 +80,7 @@ mod service_registry;
 mod services;
 mod settings_form;
 mod settings_stack;
+mod shell_role;
 mod socket;
 mod storage;
 #[cfg(test)]
@@ -102,6 +109,8 @@ pub use achart_abi::panel;
 pub use achart_abi::services::{Needed, Provided, Services, Version, VersionRange};
 /// The types of a plugin's settings schema, which [`read_settings_schema`] returns (ADR 0040).
 pub use achart_abi::settings_schema;
+/// The shell's messages, its calls and their values (ADR 0064).
+pub use achart_abi::shell;
 /// The parts of an HTTP request and its response.
 pub use achart_abi::{HttpMethod, HttpResponse};
 /// The uses of secrets a plugin attaches to its network calls (ADR 0026).
@@ -146,6 +155,9 @@ pub use settings_form::{FormEntry, FormSection, SettingsForm, TargetState, View,
 pub use settings_stack::{
     DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
     Source, Warning, WarningKind, migrate, resolve,
+};
+pub use shell_role::{
+    MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure,
 };
 pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,

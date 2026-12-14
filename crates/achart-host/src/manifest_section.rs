@@ -1,7 +1,7 @@
 //! Reads a plugin's manifest (ADR 0012), settings schema (ADR 0040), services (ADR 0046) and
 //! commands (ADR 0052) from its module before anything runs.
 
-use achart_abi::manifest::SECTION;
+use achart_abi::manifest::{Role, SECTION};
 use achart_abi::settings_schema::StyleGroups;
 use achart_abi::{
     Commands, Manifest, Services, SettingsSchema, commands, services, settings_schema,
@@ -65,15 +65,22 @@ pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, Plugi
 /// # Errors
 ///
 /// As [`read_manifest`], and [`PluginError::InvalidModule`] if the module has two
-/// `achart.services` sections or the services don't decode.
+/// `achart.services` sections, the services don't decode, or the plugin has the shell role and
+/// provides or needs a service. [`read_manifest`] refuses a shell that asks for a permission.
 pub fn read_services(wasm: &[u8]) -> Result<Services, PluginError> {
     let sections = read_sections(wasm)?;
-    decode_manifest(sections.manifest)?;
+    let manifest = decode_manifest(sections.manifest)?;
     let Some(payload) = sections.services.payload(services::SECTION)? else {
         return Ok(Services::default());
     };
-    Services::decode(payload)
-        .map_err(|error| PluginError::InvalidModule(format!("invalid services: {error}")))
+    let services = Services::decode(payload)
+        .map_err(|error| PluginError::InvalidModule(format!("invalid services: {error}")))?;
+    if manifest.roles.contains(&Role::Shell) && !services.is_empty() {
+        return Err(PluginError::InvalidModule(
+            "a shell may provide and need no services (ADR 0064)".into(),
+        ));
+    }
+    Ok(services)
 }
 
 /// Reads the commands the plugin offers the app, with their keybindings and menu entries, from

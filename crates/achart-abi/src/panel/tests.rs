@@ -16,7 +16,7 @@ use super::{
 use super::{PanelRequest, PanelResponse};
 use crate::{DecodeError, Request, Response};
 
-fn rect(x: f32) -> Rect {
+pub(crate) fn rect(x: f32) -> Rect {
     Rect {
         x,
         y: 2.0,
@@ -25,14 +25,14 @@ fn rect(x: f32) -> Rect {
     }
 }
 
-fn fill(x: f32) -> Command {
+pub(crate) fn fill(x: f32) -> Command {
     Command::FillRects {
         color: Color::rgb(1, 2, 3).into(),
         rects: vec![rect(x)],
     }
 }
 
-fn theme_values() -> ThemeValues {
+pub(crate) fn theme_values() -> ThemeValues {
     ThemeValues {
         lengths: vec![("space.medium".into(), 9.5), ("space.huge".into(), 40.0)],
         durations: vec![("motion.fast".into(), 50)],
@@ -41,7 +41,7 @@ fn theme_values() -> ThemeValues {
     }
 }
 
-fn pointer(action: PointerAction) -> Event {
+pub(crate) fn pointer(action: PointerAction) -> Event {
     Event::Input(Input::Pointer(PointerEvent {
         action,
         point: Point::new(4.0, 5.5),
@@ -62,7 +62,7 @@ fn key(key: Key, state: KeyState) -> Event {
 }
 
 /// One event of each kind, and each shape of their fields.
-fn events() -> Vec<Event> {
+pub(crate) fn events() -> Vec<Event> {
     let mut events = vec![
         pointer(PointerAction::Moved),
         pointer(PointerAction::Pressed(Button::Primary)),

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
+use achart_abi::commands::{Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::panel::{
     Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
@@ -14,10 +15,17 @@ use achart_abi::settings_schema::{
     LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, encode_static,
     static_len,
 };
-use achart_abi::{CallResult, ErrorKind, HostError, Request, Response, Settings, SettingsCodec};
+use achart_abi::shell::{
+    CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin,
+    SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput, ShellRequest,
+    ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+};
+use achart_abi::{
+    CallResult, ErrorKind, HostError, HostRequest, Request, Response, Settings, SettingsCodec,
+};
 use achart_core::{
-    Change, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
-    LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
+    Change, ChartId, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
+    LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity, WindowId,
 };
 
 use achart_draw::input::{
@@ -28,8 +36,8 @@ use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
 use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
 use achart_view::{
-    AxisFit, FitColumn, Frame, LinearScale, LogScale, Session, SessionScale, Sessions, Shape, Span,
-    TimeScale, XScale, YScale,
+    AxisFit, Direction, FitColumn, Frame, LinearScale, LinkGroup, LogScale, Place, Session,
+    SessionScale, Sessions, Shape, Span, TimeScale, XScale, YScale,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -100,7 +108,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     let outputs_for = Request::OutputsFor {
         inputs: vec![every_type()?.schema(), orders_schema()],
     };
-    Ok(vec![
+    let mut seeds = vec![
         ("init", init.encode()?),
         ("update", update.encode()?),
         ("revise", revise.encode()?),
@@ -184,7 +192,183 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             }))
             .encode()?,
         ),
-    ])
+        (
+            "shell_start",
+            ShellRequest::Start(Some(vec![0x90])).encode()?,
+        ),
+        (
+            "shell_installed",
+            ShellRequest::Installed(Installed {
+                panels: vec![PanelPlugin {
+                    plugin: "achart.watchlist".into(),
+                    name: "Watchlist".into(),
+                }],
+                commands: vec![InstalledCommand {
+                    plugin: Some("achart.marks".into()),
+                    id: "mark".into(),
+                    title: "Mark the crosshair".into(),
+                    chords: vec![Chord {
+                        modifiers: Modifiers::SHIFT,
+                        primary: true,
+                        key: ChordKey::Character("m".into()),
+                    }],
+                    menus: vec![MenuContext::Chart],
+                }],
+            })
+            .encode()?,
+        ),
+        ("shell_view", ShellRequest::View(window_view()).encode()?),
+        (
+            "shell_input",
+            ShellRequest::Input(ShellInput {
+                window: WindowId(1),
+                event: Event::Input(Input::Pointer(PointerEvent {
+                    action: PointerAction::Pressed(Button::Secondary),
+                    point: Point::new(12.0, 30.5),
+                    modifiers: Modifiers::NONE,
+                })),
+                chart: Some(ChartId(2)),
+            })
+            .encode()?,
+        ),
+        (
+            "shell_command",
+            ShellRequest::Command(ShellCommand {
+                command: "focus-mode".into(),
+                window: WindowId(1),
+            })
+            .encode()?,
+        ),
+        ("shell_save", ShellRequest::Save.encode()?),
+    ];
+    seeds.extend(shell_calls()?);
+    Ok(seeds)
+}
+
+/// Each of the shell's host calls, 17 to 32, which the `request` target also decodes.
+fn shell_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
+    let calls = [
+        ("call_open_window", ShellCall::OpenWindow),
+        ("call_close_window", ShellCall::CloseWindow(WindowId(1))),
+        (
+            "call_keyboard_target",
+            ShellCall::KeyboardTarget {
+                window: WindowId(1),
+                target: KeyboardTarget::Panel(7),
+            },
+        ),
+        (
+            "call_open_panel",
+            ShellCall::OpenPanel {
+                window: WindowId(1),
+                plugin: "achart.watchlist",
+            },
+        ),
+        ("call_close_panel", ShellCall::ClosePanel { node: 7 }),
+        (
+            "call_move_panel",
+            ShellCall::MovePanel {
+                node: 7,
+                window: WindowId(2),
+            },
+        ),
+        (
+            "call_split_chart",
+            ShellCall::SplitChart {
+                chart: ChartId(2),
+                direction: Direction::TopToBottom,
+                place: Place::Before,
+            },
+        ),
+        ("call_remove_chart", ShellCall::RemoveChart(ChartId(2))),
+        (
+            "call_move_chart",
+            ShellCall::MoveChart {
+                chart: ChartId(2),
+                window: WindowId(2),
+            },
+        ),
+        (
+            "call_set_symbol",
+            ShellCall::SetSymbol {
+                chart: ChartId(2),
+                symbol: "BTCUSDT",
+            },
+        ),
+        (
+            "call_set_timeframe",
+            ShellCall::SetTimeframe {
+                chart: ChartId(2),
+                timeframe: "4h",
+            },
+        ),
+        (
+            "call_set_link_group",
+            ShellCall::SetLinkGroup {
+                chart: ChartId(2),
+                group: Some(LinkGroup(1)),
+            },
+        ),
+        (
+            "call_run_command",
+            ShellCall::RunCommand {
+                window: WindowId(1),
+                command: CommandName {
+                    plugin: Some("achart.marks"),
+                    id: "mark",
+                },
+                node: Some(7),
+            },
+        ),
+        (
+            "call_open_settings",
+            ShellCall::OpenSettings {
+                node: 7,
+                target: SettingsTarget::Chart,
+                variant: SettingsVariant::Symbol,
+                view: FormView::Full,
+            },
+        ),
+        ("call_plugin_manager", ShellCall::PluginManager),
+        ("call_install", ShellCall::Install),
+    ];
+    calls
+        .into_iter()
+        .map(|(name, call)| Ok((name, HostRequest::Shell(call).encode()?)))
+        .collect()
+}
+
+/// A window with a chart, a panel and a title-bar area, the shell's keyboard target.
+fn window_view() -> WindowView {
+    WindowView {
+        window: WindowId(1),
+        width: 1280.0,
+        height: 800.0,
+        content: area(0.0, 40.0),
+        title_bar: Some(area(80.0, 0.0)),
+        charts: vec![WindowChart {
+            id: ChartId(2),
+            symbol: "BTCUSDT".into(),
+            timeframe: "1h".into(),
+            link: Some(LinkGroup(1)),
+            readout: Some("97 512.40".into()),
+        }],
+        panels: vec![WindowPanel {
+            node: 3,
+            plugin: "achart.watchlist".into(),
+            title: "Watchlist".into(),
+        }],
+        keyboard: KeyboardTarget::Shell,
+    }
+}
+
+fn area(x: f32, y: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width: 400.0,
+        height: 300.0,
+    }
 }
 
 /// Lengths and durations of the engine and a plugin, with a name this build doesn't know.
@@ -374,6 +558,30 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
             })
             .encode()?,
         ),
+        (
+            "shell_viewed",
+            ShellResponse::Viewed(ShellViewed {
+                items: vec![
+                    Item::Drawing {
+                        step: 1,
+                        commands: other_commands().commands,
+                        regions: vec![area(0.0, 0.0)],
+                    },
+                    Item::Charts {
+                        area: area(0.0, 40.0),
+                        chart: None,
+                    },
+                    Item::Panel {
+                        node: 3,
+                        area: area(400.0, 40.0),
+                        step: 1,
+                    },
+                ],
+                text_area: None,
+            })
+            .encode()?,
+        ),
+        ("shell_saved", ShellResponse::Saved(vec![0x90]).encode()?),
     ])
 }
 

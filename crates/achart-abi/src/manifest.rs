@@ -35,23 +35,7 @@ const FILES_PICK: u64 = 7;
 const BUS: u64 = 8;
 const USER_HOSTS: u64 = 9;
 
-// The manifest's tag for the role ABI version 11 reserves. It becomes a variant of `Role` with
-// its messages, and until then a manifest that lists it is refused with
-// `ManifestError::UnsupportedRole`.
-
-/// The shell, which arranges every window (ADR 0064, #306).
-const SHELL: u64 = 5;
-
-/// The name of the reserved role `tag` stands for, if it is one.
-const fn reserved_role(tag: u64) -> Option<&'static str> {
-    match tag {
-        SHELL => Some("shell"),
-        _ => None,
-    }
-}
-
-/// A role a plugin exports (DESIGN §6.1). The shell role has a tag and gets a variant when its
-/// messages exist.
+/// A role a plugin exports (DESIGN §6.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// Indicators and analytics: a graph node that computes outputs from inputs.
@@ -69,6 +53,10 @@ pub enum Role {
     /// messages and, between steps, answers the panel messages, Theme, View and Input
     /// (ADR 0063).
     Panel,
+    /// The app's whole interface: one instance outside the graph that arranges every window and
+    /// answers the shell messages (ADR 0064). A plugin with it may ask for no permissions and
+    /// declare no services.
+    Shell,
 }
 
 impl Role {
@@ -79,6 +67,7 @@ impl Role {
             Self::Tool => 2,
             Self::Series => 3,
             Self::Panel => 4,
+            Self::Shell => 5,
         }
     }
 
@@ -89,6 +78,7 @@ impl Role {
             2 => Some(Self::Tool),
             3 => Some(Self::Series),
             4 => Some(Self::Panel),
+            5 => Some(Self::Shell),
             _ => None,
         }
     }
@@ -141,6 +131,8 @@ pub enum Permission {
 const EXPECTED_MANIFEST: &str = "a manifest: an array of 5";
 /// What a valid id is, as a decode error says it.
 const EXPECTED_ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+/// What a shell's permissions are, as a decode error says it.
+const EXPECTED_SHELL_PERMISSIONS: &str = "a shell's permissions: none";
 /// What a valid version is, as a decode error says it.
 const EXPECTED_VERSION: &str = "a version: a str that isn't empty";
 
@@ -163,9 +155,9 @@ impl Manifest {
     /// # Errors
     ///
     /// [`ManifestError::AbiVersion`] if the plugin was built for another [`ABI_VERSION`],
-    /// [`ManifestError::UnsupportedRole`] if it exports a role whose number ABI version 11
-    /// reserves but whose messages this build doesn't have yet, and [`ManifestError::Decode`] if
-    /// `bytes` isn't exactly one manifest that follows ADR 0012.
+    /// [`ManifestError::UnknownRole`] if it exports a role this host has no number for, and
+    /// [`ManifestError::Decode`] if `bytes` isn't exactly one manifest that follows ADR 0012,
+    /// such as a shell's that asks for a permission (ADR 0064).
     pub fn decode(bytes: &[u8]) -> Result<Self, ManifestError> {
         let mut reader = Reader::new(bytes);
         // The field count is checked after the ABI version, because another version's manifest
@@ -188,32 +180,35 @@ impl Manifest {
         if version.is_empty() {
             return Err(malformed(EXPECTED_VERSION, at).into());
         }
+        let roles = read_roles(&mut reader)?;
+        let at = reader.at();
+        let permissions = read_permissions(&mut reader)?;
+        if roles.contains(&Role::Shell) && !permissions.is_empty() {
+            return Err(malformed(EXPECTED_SHELL_PERMISSIONS, at).into());
+        }
         let manifest = Self {
             id: id.into(),
             version: version.into(),
-            roles: read_roles(&mut reader)?,
-            permissions: read_permissions(&mut reader)?,
+            roles,
+            permissions,
         };
         reader.end()?;
         Ok(manifest)
     }
 }
 
+/// Reads the roles. A role this host has no number for is [`ManifestError::UnknownRole`]
+/// rather than a decode error, since new roles come in minor versions (DESIGN §6.5).
 fn read_roles(reader: &mut Reader<'_>) -> Result<Vec<Role>, ManifestError> {
     const EXPECTED: &str = "roles: an array of at least one role, each once";
-    const EXPECTED_ROLE: &str = "a role: 0 to 5";
+    const EXPECTED_ROLE: &str = "a role: an integer";
     let at = reader.at();
     let len = reader.array(EXPECTED)?;
     let mut roles: Vec<Role> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
         let tag = reader.uint(EXPECTED_ROLE)?;
-        let Some(role) = Role::from_tag(tag) else {
-            return Err(reserved_role(tag).map_or_else(
-                || malformed(EXPECTED_ROLE, at).into(),
-                ManifestError::UnsupportedRole,
-            ));
-        };
+        let role = Role::from_tag(tag).ok_or(ManifestError::UnknownRole(tag))?;
         if roles.contains(&role) {
             return Err(malformed(EXPECTED, at).into());
         }
@@ -348,13 +343,16 @@ pub const fn valid_id(id: &str) -> bool {
 }
 
 /// Why a plugin's manifest couldn't be read.
+///
+/// It is `#[non_exhaustive]`, so a later host can add a reason without breaking a match.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ManifestError {
     /// The ABI version the plugin was built for, which isn't [`ABI_VERSION`].
     AbiVersion(u32),
-    /// The plugin exports a role ABI version 11 numbers, such as `shell`, which this build of
-    /// the host doesn't support yet.
-    UnsupportedRole(&'static str),
+    /// The plugin exports a role by this number, which this host doesn't know. A host with a
+    /// later minor version of the ABI may (DESIGN §6.5).
+    UnknownRole(u64),
     /// The manifest isn't one that ADR 0012 describes.
     Decode(DecodeError),
 }
@@ -372,9 +370,9 @@ impl fmt::Display for ManifestError {
                 f,
                 "the plugin was built for ABI version {version}, but the host speaks {ABI_VERSION}"
             ),
-            Self::UnsupportedRole(role) => write!(
+            Self::UnknownRole(tag) => write!(
                 f,
-                "the plugin exports the {role} role, which this host doesn't support yet"
+                "the plugin exports role {tag}, which this host doesn't know; it needs a newer host"
             ),
             Self::Decode(error) => write!(f, "invalid manifest: {error}"),
         }
@@ -474,6 +472,9 @@ impl StaticManifest {
             }
             roles = rest;
         }
+        if !self.permissions.is_empty() && self.has_role(Role::Shell) {
+            return Err("a shell may ask for no permissions");
+        }
         let mut permissions = self.permissions;
         while let [permission, rest @ ..] = permissions {
             if let StaticPermission::Secrets(names) = permission
@@ -498,6 +499,18 @@ impl StaticManifest {
             permissions = rest;
         }
         Ok(())
+    }
+
+    /// Whether the manifest lists `role`.
+    const fn has_role(&self, role: Role) -> bool {
+        let mut roles = self.roles;
+        while let [listed, rest @ ..] = roles {
+            if listed.tag() == role.tag() {
+                return true;
+            }
+            roles = rest;
+        }
+        false
     }
 
     /// The length of the encoded manifest in bytes, the `N` that [`StaticManifest::encode`]

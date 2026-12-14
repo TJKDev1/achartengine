@@ -6,6 +6,7 @@ use achart_draw::input::{Modifiers, NamedKey};
 
 use crate::DecodeError;
 use crate::read::Reader;
+use crate::write::Writer;
 
 /// The keys a keybinding presses: a key, with the modifiers held.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +38,7 @@ const EXPECTED_KEY: &str = "a key: [0, named key] or [1, a character, not A to Z
 
 impl Chord {
     /// Reads a chord, `[modifiers, key]`.
-    pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         reader.fields(2, "a chord: an array of 2")?;
         let at = reader.at();
         let (modifiers, primary) = chord_modifiers_from_bits(reader.uint(EXPECTED_MODIFIERS)?)
@@ -51,6 +52,26 @@ impl Chord {
             primary,
             key,
         })
+    }
+}
+
+impl Chord {
+    /// Writes the chord as [`Chord::read`] reads it, as the shell's Installed message carries
+    /// each command's chords (ADR 0064).
+    pub(crate) fn write(&self, writer: &mut Writer) {
+        writer.array(2);
+        writer.uint(chord_bits(self.modifiers, self.primary));
+        writer.array(2);
+        match &self.key {
+            ChordKey::Named(key) => {
+                writer.uint(0);
+                writer.uint(named_key_tag(*key));
+            }
+            ChordKey::Character(character) => {
+                writer.uint(1);
+                writer.str(character);
+            }
+        }
     }
 }
 

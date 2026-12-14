@@ -35,6 +35,7 @@ pub use achart_host::catalog
 pub use achart_host::manifest
 pub use achart_host::panel
 pub use achart_host::settings_schema
+pub use achart_host::shell
 pub use achart_host::topics
 pub enum achart_host::ArmState
 pub achart_host::ArmState::Armed
@@ -352,6 +353,55 @@ impl core::marker::Unpin for achart_host::SeriesCallError
 impl core::marker::UnsafeUnpin for achart_host::SeriesCallError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SeriesCallError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SeriesCallError
+pub enum achart_host::ShellCallError
+pub achart_host::ShellCallError::Failed(achart_host::ShellFailure)
+pub achart_host::ShellCallError::Plugin(alloc::string::String)
+pub achart_host::ShellCallError::StateTooLarge(usize)
+pub achart_host::ShellCallError::TooLarge
+impl core::clone::Clone for achart_host::ShellCallError
+pub fn achart_host::ShellCallError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ShellCallError
+impl core::cmp::PartialEq for achart_host::ShellCallError
+pub fn achart_host::ShellCallError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::ShellCallError
+impl core::fmt::Debug for achart_host::ShellCallError
+pub fn achart_host::ShellCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::ShellCallError
+pub fn achart_host::ShellCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::ShellCallError
+impl core::marker::Forget for achart_host::ShellCallError
+impl core::marker::Freeze for achart_host::ShellCallError
+impl core::marker::Move for achart_host::ShellCallError
+impl core::marker::Send for achart_host::ShellCallError
+impl core::marker::Sync for achart_host::ShellCallError
+impl core::marker::Unpin for achart_host::ShellCallError
+impl core::marker::UnsafeUnpin for achart_host::ShellCallError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ShellCallError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ShellCallError
+pub enum achart_host::ShellFailure
+pub achart_host::ShellFailure::Answer(alloc::string::String)
+pub achart_host::ShellFailure::Refused(alloc::string::String)
+pub achart_host::ShellFailure::Trapped(achart_host::PluginError)
+impl core::clone::Clone for achart_host::ShellFailure
+pub fn achart_host::ShellFailure::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ShellFailure
+impl core::cmp::PartialEq for achart_host::ShellFailure
+pub fn achart_host::ShellFailure::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::ShellFailure
+impl core::fmt::Debug for achart_host::ShellFailure
+pub fn achart_host::ShellFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::ShellFailure
+pub fn achart_host::ShellFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::ShellFailure
+impl core::marker::Forget for achart_host::ShellFailure
+impl core::marker::Freeze for achart_host::ShellFailure
+impl core::marker::Move for achart_host::ShellFailure
+impl core::marker::Send for achart_host::ShellFailure
+impl core::marker::Sync for achart_host::ShellFailure
+impl core::marker::Unpin for achart_host::ShellFailure
+impl core::marker::UnsafeUnpin for achart_host::ShellFailure
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ShellFailure
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ShellFailure
 pub enum achart_host::Source
 pub achart_host::Source::Base
 pub achart_host::Source::Layer(usize)
@@ -798,6 +848,7 @@ pub fn achart_host::HostServices::with_measure(self, alloc::rcs::rc::Rc<dyn acha
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
 pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
 pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
+pub fn achart_host::HostServices::with_shell(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::ShellActions>>) -> Self
 pub fn achart_host::HostServices::with_storage(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::StorageBackend>>) -> Self
 impl achart_host::HostCall for achart_host::HostServices
 pub fn achart_host::HostServices::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -1231,6 +1282,29 @@ impl<P> core::marker::Unpin for achart_host::PluginSeries<P> where P: core::mark
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginSeries<P> where P: core::marker::UnsafeUnpin
 impl<P> core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::RefUnwindSafe
 impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::UnwindSafe
+pub struct achart_host::PluginShell<P>
+impl<P: achart_host::Plugin> achart_host::PluginShell<P>
+pub fn achart_host::PluginShell<P>::command(&mut self, achart_abi::shell::ShellCommand) -> core::result::Result<(), achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::failed(&self) -> core::option::Option<&achart_host::ShellFailure>
+pub fn achart_host::PluginShell<P>::input(&mut self, achart_abi::shell::ShellInput) -> core::result::Result<achart_abi::panel::Handled, achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::installed(&mut self, achart_abi::shell::Installed) -> core::result::Result<(), achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::new(P, achart_host::NodeLink, u64) -> Self
+pub fn achart_host::PluginShell<P>::save(&mut self) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::set_view_deadline(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::PluginShell<P>::start(&mut self, core::option::Option<alloc::vec::Vec<u8>>) -> core::result::Result<(), achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::theme(&mut self, achart_abi::panel::ThemeValues) -> core::result::Result<(), achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::view(&mut self, achart_abi::shell::WindowView) -> core::result::Result<achart_abi::shell::ShellViewed, achart_host::ShellCallError>
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginShell<P>
+pub fn achart_host::PluginShell<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginShell<P>
+impl<P> core::marker::Freeze for achart_host::PluginShell<P> where P: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::PluginShell<P>
+impl<P> !core::marker::Send for achart_host::PluginShell<P>
+impl<P> !core::marker::Sync for achart_host::PluginShell<P>
+impl<P> core::marker::Unpin for achart_host::PluginShell<P> where P: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginShell<P> where P: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginShell<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginShell<P>
 pub struct achart_host::PluginTool<P>
 impl<P: achart_host::Plugin> achart_host::PluginTool<P>
 pub fn achart_host::PluginTool<P>::new(P, impl core::convert::Into<alloc::string::String>, u64) -> Self
@@ -1638,6 +1712,7 @@ pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
+pub const achart_host::MAX_SHELL_STATE_BYTES: usize
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_SUBSCRIPTIONS_PER_NODE: usize
@@ -1687,6 +1762,8 @@ pub trait achart_host::SecretBackend
 pub fn achart_host::SecretBackend::secret(&self, &str) -> core::option::Option<achart_host::Secret>
 impl achart_host::SecretBackend for achart_host::CannedSecrets
 pub fn achart_host::CannedSecrets::secret(&self, &str) -> core::option::Option<achart_host::Secret>
+pub trait achart_host::ShellActions
+pub fn achart_host::ShellActions::act(&mut self, achart_abi::shell::call::ShellCall<'_>) -> core::result::Result<achart_abi::shell::call::ShellCallAnswer, achart_abi::host_call::HostError>
 pub trait achart_host::StorageBackend
 pub fn achart_host::StorageBackend::start(&mut self, &str, achart_host::StorageCall)
 impl achart_host::StorageBackend for achart_host::MemoryStorage
