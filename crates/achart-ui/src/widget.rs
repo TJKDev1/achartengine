@@ -94,6 +94,9 @@ pub enum TextStyle {
     Muted,
     /// A section's heading, larger and in `weight.strong`, with the theme's heading rule under it.
     Heading,
+    /// Text the user should stop and read, such as a value a form refused, in
+    /// `color.down-text`.
+    Warning,
 }
 
 /// A button.
@@ -120,7 +123,8 @@ pub enum ButtonKind {
     Quiet,
 }
 
-/// A box the user ticks and unticks, or a switch.
+/// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it
+/// gets, beside the mark.
 #[derive(Debug)]
 pub struct Checkbox<'a, M> {
     /// The checkbox's key.
@@ -367,8 +371,10 @@ pub struct Scroll<'a, M> {
 /// Widgets one after another, in a row or a column.
 ///
 /// A row gives each widget the width it asks for and shares the width left over between its
-/// text fields, lists, scroll areas and [`Widget::Fill`]s, and centres them vertically. A
-/// column gives each widget its whole width.
+/// text fields, lists, scroll areas and [`Widget::Fill`]s, and centres them vertically. A row
+/// too narrow for its widgets takes the width it lacks from its texts and checkboxes, the
+/// widest first, so their text wraps; what still doesn't fit overflows. A column gives each
+/// widget its whole width.
 #[derive(Debug)]
 pub struct Stack<'a, M> {
     /// A row or a column.
@@ -393,8 +399,10 @@ pub enum Axis {
 /// Widgets in columns, filled row by row: a settings form puts a label and a control in each
 /// row of two columns.
 ///
-/// Each column is as wide as its widest widget, and the last takes the width left over. Each
-/// row is as tall as its tallest widget, and the rest are centred in it.
+/// Each column is as wide as its widest widget, and the last takes the width left over. A grid
+/// too narrow for its columns takes the width it lacks from the columns that hold only texts
+/// and checkboxes, the widest first, so a long label wraps. Each row is as tall as its tallest
+/// widget, and the rest are centred in it.
 #[derive(Debug)]
 pub struct Grid<'a, M> {
     /// How many columns, at least 1.

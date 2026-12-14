@@ -152,7 +152,9 @@ impl Painter<'_, '_> {
             (Widget::Button(button), Part::Label(label)) => {
                 self.button(button, rect, *label);
             }
-            (Widget::Checkbox(checkbox), Part::None) => self.checkbox(checkbox, rect),
+            (Widget::Checkbox(checkbox), part @ Part::Lines { .. }) => {
+                self.checkbox(checkbox, rect, part);
+            }
             (Widget::Swatch(swatch), Part::None) => self.swatch(swatch, rect),
             (Widget::Segmented(choices), Part::Options(widths)) => {
                 self.segmented(choices, rect, widths);
@@ -207,6 +209,7 @@ impl Painter<'_, '_> {
         let color = match text.style {
             TextStyle::Body | TextStyle::Heading => ColorToken::Text,
             TextStyle::Muted => ColorToken::TextMuted,
+            TextStyle::Warning => ColorToken::DownText,
         };
         let (size, weight) = text_look(text.style);
         let mut top = rect.y;
@@ -267,11 +270,22 @@ impl Painter<'_, '_> {
         self.ring(button.key, rect);
     }
 
-    fn checkbox<M>(&mut self, checkbox: &Checkbox<'_, M>, rect: Rect) {
+    /// A checkbox's mark beside the first line of its label, and the label's lines from the
+    /// top of `rect`.
+    fn checkbox<M>(&mut self, checkbox: &Checkbox<'_, M>, rect: Rect, part: &Part) {
+        let Part::Lines {
+            lines,
+            ascent,
+            line,
+        } = part
+        else {
+            return;
+        };
         let enabled = checkbox.on_toggle.is_some();
-        // A checkbox is a line tall, as its mark is.
+        // The mark is a line tall, beside the label's first line.
         let mark = Rect {
             width: self.ctx.mark_width(checkbox.look),
+            height: self.ctx.line_height(),
             ..rect
         };
         self.hover_fill(enabled && self.look.hovered(checkbox.key).is_some(), mark);
@@ -279,13 +293,15 @@ impl Painter<'_, '_> {
             CheckLook::Box => self.tick_box(mark, checkbox.checked, enabled),
             CheckLook::Switch => self.switch(mark, checkbox.checked, enabled),
         }
-        let indent = mark.width + self.ctx.space(crate::Gap::Small);
-        self.label(
-            &checkbox.label,
-            rect,
-            indent,
-            (text_color(enabled), WeightToken::Text),
-        );
+        let x = rect.x + mark.width + self.ctx.space(crate::Gap::Small);
+        let size = self.ctx.length(LengthToken::TextMd);
+        let mut top = rect.y;
+        for (content, _) in lines {
+            let origin = Point::new(x, top + ascent);
+            let ink = (text_color(enabled), WeightToken::Text);
+            self.push(text_command(content, origin, size, ink));
+            top += line;
+        }
         self.ring(checkbox.key, mark);
     }
 

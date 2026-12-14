@@ -14,6 +14,9 @@ mod prompt;
 
 pub use describe::{PermissionText, describe, describe_host};
 pub use layout::Screen;
+#[cfg(test)]
+pub(crate) use layout::tests;
+pub(crate) use layout::{fill, outline, panel_rect, translated};
 pub use manager::{
     ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PluginManager, RowState,
 };

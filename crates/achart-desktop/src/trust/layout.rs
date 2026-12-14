@@ -1,23 +1,36 @@
-//! The plain layout the trust screens share: a panel with a column of text and toggles that
-//! scrolls, over a row of buttons that doesn't.
+//! The layout the trust screens share: a panel with a column of rows that scrolls, over a row
+//! of buttons that doesn't.
+//!
+//! Each row is a tree of `achart-ui` widgets, laid out with the theme's lengths and its text
+//! measured with the host's shaper (ADR 0063), so text wraps where it really runs out of room
+//! and a button is as wide as its label. The panel places the rows one under another, and
+//! draws a row only while all of it is in view, so a click never lands on a control the user
+//! can only see part of.
 
 use achart_draw::input::WheelDelta;
-use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
+use achart_draw::semantic::{Node, Role};
+use achart_draw::text::{Measure, Run};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Lengths, Theme, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_ui::{Area, CheckLook, Checkbox, Gap, Handler, Key, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
 use crate::PhysicalSize;
 
 /// The widest a panel gets, in pixels.
 const MAX_PANEL_WIDTH: f32 = 640.0;
-/// How wide a character of the built-in font is on average, as a share of the font size. The
-/// frontend shapes text and the draw list can't measure it, so the layout wraps lines and sizes
-/// buttons by this estimate. Inter's average is about 0.55; the extra keeps text inside.
-const CHAR_WIDTH: f32 = 0.6;
 /// How many pixels a notch of the mouse wheel scrolls.
 const PIXELS_PER_LINE: f32 = 40.0;
-/// The height of a line of text, as a multiple of its font size.
-const LINE_HEIGHT: f32 = 1.5;
+/// What the footer says while there is more of the column below what it shows.
+const MORE_BELOW: &str = "More below: scroll down";
+/// What a panel too small for its rows or buttons shows in their place.
+const TOO_SMALL: &str = "Make the window larger to see this";
+/// A width wider than any window, for text laid out on one line.
+const ONE_LINE: f32 = 1.0e6;
+/// How far past the column a control may reach before it counts as not fitting, and a row
+/// past the column's top or bottom before it counts as out of view, for the rounding of a
+/// layout's sums.
+const SLACK: f32 = 0.01;
 
 /// A trust screen as drawn: its draw commands and the controls a click can hit.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,167 +75,128 @@ pub(crate) enum ButtonKind {
     Secondary,
 }
 
+/// A button: its control, its label and how it looks.
+pub(crate) type ButtonSpec<'a> = (ControlId, &'a str, ButtonKind);
+
+/// A widget tree of the trust screens, whose controls send the id they stand for.
+type Tree = Widget<'static, ControlId>;
+
+/// A row laid out at the column's left edge: what draws it, its controls, and its size.
+#[derive(Debug)]
+struct Laid {
+    commands: Vec<Command>,
+    controls: Vec<(ControlId, Rect)>,
+    height: f32,
+    /// Whether a control reaches past the column, as a row of buttons wider than it does.
+    overflows: bool,
+}
+
+/// A row of the column, laid out, and where it starts below the column's top when the column
+/// hasn't scrolled.
+#[derive(Debug)]
+struct Row {
+    laid: Laid,
+    top: f32,
+}
+
 /// Builds a [`Screen`]: a panel centred in the window, a column that scrolls by `scroll`
 /// pixels, and buttons at the bottom.
 pub(crate) struct Panel<'t> {
     theme: &'t Theme,
+    lengths: Lengths,
+    measure: &'t dyn Measure,
+    ui: Ui,
+    /// The panel's outside edges, drawn under everything else.
+    frame: Rect,
     /// The column's left edge and width.
     left: f32,
     width: f32,
-    /// The part of the window the column shows; rows outside it aren't drawn.
+    /// The top of the column, and the panel's padding around it and the footer.
     top: f32,
-    bottom: f32,
-    /// Where the next row starts, as if the column didn't scroll.
-    next: f32,
+    padding: f32,
     scroll: f32,
-    /// The panel's outside edges, drawn under everything else.
-    frame: Rect,
-    /// Whether a row is taller than the column, a row of buttons is wider than it, or a screen
-    /// that can't scroll has a column that doesn't fit, so the user can't see all of it.
-    too_small: bool,
-    commands: Vec<Command>,
-    controls: Vec<HitShape>,
+    rows: Vec<Row>,
+    /// Where the next row starts below the column's top, as if it didn't scroll.
+    next: f32,
 }
 
 impl<'t> Panel<'t> {
-    /// A panel in a window of `size`, whose column has scrolled `scroll` pixels down.
-    pub(crate) fn new(theme: &'t Theme, size: PhysicalSize<u32>, scroll: f32) -> Self {
-        let margin = theme.length(LengthToken::LargeSpace);
+    /// A panel in a window of `size`, whose column has scrolled `scroll` pixels down, with
+    /// its text measured by `measure`.
+    pub(crate) fn new(
+        theme: &'t Theme,
+        measure: &'t dyn Measure,
+        size: PhysicalSize<u32>,
+        scroll: f32,
+    ) -> Self {
         let padding = theme.length(LengthToken::LargeSpace);
-        // Window sizes are far below where `f32` loses whole pixels.
-        #[expect(clippy::cast_precision_loss, reason = "window sizes fit in f32")]
-        let (window_width, window_height) = (size.width as f32, size.height as f32);
-        let width = (window_width - 2.0 * margin).clamp(0.0, MAX_PANEL_WIDTH);
-        let height = (window_height - 2.0 * margin).max(0.0);
-        let panel = Rect {
-            x: (window_width - width) / 2.0,
-            y: margin,
-            width,
-            height,
-        };
-        let footer = button_height(theme) + 2.0 * padding;
-        let top = panel.y + padding;
+        let frame = panel_rect(theme, size);
+        let mut ui = Ui::new();
+        ui.set_semantic_tree(true);
         Self {
             theme,
-            left: panel.x + padding,
-            width: (width - 2.0 * padding).max(0.0),
-            top,
-            bottom: (panel.y + height - footer).max(top),
-            next: top,
+            lengths: Lengths::from_theme(theme),
+            measure,
+            ui,
+            frame,
+            left: frame.x + padding,
+            width: (frame.width - 2.0 * padding).max(0.0),
+            top: frame.y + padding,
+            padding,
             scroll: scroll.max(0.0),
-            frame: panel,
-            too_small: false,
-            commands: Vec::new(),
-            controls: Vec::new(),
+            rows: Vec::new(),
+            next: 0.0,
         }
     }
 
-    /// A heading, in the large text size.
+    /// A heading.
+    ///
+    /// It is a row of its own, so the trust mark of #365 can stand at its start.
     pub(crate) fn heading(&mut self, text: &str) {
-        let size = LengthToken::TextXl;
-        for line in wrap(text, self.chars_per_line(size)) {
-            self.text_row(line, size, ColorToken::Text);
-        }
+        self.row(&Widget::styled(text.to_owned(), TextStyle::Heading), 0.0);
     }
 
     /// A paragraph, wrapped to the column's width.
     pub(crate) fn text(&mut self, text: &str, tone: Tone) {
-        let color = match tone {
-            Tone::Normal => ColorToken::Text,
-            Tone::Muted => ColorToken::TextMuted,
-            // The market's down colour as text, which reaches 4.5 to 1 where `color.down` only
-            // reaches 3.
-            Tone::Warning => ColorToken::DownText,
+        let style = match tone {
+            Tone::Normal => TextStyle::Body,
+            Tone::Muted => TextStyle::Muted,
+            Tone::Warning => TextStyle::Warning,
         };
-        let size = LengthToken::TextMd;
-        for line in wrap(text, self.chars_per_line(size)) {
-            self.text_row(line, size, color);
-        }
+        self.row(&Widget::styled(text.to_owned(), style), 0.0);
     }
 
-    /// A paragraph indented under a toggle or a heading.
+    /// A paragraph indented under a toggle, in line with its label.
     pub(crate) fn detail(&mut self, text: &str) {
         let indent = self.indent();
-        self.left += indent;
-        self.width -= indent;
-        self.text(text, Tone::Muted);
-        self.left -= indent;
-        self.width += indent;
+        self.row(&Widget::styled(text.to_owned(), TextStyle::Muted), indent);
     }
 
-    /// A row the user clicks to change a choice: a box, filled when `on`, then `label`, and
+    /// A row the user clicks to change a choice: a box, ticked when `on`, then `label`, and
     /// `state` in words at the right, so the choice doesn't rest on colour alone.
     pub(crate) fn toggle(&mut self, id: ControlId, on: bool, label: &str, state: &str) {
-        let size = LengthToken::TextMd;
-        let text_size = self.theme.length(size);
-        let indent = self.indent();
-        let state_width = text_width(state, text_size);
-        let label_chars = chars_that_fit(self.width - indent - state_width, text_size);
-        let lines = wrap(label, label_chars);
-        let row_height = line_height(self.theme, size) * as_f32(lines.len());
-        let Some(row_top) = self.place(row_height) else {
-            return;
-        };
-        let box_size = text_size;
-        let box_rect = Rect {
-            x: self.left,
-            y: row_top + (line_height(self.theme, size) - box_size) / 2.0,
-            width: box_size,
-            height: box_size,
-        };
-        if on {
-            self.commands.push(fill(box_rect, ColorToken::Accent));
-        }
-        self.commands.push(outline(box_rect, ColorToken::Border));
-        for (index, line) in lines.into_iter().enumerate() {
-            let line_top = row_top + line_height(self.theme, size) * as_f32(index);
-            self.commands.push(self.text_at(
-                Point::new(self.left + indent, line_top),
-                line,
-                size,
-                ColorToken::Text,
-            ));
-        }
-        self.commands.push(self.text_at(
-            Point::new(self.left + self.width - state_width, row_top),
-            state.into(),
-            size,
-            ColorToken::TextMuted,
-        ));
-        self.controls.push(control(
-            id,
-            Rect {
-                x: self.left,
-                y: row_top,
-                width: self.width,
-                height: row_height,
-            },
-        ));
+        let toggle = Widget::Checkbox(Checkbox {
+            key: key_of(1),
+            label: label.to_owned().into(),
+            checked: on,
+            look: CheckLook::Box,
+            on_toggle: Some(Handler::new(move |_| id)),
+        });
+        let tree = row(
+            Gap::Medium,
+            vec![
+                toggle,
+                Widget::Fill,
+                Widget::styled(state.to_owned(), TextStyle::Muted),
+            ],
+        );
+        self.row_with(&tree, 0.0, &[id]);
     }
 
     /// A row of `buttons` in the column, from its left edge.
-    pub(crate) fn buttons(&mut self, buttons: &[(ControlId, &str, ButtonKind)]) {
-        let space = self.theme.length(LengthToken::MediumSpace);
-        self.fit_buttons(buttons);
-        let Some(top) = self.place(button_height(self.theme) + space) else {
-            return;
-        };
-        let mut left = self.left;
-        for &(id, label, kind) in buttons {
-            let width = button_width(self.theme, label);
-            self.button(
-                id,
-                label,
-                kind,
-                Rect {
-                    x: left,
-                    y: top + space,
-                    width,
-                    height: button_height(self.theme),
-                },
-            );
-            left += width + space;
-        }
+    pub(crate) fn buttons(&mut self, buttons: &[ButtonSpec<'_>]) {
+        let (tree, ids) = button_row(buttons);
+        self.row_with(&tree, 0.0, &ids);
     }
 
     /// A small gap between groups of rows.
@@ -235,165 +209,384 @@ impl<'t> Panel<'t> {
     ///
     /// A window too small to show each row and button whole at some scroll gets a screen that
     /// asks the user to make it larger, with no controls, so nothing can be approved unseen.
-    pub(crate) fn finish(mut self, buttons: &[(ControlId, &str, ButtonKind)]) -> Screen {
-        self.fit_buttons(buttons);
-        if self.too_small {
-            return self.too_small_screen();
-        }
-        let max_scroll = (self.next - self.bottom).max(0.0);
-        let padding = self.theme.length(LengthToken::LargeSpace);
-        let space = self.theme.length(LengthToken::MediumSpace);
-        let height = button_height(self.theme);
-        let y = self.bottom + padding;
-        let widths: f32 = buttons
-            .iter()
-            .map(|&(_, label, _)| button_width(self.theme, label) + space)
-            .sum();
-        // Drawn left to right, so the draw order is the reading order.
-        let mut left = self.left + self.width - widths + space;
-        for &(id, label, kind) in buttons {
-            let width = button_width(self.theme, label);
-            self.button(
-                id,
-                label,
-                kind,
-                Rect {
-                    x: left,
-                    y,
-                    width,
-                    height,
-                },
-            );
-            left += width + space;
-        }
-        if self.scroll < max_scroll {
-            let note = self.text_at(
-                Point::new(self.left, y),
-                "More below: scroll down".into(),
-                LengthToken::TextMd,
-                ColorToken::TextMuted,
-            );
-            self.commands.push(note);
-        }
-        let mut commands = vec![
-            fill(self.frame, ColorToken::Surface1),
-            outline(self.frame, ColorToken::Border),
-        ];
-        commands.append(&mut self.commands);
-        Screen {
-            commands,
-            controls: self.controls,
-            max_scroll,
-        }
+    pub(crate) fn finish(self, buttons: &[ButtonSpec<'_>]) -> Screen {
+        self.finish_with(buttons, true)
     }
 
     /// Finishes a screen that doesn't scroll, such as a confirmation, as
     /// [`finish`](Self::finish) does. A column that doesn't fit whole makes the panel too small,
     /// so no row of it is left out.
-    pub(crate) fn finish_unscrolled(mut self, buttons: &[(ControlId, &str, ButtonKind)]) -> Screen {
-        if self.next > self.bottom {
-            self.too_small = true;
-        }
-        self.finish(buttons)
+    pub(crate) fn finish_unscrolled(self, buttons: &[ButtonSpec<'_>]) -> Screen {
+        self.finish_with(buttons, false)
     }
 
-    /// Notes that the panel is too small if `buttons` are wider than the column.
-    fn fit_buttons(&mut self, buttons: &[(ControlId, &str, ButtonKind)]) {
-        let space = self.theme.length(LengthToken::MediumSpace);
-        let widths: f32 = buttons
-            .iter()
-            .map(|&(_, label, _)| button_width(self.theme, label))
-            .sum::<f32>()
-            + space * as_f32(buttons.len().saturating_sub(1));
-        if widths > self.width {
-            self.too_small = true;
+    fn finish_with(mut self, buttons: &[ButtonSpec<'_>], scrolls: bool) -> Screen {
+        let footer = self.footer(buttons);
+        let (footer_top, bottom) = self.edges(&footer);
+        let column = bottom - self.top;
+        let too_small = footer.buttons.overflows
+            || footer_top < self.top
+            || self
+                .rows
+                .iter()
+                .any(|row| row.laid.overflows || row.laid.height > column)
+            || (!scrolls && self.next > column);
+        if too_small {
+            return self.too_small_screen();
         }
-    }
-
-    /// The panel with only a note asking for a larger window.
-    fn too_small_screen(self) -> Screen {
-        let note = self.text_at(
-            Point::new(self.frame.x, self.frame.y),
-            "Make the window larger to see this".into(),
-            LengthToken::TextMd,
-            ColorToken::Text,
+        let max_scroll = (self.next - column).max(0.0);
+        let scroll = self.scroll.min(max_scroll);
+        let mut commands = vec![
+            fill(self.frame, ColorToken::Surface1),
+            outline(self.frame, ColorToken::Border),
+        ];
+        let mut controls = Vec::new();
+        for row in &self.rows {
+            let top = self.top + row.top - scroll;
+            // A row any of which is scrolled out of view isn't drawn.
+            if top + SLACK >= self.top && top + row.laid.height <= bottom + SLACK {
+                place(
+                    &row.laid,
+                    Point::new(self.left, top),
+                    &mut commands,
+                    &mut controls,
+                );
+            }
+        }
+        let note = (scroll < max_scroll).then(|| self.note());
+        if let Some(note) = &note {
+            place(
+                note,
+                Point::new(self.left, footer_top),
+                &mut commands,
+                &mut controls,
+            );
+        }
+        let buttons_top = footer_top + footer.height - footer.buttons.height;
+        place(
+            &footer.buttons,
+            Point::new(self.left, buttons_top),
+            &mut commands,
+            &mut controls,
         );
         Screen {
-            commands: vec![
-                fill(self.frame, ColorToken::Surface1),
-                outline(self.frame, ColorToken::Border),
-                note,
-            ],
+            commands,
+            controls: controls
+                .into_iter()
+                .map(|(id, rect)| control(id, rect))
+                .collect(),
+            max_scroll,
+        }
+    }
+
+    /// Where `footer` starts, and where the column above it ends.
+    fn edges(&self, footer: &Footer) -> (f32, f32) {
+        let footer_top = self.frame.y + self.frame.height - self.padding - footer.height;
+        (footer_top, (footer_top - self.padding).max(self.top))
+    }
+
+    /// The footer: `buttons` at the column's right, and the note beside them if it fits there
+    /// on one line, or above them otherwise. Buttons wider than the column overflow it. Its
+    /// height leaves room for the note whether or not it shows, so scrolling doesn't move the
+    /// column's bottom.
+    fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
+        let (tree, ids) = button_row(buttons);
+        let mut laid = self.lay(&tree, self.width, &ids);
+        let width = laid
+            .controls
+            .iter()
+            .map(|(_, rect)| rect.x + rect.width)
+            .fold(0.0, f32::max);
+        let left = (self.width - width).max(0.0);
+        laid = shifted(laid, left);
+        let beside = left - self.theme.length(LengthToken::MediumSpace);
+        let note = self.lay(&note_tree(), beside.max(0.0), &[]);
+        let height = if note.height <= laid.height {
+            laid.height
+        } else {
+            let above = self.lay(&note_tree(), self.width, &[]);
+            above.height + self.theme.length(LengthToken::SmallSpace) + laid.height
+        };
+        Footer {
+            height,
+            buttons: laid,
+        }
+    }
+
+    /// The note that there is more below, laid out at the footer's top left.
+    fn note(&mut self) -> Laid {
+        self.lay(&note_tree(), self.width, &[])
+    }
+
+    /// The panel with only a note asking for a larger window, on one line from its top left.
+    fn too_small_screen(mut self) -> Screen {
+        // As wide as any window, so the note stays on one line.
+        let laid = self.lay(&Widget::text(TOO_SMALL), ONE_LINE, &[]);
+        let mut commands = vec![
+            fill(self.frame, ColorToken::Surface1),
+            outline(self.frame, ColorToken::Border),
+        ];
+        let mut controls = Vec::new();
+        place(
+            &laid,
+            Point::new(self.frame.x, self.frame.y),
+            &mut commands,
+            &mut controls,
+        );
+        Screen {
+            commands,
             controls: Vec::new(),
             max_scroll: 0.0,
         }
     }
 
-    fn button(&mut self, id: ControlId, label: &str, kind: ButtonKind, rect: Rect) {
-        let (background, text) = match kind {
-            ButtonKind::Primary => (ColorToken::Accent, ColorToken::OnAccent),
-            ButtonKind::Secondary => (ColorToken::Surface1, ColorToken::Text),
+    /// Adds `tree` as the column's next row, `indent` pixels in from its left edge.
+    fn row(&mut self, tree: &Tree, indent: f32) {
+        self.row_with(tree, indent, &[]);
+    }
+
+    /// Adds `tree`, whose controls are `ids` in the order of their keys, as the next row.
+    fn row_with(&mut self, tree: &Tree, indent: f32, ids: &[ControlId]) {
+        let laid = self.lay(tree, (self.width - indent).max(0.0), ids);
+        let laid = shifted(laid, indent);
+        let top = self.next;
+        self.next += laid.height;
+        self.rows.push(Row { laid, top });
+    }
+
+    /// Lays `tree` out `width` pixels wide, with its top left corner at (0, 0). `ids` are its
+    /// controls, keyed 1, 2 and on.
+    fn lay(&mut self, tree: &Tree, width: f32, ids: &[ControlId]) -> Laid {
+        // The tree sits `width.focus` inside its area, for a focus ring the screens don't draw.
+        let ring = self.lengths.length(LengthToken::FocusWidth);
+        let area = Area {
+            width: width + 2.0 * ring,
+            height: 0.0,
+            focused: false,
         };
-        self.commands.push(fill(rect, background));
-        self.commands.push(outline(rect, ColorToken::Border));
-        let space = self.theme.length(LengthToken::MediumSpace);
-        let size = LengthToken::TextMd;
-        let top = rect.y + (rect.height - line_height(self.theme, size)) / 2.0;
-        let label = self.text_at(Point::new(rect.x + space, top), label.into(), size, text);
-        self.commands.push(label);
-        self.controls.push(control(id, rect));
-    }
-
-    /// A row of one line of text.
-    fn text_row(&mut self, line: String, size: LengthToken, color: ColorToken) {
-        if let Some(top) = self.place(line_height(self.theme, size)) {
-            let command = self.text_at(Point::new(self.left, top), line, size, color);
-            self.commands.push(command);
+        let frame = self.ui.view(tree, area, &self.lengths, self.measure);
+        let root = frame
+            .semantic
+            .as_ref()
+            .and_then(|root| root.children.first());
+        let height = root.map_or(0.0, |node| node.rect.height);
+        let mut controls = Vec::new();
+        let mut overflows = false;
+        if let Some(node) = root {
+            visit(node, &mut |node| {
+                let right = node.rect.x + node.rect.width - ring;
+                overflows |= right > width + SLACK;
+                let id = matches!(node.role, Role::Button | Role::Checkbox)
+                    .then(|| (1..).zip(ids).find(|&(n, _)| key_of(n).0 == node.id))
+                    .flatten();
+                if let Some((_, &id)) = id {
+                    let rect = Rect {
+                        x: node.rect.x - ring,
+                        y: node.rect.y - ring,
+                        ..node.rect
+                    };
+                    controls.push((id, rect));
+                }
+            });
+        }
+        Laid {
+            commands: translated(frame.commands, -ring, -ring),
+            controls,
+            height,
+            overflows,
         }
     }
 
-    /// Takes `height` pixels of the column for the next row, and returns where its top is on
-    /// screen, or `None` if any of it is scrolled out of view, so it isn't drawn. A row taller
-    /// than the column makes the panel too small.
-    fn place(&mut self, height: f32) -> Option<f32> {
-        if height > self.bottom - self.top {
-            self.too_small = true;
-        }
-        let top = self.next - self.scroll;
-        self.next += height;
-        (top >= self.top && top + height <= self.bottom).then_some(top)
-    }
-
-    /// Text whose line's top left corner is `top_left`, with its baseline where the font's size
-    /// puts it.
-    fn text_at(
-        &self,
-        top_left: Point,
-        content: String,
-        size: LengthToken,
-        color: ColorToken,
-    ) -> Command {
-        let pixels = self.theme.length(size);
-        // The baseline sits about a font size below the top of a line of 1.5 font sizes.
-        let baseline = top_left.y + pixels * (LINE_HEIGHT + 1.0) / 2.0 - pixels * 0.25;
-        Command::Text {
-            origin: Point::new(top_left.x, baseline),
-            content,
-            size: Length::Token(size),
-            color: Paint::Token(color),
-            font: FontToken::Ui.into(),
-            weight: WeightToken::Text.into(),
-        }
-    }
-
-    fn chars_per_line(&self, size: LengthToken) -> usize {
-        chars_that_fit(self.width, self.theme.length(size))
-    }
-
-    /// How far a toggle's label and an item's details sit from the column's left edge.
+    /// How far a toggle's label, and so an item's details, sit from the column's left edge: a
+    /// checkbox's box, a line of text square, and the small space after it.
     fn indent(&self) -> f32 {
-        self.theme.length(LengthToken::TextMd) + self.theme.length(LengthToken::MediumSpace)
+        let line = self
+            .measure
+            .measure(&Run {
+                content: "",
+                size: self.theme.length(LengthToken::TextMd),
+                font: FontToken::Ui.into(),
+                weight: WeightToken::Text.into(),
+            })
+            .height();
+        line + self.theme.length(LengthToken::SmallSpace)
     }
+}
+
+/// Where a panel sits in a window of `size`: centred, the theme's large space from the
+/// window's edges, and at most 640 pixels wide. The settings forms sit there too.
+pub(crate) fn panel_rect(theme: &Theme, size: PhysicalSize<u32>) -> Rect {
+    let margin = theme.length(LengthToken::LargeSpace);
+    // Window sizes are far below where `f32` loses whole pixels.
+    #[expect(clippy::cast_precision_loss, reason = "window sizes fit in f32")]
+    let (window_width, window_height) = (size.width as f32, size.height as f32);
+    let width = (window_width - 2.0 * margin).clamp(0.0, MAX_PANEL_WIDTH);
+    Rect {
+        x: (window_width - width) / 2.0,
+        y: margin,
+        width,
+        height: (window_height - 2.0 * margin).max(0.0),
+    }
+}
+
+/// The footer of a panel, laid out.
+#[derive(Debug)]
+struct Footer {
+    /// The buttons, laid out at the column's right edge.
+    buttons: Laid,
+    /// How tall the footer is, with room for the note.
+    height: f32,
+}
+
+/// The note that there is more of the column below.
+fn note_tree() -> Tree {
+    Widget::styled(MORE_BELOW, TextStyle::Muted)
+}
+
+/// `buttons` side by side from the left, and their ids in the order of their keys.
+fn button_row(buttons: &[ButtonSpec<'_>]) -> (Tree, Vec<ControlId>) {
+    let mut children = Vec::with_capacity(buttons.len());
+    let mut ids = Vec::with_capacity(buttons.len());
+    for (n, &(id, label, kind)) in (1..).zip(buttons) {
+        children.push(Widget::Button(achart_ui::Button {
+            key: key_of(n),
+            label: label.to_owned().into(),
+            kind: match kind {
+                ButtonKind::Primary => achart_ui::ButtonKind::Primary,
+                ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
+            },
+            on_press: Some(id),
+        }));
+        ids.push(id);
+    }
+    (row(Gap::Medium, children), ids)
+}
+
+fn row(gap: Gap, children: Vec<Tree>) -> Tree {
+    Widget::Stack(Stack {
+        axis: achart_ui::Axis::Row,
+        gap,
+        padding: Gap::None,
+        children,
+    })
+}
+
+/// The key of a row's `n`th control. A row's tree is laid out on its own, so the keys only
+/// tell its own controls apart.
+fn key_of(n: u64) -> Key {
+    Key::named("trust").child(n)
+}
+
+/// `laid` moved `indent` pixels right.
+fn shifted(laid: Laid, indent: f32) -> Laid {
+    Laid {
+        commands: translated(laid.commands, indent, 0.0),
+        controls: laid
+            .controls
+            .into_iter()
+            .map(|(id, rect)| {
+                (
+                    id,
+                    Rect {
+                        x: rect.x + indent,
+                        ..rect
+                    },
+                )
+            })
+            .collect(),
+        ..laid
+    }
+}
+
+/// Adds `laid`, with its top left corner at `at`, to the screen's commands and controls.
+fn place(
+    laid: &Laid,
+    at: Point,
+    commands: &mut Vec<Command>,
+    controls: &mut Vec<(ControlId, Rect)>,
+) {
+    commands.extend(translated(laid.commands.clone(), at.x, at.y));
+    controls.extend(laid.controls.iter().map(|&(id, rect)| {
+        (
+            id,
+            Rect {
+                x: rect.x + at.x,
+                y: rect.y + at.y,
+                ..rect
+            },
+        )
+    }));
+}
+
+/// Calls `each` on `node` and every node inside it.
+fn visit(node: &Node, each: &mut impl FnMut(&Node)) {
+    each(node);
+    for child in &node.children {
+        visit(child, each);
+    }
+}
+
+/// `commands` moved by `dx` and `dy`, so a row laid out at the origin lands where the panel
+/// puts it and the screen stays a flat list a test can read.
+pub(crate) fn translated(commands: Vec<Command>, dx: f32, dy: f32) -> Vec<Command> {
+    let point = |p: Point| Point::new(p.x + dx, p.y + dy);
+    let rect = |r: Rect| Rect {
+        x: r.x + dx,
+        y: r.y + dy,
+        ..r
+    };
+    commands
+        .into_iter()
+        .map(|command| match command {
+            Command::FillRects { color, rects } => Command::FillRects {
+                color,
+                rects: rects.into_iter().map(rect).collect(),
+            },
+            Command::FillTriangles { color, triangles } => Command::FillTriangles {
+                color,
+                triangles: triangles
+                    .into_iter()
+                    .map(|corners| corners.map(point))
+                    .collect(),
+            },
+            Command::Segments { stroke, segments } => Command::Segments {
+                stroke,
+                segments: segments.into_iter().map(|ends| ends.map(point)).collect(),
+            },
+            Command::Polyline { stroke, points } => Command::Polyline {
+                stroke,
+                points: points.into_iter().map(point).collect(),
+            },
+            Command::StrokeRects { stroke, rects } => Command::StrokeRects {
+                stroke,
+                rects: rects.into_iter().map(rect).collect(),
+            },
+            Command::Text {
+                origin,
+                content,
+                size,
+                color,
+                font,
+                weight,
+            } => Command::Text {
+                origin: point(origin),
+                content,
+                size,
+                color,
+                font,
+                weight,
+            },
+            Command::Clip {
+                offset,
+                rect,
+                commands,
+            } => Command::Clip {
+                offset: point(offset),
+                rect,
+                commands,
+            },
+        })
+        .collect()
 }
 
 /// Moves `scroll` by a wheel's `delta`, within 0 to `max`, and says whether it moved. Turning
@@ -409,86 +602,14 @@ pub(crate) fn scroll_by(scroll: &mut f32, delta: WheelDelta, max: f32) -> bool {
     changed
 }
 
-/// `text` split into lines of at most `chars` characters, at spaces where it can. A word longer
-/// than a line, such as a long host name, is split inside, so nothing is cut off.
-pub(crate) fn wrap(text: &str, chars: usize) -> Vec<String> {
-    let chars = chars.max(1);
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    let mut line_len = 0;
-    for word in text.split(' ') {
-        let word_len = word.chars().count();
-        if line_len > 0 && line_len + 1 + word_len > chars {
-            lines.push(core::mem::take(&mut line));
-            line_len = 0;
-        }
-        if line_len > 0 {
-            line.push(' ');
-            line_len += 1;
-        }
-        for c in word.chars() {
-            if line_len == chars {
-                lines.push(core::mem::take(&mut line));
-                line_len = 0;
-            }
-            line.push(c);
-            line_len += 1;
-        }
-    }
-    lines.push(line);
-    lines
-}
-
-fn button_width(theme: &Theme, label: &str) -> f32 {
-    text_width(label, theme.length(LengthToken::TextMd))
-        + 2.0 * theme.length(LengthToken::MediumSpace)
-}
-
-fn button_height(theme: &Theme) -> f32 {
-    line_height(theme, LengthToken::TextMd) + theme.length(LengthToken::MediumSpace)
-}
-
-fn line_height(theme: &Theme, size: LengthToken) -> f32 {
-    theme.length(size) * LINE_HEIGHT
-}
-
-/// The width of `text` in pixels at font size `size`, by [`CHAR_WIDTH`]'s estimate.
-fn text_width(text: &str, size: f32) -> f32 {
-    as_f32(text.chars().count()) * size * CHAR_WIDTH
-}
-
-/// How many characters at font size `size` fit in `width` pixels, by [`CHAR_WIDTH`]'s estimate.
-fn chars_that_fit(width: f32, size: f32) -> usize {
-    let per_char = size * CHAR_WIDTH;
-    if per_char <= 0.0 {
-        return 1;
-    }
-    // Saturates: a negative or NaN width gives 0, which `wrap` raises to 1.
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a count of characters, rounded down and saturated"
-    )]
-    let fit = (width / per_char) as usize;
-    fit
-}
-
-/// `n` as an `f32`, for a count of lines or characters, which are far below where `f32` loses
-/// whole numbers.
-fn as_f32(n: usize) -> f32 {
-    #[expect(clippy::cast_precision_loss, reason = "counts of lines or characters")]
-    let n = n as f32;
-    n
-}
-
-fn fill(rect: Rect, color: ColorToken) -> Command {
+pub(crate) fn fill(rect: Rect, color: ColorToken) -> Command {
     Command::FillRects {
         color: Paint::Token(color),
         rects: vec![rect],
     }
 }
 
-fn outline(rect: Rect, color: ColorToken) -> Command {
+pub(crate) fn outline(rect: Rect, color: ColorToken) -> Command {
     let (left, top) = (rect.x, rect.y);
     let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
     let start = Point::new(left, top);

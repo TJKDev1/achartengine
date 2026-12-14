@@ -45,7 +45,8 @@
 //! The host reads the section before the user approves the plugin, and checks fields, presets
 //! and values against each other, so each list has a limit that keeps those checks short:
 //! [`MAX_FIELDS`], [`MAX_OPTIONS`], [`MAX_PRESETS`] and [`MAX_STEPS`], and a column's types
-//! list each type at most once.
+//! list each type at most once. A label is at most [`MAX_LABEL`] bytes, so a form that wraps
+//! it on every frame stays quick.
 //!
 //! A [`StaticSettingsSchema`] declares groups and fields only, and its encoding has the rest
 //! of the layout at the defaults it lists.
@@ -72,6 +73,11 @@ macro_rules! max_steps {
         256
     };
 }
+macro_rules! max_label {
+    () => {
+        256
+    };
+}
 macro_rules! column_types {
     () => {
         5
@@ -93,7 +99,7 @@ pub use declare::{
     LineStyle, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema,
     ToSchema, check_static, encode_static, static_len,
 };
-pub use decode::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
+pub use decode::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
 
 /// The name of the custom section that holds the settings schema.

@@ -23,6 +23,8 @@ use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
 use factory::Linked;
+#[cfg(test)]
+pub(crate) use panel::Estimate;
 use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;

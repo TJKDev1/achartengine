@@ -32,6 +32,10 @@ pub const MAX_PRESETS: usize = max_presets!();
 /// How many steps a schema may have.
 pub const MAX_STEPS: usize = max_steps!();
 
+/// How many bytes a group's, field's, option's or preset's label may have. It is far more than
+/// a label needs, and keeps a form that lays its labels out on every frame quick.
+pub const MAX_LABEL: usize = max_label!();
+
 /// How many types a column field may list: each of [`ColumnType`]'s, once.
 const COLUMN_TYPES: usize = column_types!();
 
@@ -58,6 +62,7 @@ impl SettingsSchema {
     /// applies those that concern groups and fields at compile time too.
     ///
     /// - Every group has a label and at least one field.
+    /// - Every label, of a group, field, option or preset, is 1 to [`MAX_LABEL`] bytes.
     /// - Every field has a label and a name that follows [`valid_id`]'s
     ///   rule and no other field uses.
     /// - An integer's or `f64`'s default is from its min to its max, and none of them is NaN. An
@@ -142,7 +147,10 @@ fn read_group(
 ) -> Result<Group, DecodeError> {
     const EXPECTED_AT_MOST: &str = concat!("a settings schema: at most ", max_fields!(), " fields");
     reader.fields(3, "a group: an array of 3")?;
-    let label = read_label(reader, "a group's label: a str that isn't empty")?;
+    let label = read_label(
+        reader,
+        concat!("a group's label: a str of 1 to ", max_label!(), " bytes"),
+    )?;
     let role = read_role(reader, style_groups)?;
     let at = reader.at();
     let len = reader.array(EXPECTED_FIELDS)?;
@@ -277,7 +285,8 @@ fn name_taken(schema: &SettingsSchema, group: &[Field], name: &str) -> bool {
 }
 
 const EXPECTED_SETTING_NAME: &str = "a setting's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
-const EXPECTED_FIELD_LABEL: &str = "a field's label: a str that isn't empty";
+const EXPECTED_FIELD_LABEL: &str =
+    concat!("a field's label: a str of 1 to ", max_label!(), " bytes");
 
 /// A str that follows [`valid_id`]'s rule, such as a setting's or a preset's name.
 fn read_name(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
@@ -368,7 +377,10 @@ fn read_choice(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
         let at = reader.at();
         reader.fields(2, EXPECTED_OPTION)?;
         let value = reader.str(EXPECTED_OPTION)?;
-        let label = read_label(reader, "an option's label: a str that isn't empty")?;
+        let label = read_label(
+            reader,
+            concat!("an option's label: a str of 1 to ", max_label!(), " bytes"),
+        )?;
         if options.iter().any(|option| option.value == value) {
             return Err(malformed(EXPECTED_OPTION, at));
         }
@@ -427,7 +439,7 @@ fn read_column(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
 fn read_label(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, DecodeError> {
     let at = reader.at();
     let label = reader.str(expected)?;
-    if label.is_empty() {
+    if label.is_empty() || label.len() > MAX_LABEL {
         return Err(malformed(expected, at));
     }
     Ok(label.into())
@@ -557,7 +569,10 @@ fn read_preset(reader: &mut Reader<'_>, schema: &SettingsSchema) -> Result<Prese
         reader,
         "a preset's name: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
     )?;
-    let label = read_label(reader, "a preset's label: a str that isn't empty")?;
+    let label = read_label(
+        reader,
+        concat!("a preset's label: a str of 1 to ", max_label!(), " bytes"),
+    )?;
     let at = reader.at();
     let len = reader.map(EXPECTED_VALUES)?;
     if len > MAX_FIELDS {

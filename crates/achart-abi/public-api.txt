@@ -1826,6 +1826,7 @@ impl core::marker::UnsafeUnpin for achart_abi::settings_schema::When
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::When
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::When
 pub const achart_abi::settings_schema::MAX_FIELDS: usize
+pub const achart_abi::settings_schema::MAX_LABEL: usize
 pub const achart_abi::settings_schema::MAX_OPTIONS: usize
 pub const achart_abi::settings_schema::MAX_PRESETS: usize
 pub const achart_abi::settings_schema::MAX_STEPS: usize

@@ -471,3 +471,36 @@ resolves nothing.
 **The host draws a failed panel's notice itself**, with plain draw commands and the frontend's
 measurer, until the desktop draws its own screens with `achart-ui` (#305). The plugin tokens of
 the Theme message stay empty until theme files can carry a plugin's tokens.
+
+## Amendment: the trust screens and settings forms on `achart-ui` (#305)
+
+Drawing the desktop's own screens with the widgets settled the points below.
+
+**`achart-ui` wraps instead of letting text out.** A word wider than its line, such as a long
+host name, breaks at the measurer's boundaries. A checkbox's label wraps beside its mark. A row
+too narrow for its widgets takes the width it lacks from its texts and checkboxes, the widest
+first, and a grid from its columns that hold only them, so a long label wraps and a control
+keeps its width. What still doesn't fit, such as a row of buttons, overflows as before. Text the
+user should stop and read has its own style, `TextStyle::Warning`, in `color.down-text`.
+
+**A trust screen lays out each row as its own tree.** ADR 0059 draws a row only while all of it
+is in view, so a click never lands on a control the user sees part of. One tree in a scroll area
+would clip a row instead, so the screen lays out each row with `Ui::view` at the column's width,
+reads its height and its controls' rectangles from the semantic tree, and places it as before.
+The screens hit-test their own controls on a press, as ADR 0059 says, and take no keys but
+Escape, so Enter and Space can't approve through a focused button. The screens' rules don't
+change: a row or a button that doesn't fit at any scroll still leaves only the note asking for a
+larger window. `Host::measurer` gives the renderer's shaper, or the old estimate of 0.6 font
+sizes a character, with a boundary after each, if its font didn't load.
+
+**The settings form is a `SettingsScreen` the app keeps beside the form the host builds.** It
+holds focus, the advanced switch and the text the user typed but hasn't sent, and takes the
+`SettingsForm` with each draw and event, so it shows what the stack resolves to. An integer or
+`f64` field is a number field, a bool a switch, a choice a dropdown, a line style a segmented
+control, a column a dropdown of the input's columns or a text field without an input, text a
+text field, and a colour a swatch, whose press asks the app for a picker, beside a text field
+for its digits. Text goes to the app when the user presses Enter or leaves the field, and only
+if it fits the field; otherwise the field keeps it and says why below. A field shows a reset
+when the target holds a value of its own, the target below that gave its value, and the layer
+above that overrides it. A field that doesn't apply, or a target the host can't edit, is drawn
+disabled. The app makes each `FormEdit` with `Host::set_layer_value` and builds the form again.

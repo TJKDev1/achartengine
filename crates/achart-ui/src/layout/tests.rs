@@ -277,8 +277,26 @@ fn text_wraps_at_spaces_to_its_width() {
         (
             "abcdefghij  x",
             3.0,
-            vec![line("abcdefghij"), line("x")],
-            "a long word",
+            vec![line("abc"), line("def"), line("ghi"), line("j"), line("x")],
+            "a long word breaks inside",
+        ),
+        (
+            "ab abcdef",
+            4.0,
+            vec![line("ab"), line("abcd"), line("ef")],
+            "a long word after a short one starts a line",
+        ),
+        (
+            "abc",
+            0.5,
+            vec![line("a"), line("b"), line("c")],
+            "a character a line at least",
+        ),
+        (
+            "é é é",
+            3.0,
+            vec![line("é é"), line("é")],
+            "characters, not bytes",
         ),
         (
             "  lead  trail  ",
@@ -292,6 +310,40 @@ fn text_wraps_at_spaces_to_its_width() {
     for (content, chars, expected, case) in cases {
         assert_eq!(lines(content, chars), expected, "{case}");
     }
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test bounds the time wrapping takes; the layout itself reads no clock"
+)]
+fn a_long_label_wraps_in_time_in_proportion_to_its_length() {
+    extern crate std;
+    // 64k characters, as one word, as words of one character and as words of seven. Wrapping
+    // that read the boundaries again for each word or piece took minutes on these in a debug
+    // build; a single pass takes milliseconds, so the limit is generous for a loaded machine.
+    let long = 1 << 16;
+    let contents = [
+        "a".repeat(long),
+        "a ".repeat(long / 2),
+        "abcdefg ".repeat(long / 8),
+    ];
+    let started = std::time::Instant::now();
+    for content in &contents {
+        let wrapped = lines(content, 40.0);
+        let shown: usize = wrapped.iter().map(|(line, _)| line.len()).sum();
+        let words: usize = content.split_whitespace().map(str::len).sum();
+        assert!(shown >= words, "every character is on a line");
+        assert!(
+            wrapped.iter().all(|&(_, width)| width <= 6.0 * 40.0),
+            "every line fits"
+        );
+    }
+    let took = started.elapsed();
+    assert!(
+        took < core::time::Duration::from_secs(3),
+        "wrapping 3 labels of {long} characters took {took:?}"
+    );
 }
 
 #[test]

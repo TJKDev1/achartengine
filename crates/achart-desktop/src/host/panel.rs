@@ -7,10 +7,9 @@ use std::time::Duration;
 
 use achart_abi::panel::{Event, Handled, ThemeValues, View, Viewed};
 use achart_core::{NodeDescription, NodeId, Owner, WindowId};
-use achart_draw::text::Measure;
+use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, Theme, WeightToken};
 use achart_draw::{Font, Weight};
-use achart_frontend_wgpu::TextMeasurer;
 use achart_host::{HostServices, Meter, PanelCallError, PluginPanel};
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -24,6 +23,32 @@ pub(crate) const VIEW_DEADLINE: Duration = Duration::from_millis(16);
 /// The shortest time between the watch's ticks. Each wait between them releases the lock, so a
 /// View that ends can always disarm the watch; a wait of no time would return holding it.
 pub(crate) const MIN_TICK: Duration = Duration::from_micros(50);
+
+/// Measures text when the host has no measurer, which happens only if the renderer's built-in
+/// font didn't load: 0.6 font sizes a character, with a boundary after each, so text still wraps.
+#[derive(Debug)]
+pub(crate) struct Estimate;
+
+impl Measure for Estimate {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        let width = 0.6 * run.size;
+        let mut boundaries = vec![Boundary { offset: 0, x: 0.0 }];
+        let mut advance = 0.0;
+        for (offset, c) in run.content.char_indices() {
+            advance += width;
+            boundaries.push(Boundary {
+                offset: offset + c.len_utf8(),
+                x: advance,
+            });
+        }
+        Metrics {
+            advance,
+            ascent: 0.8 * run.size,
+            descent: 0.2 * run.size,
+            boundaries,
+        }
+    }
+}
 
 /// A panel's node's panel side, as the host keeps it while the graph holds the node.
 #[derive(Debug)]
@@ -154,11 +179,16 @@ pub(crate) enum PanelFrame<'a> {
 }
 
 impl Host {
-    /// Measures the text the host draws itself, such as a failed panel's notice, with the
-    /// renderer's shaper, if its font loaded.
-    pub(crate) fn measurer(&self) -> Option<&dyn Measure> {
-        let measurer: &TextMeasurer = self.measurer.as_deref()?;
-        Some(measurer)
+    /// Measures the text the host and the app draw themselves, such as a failed panel's notice,
+    /// the trust screens and the settings forms, with the renderer's shaper. If its font didn't
+    /// load, it estimates each character as 0.6 font sizes wide, as ADR 0059 did before text
+    /// was measured.
+    #[must_use]
+    pub fn measurer(&self) -> &dyn Measure {
+        match self.measurer.as_deref() {
+            Some(measurer) => measurer,
+            None => &Estimate,
+        }
     }
 
     /// Says the fonts or the scale the frontend shapes text with changed, as when the theme's
