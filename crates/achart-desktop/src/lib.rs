@@ -47,6 +47,9 @@ mod window;
 mod windows;
 mod workspace;
 
+/// What a panel asks the pointer to show, and where its focused text field is, which
+/// [`Windows::cursor`] and [`Windows::text_area`] give (ADR 0063).
+pub use achart_abi::panel::{Cursor, TextArea};
 /// The plugin runtime and its module cache, which an app sets up and passes to
 /// [`Host::with_runtime`] (ADR 0071).
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
@@ -82,7 +85,8 @@ pub use window::{
     step_time,
 };
 pub use windows::{
-    ChartWindow, NewChart, SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows,
+    ChartWindow, NewChart, PlacedPanel, Placement, Routed, SymbolChanged, WindowError, WindowKey,
+    Windows, layout_edit_windows,
 };
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;
@@ -105,8 +109,10 @@ pub enum DesktopError {
     Plugin(PluginError),
     /// A node refused its settings or failed to start.
     Node(NodeError),
-    /// The plugin has neither the compute nor the sink role, so it can't be a node.
+    /// The plugin has none of the compute, sink and panel roles, so it can't be a node.
     NotANode(String),
+    /// The plugin has no panel role, so it can't open in a window as a panel.
+    NotAPanel(String),
     /// The plugin has no series role, so it can't draw a series.
     NotASeries(String),
     /// A plugin with this id is loaded already.
@@ -149,8 +155,9 @@ impl fmt::Display for DesktopError {
             Self::Plugin(error) => write!(f, "plugin error: {error}"),
             Self::Node(error) => write!(f, "node error: {error}"),
             Self::NotANode(id) => {
-                write!(f, "`{id}` is neither a compute nor a sink plugin")
+                write!(f, "`{id}` is none of a compute, a sink and a panel plugin")
             }
+            Self::NotAPanel(id) => write!(f, "`{id}` isn't a panel plugin"),
             Self::NotASeries(id) => write!(f, "`{id}` isn't a series plugin"),
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
@@ -193,6 +200,7 @@ impl std::error::Error for DesktopError {
             Self::Settings(error) => Some(error),
             Self::Series(error) => Some(error),
             Self::NotANode(_)
+            | Self::NotAPanel(_)
             | Self::NotASeries(_)
             | Self::AlreadyLoaded(_)
             | Self::UnknownPlugin(_)

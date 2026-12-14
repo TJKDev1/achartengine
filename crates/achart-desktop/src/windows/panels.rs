@@ -1,0 +1,1088 @@
+//! Panels in windows (ADR 0063): where each sits, which gets the pointer and the keys, and what
+//! each draws, its popover and a failed panel's notice.
+//!
+//! A panel's window is its node's owner in the graph and nothing else records it, so a window
+//! reads its panels from the graph's owners each time the windows follow the graph. Where a
+//! panel sits is view state outside the graph: a [`Placement`], which a shell gives each window
+//! (ADR 0064) and an app without a shell, or a test, sets itself.
+
+use std::collections::BTreeMap;
+
+use achart_abi::panel::{Cursor, Event, TextArea, View, Viewed};
+use achart_core::{NodeId, WindowId};
+use achart_draw::input::{Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase};
+use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
+use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
+use achart_view::{Area, Span};
+use winit::dpi::PhysicalSize;
+
+use super::{ChartWindow, WindowError, WindowKey, Windows, holds_nothing};
+use crate::host::{PanelFrame, PanelTheme};
+use crate::{DesktopError, Host};
+
+/// Where a window shows its charts and which of its panels it shows where, in the window's
+/// pixels.
+///
+/// A window's panels are drawn in the order of [`panels`](Self::panels), later ones on top, over
+/// the charts, and the focused panel's popover above them all. A panel the window doesn't own,
+/// or one with an area that isn't finite or has no width or height, is left out. A panel the
+/// window owns that isn't listed is hidden: it keeps its node and state, and gets no input.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placement {
+    /// Where the chart layout goes, or `None` to fill the window with it.
+    pub charts: Option<Rect>,
+    /// The panels shown, bottom first.
+    pub panels: Vec<PlacedPanel>,
+}
+
+/// A panel shown in a window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedPanel {
+    /// The panel's node, which the window owns.
+    pub node: NodeId,
+    /// Its area, in the window's pixels.
+    pub area: Rect,
+    /// The step of the ladder of surfaces it is drawn on: 1 for a panel on the background,
+    /// 2 for one on a panel (ADR 0061).
+    pub step: u8,
+}
+
+/// What [`Windows::input`] and [`Windows::text`] did with an event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Routed {
+    /// Whether the windows should draw again.
+    pub redraw: bool,
+    /// Whether a chart or a panel used the event. A key nothing used goes on to the
+    /// [`Keymap`](crate::Keymap).
+    pub used: bool,
+}
+
+/// The step a popover is drawn on, above every panel (ADR 0063).
+const POPOVER_STEP: u8 = 2;
+
+/// A window's panels as it shows them, and who has its pointer and keys.
+#[derive(Clone, Debug, Default)]
+pub(super) struct PanelState {
+    placement: Placement,
+    /// The panel keys go to in place of the focused chart, if one has the window's keyboard.
+    focus: Option<NodeId>,
+    /// Whether another window or app has the keyboard. The focused panel keeps its focus, but
+    /// draws and takes text as a panel without it until the window has the keyboard again.
+    inactive: bool,
+    /// The panel under the pointer.
+    pointer: Option<NodeId>,
+    /// What a press captured the pointer for, until the release.
+    captured: Option<Captor>,
+    /// What each finger touching the window captured, from its start to its end.
+    touches: BTreeMap<u64, Captor>,
+    /// The cursor the pointer shows.
+    cursor: Cursor,
+    /// Where each failed panel's notice put its buttons at the last draw, in its pixels.
+    notices: BTreeMap<NodeId, NoticeButtons>,
+    /// The Theme the window's panels were last sent, and what it was made from.
+    sent: Option<SentTheme>,
+    /// Each shown panel's draw list as the window last drew it, with what it was drawn from.
+    drawn: BTreeMap<NodeId, Drawn>,
+}
+
+/// The Theme a window sends its panels, and the theme and measurer it was made from.
+#[derive(Clone, Debug)]
+struct SentTheme {
+    layers: Vec<Layer>,
+    mode: Mode,
+    generation: u64,
+    theme: PanelTheme,
+    /// Moves on each time the Theme changes, so the panels' lists are resolved again.
+    version: u64,
+}
+
+/// A panel's draw list, resolved for its window, and what it was made from.
+#[derive(Clone, Debug)]
+struct Drawn {
+    key: DrawKey,
+    /// The panel's list in a clip to its area.
+    panel: Command,
+    /// Its popover, in a clip to the window, if it draws one.
+    popover: Option<Command>,
+}
+
+/// What a panel's resolved list depends on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DrawKey {
+    placed: PlacedPanel,
+    /// The version of the panel's last View.
+    view: u64,
+    error: bool,
+    /// The version of the window's Theme.
+    theme: u64,
+    /// The window's size, which the popover's clip covers.
+    size: (u32, u32),
+}
+
+impl PanelState {
+    /// Forgets every panel that isn't among `panels`, as after an edit that took one away.
+    pub(super) fn keep(&mut self, panels: &[NodeId]) {
+        let has = |node: &Option<NodeId>| node.is_some_and(|node| panels.contains(&node));
+        if !has(&self.focus) {
+            self.focus = None;
+        }
+        self.touches.retain(|_, captor| match captor {
+            Captor::Panel(node) => panels.contains(node),
+            Captor::Charts => true,
+        });
+        self.drawn.retain(|node, _| panels.contains(node));
+        if !has(&self.pointer) {
+            self.pointer = None;
+            self.cursor = Cursor::Arrow;
+        }
+        if let Some(Captor::Panel(node)) = self.captured
+            && !panels.contains(&node)
+        {
+            self.captured = None;
+        }
+        self.notices.retain(|node, _| panels.contains(node));
+    }
+}
+
+/// What a press captured the pointer for: the charts, so a drag on a chart that crosses a panel
+/// stays with the chart, or a panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Captor {
+    /// The window's charts.
+    Charts,
+    /// A panel, by its node.
+    Panel(NodeId),
+}
+
+impl PanelState {
+    /// Whether the panel `node` has the keyboard: it has the window's, and the window has the
+    /// system's.
+    fn has_keyboard(&self, node: NodeId) -> bool {
+        self.focus == Some(node) && !self.inactive
+    }
+}
+
+impl ChartWindow {
+    /// The window's placement of its charts and panels.
+    #[must_use]
+    pub fn placement(&self) -> &Placement {
+        &self.panel_state.placement
+    }
+
+    /// The panel that has the window's keyboard, if a panel has it rather than a chart.
+    #[must_use]
+    pub fn panel_focus(&self) -> Option<NodeId> {
+        self.panel_state.focus
+    }
+
+    /// The area of the chart layout in a window of `size`.
+    pub(super) fn charts_area(&self, size: PhysicalSize<u32>) -> Area {
+        match self.panel_state.placement.charts {
+            Some(rect) => Area {
+                x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
+                y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
+            },
+            None => super::window_area(size),
+        }
+    }
+
+    /// The panels the window shows, bottom first: those placed that it owns, with an area.
+    fn shown_panels(&self) -> Vec<PlacedPanel> {
+        self.panel_state
+            .placement
+            .panels
+            .iter()
+            .filter(|placed| self.panels.contains(&placed.node) && has_area(placed.area))
+            .copied()
+            .collect()
+    }
+
+    /// The focused panel's popover, in the window's pixels, if it shows one.
+    fn popover(&self, host: &Host, shown: &[PlacedPanel]) -> Option<(NodeId, Rect)> {
+        let node = self.panel_state.focus?;
+        if !self.panel_state.has_keyboard(node) {
+            return None;
+        }
+        let placed = shown.iter().find(|placed| placed.node == node)?;
+        let popover = host.panel_viewed(node)?.popover.as_ref()?;
+        Some((node, moved(popover.rect, placed.area)))
+    }
+}
+
+impl Windows {
+    /// Places the window `key`'s charts and panels, until the next call. A focused panel the
+    /// new placement hides loses the window's keyboard to the charts, with
+    /// [`TextEvent::FocusLost`].
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open.
+    pub fn place(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        placement: Placement,
+    ) -> Result<(), WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        window.panel_state.placement = placement;
+        let shown = window.shown_panels();
+        if let Some(focus) = window.panel_state.focus
+            && !is_shown(&shown, focus)
+        {
+            move_focus(host, &mut window.panel_state, None);
+        }
+        Ok(())
+    }
+
+    /// Records that the window `key` got the keyboard from the system, or lost it, as the event
+    /// loop reports. The window's focused panel keeps its focus, but gets
+    /// [`TextEvent::FocusLost`] and draws as a panel without focus, with no caret, focus ring or
+    /// popover, while the window hasn't the keyboard, and [`TextEvent::FocusGained`] when it
+    /// has it again. Returns whether the window should draw again.
+    pub fn set_focused(&mut self, host: &mut Host, key: WindowKey, focused: bool) -> bool {
+        if focused && self.open.contains_key(&key) {
+            self.focused = Some(key);
+        } else if self.focused == Some(key) {
+            self.focused = None;
+        }
+        let Some(window) = self.open.get_mut(&key) else {
+            return false;
+        };
+        let state = &mut window.panel_state;
+        if state.inactive != focused {
+            return false;
+        }
+        state.inactive = !focused;
+        let Some(node) = state.focus else {
+            return false;
+        };
+        let event = if focused {
+            TextEvent::FocusGained
+        } else {
+            TextEvent::FocusLost
+        };
+        let _handled = host.panel_input(node, Event::Text(event));
+        true
+    }
+
+    /// Opens a panel of the loaded plugin `plugin` with `settings` in the window `key`: the
+    /// host adds its node with the window as its owner, in one undo step, so an undo closes it
+    /// and a redo opens it again. The window shows it once a [`Placement`] lists it.
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::NotAPanel`] if the plugin has no panel role, and the errors of
+    /// [`Host::add_node`]. [`DesktopError::Settings`] if the graph has no window `key`.
+    pub fn open_panel(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        plugin: &str,
+        settings: Vec<u8>,
+    ) -> Result<NodeId, DesktopError> {
+        let node = host.add_panel(plugin, settings, WindowId(key.0))?;
+        self.follow_graph(host.graph());
+        Ok(node)
+    }
+
+    /// Opens a new window holding a panel of the loaded plugin `plugin` with `settings`, and
+    /// returns the window's key and the panel's node. The graph gets the window and the panel
+    /// in one undo group.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_panel`](Self::open_panel). Nothing changes then.
+    pub fn open_panel_window(
+        &mut self,
+        host: &mut Host,
+        plugin: &str,
+        settings: Vec<u8>,
+    ) -> Result<(WindowKey, NodeId), DesktopError> {
+        let key = self.free_key(host.graph());
+        let graph = host.graph_mut();
+        graph.begin_group();
+        // `free_key` gives a key the graph has no window for, below the bound.
+        let _added = graph.add_window(WindowId(key.0));
+        match host.add_panel(plugin, settings, WindowId(key.0)) {
+            Ok(node) => {
+                host.graph_mut().end_group();
+                self.follow_graph(host.graph());
+                Ok((key, node))
+            }
+            Err(error) => {
+                // Taking back a window's add builds no node, so it can't fail.
+                let _taken_back = host.with_factory(|graph, factory| graph.abandon_group(factory));
+                Err(error)
+            }
+        }
+    }
+
+    /// Closes the panel `node` of the window `key`: the graph removes its node, with its owner
+    /// and settings layers, in one undo group, so an undo puts it back in this window. If it
+    /// was all the window held, the window closes in the same group, and its key is returned.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::NoSuchPanel`]
+    /// if it has no such panel. Nothing changes then.
+    pub fn close_panel(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        node: NodeId,
+    ) -> Result<Option<WindowKey>, WindowError> {
+        let window = self.open.get(&key).ok_or(WindowError::NoSuchWindow(key))?;
+        if !window.panels.contains(&node) {
+            return Err(WindowError::NoSuchPanel(node));
+        }
+        let id = WindowId(key.0);
+        let graph = host.graph_mut();
+        graph.begin_group();
+        let _removed = graph.remove(node);
+        if holds_nothing(graph, id) {
+            graph.remove_window(id);
+        }
+        graph.end_group();
+        let closed = !graph.has_window(id);
+        self.follow_graph(host.graph());
+        Ok(closed.then_some(key))
+    }
+
+    /// Gives the panel `node` of the window `key` the window's keyboard, or gives it back to the
+    /// charts with `None`, as a shell moves focus between panels. The panel that had it gets
+    /// [`TextEvent::FocusLost`] and the one that gets it [`TextEvent::FocusGained`]. Returns
+    /// whether the focus moved, so the window draws again.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::NoSuchPanel`]
+    /// if `node` isn't one of its panels.
+    pub fn focus_panel(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        node: Option<NodeId>,
+    ) -> Result<bool, WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        if let Some(node) = node
+            && !window.panels.contains(&node)
+        {
+            return Err(WindowError::NoSuchPanel(node));
+        }
+        Ok(move_focus(host, &mut window.panel_state, node))
+    }
+
+    /// Sends a text event of the input method to the panel with the window `key`'s keyboard,
+    /// in place of the keys it typed (ADR 0009). Nothing uses it if no shown panel has the
+    /// keyboard.
+    pub fn text(&mut self, host: &mut Host, key: WindowKey, event: TextEvent) -> Routed {
+        let mut routed = Routed::default();
+        let Some(window) = self.open.get(&key) else {
+            return routed;
+        };
+        let shown = window.shown_panels();
+        let focused = window.panel_state.focus;
+        if let Some(node) = focused.filter(|&node| is_shown(&shown, node))
+            && let Some(handled) = host.panel_input(node, Event::Text(event))
+        {
+            routed.redraw = handled.redraw;
+            routed.used = handled.used;
+        }
+        routed
+    }
+
+    /// The cursor the pointer shows over the window `key`: the one the panel under it asked
+    /// for, or the arrow.
+    #[must_use]
+    pub fn cursor(&self, key: WindowKey) -> Cursor {
+        self.open
+            .get(&key)
+            .map_or(Cursor::Arrow, |window| window.panel_state.cursor)
+    }
+
+    /// The focused panel's text field and caret, in the window `key`'s pixels, by which the
+    /// input method places its candidate window (ADR 0009). `None` if no shown panel with the
+    /// keyboard has a text field with focus, or the window hasn't the system's keyboard.
+    #[must_use]
+    pub fn text_area(&self, host: &Host, key: WindowKey) -> Option<TextArea> {
+        let window = self.open.get(&key)?;
+        let node = window.panel_state.focus?;
+        if !window.panel_state.has_keyboard(node) {
+            return None;
+        }
+        let shown = window.shown_panels();
+        let placed = shown.iter().find(|placed| placed.node == node)?;
+        let area = host.panel_viewed(node)?.text_area?;
+        Some(TextArea {
+            field: moved(area.field, placed.area),
+            caret: moved(area.caret, placed.area),
+        })
+    }
+
+    /// The draw list of the window `key`'s panels, of `size`, to draw after
+    /// [`draw`](Self::draw)'s charts: each panel's surface and list, in a clip to its area, a
+    /// failed panel's notice in its place, and the focused panel's popover on top, in a clip to
+    /// the window. `theme` is the app's theme, under the window's own layer.
+    ///
+    /// The host sends a panel a Theme before its first View and when a length, duration, font
+    /// or weight changes, and asks for a View only when its last list may be stale; otherwise
+    /// it draws that list. A View that answers with an error draws the last list with a mark
+    /// in its corner. Each list is drawn on its panel's step of the ladder of surfaces, the
+    /// popover on step 2, with the colours resolved here, so the window's renderer draws them
+    /// as given.
+    pub fn draw_panels(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        theme: &Theme,
+    ) -> Vec<Command> {
+        let Some(window) = self.open.get_mut(&key) else {
+            return Vec::new();
+        };
+        let theme = window.themed.window.as_ref().unwrap_or(theme);
+        let shown = window.shown_panels();
+        let state = &mut window.panel_state;
+        // A clone, a few dozen values, so the state stays free to change below.
+        let sent = sent_theme(&mut state.sent, theme, host.measure_generation()).clone();
+        state.notices.clear();
+        let mut commands = Vec::new();
+        let mut popover = None;
+        for placed in shown {
+            let Some((panel, shown)) = draw_panel(state, host, placed, (&sent, theme), size) else {
+                continue;
+            };
+            commands.push(panel);
+            if shown.is_some() {
+                popover = shown;
+            }
+        }
+        commands.extend(popover);
+        commands
+    }
+
+    /// Hands `input` in the window `key` to a panel if one takes it, and returns what the
+    /// charts get. A pointer event goes to what a press captured it for, else to the focused
+    /// panel's popover if it holds the point, else to the topmost panel under it; the panel it
+    /// left gets [`PointerAction::Left`], and a press captures the pointer and moves the
+    /// keyboard to what it lands on. A touch goes to what its finger's start landed on, and the
+    /// wheel to the panel under it. A key goes to the panel with the keyboard, which takes it
+    /// even when it doesn't use it, so the key goes on to the keymap rather than to a chart.
+    pub(super) fn route_to_panel(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        input: &Input,
+        routed: &mut Routed,
+    ) -> ForCharts {
+        let Some(window) = self.open.get_mut(&key) else {
+            return ForCharts::Nothing;
+        };
+        let shown = window.shown_panels();
+        let popover = window.popover(host, &shown);
+        let mut routing = Routing {
+            host,
+            state: &mut window.panel_state,
+            shown: &shown,
+            routed,
+        };
+        let (for_charts, pressed) = match input {
+            Input::Pointer(event) => routing.pointer(popover, event),
+            Input::Wheel(event) => {
+                let target = pointer_target(event.point, &shown, popover, None);
+                (routing.send_at(target, input), None)
+            }
+            Input::Touch(event) => (routing.touch(popover, event, input), None),
+            Input::Key(_) => {
+                let target = routing.state.focus.filter(|&node| is_shown(&shown, node));
+                match target {
+                    Some(node) => {
+                        routing.send(node, Event::Input(input.clone()), false);
+                        (ForCharts::Nothing, None)
+                    }
+                    None => (ForCharts::All, None),
+                }
+            }
+        };
+        if let Some((node, button)) = pressed {
+            routed.redraw = true;
+            match button {
+                NoticeButton::Restart => {
+                    // A restart that fails leaves the panel failed, and its notice stays.
+                    let _restarted = host.restart(node);
+                }
+                NoticeButton::Close => {
+                    // The window has the panel: its notice was drawn there.
+                    let _closed = self.close_panel(host, key, node);
+                }
+            }
+        }
+        for_charts
+    }
+}
+
+/// What the charts get of an event after the panels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ForCharts {
+    /// The event, which no panel took.
+    All,
+    /// Nothing: a panel took the event.
+    Nothing,
+    /// A panel took the pointer, so the chart under it last gets this
+    /// [`PointerAction::Left`].
+    Leave(PointerEvent),
+}
+
+/// A notice button a press landed on, and the failed panel it's in.
+type NoticePress = Option<(NodeId, NoticeButton)>;
+
+/// What routing one event among a window's panels works with.
+struct Routing<'a> {
+    host: &'a mut Host,
+    state: &'a mut PanelState,
+    /// The panels the window shows, bottom first.
+    shown: &'a [PlacedPanel],
+    routed: &'a mut Routed,
+}
+
+impl Routing<'_> {
+    /// Routes a pointer event, as [`route_to_panel`](Windows::route_to_panel) says, with the
+    /// focused panel's `popover` in the window's pixels. Returns what the charts get, and the
+    /// notice button a press landed on, which the caller acts on.
+    fn pointer(
+        &mut self,
+        popover: Option<(NodeId, Rect)>,
+        event: &PointerEvent,
+    ) -> (ForCharts, NoticePress) {
+        let captured = self.capture();
+        let target = match (event.action, captured) {
+            (PointerAction::Left, _) | (_, Some(Captor::Charts)) => None,
+            (_, Some(Captor::Panel(node))) => Some(node),
+            (
+                PointerAction::Moved | PointerAction::Pressed(_) | PointerAction::Released(_),
+                None,
+            ) => pointer_target(event.point, self.shown, popover, None),
+        };
+        self.leave(target, event);
+        self.press_and_capture(target, event, captured);
+        let Some(node) = target else {
+            self.state.cursor = Cursor::Arrow;
+            return (ForCharts::All, None);
+        };
+        let leave = ForCharts::Leave(PointerEvent {
+            action: PointerAction::Left,
+            ..*event
+        });
+        let Some(placed) = self.placed(node) else {
+            return (leave, None);
+        };
+        let point = local(event.point, placed.area);
+        if self.host.panel_failed(node) {
+            return (leave, self.notice_press(node, point, event.action));
+        }
+        let moved = Input::Pointer(PointerEvent { point, ..*event });
+        self.send(node, Event::Input(moved), true);
+        (leave, None)
+    }
+
+    /// What a press captured the pointer for, unless it was a panel no longer shown, whose
+    /// capture ends so it swallows nothing.
+    fn capture(&self) -> Option<Captor> {
+        match self.state.captured {
+            Some(Captor::Panel(node)) if !is_shown(self.shown, node) => None,
+            captured @ (None | Some(Captor::Charts | Captor::Panel(_))) => captured,
+        }
+    }
+
+    /// Sends [`PointerAction::Left`] to the panel the pointer was over, if the pointer event
+    /// `event` goes to `target` instead, and makes `target` the panel under the pointer.
+    fn leave(&mut self, target: Option<NodeId>, event: &PointerEvent) {
+        if let Some(left) = self.state.pointer.filter(|&node| Some(node) != target)
+            && let Some(placed) = self.placed(left)
+        {
+            let leave = PointerEvent {
+                action: PointerAction::Left,
+                point: local(event.point, placed.area),
+                ..*event
+            };
+            if let Some(handled) = self
+                .host
+                .panel_input(left, Event::Input(Input::Pointer(leave)))
+            {
+                self.routed.redraw |= handled.redraw;
+            }
+        }
+        self.state.pointer = target;
+    }
+
+    /// Moves the keyboard to `target` on a press, and captures the pointer for it, or for the
+    /// charts, until the release.
+    fn press_and_capture(
+        &mut self,
+        target: Option<NodeId>,
+        event: &PointerEvent,
+        captured: Option<Captor>,
+    ) {
+        if matches!(event.action, PointerAction::Pressed(_)) {
+            self.routed.redraw |= move_focus(self.host, self.state, target);
+        }
+        self.state.captured = match event.action {
+            PointerAction::Pressed(_) => Some(target.map_or(Captor::Charts, Captor::Panel)),
+            PointerAction::Released(_) | PointerAction::Left => None,
+            PointerAction::Moved => captured,
+        };
+    }
+
+    /// The notice button of the failed panel `node` under `point`, in its pixels, if `action`
+    /// pressed it. Over a button the cursor is a hand.
+    fn notice_press(&mut self, node: NodeId, point: Point, action: PointerAction) -> NoticePress {
+        let button = self
+            .state
+            .notices
+            .get(&node)
+            .and_then(|buttons| buttons.hit(point));
+        self.state.cursor = button.map_or(Cursor::Arrow, |_| Cursor::Hand);
+        let pressed = matches!(action, PointerAction::Pressed(_));
+        button.filter(|_| pressed).map(|button| (node, button))
+    }
+
+    /// Routes a touch `input`, whose event is `event`: a finger that starts captures what it
+    /// lands on, a panel or the charts, and moves the keyboard there, and its later events go
+    /// there too, until it ends.
+    fn touch(
+        &mut self,
+        popover: Option<(NodeId, Rect)>,
+        event: &TouchEvent,
+        input: &Input,
+    ) -> ForCharts {
+        let captor = match self.state.touches.get(&event.finger) {
+            Some(&captor) => Some(captor),
+            None if event.phase == TouchPhase::Started => {
+                let target = pointer_target(event.point, self.shown, popover, None);
+                self.routed.redraw |= move_focus(self.host, self.state, target);
+                let captor = target.map_or(Captor::Charts, Captor::Panel);
+                self.state.touches.insert(event.finger, captor);
+                Some(captor)
+            }
+            None => None,
+        };
+        if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.state.touches.remove(&event.finger);
+        }
+        match captor {
+            Some(Captor::Panel(node)) => {
+                // A panel hidden since the finger landed takes the rest of it, and does nothing.
+                self.send_at(Some(node), input);
+                ForCharts::Nothing
+            }
+            Some(Captor::Charts) | None => ForCharts::All,
+        }
+    }
+
+    /// Sends a wheel or touch `input` to the panel `target`, in its pixels, and returns what
+    /// the charts get: nothing if a panel took it. A failed panel takes it and does nothing.
+    fn send_at(&mut self, target: Option<NodeId>, input: &Input) -> ForCharts {
+        let Some(placed) = target.and_then(|node| self.placed(node)) else {
+            return ForCharts::All;
+        };
+        let mut moved = input.clone();
+        match &mut moved {
+            Input::Wheel(event) => event.point = local(event.point, placed.area),
+            Input::Touch(event) => event.point = local(event.point, placed.area),
+            Input::Pointer(_) | Input::Key(_) => {}
+        }
+        self.send(placed.node, Event::Input(moved), true);
+        ForCharts::Nothing
+    }
+
+    /// Sends `event` to the panel `node` and notes its answer, and the cursor it asks for if
+    /// `pointing`.
+    fn send(&mut self, node: NodeId, event: Event, pointing: bool) {
+        if let Some(handled) = self.host.panel_input(node, event) {
+            self.routed.redraw |= handled.redraw;
+            self.routed.used |= handled.used;
+            if pointing {
+                self.state.cursor = handled.cursor;
+            }
+        }
+    }
+
+    /// The shown panel `node`.
+    fn placed(&self, node: NodeId) -> Option<PlacedPanel> {
+        self.shown
+            .iter()
+            .find(|placed| placed.node == node)
+            .copied()
+    }
+}
+
+/// What the panel `placed` draws in a window of `size` with `state`: its list in a clip to its
+/// area, and its popover if it has the keyboard and shows one. A panel whose list and theme
+/// haven't changed draws the list the window resolved last time. `None` if the panel's node
+/// isn't a panel.
+fn draw_panel(
+    state: &mut PanelState,
+    host: &mut Host,
+    placed: PlacedPanel,
+    (sent, theme): (&SentTheme, &Theme),
+    size: PhysicalSize<u32>,
+) -> Option<(Command, Option<Command>)> {
+    let focused = state.has_keyboard(placed.node);
+    let view = View {
+        width: placed.area.width,
+        height: placed.area.height,
+        step: placed.step,
+        focused,
+    };
+    match host.panel_frame(placed.node, &sent.theme, view)? {
+        PanelFrame::Drawn {
+            viewed,
+            error,
+            version,
+        } => {
+            let key = DrawKey {
+                placed,
+                view: version,
+                error,
+                theme: sent.version,
+                size: (size.width, size.height),
+            };
+            let kept = state.drawn.get(&placed.node);
+            if kept.is_none_or(|kept| kept.key != key) {
+                state.drawn.insert(placed.node, drawn(key, viewed, theme));
+            }
+            let kept = state.drawn.get(&placed.node)?;
+            let popover = kept.popover.clone().filter(|_| focused);
+            Some((kept.panel.clone(), popover))
+        }
+        PanelFrame::Failed { plugin } => {
+            let plugin = plugin.to_owned();
+            let measure = host.measurer().unwrap_or(&Estimate);
+            let (list, buttons) = notice(&plugin, theme, measure);
+            state.notices.insert(placed.node, buttons);
+            state.drawn.remove(&placed.node);
+            let list = panel_list(placed.area, &list, false, theme);
+            Some((on_step(placed, list, theme), None))
+        }
+    }
+}
+
+/// The Theme a window with `theme` sends its panels, with the measurer at `generation`, made
+/// again only when the theme's layers or mode or the generation changed.
+fn sent_theme<'a>(
+    sent: &'a mut Option<SentTheme>,
+    theme: &Theme,
+    generation: u64,
+) -> &'a SentTheme {
+    let version = sent.as_ref().map_or(0, |sent| sent.version.wrapping_add(1));
+    let current = sent.take().filter(|sent| {
+        sent.mode == theme.mode() && sent.generation == generation && sent.layers == theme.layers()
+    });
+    sent.insert(current.unwrap_or_else(|| SentTheme {
+        layers: theme.layers().to_vec(),
+        mode: theme.mode(),
+        generation,
+        theme: PanelTheme::of(theme, generation),
+        version,
+    }))
+}
+
+/// The resolved lists of a panel drawn as `key` says, from its last answer `viewed`.
+fn drawn(key: DrawKey, viewed: &Viewed, theme: &Theme) -> Drawn {
+    let area = key.placed.area;
+    let list = panel_list(area, &viewed.commands, key.error, theme);
+    let popover = viewed.popover.as_ref().map(|popover| {
+        let mut list = popover.commands.clone();
+        theme.resolve_tokens(&mut list, POPOVER_STEP);
+        Command::Clip {
+            offset: Point::new(area.x, area.y),
+            // The whole window, in the panel's pixels.
+            rect: Rect {
+                x: -area.x,
+                y: -area.y,
+                width: pixels(key.size.0),
+                height: pixels(key.size.1),
+            },
+            commands: list,
+        }
+    });
+    Drawn {
+        key,
+        panel: on_step(key.placed, list, theme),
+        popover,
+    }
+}
+
+/// Gives the panel `to` the keyboard, or the charts with `None`, and tells the panels that lose
+/// and get it. Returns whether the focus moved.
+fn move_focus(host: &mut Host, state: &mut PanelState, to: Option<NodeId>) -> bool {
+    if state.focus == to {
+        return false;
+    }
+    if let Some(lost) = state.focus {
+        let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
+    }
+    state.focus = to;
+    if let Some(gained) = to {
+        let _handled = host.panel_input(gained, Event::Text(TextEvent::FocusGained));
+    }
+    true
+}
+
+/// The panel a pointer event at `point` goes to, or `None` for the charts: the panel that
+/// `captured` the pointer, else the focused panel whose `popover` holds the point, else the
+/// topmost of `shown` under it.
+pub(super) fn pointer_target(
+    point: Point,
+    shown: &[PlacedPanel],
+    popover: Option<(NodeId, Rect)>,
+    captured: Option<NodeId>,
+) -> Option<NodeId> {
+    if captured.is_some() {
+        return captured;
+    }
+    if let Some((node, rect)) = popover
+        && contains(rect, point)
+    {
+        return Some(node);
+    }
+    shown
+        .iter()
+        .rev()
+        .find(|placed| contains(placed.area, point))
+        .map(|placed| placed.node)
+}
+
+/// Whether `node` is among `shown`.
+fn is_shown(shown: &[PlacedPanel], node: NodeId) -> bool {
+    shown.iter().any(|placed| placed.node == node)
+}
+
+/// Whether `rect` holds `point`: its left and top edges do, its right and bottom ones don't,
+/// so two areas side by side never both hold a point.
+fn contains(rect: Rect, point: Point) -> bool {
+    point.x >= rect.x
+        && point.x < rect.x + rect.width
+        && point.y >= rect.y
+        && point.y < rect.y + rect.height
+}
+
+/// Whether `rect` is finite and has a width and a height.
+fn has_area(rect: Rect) -> bool {
+    [rect.x, rect.y, rect.width, rect.height]
+        .into_iter()
+        .all(f32::is_finite)
+        && rect.width > 0.0
+        && rect.height > 0.0
+}
+
+/// `point` in the pixels of a panel at `area`.
+fn local(point: Point, area: Rect) -> Point {
+    Point::new(point.x - area.x, point.y - area.y)
+}
+
+/// `rect`, in the pixels of a panel at `area`, in the window's pixels.
+fn moved(rect: Rect, area: Rect) -> Rect {
+    Rect {
+        x: rect.x + area.x,
+        y: rect.y + area.y,
+        ..rect
+    }
+}
+
+/// What a panel at `area` draws in its pixels: its surface, then `commands`, then the mark of
+/// an `error` answer to its latest View.
+pub(super) fn panel_list(
+    area: Rect,
+    commands: &[Command],
+    error: bool,
+    theme: &Theme,
+) -> Vec<Command> {
+    let mut list = Vec::with_capacity(commands.len().saturating_add(2));
+    list.push(surface(area));
+    list.extend(commands.iter().cloned());
+    if error {
+        list.push(error_mark(area.width, theme));
+    }
+    list
+}
+
+/// `list`, in the pixels of the panel `placed`, drawn at its area, clipped to it, and in
+/// `theme`'s colours on its step of the ladder of surfaces.
+pub(super) fn on_step(placed: PlacedPanel, mut list: Vec<Command>, theme: &Theme) -> Command {
+    theme.resolve_tokens(&mut list, placed.step);
+    let area = placed.area;
+    Command::Clip {
+        offset: Point::new(area.x, area.y),
+        rect: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: area.width,
+            height: area.height,
+        },
+        commands: list,
+    }
+}
+
+/// The panel's surface over its whole `area`, in its pixels, on the step it's drawn on.
+fn surface(area: Rect) -> Command {
+    Command::FillRects {
+        color: Paint::Surface(0),
+        rects: vec![Rect {
+            x: 0.0,
+            y: 0.0,
+            width: area.width,
+            height: area.height,
+        }],
+    }
+}
+
+/// The mark in the top right corner of a panel `width` pixels wide whose latest View answered
+/// with an error.
+fn error_mark(width: f32, theme: &Theme) -> Command {
+    let side = theme.length(LengthToken::SmallSpace);
+    Command::FillRects {
+        color: ColorToken::Danger.into(),
+        rects: vec![Rect {
+            x: width - 2.0 * side,
+            y: side,
+            width: side,
+            height: side,
+        }],
+    }
+}
+
+/// `count` pixels as an `f32`.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a window is far narrower than 2^24 pixels, which an f32 counts exactly"
+)]
+fn pixels(count: u32) -> f32 {
+    count as f32
+}
+
+/// A button of a failed panel's notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeButton {
+    /// Starts the panel's node again with `Graph::restart`.
+    Restart,
+    /// Closes the panel.
+    Close,
+}
+
+/// Where a failed panel's notice put its buttons, in the panel's pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct NoticeButtons {
+    restart: Rect,
+    close: Rect,
+}
+
+impl NoticeButtons {
+    /// The button under `point`, if one is.
+    pub(super) fn hit(&self, point: Point) -> Option<NoticeButton> {
+        if contains(self.restart, point) {
+            Some(NoticeButton::Restart)
+        } else if contains(self.close, point) {
+            Some(NoticeButton::Close)
+        } else {
+            None
+        }
+    }
+}
+
+/// The notice a failed panel shows in its area, in its pixels: the plugin's id, and a restart
+/// and a close button below it, laid out with `theme`'s lengths and text measured with
+/// `measure`. Returns what draws it and where the buttons are.
+pub(super) fn notice(
+    plugin: &str,
+    theme: &Theme,
+    measure: &dyn Measure,
+) -> (Vec<Command>, NoticeButtons) {
+    let gap = theme.length(LengthToken::MediumSpace);
+    let padding = theme.length(LengthToken::SmallSpace);
+    let size = theme.length(LengthToken::TextMd);
+    let title = measure.measure(&run(plugin, size));
+    let mut commands = vec![text(
+        plugin,
+        Point::new(gap, gap + title.ascent),
+        size,
+        ColorToken::Text.into(),
+    )];
+    let top = gap + title.height() + gap;
+    let mut x = gap;
+    let mut button = |label: &str, fill: Paint, ink: Paint| {
+        let metrics = measure.measure(&run(label, size));
+        let rect = Rect {
+            x,
+            y: top,
+            width: metrics.advance + 2.0 * padding,
+            height: metrics.height() + 2.0 * padding,
+        };
+        x += rect.width + gap;
+        commands.push(Command::FillRects {
+            color: fill,
+            rects: vec![rect],
+        });
+        let origin = Point::new(rect.x + padding, rect.y + padding + metrics.ascent);
+        commands.push(text(label, origin, size, ink));
+        rect
+    };
+    let restart = button(
+        "Restart",
+        ColorToken::Accent.into(),
+        ColorToken::OnAccent.into(),
+    );
+    let close = button("Close", Paint::Surface(1), ColorToken::Text.into());
+    (commands, NoticeButtons { restart, close })
+}
+
+/// A run of interface text.
+fn run(content: &str, size: f32) -> Run<'_> {
+    Run {
+        content,
+        size,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    }
+}
+
+/// Interface text with its baseline's start at `origin`.
+fn text(content: &str, origin: Point, size: f32, color: Paint) -> Command {
+    Command::Text {
+        origin,
+        content: content.into(),
+        size: Length::Pixels(size),
+        color,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    }
+}
+
+/// Measures text when the host has no measurer, which happens only if the renderer's built-in
+/// font didn't load: 0.6 font sizes a character, as ADR 0059 estimated before text was measured.
+struct Estimate;
+
+impl Measure for Estimate {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a notice's text is far shorter than 2^24 characters"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: 0.6 * run.size * run.content.chars().count() as f32,
+            ascent: 0.8 * run.size,
+            descent: 0.2 * run.size,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

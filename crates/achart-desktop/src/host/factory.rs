@@ -11,12 +11,15 @@ use achart_core::{
     NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema, Unbuilt,
     Unconnected, UndoError, Unplaced, Walked,
 };
+use achart_frontend_wgpu::TextMeasurer;
+use achart_host::manifest::Role;
 use achart_host::{
-    Bus, Grants, HostServices, Limits, Logs, NetBackend, NodeLink, PluginNode, Runtime,
-    StorageBackend, check_settings,
+    Bus, Grants, HostServices, Limits, Logs, Measure, NetBackend, NodeLink, PluginNode,
+    PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings,
 };
-use achart_host_wasmtime::WasmtimeRuntime;
+use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
+use super::panel::HostedPanel;
 use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
 use crate::net::Network;
@@ -103,6 +106,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            measurer: self.measurer.as_ref(),
             built: Vec::new(),
         };
         let result = edit(&mut self.graph, &mut factory);
@@ -122,6 +126,7 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            measurer: self.measurer.as_ref(),
             built: Vec::new(),
         };
         let loaded = Graph::load(saved, &mut factory)?;
@@ -151,16 +156,20 @@ impl Host {
             network: &self.network,
             bus: &self.bus,
             logs: &self.logs,
+            measurer: self.measurer.as_ref(),
             built: Vec::new(),
         };
         factory.start(description)
     }
 }
 
-/// A node's link, and whether the graph still holds the node.
+/// A node's link, its panel if it is one, and whether the graph still holds the node.
 #[derive(Debug)]
 pub(super) struct Linked {
     pub(super) link: NodeLink,
+    /// The panel's side of a panel's node, on the instance the node runs. A node the graph
+    /// builds again, in a restart, a replace or a reload, gets a new one with it (ADR 0063).
+    pub(super) panel: Option<HostedPanel>,
     /// Alive while the node is. The graph drops a node when it's removed, replaced or
     /// restarted, and an edit drops one it built but couldn't put in place, so the host can
     /// tell a link it still needs from one it doesn't without knowing what each edit did.
@@ -190,6 +199,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         DesktopError::Node(error) => error,
         DesktopError::Plugin(_)
         | DesktopError::NotANode(_)
+        | DesktopError::NotAPanel(_)
         | DesktopError::NotASeries(_)
         | DesktopError::Series(_)
         | DesktopError::AlreadyLoaded(_)
@@ -218,6 +228,8 @@ struct Factory<'a> {
     network: &'a Rc<RefCell<Network>>,
     bus: &'a Bus,
     logs: &'a Logs,
+    /// What answers a panel's measure calls, if the host has it.
+    measurer: Option<&'a Rc<TextMeasurer>>,
     built: Vec<(NodeId, Linked)>,
 }
 
@@ -286,6 +298,13 @@ impl Factory<'_> {
         .with_bus(self.bus.clone())
         .with_services(id, loaded.services.clone())
         .with_commands(id, loaded.commands.clone());
+        let services = match self.measurer {
+            Some(measurer) => {
+                let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
+                services.with_measure(measure)
+            }
+            None => services,
+        };
         let link = services.link();
         let limits = Limits {
             // What starting the module may spend. The node then gives each request its own.
@@ -295,24 +314,58 @@ impl Factory<'_> {
             deadline_ticks: None,
         };
         let plugin = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let node = PluginNode::new(
-            plugin,
-            loaded.role,
-            &description.settings,
-            FUEL_PER_REQUEST,
-            link.clone(),
-        )?;
+        let (node, panel) = node_of(plugin, loaded, &description.settings, &link)?;
         let alive = Rc::new(());
         let linked = Linked {
             link,
+            panel,
             alive: Rc::downgrade(&alive),
         };
         let tracked = Tracked {
-            node: Box::new(node),
+            node,
             _alive: alive,
         };
         Ok((Box::new(tracked), linked))
     }
+}
+
+/// The node that runs `plugin`, a started instance of `loaded` with `settings` and `link`, and,
+/// for a panel, the panel's side on the same instance.
+fn node_of(
+    plugin: WasmtimePlugin<HostServices>,
+    loaded: &Loaded,
+    settings: &[u8],
+    link: &NodeLink,
+) -> Result<(Box<dyn Node>, Option<HostedPanel>), DesktopError> {
+    Ok(match loaded.role {
+        Role::Panel => {
+            // The node and the panel share the instance, so a failure in either fails both.
+            let shared = SharedPlugin::new(plugin);
+            let node = PluginNode::new(
+                shared.clone(),
+                Role::Panel,
+                settings,
+                FUEL_PER_REQUEST,
+                link.clone(),
+            )?;
+            let panel = PluginPanel::new(shared, link.clone(), FUEL_PER_REQUEST);
+            let id = loaded.manifest.id.clone();
+            (
+                Box::new(node),
+                Some(HostedPanel::new(panel, id, link.meter())),
+            )
+        }
+        Role::Compute | Role::Sink | Role::Tool | Role::Series => {
+            let node = PluginNode::new(
+                plugin,
+                loaded.role,
+                settings,
+                FUEL_PER_REQUEST,
+                link.clone(),
+            )?;
+            (Box::new(node), None)
+        }
+    })
 }
 
 /// A plugin's node with the token that keeps its [`Linked`] alive. It passes every call on to

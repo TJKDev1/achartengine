@@ -112,8 +112,9 @@ impl App {
 
     fn input(&mut self, key: WindowKey, input: &Input, size: PhysicalSize<u32>) -> bool {
         self.windows
-            .input(self.host.graph(), key, input, size)
+            .input(&mut self.host, key, input, size)
             .unwrap()
+            .redraw
     }
 
     /// Delivers the bus and applies what it held to the windows.
@@ -314,23 +315,24 @@ fn the_focused_window_follows_the_keyboard() {
     let a = app.open(None);
     let b = app.open(None);
     let windows = &mut app.windows;
+    let host = &mut app.host;
     assert_eq!(windows.focused(), None, "at first");
-    windows.set_focused(a, true);
+    windows.set_focused(host, a, true);
     assert_eq!(windows.focused(), Some(a), "a got it");
-    windows.set_focused(b, false);
+    windows.set_focused(host, b, false);
     assert_eq!(
         windows.focused(),
         Some(a),
         "b losing it doesn't take it from a"
     );
-    windows.set_focused(b, true);
+    windows.set_focused(host, b, true);
     assert_eq!(windows.focused(), Some(b), "b got it");
-    windows.set_focused(b, false);
+    windows.set_focused(host, b, false);
     assert_eq!(windows.focused(), None, "b lost it");
-    windows.set_focused(WindowKey(9), true);
+    windows.set_focused(host, WindowKey(9), true);
     assert_eq!(windows.focused(), None, "a window that isn't open");
-    windows.set_focused(a, true);
-    windows.close(&mut app.host, a);
+    windows.set_focused(host, a, true);
+    windows.close(host, a);
     assert_eq!(app.windows.focused(), None, "a closed");
 }
 
@@ -1271,7 +1273,7 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
 
     let mut restored = Windows::new(&Bus::new());
     let replaced = restored.open(&mut app.host, new_chart(None)).unwrap().0;
-    restored.set_focused(replaced, true);
+    restored.set_focused(&mut app.host, replaced, true);
     let mut asked = Vec::new();
     restored
         .restore(app.host.graph(), &saved, |key, id, state| {

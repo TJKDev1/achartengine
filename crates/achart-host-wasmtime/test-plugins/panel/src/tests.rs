@@ -520,3 +520,66 @@ fn buttons_must_be_from_1_to_10000() {
     let one = clicker(&Settings::new().with("buttons", 1_i64)).unwrap();
     assert_eq!(one.buttons, 1, "one button");
 }
+
+#[test]
+fn a_view_fails_as_the_settings_say() {
+    let settings = |fail: &str| Settings::new().with("fail", fail);
+    assert_eq!(
+        clicker(&settings("melt")).err().as_deref(),
+        Some("fail must be trap or spin")
+    );
+    let mut native = clicker(&settings("trap")).unwrap();
+    assert!(native.view(&view(true), &Lengths::base(), &HalfEm).is_err());
+    assert!(
+        native
+            .input(&press(9.0, 9.0), &Lengths::base(), &HalfEm)
+            .is_err()
+    );
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let start = |fail: &str, fuel| {
+        let encoded = settings(fail).encode().unwrap();
+        plugin_panel_in(&TestHost::default(), &wasm, &encoded, fuel, Rc::new(HalfEm)).unwrap()
+    };
+    let mut trapping = start("trap", FUEL);
+    let Err(PanelCallError::Failed(trapped)) = trapping.panel.view(view(true)) else {
+        panic!("the View traps");
+    };
+    let mut spinning = start("spin", 1_000_000);
+    let Err(PanelCallError::Failed(spun)) = spinning.panel.view(view(true)) else {
+        panic!("the View spins until its fuel runs out");
+    };
+    assert_ne!(trapped, spun, "a trap, and running out of fuel");
+    assert!(spun.to_string().contains("fuel"), "{spun}");
+}
+
+#[test]
+fn the_probe_notes_where_the_pointer_left() {
+    let mut native = clicker(&settings(true)).unwrap();
+    let left = Event::Input(Input::Pointer(PointerEvent {
+        action: PointerAction::Left,
+        point: Point::new(3.0, -4.5),
+        modifiers: Modifiers::default(),
+    }));
+    let handled = native.input(&left, &Lengths::base(), &HalfEm).unwrap();
+    assert!(handled.redraw && !handled.used, "{handled:?}");
+    assert!(
+        native.answers.contains(&"left at 3 -4.5".to_owned()),
+        "{:?}",
+        native.answers
+    );
+    let mut quiet = clicker(&settings(false)).unwrap();
+    let handled = quiet.input(&left, &Lengths::base(), &HalfEm).unwrap();
+    assert!(!handled.redraw, "no probe, no redraw");
+    assert!(quiet.answers.is_empty());
+    let moved = Event::Input(Input::Pointer(PointerEvent {
+        action: PointerAction::Moved,
+        point: Point::new(3.0, -4.5),
+        modifiers: Modifiers::default(),
+    }));
+    native.input(&moved, &Lengths::base(), &HalfEm).unwrap();
+    let leaves = native
+        .answers
+        .iter()
+        .filter(|answer| answer.starts_with("left at"));
+    assert_eq!(leaves.count(), 1, "a move isn't a leave");
+}

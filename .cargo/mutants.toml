@@ -86,6 +86,12 @@ exclude_re = [
   # A partial file exactly as old as the cutoff would tell `<` from `<=`, and the cutoff moves
   # with the clock, so no test can make one. The tests check a fresh and an old partial file.
   'achart-host-wasmtime/src/cache\.rs:.* replace < with <= in ModuleCache::remove_stale_partials',
+  # In the View watch's thread, a wait that times out finds the same View still armed unless a
+  # disarm or a new arm slipped in between the timeout and the thread taking the lock back, and
+  # every other wake is a disarm, an arm or a spurious one. So `||` ticks early only in that
+  # race or on a spurious wake, neither of which a test can arrange. `WatchState::watches`,
+  # which says whether the same View is still armed, is tested on its own terms.
+  'achart-desktop/src/host/panel\.rs:.* replace && with \|\| in watch$',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have, and so does the texture

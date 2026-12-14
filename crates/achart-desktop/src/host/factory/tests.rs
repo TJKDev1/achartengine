@@ -144,6 +144,7 @@ fn only_links_of_nodes_in_the_graph_are_kept() {
     let kept = Rc::new(());
     let linked = |alive: &Rc<()>| Linked {
         link: NodeLink::default(),
+        panel: None,
         alive: Rc::downgrade(alive),
     };
     let mut links = [(node, linked(&kept))].into_iter().collect();

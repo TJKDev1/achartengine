@@ -412,10 +412,62 @@ ADR 0034's meter records the fuel and time of a node's latest update, and a pane
 and Input messages run on the same instance with the same fuel, so they are metered too, apart
 from the updates. A View runs once per redraw and an Input once per event, so one usage per
 kind, as an update keeps, would show only the last. For each kind the meter keeps how many ran
-since the app last took them, their fuel and time together, and the slowest. The meter also
-counts every update, which tells a host whether a step updated the panel's node.
+since the app last took them, their fuel and time together, and the slowest. A message that
+runs out of fuel counts the whole tank. The meter also counts every update, which tells a host
+whether a step updated the panel's node.
 
-A View past [ADR 0070](0070-performance-budgets.md)'s 1 ms budget doesn't mark the panel the way
-a slow update could mark a node. Wall time differs from machine to machine and run to run, and
-ADR 0034 keeps it a diagnostic, so an app or a profiler compares the slowest View with the
-budget and shows it. The 16 ms deadline above is the only limit that stops a View.
+#455 asked whether a View past [ADR 0070](0070-performance-budgets.md)'s 1 ms budget should mark
+the panel. It doesn't. ADR 0034 marks no node for a slow update either: it records wall time as a
+diagnostic, because it differs from machine to machine and run to run, and leaves showing it to
+the app. So an app or a profiler compares the slowest View with the budget and shows it, and the
+16 ms deadline above is the only limit that stops a View.
+
+## Amendment: panels in desktop windows (#304)
+
+Putting panels in `achart-desktop`'s windows settled these points.
+
+**A placement says where each panel goes.** `Windows::place` gives a window a `Placement`: where
+its chart layout goes, or the whole window, and the panels it shows, each with its node, its area
+in the window's pixels and its step of the ladder of surfaces, drawn in order over the charts. A
+shell will give one with each View answer (ADR 0064); an app without a shell, and the tests, set
+it themselves. A placement is view state, outside the graph and the workspace: a panel the window
+owns that it doesn't list is hidden and keeps running, and one it lists that the window doesn't
+own is left out, so a placement that outlives an undo never shows a panel in the wrong window.
+Saving it waits for the shell's state (#309).
+
+**Each window has one keyboard target**, a panel or its charts. A press or a touch on a panel
+gives it the target, one on the charts takes it back, and `Windows::focus_panel` moves it, as a
+shell does. A placement that hides the focused panel gives the target to the charts. When another
+window or app takes the keyboard, the window keeps its target, but its panel gets
+`TextEvent::FocusLost` and draws as a panel without focus, with no caret, focus ring or popover,
+and the input method is off; it gets `FocusGained` when the window has the keyboard again. A key
+goes to the panel with the target, and a key it doesn't use goes on to the keymap and not to a
+chart, so the focused chart moves only while the charts have the target.
+
+**A press captures the pointer for what it lands on**, a panel or the charts, until the release,
+so a drag on a chart that crosses a panel stays with the chart. A finger that touches captures
+what it lands on until it ends. A capture by a panel the placement no longer shows ends.
+
+**The 16 ms deadline is a watch on a thread.** wasmtime stops a call when its epoch moves past the
+call's deadline, and the epoch moves only when something ticks it. A thread that ticked it every
+millisecond would wake an idle app a thousand times a second, so the host starts one thread that
+sleeps until a View starts, then ticks every 16 ms until the View ends. Each of the View's export
+calls stops at the first tick after it starts, so the deadline restarts with each call, and a
+View of N calls can run up to N times 16 ms; nearly all of a View's time is in its one `call`.
+The tick happens under the lock that ending the View takes, so a tick meant for one View never
+lands on the next. A tick moves the epoch of every instance the runtime runs, which costs nothing
+while Views are the only calls with a deadline in ticks.
+
+**A change of the measurer's generation sends a Theme too.** The SDK's measurer moves its
+generation on with each Theme message, so when the host's measurer moves on, after a window moved
+to a display with another scale factor or the app theme's fonts changed, every panel gets a Theme
+before its next View, even if no length changed.
+
+**A window keeps what it resolved.** It keeps the Theme it sends its panels until the window's
+theme layers or mode or the measurer change, and each panel's list resolved for its step until
+the panel answers another View, the theme changes, or it moves, so a frame without changes
+resolves nothing.
+
+**The host draws a failed panel's notice itself**, with plain draw commands and the frontend's
+measurer, until the desktop draws its own screens with `achart-ui` (#305). The plugin tokens of
+the Theme message stay empty until theme files can carry a plugin's tokens.
