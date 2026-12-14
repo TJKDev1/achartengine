@@ -1784,6 +1784,7 @@ pub fn achart_desktop::App::theme(&self) -> core::option::Option<&achart_draw::t
 pub trait achart_desktop::MultiWindowApp
 pub fn achart_desktop::MultiWindowApp::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
@@ -1792,6 +1793,8 @@ pub fn achart_desktop::MultiWindowApp::focused(&mut self, &mut achart_desktop::H
 pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
+pub fn achart_desktop::MultiWindowApp::text(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_draw::input::TextEvent) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::text_area(&self, &achart_desktop::Host, achart_desktop::WindowKey) -> core::option::Option<achart_abi::panel::TextArea>
 pub fn achart_desktop::MultiWindowApp::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::MultiWindowApp::window_failed(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::window_theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>

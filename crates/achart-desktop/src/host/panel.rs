@@ -165,7 +165,8 @@ impl Host {
     /// font or weight tokens change or a window moves to a display with another scale factor.
     /// The host's measurer moves its generation on, so native screens built with `achart-ui`
     /// measure again, and every panel gets a Theme before its next View, so its SDK's measurer
-    /// moves on too (ADR 0063). An app's event loop calls it when either changes.
+    /// moves on too (ADR 0063). [`run_windows`](crate::run_windows) calls it when a window's
+    /// scale factor or the app theme's fonts or weights change.
     pub fn fonts_changed(&self) {
         if let Some(measurer) = &self.measurer {
             measurer.next_generation();
@@ -206,9 +207,9 @@ impl Host {
 
     /// Stops each of a panel's View calls 16 ms after it starts, besides its fuel, as ADR 0063
     /// asks in live use. A thread wakes the plugin runtime while a View runs, and sleeps
-    /// otherwise. An app calls it before its event loop starts. Tests and replays don't, so
-    /// their results don't depend on the machine's speed. If the thread can't start, Views run
-    /// on fuel alone.
+    /// otherwise. [`run_windows`](crate::run_windows) calls it as its loop starts. Tests and
+    /// replays don't, so their results don't depend on the machine's speed. If the thread can't
+    /// start, Views run on fuel alone.
     pub fn watch_views(&mut self) {
         if self.view_watch.is_none() {
             let ticker = self.runtime.ticker();

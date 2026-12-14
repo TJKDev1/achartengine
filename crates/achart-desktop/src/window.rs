@@ -5,16 +5,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use achart_abi::panel::{Cursor, TextArea};
 use achart_core::Timestamp;
-use achart_draw::Command;
-use achart_draw::input::Input;
-use achart_draw::theme::{Mode, Theme};
+use achart_draw::input::{Input, TextEvent};
+use achart_draw::theme::{FontToken, Mode, Theme, WeightToken};
+use achart_draw::{Command, Font, Weight};
 use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
-use winit::event::{StartCause, WindowEvent};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{Ime, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::window::{Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
 use crate::host::Host;
@@ -197,6 +198,39 @@ pub trait MultiWindowApp {
     /// [`Windows::set_focused`](crate::Windows::set_focused), which tells the window's focused
     /// panel. Returns whether the windows should draw again.
     fn focused(&mut self, host: &mut Host, window: WindowKey, focused: bool) -> bool;
+
+    /// The input method composed or committed text in the window `window` (ADR 0009). An app
+    /// built on [`Windows`](crate::Windows) passes it to [`Windows::text`](crate::Windows::text),
+    /// which hands it to the panel with the keyboard. Returns whether the windows should draw
+    /// again. After it the bus delivers, as after [`input`](Self::input). The default does
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn text(
+        &mut self,
+        _host: &mut Host,
+        _window: WindowKey,
+        _event: TextEvent,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// The cursor the pointer shows over the window `window`, such as
+    /// [`Windows::cursor`](crate::Windows::cursor) gives. The loop asks after each input and
+    /// each frame. The default is the arrow.
+    fn cursor(&self, _window: WindowKey) -> Cursor {
+        Cursor::Arrow
+    }
+
+    /// The focused text field and its caret in the window `window`, in its pixels, such as
+    /// [`Windows::text_area`](crate::Windows::text_area) gives. While there is one the loop
+    /// turns the input method on and places its candidate window by the caret; otherwise it
+    /// turns it off. The loop asks after each input and each frame. The default is `None`.
+    fn text_area(&self, _host: &Host, _window: WindowKey) -> Option<TextArea> {
+        None
+    }
 
     /// The theme every window resolves its draw list's tokens with, as [`App::theme`] is for
     /// one window. An app that switches themes returns the new one and asks for a redraw, and
@@ -472,7 +506,10 @@ pub fn run_windows(
         failure: None,
         system_mode: None,
         drops: PendingDrops::default(),
+        fonts: None,
     };
+    // Live use: a panel's View stops after 16 ms (ADR 0063).
+    runner.host.watch_views();
     let event_loop = EventLoop::<NetworkWoke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     runner.host.network_wake().set(move || {
@@ -661,6 +698,113 @@ fn ending_failure(failed: &mut BTreeMap<WindowKey, DesktopError>) -> Option<Desk
     failed.pop_first().map(|(_, error)| error)
 }
 
+/// The text event of the input method's `ime`, or `None` for its turning on and off, which
+/// the panel learns of as focus (ADR 0009).
+fn text_event(ime: &Ime) -> Option<TextEvent> {
+    match ime {
+        Ime::Preedit(text, cursor) => Some(TextEvent::Preedit {
+            text: text.clone(),
+            cursor: *cursor,
+        }),
+        Ime::Commit(text) => Some(TextEvent::Commit(text.clone())),
+        Ime::Enabled | Ime::Disabled => None,
+    }
+}
+
+/// winit's cursor for a panel's `cursor`.
+fn cursor_icon(cursor: Cursor) -> CursorIcon {
+    match cursor {
+        Cursor::Arrow => CursorIcon::Default,
+        Cursor::Hand => CursorIcon::Pointer,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::ResizeLeftRight => CursorIcon::EwResize,
+        Cursor::ResizeUpDown => CursorIcon::NsResize,
+    }
+}
+
+/// Where the input method's candidate window keeps clear of: a caret, in whole pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ImeArea {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+}
+
+impl ImeArea {
+    /// The area of `caret`, rounded out to whole pixels and at least one wide and high, or
+    /// `None` if it isn't finite.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the values are rounded and clamped into range first"
+    )]
+    fn of(caret: achart_draw::Rect) -> Option<Self> {
+        let edges = [
+            caret.x,
+            caret.y,
+            caret.x + caret.width,
+            caret.y + caret.height,
+        ];
+        if !edges.iter().all(|edge| edge.is_finite()) {
+            return None;
+        }
+        let limit = |value: f32| value.clamp(-1e9, 1e9);
+        let [left, top, right, bottom] = edges.map(limit);
+        let (x, y) = (left.floor() as i32, top.floor() as i32);
+        let (end_x, end_y) = (right.ceil() as i32, bottom.ceil() as i32);
+        let size = |from: i32, to: i32| u32::try_from(to.saturating_sub(from)).unwrap_or(0).max(1);
+        Some(Self {
+            x,
+            y,
+            width: size(x, end_x),
+            height: size(y, end_y),
+        })
+    }
+
+    fn position(self) -> PhysicalPosition<i32> {
+        PhysicalPosition::new(self.x, self.y)
+    }
+
+    fn size(self) -> PhysicalSize<u32> {
+        PhysicalSize::new(self.width, self.height)
+    }
+}
+
+/// A theme's font families and weights, which change how text measures.
+#[derive(Clone, Debug, PartialEq)]
+struct Fonts {
+    families: Vec<Vec<String>>,
+    weights: Vec<u16>,
+}
+
+impl Fonts {
+    fn of(theme: &Theme) -> Self {
+        Self {
+            families: FontToken::ALL
+                .into_iter()
+                .map(|token| theme.families(Font::Token(token)).to_vec())
+                .collect(),
+            weights: WeightToken::ALL
+                .into_iter()
+                .map(|token| theme.weight(Weight::Token(token)))
+                .collect(),
+        }
+    }
+}
+
+/// Whether the fonts of the app's theme and each window's went from `last` to `now`: not at
+/// the first frame, which has no `last`.
+fn fonts_changed(last: Option<&[Fonts]>, now: &[Fonts]) -> bool {
+    last.is_some_and(|last| last != now)
+}
+
+/// The text a pressed key typed, as the input method would commit it, or `None` for a key that
+/// came up or typed nothing but control characters, such as Enter, Tab or Backspace.
+fn typed(pressed: bool, text: Option<&str>) -> Option<TextEvent> {
+    let text: String = text?.chars().filter(|c| !c.is_control()).collect();
+    (pressed && !text.is_empty()).then_some(TextEvent::Commit(text))
+}
+
 /// An [`App`] of one window, for [`run`].
 struct OneWindow<A> {
     title: String,
@@ -754,6 +898,10 @@ struct Shown {
     window: Arc<Window>,
     renderer: WindowRenderer,
     input: InputTranslator,
+    /// The cursor the window was last given.
+    cursor: Cursor,
+    /// The caret the input method was last placed by, or `None` while it is off.
+    caret: Option<ImeArea>,
 }
 
 /// winit's handler: the host, the app, and the windows that are open.
@@ -783,6 +931,9 @@ struct Runner<A> {
     system_mode: Option<Mode>,
     /// The file drops the app gets before the loop waits again.
     drops: PendingDrops,
+    /// The fonts and weights of the app's theme and each window's at the last frame, to tell
+    /// when they change.
+    fonts: Option<Vec<Fonts>>,
 }
 
 impl<A: MultiWindowApp> Runner<A> {
@@ -831,6 +982,8 @@ impl<A: MultiWindowApp> Runner<A> {
             window,
             renderer,
             input: InputTranslator::new(),
+            cursor: Cursor::Arrow,
+            caret: None,
         })
     }
 
@@ -880,6 +1033,8 @@ impl<A: MultiWindowApp> Runner<A> {
                 window,
                 renderer,
                 input,
+                cursor,
+                caret,
             }) = self.shown.remove(&key)
             else {
                 continue;
@@ -897,6 +1052,8 @@ impl<A: MultiWindowApp> Runner<A> {
                             window,
                             renderer,
                             input,
+                            cursor,
+                            caret,
                         },
                     );
                 }
@@ -971,10 +1128,64 @@ impl<A: MultiWindowApp> Runner<A> {
         if self.app.input(&mut self.host, key, input, size)? {
             self.redraw_all();
         }
+        self.pointer_and_caret(key);
         // What the input published, such as a crosshair, reaches the other windows now
         // instead of after the next step.
         self.host.deliver();
         self.delivered()
+    }
+
+    /// Hands the app what the input method composed or committed in the window `key`.
+    fn text(&mut self, key: WindowKey, event: TextEvent) -> Result<(), DesktopError> {
+        if self.app.text(&mut self.host, key, event)? {
+            self.redraw_all();
+        }
+        self.pointer_and_caret(key);
+        self.host.deliver();
+        self.delivered()
+    }
+
+    /// Shows the cursor the app asks for over the window `key`, and turns the input method on
+    /// by the caret the app gives, or off without one, when either changed.
+    fn pointer_and_caret(&mut self, key: WindowKey) {
+        let cursor = self.app.cursor(key);
+        let caret = self
+            .app
+            .text_area(&self.host, key)
+            .and_then(|area| ImeArea::of(area.caret));
+        let Some(shown) = self.shown.get_mut(&key) else {
+            return;
+        };
+        if shown.cursor != cursor {
+            shown.cursor = cursor;
+            shown.window.set_cursor(cursor_icon(cursor));
+        }
+        if shown.caret != caret {
+            if shown.caret.is_none() || caret.is_none() {
+                shown.window.set_ime_allowed(caret.is_some());
+            }
+            if let Some(area) = caret {
+                shown
+                    .window
+                    .set_ime_cursor_area(area.position(), area.size());
+            }
+            shown.caret = caret;
+        }
+    }
+
+    /// Moves the host's measurer on if the fonts or weights of the app's theme or a window's
+    /// changed since the last frame, so native screens measure their text again.
+    fn follow_fonts(&mut self) {
+        let app = self.app.theme().unwrap_or(&self.options.theme);
+        let windows = self.shown.keys().map(|&key| {
+            let theme = self.app.window_theme(key).unwrap_or(app);
+            Fonts::of(theme)
+        });
+        let fonts: Vec<Fonts> = core::iter::once(Fonts::of(app)).chain(windows).collect();
+        if fonts_changed(self.fonts.as_deref(), &fonts) {
+            self.host.fonts_changed();
+        }
+        self.fonts = Some(fonts);
     }
 
     /// Hands the app the file drops winit reported, and delivers what it published.
@@ -1008,12 +1219,17 @@ impl<A: MultiWindowApp> Runner<A> {
     }
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop, key: WindowKey) -> Result<(), DesktopError> {
+        self.follow_fonts();
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
         let commands = self
             .app
             .draw(&mut self.host, key, shown.window.inner_size())?;
+        self.pointer_and_caret(key);
+        let Some(shown) = self.shown.get_mut(&key) else {
+            return Ok(());
+        };
         let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
         let Err(error) = shown.renderer.draw(theme, &commands) else {
             self.since_rebuild = SinceRebuild::Drawn;
@@ -1050,6 +1266,19 @@ impl<A: MultiWindowApp> Runner<A> {
         if let Some(input) = input {
             self.input(key, &input)?;
         }
+        // A text field takes what plain typing gives as committed text: the input method
+        // reports only what it composes (ADR 0009).
+        if let WindowEvent::KeyboardInput {
+            event: key_event, ..
+        } = event
+            && self
+                .shown
+                .get(&key)
+                .is_some_and(|shown| shown.caret.is_some())
+            && let Some(text) = typed(key_event.state.is_pressed(), key_event.text.as_deref())
+        {
+            self.text(key, text)?;
+        }
         self.drops.add(key, event);
         // Outside the match: clippy doesn't check the wildcard of a match with a `cfg` arm.
         #[cfg(windows)]
@@ -1076,6 +1305,16 @@ impl<A: MultiWindowApp> Runner<A> {
                 }
             }
             WindowEvent::RedrawRequested => self.redraw(event_loop, key)?,
+            WindowEvent::Ime(ref ime) => {
+                if let Some(text) = text_event(ime) {
+                    self.text(key, text)?;
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                // Text shapes at another scale on the new display.
+                self.host.fonts_changed();
+                self.redraw_all();
+            }
             WindowEvent::ThemeChanged(theme) => self.system_theme(Some(theme)),
             _ => {}
         }
