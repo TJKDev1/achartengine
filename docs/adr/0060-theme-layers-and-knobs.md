@@ -1,6 +1,6 @@
 # 0060: A theme is a stack of layers, and tokens can derive from knobs
 
-- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files) and [ADR 0066](0066-windows-in-workspace-json.md) (the layers move into graph settings layers in format version 7, #357)
+- Status: accepted, amended by [ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md) (several overlays, `color.surface` and `size.text*` renamed, font tokens, and `about.` names in theme files) and [ADR 0066](0066-windows-in-workspace-json.md) (the layers are graph settings layers, #458)
 - Date: 2026-12-12
 - Issue: #252
 
@@ -345,11 +345,11 @@ draws, and a chart with a layer of its own resolves its drawing's tokens against
 their tokens and aren't resolved again.
 
 Theme layers cascade with windows and charts, which #325 made graph state with host edits, so by ADR
-0065's rule they belong in the history. In format version 7 (#357, ADR 0066), a window's and a
-chart's theme layers become graph settings-layer state, keyed by the graph's window and chart ids,
-and setting one is a host edit that undoes. Until then `Windows` keeps them outside the history:
-undoing the close of a window doesn't bring its theme back, and a chart's layer is keyed by the
-layout's `ChartId` until #357 gives charts the graph's ids.
+0065's rule they belong in the history. Since #458 (ADR 0066, "Theme layers"), a window's and a
+chart's theme layers are the graph's settings layers, keyed by the graph's window and chart ids,
+and setting one is a host edit that undoes: undoing the close of a window brings its theme back.
+`workspace.json` keeps them with the graph's other layers, and a `theme` member of an older file
+turns into one as it's read.
 
 ## Consequences
 

@@ -8,7 +8,9 @@ pub use achart_desktop::ModuleCompiler
 pub use achart_desktop::PhysicalSize
 pub use achart_desktop::SavedTheme
 pub use achart_desktop::SavedWindow
+pub use achart_desktop::THEME_PLUGIN
 pub use achart_desktop::TextArea
+pub use achart_desktop::ThemeScope
 pub use achart_desktop::WasmtimeRuntime
 pub use achart_desktop::WindowsError
 pub use achart_desktop::check_windows
@@ -683,6 +685,7 @@ pub achart_desktop::WindowError::NoSuchPanel(achart_core::graph::NodeId)
 pub achart_desktop::WindowError::NoSuchWindow(achart_desktop::WindowKey)
 pub achart_desktop::WindowError::SameWindow(achart_desktop::WindowKey)
 pub achart_desktop::WindowError::Saved(achart_workspace::WindowsError)
+pub achart_desktop::WindowError::Unwritable(achart_workspace::theme::ThemeScope)
 impl core::clone::Clone for achart_desktop::WindowError
 pub fn achart_desktop::WindowError::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::WindowError
@@ -1825,10 +1828,10 @@ pub fn achart_desktop::Windows::open(&mut self, &mut achart_desktop::Host, achar
 pub fn achart_desktop::Windows::receive(&mut self, &mut achart_desktop::Host) -> (bool, alloc::vec::Vec<achart_desktop::SymbolChanged>)
 pub fn achart_desktop::Windows::restore(&mut self, &achart_core::graph::Graph, &[achart_workspace::SavedWindow], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_chart::chart::ChartView) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::saved(&self) -> alloc::vec::Vec<achart_workspace::SavedWindow>
-pub fn achart_desktop::Windows::set_chart_theme(&mut self, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_chart_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
-pub fn achart_desktop::Windows::set_window_theme(&mut self, achart_desktop::WindowKey, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_window_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::shown_charts(&self, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_desktop::Windows::split(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_view::layout::Beside, achart_desktop::NewChart) -> core::result::Result<achart_core::chart::ChartId, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>

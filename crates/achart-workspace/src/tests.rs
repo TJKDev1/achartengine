@@ -23,8 +23,8 @@ use achart_view::{
 };
 
 use crate::{
-    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedTheme, SavedWindow, SyntaxError, WindowsError,
-    Workspace,
+    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedTheme, SavedWindow, SyntaxError, ThemeScope,
+    WindowsError, Workspace,
 };
 
 /// A source of one `close` per step, drawn from its random numbers.
@@ -201,6 +201,22 @@ fn add_chart(graph: &mut Graph, window: u64, symbol: &str) -> ChartId {
         .unwrap()
 }
 
+/// Theme layers for window 3 and for its chart `chart`.
+fn add_theme_layers(graph: &mut Graph, chart: ChartId) {
+    let density = SavedTheme {
+        values: strings(&[("knob.density", "1.5")]),
+        ..SavedTheme::new()
+    };
+    for (scope, theme) in [
+        (ThemeScope::Window(WindowId(3)), density),
+        (ThemeScope::Chart(chart), dark_up()),
+    ] {
+        graph
+            .set_layer(scope.key(), theme.layer(scope).unwrap())
+            .unwrap();
+    }
+}
+
 /// A window of one chart, a window of three charts, one with a range and two that show every
 /// row, with the first of `panels`, and a window of the second of `panels` alone, in the order
 /// of their keys. Their charts are added to `graph`, whose windows they are.
@@ -241,6 +257,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
             second,
         )
         .unwrap();
+    add_theme_layers(graph, below);
     let other = ChartLayout::single(
         add_chart(graph, 0, ""),
         Chart {
@@ -251,14 +268,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
     );
     vec![
         SavedWindow::new(0, Some(other), Vec::new()),
-        SavedWindow {
-            theme: SavedTheme {
-                values: strings(&[("knob.density", "1.5")]),
-                ..SavedTheme::new()
-            },
-            chart_themes: BTreeMap::from([(below, dark_up())]),
-            ..SavedWindow::new(3, Some(charts), vec![panel])
-        },
+        SavedWindow::new(3, Some(charts), vec![panel]),
         SavedWindow::new(8, None, vec![alone]),
     ]
 }
@@ -833,7 +843,7 @@ fn chart_in(window: u64, symbol: &str) -> ChartState {
     }
 }
 
-/// The window theme [`a_theme_that_sets_nothing_isnt_written`] writes.
+/// The window theme [`written_workspace`] has.
 fn written_theme() -> SavedTheme {
     SavedTheme {
         values: strings(&[("knob.weight", "2"), ("color.up", "{color.down}")]),
@@ -842,7 +852,7 @@ fn written_theme() -> SavedTheme {
     }
 }
 
-/// The chart theme [`a_theme_that_sets_nothing_isnt_written`] writes.
+/// The chart theme [`written_workspace`] has.
 fn written_chart_theme() -> SavedTheme {
     SavedTheme {
         light: strings(&[("color.text", "mix(#000000, #ffffff, 0.1)")]),
@@ -858,7 +868,7 @@ fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The history [`a_theme_that_sets_nothing_isnt_written`] writes: an edit of each kind.
+/// The history [`written_workspace`] has: an edit of each kind.
 fn written_history() -> SavedHistory {
     let raw = SavedNode {
         id: NodeId::from_index(2),
@@ -939,7 +949,7 @@ fn written_redo() -> Vec<SavedEdit> {
     ]
 }
 
-/// The layout [`a_theme_that_sets_nothing_isnt_written`] writes: chart 0, with a range, a link group and a
+/// The layout [`written_workspace`] has: chart 0, with a range, a link group and a
 /// symbol to escape, above a split of chart 2, with none of them, and chart 3, whose axes are on
 /// the left and hidden.
 fn written_layout() -> ChartLayout {
@@ -1029,7 +1039,7 @@ fn left_axis() -> Chart {
     }
 }
 
-/// The workspace [`a_theme_that_sets_nothing_isnt_written`] writes, which the version 6 fixture holds too:
+/// The workspace the writer's tests write, which the version 6 fixture holds too:
 /// one of each part of the format, with three charts in window 4's layout, the first of which
 /// is the graph's chart 0, and window 9 of a panel alone.
 fn written_workspace() -> Workspace {
@@ -1067,11 +1077,7 @@ fn written_workspace() -> Workspace {
             history: written_history(),
         },
         windows: vec![
-            SavedWindow {
-                theme: written_theme(),
-                chart_themes: BTreeMap::from([(ChartId(2), written_chart_theme())]),
-                ..SavedWindow::new(4, Some(written_layout()), vec![NodeId::from_index(2)])
-            },
+            SavedWindow::new(4, Some(written_layout()), vec![NodeId::from_index(2)]),
             SavedWindow::new(9, None, vec![NodeId::from_index(3)]),
         ],
         shells: BTreeMap::from([
@@ -1178,7 +1184,14 @@ fn written_layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
                 values: vec![0xc1],
             },
         ),
+        theme_layer(ThemeScope::Window(WindowId(4)), &written_theme()),
+        theme_layer(ThemeScope::Chart(ChartId(2)), &written_chart_theme()),
     ])
+}
+
+/// `theme` as the settings layer for `scope`, with its key.
+fn theme_layer(scope: ThemeScope, theme: &SavedTheme) -> (Vec<u8>, SettingsLayer) {
+    (scope.key(), theme.layer(scope).unwrap())
 }
 
 /// The series [`written_workspace`] has, in their order: a line on chart 0 owned by it, and
@@ -1216,13 +1229,14 @@ fn written_series() -> Vec<SavedSeries> {
 }
 
 #[test]
-fn a_theme_that_sets_nothing_isnt_written() {
-    let mut workspace = written_workspace();
-    let written = workspace.to_json();
+fn the_writer_writes_no_theme_member() {
+    let written = written_workspace().to_json();
     assert!(written.starts_with("{\n  \"version\": 7,"), "{written}");
-    let window = workspace.windows.first_mut().unwrap();
-    window.chart_themes.insert(ChartId(0), SavedTheme::new());
-    assert_eq!(workspace.to_json(), written);
+    assert!(!written.contains("\"theme\""), "{written}");
+    assert!(
+        written.contains("\"key\": \"12:achart.theme,6:window,1:4,3:all,\""),
+        "the window's theme is a layer: {written}"
+    );
 }
 
 #[test]

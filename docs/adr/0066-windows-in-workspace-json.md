@@ -261,19 +261,43 @@ app never parses it and a new tag needs no change in the app (#473).
 
 Three items wait for their own changes, which block the first release with #357:
 
-- **Theme layers (#458).** A `theme` member keeps its place in version 7, keyed by graph ids.
-  The settings layer that replaces it is reserved now: plugin id `achart.theme`, scope `window`
-  or `chart` with the graph's id, variant `all`, as ADR 0062's keys are made, its values the
-  theme's `values`, `light` and `dark` tables. When both are in a file, the layer wins; a
-  `theme` member turns into a layer only if the graph has none for that scope. Deferring needs
-  no new version and is safe before the first release: no released engine writes either form,
-  and an engine that reads version 7 keeps a layer it can't use, so a file written in between
-  loses nothing.
+- **Theme layers (#458), done.** A window's and a chart's theme layers are the graph's settings
+  layers, as below, so setting one is a host edit the history takes back, closing a window or a
+  chart takes its layer with the graph's other layers scoped to it, and undoing the close brings
+  it back. The format keeps version 7.
 - **Which preset a node follows (#330).** ADR 0062 keeps a copy of each preset a node follows as
   a settings layer, and the graph keeps layers it doesn't read under any key, so #330 records the
   preset a node follows as a node-scoped layer of its own kind, with no new member.
 - **Drawings on a chart and a pane (#421).** They need a member of their own, which joins
   version 7 before the first release, as the paragraph on optional members allows.
+
+**Theme layers (#458).** `Windows` reads each window's and chart's theme layer from the graph
+and sets it with the graph's layer edits, and `SavedWindow` no longer holds them. Their key is
+the one reserved above, which `ThemeScope::key` makes and `achart-desktop`'s `LayerTarget::key`
+gives for the plugin `achart.theme`: window 4's is `12:achart.theme,6:window,1:4,3:all,`. The
+docs left three points open, and each takes the stricter option:
+
+- **The values.** A settings layer's values are a flat map of names to booleans, integers,
+  floats and strings, which `workspace.json` writes as a JSON object people can read, so the
+  `values`, `light` and `dark` tables can't nest inside it. Each token's value is a string under
+  its name prefixed with its table: `values/color.up` for both modes, `light/color.up` and
+  `dark/color.up` for one. The table ends at the first `/`, so a plugin token such as
+  `plugin/achart.rsi/overbought` reads back whole.
+- **What a reader can't read.** The layer is at settings version 1. A layer of another version,
+  values that don't decode, a value that isn't a string or a name whose table isn't one of the
+  three are from another engine: `SavedTheme::from_layer` gives `None`, the windows draw as if
+  the layer set nothing, and the graph keeps it as it is. Setting such a layer is refused
+  (`WindowError::Unwritable`) and setting one that sets nothing removes it, as ADR 0062's
+  settings stack refuses to write a layer it can't read. A name within a table that isn't a
+  token stays readable and is kept for the next save, as ADR 0060 keeps it.
+- **Empty layers.** A `theme` member that sets nothing adds no layer, and setting a layer that
+  sets nothing removes the graph's, so the graph never holds an empty theme layer.
+
+The reader turns a `theme` member into its layer only if the graph has no layer under that key,
+after a version 5 or 6 file's charts get their graph ids, and the writer writes no `theme`
+member. `fixtures/version-7.json`, written before #458 with `theme` members, stays frozen
+beside `fixtures/version-7-theme-layers.json`, which the writer writes now, and both read as the
+same workspace.
 
 ## Consequences
 
@@ -296,3 +320,7 @@ Three items wait for their own changes, which block the first release with #357:
   for its layouts unless they pair with the graph's, and the graph's charts no layout shows are
   reported in `Opened::unshown` until the app puts them in a window. An app passes the app edits
   of every undo and redo through `Windows::walked` before it applies its own.
+- Theme layers (#458): `SavedWindow` loses `theme` and `chart_themes` and `WindowsError` its
+  `NoSuchChart`, and `Windows::set_window_theme` and `set_chart_theme` take the host. An engine
+  from before #458 that opens a newer file keeps its theme layers and saves them again, though it
+  doesn't draw them.
