@@ -80,4 +80,5 @@
   - [0071: Keeping compiled plugin modules between launches](adr/0071-compiled-module-cache.md)
   - [0072: The desktop host's network: blocking clients on worker threads](adr/0072-desktop-network-backends.md)
   - [0073: Settings and declared settings schemas live in achart-core, their encoding in achart-abi](adr/0073-settings-types-in-core.md)
+  - [0074: A local control channel for developer tools](adr/0074-developer-control-channel.md)
   - [Template](adr/0000-template.md)
