@@ -10,6 +10,7 @@ pub use achart_sdk::core
 pub use achart_sdk::draw
 pub use achart_sdk::panel
 pub use achart_sdk::series
+pub use achart_sdk::shell
 pub use achart_sdk::tools
 pub use achart_sdk::view
 pub mod achart_sdk::commands
@@ -170,6 +171,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::service::Serving
 pub fn achart_sdk::host::service::call(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<u8>>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::service::respond(u64, &[u8]) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::service::serve(&str) -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
+pub mod achart_sdk::host::shell
+pub fn achart_sdk::host::shell::call(achart_abi::shell::call::ShellCall<'_>) -> core::result::Result<achart_abi::shell::call::ShellCallAnswer, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
 pub enum achart_sdk::host::storage::CacheError
 pub achart_sdk::host::storage::CacheError::Host(achart_abi::host_call::HostError)
@@ -313,6 +316,7 @@ pub use achart_sdk::settings_schema::check_static
 pub macro achart_sdk::compute_plugin!
 pub macro achart_sdk::panel_plugin!
 pub macro achart_sdk::series_plugin!
+pub macro achart_sdk::shell_plugin!
 pub macro achart_sdk::sink_plugin!
 pub macro achart_sdk::tool_plugin!
 pub struct achart_sdk::ComputePlugin
@@ -370,8 +374,32 @@ impl core::marker::Unpin for achart_sdk::SeriesInputs
 impl core::marker::UnsafeUnpin for achart_sdk::SeriesInputs
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::SeriesInputs
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::SeriesInputs
+pub struct achart_sdk::ShellPlugin
+impl achart_sdk::ShellPlugin
+pub fn achart_sdk::ShellPlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>
+pub fn achart_sdk::ShellPlugin::answer_shell(&mut self, achart_abi::shell::ShellRequest) -> achart_abi::shell::ShellResponse
+pub fn achart_sdk::ShellPlugin::lengths(&self) -> &achart_draw::theme::lengths::Lengths
+pub fn achart_sdk::ShellPlugin::new<S: achart_sdk::Shell + 'static>(fn(core::option::Option<&[u8]>) -> core::result::Result<S, alloc::string::String>) -> Self
+pub fn achart_sdk::ShellPlugin::with_measure(self, impl achart_draw::text::Measure + 'static) -> Self
+impl core::fmt::Debug for achart_sdk::ShellPlugin
+pub fn achart_sdk::ShellPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::ShellPlugin
+impl core::marker::Freeze for achart_sdk::ShellPlugin
+impl core::marker::Move for achart_sdk::ShellPlugin
+impl !core::marker::Send for achart_sdk::ShellPlugin
+impl !core::marker::Sync for achart_sdk::ShellPlugin
+impl core::marker::Unpin for achart_sdk::ShellPlugin
+impl core::marker::UnsafeUnpin for achart_sdk::ShellPlugin
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::ShellPlugin
+impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::ShellPlugin
 pub trait achart_sdk::Panel: achart_core::graph::Node
 pub fn achart_sdk::Panel::input(&mut self, &achart_abi::panel::Event, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Handled, alloc::string::String>
 pub fn achart_sdk::Panel::view(&mut self, &achart_abi::panel::View, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Viewed, alloc::string::String>
+pub trait achart_sdk::Shell
+pub fn achart_sdk::Shell::command(&mut self, &achart_abi::shell::ShellCommand) -> core::result::Result<(), alloc::string::String>
+pub fn achart_sdk::Shell::input(&mut self, &achart_abi::shell::ShellInput, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Handled, alloc::string::String>
+pub fn achart_sdk::Shell::installed(&mut self, achart_abi::shell::Installed) -> core::result::Result<(), alloc::string::String>
+pub fn achart_sdk::Shell::save(&self) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub fn achart_sdk::Shell::view(&mut self, &achart_abi::shell::WindowView, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::shell::ShellViewed, alloc::string::String>
 pub fn achart_sdk::answer_series(&dyn achart_series::series::Series, &mut achart_sdk::SeriesInputs, &[u8]) -> alloc::vec::Vec<u8>
 pub fn achart_sdk::answer_tool(&dyn achart_tools::Tool, &[u8]) -> alloc::vec::Vec<u8>

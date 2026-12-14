@@ -2,6 +2,7 @@
 
 use achart_abi::commands::MenuContext;
 use achart_abi::panel::{Handled, ThemeValues};
+pub use achart_abi::shell::MAX_SHELL_STATE_BYTES;
 use achart_abi::shell::{
     Installed, Item, ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest,
     ShellResponse, ShellViewed, WindowView,
@@ -18,14 +19,6 @@ use core::fmt;
 use crate::link::ShellMessage;
 use crate::node::call_export;
 use crate::{NodeLink, Plugin, PluginError};
-
-/// The most bytes the shell's state may take, as its answer to Save gives it.
-///
-/// The app writes the state into the workspace file as hex on every save, so a state of this
-/// size adds 128 KiB to it. A shell keeps which tabs, sidebars and lists are open, a few hundred
-/// bytes a window, so the limit holds the layout of hundreds of windows. A larger answer fails
-/// that Save only, and the app keeps the state it had.
-pub const MAX_SHELL_STATE_BYTES: usize = 64 * 1024;
 
 /// What carries out the shell's calls for the app: opening and closing windows and panels,
 /// changing charts, running commands and opening the host's screens (ADR 0064).

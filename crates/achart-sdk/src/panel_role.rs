@@ -58,13 +58,13 @@ pub struct PanelPlugin {
     measure: Themed,
 }
 
-/// The panel's measurer, whose [`Measure::generation`] moves on with each Theme message: the
-/// host sends one when the theme's fonts or weights change as well as its lengths, so a panel
-/// that keeps measured text, as `achart-ui` does, measures again.
-struct Themed {
-    measure: Box<dyn Measure>,
+/// A panel's or a shell's measurer, whose [`Measure::generation`] moves on with each Theme
+/// message: the host sends one when the theme's fonts or weights change as well as its lengths,
+/// so a panel or shell that keeps measured text, as `achart-ui` does, measures again.
+pub(crate) struct Themed {
+    pub(crate) measure: Box<dyn Measure>,
     /// How many Theme messages came.
-    themes: u64,
+    pub(crate) themes: u64,
 }
 
 impl Measure for Themed {

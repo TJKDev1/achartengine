@@ -1,10 +1,13 @@
 use core::marker::PhantomData;
 
+use achart_abi::shell::ShellCall;
 use achart_abi::{CallResult, CallValue};
+use achart_core::{ChartId, WindowId};
+use achart_view::{Direction, Place};
 
 use super::{
     ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, command,
-    net, results, service, storage,
+    net, results, service, shell, storage,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -591,4 +594,24 @@ fn boundaries_past_the_run_are_dropped() {
         kept.advance.to_bits() == 3.0_f32.to_bits(),
         "the rest stays"
     );
+}
+
+#[test]
+fn natively_shell_calls_fail_whatever_they_answer() {
+    let no_host = failed("there's no host when a plugin runs natively");
+    for call in [
+        ShellCall::OpenWindow,
+        ShellCall::OpenPanel {
+            window: WindowId(1),
+            plugin: "test.panel",
+        },
+        ShellCall::SplitChart {
+            chart: ChartId(1),
+            direction: Direction::LeftToRight,
+            place: Place::After,
+        },
+        ShellCall::PluginManager,
+    ] {
+        assert_eq!(shell::call(call), Err(no_host.clone()), "{call:?}");
+    }
 }

@@ -50,6 +50,14 @@ use crate::tool::{read_command, read_list, read_rect, write_bin, write_rect};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
+/// The most bytes the shell's state may take, as its answer to Save gives it.
+///
+/// The app writes the state into the workspace file as hex on every save, so a state of this
+/// size adds 128 KiB to it. A shell keeps which tabs, sidebars and lists are open, a few hundred
+/// bytes a window, so the limit holds the layout of hundreds of windows. The host fails a Save
+/// with a larger state, and the app keeps the state it had.
+pub const MAX_SHELL_STATE_BYTES: usize = 64 * 1024;
+
 // The tags of `ShellRequest`'s own variants, after the panel's; Theme and Input are the panel's.
 const THEME: u64 = crate::panel::THEME;
 pub(crate) const START: u64 = 12;
@@ -186,8 +194,8 @@ pub enum ShellResponse {
     Handled(Handled),
     /// The answer to View: the window's items.
     Viewed(ShellViewed),
-    /// The answer to Save: the shell's state, which the host keeps in the workspace and gives
-    /// back in Start.
+    /// The answer to Save: the shell's state, at most [`MAX_SHELL_STATE_BYTES`], which the host
+    /// keeps in the workspace and gives back in Start.
     Saved(Vec<u8>),
     /// Why the shell couldn't do what the request asked. It crosses as the compute messages'
     /// error does, `[2, message: str]`.

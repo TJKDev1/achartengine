@@ -10,8 +10,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCommand, ShellInput,
-    ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
+    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel,
+    WindowView,
 };
 use crate::DecodeError;
 use crate::commands::{Chord, ChordKey, MenuContext};
@@ -776,4 +777,11 @@ fn a_chord_reads_back_as_written() {
             assert_eq!(reader.end(), Ok(()));
         }
     }
+}
+
+#[test]
+fn a_shells_state_may_take_64_kib() {
+    // ADR 0064 sets the cap, and the host and the SDK both enforce it, so a change to it is a
+    // change to the ABI.
+    assert_eq!(MAX_SHELL_STATE_BYTES, 65_536);
 }

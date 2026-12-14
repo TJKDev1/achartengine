@@ -56,10 +56,16 @@
 //! SDK keeps the theme's lengths from the host's Theme message and measures text through the
 //! host with [`host::Measurer`] (ADR 0063).
 //!
+//! A shell plugin arranges every window of the app: where the charts and panels go, and the
+//! toolbars, tabs and menus around them. It is a [`Shell`], which [`shell_plugin!`] exports: the
+//! SDK builds it each time the host starts it, from the state it last saved, and keeps it
+//! between messages. Its calls in [`host::shell`] change the windows, panels and charts for the
+//! user (ADR 0064).
+//!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`],
-//! [`answer_tool`], [`answer_series`] and [`PanelPlugin`], which answer requests the way the
-//! exports do.
+//! [`answer_tool`], [`answer_series`], [`PanelPlugin`] and [`ShellPlugin`], which answer
+//! requests the way the exports do.
 //!
 //! The SDK keeps a copy of each input by applying the changes the host sends, so the node gets
 //! the whole dataset with each update, as it would in a graph. [`Recomputed`] turns a function
@@ -91,6 +97,7 @@ pub mod export;
 pub mod host;
 mod panel_role;
 mod series_role;
+mod shell_role;
 mod tool;
 
 pub use achart_abi::manifest::Orders;
@@ -100,10 +107,14 @@ pub use achart_abi::manifest::StaticPermission as Permission;
 /// The values of the panel messages: what a panel's [`Panel::view`] and [`Panel::input`] take
 /// and return (ADR 0063).
 pub use achart_abi::panel;
+/// The values of the shell messages and calls: what a shell's [`Shell`] methods take and
+/// return, and the [`ShellCall`](shell::ShellCall)s of [`host::shell`] (ADR 0064).
+pub use achart_abi::shell;
 pub use achart_abi::{Setting, SettingError, Settings, SettingsCodec};
 pub use compute::ComputePlugin;
 pub use panel_role::{Panel, PanelPlugin};
 pub use series_role::{SeriesInputs, answer_series};
+pub use shell_role::{Shell, ShellPlugin};
 pub use tool::answer_tool;
 
 /// The settings schema a plugin declares in [`compute_plugin!`], so the host can check a
@@ -1063,6 +1074,168 @@ macro_rules! panel_plugin {
     };
 }
 
+/// Exports a shell plugin and writes its manifest. `make` builds the plugin's [`Shell`] from
+/// the state it saved last in the workspace, or `None` when it has saved none, each time the
+/// host starts it.
+///
+/// ```
+/// use achart_sdk::draw::text::Measure;
+/// use achart_sdk::draw::theme::Lengths;
+/// use achart_sdk::panel::Handled;
+/// use achart_sdk::shell::{
+///     Installed, Item, ShellCommand, ShellInput, ShellViewed, WindowView,
+/// };
+/// use achart_sdk::Shell;
+///
+/// /// A shell that fills each window's content area with its charts, to keep the example short.
+/// struct Fill;
+///
+/// impl Shell for Fill {
+///     fn installed(&mut self, _: Installed) -> Result<(), String> {
+///         Ok(())
+///     }
+///
+///     fn view(
+///         &mut self,
+///         view: &WindowView,
+///         _: &Lengths,
+///         _: &dyn Measure,
+///     ) -> Result<ShellViewed, String> {
+///         Ok(ShellViewed {
+///             items: vec![Item::Charts { area: view.content, chart: None }],
+///             text_area: None,
+///         })
+///     }
+///
+///     fn input(
+///         &mut self,
+///         _: &ShellInput,
+///         _: &Lengths,
+///         _: &dyn Measure,
+///     ) -> Result<Handled, String> {
+///         Ok(Handled::default())
+///     }
+///
+///     fn command(&mut self, command: &ShellCommand) -> Result<(), String> {
+///         Err(format!("no command {}", command.command))
+///     }
+///
+///     fn save(&self) -> Result<Vec<u8>, String> {
+///         Ok(Vec::new())
+///     }
+/// }
+///
+/// fn fill(_state: Option<&[u8]>) -> Result<Fill, String> {
+///     Ok(Fill)
+/// }
+///
+/// achart_sdk::shell_plugin!(fill, id = "example.fill");
+/// ```
+///
+/// `id` follows the rule of [`compute_plugin!`]. `commands = COMMANDS`, which may be left out,
+/// declares the shell's own commands as [`compute_plugin!`]'s does; the host sends the shell a
+/// Command when the user runs one. A shell takes no settings, and asks for no permissions and
+/// no services, so what it sees of the user's work it can't send anywhere: the host refuses a
+/// shell that does, and the macro doesn't compile with either:
+///
+/// ```compile_fail
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::Handled;
+/// # use achart_sdk::shell::{Installed, ShellCommand, ShellInput, ShellViewed, WindowView};
+/// # struct Fill;
+/// # impl achart_sdk::Shell for Fill {
+/// #     fn installed(&mut self, _: Installed) -> Result<(), String> { Ok(()) }
+/// #     fn view(&mut self, _: &WindowView, _: &Lengths, _: &dyn Measure) -> Result<ShellViewed, String> { Ok(ShellViewed::default()) }
+/// #     fn input(&mut self, _: &ShellInput, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// #     fn command(&mut self, _: &ShellCommand) -> Result<(), String> { Ok(()) }
+/// #     fn save(&self) -> Result<Vec<u8>, String> { Ok(Vec::new()) }
+/// # }
+/// # fn fill(_: Option<&[u8]>) -> Result<Fill, String> { Ok(Fill) }
+/// achart_sdk::shell_plugin!(fill, id = "example.fill", permissions = [achart_sdk::Permission::Storage]);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::Handled;
+/// # use achart_sdk::services::{Needed, Services};
+/// # use achart_sdk::shell::{Installed, ShellCommand, ShellInput, ShellViewed, WindowView};
+/// # struct Fill;
+/// # impl achart_sdk::Shell for Fill {
+/// #     fn installed(&mut self, _: Installed) -> Result<(), String> { Ok(()) }
+/// #     fn view(&mut self, _: &WindowView, _: &Lengths, _: &dyn Measure) -> Result<ShellViewed, String> { Ok(ShellViewed::default()) }
+/// #     fn input(&mut self, _: &ShellInput, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// #     fn command(&mut self, _: &ShellCommand) -> Result<(), String> { Ok(()) }
+/// #     fn save(&self) -> Result<Vec<u8>, String> { Ok(Vec::new()) }
+/// # }
+/// # fn fill(_: Option<&[u8]>) -> Result<Fill, String> { Ok(Fill) }
+/// const SERVICES: Services = Services {
+///     provides: &[],
+///     needs: &[Needed { name: "greeting", range: "^1" }],
+/// };
+/// achart_sdk::shell_plugin!(fill, id = "example.fill", services = SERVICES);
+/// ```
+///
+/// The macro writes the manifest with the `shell` role, and defines the ABI's `alloc`, `free`
+/// and `call` exports when the target is wasm32. `call` answers each request with a
+/// [`ShellPlugin`], which measures text through the host. Use it once per plugin.
+#[macro_export]
+macro_rules! shell_plugin {
+    (
+        $make:path,
+        id = $id:literal,
+        $(commands = $commands:expr,)?
+        permissions = $($rest:tt)*
+    ) => {
+        ::core::compile_error!(
+            "a shell may ask for no permissions, so the host refuses one that does (ADR 0064)"
+        );
+    };
+    (
+        $make:path,
+        id = $id:literal,
+        $(commands = $commands:expr,)?
+        services = $($rest:tt)*
+    ) => {
+        ::core::compile_error!(
+            "a shell may provide and need no services, so the host refuses one that does \
+             (ADR 0064)"
+        );
+    };
+    (
+        $make:path,
+        id = $id:literal
+        $(, commands = $commands:expr)?
+        $(,)?
+    ) => {
+        $crate::__export_manifest!(Shell, $id, []);
+        $($crate::__export_commands!($commands);)?
+
+        // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
+        // unused, and checks its type as the wasm32 build does. The closure never runs.
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: fn() = || {
+            let _plugin = $crate::ShellPlugin::new($make);
+        };
+
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            fn make_plugin() -> $crate::ShellPlugin {
+                $crate::ShellPlugin::new($make)
+            }
+
+            $crate::__export_buffers!();
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
+                // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
+                unsafe { $crate::export::call_shell(ptr, len, make_plugin) }
+            }
+        };
+    };
+}
+
 /// The manifest section of a plugin of `role`, checked on every target.
 #[doc(hidden)]
 #[macro_export]
@@ -1116,6 +1289,32 @@ macro_rules! __export_settings {
                     Ok(bytes) => bytes,
                     Err(message) => panic!("{}", message),
                 };
+        };
+    };
+}
+
+/// The commands section of a plugin, checked on every target.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __export_commands {
+    ($commands:expr) => {
+        const _: () = {
+            // Another name than the plugin's own, as for the settings schema.
+            const __ACHART_COMMANDS: $crate::commands::Commands = $commands;
+
+            // Checked on every target, as the manifest is.
+            const _: () = if let Err(message) = __ACHART_COMMANDS.check() {
+                panic!("{}", message)
+            };
+
+            #[cfg(target_arch = "wasm32")]
+            #[unsafe(link_section = "achart.commands")]
+            #[used]
+            static SECTION: [u8; __ACHART_COMMANDS.encoded_len()] = match __ACHART_COMMANDS.encode()
+            {
+                Ok(bytes) => bytes,
+                Err(message) => panic!("{}", message),
+            };
         };
     };
 }
@@ -1176,25 +1375,7 @@ macro_rules! __export_plugin {
             };
         )?
 
-        $(
-            const _: () = {
-                // Another name than the plugin's own, as for the settings schema.
-                const __ACHART_COMMANDS: $crate::commands::Commands = $commands;
-
-                // Checked on every target, as the manifest is.
-                const _: () = if let Err(message) = __ACHART_COMMANDS.check() {
-                    panic!("{}", message)
-                };
-
-                #[cfg(target_arch = "wasm32")]
-                #[unsafe(link_section = "achart.commands")]
-                #[used]
-                static SECTION: [u8; __ACHART_COMMANDS.encoded_len()] = match __ACHART_COMMANDS.encode() {
-                    Ok(bytes) => bytes,
-                    Err(message) => panic!("{}", message),
-                };
-            };
-        )?
+        $($crate::__export_commands!($commands);)?
 
         // Checked on every target, as the manifest is.
         const _: () = if let Err(message) =
