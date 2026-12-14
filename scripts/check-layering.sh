@@ -78,6 +78,7 @@ declare -A allowed=(
   [achart-test-plugin-histogram]="achart-sdk"
   [achart-test-plugin-history]="achart-sdk"
   [achart-test-plugin-panel]="achart-sdk"
+  [achart-test-plugin-shell]="achart-sdk"
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-marker]="achart-sdk"

@@ -1,6 +1,6 @@
 //! What [`compute_plugin!`](crate::compute_plugin), [`tool_plugin!`](crate::tool_plugin),
-//! [`series_plugin!`](crate::series_plugin) and [`panel_plugin!`](crate::panel_plugin) export:
-//! `alloc`, `free` and `call` (ADR 0001).
+//! [`series_plugin!`](crate::series_plugin), [`panel_plugin!`](crate::panel_plugin) and
+//! [`shell_plugin!`](crate::shell_plugin) export: `alloc`, `free` and `call` (ADR 0001).
 //! The macros define the exported functions in the plugin, and they call these.
 //!
 //! The plugin's one import, `achart::host_call`, is here too, behind [`call_host`].
@@ -13,7 +13,7 @@ use std::slice;
 use achart_series::Series;
 use achart_tools::Tool;
 
-use crate::{ComputePlugin, PanelPlugin, SeriesInputs};
+use crate::{ComputePlugin, PanelPlugin, SeriesInputs, ShellPlugin};
 
 thread_local! {
     /// wasm32 without threads has one thread, so this is the plugin's only state. The first
@@ -22,6 +22,9 @@ thread_local! {
 
     /// A panel plugin's state, which the first `call` creates.
     static PANEL: RefCell<Option<PanelPlugin>> = const { RefCell::new(None) };
+
+    /// A shell plugin's state, which the first `call` creates.
+    static SHELL: RefCell<Option<ShellPlugin>> = const { RefCell::new(None) };
 
     /// A series plugin's copies of its inputs, its only state.
     static SERIES_INPUTS: RefCell<SeriesInputs> = RefCell::new(SeriesInputs::new());
@@ -80,6 +83,19 @@ pub unsafe fn call(ptr: u32, len: u32, make_plugin: fn() -> ComputePlugin) -> u6
 pub unsafe fn call_panel(ptr: u32, len: u32, make_plugin: fn() -> PanelPlugin) -> u64 {
     let answer = |request: &[u8]| {
         PANEL.with_borrow_mut(|plugin| plugin.get_or_insert_with(make_plugin).answer(request))
+    };
+    // SAFETY: the caller's promise, passed on.
+    unsafe { answer_with(ptr, len, answer) }
+}
+
+/// [`call`] for a shell plugin, which the first call creates with `make_plugin`.
+///
+/// # Safety
+///
+/// As for [`call`].
+pub unsafe fn call_shell(ptr: u32, len: u32, make_plugin: fn() -> ShellPlugin) -> u64 {
+    let answer = |request: &[u8]| {
+        SHELL.with_borrow_mut(|plugin| plugin.get_or_insert_with(make_plugin).answer(request))
     };
     // SAFETY: the caller's promise, passed on.
     unsafe { answer_with(ptr, len, answer) }

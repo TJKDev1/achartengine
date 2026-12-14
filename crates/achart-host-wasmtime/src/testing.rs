@@ -11,7 +11,9 @@
 //! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048), and a series
 //! plugin's test runs it with [`plugin_series`] beside the native series (ADR 0065), draws
 //! both on the same [`frames`] and compares them with [`exact_text`]. A panel plugin's test
-//! runs it with [`plugin_panel_in`], as a node and a panel on one instance (ADR 0063).
+//! runs it with [`plugin_panel_in`], as a node and a panel on one instance (ADR 0063), and a
+//! shell plugin's test runs it with [`plugin_shell_in`], whose calls go to the test's
+//! [`ShellActions`] (ADR 0064).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -62,6 +64,11 @@ use achart_host::{
 /// A source's catalog, which [`plugin_catalog_in`] opens, the answer to a call to it, and what
 /// checks the entries it lists (ADR 0067).
 pub use achart_host::{InvalidEntry, PluginCatalog, Reply, catalog, check_entry};
+/// What [`plugin_shell_in`] returns, what its messages carry and return, and what carries out
+/// its calls.
+pub use achart_host::{
+    MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure, shell,
+};
 /// What [`plugin_panel_in`] returns, what its messages carry and return, and the measurer it
 /// takes.
 pub use achart_host::{Measure, Metrics, PanelCallError, PluginPanel, Run, SharedPlugin, panel};
@@ -267,6 +274,11 @@ pub fn plugin_node_in(
                     "`{}` is a panel plugin; run it with `plugin_panel_in`",
                     manifest.id
                 )
+            } else if manifest.roles.contains(&Role::Shell) {
+                format!(
+                    "`{}` is a shell plugin; run it with `plugin_shell_in`",
+                    manifest.id
+                )
             } else {
                 format!("`{}` is neither a compute nor a sink plugin", manifest.id)
             },
@@ -357,6 +369,47 @@ pub fn plugin_panel_in(
     let node = PluginNode::new(shared.clone(), Role::Panel, settings, fuel, link.clone())?;
     let panel = PluginPanel::new(shared, link.clone(), fuel);
     Ok(TestPanel { node, panel, link })
+}
+
+/// A shell plugin on wasmtime, as [`plugin_shell_in`] starts it.
+pub type TestShell = PluginShell<WasmtimePlugin<HostServices>>;
+
+/// Loads the shell plugin `wasm` in `host`, as an app does when the user picks it, giving each
+/// message `fuel`, measuring its text with `measure`, and passing its calls to `actions`
+/// (ADR 0064). The test then sends it Start, Theme and Installed, as an app does, and Views,
+/// Inputs, Commands and Saves.
+///
+/// The harness reads the manifest, which refuses a shell that asks for a permission, and the
+/// services, which refuse one that provides or needs any. The shell gets no grants, and logs
+/// into the host's log. Its Views get no deadline, so a test never depends on the machine's
+/// speed.
+///
+/// # Errors
+///
+/// If the manifest or the services can't be read or are refused, the plugin lacks the `shell`
+/// role, or wasmtime can't load or start the module.
+pub fn plugin_shell_in(
+    host: &TestHost,
+    wasm: &[u8],
+    fuel: u64,
+    measure: Rc<dyn Measure>,
+    actions: Rc<RefCell<dyn ShellActions>>,
+) -> Result<TestShell, String> {
+    let manifest = read_manifest(wasm).map_err(|error| error.to_string())?;
+    if !manifest.roles.contains(&Role::Shell) {
+        return Err(format!("`{}` isn't a shell plugin", manifest.id));
+    }
+    let _none = read_services(wasm).map_err(|error| error.to_string())?;
+    let services = HostServices::new(host.logs.clone(), Grants::new(&manifest, &[]))
+        .with_measure(measure)
+        .with_shell(actions);
+    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let module = runtime.load(wasm).map_err(|error| error.to_string())?;
+    let link = services.link();
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| error.to_string())?;
+    Ok(PluginShell::new(plugin, link, fuel))
 }
 
 /// A source's catalog on wasmtime, as [`plugin_catalog_in`] opens it.

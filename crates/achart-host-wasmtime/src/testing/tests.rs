@@ -12,8 +12,8 @@ use achart_host::{Grants, HostServices, Limits, read_manifest};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, plugin_panel_in, plugin_series, plugin_tool, start_limits, with_section,
-    workspace_dir,
+    plugin_node_in, plugin_panel_in, plugin_series, plugin_shell_in, plugin_tool, start_limits,
+    with_section, workspace_dir,
 };
 
 #[test]
@@ -121,6 +121,108 @@ fn plugin_node_in_sends_a_panel_to_plugin_panel_in() {
     assert_eq!(
         error.message,
         "`test.panel` is a panel plugin; run it with `plugin_panel_in`"
+    );
+}
+
+/// Carries out no call, for a shell whose calls a test doesn't look at.
+#[derive(Debug, Default)]
+struct NoActions {
+    calls: usize,
+}
+
+impl crate::testing::ShellActions for NoActions {
+    fn act(
+        &mut self,
+        _call: achart_host::shell::ShellCall<'_>,
+    ) -> Result<achart_host::shell::ShellCallAnswer, achart_abi::HostError> {
+        self.calls += 1;
+        Err(achart_abi::HostError {
+            kind: achart_abi::ErrorKind::Failed,
+            message: "no calls here".into(),
+        })
+    }
+}
+
+/// [`plugin_shell_in`] with [`NoMeasure`] and [`NoActions`].
+fn shell_in(host: &TestHost, wasm: &[u8]) -> Result<crate::testing::TestShell, String> {
+    let actions: std::rc::Rc<std::cell::RefCell<dyn crate::testing::ShellActions>> =
+        std::rc::Rc::new(std::cell::RefCell::new(NoActions::default()));
+    plugin_shell_in(host, wasm, FUEL, std::rc::Rc::new(NoMeasure), actions)
+}
+
+#[test]
+fn plugin_shell_in_refuses_a_plugin_without_the_shell_role() {
+    let Err(error) = shell_in(&TestHost::default(), &sma_wasm()) else {
+        panic!("the SMA is a compute plugin");
+    };
+    assert_eq!(error, "`achart.sma` isn't a shell plugin");
+}
+
+#[test]
+fn plugin_shell_in_refuses_a_shell_with_services() {
+    const SERVICES: achart_abi::services::StaticServices = achart_abi::services::StaticServices {
+        provides: &[],
+        needs: &[achart_abi::services::StaticNeeded {
+            name: "greeting",
+            range: "^1",
+        }],
+    };
+    let bytes = SERVICES.encode::<{ SERVICES.encoded_len() }>().unwrap();
+    let shell = crate::build_plugin!("achart-test-plugin-shell").unwrap();
+    let wasm = with_section(&shell, achart_abi::services::SECTION, &bytes).unwrap();
+    let Err(error) = shell_in(&TestHost::default(), &wasm) else {
+        panic!("a shell may need no services");
+    };
+    assert_eq!(
+        error,
+        "invalid plugin module: a shell may provide and need no services (ADR 0064)"
+    );
+}
+
+#[test]
+fn a_shell_in_a_test_host_is_the_plugin() {
+    // The shell test plugin, in another package, is what calls `plugin_shell_in`, so
+    // cargo-mutants wouldn't run a test that notices it starting the shell some other way.
+    let wasm = crate::build_plugin!("achart-test-plugin-shell").unwrap();
+    let host = TestHost::default();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(NoActions::default()));
+    let actions: std::rc::Rc<std::cell::RefCell<dyn crate::testing::ShellActions>> =
+        std::rc::Rc::<std::cell::RefCell<NoActions>>::clone(&calls);
+    let mut shell =
+        plugin_shell_in(&host, &wasm, FUEL, std::rc::Rc::new(NoMeasure), actions).unwrap();
+    shell.start(None).unwrap();
+    let window = achart_core::WindowId(1);
+    shell
+        .command(crate::testing::shell::ShellCommand {
+            command: "new-window".into(),
+            window,
+        })
+        .unwrap();
+    assert_eq!(calls.borrow().calls, 1, "the call reached the actions");
+    let lines = host.logs.take();
+    assert_eq!(
+        lines.first().map(|line| line.message.as_str()),
+        Some(r#"OpenWindow: Err(HostError { kind: Failed, message: "no calls here" })"#),
+        "the shell logs into the host's log"
+    );
+}
+
+#[test]
+fn plugin_node_in_sends_a_shell_to_plugin_shell_in() {
+    const SHELL: StaticManifest = StaticManifest {
+        id: "test.shell",
+        version: "1.0.0",
+        roles: &[Role::Shell],
+        permissions: &[],
+    };
+    let bytes = SHELL.encode::<{ SHELL.encoded_len() }>().unwrap();
+    let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
+    let Err(error) = plugin_node(&wasm, &settings(3, "close"), FUEL) else {
+        panic!("a shell isn't run as a node");
+    };
+    assert_eq!(
+        error.message,
+        "`test.shell` is a shell plugin; run it with `plugin_shell_in`"
     );
 }
 

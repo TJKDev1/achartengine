@@ -445,6 +445,16 @@ These change a public API or the plugin ABI. Only code written against `main` is
   host passes on Open panel and Run command only for what the app's last Installed offered,
   caps a Set symbol at `MAX_SYMBOL_BYTES` and a Set timeframe at `MAX_TIMEFRAME_BYTES`, and
   fails a Save whose state is over `MAX_SHELL_STATE_BYTES`.
+- **sdk:** `shell_plugin!` exports a `Shell`, which the SDK builds from its saved state at each
+  Start and keeps between messages, and `host::shell::call` makes the shell's calls (#307,
+  [ADR 0064](docs/adr/0064-shell-role.md)). `ShellPlugin::answer_shell` answers requests
+  natively, and `answer` encoded, as the export does. The macro takes the shell's commands, and
+  refuses `permissions` and `services` with a compile error.
+  `achart_host_wasmtime::testing::plugin_shell_in` runs a shell plugin in a test, its calls
+  going to the test's `ShellActions`.
+  The `achart-test-plugin-shell` test plugin, a bar of tabs above each window's charts with its
+  panels docked beside them, sends every message and most of the calls, and answers on
+  wasmtime as its native build does to the bit.
 - **Plugins:** `plugins/candles` and `plugins/line` build the native candles and line as
   series plugins, `chart.candles` and `chart.line`, with the same settings (#291, ADR 0065).
   `achart_host_wasmtime::testing` gains `frames`, `sessions_on` and `exact_text`, which series
