@@ -13,7 +13,8 @@ pub use achart_core::settings::{
 
 use super::{
     BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, INPUTS, INT, LINE_STYLE,
-    MAX_FIELDS, MAX_OPTIONS, SECONDARY, SettingsSchema, TEXT, colour_rgba, f64_fits, int_fits,
+    MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, SECONDARY, SettingsSchema, TEXT, colour_rgba, f64_fits,
+    int_fits,
 };
 use crate::const_write::{ConstWriter, same_str};
 use crate::data::type_tag;
@@ -52,8 +53,12 @@ pub const fn check_static(schema: &StaticSettingsSchema) -> Result<(), &'static 
     }
     let mut groups = schema.groups;
     while let [group, later_groups @ ..] = groups {
-        if group.label.is_empty() {
-            return Err("a group's label must not be empty");
+        if !label_fits(group.label) {
+            return Err(concat!(
+                "a group's label must be 1 to ",
+                max_label!(),
+                " bytes"
+            ));
         }
         if group.fields.is_empty() {
             return Err("a group must have at least one field");
@@ -213,13 +218,22 @@ fn to_kind(kind: StaticFieldKind) -> FieldKind {
     }
 }
 
+/// Whether `label` has 1 to [`MAX_LABEL`] bytes, as the decoder requires.
+const fn label_fits(label: &str) -> bool {
+    !label.is_empty() && label.len() <= MAX_LABEL
+}
+
 /// Checks a field on its own, leaving out whether another field has its name.
 const fn check_field(field: &StaticField) -> Result<(), &'static str> {
     if !valid_id(field.name) {
         return Err("a setting's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
     }
-    if field.label.is_empty() {
-        return Err("a field's label must not be empty");
+    if !label_fits(field.label) {
+        return Err(concat!(
+            "a field's label must be 1 to ",
+            max_label!(),
+            " bytes"
+        ));
     }
     match field.kind {
         StaticFieldKind::Int {
@@ -269,8 +283,12 @@ const fn check_choice(default: &str, options: &[StaticChoice]) -> Result<(), &'s
     let mut default_found = false;
     let mut rest = options;
     while let [option, later @ ..] = rest {
-        if option.label.is_empty() {
-            return Err("an option's label must not be empty");
+        if !label_fits(option.label) {
+            return Err(concat!(
+                "an option's label must be 1 to ",
+                max_label!(),
+                " bytes"
+            ));
         }
         let mut others = later;
         while let [other, tail @ ..] = others {

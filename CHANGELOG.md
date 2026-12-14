@@ -26,8 +26,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   manifest. The `achart.settings` section has ADR 0062's layout, which the SDK writes with
   settings version 1, input groups and secondary fields, and `SettingsSchema::decode` takes
   `StyleGroups` and reads only that layout; `decode_abi_11` is gone. `StaticSettingsSchema::check`
-  keeps the decoder's limits on fields, options and column types too. Text without a font and a
-  weight, and a stroke without a dash, no longer decode. The clip and `StrokeRects` draw
+  keeps the decoder's limits on fields, options and column types too. A group's, field's,
+  option's or preset's label is 1 to `MAX_LABEL` (256) bytes, or the schema doesn't decode or
+  compile, so a form that wraps labels on every frame stays quick (#305). Text without a font
+  and a weight, and a stroke without a dash, no longer decode. The clip and `StrokeRects` draw
   commands are part of 11, and it reserves the manifest, message and host-call tags of the
   series, panel and shell roles (#314).
 - **ABI and view:** tools take one `Frame` with series, defined in `achart-view` with

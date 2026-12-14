@@ -313,6 +313,40 @@ fn text_wraps_at_spaces_to_its_width() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test bounds the time wrapping takes; the layout itself reads no clock"
+)]
+fn a_long_label_wraps_in_time_in_proportion_to_its_length() {
+    extern crate std;
+    // 64k characters, as one word, as words of one character and as words of seven. Wrapping
+    // that read the boundaries again for each word or piece took minutes on these in a debug
+    // build; a single pass takes milliseconds, so the limit is generous for a loaded machine.
+    let long = 1 << 16;
+    let contents = [
+        "a".repeat(long),
+        "a ".repeat(long / 2),
+        "abcdefg ".repeat(long / 8),
+    ];
+    let started = std::time::Instant::now();
+    for content in &contents {
+        let wrapped = lines(content, 40.0);
+        let shown: usize = wrapped.iter().map(|(line, _)| line.len()).sum();
+        let words: usize = content.split_whitespace().map(str::len).sum();
+        assert!(shown >= words, "every character is on a line");
+        assert!(
+            wrapped.iter().all(|&(_, width)| width <= 6.0 * 40.0),
+            "every line fits"
+        );
+    }
+    let took = started.elapsed();
+    assert!(
+        took < core::time::Duration::from_secs(3),
+        "wrapping 3 labels of {long} characters took {took:?}"
+    );
+}
+
+#[test]
 fn wrapped_text_is_as_tall_as_its_lines_and_a_heading_rule() {
     let height = |lengths: &Lengths, style: TextStyle| {
         let tree = Widget::styled("one two three", style);

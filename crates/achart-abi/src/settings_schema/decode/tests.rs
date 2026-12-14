@@ -5,7 +5,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use rmp::encode;
 
-use super::{MAX_FIELDS, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
+use super::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 use crate::data::type_tag;
 use crate::settings_schema::{
     Choice, Field, FieldKind, Group, GroupRole, Importance, LineStyle, OutOfRange, Preset, Rename,
@@ -423,7 +423,7 @@ fn groups_and_fields_follow_their_rules() {
     let unlabelled = with(average(), |schema| schema.groups[0].label.clear());
     assert_eq!(
         refusal_of(&unlabelled),
-        "a group's label: a str that isn't empty"
+        "a group's label: a str of 1 to 256 bytes"
     );
     let empty_group = with(average(), |schema| schema.groups[1].fields.clear());
     assert_eq!(
@@ -707,7 +707,7 @@ fn presets_have_names_and_labels() {
     let unlabelled = with(average(), |schema| schema.presets[0].label.clear());
     assert_eq!(
         refusal_of(&unlabelled),
-        "a preset's label: a str that isn't empty"
+        "a preset's label: a str of 1 to 256 bytes"
     );
     let twice = with(average(), |schema| {
         let mut again = schema.presets[0].clone();
@@ -1410,4 +1410,39 @@ fn a_steps_renames_use_each_old_and_new_name_once() {
         EXPECTED,
         "one old name"
     );
+}
+
+/// Sets one kind of label of a schema.
+type SetLabel = fn(&mut SettingsSchema, String);
+
+#[test]
+fn every_label_holds_up_to_max_label_bytes() {
+    // `é` is two bytes, so a label of them ends on a character either side of the limit.
+    let at = |bytes: usize| {
+        let mut label = "é".repeat(bytes / 2);
+        label.push_str(&"a".repeat(bytes % 2));
+        label
+    };
+    let labels: [(&str, SetLabel); 4] = [
+        ("a group's", |schema, label| schema.groups[0].label = label),
+        ("a field's", |schema, label| {
+            field_mut(schema, "period").label = label;
+        }),
+        ("an option's", |schema, label| {
+            if let FieldKind::Choice { options, .. } = &mut field_mut(schema, "average").kind {
+                options[0].label = label;
+            }
+        }),
+        ("a preset's", |schema, label| {
+            schema.presets[0].label = label;
+        }),
+    ];
+    for (whose, set) in labels {
+        assert_decodes(&with(average(), |schema| set(schema, at(MAX_LABEL))));
+        assert_eq!(
+            refusal_of(&with(average(), |schema| set(schema, at(MAX_LABEL + 1)))),
+            format!("{whose} label: a str of 1 to {MAX_LABEL} bytes"),
+            "{whose} label one byte past"
+        );
+    }
 }

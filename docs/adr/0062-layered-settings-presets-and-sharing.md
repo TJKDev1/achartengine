@@ -390,8 +390,9 @@ The schema gains what a generated form needs to follow the app's settings rules:
 - A token that doesn't exist, another plugin's token or a host-only one (ADR 0061) doesn't fit
   either kind. The SDK hands the plugin a colour setting as a `Paint` and a line style as a dash.
 
-How many primary fields a plugin may have, how long a label may be and whether help is required
-are the app's rules, which its own lint checks.
+How many primary fields a plugin may have, how long a label should be and whether help is
+required are the app's rules, which its own lint checks. The decoder keeps a hard limit on
+labels, below.
 
 The section's layout changes, which takes `ABI_VERSION` from 10 to 11 in the one bump of #314, with
 0060's plugin tokens and the roles of [ADR 0063](0063-panel-role-and-achart-ui.md),
@@ -423,8 +424,12 @@ decoder refuses one that does: a panel's looks come from its plugin tokens (ADR 
 decoder (#294) also refuses an `f64` slider that isn't finite, a `when` with no values or one
 value twice, a value map that lists an old value twice, a linear map that isn't finite, a name
 in a step that breaks the id rule and two renames in one step with the same old name or the same
-new one (#295), and limits each list: 256 fields, presets' values and step
-changes, 256 options, `when` values and value-map pairs, 64 presets and 256 steps.
+new one (#295), and limits each list: 256 fields, presets' values and step changes, 256
+options, `when` values and value-map pairs, 64 presets and 256 steps. A group's, field's,
+option's or preset's label is at most 256 bytes, and one that is longer is malformed (#305).
+The settings form wraps each label on every frame, so a module, which may be 64 MiB, mustn't be
+able to make one of millions of characters; 256 bytes is 128 Cyrillic or 85 CJK characters,
+more than a label needs.
 
 ### Sharing
 

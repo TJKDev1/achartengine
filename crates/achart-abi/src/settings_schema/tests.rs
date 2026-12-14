@@ -8,9 +8,9 @@ use rmp::encode;
 use super::declare::write_static;
 use super::{
     Choice, FieldKind, GroupRole, Importance, InvalidSetting, InvalidSettings, LineStyle,
-    MAX_FIELDS, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField, StaticGroup,
-    StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba, encode_static,
-    static_len,
+    MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, Problem, SettingsSchema, StaticChoice, StaticField,
+    StaticGroup, StaticSettingsSchema, StyleGroups, ToSchema, check_static, colour_rgba,
+    encode_static, static_len,
 };
 use crate::{DecodeError, Setting, Settings};
 
@@ -160,7 +160,7 @@ fn encode_refuses_the_wrong_length_and_a_broken_schema() {
     let broken = one_group(UNLABELLED);
     assert_eq!(
         encode_static::<0>(&broken),
-        Err("a field's label must not be empty")
+        Err("a field's label must be 1 to 256 bytes")
     );
 }
 
@@ -184,7 +184,7 @@ const BROKEN_FIELDS: &[(&str, StaticField, &str)] = &[
     (
         "an empty label",
         StaticField::bool("b", "", false),
-        "a field's label must not be empty",
+        "a field's label must be 1 to 256 bytes",
     ),
     (
         "an integer default below min",
@@ -255,7 +255,7 @@ const BROKEN_FIELDS: &[(&str, StaticField, &str)] = &[
                 },
             ],
         ),
-        "an option's label must not be empty",
+        "an option's label must be 1 to 256 bytes",
     ),
     (
         "a colour default that isn't one",
@@ -292,7 +292,7 @@ const BROKEN_GROUPS: &[(&str, &[StaticGroup], &str)] = &[
             label: "",
             fields: &[B],
         }],
-        "a group's label must not be empty",
+        "a group's label must be 1 to 256 bytes",
     ),
     (
         "a group without fields",
@@ -605,7 +605,7 @@ const BROKEN_KINDS: [(&str, WriteKind, &str, usize); 15] = [
     (
         "an option without a label",
         |b| choice(b, "a", &[("a", "")]),
-        "an option's label: a str that isn't empty",
+        "an option's label: a str of 1 to 256 bytes",
         IN_KIND + 6,
     ),
     (
@@ -778,7 +778,7 @@ fn decode_refuses_broken_groups_and_fields() {
         (
             "an empty group label",
             &[("", &[("a", "A")])],
-            "a group's label: a str that isn't empty",
+            "a group's label: a str of 1 to 256 bytes",
             4,
         ),
         (
@@ -796,7 +796,7 @@ fn decode_refuses_broken_groups_and_fields() {
         (
             "an empty field label",
             &[("G", &[("a", "")])],
-            "a field's label: a str that isn't empty",
+            "a field's label: a str of 1 to 256 bytes",
             11,
         ),
         (
@@ -1049,4 +1049,40 @@ fn unknown_lists_the_names_the_schema_lacks() {
     let schema = EVERY_KIND.to_schema();
     let unknown: Vec<&str> = schema.unknown(&settings).collect();
     assert_eq!(unknown, ["apple", "zebra"]);
+}
+
+#[test]
+fn check_static_keeps_labels_within_max_label_bytes() {
+    let label = |bytes: usize| -> &'static str { Box::leak("a".repeat(bytes).into_boxed_str()) };
+    let field = |bytes: usize| -> &'static [StaticField] {
+        Box::leak(Box::new([StaticField::bool("b", label(bytes), false)]))
+    };
+    let option = |bytes: usize| -> &'static [StaticField] {
+        let options = Box::leak(Box::new([StaticChoice {
+            value: "a",
+            label: label(bytes),
+        }]));
+        Box::leak(Box::new([StaticField::choice("c", "C", "a", options)]))
+    };
+    let group = |bytes: usize| StaticSettingsSchema {
+        groups: Box::leak(Box::new([StaticGroup {
+            label: label(bytes),
+            fields: field(1),
+        }])),
+    };
+    assert_eq!(check_static(&one_group(field(MAX_LABEL))), Ok(()));
+    assert_eq!(
+        check_static(&one_group(field(MAX_LABEL + 1))),
+        Err("a field's label must be 1 to 256 bytes")
+    );
+    assert_eq!(check_static(&one_group(option(MAX_LABEL))), Ok(()));
+    assert_eq!(
+        check_static(&one_group(option(MAX_LABEL + 1))),
+        Err("an option's label must be 1 to 256 bytes")
+    );
+    assert_eq!(check_static(&group(MAX_LABEL)), Ok(()));
+    assert_eq!(
+        check_static(&group(MAX_LABEL + 1)),
+        Err("a group's label must be 1 to 256 bytes")
+    );
 }

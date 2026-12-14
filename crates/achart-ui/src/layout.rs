@@ -828,11 +828,22 @@ impl<M> Laid<'_, M> {
 /// The x of the caret at `offset` from the run's left end: the boundary at `offset`, or the
 /// last one before it if the measurer gave none there.
 pub(crate) fn x_at(metrics: &Metrics, offset: usize) -> f32 {
+    x_before(metrics, upto(metrics, offset))
+}
+
+/// How many of the measurer's boundaries are at `offset` or before it. They come in the
+/// order of the content, so this is a binary search.
+fn upto(metrics: &Metrics, offset: usize) -> usize {
     metrics
         .boundaries
-        .iter()
-        .take_while(|boundary| boundary.offset <= offset)
-        .last()
+        .partition_point(|boundary| boundary.offset <= offset)
+}
+
+/// The x of the last of the first `count` boundaries, or 0 if there are none.
+fn x_before(metrics: &Metrics, count: usize) -> f32 {
+    count
+        .checked_sub(1)
+        .and_then(|last| metrics.boundaries.get(last))
         .map_or(0.0, |boundary| boundary.x)
 }
 
@@ -860,25 +871,28 @@ impl FieldPart {
 /// `content` broken into lines no wider than `width` at runs of whitespace, each with its
 /// width. A word wider than `width`, such as a long host name, is broken where the measurer
 /// gives a boundary, so it stays inside; only a character wider than `width` sticks out.
+///
+/// It reads each boundary once and finds each word's first by a binary search, so a long
+/// label costs time in proportion to its length: the layout runs on every frame and every
+/// input.
 pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String, f32)> {
-    let pieces: Vec<(usize, usize)> = words(content)
-        .into_iter()
-        .flat_map(|word| pieces(content, word, metrics, width))
-        .collect();
+    let mut pieces = Vec::new();
+    for word in words(content) {
+        cut(content, word, metrics, width, &mut pieces);
+    }
     let mut lines = Vec::new();
     let mut next = pieces.iter().peekable();
-    while let Some(&(start, first_end)) = next.next() {
-        let left = x_at(metrics, start);
-        let mut end = first_end;
-        while let Some(&&(_, piece_end)) = next.peek() {
-            if x_at(metrics, piece_end) - left > width {
+    while let Some(&first) = next.next() {
+        let mut last = first;
+        while let Some(&&piece) = next.peek() {
+            if piece.right - first.left > width {
                 break;
             }
-            end = piece_end;
+            last = piece;
             next.next();
         }
-        let line = content.get(start..end).unwrap_or_default();
-        lines.push((String::from(line), x_at(metrics, end) - left));
+        let line = content.get(first.start..last.end).unwrap_or_default();
+        lines.push((String::from(line), last.right - first.left));
     }
     if lines.is_empty() {
         lines.push((String::new(), 0.0));
@@ -886,31 +900,53 @@ pub(crate) fn wrap(content: &str, metrics: &Metrics, width: f32) -> Vec<(String,
     lines
 }
 
-/// `word`, from its start to its end in `content`, in pieces no wider than `width`, broken at
-/// the measurer's boundaries: the word itself if it fits.
-fn pieces(
+/// A piece of a word that goes on a line whole: its start and end in the content, and the x
+/// of each.
+#[derive(Clone, Copy)]
+struct Piece {
+    start: usize,
+    end: usize,
+    left: f32,
+    right: f32,
+}
+
+/// Adds `word`, from its start to its end in `content`, to `pieces` in pieces no wider than
+/// `width`, broken at the measurer's boundaries: the word itself if it fits.
+fn cut(
     content: &str,
     (start, end): (usize, usize),
     metrics: &Metrics,
     width: f32,
-) -> Vec<(usize, usize)> {
-    let mut pieces = Vec::new();
-    let mut from = start;
-    let mut last = start;
-    let inside = metrics.boundaries.iter().filter(|boundary| {
-        start < boundary.offset
-            && boundary.offset <= end
-            && content.is_char_boundary(boundary.offset)
-    });
+    pieces: &mut Vec<Piece>,
+) {
+    let first = upto(metrics, start);
+    let past = upto(metrics, end);
+    let at_start = (start, x_before(metrics, first));
+    let (mut from, mut last) = (at_start, at_start);
+    let inside = metrics
+        .boundaries
+        .get(first..past)
+        .unwrap_or_default()
+        .iter()
+        .filter(|boundary| content.is_char_boundary(boundary.offset));
     for boundary in inside {
-        if boundary.x - x_at(metrics, from) > width && last > from {
-            pieces.push((from, last));
+        if boundary.x - from.1 > width && last.0 > from.0 {
+            pieces.push(Piece {
+                start: from.0,
+                end: last.0,
+                left: from.1,
+                right: last.1,
+            });
             from = last;
         }
-        last = boundary.offset;
+        last = (boundary.offset, boundary.x);
     }
-    pieces.push((from, end));
-    pieces
+    pieces.push(Piece {
+        start: from.0,
+        end,
+        left: from.1,
+        right: x_before(metrics, past),
+    });
 }
 
 /// Each word's start and end: the runs of characters between whitespace.
