@@ -308,6 +308,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **web:** the new `achart-web` crate holds a chart on a web page in plain Rust: a `Session`
+  with feeds of `bars` or `points` (the `achart.feed` source node), indicators and series added
+  by kind from the factory the package hands it, panes, the size, input, locale and time zone,
+  and a theme of layers given as theme-file text. Each call returns its events: crosshair,
+  click, range, older and error. Feeds take times in milliseconds, round them to nanoseconds,
+  read NaN as missing, and refuse rows out of time order, naming the first bad row (#345,
+  ADR 0068).
+- **chart:** `ChartView::point_at` gives the snapped time, the pane and the value on its first
+  fitted axis under a point of the plot, for a click (#345).
+- **draw:** `Layer::reduced_motion` is the layer that sets every duration to 0, which the
+  desktop host's theme stack and the web host share (#345).
 - **desktop:** `layout_edit_windows` gives the windows an app edit of the `Windows` lays out,
   reading every tag the crate wrote and giving `None` for other bytes, so an app that repairs a
   workspace at load finds the saved steps to drop with `end_repair_with` without parsing the

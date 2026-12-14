@@ -1344,6 +1344,7 @@ pub fn achart_draw::theme::Layer::is_empty(&self) -> bool
 pub fn achart_draw::theme::Layer::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn achart_draw::theme::Layer::note_old_references(&mut self, &achart_draw::theme::Value)
 pub fn achart_draw::theme::Layer::read_name(&mut self, &str) -> core::option::Option<achart_draw::theme::Token>
+pub fn achart_draw::theme::Layer::reduced_motion() -> Self
 pub fn achart_draw::theme::Layer::set(&mut self, impl core::convert::Into<achart_draw::theme::Token>, impl core::convert::Into<achart_draw::theme::Value>)
 pub fn achart_draw::theme::Layer::set_for(&mut self, achart_draw::theme::Mode, impl core::convert::Into<achart_draw::theme::Token>, impl core::convert::Into<achart_draw::theme::Value>)
 pub fn achart_draw::theme::Layer::skip(&mut self, &str)

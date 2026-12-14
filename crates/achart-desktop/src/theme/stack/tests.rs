@@ -1,7 +1,7 @@
 use std::fs;
 
 use achart_draw::Color;
-use achart_draw::theme::{ColorToken, Knob, Problem, Resolved, Token};
+use achart_draw::theme::{ColorToken, Knob, MotionToken, Problem, Resolved, Token, Value};
 
 use super::*;
 use crate::ModeSetting;

@@ -1653,3 +1653,106 @@ fn the_number_of_ticks_follows_the_plot_wherever_it_is() {
     let values = labels.len() - times;
     assert_eq!((values, times), (10, 10), "{labels:?}");
 }
+
+/// What [`ChartView::point_at`] finds at (`x`, `y`) of `chart` drawn in [`SIZE`].
+fn point_at(graph: &Graph, chart: &ShownChart, x: f32, y: f32) -> Option<super::PlotPoint> {
+    chart
+        .view
+        .point_at(
+            (graph, &chart.series),
+            (chart.id, &chart.chart),
+            SIZE.area(),
+            Point::new(x, y),
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_point_on_the_plot_reads_the_snapped_time_the_pane_and_its_value() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    // 70 pixels is 20.7 ns, which snaps to the row at 20 ns.
+    assert_eq!(
+        point_at(&graph, &chart, 70.0, 74.0),
+        Some(super::PlotPoint {
+            time: Timestamp(20),
+            pane: PANE,
+            value: None,
+        }),
+        "no value before the series bound what its axis fits"
+    );
+    chart.draw(&mut graph, SIZE).unwrap();
+    // The axis fits `close` from 1 at pixel 124 to 10 at pixel 24.
+    let cases = [
+        ((70.0, 74.0), Some((20, 5.5)), "the middle of the plot"),
+        ((24.0, 124.0), Some((0, 1.0)), "the bottom-left corner"),
+        ((224.0, 24.0), Some((90, 10.0)), "the top-right corner"),
+        ((23.0, 74.0), None, "left of the plot"),
+        ((225.0, 74.0), None, "right of the plot"),
+        ((70.0, 23.0), None, "above the plot"),
+        ((70.0, 125.0), None, "under the plot, over the time axis"),
+        ((f32::NAN, 74.0), None, "a point that isn't a number"),
+    ];
+    for ((x, y), expected, case) in cases {
+        let found = point_at(&graph, &chart, x, y);
+        let expected = expected.map(|(time, value)| super::PlotPoint {
+            time: Timestamp(time),
+            pane: PANE,
+            value: Some(value),
+        });
+        assert_eq!(found, expected, "{case}");
+    }
+}
+
+#[test]
+fn a_point_reads_the_pane_under_it_on_that_panes_axis() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let mut panes = PaneLayout::default();
+    let (lower, lower_axis) = panes.add_pane(1, 1.0).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &["close"]).unwrap();
+    let mut half = line(rows, "half", chart_id);
+    half.placements = vec![Placement {
+        chart: chart_id,
+        pane: lower,
+        axis: lower_axis,
+    }];
+    graph.add_series(half).unwrap();
+    let mut chart = ShownChart::with_panes(chart_id, panes);
+    chart.draw(&mut graph, SIZE).unwrap();
+    // The upper pane runs from 24 to 74 and the lower one from 74 to 124, where `half` goes
+    // from 0.5 at the bottom to 5 at the top.
+    let lower_point = point_at(&graph, &chart, 70.0, 99.0).unwrap();
+    assert_eq!(
+        (lower_point.pane, lower_point.value),
+        (lower, Some(2.75)),
+        "the lower pane, on its own axis"
+    );
+    let edge = point_at(&graph, &chart, 70.0, 74.0).unwrap();
+    assert_eq!(
+        (edge.pane, edge.value),
+        (PANE, Some(1.0)),
+        "the edge the panes share belongs to the upper one, at the bottom of its axis"
+    );
+}
+
+#[test]
+fn a_point_on_a_chart_without_series_reads_the_time_under_it() {
+    let (mut graph, rows) = graph(10, true).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows, &[]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    assert_eq!(
+        point_at(&graph, &chart, 124.0, 74.0),
+        None,
+        "no rows to show, so no plot"
+    );
+    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(100)).unwrap());
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        point_at(&graph, &chart, 124.0, 74.0),
+        Some(super::PlotPoint {
+            time: Timestamp(50),
+            pane: PANE,
+            value: None,
+        }),
+        "the time under the point, and no axis fits anything"
+    );
+}

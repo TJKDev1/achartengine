@@ -1,0 +1,32 @@
+[package]
+name = "achart-web"
+description = "Browser host of AChartEngine: the graph, feeds, the chart, the theme stack and events of a chart on a web page."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+# What it may depend on, and why, is ADR 0068. No market crates or plugins: the package crate
+# hands it the kinds it compiles in.
+[dependencies]
+# The settings codec, so settings reach the graph as a workspace saves them (ADR 0040).
+achart-abi = { path = "../achart-abi", version = "0.0.0" }
+# The chart a user pans, zooms and reads.
+achart-chart = { path = "../achart-chart", version = "0.0.0" }
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }
+
+[dev-dependencies]
+# The tests compile in native kinds, as the package crate does: candles, a line and an SMA.
+achart-indicators = { path = "../../plugins/indicators" }
+achart-market-series = { path = "../../plugins/market-series" }
+achart-series = { path = "../achart-series" }

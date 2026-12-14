@@ -540,6 +540,24 @@ fn durations_follow_their_knob() {
 }
 
 #[test]
+fn the_reduced_motion_layer_stops_every_duration_the_layers_below_set() {
+    let slow = layer(
+        "slow",
+        &[
+            (Token::Knob(Knob::Motion), "2"),
+            (Token::Motion(MotionToken::Fast), "50"),
+        ],
+    );
+    let still = Layer::reduced_motion();
+    assert_eq!(still.name, "Reduced motion", "its name");
+    let theme = theme(Mode::Dark, vec![slow, still]);
+    for token in MotionToken::ALL {
+        assert_eq!(theme.motion(token), 0, "{token:?}");
+    }
+    assert!(theme.warnings().is_empty(), "{:?}", theme.warnings());
+}
+
+#[test]
 fn colours_follow_their_knobs() {
     let warm = layer(
         "warm",

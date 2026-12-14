@@ -1,0 +1,732 @@
+use achart_chart::{NativeSeries, SeriesInstance, SeriesKinds};
+use achart_core::{
+    Change, Context, Input as NodeInput, Node, NodeDescription, NodeError, NodeFactory, NodeId,
+    PaneId, Schema, Settings, Timestamp,
+};
+use achart_draw::theme::{ColorToken, Mode, MotionToken};
+use achart_draw::{Color, Command, Paint};
+use achart_indicators::Sma;
+use achart_market_series::Candles;
+use achart_series::{Line, Series};
+use achart_view::{LayoutError, Locale, ZoneOffsets};
+
+use super::Session;
+use crate::{Event, FeedError, FeedSchema, Rows, ThemeError, ThemeText, WebError, decode_settings};
+
+mod input;
+
+const SMA: &str = "achart.sma";
+const FAILS: &str = "test.fails";
+const CANDLES: &str = "chart.candles";
+const LINE: &str = "chart.line";
+
+/// A minute, in milliseconds.
+const MINUTE: f64 = 60_000.0;
+
+/// The kinds a package compiles in for the tests: an SMA and a node that always fails, and
+/// candles and a line.
+struct Kinds;
+
+impl NodeFactory for Kinds {
+    fn build(
+        &mut self,
+        _node: NodeId,
+        description: &NodeDescription,
+    ) -> Result<Box<dyn Node>, NodeError> {
+        let settings =
+            decode_settings(&description.settings).map_err(|message| NodeError { message })?;
+        let refused = |message: String| NodeError { message };
+        match description.kind.as_str() {
+            SMA => {
+                let column = settings.str("column").map_err(|e| refused(e.to_string()))?;
+                let period = settings.int("period").map_err(|e| refused(e.to_string()))?;
+                let period = u32::try_from(period).map_err(|e| refused(e.to_string()))?;
+                let sma =
+                    Sma::new(column, period).ok_or_else(|| refused("a period of 0".into()))?;
+                Ok(Box::new(sma))
+            }
+            FAILS => Ok(Box::new(Fails)),
+            other => Err(refused(format!("no kind `{other}`"))),
+        }
+    }
+
+    fn settings_version(&self, kind: &str) -> Option<u32> {
+        [SMA, FAILS].contains(&kind).then_some(1)
+    }
+}
+
+impl SeriesKinds for Kinds {
+    fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
+        let series: Box<dyn Series> = match kind {
+            CANDLES => Box::new(Candles),
+            LINE => Box::new(Line),
+            _ => return None,
+        };
+        Some(Ok(Box::new(NativeSeries::new(series, decode_settings))))
+    }
+}
+
+/// A node that reads points and fails each update.
+#[derive(Debug)]
+struct Fails;
+
+impl Node for Fails {
+    fn inputs(&self) -> Vec<Schema> {
+        vec![FeedSchema::Points.schema()]
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![FeedSchema::Points.schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Err(NodeError {
+            message: "it always fails".into(),
+        })
+    }
+}
+
+/// A session with the test kinds, 400 by 300 pixels, so its plot runs from 24 to 344 across and
+/// from 24 to 276 down.
+fn session() -> Session {
+    let mut session = Session::new(Box::new(Kinds), Box::new(Kinds)).unwrap();
+    session.set_size(400.0, 300.0).unwrap();
+    session
+}
+
+/// The columns of `count` bars a minute apart from minute `first`. Bar `i` opens at `10 + i`
+/// and closes half a point up on even bars and down on odd ones, a point inside its high and
+/// low. Its volume is missing on every third bar.
+fn bars(first: i32, count: i32) -> [Vec<f64>; 6] {
+    let mut columns: [Vec<f64>; 6] = Default::default();
+    for i in first..first + count {
+        let open = 10.0 + f64::from(i);
+        let close = if i % 2 == 0 { open + 0.5 } else { open - 0.5 };
+        let volume = if i % 3 == 0 { f64::NAN } else { 100.0 };
+        let row = [
+            f64::from(i) * MINUTE,
+            open,
+            open.max(close) + 1.0,
+            open.min(close) - 1.0,
+            close,
+            volume,
+        ];
+        for (column, value) in columns.iter_mut().zip(row) {
+            column.push(value);
+        }
+    }
+    columns
+}
+
+/// Calls `call` with `columns` as rows: the times, then the values.
+fn with_rows<T>(columns: &[Vec<f64>], call: impl FnOnce(&Rows<'_>) -> T) -> T {
+    let (time, values) = columns.split_first().unwrap();
+    let values: Vec<&[f64]> = values.iter().map(Vec::as_slice).collect();
+    call(&Rows {
+        time,
+        columns: &values,
+    })
+}
+
+/// Adds a feed of `bars` at time `now`.
+fn add_bars(session: &mut Session, bars: &[Vec<f64>], now: f64) -> NodeId {
+    with_rows(bars, |rows| session.add_feed(FeedSchema::Bars, rows, now))
+        .unwrap()
+        .0
+}
+
+/// A node the session's graph no longer holds: a feed added at `now` and removed.
+fn removed(session: &mut Session, now: f64) -> NodeId {
+    let no_values: &[f64] = &[];
+    let rows = Rows {
+        time: no_values,
+        columns: &[no_values],
+    };
+    let (node, _) = session.add_feed(FeedSchema::Points, &rows, now).unwrap();
+    session.graph.remove(node);
+    session.feeds.remove(&node);
+    node
+}
+
+/// The settings of an SMA of `close` over `period` rows.
+fn sma_of_close(period: i64) -> Settings {
+    Settings::new()
+        .with("column", "close")
+        .with("period", period)
+}
+
+/// A session of 30 bars, an SMA of 5 of their closes, and candles of the bars with a line of
+/// the SMA in the top pane.
+fn candles_and_sma() -> (Session, NodeId, NodeId) {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 30), 1.0);
+    let (sma, events) = session
+        .add_indicator(SMA, feed, &sma_of_close(5), 2.0)
+        .unwrap();
+    assert_eq!(events, [], "the SMA works");
+    let candles = Settings::new().with("body_fraction", 0.7);
+    session
+        .add_series(CANDLES, feed, Session::TOP_PANE, &candles)
+        .unwrap();
+    let line = Settings::new().with("column", "sma");
+    session
+        .add_series(LINE, sma, Session::TOP_PANE, &line)
+        .unwrap();
+    (session, feed, sma)
+}
+
+/// The commands in `commands`, with the commands inside each clip in place of the clip.
+fn leaves(commands: &[Command]) -> Vec<&Command> {
+    commands
+        .iter()
+        .flat_map(|command| match command {
+            Command::Clip { commands, .. } => leaves(commands),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. } => vec![command],
+        })
+        .collect()
+}
+
+/// The times of `node`'s output, in milliseconds, and the values of its `column`.
+fn output(session: &Session, node: NodeId, column: &str) -> (Vec<f64>, Vec<f64>) {
+    let dataset = session.graph.output(node.output(0)).unwrap();
+    let times = crate::feed::times(dataset)
+        .iter()
+        .map(|&time| crate::time::to_millis(time))
+        .collect();
+    let found = &dataset.column(column).unwrap().values;
+    let achart_core::ColumnValues::F64(values) = found else {
+        panic!("{found:?}");
+    };
+    let values = values.clone();
+    (times, values)
+}
+
+#[test]
+fn rows_reach_a_draw_list_of_candles_and_an_sma() {
+    let (mut session, _, sma) = candles_and_sma();
+    let (times, averages) = output(&session, sma, "sma");
+    assert_eq!(times.len(), 26, "an average from the fifth bar on");
+    assert_eq!(
+        averages.first(),
+        Some(&12.1),
+        "of closes 10.5, 10.5, 12.5, 12.5 and 14.5"
+    );
+    let redraw = session.draw();
+    assert_eq!(redraw.events, [], "nothing went wrong");
+    let leaves = leaves(&redraw.commands);
+    let bodies: Vec<(Paint, usize)> = leaves
+        .iter()
+        .filter_map(|command| {
+            let Command::FillRects { color, rects } = command else {
+                return None;
+            };
+            (*color != ColorToken::Background.into()).then_some((*color, rects.len()))
+        })
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            (ColorToken::CandleUpBody.into(), 15),
+            (ColorToken::CandleDownBody.into(), 15)
+        ],
+        "a body for each bar, fifteen up and fifteen down"
+    );
+    let lines: Vec<usize> = leaves
+        .iter()
+        .filter_map(|command| {
+            let Command::Polyline { points, .. } = command else {
+                return None;
+            };
+            Some(points.len())
+        })
+        .collect();
+    assert_eq!(lines, [26], "the SMA's line, a point for each average");
+}
+
+#[test]
+fn each_feed_call_changes_the_rows_and_the_indicator_follows() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 6), 1.0);
+    let (sma, _) = session
+        .add_indicator(SMA, feed, &sma_of_close(5), 2.0)
+        .unwrap();
+    let minutes =
+        |times: Vec<f64>| -> Vec<f64> { times.iter().map(|time| time / MINUTE).collect() };
+
+    let events = with_rows(&bars(6, 2), |rows| session.append(feed, rows, 3.0)).unwrap();
+    assert_eq!(events, [], "append");
+    let (times, _) = output(&session, feed, "close");
+    assert_eq!(
+        minutes(times),
+        [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+        "appended"
+    );
+    assert_eq!(output(&session, sma, "sma").0.len(), 4, "the SMA follows");
+
+    let mut forming = bars(7, 1);
+    forming[4] = vec![30.0];
+    with_rows(&forming, |rows| session.update_last(feed, rows, 4.0)).unwrap();
+    let (times, closes) = output(&session, feed, "close");
+    assert_eq!(times.len(), 8, "the last row is replaced");
+    assert_eq!(closes.last(), Some(&30.0), "with its new close");
+    let (_, averages) = output(&session, sma, "sma");
+    assert_eq!(
+        averages.last(),
+        Some(&((12.5 + 14.5 + 14.5 + 16.5 + 30.0) / 5.0)),
+        "the SMA follows"
+    );
+
+    with_rows(&bars(-3, 3), |rows| session.prepend(feed, rows, 5.0)).unwrap();
+    let (times, closes) = output(&session, feed, "close");
+    assert_eq!(minutes(times).first(), Some(&-3.0), "older rows first");
+    assert_eq!(closes.len(), 11, "before the rows there were");
+    assert_eq!(output(&session, sma, "sma").0.len(), 7, "the SMA follows");
+
+    with_rows(&bars(100, 2), |rows| session.set_data(feed, rows, 6.0)).unwrap();
+    let (times, _) = output(&session, feed, "close");
+    assert_eq!(minutes(times), [100.0, 101.0], "set data replaces the rows");
+    assert!(
+        output(&session, sma, "sma").0.is_empty(),
+        "too few rows for an SMA"
+    );
+}
+
+#[test]
+fn rows_out_of_order_are_refused_and_the_graph_is_unchanged() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 5), 1.0);
+    let hash = session.graph.outputs_hash();
+    let last_step = session.last_step;
+    let mut unsorted = bars(10, 3);
+    unsorted[0] = vec![10.0 * MINUTE, 12.0 * MINUTE, 11.0 * MINUTE];
+    let cases = [
+        (
+            with_rows(&unsorted, |rows| session.set_data(feed, rows, 9.0)),
+            FeedError::OutOfOrder { row: 2 },
+            "setData of rows out of order",
+        ),
+        (
+            with_rows(&bars(3, 2), |rows| session.append(feed, rows, 9.0)),
+            FeedError::BeforeEnd { row: 0 },
+            "an append before the last row",
+        ),
+        (
+            with_rows(&bars(2, 1), |rows| session.update_last(feed, rows, 9.0)),
+            FeedError::BeforeEnd { row: 0 },
+            "an update before the row before the last",
+        ),
+        (
+            with_rows(&bars(-2, 4), |rows| session.prepend(feed, rows, 9.0)),
+            FeedError::AfterStart { row: 3 },
+            "older rows past the first row",
+        ),
+    ];
+    for (refused, error, case) in cases {
+        assert_eq!(refused, Err(WebError::Feed(error)), "{case}");
+        assert_eq!(
+            session.graph.outputs_hash(),
+            hash,
+            "{case}: the rows are unchanged"
+        );
+        assert_eq!(session.last_step, last_step, "{case}: no step");
+        let queued = session
+            .feeds
+            .get(&feed)
+            .map(|feed| feed.queue.borrow().len());
+        assert_eq!(queued, Some(0), "{case}: nothing queued");
+    }
+    let gone = removed(&mut session, 10.0);
+    let missing = with_rows(&bars(5, 1), |rows| session.append(gone, rows, 11.0));
+    assert_eq!(missing, Err(WebError::NoSuchFeed(gone)), "no such feed");
+}
+
+#[test]
+fn points_feed_a_line() {
+    let mut session = session();
+    let rows = Rows {
+        time: &[0.0, MINUTE, 2.0 * MINUTE, 3.0 * MINUTE, 4.0 * MINUTE],
+        columns: &[&[1.0, 2.0, f64::NAN, 4.0, 5.0]],
+    };
+    let (feed, _) = session.add_feed(FeedSchema::Points, &rows, 1.0).unwrap();
+    let line = Settings::new().with("column", "value");
+    session
+        .add_series(LINE, feed, Session::TOP_PANE, &line)
+        .unwrap();
+    let redraw = session.draw();
+    assert_eq!(redraw.events, [], "nothing went wrong");
+    let drawn = leaves(&redraw.commands)
+        .into_iter()
+        .filter(|command| matches!(command, Command::Polyline { .. }))
+        .count();
+    assert_eq!(drawn, 2, "the line breaks at the missing value");
+    let refused = with_rows(&bars(3, 1), |rows| session.append(feed, rows, 2.0));
+    assert_eq!(
+        refused,
+        Err(WebError::Feed(FeedError::Columns {
+            expected: 1,
+            found: 5
+        })),
+        "bars aren't points"
+    );
+}
+
+#[test]
+fn steps_never_go_back_in_time() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 2), 5.0);
+    assert_eq!(
+        session.last_step,
+        Some(Timestamp(5_000_000)),
+        "at the page's time"
+    );
+    with_rows(&bars(2, 1), |rows| session.append(feed, rows, 3.0)).unwrap();
+    assert_eq!(
+        session.last_step,
+        Some(Timestamp(5_000_001)),
+        "a nanosecond after"
+    );
+    with_rows(&bars(3, 1), |rows| session.append(feed, rows, 7.0)).unwrap();
+    assert_eq!(
+        session.last_step,
+        Some(Timestamp(7_000_000)),
+        "the page's time again"
+    );
+    assert!(
+        session.graph.journal().steps.is_empty(),
+        "no journal is kept"
+    );
+    assert!(!session.graph.can_undo(), "nor an undo history");
+}
+
+#[test]
+fn a_node_that_fails_is_an_error_event() {
+    let mut session = session();
+    let rows = Rows {
+        time: &[0.0],
+        columns: &[&[1.0]],
+    };
+    let (feed, _) = session.add_feed(FeedSchema::Points, &rows, 1.0).unwrap();
+    let (_, events) = session
+        .add_indicator(FAILS, feed, &Settings::new(), 2.0)
+        .unwrap();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let Some(Event::Error(message)) = events.first() else {
+        panic!("{events:?}");
+    };
+    assert!(message.contains("it always fails"), "{message}");
+}
+
+#[test]
+fn indicators_the_package_cant_build_or_connect_are_refused() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 5), 1.0);
+    let points = Rows {
+        time: &[0.0],
+        columns: &[&[1.0]],
+    };
+    let (point_feed, _) = session.add_feed(FeedSchema::Points, &points, 2.0).unwrap();
+    let gone = removed(&mut session, 2.5);
+    let nodes = session.graph.descriptions().count();
+    let unknown = session.add_indicator("achart.rsi", feed, &Settings::new(), 3.0);
+    assert_eq!(
+        unknown,
+        Err(WebError::UnknownKind("achart.rsi".into())),
+        "a kind the package lacks"
+    );
+    let no_input = session.add_indicator(SMA, gone, &sma_of_close(5), 3.0);
+    assert_eq!(no_input, Err(WebError::NoSuchInput(gone)), "no input");
+    let zero = session.add_indicator(SMA, feed, &sma_of_close(0), 3.0);
+    assert!(
+        matches!(&zero, Err(WebError::Node(error)) if error.message == "a period of 0"),
+        "{zero:?}"
+    );
+    let unfit = session.add_indicator(SMA, point_feed, &sma_of_close(5), 3.0);
+    assert!(
+        matches!(unfit, Err(WebError::Connect(_))),
+        "points have no close: {unfit:?}"
+    );
+    assert_eq!(
+        session.graph.descriptions().count(),
+        nodes,
+        "no node was added"
+    );
+    assert_eq!(session.last_step, Some(Timestamp(2_500_000)), "no step");
+}
+
+#[test]
+fn series_go_in_the_pane_asked_for() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 10), 1.0);
+    let gone = removed(&mut session, 2.0);
+    let lower = session.add_pane(0.5).unwrap();
+    assert_ne!(lower, Session::TOP_PANE, "a new pane");
+    let close = Settings::new().with("column", "close");
+    let id = session.add_series(LINE, feed, lower, &close).unwrap();
+    let placed = session.graph.series(id).unwrap();
+    assert_eq!(placed.placements.len(), 1, "one placement");
+    let placement = placed.placements.first().unwrap();
+    assert_eq!(placement.pane, lower, "in the lower pane");
+    let axis = session
+        .chart
+        .panes
+        .pane(lower)
+        .unwrap()
+        .axes
+        .first()
+        .unwrap()
+        .id;
+    assert_eq!(placement.axis, axis, "on its axis");
+    assert_eq!(placement.chart, session.chart_id, "on the session's chart");
+    assert_eq!(placed.inputs, [feed.output(0)], "reading the feed");
+    assert_eq!(placed.kind, LINE, "of the kind asked for");
+    assert_eq!(
+        decode_settings(&placed.settings),
+        Ok(close.clone()),
+        "with its settings"
+    );
+
+    let cases = [
+        (
+            session.add_series(LINE, gone, lower, &close),
+            WebError::NoSuchInput(gone),
+            "no input",
+        ),
+        (
+            session.add_series(LINE, feed, PaneId(77), &close),
+            WebError::NoSuchPane(PaneId(77)),
+            "no pane",
+        ),
+    ];
+    for (refused, error, case) in cases {
+        assert_eq!(refused, Err(error), "{case}");
+    }
+    assert_eq!(
+        session.add_pane(0.0),
+        Err(WebError::Layout(LayoutError::InvalidHeight)),
+        "a pane needs a height"
+    );
+}
+
+#[test]
+fn a_series_of_a_kind_the_package_lacks_is_reported_once() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 3), 1.0);
+    let id = session
+        .add_series("chart.renko", feed, Session::TOP_PANE, &Settings::new())
+        .unwrap();
+    let events = session.draw().events;
+    assert_eq!(
+        events,
+        [Event::Error(format!(
+            "{id}: the app has no series of kind `chart.renko`"
+        ))],
+        "reported"
+    );
+    assert_eq!(session.draw().events, [], "once");
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "the sizes are exact")]
+fn a_size_is_finite_and_not_below_zero() {
+    let mut session = session();
+    for (width, height) in [(-1.0, 10.0), (10.0, f64::NAN), (f64::INFINITY, 10.0)] {
+        let refused = session.set_size(width, height);
+        let Err(WebError::BadSize {
+            width: refused_width,
+            height: refused_height,
+        }) = refused
+        else {
+            panic!("{width} by {height}: {refused:?}");
+        };
+        assert_eq!(
+            (refused_width.to_bits(), refused_height.to_bits()),
+            (width.to_bits(), height.to_bits()),
+            "{width} by {height}: the size given"
+        );
+    }
+    assert_eq!(session.area.x.max(), 400.0, "the size stays");
+    session.set_size(0.0, 0.0).unwrap();
+    assert_eq!(
+        (session.area.x.max(), session.area.y.max()),
+        (0.0, 0.0),
+        "nothing is a size"
+    );
+}
+
+#[test]
+fn locale_and_zone_come_from_the_page() {
+    let mut session = session();
+    let zone = ZoneOffsets::new(3600, Vec::new()).unwrap();
+    assert!(session.set_zone(zone.clone()), "a new zone");
+    assert!(!session.set_zone(zone), "the same zone");
+    let locale = Locale {
+        decimal_separator: ',',
+        ..Locale::default()
+    };
+    assert!(session.set_locale(locale.clone()), "a new locale");
+    assert!(!session.set_locale(locale), "the same locale");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one theme through each of its settings"
+)]
+fn a_theme_stack_draws_and_returns_its_warnings() {
+    let mut session = session();
+    let base = ThemeText {
+        name: "achart",
+        text: "color.up = \"#00ff00\"\ncolour.down = \"#ff0000\"",
+    };
+    let page = ThemeText {
+        name: "page",
+        text: "base = \"achart\"\n[light]\ncolor.background = \"#ffffff\"",
+    };
+    let warnings = session.set_theme(&[base, page]).unwrap();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let warning = warnings.first().unwrap();
+    assert_eq!(warning.layer, Some(0), "the bottom layer");
+    assert_eq!(
+        warning.message,
+        "`colour.down` isn't a token, so it is skipped"
+    );
+    assert_eq!(
+        session.theme().color(ColorToken::Up),
+        Color::rgb(0, 255, 0),
+        "its colour"
+    );
+    assert_eq!(session.theme().mode(), Mode::Dark, "the default mode");
+    let dark_background = session.theme().color(ColorToken::Background);
+
+    // The base's light background leaves too little contrast for the layer's green.
+    let light_warnings = session.set_mode(Mode::Light);
+    assert_eq!(
+        light_warnings.first(),
+        Some(warning),
+        "the warnings again: {light_warnings:?}"
+    );
+    assert!(
+        light_warnings
+            .iter()
+            .any(|warning| warning.token == Some(ColorToken::Up.into()) && warning.layer.is_none()),
+        "the green on white: {light_warnings:?}"
+    );
+    assert_eq!(session.theme().mode(), Mode::Light, "light");
+    assert_eq!(
+        session.theme().color(ColorToken::Background),
+        Color::rgb(255, 255, 255),
+        "the light section"
+    );
+    assert_ne!(
+        dark_background,
+        Color::rgb(255, 255, 255),
+        "not in dark mode"
+    );
+
+    assert_eq!(
+        session.set_reduced_motion(true),
+        light_warnings,
+        "the warnings again"
+    );
+    assert_eq!(session.theme().motion(MotionToken::Normal), 0, "no motion");
+    session.set_reduced_motion(false);
+    assert!(
+        session.theme().motion(MotionToken::Normal) > 0,
+        "motion again"
+    );
+
+    let theme = session.theme().clone();
+    let unknown = ThemeText {
+        name: "page",
+        text: "base = \"stone\"",
+    };
+    assert_eq!(
+        session.set_theme(&[unknown]),
+        Err(WebError::Theme(ThemeError::Base {
+            layer: 0,
+            base: "stone".into()
+        })),
+        "a base the page doesn't have"
+    );
+    assert_eq!(session.theme(), &theme, "the theme stays");
+    assert_eq!(
+        session.set_theme(&[]),
+        Ok(Vec::new()),
+        "no layers, no warnings"
+    );
+}
+
+#[test]
+fn errors_say_what_was_refused() {
+    let first = add_bars(&mut session(), &bars(0, 1), 1.0);
+    let cases = [
+        (
+            WebError::Feed(FeedError::NoLastRow),
+            "the feed has no last row to update",
+        ),
+        (
+            WebError::NoSuchFeed(first),
+            "node 0 isn't a feed of this chart",
+        ),
+        (
+            WebError::NoSuchInput(first),
+            "the chart has no node 0 to read",
+        ),
+        (
+            WebError::UnknownKind("achart.rsi".into()),
+            "the chart has no node of kind `achart.rsi`; a plugin's kind needs the full engine",
+        ),
+        (
+            WebError::Node(NodeError {
+                message: "a period of 0".into(),
+            }),
+            "couldn't build the node: a period of 0",
+        ),
+        (WebError::NoSuchPane(PaneId(5)), "the chart has no pane 5"),
+        (
+            WebError::Layout(LayoutError::InvalidHeight),
+            &LayoutError::InvalidHeight.to_string(),
+        ),
+        (WebError::SettingsTooLarge, "the settings are too large"),
+        (
+            WebError::BadSize {
+                width: -1.0,
+                height: 2.0,
+            },
+            "a chart can't be -1 by 2 pixels: a size is a finite number, at least 0",
+        ),
+        (
+            WebError::Theme(ThemeError::Base {
+                layer: 1,
+                base: "x".into(),
+            }),
+            "theme layer 1 builds on `x`, which is neither the built-in theme the stack lies on \
+             nor a layer below it",
+        ),
+        (WebError::Graph("refused".into()), "refused"),
+    ];
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message, "{error:?}");
+    }
+}
+
+#[test]
+fn a_session_shows_its_chart_and_feeds_when_debugged() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 1), 1.0);
+    let debugged = format!("{session:?}");
+    assert!(debugged.starts_with("Session { chart: "), "{debugged}");
+    assert!(
+        debugged.contains(&format!("feeds: [{feed:?}]")),
+        "{debugged}"
+    );
+}
