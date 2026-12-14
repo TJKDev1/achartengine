@@ -81,4 +81,5 @@
   - [0072: The desktop host's network: blocking clients on worker threads](adr/0072-desktop-network-backends.md)
   - [0073: Settings and declared settings schemas live in achart-core, their encoding in achart-abi](adr/0073-settings-types-in-core.md)
   - [0074: A local control channel for developer tools](adr/0074-developer-control-channel.md)
+  - [0075: The host draws the command palette, and plugins feed it through contracts](adr/0075-command-palette.md)
   - [Template](adr/0000-template.md)
