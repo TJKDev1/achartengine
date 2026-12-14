@@ -91,6 +91,199 @@ fn settings_that_dont_fit_are_refused_and_nothing_changes() {
     assert!(!path.exists());
 }
 
+/// Settings no page shows: a list of plugin ids, kept apart from [`APP`].
+const PINS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Picker",
+        fields: &[StaticField::text("picker.pinned", "Pinned", "")],
+    }],
+};
+
+/// The `[app]` lines of the file at `path`, in the order the file holds them.
+fn app_lines(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap();
+    text.lines()
+        .skip_while(|line| *line != "[app]")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn one_app_setting_is_written_alone_and_reset_alone() {
+    let folder = empty_folder("prefs-one-value");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 1\n[app]\nnewer = 3\nmode = \"dark\"\n").unwrap();
+    let (app, pins) = (APP.to_schema(), PINS.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap();
+    assert_eq!(
+        app_lines(&path),
+        [
+            "mode = \"dark\"",
+            "newer = 3",
+            "\"picker.pinned\" = \"src.kraken\""
+        ],
+        "a set writes no defaults and keeps a newer version's setting"
+    );
+    assert_eq!(
+        preferences.app(&pins).str("picker.pinned"),
+        Ok("src.kraken"),
+        "a set is read back at once"
+    );
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(
+        reopened.app(&pins).str("picker.pinned"),
+        Ok("src.kraken"),
+        "a set reads back from the file"
+    );
+    assert_eq!(
+        preferences.app(&app).str("mode"),
+        Ok("dark"),
+        "a set leaves the other settings"
+    );
+
+    preferences.set_app_value(&app, "mode", "system").unwrap();
+    assert!(
+        app_lines(&path).contains(&"mode = \"system\"".to_owned()),
+        "a default the user picks is saved"
+    );
+    preferences.reset_app_value("mode").unwrap();
+    assert_eq!(
+        app_lines(&path),
+        ["newer = 3", "\"picker.pinned\" = \"src.kraken\""],
+        "a reset takes out only its setting"
+    );
+    assert_eq!(
+        preferences.app(&app).str("mode"),
+        Ok("system"),
+        "a reset setting reads as its default"
+    );
+    preferences.reset_app_value("newer").unwrap();
+    assert_eq!(
+        app_lines(&path),
+        ["\"picker.pinned\" = \"src.kraken\""],
+        "a reset takes out a setting no schema has"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_set_or_reset_that_changes_nothing_writes_nothing() {
+    let folder = empty_folder("prefs-one-value-same");
+    let path = folder.join("preferences.toml");
+    let pins = PINS.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap();
+    fs::remove_file(&path).unwrap();
+    preferences.reset_app_value("mode").unwrap();
+    assert!(!path.exists(), "a reset of what isn't saved writes nothing");
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap();
+    assert!(!path.exists(), "a set of the value saved writes nothing");
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.sample")
+        .unwrap();
+    assert!(path.exists(), "a set of another value writes");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_value_that_isnt_a_field_or_doesnt_fit_is_refused() {
+    let folder = empty_folder("prefs-one-value-invalid");
+    let path = folder.join("preferences.toml");
+    let app = APP.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    for (name, value, problem) in [
+        ("mode", Setting::from("sepia"), Problem::NotAnOption),
+        ("old", Setting::from(1_i64), Problem::Unknown),
+    ] {
+        let Err(PreferencesError::Invalid(invalid)) = preferences.set_app_value(&app, name, value)
+        else {
+            panic!("{name} was saved");
+        };
+        assert_eq!(
+            invalid.invalid,
+            [InvalidSetting {
+                name: name.into(),
+                problem
+            }],
+            "{name} is refused for what's wrong with it"
+        );
+    }
+    assert_eq!(
+        preferences,
+        Preferences::empty(&path),
+        "a refused value changes nothing"
+    );
+    assert!(!path.exists(), "a refused value writes nothing");
+}
+
+#[test]
+fn set_app_keeps_the_settings_of_other_schemas() {
+    let folder = empty_folder("prefs-other-schema");
+    let path = folder.join("preferences.toml");
+    let (app, pins) = (APP.to_schema(), PINS.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences
+        .set_app_value(&pins, "picker.pinned", "a b")
+        .unwrap();
+    preferences
+        .set_app(&app, app.defaults().with("grid", false))
+        .unwrap();
+    assert_eq!(
+        preferences.app(&pins).str("picker.pinned"),
+        Ok("a b"),
+        "set_app keeps another schema's setting"
+    );
+    assert_eq!(
+        preferences.app(&app).bool("grid"),
+        Ok(false),
+        "set_app saves its own"
+    );
+    let pages = preferences.pages(&app, []);
+    assert!(
+        pages[0]
+            .form
+            .sections
+            .iter()
+            .flat_map(|section| &section.entries)
+            .all(|entry| entry.field.name != "picker.pinned"),
+        "a schema the app doesn't pass to pages isn't shown"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn set_app_replaces_the_saved_settings_of_its_schema() {
+    let folder = empty_folder("prefs-same-schema");
+    let path = folder.join("preferences.toml");
+    let app = APP.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    preferences
+        .set_app(&app, app.defaults().with("mode", "light"))
+        .unwrap();
+    assert_eq!(
+        preferences.app(&app).str("mode"),
+        Ok("light"),
+        "the new value wins over the saved one"
+    );
+    assert_eq!(
+        Preferences::open(&path).unwrap().app(&app).str("mode"),
+        Ok("light"),
+        "and is what the file holds"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn saved_values_that_no_longer_fit_fall_back_to_defaults() {
     let folder = empty_folder("prefs-stale");

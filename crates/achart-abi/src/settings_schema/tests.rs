@@ -958,7 +958,7 @@ fn errors_name_the_setting_and_say_what_is_wrong() {
     };
     assert_eq!(
         both.to_string(),
-        "the setting `period` must be from 1 to 500; the setting `zebra` isn't a setting the plugin takes"
+        "the setting `period` must be from 1 to 500; the setting `zebra` isn't in the schema"
     );
     let cases = [
         (Problem::Missing, "is missing"),
