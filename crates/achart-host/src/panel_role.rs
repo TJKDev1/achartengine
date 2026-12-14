@@ -118,6 +118,10 @@ impl<P: Plugin> Plugin for SharedPlugin<P> {
 /// reload builds a new instance for the node, so the app builds a new `PluginPanel` on it too
 /// (#304).
 ///
+/// Each message's fuel and time go into the node's [`Meter`](crate::Meter), apart from its
+/// updates, which [`Meter::take_panel`](crate::Meter::take_panel) gives (#455). A message whose
+/// fuel couldn't be set never reached the plugin, and isn't recorded.
+///
 /// The plugin's own error answer, and an answer that doesn't decode or answers another
 /// request, fail only that message. A failed call (a trap, running out of fuel, passing the
 /// deadline, or a broken buffer) fails the plugin, so its node's next Update fails too, and the
@@ -259,12 +263,24 @@ impl<P: Plugin> PluginPanel<P> {
         let request = request
             .encode()
             .map_err(|_too_large| PanelCallError::TooLarge)?;
+        let meter = self.link.meter();
+        let started_at_tick = meter.read_clock();
         self.link.set_panel_message(Some(message));
-        let answer = self
-            .plugin
-            .set_fuel(self.fuel)
-            .and_then(|()| call_export(&mut self.plugin, &request));
+        let answer = self.plugin.set_fuel(self.fuel).map(|()| {
+            let answer = call_export(&mut self.plugin, &request);
+            // Read before the answer is checked, so a message that fails is recorded too. A
+            // failed call leaves the gauge unreadable, and the fuel unknown.
+            let left = self.plugin.fuel().ok();
+            (answer, left.map(|left| self.fuel.saturating_sub(left)))
+        });
         self.link.set_panel_message(None);
+        let answer = match answer {
+            Ok((answer, spent)) => {
+                meter.record_panel(message, started_at_tick, spent);
+                answer
+            }
+            Err(error) => Err(error),
+        };
         match PanelResponse::decode(&answer.map_err(PanelCallError::Failed)?) {
             Ok(PanelResponse::Error(message)) => Err(PanelCallError::Plugin(message)),
             Ok(response) => Ok(response),

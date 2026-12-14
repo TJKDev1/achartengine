@@ -1,6 +1,7 @@
 //! Measuring text with the shaper the renderer draws it with (ADR 0063).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use skrifa::Font;
@@ -13,8 +14,14 @@ use crate::text::{MAX_SIZE, Shaped, inter, shape_run};
 ///
 /// Every run is measured in Inter Regular, the one font the renderer has, whatever its font and
 /// weight say, until the renderer takes fonts from the app (#87).
+///
+/// Its [`generation`](Measure::generation) moves on with each
+/// [`next_generation`](Self::next_generation), which the host calls when the fonts or the scale
+/// it shapes with change, so a screen built with `achart-ui` measures its text again (ADR 0063).
 pub struct TextMeasurer {
     font: Font,
+    /// An atomic rather than a `Cell`, so the measurer stays `Sync`.
+    generation: AtomicU64,
 }
 
 // skrifa's `Font` has no `Debug`.
@@ -32,7 +39,17 @@ impl TextMeasurer {
     /// [`RendererError::FontUnreadable`] if the built-in font doesn't load.
     pub fn new() -> Result<Self, RendererError> {
         let font = inter().ok_or(RendererError::FontUnreadable)?;
-        Ok(Self { font })
+        Ok(Self {
+            font,
+            generation: AtomicU64::new(0),
+        })
+    }
+
+    /// Moves the generation on, after the fonts or the scale the host shapes text with changed,
+    /// such as a theme's font tokens or the window moving to a display with another scale
+    /// factor. What measured before may measure differently now.
+    pub fn next_generation(&self) {
+        let _previous = self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The font's ascent and descent at `size` pixels per em, both at least 0.
@@ -73,6 +90,10 @@ impl Measure for TextMeasurer {
             descent,
             boundaries,
         }
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
     }
 }
 
@@ -277,6 +298,15 @@ mod tests {
     fn debug_output_names_the_measurer() {
         let measurer = TextMeasurer::new().unwrap();
         assert_eq!(format!("{measurer:?}"), "TextMeasurer { .. }");
+    }
+
+    #[test]
+    fn the_generation_moves_on_when_asked() {
+        let measurer = TextMeasurer::new().unwrap();
+        assert_eq!(measurer.generation(), 0, "a new measurer");
+        measurer.next_generation();
+        measurer.next_generation();
+        assert_eq!(measurer.generation(), 2);
     }
 
     #[test]

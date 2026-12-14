@@ -78,12 +78,14 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::Tessellator
 pub struct achart_frontend_wgpu::TextMeasurer
 impl achart_frontend_wgpu::TextMeasurer
 pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
+pub fn achart_frontend_wgpu::TextMeasurer::next_generation(&self)
 impl achart_draw::text::Measure for achart_frontend_wgpu::TextMeasurer
+pub fn achart_frontend_wgpu::TextMeasurer::generation(&self) -> u64
 pub fn achart_frontend_wgpu::TextMeasurer::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
 impl core::fmt::Debug for achart_frontend_wgpu::TextMeasurer
 pub fn achart_frontend_wgpu::TextMeasurer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_frontend_wgpu::TextMeasurer
-impl core::marker::Freeze for achart_frontend_wgpu::TextMeasurer
+impl !core::marker::Freeze for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Move for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Send for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Sync for achart_frontend_wgpu::TextMeasurer

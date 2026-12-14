@@ -125,7 +125,7 @@ pub use manifest_section::{
     read_commands, read_manifest, read_services, read_settings_schema, with_section,
 };
 pub use memory::{Region, copy_in, copy_out};
-pub use meter::{Clock, Meter, Metered, Usage};
+pub use meter::{Clock, MessageUsage, Meter, Metered, PanelUsage, Usage};
 pub use net::{
     CannedEventStream, CannedNet, CannedSocket, HttpRequest, MAX_HTTP_RESPONSE_BYTES, NetBackend,
     RESERVED_HEADERS, Scheme, SentMessage, Url,

@@ -1,4 +1,5 @@
-//! What a node used in its latest update, for a profiler or a graph inspector (ADR 0034).
+//! What a node used in its latest update, and what a panel's messages used, for a profiler or a
+//! graph inspector (ADR 0034, ADR 0063).
 
 use achart_core::{Change, Context, Input, Node, NodeError, Schema, Timestamp};
 use alloc::boxed::Box;
@@ -6,6 +7,8 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
+
+use crate::link::PanelMessage;
 
 /// A wall clock the app gives a [`Meter`], in ticks of the app's choosing, such as nanoseconds
 /// since the app started. It must not go back.
@@ -33,7 +36,9 @@ pub struct Usage {
 /// clock. The app gets the new node's meter and gives it the clock again.
 ///
 /// A [`PluginNode`](crate::PluginNode) records into the meter of its
-/// [`NodeLink`](crate::NodeLink), and [`Metered`] records for any other node.
+/// [`NodeLink`](crate::NodeLink), and [`Metered`] records for any other node. A panel's
+/// [`PluginPanel`](crate::PluginPanel) records its Theme, View and Input messages into its node's
+/// meter too, apart from the updates: [`take_panel`](Self::take_panel) gives them.
 ///
 /// The wall time it measures stays here, as a diagnostic: no node, journal or output sees it,
 /// so a replay gives the same results with or without a clock. A meter holds one usage, so it
@@ -47,6 +52,63 @@ pub struct Meter {
 struct MeterState {
     clock: Option<Clock>,
     latest: Option<Usage>,
+    /// How many updates the meter recorded, taken or not.
+    updates: u64,
+    /// What the panel's messages used since the app last took it.
+    panel: Option<PanelUsage>,
+}
+
+/// What a panel's messages of one kind used since the app last took the [`PanelUsage`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MessageUsage {
+    /// How many messages of the kind the panel answered, or failed in.
+    pub count: u64,
+    /// The fuel they spent together, or `None` if the backend couldn't say for one of them.
+    pub fuel: Option<u64>,
+    /// How many ticks of the meter's [`Clock`] they took together, or `None` without a clock.
+    pub ticks: Option<u64>,
+    /// The ticks of the slowest of them, which an app compares with a budget such as ADR
+    /// 0070's 1 ms for a View, or `None` without a clock.
+    pub slowest: Option<u64>,
+}
+
+impl MessageUsage {
+    /// Adds one message that spent `fuel` and took `ticks`.
+    fn add(&mut self, fuel: Option<u64>, ticks: Option<u64>) {
+        let first = self.count == 0;
+        let sum = |total: Option<u64>, one: Option<u64>| {
+            if first {
+                one
+            } else {
+                total.zip(one).map(|(total, one)| total.saturating_add(one))
+            }
+        };
+        self.fuel = sum(self.fuel, fuel);
+        self.ticks = sum(self.ticks, ticks);
+        self.slowest = if first {
+            ticks
+        } else {
+            self.slowest
+                .zip(ticks)
+                .map(|(slowest, one)| slowest.max(one))
+        };
+        self.count = self.count.saturating_add(1);
+    }
+}
+
+/// What a panel's messages used since the app last took it from its node's [`Meter`], each kind
+/// apart: a View runs each time the panel is drawn again, and an Input with each event, while
+/// the node updates once a step (#455).
+///
+/// It holds totals, so it takes the same memory however long the app leaves it untaken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PanelUsage {
+    /// The Theme messages.
+    pub themes: MessageUsage,
+    /// The View messages.
+    pub views: MessageUsage,
+    /// The Input messages.
+    pub inputs: MessageUsage,
 }
 
 impl Meter {
@@ -68,13 +130,51 @@ impl Meter {
         self.state.borrow_mut().latest.take()
     }
 
+    /// How many updates the node ran since its meter was made, failed ones included. A panel's
+    /// host compares it with the count it last saw to tell whether a step updated the node, so
+    /// its last draw list may be stale (ADR 0063). Taking the usage doesn't change it.
+    #[must_use]
+    pub fn updates(&self) -> u64 {
+        self.state.borrow().updates
+    }
+
+    /// Returns what the panel's messages used since the last call and clears it, or `None` if
+    /// the panel answered no message since.
+    #[must_use]
+    pub fn take_panel(&self) -> Option<PanelUsage> {
+        self.state.borrow_mut().panel.take()
+    }
+
+    /// Records a panel's `message` that started when the clock read `started_at_tick` and spent
+    /// `fuel`.
+    pub(crate) fn record_panel(
+        &self,
+        message: PanelMessage,
+        started_at_tick: Option<u64>,
+        fuel: Option<u64>,
+    ) {
+        let ticks = started_at_tick
+            .zip(self.read_clock())
+            .map(|(started, ended)| ended.saturating_sub(started));
+        let mut state = self.state.borrow_mut();
+        let panel = state.panel.get_or_insert_with(PanelUsage::default);
+        let kind = match message {
+            PanelMessage::Theme => &mut panel.themes,
+            PanelMessage::View => &mut panel.views,
+            PanelMessage::Input => &mut panel.inputs,
+        };
+        kind.add(fuel, ticks);
+    }
+
     /// Records an update at `now` that started when the clock read `started_at_tick` and spent
     /// `fuel`.
     pub(crate) fn record(&self, now: Timestamp, started_at_tick: Option<u64>, fuel: Option<u64>) {
         let ticks = started_at_tick
             .zip(self.read_clock())
             .map(|(started, ended)| ended.saturating_sub(started));
-        self.state.borrow_mut().latest = Some(Usage { now, fuel, ticks });
+        let mut state = self.state.borrow_mut();
+        state.latest = Some(Usage { now, fuel, ticks });
+        state.updates = state.updates.saturating_add(1);
     }
 
     /// The clock's ticks now, or `None` without a clock. An update reads it as it starts and
@@ -92,6 +192,8 @@ impl fmt::Debug for Meter {
         f.debug_struct("Meter")
             .field("clock", &state.clock.is_some())
             .field("latest", &state.latest)
+            .field("updates", &state.updates)
+            .field("panel", &state.panel)
             .finish()
     }
 }
