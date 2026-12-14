@@ -26,6 +26,7 @@ use core::marker::PhantomData;
 
 use achart_abi::manifest::Orders;
 use achart_abi::{CallValue, HostRequest, HostResponse};
+use achart_draw::text::{Measure, Metrics, Run};
 
 pub use achart_abi::{
     ErrorKind, HostError, HttpMethod, HttpResponse, KeyForm, LogLevel, MacAlgorithm, MessagePart,
@@ -60,6 +61,40 @@ pub fn log(level: LogLevel, message: &str) {
 thread_local! {
     /// What Init said the plugin was granted.
     static GRANTED_ORDERS: Cell<Option<Orders>> = const { Cell::new(None) };
+}
+
+/// Measures `run` as the host's frontend draws it, for a panel's layout, its carets and
+/// hit-testing in its text (ADR 0063). It needs no permission.
+///
+/// The host answers during a panel's Theme, View and Input, and refuses the call as
+/// [`ErrorKind::Denied`] in a node's update or while it builds, so a node's outputs can't depend
+/// on the fonts of the machine. A panel usually measures through [`Measurer`] instead.
+///
+/// # Errors
+///
+/// The host's refusal, or [`ErrorKind::Malformed`] for an answer that doesn't decode.
+pub fn measure_text(run: &Run<'_>) -> Result<Metrics, HostError> {
+    value(&HostRequest::MeasureText(*run))
+}
+
+/// Measures text through the host, with [`measure_text`], so a panel and `achart-ui` lay out
+/// the same in a plugin as in a native host (ADR 0063). A run the host doesn't measure, such
+/// as one measured outside a panel's messages, or natively, where there's no host, gives
+/// `Metrics::default()`, as [`Metrics`] says for a run that can't be measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Measurer;
+
+impl Measure for Measurer {
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        within(measure_text(run).unwrap_or_default(), run.content.len())
+    }
+}
+
+/// `metrics` without the boundaries past `len` bytes. A host's measurer is trusted, but an
+/// offset past the run would make a caret slice outside its text.
+fn within(mut metrics: Metrics, len: usize) -> Metrics {
+    metrics.boundaries.retain(|boundary| boundary.offset <= len);
+    metrics
 }
 
 /// The orders the user granted this plugin, or `None` without the `orders` permission
@@ -152,6 +187,9 @@ fn start_pending(request: &HostRequest<'_>, kind: results::Kind) -> Result<u64, 
         HostResponse::Done => Err(malformed(
             "the host answered a call that needs I/O with Done".into(),
         )),
+        HostResponse::Value(_) => Err(malformed(
+            "the host answered a call that needs I/O with a value".into(),
+        )),
     }
 }
 
@@ -162,6 +200,21 @@ fn finish(request: &HostRequest<'_>) -> Result<(), HostError> {
         HostResponse::Error(error) => Err(error),
         HostResponse::Pending { .. } => Err(malformed(
             "the host answered a call it should finish at once with Pending".into(),
+        )),
+        HostResponse::Value(_) => Err(malformed(
+            "the host answered a call it should finish with a value".into(),
+        )),
+    }
+}
+
+/// Makes a call the host answers at once with a value of type `T`, or a refusal.
+fn value<T: CallValue>(request: &HostRequest<'_>) -> Result<T, HostError> {
+    match ask(request)? {
+        HostResponse::Value(bytes) => T::decode(&bytes)
+            .map_err(|error| malformed(format!("couldn't decode the call's value: {error}"))),
+        HostResponse::Error(error) => Err(error),
+        HostResponse::Done | HostResponse::Pending { .. } => Err(malformed(
+            "the host answered a call for a value without one".into(),
         )),
     }
 }

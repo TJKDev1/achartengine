@@ -3,6 +3,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
+use achart_draw::text::{Boundary, Metrics};
+
 use super::CallValue;
 use crate::DecodeError;
 use crate::ServiceRequest;
@@ -145,4 +147,73 @@ fn bytes_after_a_value_are_refused() {
         Vec::<String>::decode(&[0x90, 0]),
         Err(DecodeError::TrailingBytes { at: 1 })
     );
+}
+
+fn metrics(offsets: &[usize]) -> Metrics {
+    Metrics {
+        advance: 21.5,
+        ascent: 9.0,
+        descent: 3.25,
+        boundaries: offsets
+            .iter()
+            .zip([0.0, 6.5, 13.0, 21.5])
+            .map(|(&offset, x)| Boundary { offset, x })
+            .collect(),
+    }
+}
+
+#[test]
+fn metrics_round_trip() {
+    round_trip(&Metrics::default());
+    round_trip(&metrics(&[0, 1, 3, 4]));
+}
+
+#[test]
+fn the_metrics_layout_is_fixed() {
+    let value = Metrics {
+        advance: 1.0,
+        ascent: 2.0,
+        descent: 0.0,
+        boundaries: vec![Boundary { offset: 3, x: 1.0 }],
+    };
+    let f32 = |value: f32| {
+        let mut bytes = vec![0xca];
+        bytes.extend(value.to_be_bytes());
+        bytes
+    };
+    let mut expected = vec![0x94];
+    expected.extend(f32(1.0));
+    expected.extend(f32(2.0));
+    expected.extend(f32(0.0));
+    expected.extend([0x91, 0x92, 3]);
+    expected.extend(f32(1.0));
+    assert_eq!(value.encode().unwrap(), expected);
+}
+
+#[test]
+fn boundaries_whose_offsets_dont_rise_are_refused() {
+    let at = |value: &Metrics| {
+        // The first boundary starts after the array, the three f32s and the list's length.
+        let first = 1 + 3 * 5 + 1;
+        let bytes = value.encode().unwrap();
+        Metrics::decode(&bytes).map_err(|error| match error {
+            DecodeError::Malformed { expected, at } => (expected, at - first),
+            other @ (DecodeError::InvalidDataset(_) | DecodeError::TrailingBytes { .. }) => {
+                panic!("{other:?}")
+            }
+        })
+    };
+    let expected = "a boundary's offset: past the one before";
+    // Each boundary is 1 + 1 + 5 bytes: an array, an offset under 128 and an f32.
+    assert_eq!(
+        at(&metrics(&[0, 1, 1, 4])),
+        Err((expected, 2 * 7 + 1)),
+        "a repeat"
+    );
+    assert_eq!(
+        at(&metrics(&[0, 3, 2, 4])),
+        Err((expected, 2 * 7 + 1)),
+        "a fall"
+    );
+    assert!(at(&metrics(&[5, 6, 7, 8])).is_ok(), "any first offset");
 }

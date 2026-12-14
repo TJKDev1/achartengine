@@ -1,4 +1,5 @@
 pub mod achart_host
+pub use achart_host::Boundary
 pub use achart_host::ChartPoint
 pub use achart_host::Chord
 pub use achart_host::ChordKey
@@ -12,11 +13,14 @@ pub use achart_host::Keybinding
 pub use achart_host::LogLevel
 pub use achart_host::MAX_HOST_CALL_BYTES
 pub use achart_host::MacAlgorithm
+pub use achart_host::Measure
 pub use achart_host::MenuContext
 pub use achart_host::MenuEntry
 pub use achart_host::MessagePart
+pub use achart_host::Metrics
 pub use achart_host::Needed
 pub use achart_host::Provided
+pub use achart_host::Run
 pub use achart_host::SecretPlace
 pub use achart_host::SecretUse
 pub use achart_host::Services
@@ -29,6 +33,7 @@ pub use achart_host::Version
 pub use achart_host::VersionRange
 pub use achart_host::catalog
 pub use achart_host::manifest
+pub use achart_host::panel
 pub use achart_host::settings_schema
 pub use achart_host::topics
 pub enum achart_host::ArmState
@@ -162,6 +167,31 @@ impl core::marker::Unpin for achart_host::NeedProblem
 impl core::marker::UnsafeUnpin for achart_host::NeedProblem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NeedProblem
 impl core::panic::unwind_safe::UnwindSafe for achart_host::NeedProblem
+pub enum achart_host::PanelCallError
+pub achart_host::PanelCallError::Answer(alloc::string::String)
+pub achart_host::PanelCallError::Failed(achart_host::PluginError)
+pub achart_host::PanelCallError::Plugin(alloc::string::String)
+pub achart_host::PanelCallError::TooLarge
+impl core::clone::Clone for achart_host::PanelCallError
+pub fn achart_host::PanelCallError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::PanelCallError
+impl core::cmp::PartialEq for achart_host::PanelCallError
+pub fn achart_host::PanelCallError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::PanelCallError
+impl core::fmt::Debug for achart_host::PanelCallError
+pub fn achart_host::PanelCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::PanelCallError
+pub fn achart_host::PanelCallError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::PanelCallError
+impl core::marker::Forget for achart_host::PanelCallError
+impl core::marker::Freeze for achart_host::PanelCallError
+impl core::marker::Move for achart_host::PanelCallError
+impl core::marker::Send for achart_host::PanelCallError
+impl core::marker::Sync for achart_host::PanelCallError
+impl core::marker::Unpin for achart_host::PanelCallError
+impl core::marker::UnsafeUnpin for achart_host::PanelCallError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PanelCallError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::PanelCallError
 pub enum achart_host::PluginError
 pub achart_host::PluginError::Abi(alloc::string::String)
 pub achart_host::PluginError::DeadlineExceeded
@@ -764,6 +794,7 @@ pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::with_bus(self, achart_host::Bus) -> Self
 pub fn achart_host::HostServices::with_commands(self, &str, achart_abi::commands::Commands) -> Self
+pub fn achart_host::HostServices::with_measure(self, alloc::rcs::rc::Rc<dyn achart_draw::text::Measure>) -> Self
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
 pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
 pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
@@ -1110,6 +1141,25 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::Ref
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::PluginPanel<P>
+impl<P: achart_host::Plugin> achart_host::PluginPanel<P>
+pub fn achart_host::PluginPanel<P>::failed(&self) -> core::option::Option<achart_host::PluginError>
+pub fn achart_host::PluginPanel<P>::input(&mut self, achart_abi::panel::Event) -> core::result::Result<achart_abi::panel::Handled, achart_host::PanelCallError>
+pub fn achart_host::PluginPanel<P>::new(achart_host::SharedPlugin<P>, achart_host::NodeLink, u64) -> Self
+pub fn achart_host::PluginPanel<P>::set_view_deadline(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::PluginPanel<P>::theme(&mut self, achart_abi::panel::ThemeValues) -> core::result::Result<(), achart_host::PanelCallError>
+pub fn achart_host::PluginPanel<P>::view(&mut self, achart_abi::panel::View) -> core::result::Result<achart_abi::panel::Viewed, achart_host::PanelCallError>
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginPanel<P>
+pub fn achart_host::PluginPanel<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginPanel<P>
+impl<P> core::marker::Freeze for achart_host::PluginPanel<P> where achart_host::SharedPlugin<P>: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::PluginPanel<P>
+impl<P> !core::marker::Send for achart_host::PluginPanel<P>
+impl<P> !core::marker::Sync for achart_host::PluginPanel<P>
+impl<P> core::marker::Unpin for achart_host::PluginPanel<P> where achart_host::SharedPlugin<P>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginPanel<P> where achart_host::SharedPlugin<P>: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginPanel<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPanel<P>
 pub struct achart_host::PluginSeries<P>
 impl<P: achart_host::Plugin> achart_host::PluginSeries<P>
 pub fn achart_host::PluginSeries<P>::bind(&mut self, &[u8], &[achart_core::schema::Schema]) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError>
@@ -1311,6 +1361,30 @@ impl<'a> core::marker::Unpin for achart_host::SettingsForm<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_host::SettingsForm<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_host::SettingsForm<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_host::SettingsForm<'a>
+pub struct achart_host::SharedPlugin<P>(_)
+impl<P> achart_host::SharedPlugin<P>
+pub fn achart_host::SharedPlugin<P>::failed(&self) -> core::option::Option<achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::new(P) -> Self
+impl<P: achart_host::Plugin> achart_host::Plugin for achart_host::SharedPlugin<P>
+pub fn achart_host::SharedPlugin<P>::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::write(&mut self, u32, &[u8]) -> core::result::Result<(), achart_host::PluginError>
+impl<P> core::clone::Clone for achart_host::SharedPlugin<P>
+pub fn achart_host::SharedPlugin<P>::clone(&self) -> Self
+impl<P> core::fmt::Debug for achart_host::SharedPlugin<P>
+pub fn achart_host::SharedPlugin<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::SharedPlugin<P>
+impl<P> core::marker::Freeze for achart_host::SharedPlugin<P> where alloc::rcs::rc::Rc<Shared<P>>: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::SharedPlugin<P>
+impl<P> !core::marker::Send for achart_host::SharedPlugin<P>
+impl<P> !core::marker::Sync for achart_host::SharedPlugin<P>
+impl<P> core::marker::Unpin for achart_host::SharedPlugin<P> where alloc::rcs::rc::Rc<Shared<P>>: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::SharedPlugin<P> where alloc::rcs::rc::Rc<Shared<P>>: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::SharedPlugin<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::SharedPlugin<P>
 pub struct achart_host::SocketEvents
 impl achart_host::SocketEvents
 pub fn achart_host::SocketEvents::closed(self, u16, &str)
@@ -1510,6 +1584,7 @@ pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LAYER_BYTES: usize
 pub const achart_host::MAX_LOG_BYTES: usize
 pub const achart_host::MAX_LOG_LINES: usize
+pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
@@ -1542,8 +1617,16 @@ pub trait achart_host::Plugin
 pub fn achart_host::Plugin::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
 pub fn achart_host::Plugin::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
 pub fn achart_host::Plugin::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::Plugin::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
 pub fn achart_host::Plugin::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
 pub fn achart_host::Plugin::write(&mut self, u32, &[u8]) -> core::result::Result<(), achart_host::PluginError>
+impl<P: achart_host::Plugin> achart_host::Plugin for achart_host::SharedPlugin<P>
+pub fn achart_host::SharedPlugin<P>::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::fuel(&self) -> core::result::Result<u64, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::PluginError>
+pub fn achart_host::SharedPlugin<P>::write(&mut self, u32, &[u8]) -> core::result::Result<(), achart_host::PluginError>
 pub trait achart_host::Runtime
 pub type achart_host::Runtime::Module
 pub type achart_host::Runtime::Plugin<H: achart_host::HostCall + 'static>: achart_host::Plugin

@@ -56,6 +56,23 @@ pub struct NodeLink {
     /// Whether the host is reading a catalog's ports from Init, while it refuses every call
     /// except a log or a forget, so checking the source has no effect outside the plugin.
     probing: Rc<Cell<bool>>,
+    /// The panel message the plugin is answering, which decides the host calls it may make
+    /// (ADR 0063).
+    panel_message: Rc<Cell<Option<PanelMessage>>>,
+    /// The licence of what the node read by its last Update, which a panel's Input lends its
+    /// host calls. `None` before Init, or when the last update's context didn't know it.
+    last_read: Rc<Cell<Option<Licence>>>,
+}
+
+/// A message the host sends a panel between steps (ADR 0063).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelMessage {
+    /// The theme's lengths and durations.
+    Theme,
+    /// A request for the panel's draw list.
+    View,
+    /// An input event.
+    Input,
 }
 
 impl NodeLink {
@@ -166,6 +183,24 @@ impl NodeLink {
 
     pub(crate) fn set_probing(&self, probing: bool) {
         self.probing.set(probing);
+    }
+
+    /// The panel message the plugin is answering now, or `None` outside one.
+    pub(crate) fn panel_message(&self) -> Option<PanelMessage> {
+        self.panel_message.get()
+    }
+
+    pub(crate) fn set_panel_message(&self, message: Option<PanelMessage>) {
+        self.panel_message.set(message);
+    }
+
+    /// The licence of what the node read by its last Update or Init.
+    pub(crate) fn last_read(&self) -> Option<Licence> {
+        self.last_read.get()
+    }
+
+    pub(crate) fn set_last_read(&self, licence: Option<Licence>) {
+        self.last_read.set(licence);
     }
 }
 

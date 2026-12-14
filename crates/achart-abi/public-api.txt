@@ -828,6 +828,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Permissio
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Permission
 pub enum achart_abi::manifest::Role
 pub achart_abi::manifest::Role::Compute
+pub achart_abi::manifest::Role::Panel
 pub achart_abi::manifest::Role::Series
 pub achart_abi::manifest::Role::Sink
 pub achart_abi::manifest::Role::Tool
@@ -934,6 +935,235 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManife
 pub const achart_abi::manifest::MAX_ID_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub mod achart_abi::panel
+pub enum achart_abi::panel::Cursor
+pub achart_abi::panel::Cursor::Arrow
+pub achart_abi::panel::Cursor::Hand
+pub achart_abi::panel::Cursor::ResizeLeftRight
+pub achart_abi::panel::Cursor::ResizeUpDown
+pub achart_abi::panel::Cursor::Text
+impl core::clone::Clone for achart_abi::panel::Cursor
+pub fn achart_abi::panel::Cursor::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::panel::Cursor
+impl core::cmp::PartialEq for achart_abi::panel::Cursor
+pub fn achart_abi::panel::Cursor::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::panel::Cursor
+pub fn achart_abi::panel::Cursor::default() -> Self
+impl core::fmt::Debug for achart_abi::panel::Cursor
+pub fn achart_abi::panel::Cursor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::panel::Cursor
+impl core::marker::StructuralPartialEq for achart_abi::panel::Cursor
+impl core::marker::Forget for achart_abi::panel::Cursor
+impl core::marker::Freeze for achart_abi::panel::Cursor
+impl core::marker::Move for achart_abi::panel::Cursor
+impl core::marker::Send for achart_abi::panel::Cursor
+impl core::marker::Sync for achart_abi::panel::Cursor
+impl core::marker::Unpin for achart_abi::panel::Cursor
+impl core::marker::UnsafeUnpin for achart_abi::panel::Cursor
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Cursor
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Cursor
+pub enum achart_abi::panel::Event
+pub achart_abi::panel::Event::Input(achart_draw::input::Input)
+pub achart_abi::panel::Event::Text(achart_draw::input::TextEvent)
+impl core::clone::Clone for achart_abi::panel::Event
+pub fn achart_abi::panel::Event::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::Event
+pub fn achart_abi::panel::Event::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::Event
+pub fn achart_abi::panel::Event::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::Event
+impl core::marker::Forget for achart_abi::panel::Event
+impl core::marker::Freeze for achart_abi::panel::Event
+impl core::marker::Move for achart_abi::panel::Event
+impl core::marker::Send for achart_abi::panel::Event
+impl core::marker::Sync for achart_abi::panel::Event
+impl core::marker::Unpin for achart_abi::panel::Event
+impl core::marker::UnsafeUnpin for achart_abi::panel::Event
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Event
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Event
+pub enum achart_abi::panel::PanelRequest
+pub achart_abi::panel::PanelRequest::Input(achart_abi::panel::Event)
+pub achart_abi::panel::PanelRequest::Theme(achart_abi::panel::ThemeValues)
+pub achart_abi::panel::PanelRequest::View(achart_abi::panel::View)
+impl achart_abi::panel::PanelRequest
+pub fn achart_abi::panel::PanelRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::panel::PanelRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::panel::PanelRequest::is_panel_request(&[u8]) -> bool
+impl core::clone::Clone for achart_abi::panel::PanelRequest
+pub fn achart_abi::panel::PanelRequest::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::PanelRequest
+pub fn achart_abi::panel::PanelRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::PanelRequest
+pub fn achart_abi::panel::PanelRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::PanelRequest
+impl core::marker::Forget for achart_abi::panel::PanelRequest
+impl core::marker::Freeze for achart_abi::panel::PanelRequest
+impl core::marker::Move for achart_abi::panel::PanelRequest
+impl core::marker::Send for achart_abi::panel::PanelRequest
+impl core::marker::Sync for achart_abi::panel::PanelRequest
+impl core::marker::Unpin for achart_abi::panel::PanelRequest
+impl core::marker::UnsafeUnpin for achart_abi::panel::PanelRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::PanelRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::PanelRequest
+pub enum achart_abi::panel::PanelResponse
+pub achart_abi::panel::PanelResponse::Done
+pub achart_abi::panel::PanelResponse::Error(alloc::string::String)
+pub achart_abi::panel::PanelResponse::Handled(achart_abi::panel::Handled)
+pub achart_abi::panel::PanelResponse::Viewed(achart_abi::panel::Viewed)
+impl achart_abi::panel::PanelResponse
+pub fn achart_abi::panel::PanelResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::panel::PanelResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl core::clone::Clone for achart_abi::panel::PanelResponse
+pub fn achart_abi::panel::PanelResponse::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::PanelResponse
+pub fn achart_abi::panel::PanelResponse::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::PanelResponse
+pub fn achart_abi::panel::PanelResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::PanelResponse
+impl core::marker::Forget for achart_abi::panel::PanelResponse
+impl core::marker::Freeze for achart_abi::panel::PanelResponse
+impl core::marker::Move for achart_abi::panel::PanelResponse
+impl core::marker::Send for achart_abi::panel::PanelResponse
+impl core::marker::Sync for achart_abi::panel::PanelResponse
+impl core::marker::Unpin for achart_abi::panel::PanelResponse
+impl core::marker::UnsafeUnpin for achart_abi::panel::PanelResponse
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::PanelResponse
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::PanelResponse
+pub struct achart_abi::panel::Handled
+pub achart_abi::panel::Handled::cursor: achart_abi::panel::Cursor
+pub achart_abi::panel::Handled::redraw: bool
+pub achart_abi::panel::Handled::used: bool
+pub achart_abi::panel::Handled::wake: bool
+impl core::clone::Clone for achart_abi::panel::Handled
+pub fn achart_abi::panel::Handled::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::panel::Handled
+impl core::cmp::PartialEq for achart_abi::panel::Handled
+pub fn achart_abi::panel::Handled::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::panel::Handled
+pub fn achart_abi::panel::Handled::default() -> Self
+impl core::fmt::Debug for achart_abi::panel::Handled
+pub fn achart_abi::panel::Handled::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::panel::Handled
+impl core::marker::StructuralPartialEq for achart_abi::panel::Handled
+impl core::marker::Forget for achart_abi::panel::Handled
+impl core::marker::Freeze for achart_abi::panel::Handled
+impl core::marker::Move for achart_abi::panel::Handled
+impl core::marker::Send for achart_abi::panel::Handled
+impl core::marker::Sync for achart_abi::panel::Handled
+impl core::marker::Unpin for achart_abi::panel::Handled
+impl core::marker::UnsafeUnpin for achart_abi::panel::Handled
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Handled
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Handled
+pub struct achart_abi::panel::Popover
+pub achart_abi::panel::Popover::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_abi::panel::Popover::rect: achart_draw::Rect
+impl core::clone::Clone for achart_abi::panel::Popover
+pub fn achart_abi::panel::Popover::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::Popover
+pub fn achart_abi::panel::Popover::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::Popover
+pub fn achart_abi::panel::Popover::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::Popover
+impl core::marker::Forget for achart_abi::panel::Popover
+impl core::marker::Freeze for achart_abi::panel::Popover
+impl core::marker::Move for achart_abi::panel::Popover
+impl core::marker::Send for achart_abi::panel::Popover
+impl core::marker::Sync for achart_abi::panel::Popover
+impl core::marker::Unpin for achart_abi::panel::Popover
+impl core::marker::UnsafeUnpin for achart_abi::panel::Popover
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Popover
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Popover
+pub struct achart_abi::panel::TextArea
+pub achart_abi::panel::TextArea::caret: achart_draw::Rect
+pub achart_abi::panel::TextArea::field: achart_draw::Rect
+impl core::clone::Clone for achart_abi::panel::TextArea
+pub fn achart_abi::panel::TextArea::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::TextArea
+pub fn achart_abi::panel::TextArea::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::TextArea
+pub fn achart_abi::panel::TextArea::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::panel::TextArea
+impl core::marker::StructuralPartialEq for achart_abi::panel::TextArea
+impl core::marker::Forget for achart_abi::panel::TextArea
+impl core::marker::Freeze for achart_abi::panel::TextArea
+impl core::marker::Move for achart_abi::panel::TextArea
+impl core::marker::Send for achart_abi::panel::TextArea
+impl core::marker::Sync for achart_abi::panel::TextArea
+impl core::marker::Unpin for achart_abi::panel::TextArea
+impl core::marker::UnsafeUnpin for achart_abi::panel::TextArea
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::TextArea
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::TextArea
+pub struct achart_abi::panel::ThemeValues
+pub achart_abi::panel::ThemeValues::durations: alloc::vec::Vec<(alloc::string::String, u32)>
+pub achart_abi::panel::ThemeValues::lengths: alloc::vec::Vec<(alloc::string::String, f32)>
+pub achart_abi::panel::ThemeValues::plugin_durations: alloc::vec::Vec<(alloc::string::String, u32)>
+pub achart_abi::panel::ThemeValues::plugin_lengths: alloc::vec::Vec<(alloc::string::String, f32)>
+impl achart_abi::panel::ThemeValues
+pub fn achart_abi::panel::ThemeValues::lengths(&self) -> achart_draw::theme::lengths::Lengths
+pub fn achart_abi::panel::ThemeValues::of(&achart_draw::theme::Theme) -> Self
+impl core::clone::Clone for achart_abi::panel::ThemeValues
+pub fn achart_abi::panel::ThemeValues::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::ThemeValues
+pub fn achart_abi::panel::ThemeValues::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::panel::ThemeValues
+pub fn achart_abi::panel::ThemeValues::default() -> Self
+impl core::fmt::Debug for achart_abi::panel::ThemeValues
+pub fn achart_abi::panel::ThemeValues::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::ThemeValues
+impl core::marker::Forget for achart_abi::panel::ThemeValues
+impl core::marker::Freeze for achart_abi::panel::ThemeValues
+impl core::marker::Move for achart_abi::panel::ThemeValues
+impl core::marker::Send for achart_abi::panel::ThemeValues
+impl core::marker::Sync for achart_abi::panel::ThemeValues
+impl core::marker::Unpin for achart_abi::panel::ThemeValues
+impl core::marker::UnsafeUnpin for achart_abi::panel::ThemeValues
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::ThemeValues
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::ThemeValues
+pub struct achart_abi::panel::View
+pub achart_abi::panel::View::focused: bool
+pub achart_abi::panel::View::height: f32
+pub achart_abi::panel::View::step: u8
+pub achart_abi::panel::View::width: f32
+impl core::clone::Clone for achart_abi::panel::View
+pub fn achart_abi::panel::View::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::View
+pub fn achart_abi::panel::View::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::panel::View
+pub fn achart_abi::panel::View::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::panel::View
+impl core::marker::StructuralPartialEq for achart_abi::panel::View
+impl core::marker::Forget for achart_abi::panel::View
+impl core::marker::Freeze for achart_abi::panel::View
+impl core::marker::Move for achart_abi::panel::View
+impl core::marker::Send for achart_abi::panel::View
+impl core::marker::Sync for achart_abi::panel::View
+impl core::marker::Unpin for achart_abi::panel::View
+impl core::marker::UnsafeUnpin for achart_abi::panel::View
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::View
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::View
+pub struct achart_abi::panel::Viewed
+pub achart_abi::panel::Viewed::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_abi::panel::Viewed::popover: core::option::Option<achart_abi::panel::Popover>
+pub achart_abi::panel::Viewed::text_area: core::option::Option<achart_abi::panel::TextArea>
+pub achart_abi::panel::Viewed::title: alloc::string::String
+impl core::clone::Clone for achart_abi::panel::Viewed
+pub fn achart_abi::panel::Viewed::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::panel::Viewed
+pub fn achart_abi::panel::Viewed::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::panel::Viewed
+pub fn achart_abi::panel::Viewed::default() -> Self
+impl core::fmt::Debug for achart_abi::panel::Viewed
+pub fn achart_abi::panel::Viewed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::panel::Viewed
+impl core::marker::Forget for achart_abi::panel::Viewed
+impl core::marker::Freeze for achart_abi::panel::Viewed
+impl core::marker::Move for achart_abi::panel::Viewed
+impl core::marker::Send for achart_abi::panel::Viewed
+impl core::marker::Sync for achart_abi::panel::Viewed
+impl core::marker::Unpin for achart_abi::panel::Viewed
+impl core::marker::UnsafeUnpin for achart_abi::panel::Viewed
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::panel::Viewed
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::panel::Viewed
 pub mod achart_abi::services
 pub struct achart_abi::services::Needed
 pub achart_abi::services::Needed::name: alloc::string::String
@@ -1687,6 +1917,7 @@ pub achart_abi::HostRequest::Http::url: &'a str
 pub achart_abi::HostRequest::Log
 pub achart_abi::HostRequest::Log::level: achart_abi::LogLevel
 pub achart_abi::HostRequest::Log::message: &'a str
+pub achart_abi::HostRequest::MeasureText(achart_draw::text::Run<'a>)
 pub achart_abi::HostRequest::Publish
 pub achart_abi::HostRequest::Publish::message: &'a [u8]
 pub achart_abi::HostRequest::Publish::topic: &'a str
@@ -1715,7 +1946,6 @@ pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc:
 pub fn achart_abi::HostRequest<'a>::secrets(&self) -> core::option::Option<&[achart_abi::SecretUse<'a>]>
 impl<'a> core::clone::Clone for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::clone(&self) -> Self
-impl<'a> core::cmp::Eq for achart_abi::HostRequest<'a>
 impl<'a> core::cmp::PartialEq for achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::eq(&self, &Self) -> bool
 impl<'a> core::fmt::Debug for achart_abi::HostRequest<'a>
@@ -1735,6 +1965,7 @@ pub achart_abi::HostResponse::Done
 pub achart_abi::HostResponse::Error(achart_abi::HostError)
 pub achart_abi::HostResponse::Pending
 pub achart_abi::HostResponse::Pending::id: u64
+pub achart_abi::HostResponse::Value(alloc::vec::Vec<u8>)
 impl achart_abi::HostResponse
 pub fn achart_abi::HostResponse::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::HostResponse::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
@@ -2406,6 +2637,9 @@ pub fn achart_abi::SocketEvent::encode(&self) -> core::result::Result<alloc::vec
 impl achart_abi::CallValue for achart_abi::commands::Invocation
 pub fn achart_abi::commands::Invocation::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::commands::Invocation::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+impl achart_abi::CallValue for achart_draw::text::Metrics
+pub fn achart_draw::text::Metrics::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_draw::text::Metrics::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 impl achart_abi::CallValue for alloc::vec::Vec<alloc::string::String>
 pub fn alloc::vec::Vec<alloc::string::String>::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn alloc::vec::Vec<alloc::string::String>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

@@ -299,3 +299,33 @@ messages' types live in a `panel` module of `achart-abi`, which already depends 
   - #200 sends the theme lengths and durations through the Theme message.
   - #132 encodes the semantic tree and the accessibility actions.
   - #18, T7, builds the watchlist with `achart-ui` and a raw-canvas panel on these.
+
+## Amendment: the Theme message, the calls a panel may make, and an Input's licence (#300)
+
+Implementing the role settled three things the decision above left open.
+
+**Theme is four lists.** The request is `[9, lengths, durations, plugin lengths, plugin
+durations]`, each list `[[name, value], ...]`, lengths in pixels as `f32` and durations in
+milliseconds as integers. The engine's tokens go by the names theme files use and the plugin's by
+their short names, in lists apart, because a short name follows the rule for plugin ids and can
+be the same as an engine token's name: a plugin token called `space.medium` must not replace the
+engine's, which `achart_draw::theme::Lengths` keeps apart too. The shell reuses this message
+([ADR 0064](0064-shell-role.md)). The panel messages are types of their own in `achart-abi`,
+`PanelRequest` and `PanelResponse`, beside the compute messages rather than variants of them, so
+a plugin of another role doesn't link their codec.
+
+**Which calls a panel may make when.** A Theme is limited as a View is, to the log and measure
+calls: like a View it comes when the host needs a layout, not from the user. The measure call is
+answered during a Theme, a View and an Input, and refused as denied during Init, an Update and an
+`OutputsFor`, and from a plugin that isn't answering a panel message. A size that isn't a positive
+number is malformed, and text past 4096 bytes too large.
+
+**An Input carries the licence of what the node read.** During an Input the host lends the
+panel's host calls the licence of the rows its node read by its last Update, or, before one, the
+licence Init lends, which allows everything since nothing has been read. This is a security
+rule, not a convenience: without it a panel could read licensed rows in an Update and send them
+out of the app from an Input, past the licence checks of [ADR 0016](0016-column-metadata.md) on
+the requests that may carry the user's secrets ([ADR 0026](0026-secrets.md)), as a pass-through
+output could carry a tag past its grant if [ADR 0043](0043-plugins-derive-output-schemas.md)
+didn't keep the declared tags. Outside a message the licence is unknown, and network calls are
+refused.

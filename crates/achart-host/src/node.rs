@@ -1,4 +1,4 @@
-//! Runs a compute or sink plugin as a node of the graph.
+//! Runs a compute, sink or panel plugin as a node of the graph.
 
 use achart_abi::manifest::{Orders, Role};
 use achart_abi::tags::{LIVE_ORDERS, ORDERS};
@@ -64,6 +64,8 @@ pub struct PluginNode<P> {
     /// the node stops asking it for schemas and fails each update with this.
     broken: RefCell<Option<NodeError>>,
     link: NodeLink,
+    /// Whether the node is a panel's, which is always journaled (ADR 0063).
+    panel: bool,
 }
 
 impl<P: Plugin> PluginNode<P> {
@@ -72,9 +74,12 @@ impl<P: Plugin> PluginNode<P> {
     /// The node shares `link` with the plugin's [`HostServices`](crate::HostServices), from
     /// [`HostServices::link`](crate::HostServices::link).
     ///
-    /// Both roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029). A
-    /// [`Role::Tool`] isn't a node: run it as a [`PluginTool`](crate::PluginTool) instead, and
-    /// a [`Role::Series`] as a [`PluginSeries`](crate::PluginSeries).
+    /// The three roles speak the compute messages. A [`Role::Sink`] has no outputs (ADR 0029). A
+    /// [`Role::Panel`]'s node is always journaled, since the user reaches it between steps, and
+    /// its plugin answers the panel messages through a [`PluginPanel`](crate::PluginPanel)
+    /// that shares the instance (ADR 0063). A [`Role::Tool`] isn't a node: run it as a
+    /// [`PluginTool`](crate::PluginTool) instead, and a [`Role::Series`] as a
+    /// [`PluginSeries`](crate::PluginSeries).
     ///
     /// The node drops an output tag the plugin's grants don't allow, so a strategy without the
     /// `orders` grant runs but can't feed a broker. Its link starts disarmed (ADR 0031).
@@ -94,7 +99,7 @@ impl<P: Plugin> PluginNode<P> {
     ) -> Result<Self, NodeError> {
         // A match, so a new role must be placed on one side or the other.
         match role {
-            Role::Compute | Role::Sink => {}
+            Role::Compute | Role::Sink | Role::Panel => {}
             Role::Tool => return Err(not_a_node("tool")),
             Role::Series => return Err(not_a_node("series")),
         }
@@ -126,8 +131,9 @@ impl<P: Plugin> PluginNode<P> {
                 let gates = gates_for(&mut inputs, link.networked())?;
                 let outputs = granted_outputs(outputs, link.granted_orders())?;
                 // Only once the ports are valid, so a failed node leaves the link as it was.
-                // A new node starts disarmed.
+                // A new node starts disarmed, and has read nothing.
                 link.arming().install(gates.iter().any(Option::is_some));
+                link.set_last_read(Some(Licence::default()));
                 Ok(Self {
                     plugin: RefCell::new(plugin),
                     fuel,
@@ -136,6 +142,7 @@ impl<P: Plugin> PluginNode<P> {
                     gates,
                     link,
                     broken: RefCell::new(None),
+                    panel: role == Role::Panel,
                 })
             }
             Response::Error(message) => Err(NodeError { message }),
@@ -256,6 +263,7 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         read_licence.set(context.read_licence());
         let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, &request);
         read_licence.set(None);
+        self.link.set_last_read(context.read_licence());
         // Before `response?`, so a failed update is recorded too.
         meter.record(context.now(), started_at_tick, spent);
         match response? {
@@ -282,8 +290,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
     }
 
     fn journaled(&self) -> bool {
-        // What passes a gate depends on when the user armed it, which a replay can't know.
-        self.link.journaled() || self.gates.iter().any(Option::is_some)
+        // What passes a gate depends on when the user armed it, and what a panel returns on
+        // what the user did in it, neither of which a replay can know.
+        self.panel || self.link.journaled() || self.gates.iter().any(Option::is_some)
     }
 }
 

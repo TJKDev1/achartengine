@@ -1,11 +1,13 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
+use achart_abi::CallValue;
 use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::{
     Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
     Services, SocketMessage,
 };
 use achart_core::{Licence, LicenceRule};
+use achart_draw::text::{Measure, Run};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
 use alloc::rc::Rc;
@@ -17,7 +19,7 @@ use core::fmt;
 
 use crate::bus::{Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
-use crate::link::{Caller, Inbox, StreamState};
+use crate::link::{Caller, Inbox, PanelMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
 use crate::secrets::{Keyring, Target};
@@ -34,6 +36,10 @@ pub use achart_abi::MAX_HOST_CALL_BYTES;
 /// How many subscriptions one node may hold. A sink or panel usually needs one or two, and each
 /// one is checked against every message on the bus.
 pub const MAX_SUBSCRIPTIONS_PER_NODE: usize = 16;
+
+/// The longest text a panel may measure in one call, in bytes. A line a panel shows is far
+/// shorter, and the frontend's shaper takes time in proportion to the text.
+pub const MAX_MEASURED_BYTES: usize = 4096;
 
 /// How many lines a [`Logs`] keeps. A plugin that logs more loses its oldest lines.
 pub const MAX_LOG_LINES: usize = 1000;
@@ -166,6 +172,19 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// of each message the node receives joins its read record, so the checks above refuse the
 /// node's network calls while a message it got forbids redistribution (ADR 0029).
 ///
+/// # Panels
+///
+/// A panel's text-measure call ([`HostRequest::MeasureText`]) is answered at once with the
+/// run's metrics from the measurer [`with_measure`](Self::with_measure) gives, during the
+/// panel's Theme, View and Input (ADR 0063). A size that isn't a positive number is refused as
+/// Malformed, and text longer than [`MAX_MEASURED_BYTES`] as Too large. It is refused as Denied during Init, an Update or
+/// an `OutputsFor`, and from any plugin that isn't answering a panel message, so a node's
+/// outputs can't come to depend on the fonts of the machine, and as Failed if the app gave
+/// plugins no measurer. While a panel answers a Theme or a View, the services refuse every call
+/// but a log and a measure as Denied, since the host asks for a View whenever it needs a
+/// frame. During an Input the panel may make any call its grants allow, with the licence of
+/// what its node read by its last Update.
+///
 /// # Commands
 ///
 /// The commands a plugin offers are those [`with_commands`](Self::with_commands) gives
@@ -207,6 +226,17 @@ pub struct HostServices {
     sockets: BTreeMap<u64, Opened>,
     /// The id of the next pending call.
     next_id: u64,
+    /// What measures a panel's text, if the app gave one.
+    measure: Option<Measurer>,
+}
+
+/// The app's text measurer, wrapped so that `HostServices` can derive `Debug`.
+struct Measurer(Rc<dyn Measure>);
+
+impl fmt::Debug for Measurer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Measurer")
+    }
 }
 
 /// A connection or event stream the plugin opened.
@@ -297,6 +327,7 @@ impl HostServices {
             handling: None,
             sockets: BTreeMap::new(),
             next_id: 0,
+            measure: None,
         }
     }
 
@@ -327,6 +358,14 @@ impl HostServices {
     #[must_use]
     pub fn with_secrets(mut self, backend: Rc<dyn SecretBackend>) -> Self {
         self.secrets = Some(Secrets(backend));
+        self
+    }
+
+    /// The same services, answering a panel's text-measure calls with `measure`, which
+    /// measures as the app's frontend draws (ADR 0063). One measurer can serve every plugin.
+    #[must_use]
+    pub fn with_measure(mut self, measure: Rc<dyn Measure>) -> Self {
+        self.measure = Some(Measurer(measure));
         self
     }
 
@@ -421,9 +460,62 @@ impl HostServices {
         Ok(match HostRequest::decode(&bytes) {
             Ok(call) => self
                 .refuse_while_probing(&call)
+                .or_else(|| self.refuse_for_panel_message(&call))
                 .unwrap_or_else(|| self.answer_call(&call)),
             Err(error) => HostResponse::Error(error),
         })
+    }
+
+    /// The refusal of `call` for the panel message the plugin is answering, or `None` for a
+    /// call it may make then: a measure only during a panel message, and only a log or a
+    /// measure during a Theme or a View (ADR 0063).
+    fn refuse_for_panel_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
+        let measure = matches!(call, HostRequest::MeasureText(_));
+        let log = matches!(call, HostRequest::Log { .. });
+        match self.link.panel_message() {
+            None => measure.then(|| {
+                refuse(
+                    ErrorKind::Denied,
+                    "the host measures text only for a panel's Theme, View and Input".into(),
+                )
+            }),
+            Some(PanelMessage::Theme | PanelMessage::View) => (!measure && !log).then(|| {
+                refuse(
+                    ErrorKind::Denied,
+                    "a panel makes only log and measure calls while it lays out and draws".into(),
+                )
+            }),
+            Some(PanelMessage::Input) => None,
+        }
+    }
+
+    /// The metrics of `run`, answered at once.
+    fn measure_text(&self, run: &Run<'_>) -> HostResponse {
+        if !(run.size.is_finite() && run.size > 0.0) {
+            return refuse(
+                ErrorKind::Malformed,
+                format!("a font size must be a positive number, not {}", run.size),
+            );
+        }
+        if run.content.len() > MAX_MEASURED_BYTES {
+            return refuse(
+                ErrorKind::TooLarge,
+                format!(
+                    "the text is {} bytes, past the limit of {MAX_MEASURED_BYTES} for one measure",
+                    run.content.len()
+                ),
+            );
+        }
+        let Some(Measurer(measure)) = &self.measure else {
+            return refuse(
+                ErrorKind::Failed,
+                "the app gives plugins no text measurer".into(),
+            );
+        };
+        match measure.measure(run).encode() {
+            Ok(value) => HostResponse::Value(value),
+            Err(too_large) => refuse(ErrorKind::TooLarge, too_large.to_string()),
+        }
     }
 
     /// The refusal of `call` while the host checks that a catalog's plugin is a source, or
@@ -498,6 +590,7 @@ impl HostServices {
             | HostRequest::Serve { .. }
             | HostRequest::Respond { .. }
             | HostRequest::HandleCommands => self.answer_bus_call(call),
+            HostRequest::MeasureText(run) => self.measure_text(&run),
         }
     }
 
@@ -538,7 +631,8 @@ impl HostServices {
             | HostRequest::Http { .. }
             | HostRequest::Connect { .. }
             | HostRequest::Send { .. }
-            | HostRequest::EventStream { .. } => refuse(
+            | HostRequest::EventStream { .. }
+            | HostRequest::MeasureText(_) => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
             ),

@@ -221,6 +221,64 @@ fn the_deadline_stops_an_infinite_loop() {
     );
 }
 
+/// Runs `spin` on `plugin` while another thread ticks `runtime`'s epoch.
+fn spin_while_ticking(
+    runtime: &WasmtimeRuntime,
+    plugin: &mut WasmtimePlugin<Reverse>,
+) -> Result<Vec<u64>, PluginError> {
+    let ticker = runtime.ticker();
+    let done = Arc::new(AtomicBool::new(false));
+    let ticking = std::thread::spawn({
+        let done = Arc::clone(&done);
+        move || {
+            while !done.load(Ordering::Relaxed) {
+                ticker.tick();
+                std::hint::spin_loop();
+            }
+        }
+    });
+    let result = plugin.call("spin", &[]);
+    done.store(true, Ordering::Relaxed);
+    ticking.join().unwrap();
+    result
+}
+
+#[test]
+fn a_deadline_set_later_stops_the_next_calls() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let mut plugin = instantiate(
+        &runtime,
+        Limits {
+            fuel: 1 << 32,
+            ..limits()
+        },
+    );
+    assert_eq!(plugin.set_deadline(Some(1)), Ok(None), "it had none");
+    assert_eq!(
+        spin_while_ticking(&runtime, &mut plugin),
+        Err(PluginError::DeadlineExceeded)
+    );
+}
+
+#[test]
+fn a_deadline_taken_away_no_longer_stops_a_call() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    // Little enough fuel that the loop runs out of it soon without a deadline.
+    let mut plugin = instantiate(
+        &runtime,
+        Limits {
+            fuel: 1 << 24,
+            deadline_ticks: Some(1),
+            ..limits()
+        },
+    );
+    assert_eq!(plugin.set_deadline(None), Ok(Some(1)), "it had one tick");
+    assert_eq!(
+        spin_while_ticking(&runtime, &mut plugin),
+        Err(PluginError::OutOfFuel)
+    );
+}
+
 #[test]
 fn the_deadline_counts_from_the_start_of_each_call() {
     let runtime = WasmtimeRuntime::new().unwrap();

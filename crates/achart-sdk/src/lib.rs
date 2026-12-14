@@ -51,9 +51,15 @@
 //! each input the series binds, fed by the changes the host sends, and calls the series' `bind`
 //! and `draw` as the host calls a native series (ADR 0065).
 //!
+//! A panel plugin, such as a watchlist, is a node that also draws in its area of a window and
+//! takes input there between steps. It is a [`Panel`], which [`panel_plugin!`] exports: the
+//! SDK keeps the theme's lengths from the host's Theme message and measures text through the
+//! host with [`host::Measurer`] (ADR 0063).
+//!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`],
-//! [`answer_tool`] and [`answer_series`], which answer requests the way the exports do.
+//! [`answer_tool`], [`answer_series`] and [`PanelPlugin`], which answer requests the way the
+//! exports do.
 //!
 //! The SDK keeps a copy of each input by applying the changes the host sends, so the node gets
 //! the whole dataset with each update, as it would in a graph. [`Recomputed`] turns a function
@@ -83,6 +89,7 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 pub mod host;
+mod panel_role;
 mod series_role;
 mod tool;
 
@@ -90,8 +97,12 @@ pub use achart_abi::manifest::Orders;
 /// A permission a plugin asks for in [`compute_plugin!`]. The host reads it back as
 /// `achart_host::manifest::Permission`, which owns its strings.
 pub use achart_abi::manifest::StaticPermission as Permission;
+/// The values of the panel messages: what a panel's [`Panel::view`] and [`Panel::input`] take
+/// and return (ADR 0063).
+pub use achart_abi::panel;
 pub use achart_abi::{Setting, SettingError, Settings, SettingsCodec};
 pub use compute::ComputePlugin;
+pub use panel_role::{Panel, PanelPlugin};
 pub use series_role::{SeriesInputs, answer_series};
 pub use tool::answer_tool;
 
@@ -921,6 +932,99 @@ macro_rules! series_plugin {
             unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
                 // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
                 unsafe { $crate::export::call_series(ptr, len, &$series) }
+            }
+        };
+    };
+}
+
+/// Exports a panel plugin and writes its manifest and settings schema. `make` builds the
+/// plugin's [`Panel`] from its settings, as [`compute_plugin!`]'s `make` builds a node.
+///
+/// ```
+/// use achart_sdk::Settings;
+/// use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// use achart_sdk::draw::text::Measure;
+/// use achart_sdk::draw::theme::Lengths;
+/// use achart_sdk::panel::{Event, Handled, View, Viewed};
+/// use achart_sdk::Panel;
+///
+/// /// A panel with no ports that draws nothing, to keep the example short.
+/// #[derive(Debug)]
+/// struct Empty;
+///
+/// impl Node for Empty {
+///     fn inputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn outputs(&self) -> Vec<Schema> {
+///         Vec::new()
+///     }
+///
+///     fn update(
+///         &mut self,
+///         _context: &mut Context<'_>,
+///         _inputs: &[Input<'_>],
+///     ) -> Result<Vec<Vec<Change>>, NodeError> {
+///         Ok(Vec::new())
+///     }
+/// }
+///
+/// impl Panel for Empty {
+///     fn view(&mut self, _: &View, _: &Lengths, _: &dyn Measure) -> Result<Viewed, String> {
+///         Ok(Viewed::default())
+///     }
+///
+///     fn input(&mut self, _: &Event, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> {
+///         Ok(Handled::default())
+///     }
+/// }
+///
+/// fn empty(_settings: &Settings) -> Result<Empty, String> {
+///     Ok(Empty)
+/// }
+///
+/// achart_sdk::panel_plugin!(empty, id = "example.empty");
+/// ```
+///
+/// `id`, `settings` and `permissions` follow the rules of [`compute_plugin!`], and `settings`
+/// and `permissions` may be left out. A panel's looks come from theme tokens, never from its
+/// settings, so the host refuses a panel's schema with style groups (ADR 0062).
+///
+/// The macro writes the manifest with the `panel` role, and defines the ABI's `alloc`, `free`
+/// and `call` exports when the target is wasm32. `call` answers each request with a
+/// [`PanelPlugin`], which measures text through the host. Use it once per plugin.
+#[macro_export]
+macro_rules! panel_plugin {
+    (
+        $make:path,
+        id = $id:literal
+        $(, settings = $settings:expr)?
+        $(, permissions = [$($permission:expr),* $(,)?])?
+        $(,)?
+    ) => {
+        $crate::__export_manifest!(Panel, $id, [$($($permission),*)?]);
+        $($crate::__export_settings!($settings);)?
+
+        // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
+        // unused, and checks its type as the wasm32 build does. The closure never runs.
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: fn() = || {
+            let _plugin = $crate::PanelPlugin::new($make);
+        };
+
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            fn make_plugin() -> $crate::PanelPlugin {
+                $crate::PanelPlugin::new($make)
+            }
+
+            $crate::__export_buffers!();
+
+            #[unsafe(no_mangle)]
+            unsafe extern "C" fn call(ptr: u32, len: u32) -> u64 {
+                // SAFETY: the host hands over a request it wrote into a buffer from `alloc`.
+                unsafe { $crate::export::call_panel(ptr, len, make_plugin) }
             }
         };
     };

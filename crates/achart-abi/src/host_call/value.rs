@@ -1,14 +1,17 @@
 //! The values that pending host calls' results carry (ADR 0021).
 
+use achart_draw::text::{Boundary, Metrics};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::read::Reader;
+use crate::read::{Reader, malformed};
+use crate::tool::read_list;
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
-/// A value a pending host call returns, which travels encoded in its [`CallResult`]'s `bin`.
-/// Each call that answers [`HostResponse::Pending`] says which type its value is.
+/// A value a host call returns, which travels encoded in its [`CallResult`]'s `bin`, or in a
+/// [`HostResponse::Value`] for a call the host answers at once. Each call says which type its
+/// value is.
 ///
 /// | Type | Encoding | Calls |
 /// |------|----------|-------|
@@ -20,9 +23,10 @@ use crate::{DecodeError, TooLarge};
 /// | [`Invocation`] | `[command: str, point: [time, price: f64] or nil]` | handle commands, once per invocation |
 /// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
 /// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
+/// | [`Metrics`] | `[advance: f32, ascent: f32, descent: f32, boundaries: [[offset, x: f32], ...]]` | measure text, in a [`HostResponse::Value`] |
 ///
 /// [`CallResult`]: crate::CallResult
-/// [`HostResponse::Pending`]: crate::HostResponse::Pending
+/// [`HostResponse::Value`]: crate::HostResponse::Value
 /// [`HttpResponse`]: crate::HttpResponse
 /// [`SocketEvent`]: crate::SocketEvent
 /// [`ServiceRequest`]: crate::ServiceRequest
@@ -119,6 +123,55 @@ impl CallValue for Vec<String> {
         }
         reader.end()?;
         Ok(items)
+    }
+}
+
+/// The metrics of a run of text. The offsets of its boundaries must rise, so each is a place in
+/// the run after the one before.
+impl CallValue for Metrics {
+    fn encode(&self) -> Result<Vec<u8>, TooLarge> {
+        let mut writer = Writer::new();
+        writer.array(4);
+        writer.f32(self.advance);
+        writer.f32(self.ascent);
+        writer.f32(self.descent);
+        writer.array(self.boundaries.len());
+        for boundary in &self.boundaries {
+            writer.array(2);
+            writer.uint(u64::try_from(boundary.offset).unwrap_or(u64::MAX));
+            writer.f32(boundary.x);
+        }
+        writer.finish()
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        const EXPECTED_OFFSET: &str = "a boundary's offset: past the one before";
+        let mut reader = Reader::new(bytes);
+        reader.fields(4, "metrics: [advance, ascent, descent, boundaries]")?;
+        let advance = reader.f32("an advance: an f32")?;
+        let ascent = reader.f32("an ascent: an f32")?;
+        let descent = reader.f32("a descent: an f32")?;
+        let mut last: Option<usize> = None;
+        let boundaries = read_list(&mut reader, "boundaries: an array", |reader| {
+            reader.fields(2, "a boundary: [offset, x: f32]")?;
+            let at = reader.at();
+            let offset = usize::try_from(reader.uint(EXPECTED_OFFSET)?)
+                .ok()
+                .filter(|&offset| last.is_none_or(|last| offset > last))
+                .ok_or(malformed(EXPECTED_OFFSET, at))?;
+            last = Some(offset);
+            Ok(Boundary {
+                offset,
+                x: reader.f32("a boundary's x: an f32")?,
+            })
+        })?;
+        reader.end()?;
+        Ok(Self {
+            advance,
+            ascent,
+            descent,
+            boundaries,
+        })
     }
 }
 

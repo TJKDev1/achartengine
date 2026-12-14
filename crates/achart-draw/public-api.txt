@@ -149,6 +149,30 @@ impl core::marker::Unpin for achart_draw::input::PointerAction
 impl core::marker::UnsafeUnpin for achart_draw::input::PointerAction
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::PointerAction
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::PointerAction
+pub enum achart_draw::input::TextEvent
+pub achart_draw::input::TextEvent::Commit(alloc::string::String)
+pub achart_draw::input::TextEvent::FocusGained
+pub achart_draw::input::TextEvent::FocusLost
+pub achart_draw::input::TextEvent::Preedit
+pub achart_draw::input::TextEvent::Preedit::cursor: core::option::Option<(usize, usize)>
+pub achart_draw::input::TextEvent::Preedit::text: alloc::string::String
+impl core::clone::Clone for achart_draw::input::TextEvent
+pub fn achart_draw::input::TextEvent::clone(&self) -> Self
+impl core::cmp::Eq for achart_draw::input::TextEvent
+impl core::cmp::PartialEq for achart_draw::input::TextEvent
+pub fn achart_draw::input::TextEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::input::TextEvent
+pub fn achart_draw::input::TextEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::input::TextEvent
+impl core::marker::Forget for achart_draw::input::TextEvent
+impl core::marker::Freeze for achart_draw::input::TextEvent
+impl core::marker::Move for achart_draw::input::TextEvent
+impl core::marker::Send for achart_draw::input::TextEvent
+impl core::marker::Sync for achart_draw::input::TextEvent
+impl core::marker::Unpin for achart_draw::input::TextEvent
+impl core::marker::UnsafeUnpin for achart_draw::input::TextEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::TextEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::TextEvent
 pub enum achart_draw::input::TouchPhase
 pub achart_draw::input::TouchPhase::Cancelled
 pub achart_draw::input::TouchPhase::Ended

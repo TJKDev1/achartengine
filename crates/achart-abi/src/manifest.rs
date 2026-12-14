@@ -35,26 +35,23 @@ const FILES_PICK: u64 = 7;
 const BUS: u64 = 8;
 const USER_HOSTS: u64 = 9;
 
-// The manifest's tags for the roles ABI version 11 reserves. Each becomes a variant of `Role`
-// with its messages, and until then a manifest that lists it is refused with
+// The manifest's tag for the role ABI version 11 reserves. It becomes a variant of `Role` with
+// its messages, and until then a manifest that lists it is refused with
 // `ManifestError::UnsupportedRole`.
 
-/// A panel, a graph node with an area of its own in a window (ADR 0063, #300).
-const PANEL: u64 = 4;
 /// The shell, which arranges every window (ADR 0064, #306).
 const SHELL: u64 = 5;
 
 /// The name of the reserved role `tag` stands for, if it is one.
 const fn reserved_role(tag: u64) -> Option<&'static str> {
     match tag {
-        PANEL => Some("panel"),
         SHELL => Some("shell"),
         _ => None,
     }
 }
 
-/// A role a plugin exports (DESIGN §6.1). The panel and shell roles have tags and get variants
-/// when their messages exist.
+/// A role a plugin exports (DESIGN §6.1). The shell role has a tag and gets a variant when its
+/// messages exist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     /// Indicators and analytics: a graph node that computes outputs from inputs.
@@ -68,6 +65,10 @@ pub enum Role {
     /// A kind of series, such as candles: answers the series messages, Bind, Feed and Draw
     /// series, and keeps a copy of its inputs' rows between them (ADR 0065).
     Series,
+    /// A UI surface in a window, such as a watchlist: a graph node that speaks the compute
+    /// messages and, between steps, answers the panel messages, Theme, View and Input
+    /// (ADR 0063).
+    Panel,
 }
 
 impl Role {
@@ -77,6 +78,7 @@ impl Role {
             Self::Sink => 1,
             Self::Tool => 2,
             Self::Series => 3,
+            Self::Panel => 4,
         }
     }
 
@@ -86,6 +88,7 @@ impl Role {
             1 => Some(Self::Sink),
             2 => Some(Self::Tool),
             3 => Some(Self::Series),
+            4 => Some(Self::Panel),
             _ => None,
         }
     }
@@ -349,7 +352,7 @@ pub const fn valid_id(id: &str) -> bool {
 pub enum ManifestError {
     /// The ABI version the plugin was built for, which isn't [`ABI_VERSION`].
     AbiVersion(u32),
-    /// The plugin exports a role ABI version 11 numbers, such as `panel`, which this build of
+    /// The plugin exports a role ABI version 11 numbers, such as `shell`, which this build of
     /// the host doesn't support yet.
     UnsupportedRole(&'static str),
     /// The manifest isn't one that ADR 0012 describes.

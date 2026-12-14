@@ -37,7 +37,10 @@ impl Runtime for TestRuntime {
             largest_read: 0,
             requests: Vec::new(),
             responses: VecDeque::new(),
+            host_calls: VecDeque::new(),
+            host_answers: Vec::new(),
             fuel: limits.fuel,
+            deadline: limits.deadline_ticks,
             host: Some(host),
         })
     }
@@ -45,7 +48,8 @@ impl Runtime for TestRuntime {
 
 /// Exports `alloc`, `free`, `ask_host` and `call`. `ask_host` passes its `(ptr, len)` to
 /// `host_call` and returns the answer. `call` records its request and answers with the next of
-/// `responses`. Each call costs one fuel.
+/// `responses`, after the host calls queued in `host_calls` for it, if any. Each call costs
+/// one fuel.
 #[derive(Debug)]
 pub(crate) struct TestPlugin<H> {
     memory: Vec<u8>,
@@ -60,7 +64,15 @@ pub(crate) struct TestPlugin<H> {
     pub(crate) requests: Vec<Vec<u8>>,
     /// What `call` answers, in order. It traps once they run out.
     pub(crate) responses: VecDeque<Vec<u8>>,
+    /// The host calls each `call` makes before it answers, in order: the first list for the
+    /// first `call`, and so on. A `call` past the end makes none.
+    pub(crate) host_calls: VecDeque<Vec<Vec<u8>>>,
+    /// The host's answers to those calls, oldest first.
+    pub(crate) host_answers: Vec<Vec<u8>>,
     fuel: u64,
+    /// The deadline of each call. A deadline of 0 ticks stops every `call` before it answers,
+    /// as a real backend's would stop a call that takes any time at all.
+    pub(crate) deadline: Option<u64>,
     /// Taken out while `host_call` runs, so the host can be given `&mut self` as the plugin.
     host: Option<H>,
 }
@@ -107,15 +119,29 @@ impl<H: HostCall> TestPlugin<H> {
     fn answer(&mut self, ptr: u32, len: u32) -> Result<u64, PluginError> {
         let range = self.range(ptr, len as usize)?;
         self.requests.push(self.memory[range].to_vec());
+        for call in self.host_calls.pop_front().unwrap_or_default() {
+            let region = self.place(&call)?;
+            let answer = Region::unpack(self.ask_host(region.ptr, region.len)?);
+            let range = self.range(answer.ptr, answer.len as usize)?;
+            self.host_answers.push(self.memory[range].to_vec());
+        }
+        if self.deadline == Some(0) {
+            return Err(PluginError::DeadlineExceeded);
+        }
         let response = self
             .responses
             .pop_front()
             .ok_or_else(|| PluginError::Trap("no response left".into()))?;
+        Ok(self.place(&response)?.pack())
+    }
+
+    /// Copies `bytes` into memory from `alloc`.
+    fn place(&mut self, bytes: &[u8]) -> Result<Region, PluginError> {
         let len =
-            u32::try_from(response.len()).map_err(|error| PluginError::Abi(error.to_string()))?;
+            u32::try_from(bytes.len()).map_err(|error| PluginError::Abi(error.to_string()))?;
         let ptr = self.alloc(len);
-        self.write(ptr, &response)?;
-        Ok(Region { ptr, len }.pack())
+        self.write(ptr, bytes)?;
+        Ok(Region { ptr, len })
     }
 
     fn range(&self, ptr: u32, len: usize) -> Result<Range<usize>, PluginError> {
@@ -171,6 +197,10 @@ impl<H: HostCall> Plugin for TestPlugin<H> {
 
     fn fuel(&self) -> Result<u64, PluginError> {
         Ok(self.fuel)
+    }
+
+    fn set_deadline(&mut self, ticks: Option<u64>) -> Result<Option<u64>, PluginError> {
+        Ok(core::mem::replace(&mut self.deadline, ticks))
     }
 }
 

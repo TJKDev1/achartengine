@@ -23,7 +23,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   (#191, ADR 0054). `ABI_VERSION` is now 10, so plugins built against an older SDK must be
   rebuilt.
 - **ABI:** `ABI_VERSION` is 11, and the host refuses a plugin built for 10 when it reads the
-  manifest. A manifest that lists the series, panel or shell role is refused with the new
+  manifest. A manifest that lists the shell role is refused with the new
   `ManifestError::UnsupportedRole` until the role's messages exist. The `achart.settings` section has ADR 0062's layout, which the SDK writes with
   settings version 1, input groups and secondary fields, and `SettingsSchema::decode` takes
   `StyleGroups` and reads only that layout; `decode_abi_11` is gone. `StaticSettingsSchema::check`
@@ -62,6 +62,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a manifest that lists it. `Request` gains `Bind`, `Feed` and `DrawSeries`, and `Response`
   gains `Bound`, `Fed` and `SeriesDrawn`, so exhaustive matches on any of the three need new
   arms. `PluginNode::new` refuses `Role::Series` (#288, ADR 0065).
+- **abi, host and sdk:** `Role` has a `Panel` variant, tag 4, and the host no longer refuses
+  a manifest that lists it. `HostRequest` gains `MeasureText` and `HostResponse` gains `Value`,
+  so exhaustive matches on either need new arms, and `HostRequest` is no longer `Eq`, since a
+  run of text has an `f32` size. `Plugin` gains `set_deadline`, which a backend without
+  deadlines needn't implement (#300, ADR 0063).
 - **core:** `Graph::add_node` takes a `NodeDescription` instead of an `Option` (#154).
   `HostEdit` has `Restart` and `Reserve` variants (#157, #196), so exhaustive matches on it
   need new arms.
@@ -303,6 +308,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
   answers each request the way the export does, keeping a copy of each input. `Bound::check`
   and `Unfit` in `achart-series` check bound outputs for native series too, and
   `achart_host_wasmtime::testing::plugin_series` runs a series plugin in a test.
+- **abi, host and sdk:** the panel role (#300,
+  [ADR 0063](docs/adr/0063-panel-role-and-achart-ui.md)).
+  `achart_abi::panel` holds the Theme, View and Input messages and their answers, which the
+  crate docs lay out, and host call 16 measures text, answered with the new value form. In
+  `achart-host`, `PluginPanel` runs them on the instance its `PluginNode` runs, shared through
+  `SharedPlugin`, and `HostServices::with_measure` answers the measure call. The SDK's
+  `panel_plugin!` exports a `Panel`, and `host::Measurer` measures through the host.
+  `achart_host_wasmtime::testing::plugin_panel_in` runs a panel plugin in a test.
 - **Plugins:** `plugins/candles` and `plugins/line` build the native candles and line as
   series plugins, `chart.candles` and `chart.line`, with the same settings (#291, ADR 0065).
   `achart_host_wasmtime::testing` gains `frames`, `sessions_on` and `exact_text`, which series

@@ -153,6 +153,19 @@ fn the_series_role_is_tag_3_and_decodes() {
 }
 
 #[test]
+fn the_panel_role_is_tag_4_and_decodes() {
+    const WATCHLIST: StaticManifest = StaticManifest {
+        roles: &[Role::Panel],
+        ..SMA
+    };
+    let bytes = encode(&WATCHLIST);
+    // Roles: [4]. Permissions: [].
+    assert!(bytes.ends_with(&[0x91, 4, 0x90]), "{bytes:x?}");
+    let manifest = Manifest::decode(&bytes).unwrap();
+    assert_eq!(manifest.roles, vec![Role::Panel], "the role reads back");
+}
+
+#[test]
 fn encode_works_in_const_with_the_measured_length() {
     const BYTES: Result<[u8; SMA.encoded_len()], &str> = SMA.encode();
     assert_eq!(BYTES.map(|bytes| bytes.to_vec()), Ok(encode(&SMA)));
@@ -422,7 +435,7 @@ fn abi_11_reserves_the_series_panel_and_shell_roles() {
         Role::Sink.tag(),
         Role::Tool.tag(),
         Role::Series.tag(),
-        super::PANEL,
+        Role::Panel.tag(),
         super::SHELL,
     ];
     tags.sort_unstable();
@@ -431,19 +444,10 @@ fn abi_11_reserves_the_series_panel_and_shell_roles() {
 
 #[test]
 fn a_reserved_role_is_refused_by_name() {
-    for (tag, role) in [(4, "panel"), (5, "shell")] {
-        let error = Manifest::decode(&sma_with(&[0x92, 0, tag], &[0x90]));
-        assert_eq!(
-            error,
-            Err(ManifestError::UnsupportedRole(role)),
-            "role {tag}"
-        );
-        assert_eq!(
-            error.map_err(|error| error.to_string()),
-            Err(alloc::format!(
-                "the plugin exports the {role} role, which this host doesn't support yet"
-            )),
-            "role {tag}'s message"
-        );
-    }
+    let error = Manifest::decode(&sma_with(&[0x92, 0, 5], &[0x90]));
+    assert_eq!(error, Err(ManifestError::UnsupportedRole("shell")));
+    assert_eq!(
+        error.map_err(|error| error.to_string()),
+        Err("the plugin exports the shell role, which this host doesn't support yet".into()),
+    );
 }

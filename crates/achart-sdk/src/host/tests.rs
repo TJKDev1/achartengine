@@ -551,3 +551,44 @@ fn natively_service_calls_fail() {
     assert_eq!(service::serve("greeting").unwrap_err(), no_host);
     assert_eq!(service::respond(0, b""), Err(no_host));
 }
+
+#[test]
+fn natively_text_isnt_measured() {
+    use achart_draw::text::{Measure, Metrics, Run};
+    use achart_draw::theme::{FontToken, WeightToken};
+    use achart_draw::{Font, Weight};
+
+    let run = Run {
+        content: "abc",
+        size: 12.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    assert_eq!(
+        super::measure_text(&run),
+        Err(failed("there's no host when a plugin runs natively"))
+    );
+    assert_eq!(super::Measurer.measure(&run), Metrics::default());
+}
+
+#[test]
+fn boundaries_past_the_run_are_dropped() {
+    use achart_draw::text::{Boundary, Metrics};
+
+    let at = |offset| Boundary { offset, x: 1.0 };
+    let metrics = Metrics {
+        advance: 3.0,
+        boundaries: vec![at(0), at(2), at(3), at(4)],
+        ..Metrics::default()
+    };
+    let kept = super::within(metrics.clone(), 3);
+    assert_eq!(
+        kept.boundaries,
+        [at(0), at(2), at(3)],
+        "the end of the run stays"
+    );
+    assert!(
+        kept.advance.to_bits() == 3.0_f32.to_bits(),
+        "the rest stays"
+    );
+}
