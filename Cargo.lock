@@ -458,6 +458,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-web-package"
+version = "0.0.0"
+dependencies = [
+ "achart-core",
+ "achart-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "achart-workspace"
 version = "0.0.0"
 dependencies = [
