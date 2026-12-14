@@ -30,10 +30,13 @@
 //!
 //! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
 //! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
-//! a plugin may do and take their answer, drawn with the theme's tokens (ADR 0059).
+//! a plugin may do and take their answer, drawn with `achart-ui` and the theme's tokens
+//! (ADR 0059, ADR 0063). A [`SettingsScreen`] draws a node's settings form from the stack the
+//! host resolves it from, and turns the user's input into edits of it (ADR 0062).
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod form;
 mod grants_file;
 mod host;
 mod install;
@@ -55,6 +58,7 @@ pub use achart_abi::panel::{Cursor, TextArea};
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
 pub use achart_view::Beside;
 pub use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, check_windows};
+pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     CatalogFailed, EntryError, FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, OpenEntry,

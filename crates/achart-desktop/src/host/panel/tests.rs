@@ -381,7 +381,7 @@ fn the_host_measures_its_own_text() {
         font: achart_draw::Font::Token(FontToken::Ui),
         weight: achart_draw::Weight::Token(WeightToken::Text),
     };
-    assert!(host.measurer().unwrap().measure(&run).advance > 0.0);
+    assert!(host.measurer().measure(&run).advance > 0.0);
 }
 
 #[test]

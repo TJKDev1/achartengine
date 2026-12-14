@@ -2,6 +2,7 @@
 
 use achart_draw::Point;
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction};
+use achart_draw::text::Measure;
 use achart_draw::theme::Theme;
 use achart_host::Dependent;
 use achart_host::manifest::{Orders, Permission};
@@ -146,17 +147,20 @@ impl PluginManager {
     }
 
     /// Applies `input` to the manager drawn by [`draw`](Self::draw) with `theme` in a window of
-    /// `size`: a click on a button, a wheel that scrolls the list, or Escape, which goes
-    /// back from asking about a removal.
+    /// `size` and its text measured by `measure`: a click on a button, a wheel that scrolls the
+    /// list, or Escape, which goes back from asking about a removal.
     pub fn input(
         &mut self,
         input: &Input,
         theme: &Theme,
         size: PhysicalSize<u32>,
+        measure: &dyn Measure,
     ) -> ManagerResponse {
         match input {
             Input::Pointer(event) => match event.action {
-                PointerAction::Pressed(Button::Primary) => self.click(theme, size, event.point),
+                PointerAction::Pressed(Button::Primary) => {
+                    self.click(theme, size, measure, event.point)
+                }
                 PointerAction::Pressed(_)
                 | PointerAction::Released(_)
                 | PointerAction::Moved
@@ -166,7 +170,7 @@ impl PluginManager {
             Input::Wheel(event) => {
                 let redraw = match self.stage {
                     ManagerStage::List => {
-                        let max = self.draw(theme, size).max_scroll;
+                        let max = self.draw(theme, size, measure).max_scroll;
                         scroll_by(&mut self.scroll, event.delta, max)
                     }
                     ManagerStage::ConfirmRemove { .. } => false,
@@ -192,19 +196,22 @@ impl PluginManager {
         }
     }
 
-    /// The manager in a window of `size`, with the colours and sizes of `theme`'s tokens.
+    /// The manager in a window of `size`, with the colours and sizes of `theme`'s tokens, laid
+    /// out with `achart-ui` and its text measured by `measure`, such as [`Host::measurer`].
+    ///
+    /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
-    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
+    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
         match &self.stage {
-            ManagerStage::List => self.draw_list(theme, size),
+            ManagerStage::List => self.draw_list(theme, size, measure),
             ManagerStage::ConfirmRemove { id, left_without } => {
-                draw_confirm_remove(theme, size, id, left_without)
+                draw_confirm_remove(theme, size, measure, id, left_without)
             }
         }
     }
 
-    fn draw_list(&self, theme: &Theme, size: PhysicalSize<u32>) -> Screen {
-        let mut panel = Panel::new(theme, size, self.scroll);
+    fn draw_list(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+        let mut panel = Panel::new(theme, measure, size, self.scroll);
         panel.heading("Plugins");
         if self.rows.is_empty() {
             panel.text("No plugins are installed.", Tone::Muted);
@@ -226,8 +233,14 @@ impl PluginManager {
         panel.finish(&[(CLOSE, "Close", ButtonKind::Primary)])
     }
 
-    fn click(&mut self, theme: &Theme, size: PhysicalSize<u32>, point: Point) -> ManagerResponse {
-        let Some(control) = self.draw(theme, size).control_at(point) else {
+    fn click(
+        &mut self,
+        theme: &Theme,
+        size: PhysicalSize<u32>,
+        measure: &dyn Measure,
+        point: Point,
+    ) -> ManagerResponse {
+        let Some(control) = self.draw(theme, size, measure).control_at(point) else {
             return ManagerResponse::default();
         };
         if let ManagerStage::ConfirmRemove { id, .. } = &self.stage {
@@ -335,10 +348,11 @@ fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
 fn draw_confirm_remove(
     theme: &Theme,
     size: PhysicalSize<u32>,
+    measure: &dyn Measure,
     id: &str,
     left_without: &[String],
 ) -> Screen {
-    let mut panel = Panel::new(theme, size, 0.0);
+    let mut panel = Panel::new(theme, measure, size, 0.0);
     panel.heading(&format!("Remove {id}?"));
     panel.gap();
     panel.text(

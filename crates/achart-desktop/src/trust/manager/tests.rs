@@ -9,7 +9,7 @@ use achart_host::{Dependent, Needed, VersionRange};
 use achart_view::ControlId;
 
 use super::super::describe::describe;
-use super::super::layout::tests::{all_tokens, center_of, texts};
+use super::super::layout::tests::{all_tokens, center_of, measure, texts};
 use super::{
     CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager, REMOVE_ANYWAY,
     RowState, row_ids,
@@ -48,8 +48,8 @@ fn press(point: Point) -> Input {
 
 fn click(manager: &mut PluginManager, id: ControlId) -> ManagerResponse {
     let theme = Theme::default();
-    let point = center_of(&manager.draw(&theme, window()), id);
-    manager.input(&press(point), &theme, window())
+    let point = center_of(&manager.draw(&theme, window(), measure()), id);
+    manager.input(&press(point), &theme, window(), measure())
 }
 
 fn request(request: ManagerRequest) -> ManagerResponse {
@@ -179,7 +179,7 @@ fn an_overflowing_row_still_has_two_ids() {
 #[test]
 fn the_list_draws_each_row() {
     let manager = four_rows();
-    let screen = manager.draw(&Theme::default(), window());
+    let screen = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
     assert!(shown.contains(&"test.feed 1.1.0, paper only"), "{shown:?}");
     assert!(shown.contains(&"test.plain 1.0.0"), "{shown:?}");
@@ -212,7 +212,7 @@ fn a_plugin_never_decided_on_says_so() {
         ),
         "no decision, no grants"
     );
-    let screen = manager.draw(&Theme::default(), window());
+    let screen = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
     assert!(
         shown.contains(&"You haven't decided what it may do. Review it to decide:"),
@@ -227,7 +227,7 @@ fn a_plugin_never_decided_on_says_so() {
 #[test]
 fn a_manager_with_no_plugins_says_so() {
     let manager = PluginManager::new(&[]);
-    let drawn = manager.draw(&Theme::default(), window());
+    let drawn = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&drawn);
     assert_eq!(
         shown,
@@ -266,7 +266,7 @@ fn buttons_ask_the_app_to_review_remove_or_close() {
     );
     let theme = Theme::default();
     assert_eq!(
-        manager.input(&press(Point::new(1.0, 1.0)), &theme, window()),
+        manager.input(&press(Point::new(1.0, 1.0)), &theme, window(), measure()),
         ManagerResponse::default(),
         "a miss"
     );
@@ -284,7 +284,7 @@ fn removing_a_needed_plugin_asks_first() {
         },
         "asking"
     );
-    let screen = manager.draw(&Theme::default(), window());
+    let screen = manager.draw(&Theme::default(), window(), measure());
     let shown = texts(&screen);
     assert_eq!(shown.first(), Some(&"Remove test.plain?"), "{shown:?}");
     assert!(
@@ -326,13 +326,13 @@ fn escape_goes_back_only_from_asking() {
     });
     let mut manager = PluginManager::new(&[]);
     assert_eq!(
-        manager.input(&escape, &theme, window()),
+        manager.input(&escape, &theme, window(), measure()),
         ManagerResponse::default(),
         "the list"
     );
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(
-        manager.input(&escape, &theme, window()),
+        manager.input(&escape, &theme, window(), measure()),
         ManagerResponse {
             redraw: true,
             request: None,
@@ -355,19 +355,22 @@ fn a_long_list_scrolls() {
         delta: WheelDelta::Pixels { x: 0.0, y: -50.0 },
         modifiers: Modifiers::default(),
     });
-    let before = texts(&manager.draw(&theme, small)).join("|");
-    assert!(manager.input(&wheel, &theme, small).redraw, "it scrolls");
-    let after = texts(&manager.draw(&theme, small)).join("|");
+    let before = texts(&manager.draw(&theme, small, measure())).join("|");
+    assert!(
+        manager.input(&wheel, &theme, small, measure()).redraw,
+        "it scrolls"
+    );
+    let after = texts(&manager.draw(&theme, small, measure())).join("|");
     assert_ne!(after, before, "the list moved");
 
     manager.confirm_removal("test.feed", &[]);
     assert!(
-        !manager.input(&wheel, &theme, small).redraw,
+        !manager.input(&wheel, &theme, small, measure()).redraw,
         "asking about a removal doesn't scroll"
     );
     manager.cancel();
     assert_eq!(
-        texts(&manager.draw(&theme, small)).join("|"),
+        texts(&manager.draw(&theme, small, measure())).join("|"),
         after,
         "the list kept its place"
     );
@@ -385,7 +388,7 @@ fn another_key_while_asking_does_nothing() {
     let mut manager = PluginManager::new(&[]);
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(
-        manager.input(&enter, &theme, window()),
+        manager.input(&enter, &theme, window(), measure()),
         ManagerResponse::default(),
         "enter"
     );

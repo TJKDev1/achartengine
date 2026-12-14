@@ -346,7 +346,7 @@ fn a_schema_that_doesnt_decode_says_why() {
     ]);
     assert_eq!(
         invalid_schema(&wasm),
-        "invalid settings schema: expected a group's label: a str that isn't empty at byte 4"
+        "invalid settings schema: expected a group's label: a str of 1 to 256 bytes at byte 4"
     );
     let empty = module(&[
         custom("achart.manifest", &sma_bytes()),
