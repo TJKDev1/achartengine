@@ -253,6 +253,12 @@ tag is a version: `layout_from_json` must read every layout `layout_to_json` wro
 `achart-desktop.layouts.1`, and a change that breaks that takes a new tag, with the old decoder
 kept. `walked` skips a tag of the prefix `achart-desktop.layouts.` it doesn't read.
 
+An app that repairs a workspace at load must tell which saved steps lay out a window the repair
+changed, so `Graph::end_repair_with` drops them (ADR 0045, #465). It reads them with
+`layout_edit_windows`, which gives the windows one side of such an edit names and `None` for
+any other bytes, and reads every tag `walked` reads. The format stays `achart-desktop`'s, so an
+app never parses it and a new tag needs no change in the app (#473).
+
 Three items wait for their own changes, which block the first release with #357:
 
 - **Theme layers (#458).** A `theme` member keeps its place in version 7, keyed by graph ids.
