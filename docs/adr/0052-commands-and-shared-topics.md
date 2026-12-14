@@ -1,6 +1,6 @@
 # 0052: Commands, keybindings, menu entries and the shared topics
 
-- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474)
+- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474) and [ADR 0074](0074-developer-control-channel.md) (an invocation says whether a developer tool started it)
 - Date: 2026-12-10
 - Issue: #117
 

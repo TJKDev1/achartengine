@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`) and [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch) and [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders)
 - Date: 2026-12-10
 - Issue: #59
 
