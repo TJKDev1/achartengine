@@ -799,3 +799,78 @@ fn an_open_reports_the_charts_no_window_shows() {
     assert_eq!(opened.unshown, [], "window 1's layout has it");
     fs::remove_dir_all(&folder).unwrap();
 }
+
+/// Adds a chart to window 1 with a candles series of its own in a repair, as an app does after
+/// an open, and returns the chart and the series. The repair drops one saved step: the add of
+/// window 1, which the chart is in.
+fn repair_candles(graph: &mut achart_core::Graph) -> (ChartId, SeriesId) {
+    graph.begin_repair().unwrap();
+    let chart = graph
+        .add_chart(ChartState {
+            symbol: "walk".into(),
+            timeframe: "1h".into(),
+            window: WindowId(1),
+        })
+        .unwrap();
+    let candles = graph
+        .add_series(Series {
+            kind: "chart.candles".into(),
+            settings: Vec::new(),
+            inputs: Vec::new(),
+            owner: Some(Owner::Chart(chart)),
+            placements: vec![Placement {
+                chart,
+                pane: PaneId(0),
+                axis: AxisId(0),
+            }],
+        })
+        .unwrap();
+    let repaired = graph.end_repair();
+    assert_eq!(repaired.undo_dropped, 1, "the add of window 1");
+    (chart, candles)
+}
+
+#[test]
+fn a_repair_after_an_open_stays_out_of_the_undo_history() {
+    let folder = empty_folder("workspace-repair");
+    let (mut host, series) = charted_host(&empty_folder("workspace-repair-stores"));
+    host.save_workspace(&folder, &[first_window()]).unwrap();
+
+    let mut reopened = reopening_host(&empty_folder("workspace-repair-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(opened.history_dropped, None, "the history came back");
+    let (chart, candles) = repair_candles(reopened.graph_mut());
+
+    assert!(reopened.undo().unwrap().is_step(), "the layer edit");
+    assert_eq!(reopened.graph().layer(b"sma"), None, "the layer went");
+    assert!(
+        reopened.graph().series(candles).is_some(),
+        "the repair stays"
+    );
+    assert!(reopened.redo().unwrap().is_step(), "the layer edit again");
+    assert!(reopened.graph().layer(b"sma").is_some());
+    reopened.save_workspace(&folder, &[first_window()]).unwrap();
+
+    let mut again = reopening_host(&empty_folder("workspace-repair-again"), &[]);
+    let opened = again.open_workspace(&folder).unwrap();
+    assert_eq!(
+        opened.history_dropped, None,
+        "the history fits the repaired graph"
+    );
+    assert_eq!(
+        opened.unshown,
+        [chart],
+        "the repair's chart, which no layout has"
+    );
+    assert!(again.undo().unwrap().is_step(), "the layer edit");
+    assert!(again.undo().unwrap().is_step(), "the series' group");
+    assert_eq!(again.graph().series(series), None, "the user's series went");
+    assert!(
+        again.graph().series(candles).is_some(),
+        "the repair's stayed"
+    );
+    assert!(again.undo().unwrap().is_step(), "the add of chart 0");
+    assert!(!again.graph().can_undo(), "the repair is the floor");
+    assert!(again.graph().has_window(WindowId(1)));
+    fs::remove_dir_all(&folder).unwrap();
+}

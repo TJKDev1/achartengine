@@ -108,7 +108,11 @@ impl Host {
     /// their stores in the workspace's `plugins` folder from now on.
     ///
     /// The journal starts again with the load, so take the old graph's with
-    /// [`take_journal`](Self::take_journal) first if the app keeps it.
+    /// [`take_journal`](Self::take_journal) first if the app keeps it. Edits the app makes to
+    /// fix what it opened go in a [repair](achart_core::Graph::begin_repair), so the first undo
+    /// takes back the latest step the workspace saved. The repair has to start before any
+    /// other edit, group or step after the open, such as adding a source the workspace lacks,
+    /// or the graph refuses it; such an edit can go inside the repair instead.
     ///
     /// # Errors
     ///

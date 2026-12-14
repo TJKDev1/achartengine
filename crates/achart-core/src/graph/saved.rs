@@ -586,7 +586,8 @@ impl Graph {
     ///
     /// The graph gets the saved [undo history](Self::undo), so the edits made before the save
     /// can be undone, unless the load drops it ([`Loaded::history_dropped`]). The load itself
-    /// can't be undone. A replay from an empty graph with the same seed builds the graph and
+    /// can't be undone, and nor can the edits of a [repair](Self::begin_repair) the host makes
+    /// right after it. A replay from an empty graph with the same seed builds the graph and
     /// its history again.
     ///
     /// # Errors
@@ -646,6 +647,8 @@ impl Graph {
         }
         let loaded_whole = unbuilt.is_empty() && unconnected.is_empty();
         let history_dropped = graph.load_history(&saved.history, loaded_whole, factory);
+        // The load's own edits are no edits of the user's, so a repair can follow.
+        graph.history.repairable = true;
         Ok(Loaded {
             graph,
             unbuilt,
@@ -958,8 +961,8 @@ impl SavedGraph {
 
 /// A node, a drawing, a chart, a window, a series or a settings layer that an edit of a saved
 /// history names.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum Named {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Named {
     Node(NodeId),
     Drawing(DrawingId),
     Chart(ChartId),
@@ -970,16 +973,26 @@ enum Named {
 
 impl Named {
     /// The chart or window `owner` is.
-    fn owner(owner: Owner) -> Self {
+    pub(super) fn owner(owner: Owner) -> Self {
         match owner {
             Owner::Chart(chart) => Self::Chart(chart),
             Owner::Window(window) => Self::Window(window),
         }
     }
 
+    /// What `series` needs in the graph: its owner and the chart of each placement.
+    pub(super) fn needed_by(series: &Series) -> impl Iterator<Item = Self> {
+        series.owner.map(Self::owner).into_iter().chain(
+            series
+                .placements
+                .iter()
+                .map(|placement| Self::Chart(placement.chart)),
+        )
+    }
+
     /// The chart, window or node `scope` is, or `None` for the workspace, which is always
     /// there.
-    fn scope(scope: LayerScope) -> Option<Self> {
+    pub(super) fn scope(scope: LayerScope) -> Option<Self> {
         match scope {
             LayerScope::Workspace => None,
             LayerScope::Chart(chart) => Some(Self::Chart(chart)),
@@ -1107,7 +1120,7 @@ impl SavedEdit {
     }
 
     /// What the edit removes or puts back, and whether it is there after the edit.
-    fn presence_after(&self) -> Option<(Named, bool)> {
+    pub(super) fn presence_after(&self) -> Option<(Named, bool)> {
         match self {
             Self::Remove { node } => Some((Named::Node(*node), false)),
             Self::Restore { node } => Some((Named::Node(node.id), true)),
@@ -1131,6 +1144,48 @@ impl SavedEdit {
             | Self::App(_)
             | Self::SetSeries { .. }
             | Self::MoveSeries { .. } => None,
+        }
+    }
+
+    /// Everything the edit names, with repeats: what it changes, removes or puts back, and
+    /// what that needs there, such as a chart's window or a series' owner.
+    pub(super) fn names(&self) -> Vec<Named> {
+        match self {
+            Self::Remove { node } => vec![Named::Node(*node)],
+            Self::Restore { node } | Self::Replace { node } => vec![Named::Node(node.id)],
+            Self::Restart { node, nodes } => core::iter::once(*node)
+                .chain(nodes.iter().map(|saved| saved.id))
+                .map(Named::Node)
+                .collect(),
+            Self::Connect(connection) => vec![
+                Named::Node(connection.from.node),
+                Named::Node(connection.to.node),
+            ],
+            Self::Disconnect { input } => vec![Named::Node(input.node)],
+            Self::AddDrawing { id, .. }
+            | Self::SetDrawing { id, .. }
+            | Self::RemoveDrawing { id } => {
+                vec![Named::Drawing(*id)]
+            }
+            Self::AddWindow { id } | Self::RemoveWindow { id } => vec![Named::Window(*id)],
+            Self::AddChart { id, chart } | Self::SetChart { id, chart } => {
+                vec![Named::Chart(*id), Named::Window(chart.window)]
+            }
+            Self::RemoveChart { id } => vec![Named::Chart(*id)],
+            Self::SetOwner { node, owner } => core::iter::once(Named::Node(*node))
+                .chain(owner.map(Named::owner))
+                .collect(),
+            Self::SetLayer { key, layer } => core::iter::once(Named::Layer(key.clone()))
+                .chain(Named::scope(layer.scope))
+                .collect(),
+            Self::RemoveLayer { key } => vec![Named::Layer(key.clone())],
+            Self::App(_) => Vec::new(),
+            Self::AddSeries { id, series, .. } | Self::SetSeries { id, series } => {
+                core::iter::once(Named::Series(*id))
+                    .chain(Named::needed_by(series))
+                    .collect()
+            }
+            Self::RemoveSeries { id } | Self::MoveSeries { id, .. } => vec![Named::Series(*id)],
         }
     }
 
@@ -1476,11 +1531,7 @@ fn check_series(saved: &SavedGraph) -> Result<(), LoadError> {
 
 /// Whether `series`' owner and each of its placements' charts are there, given `there`.
 fn series_finds(series: &Series, there: impl Fn(Named) -> bool) -> bool {
-    series.owner.is_none_or(|owner| there(Named::owner(owner)))
-        && series
-            .placements
-            .iter()
-            .all(|placement| there(Named::Chart(placement.chart)))
+    Named::needed_by(series).all(there)
 }
 
 /// Checks that `saved`'s window and chart ids are below their bounds, and that every chart is in

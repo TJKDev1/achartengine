@@ -628,6 +628,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   only its edits, keeping nothing to redo, and journals an `AbandonGroup` mark that a replay
   makes alike (ADR 0045). The `achart-host-wasmtime` harness opens a catalog with
   `plugin_catalog_in` (#321, ADR 0067).
+- **core: repairs after a load:** edits between `Graph::begin_repair` and `Graph::end_repair`
+  change the graph, its revision and the journal but leave no undo step and keep the steps to
+  redo, so an app can fix what it loaded and the user's first undo takes back the latest saved
+  step. `begin_repair` refuses with `RepairError::Edited` after the first edit, undo, redo,
+  group or step since the load. `end_repair` drops the saved steps that no longer apply on top
+  of the repair, the first that clashes and every one beyond it, and says how many in
+  `Repaired`; `end_repair_with` also drops the steps the app's own state no longer fits. The
+  journal records the repair's edits and the history it leaves, so a replay builds the same
+  graph and history (#465, ADR 0045).
 - **desktop: catalogs and opening an entry:** `Host::open_catalog` runs a catalog with the
   plugin's defaults, your defaults (`YourDefaults`, at the settings version the preferences
   file wrote them for) and the workspace's values, the plugin's grants and a store of its own.

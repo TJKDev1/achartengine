@@ -928,6 +928,30 @@ impl core::marker::Unpin for achart_core::Precision
 impl core::marker::UnsafeUnpin for achart_core::Precision
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Precision
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Precision
+pub enum achart_core::RepairError
+pub achart_core::RepairError::Edited
+pub achart_core::RepairError::Open
+impl core::clone::Clone for achart_core::RepairError
+pub fn achart_core::RepairError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::RepairError
+impl core::cmp::PartialEq for achart_core::RepairError
+pub fn achart_core::RepairError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::RepairError
+impl core::fmt::Debug for achart_core::RepairError
+pub fn achart_core::RepairError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::RepairError
+pub fn achart_core::RepairError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::RepairError
+impl core::marker::StructuralPartialEq for achart_core::RepairError
+impl core::marker::Forget for achart_core::RepairError
+impl core::marker::Freeze for achart_core::RepairError
+impl core::marker::Move for achart_core::RepairError
+impl core::marker::Send for achart_core::RepairError
+impl core::marker::Sync for achart_core::RepairError
+impl core::marker::Unpin for achart_core::RepairError
+impl core::marker::UnsafeUnpin for achart_core::RepairError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RepairError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::RepairError
 pub enum achart_core::ReplaceError
 pub achart_core::ReplaceError::Build
 pub achart_core::ReplaceError::Build::error: achart_core::NodeError
@@ -1658,6 +1682,10 @@ pub fn achart_core::Graph::series_layer_scopes(&self, achart_core::SeriesId) -> 
 pub fn achart_core::Graph::set_series(&mut self, achart_core::SeriesId, achart_core::Series) -> core::result::Result<(), achart_core::SeriesError>
 pub fn achart_core::Graph::take_series_changes(&mut self, achart_core::SeriesId) -> core::option::Option<alloc::vec::Vec<alloc::vec::Vec<achart_core::Change>>>
 impl achart_core::Graph
+pub fn achart_core::Graph::begin_repair(&mut self) -> core::result::Result<(), achart_core::RepairError>
+pub fn achart_core::Graph::end_repair(&mut self) -> achart_core::Repaired
+pub fn achart_core::Graph::end_repair_with(&mut self, impl core::ops::function::FnMut(&[achart_core::SavedEdit]) -> bool) -> achart_core::Repaired
+impl achart_core::Graph
 pub fn achart_core::Graph::check_history(&mut self, &dyn achart_core::NodeFactory) -> core::option::Option<achart_core::HistoryDropped>
 pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
 pub fn achart_core::Graph::save(&self) -> achart_core::SavedGraph
@@ -2014,6 +2042,29 @@ impl<R> core::marker::Unpin for achart_core::Recomputed<R> where R: core::marker
 impl<R> core::marker::UnsafeUnpin for achart_core::Recomputed<R> where R: core::marker::UnsafeUnpin
 impl<R> core::panic::unwind_safe::RefUnwindSafe for achart_core::Recomputed<R> where R: core::panic::unwind_safe::RefUnwindSafe
 impl<R> core::panic::unwind_safe::UnwindSafe for achart_core::Recomputed<R> where R: core::panic::unwind_safe::UnwindSafe
+pub struct achart_core::Repaired
+pub achart_core::Repaired::redo_dropped: usize
+pub achart_core::Repaired::undo_dropped: usize
+impl core::clone::Clone for achart_core::Repaired
+pub fn achart_core::Repaired::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::Repaired
+impl core::cmp::PartialEq for achart_core::Repaired
+pub fn achart_core::Repaired::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::Repaired
+pub fn achart_core::Repaired::default() -> Self
+impl core::fmt::Debug for achart_core::Repaired
+pub fn achart_core::Repaired::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::Repaired
+impl core::marker::StructuralPartialEq for achart_core::Repaired
+impl core::marker::Forget for achart_core::Repaired
+impl core::marker::Freeze for achart_core::Repaired
+impl core::marker::Move for achart_core::Repaired
+impl core::marker::Send for achart_core::Repaired
+impl core::marker::Sync for achart_core::Repaired
+impl core::marker::Unpin for achart_core::Repaired
+impl core::marker::UnsafeUnpin for achart_core::Repaired
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Repaired
+impl core::panic::unwind_safe::UnwindSafe for achart_core::Repaired
 pub struct achart_core::Rng
 impl achart_core::Rng
 pub fn achart_core::Rng::from_state([u64; 4]) -> core::option::Option<Self>
