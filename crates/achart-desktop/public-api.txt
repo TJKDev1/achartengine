@@ -1657,6 +1657,7 @@ pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc:
 pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
+pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc::vec::Vec<achart_desktop::WindowKey>>
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>

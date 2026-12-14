@@ -291,6 +291,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **desktop:** `layout_edit_windows` gives the windows an app edit of the `Windows` lays out,
+  reading every tag the crate wrote and giving `None` for other bytes, so an app that repairs a
+  workspace at load finds the saved steps to drop with `end_repair_with` without parsing the
+  bytes itself (#473, ADR 0066).
 - **host:** a panel's Theme, View and Input messages are counted in its node's `Meter`, apart
   from its updates: `Meter::take_panel` gives a `PanelUsage` with the count, fuel, ticks and
   slowest ticks of each kind, and `Meter::updates` counts the node's updates (#455).

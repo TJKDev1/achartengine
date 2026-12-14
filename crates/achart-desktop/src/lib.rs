@@ -81,7 +81,9 @@ pub use window::{
     App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run, run_windows,
     step_time,
 };
-pub use windows::{ChartWindow, NewChart, SymbolChanged, WindowError, WindowKey, Windows};
+pub use windows::{
+    ChartWindow, NewChart, SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows,
+};
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;
 pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};

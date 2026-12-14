@@ -1212,6 +1212,20 @@ impl Windows {
     }
 }
 
+/// The windows that `app_edit`, one side of an app edit [`Windows`] recorded, lays out, in the
+/// order it names them, or `None` if the bytes aren't such an edit (#473, ADR 0066).
+///
+/// The two sides of an edit, its `apply` and its `take_back`, name the same windows, so either
+/// gives them. An app that repairs a workspace at load passes each saved step's app edits
+/// through here to find those that lay out a window the repair changed, and drops those steps
+/// with [`Graph::end_repair_with`]. It reads every tag this crate ever wrote; an app's own
+/// bytes, a later version's tag and bytes that break off give `None`.
+#[must_use]
+pub fn layout_edit_windows(app_edit: &[u8]) -> Option<Vec<WindowKey>> {
+    let layouts = edit::decode(app_edit)?;
+    Some(layouts.into_iter().map(|(key, _)| key).collect())
+}
+
 /// Shows `symbol` on each of `charts` whose symbol differs, through the host, in one undo group,
 /// and returns them with the symbols they had. On a refusal the group is abandoned.
 fn set_symbols(

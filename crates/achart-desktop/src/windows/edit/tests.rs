@@ -3,6 +3,10 @@ use achart_view::{Chart, ChartId, ChartLayout, PaneLayout};
 use super::{TAG, decode, encode, is_windows};
 use crate::WindowKey;
 
+/// An edit of the windows as this crate wrote it. Saved histories keep these bytes: this version
+/// must read them as long as it reads `TAG`.
+const FROZEN: &[u8] = b"24:achart-desktop.layouts.1,1:5,227:{\n  \"chart\": 9,\n  \"viewport\": null,\n  \"panes\": [\n    {\n      \"id\": 0,\n      \"height\": 1.0,\n      \"axes\": [\n        {\n          \"id\": 1,\n          \"side\": \"right\",\n          \"y\": \"auto\"\n        }\n      ]\n    }\n  ],\n  \"link\": 2\n},1:6,4:null,";
+
 fn single(id: u64) -> ChartLayout {
     ChartLayout::single(
         ChartId(id),
@@ -74,18 +78,47 @@ fn bytes_that_arent_an_edit_of_the_windows_are_not_read() {
 
 #[test]
 fn a_frozen_edit_still_reads() {
-    // Saved histories keep these bytes: this version must read them as long as it reads `TAG`.
-    let bytes = b"24:achart-desktop.layouts.1,1:5,227:{\n  \"chart\": 9,\n  \"viewport\": null,\n  \"panes\": [\n    {\n      \"id\": 0,\n      \"height\": 1.0,\n      \"axes\": [\n        {\n          \"id\": 1,\n          \"side\": \"right\",\n          \"y\": \"auto\"\n        }\n      ]\n    }\n  ],\n  \"link\": 2\n},1:6,4:null,";
     let chart = Chart {
         viewport: None,
         panes: PaneLayout::default(),
         link: Some(achart_view::LinkGroup(2)),
     };
     assert_eq!(
-        decode(bytes),
+        decode(FROZEN),
         Some(vec![
             (WindowKey(5), Some(ChartLayout::single(ChartId(9), chart))),
             (WindowKey(6), None),
         ])
     );
+}
+
+#[test]
+fn the_public_reader_names_the_windows_an_edit_lays_out() {
+    // An app reads the windows through the public function without knowing the format (#473).
+    assert_eq!(
+        crate::layout_edit_windows(FROZEN),
+        Some(vec![WindowKey(5), WindowKey(6)])
+    );
+    let written = encode(&[(WindowKey(12), None), (WindowKey(3), Some(single(7)))]);
+    assert_eq!(
+        crate::layout_edit_windows(&written),
+        Some(vec![WindowKey(12), WindowKey(3)]),
+        "in the order the edit names them"
+    );
+    assert_eq!(crate::layout_edit_windows(&encode(&[])), Some(Vec::new()));
+    let cases: [(&[u8], &str); 4] = [
+        (b"", "nothing"),
+        (b"\x01\x02", "an app's bytes"),
+        (
+            b"24:achart-desktop.layouts.2,1:3,4:null,",
+            "a later version's",
+        ),
+        (
+            b"24:achart-desktop.layouts.1,1:3,",
+            "a key without a layout",
+        ),
+    ];
+    for (bytes, case) in cases {
+        assert_eq!(crate::layout_edit_windows(bytes), None, "{case}");
+    }
 }
