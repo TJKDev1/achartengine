@@ -8,7 +8,9 @@
 //!
 //! With the setting `probe` set to true, the panel tries a storage call in each View and Input
 //! and a text measure in each update, and its title lists what the host answered, so a test
-//! can see which calls the host takes when.
+//! can see which calls the host takes when. With `buttons` set to a number, it draws that many
+//! buttons in rows of ten, each with a label it measures, and only the first counts clicks, so
+//! a benchmark can view a panel of 100 widgets (ADR 0070).
 
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -34,7 +36,16 @@ struct Clicker {
     probe: bool,
     /// What the host answered each call the probe made, oldest first.
     answers: Vec<String>,
+    /// How many buttons the panel draws, at least one.
+    buttons: usize,
+    /// Where the last View put the buttons, which Input hit-tests until the next View.
+    placed: Vec<Rect>,
 }
+
+/// The width of each button's cell after the first, in pixels.
+const CELL_WIDTH: f32 = 160.0;
+/// The buttons in a row.
+const ROW: usize = 10;
 
 /// Where the button is and how its label measures.
 struct Layout {
@@ -65,6 +76,38 @@ impl Clicker {
             padding,
             metrics,
         }
+    }
+
+    /// Keeps where the first button is, at `first`, and places the others after it, and returns
+    /// what draws the others.
+    fn place(
+        &mut self,
+        first: Rect,
+        padding: f32,
+        size: f32,
+        measure: &dyn Measure,
+    ) -> Vec<Command> {
+        self.placed = vec![first];
+        let mut commands = Vec::new();
+        for index in 1..self.buttons {
+            let (rect, drawn) = extra_button(index, first, padding, size, measure);
+            self.placed.push(rect);
+            commands.extend(drawn);
+        }
+        commands
+    }
+
+    /// Where the first button is: where the last View put it, or laid out now before one.
+    fn first_button(&self, lengths: &Lengths, measure: &dyn Measure) -> Rect {
+        match self.placed.first() {
+            Some(&button) => button,
+            None => self.layout(lengths, measure).button,
+        }
+    }
+
+    /// Whether `point` is over a button the last View placed.
+    fn over_button(&self, point: Point) -> bool {
+        self.placed.iter().any(|&rect| contains(rect, point))
     }
 
     /// Tries a storage call, when the settings ask, and notes what the host answered.
@@ -159,7 +202,7 @@ impl Panel for Clicker {
         } = layout;
         let text_x = button.x + padding;
         let text_y = button.y + padding;
-        let commands = vec![
+        let mut commands = vec![
             Command::FillRects {
                 color: ColorToken::Accent.into(),
                 rects: vec![button],
@@ -197,6 +240,7 @@ impl Panel for Clicker {
                 }],
             }
         });
+        commands.extend(self.place(button, padding, size, measure));
         let title = if self.probe {
             self.answers.join("; ")
         } else {
@@ -217,7 +261,7 @@ impl Panel for Clicker {
         measure: &dyn Measure,
     ) -> Result<Handled, String> {
         self.probe_storage("input");
-        let button = self.layout(lengths, measure).button;
+        let button = self.first_button(lengths, measure);
         let redrawn = |cursor| Handled {
             used: true,
             redraw: true,
@@ -261,6 +305,12 @@ impl Panel for Clicker {
                 self.label.push_str(text);
                 redrawn(Cursor::Text)
             }
+            panel::Event::Input(Event::Pointer(pointer)) if self.over_button(pointer.point) => {
+                Handled {
+                    cursor: Cursor::Hand,
+                    ..Handled::default()
+                }
+            }
             panel::Event::Input(_) | panel::Event::Text(TextEvent::Preedit { .. }) => {
                 Handled::default()
             }
@@ -268,10 +318,62 @@ impl Panel for Clicker {
     }
 }
 
-/// Builds the button, labelled "Clicks", from the settings: `probe`, if true, tries host calls.
-/// A `probe` that isn't a bool refuses the settings.
+/// Button `index` after the first, which sits at `first`, in rows of [`ROW`] cells
+/// [`CELL_WIDTH`] wide: its rect and its fill and label, which it measures.
+fn extra_button(
+    index: usize,
+    first: Rect,
+    padding: f32,
+    size: f32,
+    measure: &dyn Measure,
+) -> (Rect, [Command; 2]) {
+    let label = format!("Button {index}");
+    let metrics = measure.measure(&run(&label, size));
+    let (column, row) = (index % ROW, index / ROW);
+    let rect = Rect {
+        x: first.x + cells(column) * CELL_WIDTH,
+        y: first.y + cells(row) * (first.height + padding),
+        width: metrics.advance + 2.0 * padding,
+        height: first.height,
+    };
+    let drawn = [
+        Command::FillRects {
+            color: ColorToken::Surface2.into(),
+            rects: vec![rect],
+        },
+        Command::Text {
+            origin: Point::new(rect.x + padding, rect.y + padding + metrics.ascent),
+            content: label,
+            size: Length::Pixels(size),
+            color: ColorToken::Text.into(),
+            font: Font::Token(FontToken::Ui),
+            weight: Weight::Token(WeightToken::Text),
+        },
+    ];
+    (rect, drawn)
+}
+
+/// `count` cells as a distance in cells: a row holds ten, and a panel a few hundred rows.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a panel holds far fewer than 2^24 buttons, which an f32 counts exactly"
+)]
+fn cells(count: usize) -> f32 {
+    count as f32
+}
+
+/// Builds the button, labelled "Clicks", from the settings: `probe`, if true, tries host calls,
+/// and `buttons`, if set, is how many buttons to draw. A `probe` that isn't a bool, or a
+/// `buttons` that isn't a number from 1 to 10,000, refuses the settings.
 fn clicker(settings: &Settings) -> Result<Clicker, String> {
     let probe = settings.get("probe").is_some() && settings.bool("probe")?;
+    let buttons = match settings.get("buttons") {
+        None => 1,
+        Some(_) => usize::try_from(settings.int("buttons")?)
+            .ok()
+            .filter(|buttons| (1..=10_000).contains(buttons))
+            .ok_or("buttons must be from 1 to 10,000")?,
+    };
     Ok(Clicker {
         label: "Clicks".into(),
         clicks: 0,
@@ -280,6 +382,8 @@ fn clicker(settings: &Settings) -> Result<Clicker, String> {
         typing: false,
         probe,
         answers: Vec::new(),
+        buttons,
+        placed: Vec::new(),
     })
 }
 

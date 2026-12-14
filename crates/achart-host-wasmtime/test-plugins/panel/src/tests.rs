@@ -11,7 +11,7 @@ use achart_sdk::draw::input::{
 };
 use achart_sdk::draw::text::Boundary;
 use achart_sdk::draw::theme::{LengthToken, Lengths};
-use achart_sdk::draw::{Command, Point, Rect};
+use achart_sdk::draw::{Command, Length, Point, Rect};
 use achart_sdk::panel::{Cursor, Event, Handled, Popover, TextArea, ThemeValues, View, Viewed};
 use achart_sdk::{Panel, Settings, SettingsCodec};
 
@@ -458,4 +458,65 @@ fn the_node_has_one_output_of_clicks_and_no_inputs() {
 fn a_probe_that_isnt_a_bool_refuses_the_settings() {
     let refused = clicker(&Settings::new().with("probe", 1_i64));
     assert!(refused.is_err());
+}
+
+#[test]
+fn more_buttons_draw_in_rows_and_take_the_pointer() {
+    let settings = Settings::new().with("buttons", 22_i64);
+    let mut native = clicker(&settings).unwrap();
+    let lengths = Lengths::base();
+    let viewed = native.view(&view(true), &lengths, &HalfEm).unwrap();
+    // A fill and a label for each of the 22 buttons.
+    assert_eq!(viewed.commands.len(), 44, "two commands a button");
+    let (Some(Command::FillRects { rects, .. }), Some(Command::Text { origin, size, .. })) =
+        (viewed.commands.get(42), viewed.commands.get(43))
+    else {
+        panic!("the last button: {:?}", viewed.commands.get(42..));
+    };
+    let (rect, first) = (rects[0], native.placed[0]);
+    let padding = lengths.length(LengthToken::SmallSpace);
+    let Length::Pixels(size) = *size else {
+        panic!("the label's size: {size:?}");
+    };
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+    // Button 21 is the second of the third row of ten.
+    assert!(close(rect.x, first.x + 160.0), "one cell across");
+    assert!(
+        close(rect.y, first.y + 2.0 * (first.height + padding)),
+        "two rows down"
+    );
+    // The label sits inside the padding, on the baseline of HalfEm's ascent.
+    assert!(close(origin.x, rect.x + padding), "the label's x");
+    assert!(
+        close(origin.y, rect.y + padding + 0.75 * size),
+        "the label's baseline"
+    );
+    // "Button 21" is nine characters of half an em each, with the padding on both sides.
+    assert!(
+        close(rect.width, 9.0 * size / 2.0 + 2.0 * padding),
+        "as wide as its label"
+    );
+    let over = Point::new(rect.x + 1.0, rect.y + 1.0);
+    let moved = Event::Input(Input::Pointer(PointerEvent {
+        action: PointerAction::Moved,
+        point: over,
+        modifiers: Modifiers::NONE,
+    }));
+    let handled = native.input(&moved, &lengths, &HalfEm).unwrap();
+    assert_eq!(handled.cursor, Cursor::Hand, "a hand over another button");
+    assert!(!handled.used, "only the first button counts");
+}
+
+#[test]
+fn buttons_must_be_from_1_to_10000() {
+    for buttons in [0_i64, 10_001] {
+        let settings = Settings::new().with("buttons", buttons);
+        assert_eq!(
+            clicker(&settings).err().as_deref(),
+            Some("buttons must be from 1 to 10,000"),
+            "{buttons} buttons"
+        );
+    }
+    let one = clicker(&Settings::new().with("buttons", 1_i64)).unwrap();
+    assert_eq!(one.buttons, 1, "one button");
 }
