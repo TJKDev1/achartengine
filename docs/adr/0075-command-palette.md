@@ -1,0 +1,495 @@
+# 0075: The host draws the command palette, and plugins feed it through contracts
+
+- Status: accepted
+- Date: 2026-12-14
+- Issue: #492
+- Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
+  flags and parameters, and an invocation may carry arguments), [ADR 0064](0064-shell-role.md) (a
+  shell opens the palette with a host call; the palette is no longer the shell's),
+  [ADR 0045](0045-undo-history-across-reload-and-replay.md) (abandoning a group returns its app
+  edits)
+
+## Context
+
+A command palette is one search box for everything an app can do. AChart's prototype searches
+commands, symbols across every source's catalog, indicators to add with their inputs typed in
+(`rsi 21 new pane`), settings to set to a value (`crosshair off`), workspaces, and installed
+plugins. It parses phrases such as `alert btc 100k` into one row, lets the user rebind a
+command's keys from its row, and previews an indicator on the chart while its inputs change.
+Plugins add rows as the user types, such as a news plugin's headlines, and an AI plugin answers
+a question typed after `!`, sometimes with a plan: a list of commands the user can run as one
+step and undo as one. A source the user hasn't allowed shows a row that opens the host's review
+of that plugin.
+
+achart-app VISION §2 gives the palette to `shell.default`, under the shell role of
+[ADR 0064](0064-shell-role.md). A review of the prototype found that a shell can't build it:
+
+- A shell holds no permissions and no services, and only the app calls catalogs
+  ([ADR 0067](0067-sources-list-what-they-can-load.md)), so a shell can't search symbols, ask a
+  plugin for rows or send a question to an AI plugin.
+- A shell's messages can't carry an answer that arrives later, and its Input answer fixes `wake`
+  to false, so the host can't wake a shell when an answer arrives.
+- It has no call to add a node with inputs in a pane, draw a preview, set a setting, rebind a
+  chord, pin a source, open, duplicate or switch a workspace, open one plugin's review (call 31
+  opens the whole plugin manager), pass arguments to a command, or group edits for one undo.
+- Save and the settings screen are reserved chords, and the app leaves their commands out of
+  Installed, so a shell's palette can't list them.
+- ADR 0064's threat model has the shell colluding with a plugin that holds `net`. Today that
+  channel is a chart's symbol, capped at 64 bytes and set only while the user types. If the
+  shell supplied the text sent to a search plugin or an AI plugin, the channel would have no
+  cap.
+- A plan needs to know which commands it may hold, and an
+  [ADR 0052](0052-commands-and-shared-topics.md) command is an id and a title. Invoking one
+  carries a point on the chart and no arguments.
+- Rows from plugins sit beside rows the host builds, such as the row of a source the user
+  hasn't allowed. Nothing stops a plugin's row from looking like one of those.
+
+Four rules decide where the palette goes. The host alone draws trust UI
+([ADR 0023](0023-open-app-and-desktop-host.md), ADR 0064). What the user types is private: a
+plugin that can reach the network gets the least text it needs, and only with the user's say.
+Most of the app is plugins the user can change (VISION §4). And code goes in the engine when a
+second app on it would write the same code again (ADR 0023, DESIGN D3). No document stated the
+second rule before; this record adds it to DESIGN §8, beside the rule that a plugin reaches only
+what the user approved.
+
+## Options
+
+Where the palette lives:
+
+1. **The host draws it.** The box, its rows, the query pipeline, ranking, catalogs, plugin rows,
+   Ask, plans and trust rows are engine code, drawn with `achart-ui` on the host's layer where
+   the trust screens and the settings form are, and coloured with theme tokens. The shell places
+   a trigger and says where the box opens. The app adds the phrases only a market app parses.
+2. **The shell gets every missing call and message.** Async answers, a wake, and calls to search
+   catalogs, ask plugins, set settings, rebind keys, run plans and group undo.
+3. **A split.** The host runs the query pipeline, plugin rows, catalogs, plans and trust, and
+   sends the shell rows as data it can't forge; the shell lays them out and draws the box.
+4. **A panel.** The palette as a panel plugin, which may hold permissions.
+
+Where the phrases a market app parses (`alert btc 100k`, `eth vs btc`, `what is atr`) live:
+
+1. **App code that the palette calls**, native and trusted, so a phrase it parses may become the
+   row Enter runs.
+2. **A plugin that provides rows.** A plugin's rows never become that row (below), so a parsed
+   phrase would never run on Enter.
+3. **The engine.** Alerts at a price and ratios of two symbols assume markets, which DESIGN §2's
+   principle 3 keeps out of the engine.
+
+Where plugins that answer the palette run:
+
+1. **An instance outside the graph**, built and limited as a catalog is (ADR 0067), which the
+   host calls by plugin id. Nothing a user types reaches the journal, and the host calls every
+   provider itself, so it needs no way for a plugin to call every provider of a service (#322).
+2. **A node in the graph** serving an ADR 0046 service. The journal would record each query, a
+   call resolves to one provider, and a workspace would need a node of every provider.
+
+Which crate holds the palette's model:
+
+1. **A crate of its own, `achart-palette`,** with no windowing, runtime or I/O, which
+   `achart-desktop` and `achart-web` both run.
+2. **A module of `achart-desktop`.** One crate fewer, but the web host (ADR 0068) would write the
+   ranking, the plan checks and the history format again.
+
+### Weighing where it lives
+
+**Trust.** Under option 1 every row is the host's, so a trust row, the button that runs a plan
+and the line that says what a question sends are drawn by the host and can't be faked by a
+plugin. Option 2 hands a plugin with no grants the power to set settings, rebind keys and run
+plans, and the host still has to draw the plan's confirmation, since a shell could show one row
+and act on another. Option 3 has the same problem in a smaller form: the shell turns a click into
+"activate row 12", and the host can't know which row the user saw, so a plan still needs a
+confirmation the host draws, beside a box the shell draws. Option 4's panel could hold `net` and
+would draw trust rows itself.
+
+**Privacy.** Under option 1 the text box is the host's while the palette is open. The shell and
+panels see no key typed there and no row shown, so they have nothing to leak and nothing to
+supply, and the host decides what text goes to which plugin. Under options 2 and 3 the shell
+holds or draws the field. Either it supplies the query, which is the uncapped channel above, or
+the host owns the field's text and input method while the shell draws its caret, one widget split
+across the sandbox on every key. Option 4 sends every keystroke to a plugin that may have `net`.
+
+**Customizability.** Option 1 keeps most of what users change as plugins and settings. Every row
+comes from a plugin's commands, settings schema, catalog or provider (level 6, Plugins). The keys
+of every scope are keymap entries (level 3, Layout). The look is theme tokens of the palette's
+own (level 1, Design tokens), and the shell decides where the box opens (level 7, Shells). A
+shell can't draw the box, and a plugin can't add a phrase that becomes the row Enter runs. The
+settings form already works this way: a panel draws no settings form, and the host draws every
+plugin's alike (ADR 0063). Options 2 and 3 let a shell draw the box, which is what option 1 gives
+up.
+
+**A second app.** Searching commands, settings, sources and plugin rows, ranking them, keeping
+recent picks, and running a plan as one undo is the same in any app on the engine, which makes it
+engine code under ADR 0023. Under option 3 each app's shell would draw the box, its drill-in levels
+and its forms again. Option 1 also gives the palette to the plain window of ADR 0064, when the shell
+fails or the user picks none, and to an app with no shell, such as the demo. Under options 2 to 4
+the palette goes with the shell.
+
+## Decision
+
+Option 1 in each case: the host draws the palette, the app parses market phrases, plugins answer
+from an instance outside the graph, and the model is a crate of its own.
+
+### The palette is the host's
+
+`achart-palette` holds the palette's model: scopes, parsing, ranking, rows, the routing of text
+to plugins, plan checks and titles, the history file's format, and drawing with `achart-ui`. It
+depends on `achart-core`, `achart-abi`, `achart-draw` and `achart-ui`, takes the time from its
+caller, and joins the engine crates that may not pull in a windowing, GPU or runtime crate. A
+host runs it: `achart-desktop` on its layer above the shell and panels, where the trust screens
+and the settings form are, taking the window's keys while the palette is open, as those screens
+do; `achart-web` when it runs plugins (ADR 0068). The host keeps what needs I/O or a clock: the
+calls to catalogs and plugins with their time budgets, the history file on disk, and the edits.
+
+The palette draws with its own engine tokens, each defaulting to a reference to the role the
+trust screens draw with: its surface, selected row, text, radius, width and row height. A theme
+can restyle the palette alone, and a theme that sets nothing draws it as the trust screens are.
+It emits a semantic tree as every `achart-ui` screen does (#132).
+
+The palette owns:
+
+- the text field, the scopes, the drill-in levels and the form level, which is the settings
+  form's fields for an indicator's inputs or a command's parameters;
+- ranking, the parsing of what the engine's contracts define, and the row Enter runs;
+- trust rows, which come from the host's own grants and catalog answers only;
+- plans and how they run;
+- Recent and the counts that rank rows the user picks often (frecency).
+
+Scopes have a prefix and a number, which the contracts and call 33 use:
+
+| Scope | Prefix | Number |
+|-------|--------|--------|
+| Commands | `>` | 0 |
+| Symbols | `@` | 1 |
+| Add | `+` | 2 |
+| Settings | `#` | 3 |
+| Workspaces | `~` | 4 |
+| Ask | `!` | 5 |
+
+The palette needs no ABI call for what the review found missing. Adding a node with its inputs in
+a pane, previewing it, setting a setting, rebinding a chord, pinning a source, opening a workspace
+and opening one plugin's review are what the host already does for its own screens, so the
+palette calls `Host` and `Preferences` directly. Save and the settings screen are listed like any
+other command, since the host lists them.
+
+**Setting a value.** A setting row for a node on the chart writes the node's own layer, layer 7 of
+[ADR 0062](0062-layered-settings-presets-and-sharing.md), with `Host::set_layer_value`: a typed
+host edit, which undo takes back. A row for an app setting writes the preferences with
+`Preferences::set_app_value`; the preferences file is outside the undo history
+([ADR 0056](0056-keymap-and-preferences.md)). Enter on a setting row closes the palette, as on any
+row, and the host shows a toast whose Undo writes the old value back, until the toast goes. The
+undo chord stays the graph's and doesn't take back an app setting. Every other layer is the
+settings form's, which the row's "Open in settings" opens.
+
+The palette opens through two kinds of app command in the keymap, open and open on one scope, which
+the user can rebind like any other. They aren't reserved. Inside the palette, keys are read from the
+same keymap, so undo bound to another chord works in the box.
+
+**What the app adds.** The engine's palette parses what its contracts define: a command, or a
+plugin to add, followed by values for its parameters or inputs (`rsi 21`, `ema 50 200`); a symbol
+and a timeframe from a catalog's entry, where the timeframes are those the entry lists (ADR 0067);
+and a setting followed by a value. The app passes the palette an `Intents` value, its own Rust
+code, which parses the rest, such as an alert at a price, a ratio of two symbols or a definition,
+into rows that may be the one Enter runs. The demo passes none. An intent's row runs an app
+command with arguments, so what it does goes through the same checks as a row the user picked by
+hand. English is the only language the first parser reads.
+
+**What the shell does.** A shell opens the palette with a new host call, Open palette (tag 33):
+`[33, window, scope: uint or nil, anchor or nil]`, where the scope is a number from the table
+above and the anchor is a rectangle in the window's pixels, such as the shell's search field,
+that the box opens below. With no anchor it opens at the top of the window, centred. The host
+moves the box to keep it whole inside the window, wherever the anchor is. The call carries no
+text, so a shell can't put words in the box for a plugin to receive. Like the shell's other calls
+it acts only during an Input that acts or a Command (ADR 0064's amendment).
+
+While the box is open, a press outside it closes it and reaches nothing else, and a row runs only
+on an Enter or a click that went down after the box opened. So a shell can't open the box where
+the user is about to click, or draw rows of its own beside it for the user to pick. The shell
+learns nothing of what happens in the palette, and gets the keyboard back when it closes.
+
+### Rows the host builds
+
+Every row has a kind, an icon, an origin and a group, and the host sets all four from where the
+row came from. A plugin gives a row's title and hint and what it does, never its kind or group,
+so a plugin's row can't pose as a trust row, a host row or a group such as "Best match". A
+plugin's rows go in a group headed with the plugin's name, and the plugin's id is shown on
+request. A trust row is made only from the host's grants for a plugin or a `Denied` answer, and
+its action opens ADR 0059's prompt on that one plugin with its current grants. A bundled plugin
+has no review, and its trust row does nothing on Enter.
+
+**The row Enter runs.** With a query, it is the top intent, or the top-ranked row when there is
+none. With an empty query there is no such row, and Enter runs nothing until the user moves to a
+row, so a shell that opens the box just before a key press can't make that Enter run the user's
+last command from Recent. Rows from plugins, Ask's row and trust rows stay in a fixed tail after
+the other groups and are never that row; the user moves to them. Rows that arrive later don't
+move a selection the user made, which the palette keeps by row id.
+
+While a catalog the query went to is still loading, and the user hasn't moved the selection,
+Enter waits for it up to 1.5 seconds. When the catalog answers, or the time runs out, the palette
+runs whatever row is then first. A key typed during the wait cancels it. Without the wait, `btc`
+typed in `@` while a slow exchange loads would run whatever matched first. Outside `@` the wait
+covers only the catalogs with no network, the ones that get the query there (below).
+
+**Ties.** Rows that rank the same are ordered by when their plugin was installed, oldest first,
+with the app's rows before any plugin's, and then by the row's id in byte order. The author picks
+a plugin's id and title but not when the user installed it, so neither a short title nor an id
+such as `aaa.rsi` wins a tie.
+
+**Sensitive commands.** A command the host treats as sensitive (below) is never a fuzzy or
+nearest match, never the row Enter runs, and never in Recent. It appears only when its title, an
+alias or its id matches the query in full or as a prefix, and the user moves to it. A plugin's
+row whose action runs a sensitive command follows the same rule, matched against that command.
+
+### What text goes to which plugin
+
+A plugin has network when its manifest asks for `net` or `user-hosts`, whatever the user has
+granted. Grants can change while text a plugin received sits in its store, so the palette decides
+from what the plugin could ever be granted. A plugin is **contained** when its manifest asks for
+no permission but `storage` and `bus` subscriptions, with no topic to publish on. Plans, previews
+and Ask's context use this allow-list, so a permission added to ADR 0012 later is left out until
+a record lets it in.
+
+| Receiver | What it gets |
+|----------|--------------|
+| The shell, panels, the bus | Nothing of the palette's text or rows. A picked row's arguments reach the provider's own node, at most 1 KiB (below) |
+| A catalog with network, outside the `@` scope | Nothing |
+| A catalog with no network, outside the `@` scope | The one symbol-like word the palette parsed from the query, at most 12 bytes of ASCII letters, digits and `./:-_`, or nothing |
+| A catalog, in the `@` scope | The query, at most 256 bytes, as ADR 0067 has it |
+| A provider with no network | The query as typed, debounced, in every scope but `!` |
+| A provider with network | Nothing, until the user turns on its "search as you type" setting (off by default), or picks its "Search <name>" row at the end of the list, which sends the current query once |
+| An Ask provider | The question and the context the host builds (below), only when the user presses Enter in the `!` scope or picks the Ask row |
+
+While a provider searches as the user types, the palette shows "Sent to <name>" with a key that
+turns it off. The text a provider or an Ask provider receives is the text the host's field holds,
+so no other plugin chooses it.
+
+**Symbols outside `@`.** The `@` scope, opened with `@` or its own chord, is where the user
+chose to search symbols, so only there do catalogs with network get the query. In `@` the palette
+runs catalogs as ADR 0067's picker does: it starts the current chart's source and the pinned
+sources when the scope opens, a source tab the user moves to starts its catalog then, and all of
+them stop when the scope or the palette closes. Outside `@` it starts only the catalogs with no
+network, such as a folder's files, and finds other symbols in a local index the host keeps
+(#524): the entries catalogs have already returned in `@` or the picker, and those of open charts
+and Recent, in a file beside the palette history that is never part of a workspace and is cleared
+with it. ADR 0067 promises nothing about whether an empty query's pages are a source's whole
+list, so the index holds only what the user has already seen until #525 decides a listing.
+
+### The `palette.search` contract
+
+A plugin that adds rows to the palette provides `palette.search`, version `0.1.0`, in its
+`achart.services` section ([ADR 0046](0046-service-contracts.md)). A request is `[query: str,
+scope: uint or nil, limit: uint]`: the query, at most 256 bytes; the scope's number, or nil
+outside a scope; and 1 to 20 rows. An answer is one page, `[0, rows]`, or a problem,
+`[1, problem, message: str]`, with ADR 0067's problems and a message of at most 1 KiB. There is
+no paging: a provider sends its best `limit` rows. A row is `[id: str, title: str, hint: str,
+action]`: an id of at most 128 bytes, unique in the answer and stable across queries, a title of
+1 to 96 bytes, a hint of at most 128, and an action:
+
+| Action | What it does |
+|--------|--------------|
+| `[0, command: str, arguments: bin or nil]` | Runs one of the provider's own commands, with arguments checked against its parameters: a settings map encoded as Init's settings are, at most 1 KiB, each string in it at most 64 bytes |
+| `[1, symbol: str]` | Opens a symbol of 1 to 64 bytes in the current chart, through the sources' catalogs |
+
+A symbol action asks the catalogs only when the user picks the row, never while rows are shown, so a
+provider can't use rows to send text to a networked catalog; the 64-byte cap is the cap of the
+shell's Set symbol. The arguments' cap holds what a picked row can carry to the provider's node,
+which may publish it on a topic it was granted. The palette shows a row in a scope only if its
+action fits: a symbol in `@`, a command in `>`, both outside a scope.
+
+`Unavailable` and `Failed` show as one row in the provider's group with Retry. `Denied`, a call
+the plugin needs and wasn't granted, shows as a trust row for the provider. The host's budget for
+an answer is 1,500 ms, and an answer after that is dropped. A new query replaces the last one,
+and a provider may answer only the newest request it holds. Answers are cached per provider and
+query until the palette closes.
+
+### The `palette.ask` contract
+
+A plugin that answers questions provides `palette.ask`, version `0.1.0`. A request is
+`[question: str, context, thread: uint]`. The question is what the user typed, at most 2 KiB.
+The thread numbers a conversation, so a follow-up typed under an answer reaches the provider with
+the same number; the provider keeps the conversation in its instance, which loses it when the
+palette closes.
+
+The host builds the context. What Ask shares, which the user picks per provider:
+
+| Shares | What the context holds |
+|--------|-----------------------|
+| Question only | Nothing |
+| Chart (the default) | The chart the palette opened over: its symbol, timeframe and visible time range, and each node on it with its plugin and its name, and the input values of nodes of contained plugins |
+| Chart and prices | That, plus the rows of the chart's series in the visible range, at most 1,000 |
+
+The input values of a webhook or a broker, such as a URL or an account, never go. Rows whose
+licence forbids export or redistribution go to no Ask provider, and the Ask row says so. A
+request is at most 56 KiB, which leaves room in a host call; the host drops rows from
+the oldest first, then nodes from the last, until it fits, and the Ask row says it trimmed.
+Before sending, the Ask row says in a few words what goes where, such as
+"Question + chart → Analysis · online", with "online" for a provider with network. The host's
+budget for an answer is 20 seconds, after which the palette shows that there's no answer.
+
+An answer is `[0, text: str, plan or nil]` or `[1, problem, message: str]`. The text is at most
+8 KiB of plain text, which the palette draws as text in a card headed with the provider's name;
+it has no links, markup or buttons. The plan is the provider's proposal, below.
+
+Brokering an AI service through the host, with the user's own AI login and an `ai` permission, is
+#99's question. An Ask provider today is a plugin with its own `net` grant and secrets, and #99
+may later give it a way to reach a provider without them.
+
+### Versions
+
+The host takes `^0.1` of each contract. A plugin that provides another version gets no palette
+request, and the plugin manager says it was built for another palette. The contracts stay below
+1.0 until a first-party provider and the palette have used them, and change their version by
+ADR 0067's rule: a layout an older decoder can't read is a new minor version below 1.0.
+
+### The palette instance
+
+A plugin that provides `palette.search` or `palette.ask` is built for the palette with a new
+request, `InitPalette`, `[18, abi_version, settings: bin]`. Only such a plugin gets it, so
+`ABI_VERSION` stays 11, as for `InitCatalog`. Its instance is a catalog's in every other way
+(ADR 0067): no ports, no node of the graph, the plugin's grants and network, settings from the
+layers a catalog reads, and host services that refuse a publish, a subscribe, a service call and
+a handle-commands call whatever its grants. They also refuse `clipboard`, `files` and
+`read-graph`, so no text reaches the instance except through the palette's requests. A search
+answer carries no licence, and nothing the instance receives is journaled. A plugin that also has
+a catalog gets two instances, since a catalog lives as long as the picker.
+
+The instance has a store of its own, apart from its nodes' and its catalog's, which the host
+clears when the plugin's module changes. An upgrade that asks for network finds no query the
+plugin stored while it had none.
+
+The palette starts the instances it needs when it opens and stops them when it closes, which
+fails the requests they hold. If one traps, the host fails its requests, shows its group as
+failed with Retry, and starts it again on the next open. The host calls each instance by plugin
+id, as it calls catalogs, so a provider gets no request from another plugin, and the palette
+needs no fan-out from #322.
+
+### Commands get metadata and arguments (amends ADR 0052)
+
+A command in the `achart.commands` section may carry a third field, `[id, title, meta]`, where
+meta is `[aliases, keywords, flags, parameters or nil]`. A command of two fields still decodes,
+with no aliases, keywords or flags and no parameters.
+
+| Field | Meaning |
+|-------|---------|
+| `aliases` | Up to 4 names the palette matches as a title, each 1 to 32 bytes, such as `ma` for a moving average |
+| `keywords` | Up to 8 words matched below every title and alias tier, each 1 to 32 bytes |
+| `flags` | A sum of `1` undoable, `2` plannable and `4` sensitive |
+| `parameters` | A settings schema ([ADR 0040](0040-settings-schemas.md), [ADR 0073](0073-settings-types-in-core.md)) of at most 8 fields and 4 KiB encoded, all inputs and no style groups |
+
+**Undoable** says the command's whole effect is graph host edits and app edits, which undo takes
+back. **Plannable** says it may be a step of a plan, and needs undoable. A plugin's command reaches
+its node, whose changes undo can't take back, so the decoder refuses either flag in a plugin's
+section; only the app's `Commands` (ADR 0056) may carry them. **Sensitive** marks a command that
+sends an order, changes a grant, or enters or uses a key or a secret, and a command can't be both
+sensitive and plannable. A plugin declares it. A plugin is sensitive when its manifest asks for
+`orders`, paper or live, or `secrets`, whatever the user granted, and every command of a sensitive
+plugin is sensitive, whatever it declares. ADR 0074's developer channel uses the same definition.
+
+An alias that equals another entry's title or id ranks as a keyword. So does a third-party alias
+that equals a symbol, such as `btc`, so a plugin can't outrank that symbol.
+
+An invocation without arguments stays `[command: str, point]`. One with arguments is
+`[command: str, point, arguments: bin]`, the settings map checked against the command's
+parameters before the host sends it. Only a command that declares parameters gets the third field,
+and a plugin built before this change declares none, so it never sees one. A chord sends no
+arguments, and the plugin uses the schema's defaults.
+
+A command's on state, for a toggle such as the crosshair, is #509's to decide. Until then the
+palette shows an on mark only for the app's commands, whose state the app knows.
+
+### Plans
+
+A plan is at most 16 steps, each one of:
+
+| Step | Encoding | What the host checks |
+|------|----------|---------------------|
+| Command | `[0, command: str, arguments: bin or nil]` | An app command marked plannable, with arguments that fit its parameters and the 1 KiB cap |
+| Add | `[1, plugin: str, inputs: bin, place: uint]` | An installed contained plugin, with input values its schema accepts, under the same cap; place `0` the chart's price pane, `1` a new pane |
+| Set | `[2, node: uint, field: str, value: bin]` | An input field of a node of a contained plugin on the chart the palette opened over, with a value of at most 64 bytes |
+
+So a plan can't set a strategy's quantity or a webhook's URL, add a plugin that reads the
+clipboard or publishes on a topic, or name a plugin's command, an order, a grant or a key,
+whatever its text says. A step that fails the checks is shown greyed with
+a reason of one to three words, such as "No orders", and doesn't run. The host writes each step's
+title from the command's title, the plugin's name or the field's label, and the values the step
+gives; no text from the provider names a step. Steps have ids the host gives them.
+
+The palette shows a "Run N steps" row when at least one step passes, where N counts the steps
+that pass and the user hasn't switched off. It is never the row Enter runs by default; the user
+moves to it. Enter on a step opens it, so the user can change an Add's inputs, and a switch on
+each step leaves it out. Running opens one undo group, applies each step in order and closes it,
+so one undo takes the plan back. If a step fails, the host abandons the group, which takes back
+every step before it, and says which step failed. If the abandon fails too, as when a node can't
+be built again, the group ends with the steps that ran still made, and the palette says the plan
+stopped partway and lists those steps.
+
+**Abandoning returns app edits (amends ADR 0045).** `Graph::abandon_group` takes back a group's
+graph edits but returns none of its app edits, so a plan whose Add made a pane would leave the
+pane behind. It returns the take-back bytes of the group's app edits, in the order to apply them,
+as undo does, and the host applies them (#498).
+
+### Preview
+
+While the user changes an indicator's inputs in the form level, the palette adds the node in an
+open undo group and replaces it as the values change. It previews only contained plugins, so a
+preview never sends an order, fetches from the network or publishes; any other plugin's form
+adds the node on Enter, without a preview. Add closes the group, so the add is one undo step.
+Leaving the form, closing the palette or pressing the undo chord abandons it, and the undo chord
+then does nothing else. The palette is modal, and the host abandons the preview before it applies
+an edit that doesn't come from the palette, such as a symbol arriving over `symbol.1` from
+another window.
+
+### Recent and frecency
+
+The host keeps a palette history file in the app's data folder, beside the preferences file,
+written as `FileStorage` writes a store, in a format `achart-palette` reads and writes. It is
+never part of a workspace, since a workspace may be shared. It holds row ids (a command, a
+catalog entry by plugin and entry id, a setting's path, a workspace's folder), each with a use
+count and the time of its last use, at most 200 of them, oldest first out. It holds no query
+text, no provider row and no sensitive command. The user can turn the history off and clear it
+in the app's settings, and safe mode reads none of it.
+
+The palette's other state is app settings in a schema no screen shows (DESIGN §4.7): the sources
+pinned in `@`, each provider's "search as you type", and what each Ask provider shares.
+
+## Consequences
+
+- ADR 0064's shell no longer offers the palette. A shell that wants a launcher of its own still
+  has Installed and Run command, which list and run every command it may run, without catalogs,
+  plugin rows or plans. achart-app's VISION and palette spec follow this record (achart-app #59).
+- The palette works in the plain window and in an app without a shell.
+- A shell can't draw the palette box (level 7), and a plugin can't add a phrase that becomes the
+  row Enter runs (level 6). A user restyles the box through its tokens and places it through the
+  shell.
+- The palette's `@` scope searches the sources' catalogs as the picker does, and the local index
+  finds symbols outside it, which was the job of achart-app's `svc.symbol-search`. That plugin
+  leaves VISION's list, or waits on #322 for a plugin that needs to search across sources.
+- No plugin with network gets text from the palette without the user's say: a catalog only in
+  `@`, a provider only with its setting on or its row picked, an Ask provider only on Enter. A
+  local provider and a local catalog get the query because their manifest asks for no network,
+  so they can never be granted any.
+- Outside `@`, a symbol the user has never searched for doesn't show until they search it in `@`
+  or the picker, or #525 lets the index hold a source's whole list.
+- "Chart and prices" can't share a licensed feed's rows with any Ask provider, local ones
+  included, until a later record decides how a local instance may hold them.
+- A plugin's command can't be a plan step, since undo can't take back what it does (#512).
+- Implementation issues:
+  - #493: command metadata, parameters and arguments in `achart.commands` and invocations.
+  - #494: the `palette.search` and `palette.ask` contracts and `InitPalette` in `achart-abi`.
+  - #495: the palette instance in `achart-host`, with its refusals and store.
+  - #496: the SDK's palette builder, a harness and a test plugin.
+  - #497: fuzz targets for both contracts' answers.
+  - #498: `Graph::abandon_group` returns the group's app edits.
+  - #499: the `achart-palette` crate and its layering entry.
+  - #500: the palette on `achart-desktop`'s layer, with the box's clamp and its click rules.
+  - #501: calls to providers and Ask, with budgets, consent and the "Sent to" marker.
+  - #502: checking, titling and running a plan as one undo group.
+  - #503: the preview in an open undo group.
+  - #504: adding a plugin's node to a chart with its inputs, in a pane, as one group.
+  - #505: the palette history file.
+  - #506: reviewing one plugin's grants from a trust row.
+  - #507: Open palette, call 33.
+  - #508: the palette's tokens.
+  - #524: the local symbol index.
+- Deferred: a catalog's full list for the index (#525), a toggle's on state (#509), aliases and
+  keywords for settings (#510), a label for each undo group, for "Undone: RSI period 34" (#511), and
+  a plugin's command as a plan step (#512).

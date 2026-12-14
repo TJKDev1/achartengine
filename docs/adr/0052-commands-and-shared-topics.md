@@ -1,6 +1,6 @@
 # 0052: Commands, keybindings, menu entries and the shared topics
 
-- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474) and [ADR 0074](0074-developer-control-channel.md) (an invocation says whether a developer tool started it)
+- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474), [ADR 0074](0074-developer-control-channel.md) (an invocation says whether a developer tool started it) and [ADR 0075](0075-command-palette.md) (a command's aliases, keywords, flags and parameters, and an invocation's arguments)
 - Date: 2026-12-10
 - Issue: #117
 
@@ -46,7 +46,7 @@ How an invocation reaches the plugin:
 
 Who may invoke a command:
 
-1. **The app**, from a keybinding, a menu or a palette it draws.
+1. **The app**, from a keybinding, a menu or the host's command palette.
 2. **The app and plugins.** A plugin that runs another's commands needs a permission and a
    way to name commands across plugins, which nothing asks for yet.
 

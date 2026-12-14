@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse) and [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs) and [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -162,7 +162,8 @@ Theme's layout is the panel's four lists, engine and plugin tokens apart, as ADR
 amendment records (#300).
 
 **Installed** is sent after Start and again when a plugin is installed or removed, or the keymap
-changes, so a shell can offer "add panel" and a command palette.
+changes, so a shell can offer "add panel" and a list of commands. The command palette is the
+host's, which a shell opens with call 33 ([ADR 0075](0075-command-palette.md)).
 
 **View** lists the window's charts in the layout's order, each with its id, symbol, timeframe,
 link group and the readout: the first series' value at the crosshair or at the last row, written
@@ -220,6 +221,7 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Open settings | 30 | opens the host's settings form for a target layer and a view |
 | Plugin manager | 31 | opens the plugin manager |
 | Install | 32 | opens the install flow, and takes no arguments |
+| Open palette | 33 | opens the host's command palette ([ADR 0075](0075-command-palette.md)) |
 
 What a call changes goes in the undo history by
 [ADR 0065's rule](0065-series-plugins.md#what-the-history-holds): typed graph host edits for what
@@ -381,7 +383,7 @@ chart, window, workspace, your defaults or preset), its variant (every symbol an
 the chart's symbol, its timeframe, or both) and the view, primary or full, the targets
 [ADR 0062](0062-layered-settings-presets-and-sharing.md) offers for a node's form.
 
-**Installed carries what a command palette and a context menu need.** Each command has the
+**Installed carries what a command list and a context menu need.** Each command has the
 plugin that offers it or nil for the app, its id, its title, every chord the keymap binds to it
 now, and the context menus it is in, so the shell can draw the chart-plot menu from them.
 

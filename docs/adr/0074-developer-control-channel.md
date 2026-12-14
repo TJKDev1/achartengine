@@ -281,13 +281,12 @@ therefore sees the graph between two steps, never during one. Files the host wri
 only into `out/`, and the answer gives the file's path; the command line copies it where the user
 asked. The host never writes a path a client names.
 
-**Sensitive plugins and commands.** The rules below use the definition of ADR 0075 (PR #491): a
-plugin is sensitive when its manifest asks for `orders`, paper or live, or `secrets`, whatever the
-user granted, and a command is sensitive when its plugin is, or when it declares itself sensitive
-because it sends an order, changes a grant, or enters or uses a key or a secret. Grants change while
-a plugin runs, so a rule on grants would open a broker to the channel until the user approves it;
-the manifest changes only with a new module. Until ADR 0075 lands, the declared flag doesn't
-exist and the manifest decides alone.
+**Sensitive plugins and commands.** The rules below use the definition of [ADR
+0075](0075-command-palette.md): a plugin is sensitive when its manifest asks for `orders`, paper or
+live, or `secrets`, whatever the user granted, and a command is sensitive when its plugin is, or
+when it declares itself sensitive because it sends an order, changes a grant, or enters or uses a
+key or a secret. Grants change while a plugin runs, so a rule on grants would open a broker to the
+channel until the user approves it; the manifest changes only with a new module.
 
 **Linked plugins.** A plugin the channel loads is linked: installed in `dev/plugins/<id>/` with its
 own grants file, apart from the app's plugin folder. `plugins.load` refuses an id the app has
