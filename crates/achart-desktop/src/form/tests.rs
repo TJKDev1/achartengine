@@ -979,3 +979,217 @@ fn the_wheel_and_a_finger_land_where_the_form_is_drawn() {
         "a tap on the switch"
     );
 }
+
+/// A schema with one number field, `gap`, whose limits have more decimals than its step.
+fn gap_schema() -> SettingsSchema {
+    let gap = FieldKind::F64 {
+        default: 0.14,
+        min: 0.04,
+        max: 1.0,
+        step: 0.1,
+        slider: None,
+        unit: String::new(),
+    };
+    let count = FieldKind::Int {
+        default: 7,
+        min: 3,
+        max: 40,
+        step: 5,
+        slider: None,
+        unit: String::new(),
+    };
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: "Style".into(),
+            role: GroupRole::Style,
+            fields: vec![
+                field("gap", "Gap", gap, Importance::Primary),
+                field("count", "Count", count, Importance::Primary),
+            ],
+        }],
+        presets: Vec::new(),
+        steps: Vec::new(),
+    }
+}
+
+/// Every value `app` set that its field refuses.
+fn refused_edits(app: &App) -> Vec<FormEdit> {
+    app.edits
+        .iter()
+        .filter(|edit| match edit {
+            FormEdit::Set { field, value } => app
+                .schema
+                .groups
+                .iter()
+                .flat_map(|group| &group.fields)
+                .find(|known| known.name == *field)
+                .is_none_or(|known| known.check(Some(value)).is_err()),
+            FormEdit::Reset { .. }
+            | FormEdit::Target(_)
+            | FormEdit::PickColour { .. }
+            | FormEdit::Close => false,
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_step_never_sends_a_number_past_its_limits() {
+    let mut app = App::new();
+    app.schema = gap_schema();
+    app.click(control("gap"));
+    app.key(NamedKey::ArrowDown);
+    app.key(NamedKey::ArrowDown);
+    assert_eq!(refused_edits(&app), [], "sent: {:?}", app.edits);
+    assert_eq!(
+        app.settings.get("gap"),
+        Some(&Setting::F64(0.04)),
+        "the bottom, not 0.0"
+    );
+}
+
+#[test]
+fn no_steps_or_typed_numbers_send_a_value_the_field_refuses() {
+    let typed = [
+        "0", "0.01", "-3", "1.04", "0.96", "0.55", "99", "2", "40.6", "abc", "",
+    ];
+    // A fixed pseudo-random walk, so a failure reproduces.
+    let mut seed = 0x2545_f491_u32;
+    let mut next = |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        usize::try_from(seed).unwrap_or_default() % below
+    };
+    let mut app = App::new();
+    app.schema = gap_schema();
+    for _ in 0..300 {
+        let name = ["gap", "count"].get(next(2)).copied().unwrap_or("gap");
+        app.click(control(name));
+        match next(3) {
+            0 => {
+                app.key(NamedKey::ArrowUp);
+            }
+            1 => {
+                app.key(NamedKey::ArrowDown);
+            }
+            _ => {
+                app.key(NamedKey::End);
+                for _ in 0..8 {
+                    app.key(NamedKey::Backspace);
+                }
+                app.text(typed.get(next(typed.len())).copied().unwrap_or_default());
+                app.key(NamedKey::Enter);
+            }
+        }
+        assert_eq!(refused_edits(&app), [], "sent: {:?}", app.edits);
+    }
+    assert!(
+        app.edits.len() > 100,
+        "the walk sent values: {:?}",
+        app.edits
+    );
+}
+
+#[test]
+fn a_value_a_widget_sends_goes_through_the_fields_check() {
+    let mut app = App::new();
+    app.draw();
+    let form = app.form();
+    let response = |set| super::Applied {
+        messages: vec![set],
+        used: true,
+        redraw: true,
+        cursor: super::Cursor::Arrow,
+    };
+    let mut screen = app.screen.clone();
+    let out = screen.apply(
+        &form,
+        response(super::Owned::Set("period".into(), Setting::Int(9000))),
+    );
+    assert_eq!(out.edits, [], "too large for the period");
+    let shown = texts(
+        &screen
+            .draw(&plain(&form), &app.theme, window(), measure())
+            .commands,
+    );
+    assert!(
+        shown
+            .iter()
+            .any(|text| text.starts_with("Must be from 1 to 500")),
+        "says why: {shown:?}"
+    );
+    let out = screen.apply(
+        &form,
+        response(super::Owned::Set("period".into(), Setting::Int(20))),
+    );
+    assert_eq!(
+        out.edits,
+        [FormEdit::Set {
+            field: "period".into(),
+            value: Setting::Int(20),
+        }],
+        "a value that fits"
+    );
+    let shown = texts(
+        &screen
+            .draw(&plain(&form), &app.theme, window(), measure())
+            .commands,
+    );
+    assert!(
+        !shown.iter().any(|text| text.starts_with("Must be")),
+        "and the warning goes: {shown:?}"
+    );
+}
+
+#[test]
+fn escape_drops_a_typed_draft_before_it_closes_the_form() {
+    for name in ["colour", "source"] {
+        let mut app = App::new();
+        app.input = None;
+        app.click(control(name));
+        app.key(NamedKey::End);
+        app.text("zz");
+        let before = app.texts();
+        assert!(
+            before.iter().any(|text| text.ends_with("zz")),
+            "{name}: the draft shows: {before:?}"
+        );
+        let response = app.key(NamedKey::Escape);
+        assert!(response.used && response.redraw, "{name}: Escape is taken");
+        assert_eq!(app.edits, [], "{name}: the draft is dropped, not sent");
+        let after = app.texts();
+        assert!(
+            !after.iter().any(|text| text.ends_with("zz")),
+            "{name}: the field shows its value again: {after:?}"
+        );
+        assert_eq!(
+            app.screen.ui.focus(),
+            Some(control(name)),
+            "{name}: and keeps the focus"
+        );
+        app.key(NamedKey::Escape);
+        assert_eq!(app.edits, [FormEdit::Close], "{name}: the next one closes");
+    }
+}
+
+#[test]
+fn escape_drops_a_refused_draft_and_its_warning() {
+    let mut app = App::new();
+    app.click(control("colour"));
+    app.key(NamedKey::End);
+    app.text("zz");
+    app.key(NamedKey::Enter);
+    assert!(
+        app.texts().iter().any(|text| text.starts_with("Must be")),
+        "the draft is refused"
+    );
+    app.key(NamedKey::Escape);
+    let shown = app.texts();
+    assert!(
+        !shown.iter().any(|text| text.starts_with("Must be")),
+        "the warning goes with it: {shown:?}"
+    );
+    assert_eq!(app.edits, []);
+}

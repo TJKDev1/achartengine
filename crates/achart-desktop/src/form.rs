@@ -106,7 +106,8 @@ pub struct FormResponse {
 /// above that overrides it, and what is wrong with the layer's value or with what the user
 /// typed. Numbers, switches and choices send their value when the user sets it; text sends
 /// its value when the user presses Enter or leaves the field, and only if it fits the field.
-/// Tab and Shift+Tab move between the controls, and Escape closes the form.
+/// Tab and Shift+Tab move between the controls. Escape closes an open dropdown, then drops
+/// what was typed into the focused field, then closes the form.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SettingsScreen {
     ui: Ui,
@@ -174,8 +175,8 @@ impl SettingsScreen {
         self.kept.advanced
     }
 
-    /// The form of `context` in a window of `size`, centred as the trust screens are, with the colours and
-    /// lengths of `theme` and its text measured by `measure`, such as
+    /// The form of `context` in a window of `size`, centred as the trust screens are, with the
+    /// colours and lengths of `theme` and its text measured by `measure`, such as
     /// [`Host::measurer`](crate::Host::measurer).
     pub fn draw(
         &mut self,
@@ -258,10 +259,28 @@ impl SettingsScreen {
                 && event.state == KeyState::Pressed
         );
         if escape && !out.used {
-            out.edits.push(FormEdit::Close);
+            // Escape drops what the user typed into the focused field first, as a number
+            // field's does, and closes the form only when nothing is left to drop.
+            if !focus.is_some_and(|key| self.drop_draft(context.form, key)) {
+                out.edits.push(FormEdit::Close);
+            }
             out.used = true;
+            out.redraw = true;
         }
         out
+    }
+
+    /// Forgets the draft, and what was wrong with it, of the field whose control has the key
+    /// `key`. Returns whether it had one.
+    fn drop_draft(&mut self, form: &SettingsForm<'_>, key: Key) -> bool {
+        let Some(name) = entries(form)
+            .map(|entry| entry.field.name.as_str())
+            .find(|name| key_of(name, Part::Control) == key)
+        else {
+            return false;
+        };
+        self.kept.refused.remove(name);
+        self.kept.drafts.remove(name).is_some()
     }
 
     /// Applies text the input method composed or committed to the focused field (ADR 0009).
@@ -307,11 +326,7 @@ impl SettingsScreen {
         let mut edits = Vec::new();
         for message in response.messages {
             match message {
-                Owned::Set(field, value) => {
-                    self.kept.drafts.remove(&field);
-                    self.kept.refused.remove(&field);
-                    edits.push(FormEdit::Set { field, value });
-                }
+                Owned::Set(field, value) => edits.extend(self.set(form, field, value)),
                 Owned::Draft(field, text) => {
                     self.kept.refused.remove(&field);
                     self.kept.drafts.insert(field, text);
@@ -333,6 +348,19 @@ impl SettingsScreen {
             used: response.used,
             cursor: response.cursor,
         }
+    }
+
+    /// Sends `value` for `field` if it fits, as [`submit`](Self::submit) does a draft, so no
+    /// widget can send a value the field refuses. Otherwise it says what is wrong with it.
+    fn set(&mut self, form: &SettingsForm<'_>, field: String, value: Setting) -> Option<FormEdit> {
+        let entry = entries(form).find(|entry| entry.field.name == field)?;
+        self.kept.drafts.remove(&field);
+        if let Err(problem) = entry.field.check(Some(&value)) {
+            self.kept.refused.insert(field, problem);
+            return None;
+        }
+        self.kept.refused.remove(&field);
+        Some(FormEdit::Set { field, value })
     }
 
     /// Sends the draft of the field whose control had the key `left`, if it has one.
