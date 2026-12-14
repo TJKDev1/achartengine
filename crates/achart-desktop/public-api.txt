@@ -332,6 +332,31 @@ impl core::marker::Unpin for achart_desktop::Owner
 impl core::marker::UnsafeUnpin for achart_desktop::Owner
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Owner
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Owner
+pub enum achart_desktop::Platform
+pub achart_desktop::Platform::MacOs
+pub achart_desktop::Platform::Other
+pub achart_desktop::Platform::Windows
+impl achart_desktop::Platform
+pub const fn achart_desktop::Platform::current() -> Self
+pub const fn achart_desktop::Platform::primary(self) -> achart_desktop::PrimaryModifier
+impl core::clone::Clone for achart_desktop::Platform
+pub fn achart_desktop::Platform::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Platform
+impl core::cmp::PartialEq for achart_desktop::Platform
+pub fn achart_desktop::Platform::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Platform
+pub fn achart_desktop::Platform::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::Platform
+impl core::marker::StructuralPartialEq for achart_desktop::Platform
+impl core::marker::Forget for achart_desktop::Platform
+impl core::marker::Freeze for achart_desktop::Platform
+impl core::marker::Move for achart_desktop::Platform
+impl core::marker::Send for achart_desktop::Platform
+impl core::marker::Sync for achart_desktop::Platform
+impl core::marker::Unpin for achart_desktop::Platform
+impl core::marker::UnsafeUnpin for achart_desktop::Platform
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Platform
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Platform
 pub enum achart_desktop::PreferencesError
 pub achart_desktop::PreferencesError::Invalid(achart_abi::settings_schema::InvalidSettings)
 pub achart_desktop::PreferencesError::InvalidChord(achart_abi::commands::chord::Chord)
@@ -361,6 +386,34 @@ impl core::marker::Unpin for achart_desktop::PreferencesError
 impl core::marker::UnsafeUnpin for achart_desktop::PreferencesError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PreferencesError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PreferencesError
+pub enum achart_desktop::PrimaryModifier
+pub achart_desktop::PrimaryModifier::Control
+pub achart_desktop::PrimaryModifier::Meta
+impl achart_desktop::PrimaryModifier
+pub const fn achart_desktop::PrimaryModifier::of_this_platform() -> Self
+pub fn achart_desktop::PrimaryModifier::resolve(self, &achart_abi::commands::chord::Chord) -> achart_abi::commands::chord::Chord
+impl achart_desktop::PrimaryModifier
+pub fn achart_desktop::PrimaryModifier::portable(self, &achart_abi::commands::chord::Chord) -> achart_abi::commands::chord::Chord
+impl core::clone::Clone for achart_desktop::PrimaryModifier
+pub fn achart_desktop::PrimaryModifier::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PrimaryModifier
+impl core::cmp::PartialEq for achart_desktop::PrimaryModifier
+pub fn achart_desktop::PrimaryModifier::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::PrimaryModifier
+pub fn achart_desktop::PrimaryModifier::default() -> Self
+impl core::fmt::Debug for achart_desktop::PrimaryModifier
+pub fn achart_desktop::PrimaryModifier::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PrimaryModifier
+impl core::marker::StructuralPartialEq for achart_desktop::PrimaryModifier
+impl core::marker::Forget for achart_desktop::PrimaryModifier
+impl core::marker::Freeze for achart_desktop::PrimaryModifier
+impl core::marker::Move for achart_desktop::PrimaryModifier
+impl core::marker::Send for achart_desktop::PrimaryModifier
+impl core::marker::Sync for achart_desktop::PrimaryModifier
+impl core::marker::Unpin for achart_desktop::PrimaryModifier
+impl core::marker::UnsafeUnpin for achart_desktop::PrimaryModifier
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PrimaryModifier
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PrimaryModifier
 pub enum achart_desktop::PromptStage
 pub achart_desktop::PromptStage::ConfirmLive
 pub achart_desktop::PromptStage::Decided(achart_desktop::Decision)
@@ -984,7 +1037,9 @@ pub fn achart_desktop::Keymap::bindings(&self) -> &[achart_desktop::Binding]
 pub fn achart_desktop::Keymap::command_for(&self, &achart_draw::input::KeyEvent) -> core::option::Option<&achart_desktop::CommandRef>
 pub fn achart_desktop::Keymap::new(&achart_abi::commands::Commands, &[achart_host::bus::commands::PluginCommands], &achart_desktop::KeyOverrides) -> Self
 pub fn achart_desktop::Keymap::press(&self, &achart_draw::input::KeyEvent, &achart_host::bus::Bus) -> core::result::Result<core::option::Option<&achart_desktop::CommandRef>, achart_host::bus::commands::InvokeError>
+pub fn achart_desktop::Keymap::primary(&self) -> achart_desktop::PrimaryModifier
 pub fn achart_desktop::Keymap::shadowed(&self) -> &[achart_desktop::Binding]
+pub fn achart_desktop::Keymap::with_primary(&achart_abi::commands::Commands, &[achart_host::bus::commands::PluginCommands], &achart_desktop::KeyOverrides, achart_desktop::PrimaryModifier) -> Self
 impl core::clone::Clone for achart_desktop::Keymap
 pub fn achart_desktop::Keymap::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::Keymap
@@ -1653,6 +1708,7 @@ pub fn achart_desktop::MultiWindowApp::window_failed(&mut self, &mut achart_desk
 pub fn achart_desktop::MultiWindowApp::window_theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::MultiWindowApp::windows(&self) -> alloc::vec::Vec<(achart_desktop::WindowKey, alloc::string::String)>
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
+pub fn achart_desktop::chord_label(&achart_abi::commands::chord::Chord, achart_desktop::Platform) -> alloc::string::String
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
 pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText

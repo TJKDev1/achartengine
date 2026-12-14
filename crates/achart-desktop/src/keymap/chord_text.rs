@@ -1,14 +1,24 @@
 //! Chords written as text, such as `control+shift+k`, as the preferences file holds them.
 
+use achart_abi::commands::primary_fits;
 use achart_draw::input::{Modifiers, NamedKey};
 use achart_host::{Chord, ChordKey};
 
+/// A modifier a chord's text names: the platform's primary modifier, [`Chord::primary`], or
+/// one of the four.
+#[derive(Clone, Copy)]
+enum Held {
+    Primary,
+    Modifier(Modifiers),
+}
+
 /// Each modifier's name, in the order [`chord_text`] writes them.
-const MODIFIERS: [(&str, Modifiers); 4] = [
-    ("control", Modifiers::CONTROL),
-    ("alt", Modifiers::ALT),
-    ("shift", Modifiers::SHIFT),
-    ("meta", Modifiers::META),
+const MODIFIERS: [(&str, Held); 5] = [
+    ("primary", Held::Primary),
+    ("control", Held::Modifier(Modifiers::CONTROL)),
+    ("alt", Held::Modifier(Modifiers::ALT)),
+    ("shift", Held::Modifier(Modifiers::SHIFT)),
+    ("meta", Held::Modifier(Modifiers::META)),
 ];
 
 /// Each named key's name.
@@ -33,14 +43,22 @@ const NAMED_KEYS: [(&str, NamedKey); 18] = [
     ("meta", NamedKey::Meta),
 ];
 
-/// `chord` as text: the modifiers held, in the order `control`, `alt`, `shift`, `meta`, each
-/// followed by `+`, then the key's name, such as `page-up`, or its character. Control+Shift+K
-/// is `control+shift+k`, and Control and the `+` key is `control++`.
+/// `chord` as text: the modifiers held, in the order `primary`, `control`, `alt`, `shift`,
+/// `meta`, each followed by `+`, then the key's name, such as `page-up`, or its character.
+/// Control+Shift+K is `control+shift+k`, and Control and the `+` key is `control++`.
+///
+/// A chord with the platform's primary modifier is written `primary`, as in `primary+z`, not as
+/// the modifier it stands for on this platform, so the text means the same on every platform
+/// (ADR 0056).
 #[must_use]
 pub fn chord_text(chord: &Chord) -> String {
     let mut text = String::new();
     for (name, modifier) in MODIFIERS {
-        if held(chord.modifiers, modifier) {
+        let is_held = match modifier {
+            Held::Primary => chord.primary,
+            Held::Modifier(modifier) => held(chord.modifiers, modifier),
+        };
+        if is_held {
             text.push_str(name);
             text.push('+');
         }
@@ -53,31 +71,48 @@ pub fn chord_text(chord: &Chord) -> String {
 }
 
 /// The chord that `text` writes as [`chord_text`] does, with the modifiers in any order. `None`
-/// if a modifier appears twice or the key is neither a named key nor a character a chord may
-/// hold: one character that isn't an upper-case ASCII letter, a space or a control character
+/// if a modifier appears twice, `primary` comes with `control` or `meta`, one of which it
+/// stands for, or the key is neither a named key nor a character a chord may hold: one
+/// character that isn't an upper-case ASCII letter, a space or a control character
 /// (ADR 0052).
 #[must_use]
 pub fn chord_from_text(text: &str) -> Option<Chord> {
     let mut modifiers = Modifiers::NONE;
+    let mut primary = false;
     let mut rest = text;
-    while let Some((after, modifier)) = MODIFIERS.iter().find_map(|&(name, modifier)| {
-        let after = rest.strip_prefix(name)?.strip_prefix('+')?;
-        // `shift+` followed by nothing is Shift and the `+` key's text, `shift++`, cut short:
-        // the key must still come.
-        (!after.is_empty()).then_some((after, modifier))
-    }) {
-        if held(modifiers, modifier) {
-            return None;
+    while let Some((after, modifier)) = MODIFIERS
+        .iter()
+        .find_map(|&(name, modifier)| Some((modifier_prefix(rest, name)?, modifier)))
+    {
+        match modifier {
+            Held::Primary if primary => return None,
+            Held::Primary => primary = true,
+            Held::Modifier(modifier) if held(modifiers, modifier) => return None,
+            Held::Modifier(modifier) => modifiers = add(modifiers, modifier),
         }
-        modifiers = add(modifiers, modifier);
         rest = after;
+    }
+    if !primary_fits(modifiers, primary) {
+        return None;
     }
     let key = match NAMED_KEYS.iter().find(|(name, _)| *name == rest) {
         Some(&(_, key)) => ChordKey::Named(key),
         None if valid_character(rest) => ChordKey::Character(rest.into()),
         None => return None,
     };
-    Some(Chord { modifiers, key })
+    Some(Chord {
+        modifiers,
+        primary,
+        key,
+    })
+}
+
+/// What follows `name` and a `+` at the start of `rest`, if a key follows them.
+fn modifier_prefix<'a>(rest: &'a str, name: &str) -> Option<&'a str> {
+    let after = rest.strip_prefix(name)?.strip_prefix('+')?;
+    // `shift+` followed by nothing is Shift and the `+` key's text, `shift++`, cut short: the
+    // key must still come.
+    (!after.is_empty()).then_some(after)
 }
 
 /// Whether a chord may hold `text` as its character: the rule of ADR 0052, which
@@ -138,7 +173,18 @@ mod tests {
     use super::*;
 
     fn chord(modifiers: Modifiers, key: ChordKey) -> Chord {
-        Chord { modifiers, key }
+        Chord {
+            modifiers,
+            primary: false,
+            key,
+        }
+    }
+
+    fn primary(modifiers: Modifiers, key: ChordKey) -> Chord {
+        Chord {
+            primary: true,
+            ..chord(modifiers, key)
+        }
     }
 
     fn character(text: &str) -> ChordKey {
@@ -175,6 +221,23 @@ mod tests {
                 chord(Modifiers::SHIFT, ChordKey::Named(NamedKey::Meta)),
                 "shift+meta",
             ),
+            (primary(Modifiers::NONE, character("z")), "primary+z"),
+            (primary(Modifiers::NONE, character("+")), "primary++"),
+            (primary(Modifiers::SHIFT, character("z")), "primary+shift+z"),
+            (
+                primary(
+                    Modifiers {
+                        shift: true,
+                        ..Modifiers::ALT
+                    },
+                    ChordKey::Named(NamedKey::Tab),
+                ),
+                "primary+alt+shift+tab",
+            ),
+            (
+                primary(Modifiers::NONE, ChordKey::Named(NamedKey::Control)),
+                "primary+control",
+            ),
         ];
         for (chord, text) in cases {
             assert_eq!(chord_text(&chord), text, "{chord:?}");
@@ -201,6 +264,17 @@ mod tests {
             chord_from_text("shift+control+k"),
             Some(chord(control_shift, character("k")))
         );
+        let alt_shift = Modifiers {
+            shift: true,
+            ..Modifiers::ALT
+        };
+        for text in ["shift+primary+alt+k", "alt+shift+primary+k"] {
+            assert_eq!(
+                chord_from_text(text),
+                Some(primary(alt_shift, character("k"))),
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -218,6 +292,13 @@ mod tests {
             "\t",
             "page up",
             "hyper+k",
+            "primary+",
+            "primary+primary+k",
+            "primary+shift+primary+k",
+            "primary+control+k",
+            "meta+primary+k",
+            "Primary+k",
+            "primary",
         ] {
             assert_eq!(chord_from_text(text), None, "{text:?}");
         }

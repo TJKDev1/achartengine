@@ -10,7 +10,13 @@
 //! When two keybindings claim one chord, the user's override wins, then the app's keybinding,
 //! then the plugin whose id comes first in byte order. [`Keymap::shadowed`] lists the
 //! keybindings that lost, so a settings screen can show them.
+//!
+//! A chord may hold the platform's primary modifier, written `primary`: Command on macOS and
+//! Control elsewhere. The keymap keeps the chord as declared and resolves it with its
+//! [`PrimaryModifier`] when it decides which binding claims a chord and when it matches a key
+//! press, so `primary+z` and `control+z` claim one chord off macOS and two on it.
 
+mod chord_label;
 mod chord_text;
 
 use std::collections::BTreeSet;
@@ -18,6 +24,7 @@ use std::collections::BTreeSet;
 use achart_draw::input::{Key, KeyEvent, KeyState};
 use achart_host::{Bus, Chord, ChordKey, Commands, Invocation, InvokeError, PluginCommands};
 
+pub use chord_label::{Platform, chord_label};
 pub use chord_text::{chord_from_text, chord_text};
 
 /// Who offers a command: the app, or a plugin by its id.
@@ -103,12 +110,56 @@ impl KeyOverrides {
     }
 }
 
+/// The modifier a chord's [`primary`](Chord::primary) stands for on a platform (#474).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrimaryModifier {
+    /// Control, on Windows, Linux and the rest.
+    Control,
+    /// Meta, the Command key, on macOS.
+    Meta,
+}
+
+impl PrimaryModifier {
+    /// The primary modifier of the platform this runs on: Meta on macOS, Control elsewhere.
+    #[must_use]
+    pub const fn of_this_platform() -> Self {
+        Platform::current().primary()
+    }
+
+    /// `chord` with its primary modifier held as this modifier, and no longer as `primary`:
+    /// `primary+z` is `meta+z` with [`Meta`](Self::Meta). A chord without it comes back as it
+    /// is.
+    #[must_use]
+    pub fn resolve(self, chord: &Chord) -> Chord {
+        let mut modifiers = chord.modifiers;
+        if chord.primary {
+            match self {
+                Self::Control => modifiers.control = true,
+                Self::Meta => modifiers.meta = true,
+            }
+        }
+        Chord {
+            modifiers,
+            primary: false,
+            key: chord.key.clone(),
+        }
+    }
+}
+
+impl Default for PrimaryModifier {
+    /// [`of_this_platform`](Self::of_this_platform).
+    fn default() -> Self {
+        Self::of_this_platform()
+    }
+}
+
 /// Which command each chord runs, built from the app's commands, the plugins' and the user's
 /// changes. Build it again when a plugin is loaded or removed, or the user changes a chord.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keymap {
     bindings: Vec<Binding>,
     shadowed: Vec<Binding>,
+    primary: PrimaryModifier,
 }
 
 /// A chord and the command it runs.
@@ -139,8 +190,24 @@ impl Keymap {
     /// the command is gone, as when its plugin was removed. Each other chord runs the app's
     /// keybinding for it if there is one, or else the keybinding of the plugin whose id comes
     /// first in byte order.
+    ///
+    /// A chord's `primary` stands for the primary modifier of the platform this runs on, as
+    /// [`with_primary`](Self::with_primary) and [`PrimaryModifier::of_this_platform`] give.
     #[must_use]
     pub fn new(app: &Commands, plugins: &[PluginCommands], overrides: &KeyOverrides) -> Self {
+        Self::with_primary(app, plugins, overrides, PrimaryModifier::of_this_platform())
+    }
+
+    /// The keymap [`new`](Self::new) builds, with `primary` as the modifier a chord's `primary`
+    /// stands for. Two chords that are one chord with it, such as `primary+z` and `control+z`
+    /// with [`PrimaryModifier::Control`], claim one chord.
+    #[must_use]
+    pub fn with_primary(
+        app: &Commands,
+        plugins: &[PluginCommands],
+        overrides: &KeyOverrides,
+        primary: PrimaryModifier,
+    ) -> Self {
         let mut plugins: Vec<&PluginCommands> = plugins.iter().collect();
         plugins.sort_by(|a, b| a.plugin.cmp(&b.plugin));
         let offers = |command: &CommandRef| match &command.owner {
@@ -150,27 +217,51 @@ impl Keymap {
             }),
         };
 
-        let mut keymap = Self::default();
-        // The chords as text, since `Chord` isn't `Ord`. Each chord has one text, and a set
-        // keeps a keymap of many keys from taking time in the square of their number.
-        let mut claimed: BTreeSet<String> = overrides
+        let mut keymap = Self {
+            bindings: Vec::new(),
+            shadowed: Vec::new(),
+            primary,
+        };
+        // The chords as text, since `Chord` isn't `Ord`, with `primary` resolved, so the
+        // chords a key press can't tell apart have one text. A set keeps a keymap of many keys
+        // from taking time in the square of their number.
+        let claim = |chord: &Chord| chord_text(&primary.resolve(chord));
+        let mut claimed = BTreeSet::new();
+        // Two overrides can stand for one chord, `primary+z` and `control+z` off macOS. The
+        // explicit one wins, being the more specific, whatever their order in the file, so
+        // the explicit overrides claim first. The order of the bindings stays the overrides'.
+        let won: BTreeSet<usize> = overrides
             .iter()
-            .map(|change| chord_text(&change.chord))
+            .enumerate()
+            .filter(|(_, change)| !change.chord.primary)
+            .chain(
+                overrides
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, change)| change.chord.primary),
+            )
+            .filter(|(_, change)| claimed.insert(claim(&change.chord)))
+            .map(|(index, _)| index)
             .collect();
-        for change in overrides.iter() {
+        for (index, change) in overrides.iter().enumerate() {
             if let Some(command) = change.command.as_ref().filter(|command| offers(command)) {
-                keymap.bindings.push(Binding {
+                let binding = Binding {
                     chord: change.chord.clone(),
                     command: command.clone(),
                     bound_by: BoundBy::User,
-                });
+                };
+                if won.contains(&index) {
+                    keymap.bindings.push(binding);
+                } else {
+                    keymap.shadowed.push(binding);
+                }
             }
         }
         let declared = declared(Owner::App, app).chain(plugins.iter().flat_map(|offered| {
             declared(Owner::Plugin(offered.plugin.clone()), &offered.commands)
         }));
         for binding in declared {
-            if claimed.insert(chord_text(&binding.chord)) {
+            if claimed.insert(claim(&binding.chord)) {
                 keymap.bindings.push(binding);
             } else {
                 keymap.shadowed.push(binding);
@@ -179,24 +270,34 @@ impl Keymap {
         keymap
     }
 
-    /// Every chord that runs a command: first those the user bound, in the order of their
-    /// overrides, then the app's keybindings, then each plugin's in the order of their ids.
+    /// Every chord that runs a command, as declared or bound, with `primary` unresolved: first
+    /// those the user bound, in the order of their overrides, then the app's keybindings, then
+    /// each plugin's in the order of their ids.
     #[must_use]
     pub fn bindings(&self) -> &[Binding] {
         &self.bindings
     }
 
     /// The keybindings that run nothing because a user's change, the app or a plugin earlier
-    /// in byte order claimed their chord, in the order [`bindings`](Self::bindings) uses.
+    /// in byte order claimed their chord, in the order [`bindings`](Self::bindings) uses. A
+    /// user's `primary` chord is here when the user also bound the chord it stands for.
     #[must_use]
     pub fn shadowed(&self) -> &[Binding] {
         &self.shadowed
     }
 
+    /// The modifier a chord's `primary` stands for in this keymap, for showing its chords
+    /// with [`chord_label`].
+    #[must_use]
+    pub fn primary(&self) -> PrimaryModifier {
+        self.primary
+    }
+
     /// The command that the key going down in `event` runs, if one does. A repeat or release
     /// runs nothing, so holding a key runs its command once.
     ///
-    /// The modifiers must equal the chord's. A character matches the key the layout gives with
+    /// The modifiers must equal the chord's, with its `primary` resolved to the keymap's
+    /// [`PrimaryModifier`]. A character matches the key the layout gives with
     /// no modifier held, [`KeyEvent::unmodified`] (ADR 0052): Shift+1 is `shift+1` on a US
     /// layout, where it types `!`, and `shift+&` on a French one, where it's the `&` key.
     #[must_use]
@@ -206,7 +307,7 @@ impl Keymap {
         }
         self.bindings
             .iter()
-            .find(|binding| matches(&binding.chord, event))
+            .find(|binding| matches(&self.primary.resolve(&binding.chord), event))
             .map(|binding| &binding.command)
     }
 

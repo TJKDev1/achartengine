@@ -1,6 +1,6 @@
 # 0052: Commands, keybindings, menu entries and the shared topics
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474)
 - Date: 2026-12-10
 - Issue: #117
 
@@ -105,7 +105,7 @@ each item to its recipients in the order they subscribed or started handling.
 | Commands | `[commands: [command, ...], keybindings: [keybinding, ...], menu: [entry, ...]]` |
 | Command | `[id: str, title: str]` |
 | Keybinding | `[chord, command: str]` |
-| Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta |
+| Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta, `16` the platform's primary modifier, which comes without `2` and `8` |
 | Key | `[0, named]`, a number for each `achart_draw::input::NamedKey` that `achart_abi::commands` lists, or `[1, character: str]` |
 | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
 

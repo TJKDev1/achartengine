@@ -77,7 +77,7 @@ fn runs(keymap: &Keymap, texts: &[&str]) -> Vec<String> {
     texts
         .iter()
         .map(|text| {
-            let Chord { modifiers, key } = chord(text);
+            let Chord { modifiers, key, .. } = keymap.primary.resolve(&chord(text));
             let key = match key {
                 ChordKey::Named(named) => Key::Named(named),
                 ChordKey::Character(character) => Key::Character(character),
@@ -300,4 +300,190 @@ fn press_invokes_a_plugins_command_on_the_bus() {
     bus.remove_commands("a.plugin");
     let pressed = keymap.press(&press(Modifiers::NONE, typed("m")), &bus);
     assert_eq!(pressed, Err(InvokeError::UnknownCommand));
+}
+
+/// Control and Meta, the primary modifier's resolutions, in a test's order.
+const BOTH: [(PrimaryModifier, Modifiers, Modifiers); 2] = [
+    (
+        PrimaryModifier::Control,
+        Modifiers::CONTROL,
+        Modifiers::META,
+    ),
+    (PrimaryModifier::Meta, Modifiers::META, Modifiers::CONTROL),
+];
+
+#[test]
+fn primary_is_control_or_meta_by_platform() {
+    let app = commands(&[
+        ("undo", Some("primary+z")),
+        ("redo", Some("primary+shift+z")),
+    ]);
+    for (primary, held, other) in BOTH {
+        let keymap = Keymap::with_primary(&app, &[], &KeyOverrides::new(), primary);
+        let with_shift = |modifiers: Modifiers| Modifiers {
+            shift: true,
+            ..modifiers
+        };
+        let cases = [
+            (press(held, typed("z")), Some("undo")),
+            (press(with_shift(held), typed("Z")), Some("redo")),
+            (press(other, typed("z")), None),
+            (press(Modifiers::NONE, typed("z")), None),
+            (press(with_shift(other), typed("Z")), None),
+        ];
+        for (key, expected) in cases {
+            let command = keymap.command_for(&key).map(|c| c.command.as_str());
+            assert_eq!(command, expected, "{primary:?}: {key:?}");
+        }
+        assert_eq!(
+            keymap.bindings().first().map(|binding| &binding.chord),
+            Some(&chord("primary+z")),
+            "{primary:?}: a binding keeps `primary`"
+        );
+    }
+}
+
+#[test]
+fn primary_claims_the_chord_it_stands_for() {
+    let app = commands(&[("undo", Some("primary+z"))]);
+    let plugins = [plugin(
+        "a.plugin",
+        &[("control-z", Some("control+z")), ("meta-z", Some("meta+z"))],
+    )];
+    // With each resolution, the plugin's command on the chord `primary+z` claims and on the
+    // other.
+    for ((primary, held, other), lost, won) in [
+        (BOTH[0], "control-z", "meta-z"),
+        (BOTH[1], "meta-z", "control-z"),
+    ] {
+        let keymap = Keymap::with_primary(&app, &plugins, &KeyOverrides::new(), primary);
+        let shadowed: Vec<_> = keymap
+            .shadowed()
+            .iter()
+            .map(|b| b.command.command.as_str())
+            .collect();
+        assert_eq!(shadowed, [lost], "{primary:?}");
+        let command = |modifiers| {
+            keymap
+                .command_for(&press(modifiers, typed("z")))
+                .map(|c| c.command.as_str())
+        };
+        assert_eq!(command(held), Some("undo"), "{primary:?}");
+        assert_eq!(command(other), Some(won), "{primary:?}");
+
+        // The user unbinding `primary+z` unbinds the chord it stands for, and only that one.
+        let mut overrides = KeyOverrides::new();
+        overrides.set(chord("primary+z"), None);
+        let keymap = Keymap::with_primary(&app, &plugins, &overrides, primary);
+        let command = |modifiers| {
+            keymap
+                .command_for(&press(modifiers, typed("z")))
+                .map(|c| c.command.as_str())
+        };
+        assert_eq!(command(held), None, "{primary:?}: unbound");
+        assert_eq!(command(other), Some(won), "{primary:?}");
+    }
+}
+
+#[test]
+fn resolving_keeps_a_chord_without_primary() {
+    for (primary, held, _) in BOTH {
+        assert_eq!(
+            primary.resolve(&chord("primary+alt+k")),
+            Chord {
+                modifiers: Modifiers { alt: true, ..held },
+                primary: false,
+                key: ChordKey::Character("k".into()),
+            }
+        );
+        for text in ["alt+k", "control+k", "meta+k", "k"] {
+            assert_eq!(primary.resolve(&chord(text)), chord(text), "{text}");
+        }
+    }
+}
+
+#[test]
+fn the_default_primary_is_this_platforms() {
+    let expected = if cfg!(target_os = "macos") {
+        PrimaryModifier::Meta
+    } else {
+        PrimaryModifier::Control
+    };
+    assert_eq!(PrimaryModifier::of_this_platform(), expected);
+    assert_eq!(PrimaryModifier::default(), expected);
+    let app = commands(&[("undo", Some("primary+z"))]);
+    assert_eq!(
+        Keymap::new(&app, &[], &KeyOverrides::new()),
+        Keymap::with_primary(&app, &[], &KeyOverrides::new(), expected)
+    );
+    assert_eq!(Keymap::default().primary, expected);
+}
+
+#[test]
+fn the_users_explicit_chord_beats_their_primary_one() {
+    let app = commands(&[("undo", None), ("redo", None)]);
+    for (primary, held, _) in BOTH {
+        let explicit = if held == Modifiers::CONTROL {
+            "control+z"
+        } else {
+            "meta+z"
+        };
+        // In either order in the file, the explicit chord wins the chord both stand for.
+        for explicit_first in [true, false] {
+            let mut overrides = KeyOverrides::new();
+            let changes = [("primary+z", "undo"), (explicit, "redo")];
+            let changes: Vec<_> = if explicit_first {
+                changes.into_iter().rev().collect()
+            } else {
+                changes.into_iter().collect()
+            };
+            for (text, command) in &changes {
+                overrides.set(chord(text), Some(app_command(command)));
+            }
+            let keymap = Keymap::with_primary(&app, &[], &overrides, primary);
+            let case = format!("{primary:?}, explicit first: {explicit_first}");
+            let command = keymap
+                .command_for(&press(held, typed("z")))
+                .map(|c| c.command.as_str());
+            assert_eq!(command, Some("redo"), "{case}");
+            let bound: Vec<_> = keymap.bindings().iter().map(|b| &b.chord).collect();
+            assert_eq!(bound, [&chord(explicit)], "{case}");
+            let shadowed: Vec<_> = keymap
+                .shadowed()
+                .iter()
+                .map(|b| (&b.chord, b.command.command.as_str(), b.bound_by))
+                .collect();
+            assert_eq!(
+                shadowed,
+                [(&chord("primary+z"), "undo", BoundBy::User)],
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn primary_and_the_other_modifier_are_two_user_chords() {
+    let app = commands(&[("undo", None), ("redo", None)]);
+    for (primary, held, other) in BOTH {
+        let other_text = if other == Modifiers::CONTROL {
+            "control+z"
+        } else {
+            "meta+z"
+        };
+        let mut overrides = KeyOverrides::new();
+        overrides.set(chord("primary+z"), Some(app_command("undo")));
+        overrides.set(chord(other_text), Some(app_command("redo")));
+        let keymap = Keymap::with_primary(&app, &[], &overrides, primary);
+        assert_eq!(keymap.primary(), primary);
+        assert_eq!(keymap.bindings().len(), 2, "{primary:?}");
+        assert!(keymap.shadowed().is_empty(), "{primary:?}");
+        let command = |modifiers| {
+            keymap
+                .command_for(&press(modifiers, typed("z")))
+                .map(|c| c.command.as_str())
+        };
+        assert_eq!(command(held), Some("undo"), "{primary:?}");
+        assert_eq!(command(other), Some("redo"), "{primary:?}");
+    }
 }

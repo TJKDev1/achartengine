@@ -8,6 +8,7 @@
 //!
 //! [keys]
 //! "control+k" = "plugin/achart.marker/mark"
+//! "primary+shift+z" = "app/redo"
 //! j = ""
 //!
 //! [plugin."achart.sma"]
@@ -21,7 +22,9 @@
 //! an integer, a float (with a `.` or an exponent, or `inf`, `-inf` or `nan`) or a quoted string
 //! with TOML's escapes. In `[keys]`, the name is a chord as
 //! [`chord_text`](crate::keymap::chord_text) writes it, and the value names the command it runs,
-//! `app/<command>` or `plugin/<plugin>/<command>`, or is empty to run nothing.
+//! `app/<command>` or `plugin/<plugin>/<command>`, or is empty to run nothing. A chord with
+//! `primary` keeps it, so the file binds Command on macOS and Control elsewhere wherever it is
+//! copied.
 //!
 //! The user edits the file by hand, so a line that doesn't read costs that line only: the reader
 //! keeps the rest and lists the line, and a header that doesn't read costs its section. Writing
