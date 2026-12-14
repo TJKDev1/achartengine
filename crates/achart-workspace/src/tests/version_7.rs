@@ -9,19 +9,24 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_core::{ChartState, Missing, Placement, SeriesId, Unplaced, WindowId};
+use achart_core::{ChartState, LayerScope, Missing, Placement, SeriesId, Unplaced, WindowId};
 use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, PaneId};
 
 use super::{written_layout, written_workspace};
 use crate::{
-    ReadError, SavedTheme, WindowsError, Workspace, check_workspace, layout_from_json,
+    ReadError, SavedTheme, ThemeScope, WindowsError, Workspace, check_workspace, layout_from_json,
     layout_to_json,
 };
 
 mod fixture;
 
-/// The frozen fixture, which a later format version must still read to the same workspace.
-const FIXTURE: &str = include_str!("../../fixtures/version-7.json");
+/// The frozen fixture the writer writes, which a later format version must still read to the
+/// same workspace.
+const FIXTURE: &str = include_str!("../../fixtures/version-7-theme-layers.json");
+
+/// The frozen fixture an engine from before #458 wrote, with its theme layers as `theme` members
+/// of its layouts, which reads to the same workspace as [`FIXTURE`].
+const THEME_MEMBERS: &str = include_str!("../../fixtures/version-7.json");
 
 #[test]
 fn the_writer_writes_the_fixture() {
@@ -31,16 +36,18 @@ fn the_writer_writes_the_fixture() {
 
 #[test]
 fn version_7_still_opens() {
-    let read = Workspace::from_json(FIXTURE).unwrap();
     let expected = fixture::version_7();
-    assert_eq!(read.graph, expected.graph, "the graph");
-    assert_eq!(read.shells, expected.shells, "the shells");
-    // The layout holds a NaN, which no `PartialEq` finds equal to itself.
-    assert_eq!(
-        format!("{:?}", read.windows),
-        format!("{:?}", expected.windows),
-        "the windows"
-    );
+    for (text, name) in [(FIXTURE, "theme layers"), (THEME_MEMBERS, "theme members")] {
+        let read = Workspace::from_json(text).unwrap();
+        assert_eq!(read.graph, expected.graph, "the graph, from {name}");
+        assert_eq!(read.shells, expected.shells, "the shells, from {name}");
+        // The layout holds a NaN, which no `PartialEq` finds equal to itself.
+        assert_eq!(
+            format!("{:?}", read.windows),
+            format!("{:?}", expected.windows),
+            "the windows, from {name}"
+        );
+    }
 }
 
 /// A version 6 file whose history names chart 7, with layouts under three keys:
@@ -156,7 +163,7 @@ fn a_layout_pairs_with_as_many_graph_charts_in_reading_order() {
         "the graph's charts in order of id are the layout's in reading order"
     );
     assert_eq!(
-        window.chart_themes.keys().copied().collect::<Vec<_>>(),
+        themed_charts(&read),
         [ChartId(6)],
         "a theme follows its chart"
     );
@@ -184,10 +191,26 @@ fn a_converted_chart_keeps_its_theme_and_axes() {
         "the axis keeps its scale"
     );
     assert_eq!(
-        themed.chart_themes.keys().copied().collect::<Vec<_>>(),
+        themed_charts(&read),
         [ChartId(9)],
         "the chart's theme follows its new id"
     );
+}
+
+/// The charts that have a theme layer in `read`'s graph, in order of key.
+fn themed_charts(read: &Workspace) -> Vec<ChartId> {
+    read.graph
+        .layers
+        .iter()
+        .filter_map(|(key, layer)| match layer.scope {
+            LayerScope::Chart(chart) if *key == ThemeScope::Chart(chart).key() => Some(chart),
+            LayerScope::Chart(_)
+            | LayerScope::Workspace
+            | LayerScope::Window(_)
+            | LayerScope::Node(_)
+            | LayerScope::Series(_) => None,
+        })
+        .collect()
 }
 
 #[test]

@@ -1320,8 +1320,6 @@ fn a_refused_restore_leaves_the_windows_as_they_were() {
         key,
         layout: layout.clone(),
         panels: Vec::new(),
-        theme: SavedTheme::new(),
-        chart_themes: BTreeMap::new(),
     };
     let graph = app.host.graph();
     let mut restore = |windows: &[SavedWindow]| {
@@ -1612,9 +1610,14 @@ fn the_windows_follow_the_graph_without_their_app_edits() {
         .unwrap();
     let mut layer = achart_draw::theme::Layer::new("c");
     layer.set(ColorToken::Up, achart_draw::Color::rgb(1, 2, 3));
-    app.windows.set_chart_theme(key, added, layer).unwrap();
-    // An undo whose app edits the app loses: the graph took the chart back, the layout didn't.
-    let _withheld = app.host.undo().unwrap();
+    app.windows
+        .set_chart_theme(&mut app.host, key, added, layer)
+        .unwrap();
+    // The layer's step, then the split's, whose app edits the app loses: the graph took the
+    // chart and its layer back, the layout didn't.
+    for _ in 0..2 {
+        let _withheld = app.host.undo().unwrap();
+    }
     app.windows
         .walked(app.host.graph(), &[], |_, _, _| ChartView::new());
     assert_eq!(

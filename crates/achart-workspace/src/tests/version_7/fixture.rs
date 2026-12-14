@@ -1,7 +1,8 @@
-//! What the frozen `fixtures/version-7.json` holds, written out here rather than taken from the
-//! writer's tests, so a change to those can't change what the fixture must read as. It is what
-//! `fixtures/version-6.json` converts to, with a log axis, so it has every member and every kind
-//! of edit.
+//! What the frozen `fixtures/version-7-theme-layers.json` holds, written out here rather than
+//! taken from the writer's tests, so a change to those can't change what the fixture must read
+//! as. It is what `fixtures/version-6.json` converts to, with a log axis, so it has every member
+//! and every kind of edit. The frozen `fixtures/version-7.json`, from before #458, holds the
+//! same workspace with its theme layers as `theme` members.
 
 use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
@@ -21,29 +22,16 @@ use achart_view::{
     Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
-use crate::{SavedTheme, SavedWindow, Workspace};
+use crate::{SavedWindow, Workspace};
 
-/// The workspace `fixtures/version-7.json` holds. Window 4's layout has the graph's charts 2 to
+/// The workspace `fixtures/version-7-theme-layers.json` holds, and `fixtures/version-7.json`
+/// reads as. Window 4's layout has the graph's charts 2 to
 /// 4, and the graph's chart 0, which a series is placed on, is in no layout.
 pub(super) fn version_7() -> Workspace {
     Workspace {
         graph: graph(),
         windows: vec![
-            SavedWindow {
-                theme: SavedTheme {
-                    values: strings(&[("color.up", "{color.down}"), ("knob.weight", "2")]),
-                    light: BTreeMap::new(),
-                    dark: strings(&[("color.down", "#7ed3bc")]),
-                },
-                chart_themes: BTreeMap::from([(
-                    ChartId(3),
-                    SavedTheme {
-                        light: strings(&[("color.text", "mix(#000000, #ffffff, 0.1)")]),
-                        ..SavedTheme::new()
-                    },
-                )]),
-                ..SavedWindow::new(4, Some(layout()), vec![NodeId::from_index(2)])
-            },
+            SavedWindow::new(4, Some(layout()), vec![NodeId::from_index(2)]),
             // A window of a panel alone, which window 9's owner gives it.
             SavedWindow::new(9, None, vec![NodeId::from_index(3)]),
         ],
@@ -122,6 +110,15 @@ fn layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
         values,
     };
     let period = |period: i64| Settings::new().with("period", period).encode().unwrap();
+    // The window's and the chart's `theme` members, as the settings layers they become
+    // (#458): one string for each token, under its part.
+    let theme = |pairs: &[(&str, &str)]| {
+        let mut settings = Settings::new();
+        for &(name, value) in pairs {
+            settings = settings.with(name, value);
+        }
+        settings.encode().unwrap()
+    };
     BTreeMap::from([
         (
             b"10:chart.line,6:series,1:3,3:all,".to_vec(),
@@ -146,6 +143,26 @@ fn layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
         (
             vec![0xff, 0x01],
             layer(LayerScope::Node(NodeId::from_index(1)), 2, vec![0xc1]),
+        ),
+        (
+            b"12:achart.theme,6:window,1:4,3:all,".to_vec(),
+            layer(
+                LayerScope::Window(WindowId(4)),
+                1,
+                theme(&[
+                    ("dark/color.down", "#7ed3bc"),
+                    ("values/color.up", "{color.down}"),
+                    ("values/knob.weight", "2"),
+                ]),
+            ),
+        ),
+        (
+            b"12:achart.theme,5:chart,1:3,3:all,".to_vec(),
+            layer(
+                LayerScope::Chart(ChartId(3)),
+                1,
+                theme(&[("light/color.text", "mix(#000000, #ffffff, 0.1)")]),
+            ),
         ),
     ])
 }
@@ -395,11 +412,4 @@ fn left_and_hidden() -> Chart {
         .unwrap(),
         link: None,
     }
-}
-
-fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-        .collect()
 }

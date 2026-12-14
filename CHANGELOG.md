@@ -307,6 +307,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
 - **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
   field, so code that builds one adds `primary: false` (#474).
+- **workspace, desktop:** a window's and a chart's theme layers are the graph's settings layers,
+  with the plugin id `achart.theme` and the window's or the chart's scope (#458, ADR 0066), so
+  setting one is an undo step, closing a window or a chart takes its layer and undoing the close
+  brings it back. `SavedWindow` loses `theme` and `chart_themes`, and `WindowsError` its
+  `NoSuchChart` variant. `ThemeScope` gives a layer's key and scope, `SavedTheme::layer` makes the
+  layer and `SavedTheme::from_layer` reads it for a scope. `Windows::set_window_theme` and
+  `set_chart_theme` take the host, and `WindowError` has an `Unwritable` variant for a theme layer
+  from a newer version or one this engine can't read. `workspace.json` stays at version 7: the
+  writer writes no `theme` member, and a read turns those of a version 5, 6 or 7 file into layers
+  unless the graph has one under that key, and makes the saved history remove each such layer before
+  its window or chart. A theme layer takes at most `MAX_THEME_LAYER_BYTES`, 64 KiB.
 
 ### Added
 

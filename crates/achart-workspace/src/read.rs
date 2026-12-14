@@ -21,7 +21,10 @@ use achart_view::{
 };
 
 use crate::json::Json;
-use crate::{ReadError, SavedTheme, SavedWindow, Workspace, check_windows, check_workspace};
+use crate::{
+    MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace,
+    check_windows, check_workspace,
+};
 
 pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
     let root = Object::new(json, String::new())?;
@@ -45,12 +48,12 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
 /// ids the graph's, so a layout's chart has no `symbol`: the graph's chart has it (ADR 0066).
 fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
-    let graph = graph_6_on(root)?;
+    let mut graph = graph_6_on(root)?;
     let mut windows = Vec::new();
     for read in root.items("layouts", |json, path| {
         saved_window(json, path, Format::SixOn, Layouts::Graph)
     })? {
-        windows.push(read.saved);
+        windows.push(read.into_graph(&mut graph, &root.path("layouts"))?);
     }
     for window in &mut windows {
         window.panels = crate::panels_of(&graph, window.key);
@@ -93,11 +96,98 @@ fn saved_of(read: &[ReadWindow]) -> Vec<SavedWindow> {
     read.iter().map(|read| read.saved.clone()).collect()
 }
 
-/// A window as a file before version 7 has it, whose layout's chart ids are its own, with the
-/// symbol of each of its charts that has one.
+/// A window as a file has it: before version 7 its layout's chart ids are its own, with the
+/// symbol of each of its charts that has one. Its `theme` members are by those ids too.
 struct ReadWindow {
     saved: SavedWindow,
     symbols: BTreeMap<ChartId, String>,
+    /// The window's `theme`, which may set nothing.
+    theme: SavedTheme,
+    /// The `theme` of each chart that has one that sets something.
+    chart_themes: BTreeMap<ChartId, SavedTheme>,
+}
+
+impl ReadWindow {
+    /// `saved`, with no symbols and no `theme` members yet.
+    const fn new(saved: SavedWindow) -> Self {
+        Self {
+            saved,
+            symbols: BTreeMap::new(),
+            theme: SavedTheme::new(),
+            chart_themes: BTreeMap::new(),
+        }
+    }
+
+    /// The window, with its chart ids the graph's, after its `theme` members join `graph`'s
+    /// settings layers (ADR 0066, #458). A member that sets nothing adds no layer, and neither
+    /// does one whose key the graph has a layer under: the layer wins. The saved history then
+    /// removes each layer it adds where it removes the layer's window or chart
+    /// ([`remove_layer_first`]).
+    fn into_graph(self, graph: &mut SavedGraph, path: &str) -> Result<SavedWindow, ReadError> {
+        let window = ThemeScope::Window(WindowId(self.saved.key));
+        let charts = self
+            .chart_themes
+            .iter()
+            .map(|(&chart, theme)| (ThemeScope::Chart(chart), theme));
+        for (scope, theme) in core::iter::once((window, &self.theme)).chain(charts) {
+            let key = scope.key();
+            if theme.is_empty() || graph.layers.contains_key(&key) {
+                continue;
+            }
+            let layer = theme
+                .layer(scope)
+                .ok()
+                .filter(|layer| layer.values.len() <= MAX_THEME_LAYER_BYTES)
+                .ok_or_else(|| ReadError::Field {
+                    path: path.into(),
+                    expected: "themes that take at most 64 KiB as a settings layer",
+                })?;
+            graph.layers.insert(key.clone(), layer);
+            remove_layer_first(&mut graph.history.undo, scope, &key);
+            remove_layer_first(&mut graph.history.redo, scope, &key);
+        }
+        Ok(self.saved)
+    }
+}
+
+/// Makes `steps`, the saved history's steps to undo or to redo, remove the layer under `key`,
+/// which a read just added for `scope`, before the edit that removes the window or the chart,
+/// as a live graph records a close. Without that edit, the graph refuses to remove a window or a
+/// chart that still has a layer, and the undo or redo fails.
+///
+/// It walks the steps as an undo or a redo runs them, the latest first, and puts the edit only
+/// where the layer is there: before the first removal of `scope`. A history from before #458
+/// that puts the window or the chart back after that doesn't put its theme layer back with it,
+/// so a later removal needs no edit. Edits of the layer itself, which only a history written
+/// after #458 holds, count too. A history this doesn't fit fails the check a load makes, which
+/// drops it and says so ([`HistoryDropped`](achart_core::HistoryDropped)).
+fn remove_layer_first(steps: &mut [Vec<SavedEdit>], scope: ThemeScope, key: &[u8]) {
+    let mut there = true;
+    for step in steps.iter_mut().rev() {
+        for edit in core::mem::take(step) {
+            if let SavedEdit::SetLayer { key: edited, .. } = &edit
+                && edited.as_slice() == key
+            {
+                there = true;
+            } else if let SavedEdit::RemoveLayer { key: edited } = &edit
+                && edited.as_slice() == key
+            {
+                there = false;
+            } else if there && removes(&edit, scope) {
+                step.push(SavedEdit::RemoveLayer { key: key.to_vec() });
+                there = false;
+            }
+            step.push(edit);
+        }
+    }
+}
+
+/// Whether `edit` removes the window or the chart `scope`.
+fn removes(edit: &SavedEdit, scope: ThemeScope) -> bool {
+    match scope {
+        ThemeScope::Window(window) => *edit == SavedEdit::RemoveWindow { id: window },
+        ThemeScope::Chart(chart) => *edit == SavedEdit::RemoveChart { id: chart },
+    }
 }
 
 /// Makes `windows`, from a file before version 7, windows of `graph` (ADR 0066). Each key
@@ -108,7 +198,8 @@ struct ReadWindow {
 /// order, and keep their symbols and timeframes. Any other layout's charts get new ids, counting
 /// up from [`SavedGraph::next_chart_id`] in the order of the keys and then of the layout's
 /// charts, and the graph gets a chart of each new id in the window, with the layout chart's
-/// symbol and no timeframe. The charts' theme layers follow their charts' ids.
+/// symbol and no timeframe. The charts' `theme` members follow their charts' ids, and then
+/// each `theme` member joins the graph's settings layers ([`ReadWindow::into_graph`]).
 fn adopt(
     graph: &mut SavedGraph,
     mut windows: Vec<ReadWindow>,
@@ -121,11 +212,11 @@ fn adopt(
     }
     let mut next = graph.next_chart_id().0;
     let mut adopted = Vec::new();
-    for ReadWindow { mut saved, symbols } in windows {
-        let window = WindowId(saved.key);
+    for mut read in windows {
+        let window = WindowId(read.saved.key);
         graph.windows.insert(window);
-        let Some(layout) = saved.layout.take() else {
-            adopted.push(saved);
+        let Some(layout) = read.saved.layout.take() else {
+            adopted.push(read.into_graph(graph, path)?);
             continue;
         };
         let old: Vec<ChartId> = layout.charts().iter().map(|&(id, _)| id).collect();
@@ -145,7 +236,7 @@ fn adopt(
             next = end;
             for (old, &new) in old.iter().zip(&fresh) {
                 let state = ChartState {
-                    symbol: symbols.get(old).cloned().unwrap_or_default(),
+                    symbol: read.symbols.get(old).cloned().unwrap_or_default(),
                     timeframe: String::new(),
                     window,
                 };
@@ -156,12 +247,12 @@ fn adopt(
         let ids: BTreeMap<ChartId, ChartId> = old.into_iter().zip(new).collect();
         let mut root = layout.root().clone();
         renumber(&mut root, &ids);
-        saved.chart_themes = core::mem::take(&mut saved.chart_themes)
+        read.chart_themes = core::mem::take(&mut read.chart_themes)
             .into_iter()
             .filter_map(|(old, theme)| Some((*ids.get(&old)?, theme)))
             .collect();
-        saved.layout = Some(ChartLayout::new(root).map_err(ReadError::Layout)?);
-        adopted.push(saved);
+        read.saved.layout = Some(ChartLayout::new(root).map_err(ReadError::Layout)?);
+        adopted.push(read.into_graph(graph, path)?);
     }
     Ok(adopted)
 }
@@ -516,12 +607,9 @@ fn saved_window(
         (Format::BeforeSix, Some(_)) => window.items("panels", panel)?,
         (Format::BeforeSix | Format::SixOn, None) | (Format::SixOn, Some(_)) => Vec::new(),
     };
-    let mut read = ReadWindow {
-        saved: SavedWindow::new(key, layout, panels),
-        symbols: BTreeMap::new(),
-    };
+    let mut read = ReadWindow::new(SavedWindow::new(key, layout, panels));
     if let Some(json) = window.get("theme") {
-        read.saved.theme = saved_theme(json, window.path("theme"))?;
+        read.theme = saved_theme(json, window.path("theme"))?;
     }
     if let Some(json @ Json::Object(_)) = window.get("layout") {
         chart_members(json, window.path("layout"), layouts, &mut read)?;
@@ -544,7 +632,7 @@ fn chart_members(
         if let Some(json) = node.get("theme") {
             let layer = saved_theme(json, node.path("theme"))?;
             if !layer.is_empty() {
-                read.saved.chart_themes.insert(id, layer);
+                read.chart_themes.insert(id, layer);
             }
         }
         let symbol = match layouts {
@@ -632,10 +720,7 @@ fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
 
 /// A window with key 0 holding `layout`, as a file from before version 5 opens.
 fn first_window(layout: ChartLayout) -> ReadWindow {
-    ReadWindow {
-        saved: SavedWindow::new(0, Some(layout), Vec::new()),
-        symbols: BTreeMap::new(),
-    }
+    ReadWindow::new(SavedWindow::new(0, Some(layout), Vec::new()))
 }
 
 /// A workspace of version 1, 2 or 3, which has one chart's `viewport` and `panes`. They differ

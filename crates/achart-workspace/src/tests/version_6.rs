@@ -299,7 +299,7 @@ const BAD_VALUES: &[(&str, &str, &str, &str)] = &[
     (
         "\"scope\": \"workspace\"",
         "\"scope\": \"everywhere\"",
-        "layers[3].scope",
+        "layers[5].scope",
         r#""workspace", or {"chart": an id}, {"window": an id}, {"node": an id} or {"series": an id}"#,
     ),
     (

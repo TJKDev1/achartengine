@@ -11,7 +11,9 @@ use achart_core::{
 };
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
-use achart_workspace::{MAX_WINDOW_KEY, SavedTheme, SavedWindow, WindowsError, Workspace};
+use achart_workspace::{
+    MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, Workspace,
+};
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 use crate::Host;
@@ -118,7 +120,7 @@ fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
 }
 
 /// Adds the graph's windows 1 and 3 of [`windows`], with chart 0 in window 1 and chart 1 in
-/// window 3.
+/// window 3, and theme layers for window 3 and chart 1.
 fn add_window_charts(host: &mut Host) {
     let graph = host.graph_mut();
     for (window, chart) in [(1, 0), (3, 1)] {
@@ -129,6 +131,22 @@ fn add_window_charts(host: &mut Host) {
             window: WindowId(window),
         };
         assert_eq!(graph.add_chart(state), Ok(ChartId(chart)));
+    }
+    let density = SavedTheme {
+        values: BTreeMap::from([("knob.density".into(), "2".into())]),
+        ..SavedTheme::new()
+    };
+    let up = SavedTheme {
+        dark: BTreeMap::from([("color.up".into(), "#000000".into())]),
+        ..SavedTheme::new()
+    };
+    for (scope, theme) in [
+        (ThemeScope::Window(WindowId(3)), density),
+        (ThemeScope::Chart(ChartId(1)), up),
+    ] {
+        graph
+            .set_layer(scope.key(), theme.layer(scope).unwrap())
+            .unwrap();
     }
 }
 
@@ -145,24 +163,11 @@ fn windows() -> Vec<SavedWindow> {
             key: 1,
             layout: Some(ChartLayout::single(ChartId(0), chart(Some(range)))),
             panels: Vec::new(),
-            theme: SavedTheme::new(),
-            chart_themes: BTreeMap::new(),
         },
         SavedWindow {
             key: 3,
             layout: Some(ChartLayout::single(ChartId(1), chart(None))),
             panels: vec![NodeId::from_index(3)],
-            theme: SavedTheme {
-                values: BTreeMap::from([("knob.density".into(), "2".into())]),
-                ..SavedTheme::new()
-            },
-            chart_themes: BTreeMap::from([(
-                ChartId(1),
-                SavedTheme {
-                    dark: BTreeMap::from([("color.up".into(), "#000000".into())]),
-                    ..SavedTheme::new()
-                },
-            )]),
         },
     ]
 }

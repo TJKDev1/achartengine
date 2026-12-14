@@ -17,7 +17,7 @@ use achart_sources::RandomWalk;
 use achart_view::{
     Chart, ChartLayout, Direction, LayoutNode, LinkGroup, Split, SplitChild, SplitId, Viewport,
 };
-use achart_workspace::{SavedTheme, SavedWindow, Workspace};
+use achart_workspace::{SavedTheme, SavedWindow, ThemeScope, Workspace};
 
 use crate::chart::standard_panes;
 use crate::rows::{FIRST_BAR, bar_time};
@@ -36,9 +36,9 @@ const UNDO_EDITS: usize = 200;
 /// The large workspace as the desktop host holds it: the graph and the windows.
 #[derive(Debug)]
 pub struct LargeWorkspace {
-    /// The graph, with every node, series, drawing, layer and edit.
+    /// The graph, with every node, series, drawing, layer and edit, theme layers included.
     pub graph: Graph,
-    /// The windows, with their layouts and theme layers.
+    /// The windows, with their layouts.
     pub windows: Vec<SavedWindow>,
 }
 
@@ -61,9 +61,11 @@ impl LargeWorkspace {
                     settings_layer(LayerScope::Window(id))?,
                 )
                 .map_err(|error| Error::context("window layer", error))?;
+            set_theme_layer(&mut graph, ThemeScope::Window(id))?;
             let mut charts = Vec::new();
             for _ in 0..CHARTS_PER_WINDOW {
                 let chart = add_chart(&mut graph, id)?;
+                set_theme_layer(&mut graph, ThemeScope::Chart(chart))?;
                 drawings.extend(add_drawings(&mut graph)?);
                 charts.push(chart);
             }
@@ -226,7 +228,7 @@ fn trendline_state(seed: usize) -> Result<Vec<u8>, Error> {
     )
 }
 
-/// A window's two by two layout of `charts` with their theme layers.
+/// A window's two by two layout of `charts`.
 fn saved_window(key: u64, charts: &[ChartId]) -> Result<SavedWindow, Error> {
     let [first, second, third, fourth] = charts else {
         return Err(Error::new("a window has four charts"));
@@ -250,10 +252,7 @@ fn saved_window(key: u64, charts: &[ChartId]) -> Result<SavedWindow, Error> {
         ],
     );
     let layout = ChartLayout::new(root).map_err(|error| Error::context("layout", error))?;
-    let mut window = SavedWindow::new(key, Some(layout), Vec::new());
-    window.theme = theme_layer();
-    window.chart_themes = charts.iter().map(|&id| (id, theme_layer())).collect();
-    Ok(window)
+    Ok(SavedWindow::new(key, Some(layout), Vec::new()))
 }
 
 /// Chart `id` of a layout, showing 10,000 bars in the standard chart's panes.
@@ -279,6 +278,16 @@ fn split(id: SplitId, direction: Direction, nodes: [LayoutNode; 2]) -> LayoutNod
             .map(|node| SplitChild { share: 1.0, node })
             .collect(),
     })
+}
+
+/// Gives `scope` [`theme_layer`] in `graph`, as the desktop's windows keep a theme layer.
+fn set_theme_layer(graph: &mut Graph, scope: ThemeScope) -> Result<(), Error> {
+    let layer = theme_layer()
+        .layer(scope)
+        .map_err(|error| Error::context("theme layer", error))?;
+    graph
+        .set_layer(scope.key(), layer)
+        .map_err(|error| Error::context("theme layer", error))
 }
 
 /// A theme layer of five values.

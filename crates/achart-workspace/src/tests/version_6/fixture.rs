@@ -19,7 +19,7 @@ use achart_view::{
     Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
-use crate::{SavedTheme, SavedWindow, Workspace};
+use crate::{SavedWindow, Workspace};
 
 /// The workspace `fixtures/version-6.json` opens as. Version 7 converts its layout (ADR 0066):
 /// window 4's charts 0, 2 and 3 are its own, so they become the graph's 2, 3 and 4, above chart
@@ -28,21 +28,7 @@ pub(super) fn version_6() -> Workspace {
     Workspace {
         graph: graph(),
         windows: vec![
-            SavedWindow {
-                theme: SavedTheme {
-                    values: strings(&[("color.up", "{color.down}"), ("knob.weight", "2")]),
-                    light: BTreeMap::new(),
-                    dark: strings(&[("color.down", "#7ed3bc")]),
-                },
-                chart_themes: BTreeMap::from([(
-                    ChartId(3),
-                    SavedTheme {
-                        light: strings(&[("color.text", "mix(#000000, #ffffff, 0.1)")]),
-                        ..SavedTheme::new()
-                    },
-                )]),
-                ..SavedWindow::new(4, Some(layout()), vec![NodeId::from_index(2)])
-            },
+            SavedWindow::new(4, Some(layout()), vec![NodeId::from_index(2)]),
             // A window of a panel alone, which window 9's owner gives it.
             SavedWindow::new(9, None, vec![NodeId::from_index(3)]),
         ],
@@ -121,6 +107,15 @@ fn layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
         values,
     };
     let period = |period: i64| Settings::new().with("period", period).encode().unwrap();
+    // The window's and the chart's `theme` members, as the settings layers they become
+    // (#458): one string for each token, under its part.
+    let theme = |pairs: &[(&str, &str)]| {
+        let mut settings = Settings::new();
+        for &(name, value) in pairs {
+            settings = settings.with(name, value);
+        }
+        settings.encode().unwrap()
+    };
     BTreeMap::from([
         (
             b"10:chart.line,6:series,1:3,3:all,".to_vec(),
@@ -145,6 +140,26 @@ fn layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
         (
             vec![0xff, 0x01],
             layer(LayerScope::Node(NodeId::from_index(1)), 2, vec![0xc1]),
+        ),
+        (
+            b"12:achart.theme,6:window,1:4,3:all,".to_vec(),
+            layer(
+                LayerScope::Window(WindowId(4)),
+                1,
+                theme(&[
+                    ("dark/color.down", "#7ed3bc"),
+                    ("values/color.up", "{color.down}"),
+                    ("values/knob.weight", "2"),
+                ]),
+            ),
+        ),
+        (
+            b"12:achart.theme,5:chart,1:3,3:all,".to_vec(),
+            layer(
+                LayerScope::Chart(ChartId(3)),
+                1,
+                theme(&[("light/color.text", "mix(#000000, #ffffff, 0.1)")]),
+            ),
         ),
     ])
 }
@@ -394,11 +409,4 @@ fn left_and_hidden() -> Chart {
         .unwrap(),
         link: None,
     }
-}
-
-fn strings(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs
-        .iter()
-        .map(|&(name, value)| (name.to_owned(), value.to_owned()))
-        .collect()
 }

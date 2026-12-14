@@ -2,9 +2,9 @@
 //!
 //! A [`Workspace`] holds a graph as [`Graph::save`](achart_core::Graph::save) gives it, with
 //! its drawings, windows, charts, owners, series, settings layers and undo history, and the
-//! app's windows, each a [`ChartLayout`] of charts with their viewports and panes, and the
-//! theme layers of the windows and charts that have one; a window's key and its charts' ids are
-//! the graph's (ADR 0066). [`Workspace::to_json`] writes it, and
+//! app's windows, each a [`ChartLayout`] of charts with their viewports and panes; a window's key
+//! and its charts' ids are the graph's (ADR 0066). The windows' and charts' theme layers are
+//! settings layers of the graph ([`ThemeScope`]). [`Workspace::to_json`] writes it, and
 //! [`Workspace::from_json`] reads it back from the current format version or any older one.
 //! [`Graph::load`](achart_core::Graph::load) then builds the graph through the host's factory,
 //! and reports the nodes whose plugin is missing without failing the rest.
@@ -167,14 +167,25 @@
 //!   turns its panels into owners and adds each window that has one to the graph's windows
 //!   under its key. It drops a panel whose node isn't saved, then a window left with nothing,
 //!   and a save writes version 7 (ADR 0066).
-//! - A window or a chart of a layout may have a `theme`: the values its theme layer sets
-//!   (ADR 0060), as a `values` object for both modes and `light` and `dark` objects for one,
-//!   each from a token's name to its value as a theme file writes it in quotes. A missing
-//!   `theme`, or a missing object in it, sets nothing, and neither is written empty. The names
-//!   and values are kept as strings: the host checks them when it builds the theme. In version
-//!   7 a chart's `theme` is keyed by the graph's chart id. Moving the layers into the graph's
-//!   settings layers needs no new version: a reader turns any `theme` member into a layer, and
-//!   an engine that reads version 7 keeps the layers it can't use (#458, ADR 0066).
+//! - A window's and a chart's theme layers (ADR 0060) are settings layers of the graph, with the
+//!   plugin id [`THEME_PLUGIN`], the window's or the chart's scope and the variant `all`, as
+//!   [`ThemeScope::key`] makes the key, at settings version [`THEME_LAYER_VERSION`]. Their
+//!   values are one string for each token, its name after the part `values/` for both modes or
+//!   `light/` or `dark/` for one, such as `"dark/color.up": "#000000"`, holding the value as a
+//!   theme file writes it in quotes ([`SavedTheme`]). Removing the window or the chart takes its
+//!   layer, and an undo brings it back. A layer's values take at most
+//!   [`MAX_THEME_LAYER_BYTES`], 64 KiB.
+//! - Before #458, versions 5 to 7 kept them as an optional `theme` member of a window, or of a
+//!   chart in its layout, with `values`, `light` and `dark` objects of those strings. The writer
+//!   no longer writes one. A read turns each that sets something into its layer, keyed by the
+//!   graph's ids once a version 5 or 6 file's charts have them, unless the graph has a layer
+//!   under that key: the layer wins. A member whose layer would take more than 64 KiB is refused.
+//!   The saved history from before #458 never removed those layers, so a read puts the removal
+//!   of each layer it adds into the step that removes its window or chart, right before that
+//!   removal, as a live graph records a close; otherwise the undo or redo of that step would
+//!   fail. This needs no new version: an engine from before #458 that
+//!   opens a newer file keeps its theme layers and saves them again, though it doesn't draw them
+//!   (ADR 0066).
 //! - `shells` holds each shell's state in hex by the shell's id (#309). Nothing in the engine
 //!   fills it yet: a read keeps what it holds for the next write, and a missing one is empty.
 //! - Versions 5 and 6 number each layout's charts themselves, and a chart of a layout has a
@@ -185,8 +196,8 @@
 //!   charts get new ids in the graph, counting up from one above every chart the graph has or
 //!   its history names, in the order of the keys and of each layout's charts, and the graph gets
 //!   a chart of each id in the window, with the layout chart's symbol and no timeframe. A chart's
-//!   theme follows its chart's id. A version 6 graph chart that didn't pair up stays where it
-//!   was, and no layout shows it ([`Workspace::unshown_charts`], ADR 0066).
+//!   `theme` member follows its chart's id. A version 6 graph chart that didn't pair up stays
+//!   where it was, and no layout shows it ([`Workspace::unshown_charts`], ADR 0066).
 //! - Version 5 has the app's windows in `windows`, with their `panels`, and none of the
 //!   graph's windows, charts, series or layers. Version 4 has one `layout` in place of
 //!   `windows`, `null` without a chart, and its charts always have a viewport. It opens as one
@@ -228,6 +239,7 @@ extern crate alloc;
 
 mod json;
 mod read;
+mod theme;
 mod write;
 
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -239,6 +251,7 @@ use achart_core::{Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, ViewportError};
 
 pub use json::SyntaxError;
+pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
 
 /// Version of this crate, as set in `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -276,30 +289,24 @@ pub struct SavedWindow {
     /// from the owners, and [`Workspace::take_panels_from_owners`] does the same before a save.
     /// Nothing in the engine opens a panel yet (#309).
     pub panels: Vec<NodeId>,
-    /// The window's theme layer, which lies under its charts' (ADR 0060).
-    pub theme: SavedTheme,
-    /// The theme layers of the charts that have one, by chart id. Each id names a chart of
-    /// `layout` ([`check_windows`]), and a chart without a layer has no entry.
-    pub chart_themes: BTreeMap<ChartId, SavedTheme>,
 }
 
 impl SavedWindow {
-    /// A window with key `key`, the charts of `layout` and the panels `panels`, and no theme
-    /// layers.
+    /// A window with key `key`, the charts of `layout` and the panels `panels`.
     #[must_use]
     pub const fn new(key: u64, layout: Option<ChartLayout>, panels: Vec<NodeId>) -> Self {
         Self {
             key,
             layout,
             panels,
-            theme: SavedTheme::new(),
-            chart_themes: BTreeMap::new(),
         }
     }
 }
 
-/// A theme layer as `workspace.json` keeps it: each token's name and its value as a theme file
-/// writes it in quotes, such as `color.up` and `#7ed3bc` (ADR 0060).
+/// A window's or a chart's theme layer: each token's name and its value as a theme file writes
+/// it in quotes, such as `color.up` and `#7ed3bc` (ADR 0060). The graph keeps it as a settings
+/// layer under [`ThemeScope::key`], which [`SavedTheme::layer`] makes and
+/// [`SavedTheme::from_layer`] reads (ADR 0066).
 ///
 /// This crate doesn't read theme values, so it keeps them as strings; the host checks them when
 /// it builds the theme, and skips a name or a value it can't read as a theme file's reader does.
@@ -349,13 +356,6 @@ pub enum WindowsError {
     /// The panels of the window with this key aren't the nodes the graph's owners put in it,
     /// in order of id ([`check_workspace`]).
     PanelsNotOwned(u64),
-    /// The window with this key has a theme layer for a chart its layout doesn't have.
-    NoSuchChart {
-        /// The window's key.
-        window: u64,
-        /// The chart.
-        chart: ChartId,
-    },
     /// The graph has no window with this key, which a layout's key must name
     /// ([`check_workspace`]).
     NoGraphWindow(u64),
@@ -384,11 +384,6 @@ impl fmt::Display for WindowsError {
                 f,
                 "the panels of window {key} aren't the nodes the graph's owners put in it"
             ),
-            Self::NoSuchChart { window, chart } => write!(
-                f,
-                "window {window} has a theme for chart {}, which it doesn't have",
-                chart.0
-            ),
             Self::NoGraphWindow(key) => {
                 write!(
                     f,
@@ -407,8 +402,8 @@ impl fmt::Display for WindowsError {
 impl core::error::Error for WindowsError {}
 
 /// Checks the rules `workspace.json` keeps for its windows: each key is below
-/// [`MAX_WINDOW_KEY`] and used once, each window has a chart or a panel, no node is a panel
-/// twice, and each chart theme is for a chart of its window.
+/// [`MAX_WINDOW_KEY`] and used once, each window has a chart or a panel, and no node is a panel
+/// twice.
 ///
 /// # Errors
 ///
@@ -428,18 +423,6 @@ pub fn check_windows(windows: &[SavedWindow]) -> Result<(), WindowsError> {
         }
         if let Some(&node) = window.panels.iter().find(|&&node| !panels.insert(node)) {
             return Err(WindowsError::DuplicatePanel(node));
-        }
-        let has = |chart| {
-            window
-                .layout
-                .as_ref()
-                .is_some_and(|layout| layout.chart(chart).is_some())
-        };
-        if let Some(&chart) = window.chart_themes.keys().find(|&&chart| !has(chart)) {
-            return Err(WindowsError::NoSuchChart {
-                window: window.key,
-                chart,
-            });
         }
     }
     Ok(())
@@ -634,7 +617,7 @@ impl Workspace {
 /// bytes of its own, such as the app edits of `achart-desktop`'s windows (ADR 0065).
 #[must_use]
 pub fn layout_to_json(layout: &ChartLayout) -> String {
-    json::write(&write::layout_node(layout.root(), &BTreeMap::new()))
+    json::write(&write::layout_node(layout.root()))
 }
 
 /// Reads a layout that [`layout_to_json`] wrote.

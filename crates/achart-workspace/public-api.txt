@@ -29,6 +29,38 @@ impl core::marker::Unpin for achart_workspace::ReadError
 impl core::marker::UnsafeUnpin for achart_workspace::ReadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
+pub enum achart_workspace::ThemeScope
+pub achart_workspace::ThemeScope::Chart(achart_core::chart::ChartId)
+pub achart_workspace::ThemeScope::Window(achart_core::chart::WindowId)
+impl achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::key(self) -> alloc::vec::Vec<u8>
+pub const fn achart_workspace::ThemeScope::layer_scope(self) -> achart_core::layer::LayerScope
+impl core::clone::Clone for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::ThemeScope
+impl core::cmp::Ord for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_workspace::ThemeScope
+pub fn achart_workspace::ThemeScope::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_workspace::ThemeScope
+impl core::marker::StructuralPartialEq for achart_workspace::ThemeScope
+impl core::marker::Forget for achart_workspace::ThemeScope
+impl core::marker::Freeze for achart_workspace::ThemeScope
+impl core::marker::Move for achart_workspace::ThemeScope
+impl core::marker::Send for achart_workspace::ThemeScope
+impl core::marker::Sync for achart_workspace::ThemeScope
+impl core::marker::Unpin for achart_workspace::ThemeScope
+impl core::marker::UnsafeUnpin for achart_workspace::ThemeScope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ThemeScope
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ThemeScope
 pub enum achart_workspace::WindowsError
 pub achart_workspace::WindowsError::ChartNotInWindow
 pub achart_workspace::WindowsError::ChartNotInWindow::chart: achart_core::chart::ChartId
@@ -38,9 +70,6 @@ pub achart_workspace::WindowsError::DuplicateWindow(u64)
 pub achart_workspace::WindowsError::EmptyWindow(u64)
 pub achart_workspace::WindowsError::KeyTooHigh(u64)
 pub achart_workspace::WindowsError::NoGraphWindow(u64)
-pub achart_workspace::WindowsError::NoSuchChart
-pub achart_workspace::WindowsError::NoSuchChart::chart: achart_core::chart::ChartId
-pub achart_workspace::WindowsError::NoSuchChart::window: u64
 pub achart_workspace::WindowsError::PanelsNotOwned(u64)
 impl core::clone::Clone for achart_workspace::WindowsError
 pub fn achart_workspace::WindowsError::clone(&self) -> Self
@@ -68,6 +97,9 @@ pub achart_workspace::SavedTheme::dark: alloc::collections::btree::map::BTreeMap
 pub achart_workspace::SavedTheme::light: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub achart_workspace::SavedTheme::values: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 impl achart_workspace::SavedTheme
+pub fn achart_workspace::SavedTheme::from_layer(&achart_core::layer::SettingsLayer, achart_workspace::ThemeScope) -> core::option::Option<Self>
+pub fn achart_workspace::SavedTheme::layer(&self, achart_workspace::ThemeScope) -> core::result::Result<achart_core::layer::SettingsLayer, achart_abi::TooLarge>
+impl achart_workspace::SavedTheme
 pub fn achart_workspace::SavedTheme::is_empty(&self) -> bool
 pub const fn achart_workspace::SavedTheme::new() -> Self
 impl core::clone::Clone for achart_workspace::SavedTheme
@@ -90,11 +122,9 @@ impl core::marker::UnsafeUnpin for achart_workspace::SavedTheme
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SavedTheme
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SavedTheme
 pub struct achart_workspace::SavedWindow
-pub achart_workspace::SavedWindow::chart_themes: alloc::collections::btree::map::BTreeMap<achart_core::chart::ChartId, achart_workspace::SavedTheme>
 pub achart_workspace::SavedWindow::key: u64
 pub achart_workspace::SavedWindow::layout: core::option::Option<achart_view::layout::ChartLayout>
 pub achart_workspace::SavedWindow::panels: alloc::vec::Vec<achart_core::graph::NodeId>
-pub achart_workspace::SavedWindow::theme: achart_workspace::SavedTheme
 impl achart_workspace::SavedWindow
 pub const fn achart_workspace::SavedWindow::new(u64, core::option::Option<achart_view::layout::ChartLayout>, alloc::vec::Vec<achart_core::graph::NodeId>) -> Self
 impl core::clone::Clone for achart_workspace::SavedWindow
@@ -164,7 +194,10 @@ impl core::marker::UnsafeUnpin for achart_workspace::Workspace
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::Workspace
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::Workspace
 pub const achart_workspace::FORMAT_VERSION: u64
+pub const achart_workspace::MAX_THEME_LAYER_BYTES: usize
 pub const achart_workspace::MAX_WINDOW_KEY: u64
+pub const achart_workspace::THEME_LAYER_VERSION: u32
+pub const achart_workspace::THEME_PLUGIN: &str
 pub const achart_workspace::VERSION: &str
 pub fn achart_workspace::check_windows(&[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_workspace::WindowsError>
 pub fn achart_workspace::check_workspace(&achart_workspace::Workspace) -> core::result::Result<(), achart_workspace::WindowsError>
