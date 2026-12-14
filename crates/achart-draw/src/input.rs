@@ -248,6 +248,27 @@ pub enum TouchPhase {
     Cancelled,
 }
 
+/// An event of the input method for the text field with focus (ADR 0009). The host runs the
+/// input method, and the panel that owns the field keeps and draws its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TextEvent {
+    /// The panel's text field got keyboard focus.
+    FocusGained,
+    /// The panel's text field lost keyboard focus, which also ends any composing.
+    FocusLost,
+    /// The text being composed, which the panel draws underlined at the caret in place of the
+    /// last preedit. An empty text ends the composing without inserting anything.
+    Preedit {
+        /// The text so far.
+        text: String,
+        /// The input method's cursor in `text`, as byte offsets from its start to its end, or
+        /// `None` to hide it.
+        cursor: Option<(usize, usize)>,
+    },
+    /// Text to insert at the caret, which ends any composing.
+    Commit(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::Modifiers;

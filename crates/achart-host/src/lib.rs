@@ -19,6 +19,11 @@
 //! `series` role, one instance per series: it binds the series, feeds it the changes on its
 //! inputs, and draws it, refusing every host call the plugin makes (ADR 0065).
 //!
+//! A plugin with the `panel` role runs as a [`PluginNode`] in the graph and, between steps,
+//! as a [`PluginPanel`] on the same instance, which a [`SharedPlugin`] shares: the app sends it
+//! the theme's lengths, asks it what to draw and passes it input events (ADR 0063). Its
+//! [`HostServices`] answer its text-measure calls with the app's [`Measure`].
+//!
 //! [`read_settings_schema`] reads the settings a plugin's node takes, [`check_settings`]
 //! checks a node's settings against them before the plugin starts, and [`SettingsForm`]
 //! describes a form for them that an app draws with its own widgets (ADR 0040). [`resolve`]
@@ -59,6 +64,7 @@ mod meter;
 mod net;
 mod node;
 mod order_gate;
+mod panel_role;
 mod plugin_catalog;
 mod reload;
 mod runtime;
@@ -90,6 +96,8 @@ pub use achart_abi::commands::{
 };
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+/// The panel messages and their values (ADR 0063), by the name the SDK gives them too.
+pub use achart_abi::panel;
 /// The services a plugin provides and needs, which [`read_services`] returns (ADR 0046).
 pub use achart_abi::services::{Needed, Provided, Services, Version, VersionRange};
 /// The types of a plugin's settings schema, which [`read_settings_schema`] returns (ADR 0040).
@@ -103,6 +111,9 @@ pub use achart_abi::{
 /// What a plugin sends on a WebSocket connection, and what reaches it on a connection or an
 /// event stream.
 pub use achart_abi::{SocketEvent, SocketMessage};
+/// What measures a panel's text for [`HostServices::with_measure`], and what it measures
+/// (ADR 0063).
+pub use achart_draw::text::{Boundary, Measure, Metrics, Run};
 pub use bus::{
     Bus, BusFull, Delivered, InvokeError, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES,
     MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands, Reply, Unreached,
@@ -120,6 +131,7 @@ pub use net::{
     RESERVED_HEADERS, Scheme, SentMessage, Url,
 };
 pub use node::PluginNode;
+pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
 pub use plugin_catalog::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry};
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
@@ -128,7 +140,7 @@ pub use series::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
-    MAX_SUBSCRIPTIONS_PER_NODE,
+    MAX_MEASURED_BYTES, MAX_SUBSCRIPTIONS_PER_NODE,
 };
 pub use settings_form::{FormEntry, FormSection, SettingsForm, TargetState, View, check_settings};
 pub use settings_stack::{

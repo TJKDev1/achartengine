@@ -29,6 +29,10 @@
 //! [`HostRequest::HandleCommands`] takes the commands the app runs, whose call gets an
 //! [`Invocation`](crate::commands::Invocation) result for each (ADR 0052).
 //!
+//! [`HostRequest::MeasureText`] measures a run of text for a panel, and the host answers it at
+//! once with [`HostResponse::Value`], the one call that gets a value without a later Update
+//! (ADR 0063).
+//!
 //! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
@@ -40,7 +44,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use achart_draw::text::Run;
+
 use crate::read::Reader;
+use crate::tool::{read_font, read_weight, write_font, write_weight};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -81,10 +88,6 @@ const SERVE: u64 = 13;
 const RESPOND: u64 = 14;
 const HANDLE_COMMANDS: u64 = 15;
 /// Measures text, for a panel or the shell (ADR 0063).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "#300 adds the text-measure call")
-)]
 const MEASURE_TEXT: u64 = 16;
 /// The shell's calls, from opening a window to opening the install flow, in the order of
 /// ADR 0064's table.
@@ -96,7 +99,6 @@ const DONE: u64 = 0;
 const PENDING: u64 = 1;
 const ERROR: u64 = 2;
 /// A value answered at once, `[3, value: bin]`, as for the text-measure call (ADR 0063).
-#[cfg_attr(not(test), expect(dead_code, reason = "#300 adds the value answer"))]
 const VALUE: u64 = 3;
 
 // The tags of a `CallResult`'s outcome.
@@ -105,7 +107,7 @@ const FAILED: u64 = 1;
 
 /// A call from a plugin to the host. It borrows its strings from the bytes it was decoded from,
 /// so the host reads a log line without copying it twice.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum HostRequest<'a> {
     /// Adds a line to the node's log. It needs no permission, and the host answers
     /// [`HostResponse::Done`].
@@ -248,6 +250,13 @@ pub enum HostRequest<'a> {
     /// [`Invocation`](crate::commands::Invocation), until the plugin forgets the call or a
     /// failed result ends it (ADR 0052).
     HandleCommands,
+    /// Measures a run of text as the host's frontend draws it, for a panel's layout, carets and
+    /// hit-testing in text (ADR 0063). The host answers it at once with
+    /// [`HostResponse::Value`], whose value is the run's
+    /// [`Metrics`](achart_draw::text::Metrics), during a panel's Theme, View and Input. It
+    /// refuses it as Denied during an Update or an `OutputsFor`, so a node's outputs can't come
+    /// to depend on the fonts of the machine.
+    MeasureText(Run<'a>),
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -351,6 +360,7 @@ impl<'a> HostRequest<'a> {
                 service::write_respond(&mut writer, RESPOND, *request, response);
             }
             Self::HandleCommands => write_bare(&mut writer, HANDLE_COMMANDS),
+            Self::MeasureText(run) => write_measure_text(&mut writer, run),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -378,7 +388,8 @@ impl<'a> HostRequest<'a> {
             | Self::CallService { .. }
             | Self::Serve { .. }
             | Self::Respond { .. }
-            | Self::HandleCommands => None,
+            | Self::HandleCommands
+            | Self::MeasureText(_) => None,
         }
     }
 
@@ -462,6 +473,7 @@ impl<'a> HostRequest<'a> {
             }
             PUBLISH | SUBSCRIBE | HANDLE_COMMANDS => read_bus(reader, tag, fields)?,
             CALL_SERVICE | SERVE | RESPOND => service::read(reader, tag, fields)?,
+            MEASURE_TEXT => read_measure_text(reader, fields)?,
             tag => return Err(Unread::Unknown(tag)),
         })
     }
@@ -636,6 +648,30 @@ fn read_bus<'a>(
     }
 }
 
+/// Writes a measure text call: `[16, content: str, size: f32, font, weight]`.
+fn write_measure_text(writer: &mut Writer, run: &Run<'_>) {
+    writer.array(5);
+    writer.uint(MEASURE_TEXT);
+    writer.str(run.content);
+    writer.f32(run.size);
+    write_font(writer, run.font);
+    write_weight(writer, run.weight);
+}
+
+/// Reads a measure text call of `fields` fields, after its tag.
+fn read_measure_text<'a>(
+    reader: &mut Reader<'a>,
+    fields: usize,
+) -> Result<HostRequest<'a>, DecodeError> {
+    check_fields(fields, 5, "a measure text call: an array of 5")?;
+    Ok(HostRequest::MeasureText(Run {
+        content: reader.str("the text to measure: a str")?,
+        size: reader.f32("a font size: an f32")?,
+        font: read_font(reader)?,
+        weight: read_weight(reader)?,
+    }))
+}
+
 fn read_key<'a>(reader: &mut Reader<'a>) -> Result<&'a str, DecodeError> {
     reader.str("a storage key: a str")
 }
@@ -671,6 +707,9 @@ pub enum HostResponse {
     /// Why the host refused the call: it couldn't decode it, doesn't know it, or the plugin
     /// lacks the permission it needs.
     Error(HostError),
+    /// The call's value, answered at once, encoded as its kind of call says, as a
+    /// [`CallValue`] (ADR 0063).
+    Value(Vec<u8>),
 }
 
 /// Why the host refused a call, or why a pending call failed.
@@ -774,6 +813,12 @@ impl HostResponse {
                 writer.uint(ERROR);
                 write_error(&mut writer, error);
             }
+            Self::Value(value) => {
+                writer.array(2);
+                writer.uint(VALUE);
+                writer.bin_len(value.len());
+                writer.raw(value);
+            }
         }
         writer.finish()
     }
@@ -786,16 +831,17 @@ impl HostResponse {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a host call's answer: an array")?;
-        let tag = reader.uint("a host call's answer's tag: 0 to 2")?;
+        let tag = reader.uint("a host call's answer's tag: 0 to 3")?;
         let response = match (tag, fields) {
             (DONE, 1) => Self::Done,
             (PENDING, 2) => Self::Pending {
                 id: reader.uint("a call id: an integer")?,
             },
             (ERROR, 3) => Self::Error(read_error(&mut reader)?),
+            (VALUE, 2) => Self::Value(reader.bin("a call's value: a bin")?.to_vec()),
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a host call's answer: tag 0 to 2, with its fields",
+                    expected: "a host call's answer: tag 0 to 3, with its fields",
                     at: 0,
                 });
             }

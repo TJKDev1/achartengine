@@ -7,8 +7,9 @@ use achart_abi::manifest::Orders;
 use achart_abi::{ABI_VERSION, Request, Response, Settings, SettingsCodec};
 use achart_core::{Change, Context, Dataset, Input, Node, Rng, Timestamp};
 
-/// Builds the plugin's node from its settings, or says why it can't.
-type MakeNode = Box<dyn Fn(&Settings) -> Result<Box<dyn Node>, String>>;
+/// Builds the plugin's node from its settings, or says why it can't. `N` is `dyn Node`, or
+/// `dyn Panel` for a panel.
+pub(crate) type MakeNode<N> = Box<dyn Fn(&Settings) -> Result<Box<N>, String>>;
 
 /// A compute plugin's state between requests: its node, and its copy of each input.
 ///
@@ -18,14 +19,7 @@ type MakeNode = Box<dyn Fn(&Settings) -> Result<Box<dyn Node>, String>>;
 /// The node is the one Init builds, or the source's catalog that `InitCatalog` builds, which
 /// has no ports and serves the [`catalog`](crate::catalog) contract in its updates.
 pub struct ComputePlugin {
-    make: MakeNode,
-    /// Builds the source's catalog from the settings in `InitCatalog`, if the plugin has one.
-    make_catalog: Option<MakeNode>,
-    /// The node, once Init has built it.
-    node: Option<Box<dyn Node>>,
-    /// The plugin's copy of each input, kept by applying the changes. `None` until the input's
-    /// first reset.
-    inputs: Vec<Option<Dataset>>,
+    state: NodeState<dyn Node>,
 }
 
 impl ComputePlugin {
@@ -33,10 +27,7 @@ impl ComputePlugin {
     #[must_use]
     pub fn new<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> Self {
         Self {
-            make: boxed(make),
-            make_catalog: None,
-            node: None,
-            inputs: Vec::new(),
+            state: NodeState::new(boxed(make)),
         }
     }
 
@@ -45,8 +36,10 @@ impl ComputePlugin {
     #[must_use]
     pub fn with_catalog<C: Node + 'static>(self, make: fn(&Settings) -> Result<C, String>) -> Self {
         Self {
-            make_catalog: Some(boxed(make)),
-            ..self
+            state: NodeState {
+                make_catalog: Some(boxed(make)),
+                ..self.state
+            },
         }
     }
 
@@ -54,18 +47,56 @@ impl ComputePlugin {
     #[must_use]
     pub fn answer(&mut self, request: &[u8]) -> Vec<u8> {
         let response = match Request::decode(request) {
-            Ok(request) => self.answer_request(request).unwrap_or_else(Response::Error),
+            Ok(request) => self
+                .state
+                .answer_request(request)
+                .unwrap_or_else(Response::Error),
             Err(error) => Response::Error(format!("couldn't decode the request: {error}")),
         };
-        // Encoding fails only for a column over 4 GiB, which wasm32 memory can't hold, so the
-        // empty fallback never runs.
-        response
-            .encode()
-            .or_else(|too_large| Response::Error(too_large.to_string()).encode())
-            .unwrap_or_default()
+        encode_response(&response)
+    }
+}
+
+/// Encodes `response`. Encoding fails only for a column over 4 GiB, which wasm32 memory can't
+/// hold, so the empty fallback never runs.
+pub(crate) fn encode_response(response: &Response) -> Vec<u8> {
+    response
+        .encode()
+        .or_else(|too_large| Response::Error(too_large.to_string()).encode())
+        .unwrap_or_default()
+}
+
+/// A node plugin's state between requests: its node, and its copy of each input. A compute
+/// plugin's node is a `dyn Node`, and a panel's a `dyn Panel`.
+pub(crate) struct NodeState<N: ?Sized> {
+    make: MakeNode<N>,
+    /// Builds the source's catalog from the settings in `InitCatalog`, if the plugin has one.
+    make_catalog: Option<MakeNode<N>>,
+    /// The node, once Init has built it.
+    node: Option<Box<N>>,
+    /// The plugin's copy of each input, kept by applying the changes. `None` until the input's
+    /// first reset.
+    inputs: Vec<Option<Dataset>>,
+}
+
+impl<N: ?Sized + Node> NodeState<N> {
+    /// The state of a plugin whose node `make` builds from the settings in Init.
+    pub(crate) fn new(make: MakeNode<N>) -> Self {
+        Self {
+            make,
+            make_catalog: None,
+            node: None,
+            inputs: Vec::new(),
+        }
     }
 
-    fn answer_request(&mut self, request: Request) -> Result<Response, String> {
+    /// The node, once Init has built it.
+    pub(crate) fn node_mut(&mut self) -> Option<&mut N> {
+        self.node.as_deref_mut()
+    }
+
+    /// Answers the compute messages. Any other request gets an error.
+    pub(crate) fn answer_request(&mut self, request: Request) -> Result<Response, String> {
         match request {
             Request::Init {
                 abi_version,
@@ -193,7 +224,7 @@ impl ComputePlugin {
 }
 
 /// `make` with the node it builds boxed.
-fn boxed<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> MakeNode {
+fn boxed<N: Node + 'static>(make: fn(&Settings) -> Result<N, String>) -> MakeNode<dyn Node> {
     Box::new(move |settings| {
         let node: Box<dyn Node> = Box::new(make(settings)?);
         Ok(node)
@@ -224,6 +255,15 @@ struct Step {
 impl fmt::Debug for ComputePlugin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ComputePlugin")
+            .field("node", &self.state.node)
+            .field("inputs", &self.state.inputs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<N: ?Sized + Node> fmt::Debug for NodeState<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NodeState")
             .field("node", &self.node)
             .field("inputs", &self.inputs)
             .finish_non_exhaustive()

@@ -77,6 +77,19 @@ pub trait Plugin {
     ///
     /// [`PluginError::Trap`] if the backend can't meter fuel.
     fn fuel(&self) -> Result<u64, PluginError>;
+
+    /// Sets the deadline of the next calls, in ticks from the start of each, in place of
+    /// [`Limits::deadline_ticks`]: `None` for none. Returns the deadline it replaced, so a
+    /// caller that tightens it for one call, as a panel's View does (ADR 0063), can put it
+    /// back.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::Trap`] if the backend can't apply deadlines, which is what a backend
+    /// that doesn't implement this method answers.
+    fn set_deadline(&mut self, _ticks: Option<u64>) -> Result<Option<u64>, PluginError> {
+        Err(PluginError::Trap("the backend has no deadlines".into()))
+    }
 }
 
 /// The host's side of the `achart::host_call(ptr: u32, len: u32) -> u64` import.

@@ -59,6 +59,7 @@ impl<H: achart_host::runtime::HostCall + 'static> achart_host::runtime::Plugin f
 pub fn achart_host_wasmtime::WasmtimePlugin<H>::call(&mut self, &str, &[u64]) -> core::result::Result<alloc::vec::Vec<u64>, achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimePlugin<H>::fuel(&self) -> core::result::Result<u64, achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimePlugin<H>::read(&mut self, u32, &mut [u8]) -> core::result::Result<(), achart_host::runtime::PluginError>
+pub fn achart_host_wasmtime::WasmtimePlugin<H>::set_deadline(&mut self, core::option::Option<u64>) -> core::result::Result<core::option::Option<u64>, achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimePlugin<H>::set_fuel(&mut self, u64) -> core::result::Result<(), achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimePlugin<H>::write(&mut self, u32, &[u8]) -> core::result::Result<(), achart_host::runtime::PluginError>
 impl<H> core::marker::Forget for achart_host_wasmtime::WasmtimePlugin<H>

@@ -604,7 +604,7 @@ fn read_stroke(reader: &mut Reader<'_>) -> Result<Stroke, DecodeError> {
 }
 
 /// Writes a font as `[1, name: str]`.
-fn write_font(writer: &mut Writer, font: Font) {
+pub(crate) fn write_font(writer: &mut Writer, font: Font) {
     let Font::Token(token) = font;
     writer.array(2);
     writer.uint(TOKEN);
@@ -612,7 +612,7 @@ fn write_font(writer: &mut Writer, font: Font) {
 }
 
 /// Reads a font. A token name this build doesn't know is an error (ADR 0048).
-fn read_font(reader: &mut Reader<'_>) -> Result<Font, DecodeError> {
+pub(crate) fn read_font(reader: &mut Reader<'_>) -> Result<Font, DecodeError> {
     const EXPECTED: &str = "a font: [1, a font token's name]";
     let at = reader.at();
     reader.fields(2, EXPECTED)?;
@@ -625,7 +625,7 @@ fn read_font(reader: &mut Reader<'_>) -> Result<Font, DecodeError> {
 }
 
 /// Writes a weight as `[0, number: uint]` or `[1, name: str]` for a token.
-fn write_weight(writer: &mut Writer, weight: Weight) {
+pub(crate) fn write_weight(writer: &mut Writer, weight: Weight) {
     writer.array(2);
     match weight {
         Weight::Number(number) => {
@@ -640,7 +640,7 @@ fn write_weight(writer: &mut Writer, weight: Weight) {
 }
 
 /// Reads a weight. A token name this build doesn't know is an error (ADR 0048).
-fn read_weight(reader: &mut Reader<'_>) -> Result<Weight, DecodeError> {
+pub(crate) fn read_weight(reader: &mut Reader<'_>) -> Result<Weight, DecodeError> {
     const EXPECTED: &str = "a weight: [0, a number up to 65535] or [1, a weight token's name]";
     let at = reader.at();
     reader.fields(2, EXPECTED)?;
@@ -712,14 +712,14 @@ fn write_rects(writer: &mut Writer, rects: &[Rect]) {
 }
 
 /// Writes a rectangle as `[x, y, width, height]`, each an `f32`.
-fn write_rect(writer: &mut Writer, rect: Rect) {
+pub(crate) fn write_rect(writer: &mut Writer, rect: Rect) {
     writer.array(4);
     for value in [rect.x, rect.y, rect.width, rect.height] {
         writer.f32(value);
     }
 }
 
-fn read_rect(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
+pub(crate) fn read_rect(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
     const EXPECTED: &str = "a rectangle: an array of 4 f32s";
     reader.fields(4, EXPECTED)?;
     Ok(Rect {

@@ -6,6 +6,10 @@ use std::path::Path;
 
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
+use achart_abi::panel::{
+    Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
+    Viewed,
+};
 use achart_abi::settings_schema::{
     LineStyle, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, encode_static,
     static_len,
@@ -16,6 +20,9 @@ use achart_core::{
     LicenceRule, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 
+use achart_draw::input::{
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TextEvent,
+};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
@@ -136,7 +143,61 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             "draw_series",
             achart_abi::encode_draw_series(&histogram_settings()?, &session_frame()?)?,
         ),
+        ("theme", PanelRequest::Theme(theme_values()).encode()?),
+        (
+            "view",
+            PanelRequest::View(View {
+                width: 320.0,
+                height: 480.5,
+                step: 1,
+                focused: true,
+            })
+            .encode()?,
+        ),
+        (
+            "input_pointer",
+            PanelRequest::Input(Event::Input(Input::Pointer(PointerEvent {
+                action: PointerAction::Pressed(Button::Other(9)),
+                point: Point::new(12.0, 30.5),
+                modifiers: Modifiers {
+                    shift: true,
+                    ..Modifiers::META
+                },
+            })))
+            .encode()?,
+        ),
+        (
+            "input_key",
+            PanelRequest::Input(Event::Input(Input::Key(KeyEvent {
+                key: Key::Character("A".into()),
+                unmodified: Key::Character("a".into()),
+                state: KeyState::Repeated,
+                modifiers: Modifiers::SHIFT,
+            })))
+            .encode()?,
+        ),
+        (
+            "input_preedit",
+            PanelRequest::Input(Event::Text(TextEvent::Preedit {
+                text: "にほん".into(),
+                cursor: Some((3, 9)),
+            }))
+            .encode()?,
+        ),
     ])
+}
+
+/// Lengths and durations of the engine and a plugin, with a name this build doesn't know.
+fn theme_values() -> ThemeValues {
+    ThemeValues {
+        lengths: vec![
+            (LengthToken::MediumSpace.name().into(), 9.5),
+            ("space.huge".into(), 40.0),
+        ],
+        durations: vec![("motion.fast".into(), 50)],
+        plugin_lengths: vec![("row-gap".into(), 3.0)],
+        plugin_durations: vec![("blink".into(), 500)],
+    }
 }
 
 /// The histogram series' default settings, encoded.
@@ -268,6 +329,48 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
                         shape: Shape::Segment([Point::new(0.0, 0.0), Point::new(5.0, -5.0)]),
                     },
                 ],
+            })
+            .encode()?,
+        ),
+        ("done", PanelResponse::Done.encode()?),
+        (
+            "viewed",
+            PanelResponse::Viewed(Viewed {
+                commands: other_commands().commands,
+                title: "Watchlist".into(),
+                text_area: Some(TextArea {
+                    field: Rect {
+                        x: 8.0,
+                        y: 4.0,
+                        width: 120.0,
+                        height: 20.0,
+                    },
+                    caret: Rect {
+                        x: 40.0,
+                        y: 6.0,
+                        width: 1.0,
+                        height: 16.0,
+                    },
+                }),
+                popover: Some(Popover {
+                    rect: Rect {
+                        x: 8.0,
+                        y: 24.0,
+                        width: 120.0,
+                        height: 80.0,
+                    },
+                    commands: other_commands().commands,
+                }),
+            })
+            .encode()?,
+        ),
+        (
+            "handled",
+            PanelResponse::Handled(Handled {
+                used: true,
+                redraw: true,
+                wake: false,
+                cursor: Cursor::Text,
             })
             .encode()?,
         ),

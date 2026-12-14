@@ -3,6 +3,9 @@ use super::{
     SocketMessage,
 };
 use crate::DecodeError;
+use achart_draw::text::Run;
+use achart_draw::theme::{FontToken, WeightToken};
+use achart_draw::{Font, Weight};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -56,6 +59,10 @@ fn requests() -> Vec<HostRequest<'static>> {
             HostRequest::Subscribe { topic: "alert" },
         ])
         .chain(service_requests())
+        .chain([
+            HostRequest::MeasureText(run("Buy 100 →", Weight::Token(WeightToken::Strong))),
+            HostRequest::MeasureText(run("", Weight::Number(650))),
+        ])
         .chain(HttpMethod::ALL.map(|method| HostRequest::Http {
             method,
             url: "",
@@ -141,6 +148,16 @@ fn stream_requests() -> [HostRequest<'static>; 7] {
     ]
 }
 
+/// A run of `content` in the mono font at 13 pixels.
+fn run(content: &'static str, weight: Weight) -> Run<'static> {
+    Run {
+        content,
+        size: 13.0,
+        font: Font::Token(FontToken::Mono),
+        weight,
+    }
+}
+
 fn error(kind: ErrorKind, message: &str) -> HostError {
     HostError {
         kind,
@@ -153,6 +170,8 @@ fn responses() -> Vec<HostResponse> {
         HostResponse::Done,
         HostResponse::Pending { id: 0 },
         HostResponse::Pending { id: u64::MAX },
+        HostResponse::Value(Vec::new()),
+        HostResponse::Value(vec![0x94, 1, 2, 3, 0x90]),
     ]
     .into_iter()
     .chain(
@@ -237,10 +256,62 @@ fn the_layout_is_fixed() {
             HostResponse::Error(error(ErrorKind::Denied, "no")),
             &[0x93, 2, 0, 0xa2, b'n', b'o'],
         ),
+        (HostResponse::Value(vec![7, 8]), &[0x92, 3, 0xc4, 2, 7, 8]),
     ];
     for (answer, bytes) in answers {
         assert_eq!(answer.encode().unwrap(), bytes, "{answer:?}");
     }
+}
+
+#[test]
+fn the_measure_text_layout_is_fixed() {
+    let call = HostRequest::MeasureText(Run {
+        content: "a",
+        size: 2.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Number(400),
+    });
+    let mut expected = vec![0x95, 16, 0xa1, b'a', 0xca];
+    expected.extend(2.0_f32.to_be_bytes());
+    expected.extend([0x92, 1, 0xa7]);
+    expected.extend(b"font.ui");
+    expected.extend([0x92, 0, 0xcd, 1, 0x90]);
+    assert_eq!(call.encode().unwrap(), expected);
+}
+
+#[test]
+fn a_measure_text_call_with_the_wrong_fields_is_malformed() {
+    let mut size = vec![0xca];
+    size.extend(2.0_f32.to_be_bytes());
+    let mut font = vec![0x92, 1, 0xa7];
+    font.extend(b"font.ui");
+    let call = |fields: u8, tail: &[&[u8]]| {
+        let mut bytes = vec![0x90 + fields, 16, 0xa1, b'a'];
+        for part in tail {
+            bytes.extend(*part);
+        }
+        HostRequest::decode(&bytes)
+            .map(|_| ())
+            .map_err(|error| error.kind)
+    };
+    let weight: &[u8] = &[0x92, 0, 0xcd, 1, 0x90];
+    assert_eq!(call(5, &[&size, &font, weight]), Ok(()), "the whole call");
+    assert_eq!(
+        call(4, &[&size, &font]),
+        Err(ErrorKind::Malformed),
+        "without a weight"
+    );
+    let unknown_font: &[u8] = &[0x92, 1, 0xa4, b'f', b'o', b'n', b't'];
+    assert_eq!(
+        call(5, &[&size, unknown_font, weight]),
+        Err(ErrorKind::Malformed),
+        "a font this build doesn't know"
+    );
+    assert_eq!(
+        call(5, &[&[1], &font, weight]),
+        Err(ErrorKind::Malformed),
+        "a size that isn't an f32"
+    );
 }
 
 #[test]
@@ -424,7 +495,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 16, 0, 0xa0][..], 16), // tag 16, with a log's fields
+        (&[0x93, 17, 0, 0xa0][..], 17), // tag 17, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -524,7 +595,8 @@ fn an_http_request_with_the_wrong_fields_is_malformed() {
 #[test]
 fn a_malformed_answer_is_refused() {
     for bytes in [
-        &[0x91, 3][..],         // tag 3
+        &[0x91, 4][..],         // tag 4
+        &[0x91, 3],             // a value without its bytes
         &[0x92, 0, 0],          // done with a field
         &[0x91, 1],             // pending without an id
         &[0x92, 2, 0xa0],       // an error without a kind, as ABI version 6 wrote it
@@ -533,7 +605,7 @@ fn a_malformed_answer_is_refused() {
         assert_eq!(
             HostResponse::decode(bytes),
             Err(DecodeError::Malformed {
-                expected: "a host call's answer: tag 0 to 2, with its fields",
+                expected: "a host call's answer: tag 0 to 3, with its fields",
                 at: 0,
             }),
             "{bytes:x?}"

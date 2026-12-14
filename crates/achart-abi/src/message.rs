@@ -42,26 +42,10 @@ const DRAW_SERIES: u64 = 8;
 /// After the series, panel and shell roles' tags (ADR 0067).
 const INIT_CATALOG: u64 = 17;
 
-// The tags ABI version 11 reserves for the panel and shell roles. Until the issue named on each
-// gives its messages variants, a request or response with one of them doesn't decode.
-
-/// The panel role's requests and responses (ADR 0063, #300). A shell sends Theme and Input
-/// too, and answers them as a panel does.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "#300 gives the panel role its messages")
-)]
-mod panel {
-    pub(super) const THEME: u64 = 9;
-    pub(super) const VIEW: u64 = 10;
-    /// `[11, window or nil, event]`, the window nil for a panel.
-    pub(super) const INPUT: u64 = 11;
-    /// The answer to Theme, and to the shell's Start, Installed and Command.
-    pub(super) const DONE: u64 = 10;
-    pub(super) const VIEWED: u64 = 11;
-    /// `[12, handled, redraw, wake, cursor]`, wake always false for a shell.
-    pub(super) const HANDLED: u64 = 12;
-}
+// The panel role's requests and responses, 9 to 11 and 10 to 12, are the `panel` module's
+// `PanelRequest` and `PanelResponse`, so a plugin of another role doesn't link their codec
+// (ADR 0063). The shell role's, which ABI version 11 reserves, don't decode until #306 gives
+// them variants.
 
 /// The shell role's own requests and responses (ADR 0064, #306), beside the panel's Theme and
 /// Input.
@@ -83,7 +67,8 @@ mod shell {
 /// The tags of [`Response`]'s variants.
 const PORTS: u64 = 0;
 const CHANGES: u64 = 1;
-const ERROR: u64 = 2;
+/// An error, which answers a panel message too.
+pub(crate) const ERROR: u64 = 2;
 const OUTPUTS: u64 = 3;
 const CREATED: u64 = 4;
 const DRAGGED: u64 = 5;

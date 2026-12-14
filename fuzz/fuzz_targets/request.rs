@@ -1,12 +1,25 @@
-//! `Request::decode` on any bytes. Plugins decode requests, but the column decoder this reaches
-//! is the one the host runs on every response.
+//! `Request::decode` and the panel's `PanelRequest::decode` on any bytes. Plugins decode
+//! requests, but the column decoder this reaches is the one the host runs on every response.
 
 #![no_main]
 
 use achart_abi::Request;
+use achart_abi::panel::PanelRequest;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
+    // A panel's messages are types of their own (ADR 0063), which the same bytes go through.
+    if let Ok(panel) = PanelRequest::decode(bytes) {
+        let encoded = panel
+            .encode()
+            .expect("a decoded panel request fits in u32 lengths");
+        let again = PanelRequest::decode(&encoded).expect("an encoded panel request decodes");
+        assert_eq!(
+            again.encode().expect("it encoded once"),
+            encoded,
+            "decode, encode, decode is stable"
+        );
+    }
     let Ok(request) = Request::decode(bytes) else {
         return;
     };

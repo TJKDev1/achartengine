@@ -257,6 +257,16 @@ impl<H: HostCall + 'static> Plugin for WasmtimePlugin<H> {
         self.store.set_fuel(fuel).map_err(from_wasmtime)
     }
 
+    fn set_deadline(&mut self, ticks: Option<u64>) -> Result<Option<u64>, PluginError> {
+        // `call` sets the store's deadline from this at the start of each call.
+        let previous = core::mem::replace(&mut self.deadline_ticks, ticks);
+        if ticks.is_none() {
+            // wasmtime saturates the deadline, so `u64::MAX` ticks never arrive.
+            self.store.set_epoch_deadline(u64::MAX);
+        }
+        Ok(previous)
+    }
+
     fn fuel(&self) -> Result<u64, PluginError> {
         self.store.get_fuel().map_err(from_wasmtime)
     }

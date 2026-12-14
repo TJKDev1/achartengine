@@ -10,7 +10,8 @@
 //! `crates/achart-host-wasmtime/test-plugins` do this. A tool plugin's test runs it with
 //! [`plugin_tool`] and compares its calls with the native tool's (ADR 0048), and a series
 //! plugin's test runs it with [`plugin_series`] beside the native series (ADR 0065), draws
-//! both on the same [`frames`] and compares them with [`exact_text`].
+//! both on the same [`frames`] and compares them with [`exact_text`]. A panel plugin's test
+//! runs it with [`plugin_panel_in`], as a node and a panel on one instance (ADR 0063).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -61,6 +62,9 @@ use achart_host::{
 /// A source's catalog, which [`plugin_catalog_in`] opens, the answer to a call to it, and what
 /// checks the entries it lists (ADR 0067).
 pub use achart_host::{InvalidEntry, PluginCatalog, Reply, catalog, check_entry};
+/// What [`plugin_panel_in`] returns, what its messages carry and return, and the measurer it
+/// takes.
+pub use achart_host::{Measure, Metrics, PanelCallError, PluginPanel, Run, SharedPlugin, panel};
 pub use frames::{DAY, HOUR, exact_text, frames, sessions_on};
 
 use crate::WasmtimePlugin;
@@ -258,6 +262,11 @@ pub fn plugin_node_in(
                     "`{}` is a series plugin; run it with `plugin_series`",
                     manifest.id
                 )
+            } else if manifest.roles.contains(&Role::Panel) {
+                format!(
+                    "`{}` is a panel plugin; run it with `plugin_panel_in`",
+                    manifest.id
+                )
             } else {
                 format!("`{}` is neither a compute nor a sink plugin", manifest.id)
             },
@@ -280,6 +289,74 @@ pub fn plugin_node_in(
         .with_services(&manifest.id, services)
         .with_commands(&manifest.id, commands);
     node_without_manifest(wasm, role, settings, fuel, services)
+}
+
+/// A panel plugin on wasmtime, as [`plugin_panel_in`] starts it: its node and its panel, which
+/// share one instance, and the node's link.
+#[derive(Debug)]
+pub struct TestPanel {
+    /// The panel's node, which a test updates as a graph would, or puts in a graph.
+    pub node: PluginNode<SharedPlugin<WasmtimePlugin<HostServices>>>,
+    /// The panel's side between steps: Theme, View and Input.
+    pub panel: PluginPanel<WasmtimePlugin<HostServices>>,
+    /// The node's link, which says when the results of its host calls wait for it.
+    pub link: NodeLink,
+}
+
+/// Starts the panel plugin `wasm` with `settings` in `host`, as an app does when the user opens
+/// it, giving each request and each panel message `fuel`, and measuring its text with
+/// `measure` (ADR 0063).
+///
+/// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, and gives
+/// the plugin the permissions the host approves, the host's store, network, secrets and bus,
+/// and its services and commands. Its Views get no deadline, so a test never depends on the
+/// machine's speed.
+///
+/// # Errors
+///
+/// As [`plugin_node`], and a plugin without the `panel` role.
+pub fn plugin_panel_in(
+    host: &TestHost,
+    wasm: &[u8],
+    settings: &[u8],
+    fuel: u64,
+    measure: Rc<dyn Measure>,
+) -> Result<TestPanel, NodeError> {
+    let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
+    if !manifest.roles.contains(&Role::Panel) {
+        return Err(NodeError {
+            message: format!("`{}` isn't a panel plugin", manifest.id),
+        });
+    }
+    if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
+        check_settings(&schema, settings)?;
+    }
+    let services = read_services(wasm).map_err(|error| node_error(&error))?;
+    let _unmet = host.bus.install_services(&manifest.id, services.clone());
+    let commands = read_commands(wasm).map_err(|error| node_error(&error))?;
+    host.bus.install_commands(&manifest.id, commands.clone());
+    let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
+    let services = HostServices::new(host.logs.clone(), Grants::new(&manifest, approved))
+        .with_storage(
+            &manifest.id,
+            Rc::<RefCell<MemoryStorage>>::clone(&host.storage),
+        )
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
+        .with_bus(host.bus.clone())
+        .with_services(&manifest.id, services)
+        .with_commands(&manifest.id, commands)
+        .with_measure(measure);
+    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
+    let link = services.link();
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| node_error(&error))?;
+    let shared = SharedPlugin::new(plugin);
+    let node = PluginNode::new(shared.clone(), Role::Panel, settings, fuel, link.clone())?;
+    let panel = PluginPanel::new(shared, link.clone(), fuel);
+    Ok(TestPanel { node, panel, link })
 }
 
 /// A source's catalog on wasmtime, as [`plugin_catalog_in`] opens it.

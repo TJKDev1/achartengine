@@ -8,6 +8,7 @@ pub use achart_sdk::SettingsCodec
 pub use achart_sdk::catalog
 pub use achart_sdk::core
 pub use achart_sdk::draw
+pub use achart_sdk::panel
 pub use achart_sdk::series
 pub use achart_sdk::tools
 pub use achart_sdk::view
@@ -254,6 +255,29 @@ pub fn achart_sdk::host::storage::get(&str) -> core::result::Result<achart_sdk::
 pub fn achart_sdk::host::storage::join_ranges(alloc::vec::Vec<(core::ops::range::Range<achart_core::column::Timestamp>, achart_core::dataset::Dataset)>) -> core::result::Result<achart_core::dataset::Dataset, achart_sdk::host::storage::CacheError>
 pub fn achart_sdk::host::storage::keys() -> core::result::Result<achart_sdk::host::Token<alloc::vec::Vec<alloc::string::String>>, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::storage::set(&str, &[u8]) -> core::result::Result<achart_sdk::host::Token<()>, achart_abi::host_call::HostError>
+pub struct achart_sdk::host::Measurer
+impl achart_draw::text::Measure for achart_sdk::host::Measurer
+pub fn achart_sdk::host::Measurer::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
+impl core::clone::Clone for achart_sdk::host::Measurer
+pub fn achart_sdk::host::Measurer::clone(&self) -> Self
+impl core::cmp::Eq for achart_sdk::host::Measurer
+impl core::cmp::PartialEq for achart_sdk::host::Measurer
+pub fn achart_sdk::host::Measurer::eq(&self, &Self) -> bool
+impl core::default::Default for achart_sdk::host::Measurer
+pub fn achart_sdk::host::Measurer::default() -> Self
+impl core::fmt::Debug for achart_sdk::host::Measurer
+pub fn achart_sdk::host::Measurer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_sdk::host::Measurer
+impl core::marker::StructuralPartialEq for achart_sdk::host::Measurer
+impl core::marker::Forget for achart_sdk::host::Measurer
+impl core::marker::Freeze for achart_sdk::host::Measurer
+impl core::marker::Move for achart_sdk::host::Measurer
+impl core::marker::Send for achart_sdk::host::Measurer
+impl core::marker::Sync for achart_sdk::host::Measurer
+impl core::marker::Unpin for achart_sdk::host::Measurer
+impl core::marker::UnsafeUnpin for achart_sdk::host::Measurer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Measurer
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Measurer
 pub struct achart_sdk::host::Token<T>
 impl<T: achart_abi::host_call::value::CallValue> achart_sdk::host::Token<T>
 pub fn achart_sdk::host::Token<T>::take(&mut self) -> core::option::Option<core::result::Result<T, achart_abi::host_call::HostError>>
@@ -271,6 +295,7 @@ impl<T> core::marker::UnsafeUnpin for achart_sdk::host::Token<T> where core::mar
 impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::RefUnwindSafe
 impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> where core::marker::PhantomData<fn() -> T>: core::panic::unwind_safe::UnwindSafe
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
+pub fn achart_sdk::host::measure_text(&achart_draw::text::Run<'_>) -> core::result::Result<achart_draw::text::Metrics, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::orders() -> core::option::Option<achart_abi::manifest::Orders>
 pub mod achart_sdk::services
 pub use achart_sdk::services::Needed
@@ -286,6 +311,7 @@ pub use achart_sdk::settings_schema::SettingsSchema
 pub use achart_sdk::settings_schema::ToSchema
 pub use achart_sdk::settings_schema::check_static
 pub macro achart_sdk::compute_plugin!
+pub macro achart_sdk::panel_plugin!
 pub macro achart_sdk::series_plugin!
 pub macro achart_sdk::sink_plugin!
 pub macro achart_sdk::tool_plugin!
@@ -305,6 +331,23 @@ impl core::marker::Unpin for achart_sdk::ComputePlugin
 impl core::marker::UnsafeUnpin for achart_sdk::ComputePlugin
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::ComputePlugin
 impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::ComputePlugin
+pub struct achart_sdk::PanelPlugin
+impl achart_sdk::PanelPlugin
+pub fn achart_sdk::PanelPlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>
+pub fn achart_sdk::PanelPlugin::lengths(&self) -> &achart_draw::theme::lengths::Lengths
+pub fn achart_sdk::PanelPlugin::new<P: achart_sdk::Panel + 'static>(fn(&achart_core::settings::Settings) -> core::result::Result<P, alloc::string::String>) -> Self
+pub fn achart_sdk::PanelPlugin::with_measure(self, impl achart_draw::text::Measure + 'static) -> Self
+impl core::fmt::Debug for achart_sdk::PanelPlugin
+pub fn achart_sdk::PanelPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_sdk::PanelPlugin
+impl core::marker::Freeze for achart_sdk::PanelPlugin
+impl core::marker::Move for achart_sdk::PanelPlugin
+impl !core::marker::Send for achart_sdk::PanelPlugin
+impl !core::marker::Sync for achart_sdk::PanelPlugin
+impl core::marker::Unpin for achart_sdk::PanelPlugin
+impl core::marker::UnsafeUnpin for achart_sdk::PanelPlugin
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::PanelPlugin
+impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::PanelPlugin
 pub struct achart_sdk::SeriesInputs
 impl achart_sdk::SeriesInputs
 pub fn achart_sdk::SeriesInputs::get(&self, usize) -> core::option::Option<&achart_core::dataset::Dataset>
@@ -327,5 +370,8 @@ impl core::marker::Unpin for achart_sdk::SeriesInputs
 impl core::marker::UnsafeUnpin for achart_sdk::SeriesInputs
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::SeriesInputs
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::SeriesInputs
+pub trait achart_sdk::Panel: achart_core::graph::Node
+pub fn achart_sdk::Panel::input(&mut self, &achart_abi::panel::Event, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Handled, alloc::string::String>
+pub fn achart_sdk::Panel::view(&mut self, &achart_abi::panel::View, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> core::result::Result<achart_abi::panel::Viewed, alloc::string::String>
 pub fn achart_sdk::answer_series(&dyn achart_series::series::Series, &mut achart_sdk::SeriesInputs, &[u8]) -> alloc::vec::Vec<u8>
 pub fn achart_sdk::answer_tool(&dyn achart_tools::Tool, &[u8]) -> alloc::vec::Vec<u8>

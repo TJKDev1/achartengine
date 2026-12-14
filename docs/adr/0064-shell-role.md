@@ -155,6 +155,9 @@ version 11 with the others (#314).
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
 
+Theme's layout is the panel's four lists, engine and plugin tokens apart, as ADR 0063's
+amendment records (#300).
+
 **Installed** is sent after Start and again when a plugin is installed or removed, or the keymap
 changes, so a shell can offer "add panel" and a command palette.
 

@@ -12,7 +12,8 @@ use achart_host::{Grants, HostServices, Limits, read_manifest};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, plugin_series, plugin_tool, start_limits, with_section, workspace_dir,
+    plugin_node_in, plugin_panel_in, plugin_series, plugin_tool, start_limits, with_section,
+    workspace_dir,
 };
 
 #[test]
@@ -64,6 +65,72 @@ fn a_node_in_a_test_host_is_the_plugin() {
     assert_eq!(node.inputs(), native_sma(3, "close").inputs());
     assert_eq!(node.outputs(), native_sma(3, "close").outputs());
     assert!(!link.has_results());
+}
+
+#[test]
+fn plugin_panel_in_refuses_a_plugin_without_the_panel_role() {
+    let Err(error) = plugin_panel_in(
+        &TestHost::default(),
+        &sma_wasm(),
+        &settings(3, "close"),
+        FUEL,
+        std::rc::Rc::new(NoMeasure),
+    ) else {
+        panic!("the SMA is a compute plugin");
+    };
+    assert_eq!(error.message, "`achart.sma` isn't a panel plugin");
+}
+
+#[test]
+fn a_panel_in_a_test_host_is_the_plugin() {
+    // The panel test plugin, in another package, is what calls `plugin_panel_in`, so
+    // cargo-mutants wouldn't run a test that notices it returning some other panel.
+    let wasm = crate::build_plugin!("achart-test-plugin-panel").unwrap();
+    let settings = achart_abi::Settings::new().encode().unwrap();
+    let mut panel = plugin_panel_in(
+        &TestHost::default(),
+        &wasm,
+        &settings,
+        FUEL,
+        std::rc::Rc::new(NoMeasure),
+    )
+    .unwrap();
+    assert_eq!(panel.node.outputs().len(), 1, "the clicks");
+    let view = crate::testing::panel::View {
+        width: 100.0,
+        height: 40.0,
+        step: 1,
+        focused: true,
+    };
+    assert_eq!(panel.panel.view(view).unwrap().title, "Clicks");
+}
+
+#[test]
+fn plugin_node_in_sends_a_panel_to_plugin_panel_in() {
+    const PANEL: StaticManifest = StaticManifest {
+        id: "test.panel",
+        version: "1.0.0",
+        roles: &[Role::Panel],
+        permissions: &[],
+    };
+    let bytes = PANEL.encode::<{ PANEL.encoded_len() }>().unwrap();
+    let wasm = with_section(&sma_wasm(), manifest::SECTION, &bytes).unwrap();
+    let Err(error) = plugin_node(&wasm, &settings(3, "close"), FUEL) else {
+        panic!("a panel isn't run as a plain node");
+    };
+    assert_eq!(
+        error.message,
+        "`test.panel` is a panel plugin; run it with `plugin_panel_in`"
+    );
+}
+
+/// Measures nothing, for a panel a test never asks to draw.
+struct NoMeasure;
+
+impl crate::testing::Measure for NoMeasure {
+    fn measure(&self, _run: &crate::testing::Run<'_>) -> crate::testing::Metrics {
+        crate::testing::Metrics::default()
+    }
 }
 
 #[test]

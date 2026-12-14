@@ -43,6 +43,18 @@
 //!   with draw commands and the shapes a pointer may hit, each naming a row of the main input,
 //!   [`Response::SeriesDrawn`].
 //!
+//! A panel plugin, such as a watchlist, is a graph node that speaks the compute messages and
+//! also draws and takes input between steps. It answers three more requests, the [`panel`]
+//! module's [`PanelRequest`](panel::PanelRequest) and [`PanelResponse`](panel::PanelResponse),
+//! which are types of their own so that only a panel links their codec (ADR 0063):
+//!
+//! - **Theme**, with the theme's resolved lengths and durations by name. The plugin keeps them
+//!   for its layout and answers Done.
+//! - **View**, with the panel's size, its surface step and whether it has keyboard focus. The
+//!   plugin answers with its draw list, a title, the focused text field and a popover.
+//! - **Input**, with one pointer, wheel, key, touch or text event. The plugin answers whether it
+//!   used it (`Handled::used`), needs a View, wants its node woken, and the cursor to show.
+//!
 //! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
 //! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its
 //! catalog: it answers with no ports and gets Updates as a node does, in which it serves the
@@ -75,7 +87,7 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
-//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series |
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel |
 //! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
@@ -90,6 +102,9 @@
 //! | Bind request | `[6, settings: bin]` |
 //! | Feed request | `[7, inputs: [changes, ...]]` |
 //! | Draw series request | `[8, settings: bin, frame]` |
+//! | Theme request | `[9, lengths: [[name: str, pixels: f32], ...], durations: [[name: str, millis], ...], plugin lengths, plugin durations]`, the plugin's tokens by short name |
+//! | View request | `[10, size: [width: f32, height: f32], step: 0 to 3, focused: bool]` |
+//! | Input request | `[11, window: nil, event]` |
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
@@ -102,6 +117,15 @@
 //! | Bound response | `[7, inputs: [schema, ...], fit: [[input, column: str], ...], include: [f64, ...], legend: [[input, column: str, label: str, paint], ...]]`; at least one input, the first keyed by time, and every `input` one of them |
 //! | Fed response | `[8]` |
 //! | Series drawn response | `[9, commands: [command, ...], shapes: [[row, shape], ...]]` |
+//! | Done response | `[10]` |
+//! | Viewed response | `[11, commands: [command, ...], title: str, text area: [field: rect, caret: rect] or nil, popover: [rect, [command, ...]] or nil]` |
+//! | Handled response | `[12, used: bool, redraw: bool, wake: bool, cursor]`; cursor `0` arrow, `1` hand, `2` text, `3` resize left-right, `4` resize up-down |
+//! | Event | `[0, action, point, modifiers]` pointer, `[1, point, delta, modifiers]` wheel, `[2, key, unmodified: key, state, modifiers]` key, `[3, phase, finger, point]` touch, `[4]` focus gained, `[5]` focus lost, `[6, text: str, cursor: [start, end] or nil]` preedit, or `[7, text: str]` commit |
+//! | Pointer action | `[0]` moved, `[1, button]` pressed, `[2, button]` released, or `[3]` left; button `[0]` primary, `[1]` secondary, `[2]` middle, `[3]` back, `[4]` forward, or `[5, number]` |
+//! | Wheel delta | `[0, x: f32, y: f32]` in lines, or `[1, x: f32, y: f32]` in pixels |
+//! | Key | `[0, named]` with `named` 0 to 17 in the order of `NamedKey`, `[1, text: str]`, or `[2]` another key; state `0` pressed, `1` repeated, `2` released |
+//! | Modifiers | an integer of bits: `1` shift, `2` control, `4` alt, `8` meta |
+//! | Touch phase | `0` started, `1` moved, `2` ended, `3` cancelled |
 //! | Frame | `[x scale, y scale]` |
 //! | X scale | `[0, start, end, pixels: span]` a time scale, or `[1, start, end, pixels: span, origin, sessions: [[open, close], ...]]` a session-time scale, whose origin is the session time of the first session's open, or 0 without sessions |
 //! | Y scale | `[scale, domain: span, pixels: span]`; scale `0` linear, `1` log |
@@ -156,6 +180,7 @@
 //! | Serve host call | `[13, service: str]` |
 //! | Respond host call | `[14, request, response: bin]` |
 //! | Handle commands host call | `[15]` |
+//! | Measure text host call | `[16, content: str, size: f32, font, weight]` |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -163,13 +188,14 @@
 //! | Done answer to a host call | `[0]` |
 //! | Pending answer to a host call | `[1, id]` |
 //! | Error answer to a host call | `[2, kind, message: str]` |
+//! | Value answer to a host call | `[3, value: bin]`, the call's value answered at once |
 //! | Error kind | `0` denied, `1` unknown call, `2` too large, `3` malformed, `4` failed |
 //! | Call values, in a call result's `bin` | see [`CallValue`] |
 //!
 //! ABI version 11 numbers the messages of the series, panel and shell roles, so each lands
-//! without another version. The series role's are above. Until the panel's and the shell's
-//! exist, a manifest that lists either role is refused with
-//! [`ManifestError::UnsupportedRole`], and a message with one of their tags doesn't decode.
+//! without another version. The series role's and the panel's are above. Until the shell's
+//! exist, a manifest that lists its role is refused with [`ManifestError::UnsupportedRole`],
+//! and a message with one of its tags doesn't decode.
 //!
 //! | Role | Manifest | Requests | Responses | Host calls |
 //! |------|----------|----------|-----------|------------|
@@ -217,6 +243,7 @@ mod data;
 mod host_call;
 pub mod manifest;
 mod message;
+pub mod panel;
 mod read;
 mod series;
 pub mod services;

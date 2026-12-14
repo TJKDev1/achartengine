@@ -1,0 +1,169 @@
+//! A panel plugin: a node behind the compute messages that also answers Theme, View and Input
+//! between steps (ADR 0063).
+
+use core::fmt;
+
+use achart_abi::panel::{Event, Handled, PanelRequest, PanelResponse, View, Viewed};
+use achart_abi::{Request, Response, Settings};
+use achart_core::Node;
+use achart_draw::text::Measure;
+use achart_draw::theme::Lengths;
+
+use crate::compute::{NodeState, encode_response};
+use crate::host::Measurer;
+
+/// A panel, such as a watchlist: a graph node that also draws in its area of a window and takes
+/// input there (ADR 0063).
+///
+/// As a node it reads its inputs and writes its outputs in its updates, as any node does. Between
+/// steps the host asks it what to draw and passes it the user's input. Both get the theme's
+/// lengths and durations, as the last Theme message gave them, and a measurer for text, which
+/// in a plugin asks the host.
+pub trait Panel: Node {
+    /// What to draw for `view`: the draw list in the panel's own pixels, with (0, 0) at its top
+    /// left, a title, the focused text field and a popover.
+    ///
+    /// # Errors
+    ///
+    /// Why the panel can't draw now. The host draws its last list with an error mark.
+    fn view(
+        &mut self,
+        view: &View,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Result<Viewed, String>;
+
+    /// Handles one input event, in the panel's pixels, and says what it did: whether the panel
+    /// used it, needs a View, wants its node woken, and the cursor to show.
+    ///
+    /// # Errors
+    ///
+    /// Why the panel can't take the event. The host treats it as not used.
+    fn input(
+        &mut self,
+        event: &Event,
+        lengths: &Lengths,
+        measure: &dyn Measure,
+    ) -> Result<Handled, String>;
+}
+
+/// A panel plugin's state between requests: its node, its copy of each input, and the theme's
+/// lengths from the last Theme message.
+///
+/// [`panel_plugin!`](crate::panel_plugin) keeps one for the exports. A plugin's tests can make
+/// their own, with a measurer of their own, and send it requests encoded with `achart-abi`.
+pub struct PanelPlugin {
+    state: NodeState<dyn Panel>,
+    lengths: Lengths,
+    measure: Box<dyn Measure>,
+}
+
+impl PanelPlugin {
+    /// A plugin whose panel `make` builds from the settings in Init, which measures text
+    /// through the host.
+    #[must_use]
+    pub fn new<P: Panel + 'static>(make: fn(&Settings) -> Result<P, String>) -> Self {
+        Self {
+            state: NodeState::new(Box::new(move |settings| {
+                let panel: Box<dyn Panel> = Box::new(make(settings)?);
+                Ok(panel)
+            })),
+            lengths: Lengths::base(),
+            measure: Box::new(Measurer),
+        }
+    }
+
+    /// The same plugin, measuring text with `measure`, as a test does natively, where there's
+    /// no host to ask.
+    #[must_use]
+    pub fn with_measure(self, measure: impl Measure + 'static) -> Self {
+        Self {
+            measure: Box::new(measure),
+            ..self
+        }
+    }
+
+    /// The theme's lengths and durations, as the last Theme message gave them: the base values
+    /// before one, and the base value of each token the host didn't send.
+    #[must_use]
+    pub fn lengths(&self) -> &Lengths {
+        &self.lengths
+    }
+
+    /// Answers an encoded request with an encoded response, as the `call` export does.
+    ///
+    /// Theme keeps the lengths and answers Done; a name the SDK doesn't know is skipped. View
+    /// and Input call the panel's [`Panel::view`] and [`Panel::input`]. The compute messages
+    /// are answered as a [`ComputePlugin`](crate::ComputePlugin) answers them, with no catalog,
+    /// and the tool and series messages with an error.
+    #[must_use]
+    pub fn answer(&mut self, request: &[u8]) -> Vec<u8> {
+        if PanelRequest::is_panel_request(request) {
+            let response = match PanelRequest::decode(request) {
+                Ok(request) => self
+                    .answer_panel(request)
+                    .unwrap_or_else(PanelResponse::Error),
+                Err(error) => PanelResponse::Error(format!("couldn't decode the request: {error}")),
+            };
+            // Encoding fails only for a list over 4 GiB, which wasm32 memory can't hold, so
+            // the empty fallback never runs.
+            return response
+                .encode()
+                .or_else(|too_large| PanelResponse::Error(too_large.to_string()).encode())
+                .unwrap_or_default();
+        }
+        let response = match Request::decode(request) {
+            Ok(request) => self.answer_node(request).unwrap_or_else(Response::Error),
+            Err(error) => Response::Error(format!("couldn't decode the request: {error}")),
+        };
+        encode_response(&response)
+    }
+
+    fn answer_panel(&mut self, request: PanelRequest) -> Result<PanelResponse, String> {
+        match request {
+            PanelRequest::Theme(values) => {
+                self.lengths = values.lengths();
+                Ok(PanelResponse::Done)
+            }
+            PanelRequest::View(view) => {
+                let panel = self.state.node_mut().ok_or("View came before Init")?;
+                panel
+                    .view(&view, &self.lengths, &*self.measure)
+                    .map(PanelResponse::Viewed)
+            }
+            PanelRequest::Input(event) => {
+                let panel = self.state.node_mut().ok_or("Input came before Init")?;
+                panel
+                    .input(&event, &self.lengths, &*self.measure)
+                    .map(PanelResponse::Handled)
+            }
+        }
+    }
+
+    fn answer_node(&mut self, request: Request) -> Result<Response, String> {
+        match request {
+            Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
+                Err("a panel plugin doesn't answer the tool messages".into())
+            }
+            Request::Bind { .. } | Request::Feed { .. } | Request::DrawSeries { .. } => {
+                Err("a panel plugin doesn't answer the series messages".into())
+            }
+            compute @ (Request::Init { .. }
+            | Request::Update { .. }
+            | Request::OutputsFor { .. }
+            | Request::InitCatalog { .. }) => self.state.answer_request(compute),
+        }
+    }
+}
+
+impl fmt::Debug for PanelPlugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PanelPlugin")
+            .field("state", &self.state)
+            .field("lengths", &self.lengths)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests;
