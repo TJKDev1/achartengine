@@ -12,6 +12,11 @@ use crate::read::Reader;
 pub struct Chord {
     /// The modifiers held, exactly: Control+K doesn't match Control+Shift+K.
     pub modifiers: Modifiers,
+    /// Whether the platform's primary modifier is held too: Command, the Meta key, on macOS,
+    /// and Control elsewhere, so `primary+z` can be undo on every platform. A chord with it
+    /// holds neither Control nor Meta in `modifiers`, so it stands for one set of modifiers on
+    /// each platform ([`primary_fits`]).
+    pub primary: bool,
     /// The key pressed.
     pub key: ChordKey,
 }
@@ -26,7 +31,8 @@ pub enum ChordKey {
     Character(String),
 }
 
-const EXPECTED_MODIFIERS: &str = "a chord's modifiers: an integer from 0 to 15";
+const EXPECTED_MODIFIERS: &str = "a chord's modifiers: an integer from 0 to 31, with 16 (primary) \
+                                  only without 2 (Control) and 8 (Meta)";
 const EXPECTED_KEY: &str = "a key: [0, named key] or [1, a character, not A to Z or blank]";
 
 impl Chord {
@@ -34,14 +40,17 @@ impl Chord {
     pub(super) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         reader.fields(2, "a chord: an array of 2")?;
         let at = reader.at();
-        let modifiers = modifiers_from_bits(reader.uint(EXPECTED_MODIFIERS)?).ok_or(
-            DecodeError::Malformed {
+        let (modifiers, primary) = chord_modifiers_from_bits(reader.uint(EXPECTED_MODIFIERS)?)
+            .ok_or(DecodeError::Malformed {
                 expected: EXPECTED_MODIFIERS,
                 at,
-            },
-        )?;
+            })?;
         let key = read_key(reader)?;
-        Ok(Self { modifiers, key })
+        Ok(Self {
+            modifiers,
+            primary,
+            key,
+        })
     }
 }
 
@@ -77,6 +86,26 @@ pub(super) const fn modifier_bits(modifiers: Modifiers) -> u64 {
         meta,
     } = modifiers;
     shift as u64 + 2 * control as u64 + 4 * alt as u64 + 8 * meta as u64
+}
+
+/// A chord's modifiers as a sum: [`modifier_bits`], and `16` for the primary modifier.
+pub(super) const fn chord_bits(modifiers: Modifiers, primary: bool) -> u64 {
+    modifier_bits(modifiers) + 16 * primary as u64
+}
+
+/// Whether a chord may hold `modifiers` with `primary`: the primary modifier is Control or
+/// Meta, depending on the platform, so a chord with it holds neither of them.
+#[must_use]
+pub const fn primary_fits(modifiers: Modifiers, primary: bool) -> bool {
+    !primary || (!modifiers.control && !modifiers.meta)
+}
+
+/// The modifiers and the primary modifier whose bits `bits` are, as [`chord_bits`] writes
+/// them, or `None` past the five or for a sum [`primary_fits`] refuses.
+fn chord_modifiers_from_bits(bits: u64) -> Option<(Modifiers, bool)> {
+    let primary = bits & 0b1_0000 != 0;
+    let modifiers = modifiers_from_bits(bits & !0b1_0000)?;
+    primary_fits(modifiers, primary).then_some((modifiers, primary))
 }
 
 /// The modifiers whose bits `bits` are, or `None` past the four.
@@ -195,6 +224,29 @@ mod tests {
         ] {
             assert_eq!(modifier_bits(modifiers), bits, "{modifiers:?}");
         }
+    }
+
+    #[test]
+    fn the_primary_modifier_is_sixteen_without_control_or_meta() {
+        for bits in 0..32 {
+            let expected = (bits & 16 == 0 || bits & 0b1010 == 0).then(|| {
+                let modifiers = modifiers_from_bits(bits & 15).unwrap();
+                (modifiers, bits & 16 != 0)
+            });
+            assert_eq!(chord_modifiers_from_bits(bits), expected, "{bits}");
+            if let Some((modifiers, primary)) = expected {
+                assert_eq!(chord_bits(modifiers, primary), bits, "{bits}");
+            }
+        }
+        assert_eq!(chord_modifiers_from_bits(32), None);
+        assert_eq!(chord_modifiers_from_bits(48), None);
+        assert_eq!(chord_bits(Modifiers::SHIFT, true), 17);
+        assert!(primary_fits(Modifiers::CONTROL, false));
+        assert!(primary_fits(Modifiers::META, false));
+        assert!(primary_fits(Modifiers::SHIFT, true));
+        assert!(primary_fits(Modifiers::ALT, true));
+        assert!(!primary_fits(Modifiers::CONTROL, true));
+        assert!(!primary_fits(Modifiers::META, true));
     }
 
     #[test]

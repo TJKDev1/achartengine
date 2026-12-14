@@ -62,8 +62,8 @@ pub use install::{
     PluginFolder, Replaces, valid_version,
 };
 pub use keymap::{
-    Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, chord_from_text,
-    chord_text,
+    Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, Platform,
+    PrimaryModifier, chord_from_text, chord_label, chord_text,
 };
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;

@@ -305,6 +305,10 @@ pub use achart_abi::catalog;
 /// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app
 /// runs.
 ///
+/// A chord with `primary` holds the platform's primary modifier: Command on macOS and Control
+/// elsewhere, so the chord below is Command+M on a Mac and Control+M on a PC (ADR 0056). Such a
+/// chord holds neither Control nor Meta besides.
+///
 /// ```
 /// use achart_sdk::commands::{
 ///     Chord, Command, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers,
@@ -313,7 +317,7 @@ pub use achart_abi::catalog;
 /// const COMMANDS: Commands = Commands {
 ///     commands: &[Command { id: "mark", title: "Mark the crosshair" }],
 ///     keybindings: &[Keybinding {
-///         chord: Chord { modifiers: Modifiers::CONTROL, key: Key::Character("m") },
+///         chord: Chord { modifiers: Modifiers::NONE, primary: true, key: Key::Character("m") },
 ///         command: "mark",
 ///     }],
 ///     menu: &[MenuEntry { context: MenuContext::Chart, command: "mark" }],
@@ -534,8 +538,37 @@ macro_rules! __given {
 /// const COMMANDS: Commands = Commands {
 ///     commands: &[Command { id: "mark", title: "Mark" }],
 ///     keybindings: &[Keybinding {
-///         chord: Chord { modifiers: Modifiers::CONTROL, key: Key::Character("m") },
+///         chord: Chord { modifiers: Modifiers::CONTROL, primary: false, key: Key::Character("m") },
 ///         command: "clear",
+///     }],
+///     menu: &[],
+/// };
+/// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
+/// ```
+///
+/// Nor does a chord with `primary` and Control or Meta, one of which `primary` stands for:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::commands::{Chord, Command, Commands, Key, Keybinding, Modifiers};
+/// # #[derive(Debug)]
+/// # struct Marker;
+/// # impl Recompute for Marker {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
+/// #     Ok(Recomputed::new(Marker))
+/// # }
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command { id: "mark", title: "Mark" }],
+///     keybindings: &[Keybinding {
+///         chord: Chord { modifiers: Modifiers::CONTROL, primary: true, key: Key::Character("m") },
+///         command: "mark",
 ///     }],
 ///     menu: &[],
 /// };

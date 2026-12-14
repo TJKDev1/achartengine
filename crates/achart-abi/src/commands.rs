@@ -21,7 +21,7 @@
 //! | Commands | `[commands: [command, ...], keybindings: [keybinding, ...], menu: [entry, ...]]` |
 //! | Command | `[id: str, title: str]` |
 //! | Keybinding | `[chord, command: str]` |
-//! | Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta |
+//! | Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta, `16` the primary modifier |
 //! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta |
 //! | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
 //!
@@ -44,7 +44,7 @@ use crate::read::Reader;
 use crate::write::Writer;
 use crate::{CallValue, DecodeError, TooLarge};
 
-pub use chord::{Chord, ChordKey};
+pub use chord::{Chord, ChordKey, primary_fits};
 pub use declared::{
     StaticChord, StaticCommand, StaticCommands, StaticKey, StaticKeybinding, StaticMenuEntry,
 };
@@ -143,6 +143,7 @@ impl Commands {
     /// - A chord appears once, and a character key is one character, not an upper-case ASCII
     ///   letter, since Shift is a modifier, nor a space or control character, which are named
     ///   keys or type nothing.
+    /// - A chord with the primary modifier holds neither Control nor Meta ([`primary_fits`]).
     /// - A context and a command appear together once.
     ///
     /// # Errors

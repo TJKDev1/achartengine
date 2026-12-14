@@ -184,15 +184,23 @@ fn keys_and_ids_the_file_cant_hold_are_refused() {
     let mut preferences = Preferences::empty(&path);
     let upper = Chord {
         modifiers: achart_draw::input::Modifiers::SHIFT,
+        primary: false,
         key: achart_host::ChordKey::Character("K".into()),
     };
-    let mut keys = KeyOverrides::new();
-    keys.set(upper.clone(), None);
-    let error = preferences.set_keys(keys).unwrap_err();
-    assert!(
-        matches!(&error, PreferencesError::InvalidChord(chord) if *chord == upper),
-        "{error:?}"
-    );
+    let primary_control = Chord {
+        modifiers: achart_draw::input::Modifiers::CONTROL,
+        primary: true,
+        key: achart_host::ChordKey::Character("k".into()),
+    };
+    for refused in [upper, primary_control] {
+        let mut keys = KeyOverrides::new();
+        keys.set(refused.clone(), None);
+        let error = preferences.set_keys(keys).unwrap_err();
+        assert!(
+            matches!(&error, PreferencesError::InvalidChord(chord) if *chord == refused),
+            "{error:?}"
+        );
+    }
     for command in [
         CommandRef {
             owner: Owner::App,

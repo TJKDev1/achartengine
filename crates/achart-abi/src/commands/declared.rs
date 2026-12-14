@@ -5,7 +5,7 @@
 
 use achart_draw::input::{Modifiers, NamedKey};
 
-use super::chord::{modifier_bits, named_key_tag, valid_character};
+use super::chord::{chord_bits, named_key_tag, primary_fits, valid_character};
 use super::{
     Chord, ChordKey, Command, Commands, Keybinding, MAX_COMMANDS, MenuContext, MenuEntry,
     valid_title,
@@ -27,7 +27,8 @@ use crate::manifest::valid_id;
 ///     commands: &[StaticCommand { id: "mark", title: "Mark the crosshair" }],
 ///     keybindings: &[StaticKeybinding {
 ///         chord: StaticChord {
-///             modifiers: Modifiers::CONTROL,
+///             modifiers: Modifiers::NONE,
+///             primary: true,
 ///             key: StaticKey::Character("m"),
 ///         },
 ///         command: "mark",
@@ -69,6 +70,8 @@ pub struct StaticKeybinding {
 pub struct StaticChord {
     /// [`Chord::modifiers`].
     pub modifiers: Modifiers,
+    /// [`Chord::primary`].
+    pub primary: bool,
     /// [`Chord::key`].
     pub key: StaticKey,
 }
@@ -148,6 +151,12 @@ impl StaticCommands {
                      named key",
                 );
             }
+            if !primary_fits(keybinding.chord.modifiers, keybinding.chord.primary) {
+                return Err(
+                    "a keybinding with the primary modifier holds neither Control nor Meta, \
+                     one of which it stands for",
+                );
+            }
             if binds(rest, keybinding.chord) {
                 return Err("each chord may be bound once");
             }
@@ -215,6 +224,7 @@ impl StaticCommands {
                 .map(|keybinding| Keybinding {
                     chord: Chord {
                         modifiers: keybinding.chord.modifiers,
+                        primary: keybinding.chord.primary,
                         key: match keybinding.chord.key {
                             StaticKey::Named(key) => ChordKey::Named(key),
                             StaticKey::Character(character) => {
@@ -269,7 +279,7 @@ impl StaticCommands {
 
 const fn write_chord<const N: usize>(writer: &mut ConstWriter<N>, chord: StaticChord) {
     writer.array(2);
-    writer.uint(modifier_bits(chord.modifiers));
+    writer.uint(chord_bits(chord.modifiers, chord.primary));
     writer.array(2);
     match chord.key {
         StaticKey::Named(key) => {
@@ -327,5 +337,5 @@ const fn same_chord(a: StaticChord, b: StaticChord) -> bool {
         (StaticKey::Named(_), StaticKey::Character(_))
         | (StaticKey::Character(_), StaticKey::Named(_)) => false,
     };
-    same_key && modifier_bits(a.modifiers) == modifier_bits(b.modifiers)
+    same_key && chord_bits(a.modifiers, a.primary) == chord_bits(b.modifiers, b.primary)
 }

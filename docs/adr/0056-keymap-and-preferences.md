@@ -1,6 +1,6 @@
 # 0056: Keybindings, preferences and the theme in the desktop host
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, overlays and a mode, and a `ThemeStack` builds the theme), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings) and [ADR 0064](0064-shell-role.md) (the host reserves chords, and keys reach a focused panel or shell before the keymap)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, overlays and a mode, and a `ThemeStack` builds the theme), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings), [ADR 0064](0064-shell-role.md) (the host reserves chords, and keys reach a focused panel or shell before the keymap) and its amendment below (a chord's `primary` modifier, #474)
 - Date: 2026-12-10
 - Issue: #61
 
@@ -117,9 +117,10 @@ which another version of the app wrote and this one can't know the meaning of. A
 carries on then starts from `Preferences::empty`, whose first save replaces the file.
 
 In `[keys]`, each name is a chord written as `control+shift+k`: the modifiers in the order
-`control`, `alt`, `shift`, `meta`, then a named key such as `page-up` or the character. Each value
-names the command, `app/<command>` or `plugin/<plugin>/<command>`, or is `""` for nothing. Ids
-can't hold a `/`, so the value reads one way only.
+`primary` (from the amendment below), `control`, `alt`, `shift`, `meta`, then a named key such
+as `page-up` or the character. Each value names the command, `app/<command>` or
+`plugin/<plugin>/<command>`, or is `""` for nothing. Ids can't hold a `/`, so the value reads one
+way only.
 
 **The theme** is an app setting. `APPEARANCE` is a settings group with a `theme` choice of the
 palettes by name, which the app puts in its schema, so the theme is saved and shown like any
@@ -143,3 +144,42 @@ ADR 0039 has it. Passing the theme's lengths to panel plugins (#200) waits for t
   passes it on itself.
 - `achart-desktop` uses `achart-abi`'s `Settings`, which `achart-host` doesn't re-export, as it
   uses its `HostError` (ADR 0053).
+
+## Amendment: the platform's primary modifier (#474)
+
+A command such as undo is Control+Z on Windows and Linux and Command+Z on macOS. With the four
+modifiers alone, the app, every plugin and the user's `preferences.toml` pick one of them, and a
+preferences file copied from a Mac to a PC binds the wrong keys on one.
+
+A chord can hold the platform's **primary modifier**, `Chord::primary`: Meta, the Command key,
+on macOS, and Control elsewhere. A chord with it holds neither Control nor Meta: on a PC,
+`primary+control+z` would hold Control twice. The `achart.commands` section writes it as `16` in
+the modifiers sum (ADR 0052). Its decoder, the SDK's `const` check and `chord_from_text` refuse
+`16` together with `2` or `8`, as `primary_fits` says.
+
+`chord_text` writes `primary`, first, as in `primary+shift+z`, and never the modifier it stands
+for. Writing the resolved modifier would tie the file to the machine that saved it, which the
+modifier exists to avoid. The keymap keeps each binding's chord as declared and resolves
+`primary` with its `PrimaryModifier` in two places: when it decides which binding claims a
+chord, so `primary+z` and `control+z` contest one chord off macOS and are two chords on it, and
+when it matches a key press. `Keymap::new` takes this platform's, from
+`PrimaryModifier::of_this_platform`, and `Keymap::with_primary` takes one, so tests cover both
+on any machine.
+
+When two of the user's own overrides stand for one chord, such as `primary+z` and `control+z`
+off macOS, the explicit chord wins, since it is the more specific, whatever their order in the
+file. The `primary` one goes to `Keymap::shadowed`, bound by the user, so a settings screen can
+show the conflict.
+
+A settings screen shows a chord with `chord_label` and a `Platform`, by each platform's
+convention: symbols in the order `⌃⌥⇧⌘` with no `+` on macOS, as its menus show them (`⇧⌘Z`),
+and names joined by `+` elsewhere (`Ctrl+Shift+Z`), with Meta as `Win` on Windows and `Super`
+on the rest. `primary` shows as the platform's modifier. When the user records a chord, the key
+press holds the real modifier, and `PrimaryModifier::portable` turns it back into `primary`
+when it holds the platform's primary modifier and not the other of Control and Meta. A binding
+recorded on Windows as Ctrl+Z saves as `primary+z`, so it is Command+Z on the user's Mac.
+Ctrl+Z recorded on a Mac stays `control+z`, which is what the user pressed there.
+
+A plugin built before this change never writes `16`, so its section still decodes. One that
+writes it doesn't load on a host from before the change, which refuses the sum, and no released
+host exists yet.

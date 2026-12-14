@@ -20,7 +20,27 @@ const fn command(id: &'static str, title: &'static str) -> StaticCommand {
 
 const fn bind(modifiers: Modifiers, key: StaticKey, command: &'static str) -> StaticKeybinding {
     StaticKeybinding {
-        chord: StaticChord { modifiers, key },
+        chord: StaticChord {
+            modifiers,
+            primary: false,
+            key,
+        },
+        command,
+    }
+}
+
+/// [`bind`] with the primary modifier held too.
+const fn bind_primary(
+    modifiers: Modifiers,
+    key: StaticKey,
+    command: &'static str,
+) -> StaticKeybinding {
+    StaticKeybinding {
+        chord: StaticChord {
+            modifiers,
+            primary: true,
+            key,
+        },
         command,
     }
 }
@@ -74,6 +94,7 @@ fn commands_round_trip() {
                 Keybinding {
                     chord: Chord {
                         modifiers: CONTROL,
+                        primary: false,
                         key: ChordKey::Character("m".into()),
                     },
                     command: "mark".into(),
@@ -81,6 +102,7 @@ fn commands_round_trip() {
                 Keybinding {
                     chord: Chord {
                         modifiers: NONE,
+                        primary: false,
                         key: ChordKey::Named(NamedKey::Escape),
                     },
                     command: "clear".into(),
@@ -126,6 +148,54 @@ fn the_layout_is_fixed() {
 }
 
 #[test]
+fn the_primary_modifier_is_sixteen() {
+    const PRIMARY: StaticCommands = StaticCommands {
+        commands: &[command("a", "A")],
+        keybindings: &[bind_primary(
+            Modifiers::SHIFT,
+            StaticKey::Character("z"),
+            "a",
+        )],
+        menu: &[],
+    };
+    let bytes = PRIMARY.encode::<{ PRIMARY.encoded_len() }>().unwrap();
+    assert_eq!(
+        bytes.get(7..),
+        Some(&[0x91, 0x92, 0x92, 17, 0x92, 1, 0xa1, b'z', 0xa1, b'a', 0x90][..]),
+        "[[[17, [1, \"z\"]], \"a\"]], then no menu"
+    );
+    let decoded = Commands::decode(&bytes).unwrap();
+    assert_eq!(
+        decoded.keybindings,
+        [Keybinding {
+            chord: Chord {
+                modifiers: Modifiers::SHIFT,
+                primary: true,
+                key: ChordKey::Character("z".into()),
+            },
+            command: "a".into(),
+        }]
+    );
+    assert_eq!(PRIMARY.to_commands(), Some(decoded));
+    // Primary with Control, 18, or with Meta, 24, is refused.
+    for modifiers in [18, 24] {
+        let bytes = [0x93, 0x90, 0x91, 0x92, 0x92, modifiers, 0x92, 1, 0xa1, b'k'];
+        assert_eq!(
+            Commands::decode(&bytes),
+            Err(DecodeError::Malformed {
+                expected: MODIFIERS,
+                at: 5
+            }),
+            "{modifiers}"
+        );
+    }
+}
+
+/// What the decoder expects of a chord's modifiers.
+const MODIFIERS: &str = "a chord's modifiers: an integer from 0 to 31, with 16 (primary) only \
+                         without 2 (Control) and 8 (Meta)";
+
+#[test]
 fn encode_needs_the_encoded_length() {
     assert_eq!(
         MARKER.encode::<512>().map(|_| ()),
@@ -163,7 +233,7 @@ fn a_command_is_found_by_id() {
 }
 
 /// Commands that break a rule, each with the message the check gives.
-const BROKEN: [(StaticCommands, &str); 10] = [
+const BROKEN: [(StaticCommands, &str); 12] = [
     (
         StaticCommands {
             commands: &[command("Mark", "Mark")],
@@ -237,6 +307,28 @@ const BROKEN: [(StaticCommands, &str); 10] = [
     (
         StaticCommands {
             commands: &[command("mark", "Mark")],
+            keybindings: &[bind_primary(CONTROL, StaticKey::Character("m"), "mark")],
+            menu: &[],
+        },
+        "a keybinding with the primary modifier holds neither Control nor Meta, one of which \
+         it stands for",
+    ),
+    (
+        StaticCommands {
+            commands: &[command("mark", "Mark")],
+            keybindings: &[bind_primary(
+                Modifiers::META,
+                StaticKey::Character("m"),
+                "mark",
+            )],
+            menu: &[],
+        },
+        "a keybinding with the primary modifier holds neither Control nor Meta, one of which \
+         it stands for",
+    ),
+    (
+        StaticCommands {
+            commands: &[command("mark", "Mark")],
             keybindings: &[],
             menu: &[entry(MenuContext::Chart, "clear")],
         },
@@ -280,6 +372,8 @@ fn chords_and_entries_that_differ_are_allowed() {
             bind(NONE, StaticKey::Character("m"), "mark"),
             bind(CONTROL, StaticKey::Named(NamedKey::Enter), "mark"),
             bind(CONTROL, StaticKey::Named(NamedKey::Tab), "mark"),
+            bind_primary(NONE, StaticKey::Character("m"), "mark"),
+            bind_primary(Modifiers::SHIFT, StaticKey::Character("m"), "mark"),
         ],
         menu: &[
             entry(MenuContext::Chart, "mark"),
@@ -288,7 +382,12 @@ fn chords_and_entries_that_differ_are_allowed() {
     };
     assert_eq!(DIFFERENT.check(), Ok(()));
     let decoded = Commands::decode(&encoded(DIFFERENT).unwrap()).unwrap();
-    assert_eq!(decoded.keybindings.len(), 4);
+    let primary: Vec<bool> = decoded
+        .keybindings
+        .iter()
+        .map(|binding| binding.chord.primary)
+        .collect();
+    assert_eq!(primary, [false, false, false, false, true, true]);
     assert_eq!(decoded.menu.len(), 2);
 }
 
@@ -307,8 +406,8 @@ fn decode_says_where_the_commands_break_the_rules() {
             3,
         ),
         (
-            &[0x93, 0x90, 0x91, 0x92, 0x92, 16, 0x92, 1, 0xa1, b'k'],
-            "a chord's modifiers: an integer from 0 to 15",
+            &[0x93, 0x90, 0x91, 0x92, 0x92, 32, 0x92, 1, 0xa1, b'k'],
+            MODIFIERS,
             5,
         ),
         (

@@ -288,6 +288,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
     `Host::open_workspace` reports placements on a pane that is gone
     (`Workspace::drop_missing_panes`). `StackError` is `Clone` and `PartialEq`.
 - **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
+- **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
+  field, so code that builds one adds `primary: false` (#474).
 
 ### Added
 
@@ -295,6 +297,16 @@ These change a public API or the plugin ABI. Only code written against `main` is
   reading every tag the crate wrote and giving `None` for other bytes, so an app that repairs a
   workspace at load finds the saved steps to drop with `end_repair_with` without parsing the
   bytes itself (#473, ADR 0066).
+- **abi, desktop:** a chord can hold the platform's primary modifier, Command on macOS and
+  Control elsewhere. The `achart.commands` section writes it as `16` in a chord's modifiers,
+  never with Control or Meta, which `primary_fits` checks. `chord_from_text` reads `primary` and
+  `chord_text` writes it back, so `preferences.toml` binds the same keys on every platform. A
+  `Keymap` resolves it with a `PrimaryModifier`, this platform's from `Keymap::new` or one
+  `Keymap::with_primary` takes, when it decides which binding claims a chord and when it
+  matches a key press; `Keymap::primary` gives it. Of two user overrides that stand for one
+  chord, the explicit one wins and the `primary` one is shadowed. `chord_label` shows a chord by
+  a `Platform`'s convention, `⇧⌘Z` on macOS and `Ctrl+Shift+Z` elsewhere, and
+  `PrimaryModifier::portable` turns a recorded key press back into `primary` (#474, ADR 0056).
 - **host:** a panel's Theme, View and Input messages are counted in its node's `Meter`, apart
   from its updates: `Meter::take_panel` gives a `PanelUsage` with the count, fuel, ticks and
   slowest ticks of each kind, and `Meter::updates` counts the node's updates (#455).

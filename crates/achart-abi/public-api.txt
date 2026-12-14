@@ -508,6 +508,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::ChartPoint
 pub struct achart_abi::commands::Chord
 pub achart_abi::commands::Chord::key: achart_abi::commands::ChordKey
 pub achart_abi::commands::Chord::modifiers: achart_draw::input::Modifiers
+pub achart_abi::commands::Chord::primary: bool
 impl core::clone::Clone for achart_abi::commands::Chord
 pub fn achart_abi::commands::Chord::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::commands::Chord
@@ -637,6 +638,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::MenuEntry
 pub struct achart_abi::commands::StaticChord
 pub achart_abi::commands::StaticChord::key: achart_abi::commands::StaticKey
 pub achart_abi::commands::StaticChord::modifiers: achart_draw::input::Modifiers
+pub achart_abi::commands::StaticChord::primary: bool
 impl core::clone::Clone for achart_abi::commands::StaticChord
 pub fn achart_abi::commands::StaticChord::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::commands::StaticChord
@@ -748,6 +750,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::StaticMenuEn
 pub const achart_abi::commands::MAX_COMMANDS: usize
 pub const achart_abi::commands::MAX_TITLE_BYTES: usize
 pub const achart_abi::commands::SECTION: &str
+pub const fn achart_abi::commands::primary_fits(achart_draw::input::Modifiers, bool) -> bool
 pub mod achart_abi::manifest
 pub enum achart_abi::manifest::ManifestError
 pub achart_abi::manifest::ManifestError::AbiVersion(u32)

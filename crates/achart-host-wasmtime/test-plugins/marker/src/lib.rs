@@ -39,6 +39,7 @@ const COMMANDS: Commands = Commands {
         Keybinding {
             chord: Chord {
                 modifiers: Modifiers::CONTROL,
+                primary: false,
                 key: Key::Character("m"),
             },
             command: "mark",
@@ -46,6 +47,7 @@ const COMMANDS: Commands = Commands {
         Keybinding {
             chord: Chord {
                 modifiers: Modifiers::NONE,
+                primary: false,
                 key: Key::Named(NamedKey::Escape),
             },
             command: "clear",

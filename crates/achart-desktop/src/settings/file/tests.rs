@@ -36,6 +36,13 @@ fn sample() -> Values {
             command: "toggle-theme".into(),
         }),
     );
+    keys.set(
+        chord("primary+shift+z"),
+        Some(CommandRef {
+            owner: Owner::App,
+            command: "redo".into(),
+        }),
+    );
     let mut plugins = std::collections::BTreeMap::new();
     plugins.insert(
         "achart.sma".into(),
@@ -75,6 +82,7 @@ whole = 3.0
 "control+k" = "plugin/achart.marker/mark"
 j = ""
 t = "app/toggle-theme"
+"primary+shift+z" = "app/redo"
 
 [plugin."achart.sma"]
 column = "close"
@@ -184,6 +192,10 @@ fn damaged_files_name_the_line() {
         ("version = 1\n[app]\nx = infinity\n", vec![3]),
         ("version = 1\n[keys]\n\"control+K\" = \"\"\n", vec![3]),
         ("version = 1\n[keys]\nk = 1\n", vec![3]),
+        (
+            "version = 1\n[keys]\n\"primary+control+k\" = \"\"\n",
+            vec![3],
+        ),
         ("version = 1\n[keys]\nk = \"elsewhere/x\"\n", vec![3]),
         ("version = 1\n[keys]\nk = \"app/Bad\"\n", vec![3]),
         ("version = 1\n[keys]\nk = \"plugin/Bad/x\"\n", vec![3]),
@@ -192,6 +204,10 @@ fn damaged_files_name_the_line() {
         (
             "version = 1\n[keys]\n\"shift+control+k\" = \"\"\n\"control+shift+k\" = \"\"\n",
             vec![4],
+        ),
+        (
+            "version = 1\n[keys]\n\"primary+k\" = \"\"\n\"control+k\" = \"\"\n\"meta+k\" = \"\"\n\"k+primary\" = \"\"\n",
+            vec![6],
         ),
     ];
     for (text, lines) in cases {
