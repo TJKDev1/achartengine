@@ -405,3 +405,17 @@ and a paste isn't an edit key, so the host's keymap gets it and can send the cli
 committed text. The host call that writes the clipboard, and the permission rules for both, are
 #461. A table and a menu, which the decision lists among the first widgets, wait for the
 watchlist (#18) in #460, and dragging a list with a finger in #464.
+
+## Amendment: what a panel's messages cost (#455)
+
+ADR 0034's meter records the fuel and time of a node's latest update, and a panel's Theme, View
+and Input messages run on the same instance with the same fuel, so they are metered too, apart
+from the updates. A View runs once per redraw and an Input once per event, so one usage per
+kind, as an update keeps, would show only the last. For each kind the meter keeps how many ran
+since the app last took them, their fuel and time together, and the slowest. The meter also
+counts every update, which tells a host whether a step updated the panel's node.
+
+A View past [ADR 0070](0070-performance-budgets.md)'s 1 ms budget doesn't mark the panel the way
+a slow update could mark a node. Wall time differs from machine to machine and run to run, and
+ADR 0034 keeps it a diagnostic, so an app or a profiler compares the slowest View with the
+budget and shows it. The 16 ms deadline above is the only limit that stops a View.

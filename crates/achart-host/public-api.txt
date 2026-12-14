@@ -998,11 +998,38 @@ impl core::marker::Unpin for achart_host::MemoryStorage
 impl core::marker::UnsafeUnpin for achart_host::MemoryStorage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MemoryStorage
 impl core::panic::unwind_safe::UnwindSafe for achart_host::MemoryStorage
+pub struct achart_host::MessageUsage
+pub achart_host::MessageUsage::count: u64
+pub achart_host::MessageUsage::fuel: core::option::Option<u64>
+pub achart_host::MessageUsage::slowest: core::option::Option<u64>
+pub achart_host::MessageUsage::ticks: core::option::Option<u64>
+impl core::clone::Clone for achart_host::MessageUsage
+pub fn achart_host::MessageUsage::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::MessageUsage
+impl core::cmp::PartialEq for achart_host::MessageUsage
+pub fn achart_host::MessageUsage::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::MessageUsage
+pub fn achart_host::MessageUsage::default() -> Self
+impl core::fmt::Debug for achart_host::MessageUsage
+pub fn achart_host::MessageUsage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::MessageUsage
+impl core::marker::StructuralPartialEq for achart_host::MessageUsage
+impl core::marker::Forget for achart_host::MessageUsage
+impl core::marker::Freeze for achart_host::MessageUsage
+impl core::marker::Move for achart_host::MessageUsage
+impl core::marker::Send for achart_host::MessageUsage
+impl core::marker::Sync for achart_host::MessageUsage
+impl core::marker::Unpin for achart_host::MessageUsage
+impl core::marker::UnsafeUnpin for achart_host::MessageUsage
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MessageUsage
+impl core::panic::unwind_safe::UnwindSafe for achart_host::MessageUsage
 pub struct achart_host::Meter
 impl achart_host::Meter
 pub fn achart_host::Meter::new() -> Self
 pub fn achart_host::Meter::set_clock(&self, achart_host::Clock)
 pub fn achart_host::Meter::take(&self) -> core::option::Option<achart_host::Usage>
+pub fn achart_host::Meter::take_panel(&self) -> core::option::Option<achart_host::PanelUsage>
+pub fn achart_host::Meter::updates(&self) -> u64
 impl core::clone::Clone for achart_host::Meter
 pub fn achart_host::Meter::clone(&self) -> Self
 impl core::default::Default for achart_host::Meter
@@ -1084,6 +1111,30 @@ impl core::marker::Unpin for achart_host::NodeLink
 impl core::marker::UnsafeUnpin for achart_host::NodeLink
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeLink
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::NodeLink
+pub struct achart_host::PanelUsage
+pub achart_host::PanelUsage::inputs: achart_host::MessageUsage
+pub achart_host::PanelUsage::themes: achart_host::MessageUsage
+pub achart_host::PanelUsage::views: achart_host::MessageUsage
+impl core::clone::Clone for achart_host::PanelUsage
+pub fn achart_host::PanelUsage::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::PanelUsage
+impl core::cmp::PartialEq for achart_host::PanelUsage
+pub fn achart_host::PanelUsage::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::PanelUsage
+pub fn achart_host::PanelUsage::default() -> Self
+impl core::fmt::Debug for achart_host::PanelUsage
+pub fn achart_host::PanelUsage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::PanelUsage
+impl core::marker::StructuralPartialEq for achart_host::PanelUsage
+impl core::marker::Forget for achart_host::PanelUsage
+impl core::marker::Freeze for achart_host::PanelUsage
+impl core::marker::Move for achart_host::PanelUsage
+impl core::marker::Send for achart_host::PanelUsage
+impl core::marker::Sync for achart_host::PanelUsage
+impl core::marker::Unpin for achart_host::PanelUsage
+impl core::marker::UnsafeUnpin for achart_host::PanelUsage
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PanelUsage
+impl core::panic::unwind_safe::UnwindSafe for achart_host::PanelUsage
 pub struct achart_host::PluginCatalog<P>
 impl<P: achart_host::Plugin> achart_host::PluginCatalog<P>
 pub fn achart_host::PluginCatalog<P>::has_work(&self) -> bool

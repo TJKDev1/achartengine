@@ -168,13 +168,60 @@ fn a_meter_says_whether_it_has_a_clock() {
     let meter = Meter::new();
     assert_eq!(
         alloc::format!("{meter:?}"),
-        "Meter { clock: false, latest: None }",
+        "Meter { clock: false, latest: None, updates: 0, panel: None }",
         "without a clock"
     );
     meter.set_clock(ticking(1));
     assert_eq!(
         alloc::format!("{meter:?}"),
-        "Meter { clock: true, latest: None }",
+        "Meter { clock: true, latest: None, updates: 0, panel: None }",
         "with one"
     );
+}
+
+#[test]
+fn a_meter_counts_every_update_whether_taken_or_not() {
+    let meter = Meter::new();
+    run_metered(&meter, &[1, 2, 3]);
+    assert_eq!(meter.updates(), 3);
+    let _taken = meter.take();
+    assert_eq!(meter.updates(), 3, "taking keeps the count");
+    assert_eq!(
+        meter.take_panel(),
+        None,
+        "updates aren't a panel's messages"
+    );
+}
+
+#[test]
+fn message_usage_adds_up_and_keeps_the_slowest() {
+    let mut usage = super::MessageUsage::default();
+    usage.add(Some(5), Some(3));
+    usage.add(Some(7), Some(9));
+    usage.add(Some(1), Some(2));
+    assert_eq!(
+        usage,
+        super::MessageUsage {
+            count: 3,
+            fuel: Some(13),
+            ticks: Some(14),
+            slowest: Some(9),
+        }
+    );
+    usage.add(None, None);
+    assert_eq!(
+        usage,
+        super::MessageUsage {
+            count: 4,
+            fuel: None,
+            ticks: None,
+            slowest: None,
+        },
+        "one unknown makes the totals unknown"
+    );
+    let mut first_unknown = super::MessageUsage::default();
+    first_unknown.add(None, Some(4));
+    first_unknown.add(Some(2), Some(6));
+    assert_eq!(first_unknown.fuel, None, "unknown from the first");
+    assert_eq!(first_unknown.ticks, Some(10));
 }

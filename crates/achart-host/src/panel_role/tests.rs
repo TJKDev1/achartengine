@@ -708,3 +708,75 @@ fn a_measure_with_a_bad_size_or_too_much_text_is_refused() {
         ]
     );
 }
+
+/// A clock that moves on by `step` ticks each time it's read, starting at 100.
+fn ticking(step: u64) -> crate::Clock {
+    let time = core::cell::Cell::new(100);
+    Rc::new(move || {
+        let now = time.get();
+        time.set(now + step);
+        now
+    })
+}
+
+#[test]
+fn each_message_goes_into_the_nodes_meter_apart_from_its_updates() {
+    let mut fixture = Fixture::new(
+        &[
+            p(&PanelResponse::Done),
+            p(&PanelResponse::Viewed(viewed())),
+            p(&PanelResponse::Viewed(viewed())),
+            p(&PanelResponse::Handled(handled())),
+        ],
+        // A host call costs two more than a plain message's three.
+        FUEL + 2,
+    );
+    let meter = fixture.panel.link.meter();
+    meter.set_clock(ticking(4));
+    assert_eq!(meter.take_panel(), None, "nothing before a message");
+    fixture.calls(vec![Vec::new(), Vec::new(), vec![measure_call()]]);
+    fixture.panel.theme(ThemeValues::default()).unwrap();
+    fixture.panel.view(view()).unwrap();
+    fixture.panel.view(view()).unwrap();
+    fixture.panel.input(click()).unwrap();
+    let usage = meter.take_panel().unwrap();
+    let one = |fuel| crate::MessageUsage {
+        count: 1,
+        fuel: Some(fuel),
+        ticks: Some(4),
+        slowest: Some(4),
+    };
+    assert_eq!(usage.themes, one(3), "a Theme");
+    assert_eq!(
+        usage.views,
+        crate::MessageUsage {
+            count: 2,
+            fuel: Some(8),
+            ticks: Some(8),
+            slowest: Some(4),
+        },
+        "two Views, the second with a measure call"
+    );
+    assert_eq!(usage.inputs, one(3), "an Input");
+    assert_eq!(meter.take_panel(), None, "taking empties it");
+    assert_eq!(meter.take(), None, "no update was recorded");
+    assert_eq!(meter.updates(), 0);
+}
+
+#[test]
+fn a_failed_message_is_metered_without_its_fuel() {
+    let mut fixture = Fixture::new(&[], FUEL);
+    let meter = fixture.panel.link.meter();
+    assert!(fixture.panel.view(view()).is_err(), "no response left");
+    let usage = meter.take_panel().unwrap();
+    assert_eq!(
+        usage.views,
+        crate::MessageUsage {
+            count: 1,
+            fuel: None,
+            ticks: None,
+            slowest: None,
+        },
+        "the trapped plugin's gauge can't be read, and the meter has no clock"
+    );
+}

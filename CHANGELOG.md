@@ -287,8 +287,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   - `Unplaced` has a `missing` field, `Missing::Chart` or `Missing::Pane`, and
     `Host::open_workspace` reports placements on a pane that is gone
     (`Workspace::drop_missing_panes`). `StackError` is `Clone` and `PartialEq`.
+- **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
 
 ### Added
+
+- **host:** a panel's Theme, View and Input messages are counted in its node's `Meter`, apart
+  from its updates: `Meter::take_panel` gives a `PanelUsage` with the count, fuel, ticks and
+  slowest ticks of each kind, and `Meter::updates` counts the node's updates (#455).
+- **frontend-wgpu:** `TextMeasurer::next_generation` moves the measurer's
+  `Measure::generation` on, after the fonts or the scale the host shapes with changed (#304).
 
 - **Widgets:** the new `achart-ui` crate, `no_std` on `achart-draw` alone, is the widget library
   of ADR 0063. A panel builds a `Widget` tree from its state, and a `Ui` it keeps lays the tree
