@@ -3,7 +3,10 @@
 //!
 //! The app describes its settings with a [`SettingsSchema`], as a plugin does (ADR 0040), and a
 //! plugin's schema comes from its module. [`Preferences::pages`] lists the app's form next to
-//! each plugin's, which a settings screen draws with its own widgets. A plugin's preferences
+//! each plugin's, which a settings screen draws with its own widgets. A setting no page shows,
+//! such as a list of plugin ids that a screen would have to show by name, goes in a schema of
+//! its own that the app reads and writes with [`Preferences::app`] and
+//! [`Preferences::set_app_value`] and doesn't pass to `pages`. A plugin's preferences
 //! are the settings each new node of it starts with: a node keeps its own settings in its
 //! description, which a workspace saves.
 
@@ -15,9 +18,9 @@ use std::fs::{self, File};
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
-use achart_abi::Settings;
+use achart_abi::{Setting, Settings};
 use achart_host::manifest::valid_id;
-use achart_host::settings_schema::{InvalidSettings, SettingsSchema};
+use achart_host::settings_schema::{InvalidSetting, InvalidSettings, Problem, SettingsSchema};
 use achart_host::{Chord, SettingsForm};
 
 use crate::keymap::{KeyOverrides, Owner, chord_from_text, chord_text};
@@ -175,7 +178,8 @@ impl Preferences {
         resolve(schema, saved.unwrap_or(&Settings::new()))
     }
 
-    /// Saves `settings` as the app's.
+    /// Saves `settings` as the app's settings of `schema`. The saved settings of fields outside
+    /// it stay, such as those of another of the app's schemas or of a newer version of the app.
     ///
     /// # Errors
     ///
@@ -187,8 +191,69 @@ impl Preferences {
         settings: Settings,
     ) -> Result<(), PreferencesError> {
         schema.check(&settings).map_err(PreferencesError::Invalid)?;
+        let others = self
+            .values
+            .app
+            .iter()
+            .filter(|(name, _)| schema.field(name).is_none());
+        let app = others.fold(settings, |app, (name, value)| app.with(name, value.clone()));
         let mut values = self.values.clone();
-        values.app = settings;
+        values.app = app;
+        self.save(values)
+    }
+
+    /// Saves `value` as the app's setting `name`, a field of `schema`, and leaves every other
+    /// saved setting as it is. A value equal to the field's default is saved too: the user set
+    /// it. [`reset_app_value`](Self::reset_app_value) takes it out again.
+    ///
+    /// # Errors
+    ///
+    /// [`PreferencesError::Invalid`] if `schema` has no field `name` or the value doesn't fit
+    /// it, and [`PreferencesError::Io`] if the file can't be written. Either way nothing
+    /// changes.
+    pub fn set_app_value(
+        &mut self,
+        schema: &SettingsSchema,
+        name: &str,
+        value: impl Into<Setting>,
+    ) -> Result<(), PreferencesError> {
+        let value = value.into();
+        let fits = schema
+            .field(name)
+            .ok_or(Problem::Unknown)
+            .and_then(|field| field.check(Some(&value)));
+        if let Err(problem) = fits {
+            return Err(PreferencesError::Invalid(InvalidSettings {
+                invalid: vec![InvalidSetting {
+                    name: name.into(),
+                    problem,
+                }],
+            }));
+        }
+        let mut values = self.values.clone();
+        values.app = std::mem::take(&mut values.app).with(name, value);
+        self.save(values)
+    }
+
+    /// Takes the app's setting `name` out of the file, so its field's default applies again.
+    /// Nothing is written if it wasn't saved.
+    ///
+    /// # Errors
+    ///
+    /// [`PreferencesError::Io`] if the file can't be written. Nothing changes then.
+    pub fn reset_app_value(&mut self, name: &str) -> Result<(), PreferencesError> {
+        if self.values.app.get(name).is_none() {
+            return Ok(());
+        }
+        let mut values = self.values.clone();
+        values.app = self
+            .values
+            .app
+            .iter()
+            .filter(|&(saved, _)| saved != name)
+            .fold(Settings::new(), |app, (saved, value)| {
+                app.with(saved, value.clone())
+            });
         self.save(values)
     }
 

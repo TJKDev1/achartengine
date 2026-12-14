@@ -1413,7 +1413,9 @@ pub fn achart_desktop::Preferences::open(impl core::convert::Into<std::path::Pat
 pub fn achart_desktop::Preferences::pages<'a>(&self, &'a achart_abi::settings_schema::SettingsSchema, impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a achart_abi::settings_schema::SettingsSchema)>) -> alloc::vec::Vec<achart_desktop::SettingsPage<'a>>
 pub fn achart_desktop::Preferences::path(&self) -> &std::path::Path
 pub fn achart_desktop::Preferences::plugin(&self, &str, &achart_abi::settings_schema::SettingsSchema) -> achart_core::settings::Settings
+pub fn achart_desktop::Preferences::reset_app_value(&mut self, &str) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_app(&mut self, &achart_abi::settings_schema::SettingsSchema, achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::Preferences::set_app_value(&mut self, &achart_abi::settings_schema::SettingsSchema, &str, impl core::convert::Into<achart_core::settings::Setting>) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_keys(&mut self, achart_desktop::KeyOverrides) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_plugin(&mut self, &str, &achart_abi::settings_schema::SettingsSchema, achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
 impl core::clone::Clone for achart_desktop::Preferences
