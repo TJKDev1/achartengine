@@ -140,15 +140,14 @@ fn add_bars(session: &mut Session, bars: &[Vec<f64>], now: f64) -> NodeId {
 }
 
 /// A node the session's graph no longer holds: a feed added at `now` and removed.
-fn removed(session: &mut Session, now: f64) -> NodeId {
+fn removed_feed(session: &mut Session, now: f64) -> NodeId {
     let no_values: &[f64] = &[];
     let rows = Rows {
         time: no_values,
         columns: &[no_values],
     };
     let (node, _) = session.add_feed(FeedSchema::Points, &rows, now).unwrap();
-    session.graph.remove(node);
-    session.feeds.remove(&node);
+    session.remove_node(node, now).unwrap();
     node
 }
 
@@ -198,7 +197,7 @@ fn leaves(commands: &[Command]) -> Vec<&Command> {
 /// The times of `node`'s output, in milliseconds, and the values of its `column`.
 fn output(session: &Session, node: NodeId, column: &str) -> (Vec<f64>, Vec<f64>) {
     let dataset = session.graph.output(node.output(0)).unwrap();
-    let times = crate::feed::times(dataset)
+    let times = crate::time::key_times(dataset)
         .iter()
         .map(|&time| crate::time::to_millis(time))
         .collect();
@@ -324,11 +323,6 @@ fn rows_out_of_order_are_refused_and_the_graph_is_unchanged() {
             FeedError::BeforeEnd { row: 0 },
             "an update before the row before the last",
         ),
-        (
-            with_rows(&bars(-2, 4), |rows| session.prepend(feed, rows, 9.0)),
-            FeedError::AfterStart { row: 3 },
-            "older rows past the first row",
-        ),
     ];
     for (refused, error, case) in cases {
         assert_eq!(refused, Err(WebError::Feed(error)), "{case}");
@@ -344,7 +338,7 @@ fn rows_out_of_order_are_refused_and_the_graph_is_unchanged() {
             .map(|feed| feed.queue.borrow().len());
         assert_eq!(queued, Some(0), "{case}: nothing queued");
     }
-    let gone = removed(&mut session, 10.0);
+    let gone = removed_feed(&mut session, 10.0);
     let missing = with_rows(&bars(5, 1), |rows| session.append(gone, rows, 11.0));
     assert_eq!(missing, Err(WebError::NoSuchFeed(gone)), "no such feed");
 }
@@ -434,7 +428,7 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
         columns: &[&[1.0]],
     };
     let (point_feed, _) = session.add_feed(FeedSchema::Points, &points, 2.0).unwrap();
-    let gone = removed(&mut session, 2.5);
+    let gone = removed_feed(&mut session, 2.5);
     let nodes = session.graph.descriptions().count();
     let unknown = session.add_indicator("achart.rsi", feed, &Settings::new(), 3.0);
     assert_eq!(
@@ -443,7 +437,7 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
         "a kind the package lacks"
     );
     let no_input = session.add_indicator(SMA, gone, &sma_of_close(5), 3.0);
-    assert_eq!(no_input, Err(WebError::NoSuchInput(gone)), "no input");
+    assert_eq!(no_input, Err(WebError::NoSuchNode(gone)), "no input");
     let zero = session.add_indicator(SMA, feed, &sma_of_close(0), 3.0);
     assert!(
         matches!(&zero, Err(WebError::Node(error)) if error.message == "a period of 0"),
@@ -459,14 +453,18 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
         nodes,
         "no node was added"
     );
-    assert_eq!(session.last_step, Some(Timestamp(2_500_000)), "no step");
+    assert_eq!(
+        session.last_step,
+        Some(Timestamp(2_500_001)),
+        "no step since the removal"
+    );
 }
 
 #[test]
 fn series_go_in_the_pane_asked_for() {
     let mut session = session();
     let feed = add_bars(&mut session, &bars(0, 10), 1.0);
-    let gone = removed(&mut session, 2.0);
+    let gone = removed_feed(&mut session, 2.0);
     let lower = session.add_pane(0.5).unwrap();
     assert_ne!(lower, Session::TOP_PANE, "a new pane");
     let close = Settings::new().with("column", "close");
@@ -497,7 +495,7 @@ fn series_go_in_the_pane_asked_for() {
     let cases = [
         (
             session.add_series(LINE, gone, lower, &close),
-            WebError::NoSuchInput(gone),
+            WebError::NoSuchNode(gone),
             "no input",
         ),
         (
@@ -517,21 +515,80 @@ fn series_go_in_the_pane_asked_for() {
 }
 
 #[test]
-fn a_series_of_a_kind_the_package_lacks_is_reported_once() {
+fn a_series_of_a_kind_the_package_lacks_is_refused() {
     let mut session = session();
     let feed = add_bars(&mut session, &bars(0, 3), 1.0);
-    let id = session
-        .add_series("chart.renko", feed, Session::TOP_PANE, &Settings::new())
-        .unwrap();
-    let events = session.draw().events;
+    let refused = session.add_series("chart.renko", feed, Session::TOP_PANE, &Settings::new());
     assert_eq!(
-        events,
-        [Event::Error(format!(
-            "{id}: the app has no series of kind `chart.renko`"
-        ))],
-        "reported"
+        refused,
+        Err(WebError::UnknownKind("chart.renko".into())),
+        "a kind the package lacks"
     );
-    assert_eq!(session.draw().events, [], "once");
+    assert_eq!(
+        session.graph.series_in_order().count(),
+        0,
+        "no series was added"
+    );
+}
+
+#[test]
+fn removed_nodes_and_series_leave_the_chart() {
+    let (mut session, feed, sma) = candles_and_sma();
+    let line = session
+        .graph
+        .series_in_order()
+        .nth(1)
+        .map(|(id, _)| id)
+        .unwrap();
+    assert_eq!(session.remove_series(line), Ok(()), "the SMA's line");
+    assert_eq!(
+        session.remove_series(line),
+        Err(WebError::NoSuchSeries(line)),
+        "removed already"
+    );
+    assert_eq!(session.remove_node(sma, 3.0), Ok(Vec::new()), "the SMA");
+    assert!(
+        session.graph.description(sma).is_none(),
+        "the graph has no SMA"
+    );
+    assert_eq!(
+        session.remove_node(sma, 4.0),
+        Err(WebError::NoSuchNode(sma)),
+        "removed already"
+    );
+    assert_eq!(
+        session.last_step,
+        Some(Timestamp(3_000_000)),
+        "a removal steps"
+    );
+    let polylines = leaves(&session.draw().commands)
+        .into_iter()
+        .filter(|command| matches!(command, Command::Polyline { .. }))
+        .count();
+    assert_eq!(polylines, 0, "no line is drawn");
+    session.remove_node(feed, 5.0).unwrap();
+    let append = with_rows(&bars(30, 1), |rows| session.append(feed, rows, 6.0));
+    assert_eq!(append, Err(WebError::NoSuchFeed(feed)), "the feed is gone");
+}
+
+#[test]
+fn older_rows_at_the_first_rows_time_keep_the_feeds_row() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 3), 1.0);
+    let mut overlap = bars(-2, 3);
+    overlap[4] = vec![1.0, 2.0, 99.0];
+    with_rows(&overlap, |rows| session.prepend(feed, rows, 2.0)).unwrap();
+    let (times, closes) = output(&session, feed, "close");
+    assert_eq!(
+        times,
+        [-2.0 * MINUTE, -MINUTE, 0.0, MINUTE, 2.0 * MINUTE],
+        "two older rows, and the feed's row at minute 0 once"
+    );
+    assert_eq!(
+        closes.get(2),
+        Some(&10.5),
+        "the feed's own close at minute 0"
+    );
 }
 
 #[test]
@@ -576,13 +633,9 @@ fn locale_and_zone_come_from_the_page() {
     assert!(!session.set_locale(locale), "the same locale");
 }
 
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one theme through each of its settings"
-)]
-fn a_theme_stack_draws_and_returns_its_warnings() {
-    let mut session = session();
+/// A theme of two layers: the bottom one sets `color.up` green and an unknown name, and the
+/// page's sets a white background in light mode on top.
+fn green_up(session: &mut Session) -> Vec<crate::ThemeWarning> {
     let base = ThemeText {
         name: "achart",
         text: "color.up = \"#00ff00\"\ncolour.down = \"#ff0000\"",
@@ -591,59 +644,84 @@ fn a_theme_stack_draws_and_returns_its_warnings() {
         name: "page",
         text: "base = \"achart\"\n[light]\ncolor.background = \"#ffffff\"",
     };
-    let warnings = session.set_theme(&[base, page]).unwrap();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let warning = warnings.first().unwrap();
-    assert_eq!(warning.layer, Some(0), "the bottom layer");
+    session.set_theme(&[base, page]).unwrap()
+}
+
+/// The warning about the unknown name in [`green_up`]'s bottom layer.
+fn unknown_name() -> crate::ThemeWarning {
+    crate::ThemeWarning {
+        layer: Some(0),
+        token: None,
+        message: "`colour.down` isn't a token, so it is skipped".into(),
+    }
+}
+
+#[test]
+fn a_theme_stack_draws_and_returns_its_warnings() {
+    let mut session = session();
     assert_eq!(
-        warning.message,
-        "`colour.down` isn't a token, so it is skipped"
+        green_up(&mut session),
+        [unknown_name()],
+        "only the unknown name, in the dark default mode"
     );
     assert_eq!(
         session.theme().color(ColorToken::Up),
         Color::rgb(0, 255, 0),
-        "its colour"
+        "the bottom layer's green"
     );
     assert_eq!(session.theme().mode(), Mode::Dark, "the default mode");
-    let dark_background = session.theme().color(ColorToken::Background);
+    assert_ne!(
+        session.theme().color(ColorToken::Background),
+        Color::rgb(255, 255, 255),
+        "the light section isn't drawn in dark mode"
+    );
+}
 
-    // The base's light background leaves too little contrast for the layer's green.
-    let light_warnings = session.set_mode(Mode::Light);
+#[test]
+fn a_mode_switch_returns_that_modes_warnings() {
+    let mut session = session();
+    green_up(&mut session);
+    let light = session.set_mode(Mode::Light);
     assert_eq!(
-        light_warnings.first(),
-        Some(warning),
-        "the warnings again: {light_warnings:?}"
+        light.first(),
+        Some(&unknown_name()),
+        "set_mode(Light) repeats the unknown-token warning first: {light:?}"
     );
     assert!(
-        light_warnings
+        light
             .iter()
             .any(|warning| warning.token == Some(ColorToken::Up.into()) && warning.layer.is_none()),
-        "the green on white: {light_warnings:?}"
+        "set_mode(Light) adds the green's low contrast on white: {light:?}"
     );
     assert_eq!(session.theme().mode(), Mode::Light, "light");
     assert_eq!(
         session.theme().color(ColorToken::Background),
         Color::rgb(255, 255, 255),
-        "the light section"
+        "the light section's background"
     );
-    assert_ne!(
-        dark_background,
-        Color::rgb(255, 255, 255),
-        "not in dark mode"
-    );
+}
 
+#[test]
+fn reduced_motion_stops_every_duration_and_returns_the_warnings() {
+    let mut session = session();
+    green_up(&mut session);
     assert_eq!(
         session.set_reduced_motion(true),
-        light_warnings,
-        "the warnings again"
+        [unknown_name()],
+        "the same warnings, since motion changes no colour"
     );
     assert_eq!(session.theme().motion(MotionToken::Normal), 0, "no motion");
     session.set_reduced_motion(false);
     assert!(
         session.theme().motion(MotionToken::Normal) > 0,
-        "motion again"
+        "motion again once the page allows it"
     );
+}
 
+#[test]
+fn a_refused_stack_leaves_the_theme_as_it_was() {
+    let mut session = session();
+    green_up(&mut session);
     let theme = session.theme().clone();
     let unknown = ThemeText {
         name: "page",
@@ -657,12 +735,19 @@ fn a_theme_stack_draws_and_returns_its_warnings() {
         })),
         "a base the page doesn't have"
     );
-    assert_eq!(session.theme(), &theme, "the theme stays");
+    assert_eq!(session.theme(), &theme, "the green theme stays");
+}
+
+#[test]
+fn an_empty_stack_is_the_engines_base() {
+    let mut session = session();
+    green_up(&mut session);
     assert_eq!(
         session.set_theme(&[]),
         Ok(Vec::new()),
         "no layers, no warnings"
     );
+    assert!(session.theme().layers().is_empty(), "no layers on the base");
 }
 
 #[test]
@@ -677,13 +762,19 @@ fn errors_say_what_was_refused() {
             WebError::NoSuchFeed(first),
             "node 0 isn't a feed of this chart",
         ),
+        (WebError::NoSuchNode(first), "the chart has no node 0"),
         (
-            WebError::NoSuchInput(first),
-            "the chart has no node 0 to read",
+            WebError::NoSuchSeries(achart_core::SeriesId(7)),
+            "the chart has no series 7",
+        ),
+        (
+            WebError::BadRange { from: 2.0, to: 1.0 },
+            "a chart can't show 2 to 1: the times are milliseconds since the Unix epoch in the \
+             years 1677 to 2262, and the end comes after the start",
         ),
         (
             WebError::UnknownKind("achart.rsi".into()),
-            "the chart has no node of kind `achart.rsi`; a plugin's kind needs the full engine",
+            "the chart has no kind `achart.rsi` built in; a plugin's kind needs the full engine",
         ),
         (
             WebError::Node(NodeError {

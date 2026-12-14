@@ -1,7 +1,8 @@
 # 0068: A lite web build of the engine, drawn with Canvas2D, that grows into the full engine
 
 - Status: accepted, amended by [ADR 0070](0070-performance-budgets.md) (the crosshair is drawn on a
-  canvas of its own)
+  canvas of its own), and by #345, which built the session: the feeds' key column, older rows that
+  overlap, the click's value, theme layer names and kinds the package lacks
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
@@ -283,8 +284,9 @@ if something changed, so an idle chart costs nothing, and a burst of `append` ca
 ### Data
 
 Rows reach the graph through a **feed**: a native source node in `achart-web` with the kind
-`achart.feed`, whose settings name its schema (`bars`: `t`, `open`, `high`, `low`, `close`,
-`volume`; `points`: `t`, `value`). The host queues the rows it's given and wakes the node with
+`achart.feed`, whose settings name its schema (`bars`: `time`, `open`, `high`, `low`, `close`,
+`volume`; `points`: `time`, `value`). The key column is `time`, as in `achart-sources` and the
+series of `achart-market-series`. The host queues the rows it's given and wakes the node with
 `Graph::wake`, and the node emits them on its next step as the D7 changes:
 
 | Wrapper call | Change |
@@ -292,13 +294,17 @@ Rows reach the graph through a **feed**: a native source node in `achart-web` wi
 | `setData(rows)` | `reset` |
 | `append(rows)` | `append` |
 | `updateLast(row)` | `update_last` |
-| `prepend(rows)` | the older rows, as a source sends rows it loads late ([ADR 0036](0036-load-older-rows.md), [ADR 0050](0050-rows-a-source-brings-in-late.md)) |
+| `prepend(rows)` | a revise that inserts the older rows, as a source sends rows it loads late ([ADR 0036](0036-load-older-rows.md), [ADR 0050](0050-rows-a-source-brings-in-late.md)) |
 
 The wrapper packs rows into one `Float64Array` per column and passes each in one call, so the
 page's objects are read once and never cross one at a time. A time is a JS number of milliseconds
 since the Unix epoch, which the host rounds to nanoseconds; `null`, `undefined` and `NaN` values
 are missing values (ADR 0015). The dataset's checks run as for any source: rows out of time order
-throw a `ChartError` naming the first bad row, and the graph keeps what it had.
+throw a `ChartError` naming the first bad row, and the graph keeps what it had. `prepend` keeps
+only the rows dated before the feed's first row, as `Dataset::rows_before` does for a source, so
+a fetch that overlaps the rows the feed has adds none of them twice and the feed's own rows win.
+After each call that changes rows, and after `setRange`, the host checks whether the view now
+reaches a feed's first row, so an `older` event follows a `prepend` that didn't fill the view.
 
 The host steps the graph after each call with the time the wrapper passes from `Date.now()`,
 never letting it go back, as `achart-desktop` does (ADR 0053). The engine reads no clock. The
@@ -317,10 +323,15 @@ would be a second format to keep in step.
 
 `setTheme` takes the text of a theme file, or a plain object that the wrapper writes out as one:
 top-level `name: value` pairs, and `light` and `dark` objects for the two sections. An array is a
-stack of layers, bottom first, so a page can put its own overrides on the AChart theme. A `base`
-must name an engine built-in or a theme lower in the same array, since a page has no folder of
-themes to look names up in. `setTheme` returns `Theme::warnings()` as an array of
-`{ layer, token, message }`.
+stack of layers, bottom first, so a page can put its own overrides on the AChart theme. A page
+has no folder of themes to look names up in, and a theme file holds no name of its own, so the
+caller names each layer: the session takes `ThemeText { name, text }`, and the wrapper decides how
+a `ThemeInput` gets its name (#346). The bottom layer's `base`, `default` without one, picks the
+built-in theme the stack lies on. A higher layer's `base` must name that built-in theme or a
+layer lower in the array; a different built-in theme partway up the stack is refused, as is a
+name the stack doesn't hold. The topmost layer that gives `modes` fixes the mode, as the desktop's
+chain does. `setTheme` returns `Theme::warnings()` as an array of `{ layer, token, message }`, with
+`layer` counted in the page's array.
 
 `mode` is `"light"`, `"dark"` or `"system"`, which follows `prefers-color-scheme` through
 `matchMedia` and switches live. `prefers-reduced-motion` sets every duration token to 0, as
@@ -394,7 +405,7 @@ export type PluginId = `${string}.${string}`;
 
 export interface ChartEvents {
   crosshair: { time: Time; values: Map<Series, number | null> } | null;
-  click: { time: Time; value: number; pane: Pane };
+  click: { time: Time; value: number | null; pane: Pane };   // null in a pane without rows
   range: { from: Time; to: Time } | null;
   older: { feed: Feed<Bar | Point>; before: Time };   // the view reached the first row
   error: ChartError;
@@ -406,8 +417,10 @@ export interface ChartEvents {
 indicator, and an indicator's settings are the settings of the node it adds, with the names its
 schema gives (ADR 0040), so `{ column: "close", period: 20 }` reaches the native SMA in the lite
 build exactly as it would reach the SMA plugin. `"sma"` is the node kind `achart.sma`, the SMA
-plugin's id; a kind with a dot is a plugin id, which the lite build refuses with a `ChartError` that
-says a plugin is needed. Series options are the series' settings (ADR 0065), with colours as theme
+plugin's id. A kind the package doesn't compile in, such as another plugin's id, is refused at the
+call with a `ChartError` that says the full engine is needed. The session asks the package's
+factory: a node kind it builds has a settings version, and a series kind is one it can start an
+instance of, which the session starts and drops to find out. Series options are the series' settings (ADR 0065), with colours as theme
 tokens or colours (ADR 0039).
 
 Events come out of Rust as return values: each input call returns the events it caused, as a

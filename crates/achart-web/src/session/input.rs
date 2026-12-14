@@ -3,19 +3,34 @@
 
 use achart_core::{ColumnValues, Dataset, Series, SeriesId, Timestamp};
 use achart_draw::Point;
-use achart_draw::input::{Button, Input, PointerAction};
+use achart_draw::input::{Button, Input, PointerAction, TouchEvent, TouchPhase};
 use achart_view::Viewport;
 
 use super::Session;
 use crate::event::{Click, CrosshairAt, Event, Reaction, TimeRange};
-use crate::feed;
-use crate::time::to_millis;
+use crate::time::{key_times, to_millis};
+
+/// How far, in CSS pixels, a press or a finger may move before it lifts and still be a click.
+///
+/// A hand holding a mouse still moves it a pixel or two, and a finger more. 4 pixels is the
+/// chart's hit tolerance: a click that lands that far off a candle still reads that candle.
+const CLICK_SLOP: f32 = 4.0;
+
+/// A press that becomes a click if it lifts within [`CLICK_SLOP`] of where it started.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ClickStart {
+    /// The primary button went down here.
+    Button(Point),
+    /// This finger, the only one on the chart, touched here.
+    Finger(u64, Point),
+}
 
 impl Session {
     /// Acts on `input`, in CSS pixels relative to the canvas, and returns whether the chart
     /// should be drawn again and the events it caused: a range when the view moved, older when
     /// it reached a feed's first row, a crosshair when it moved to another row or left the plot,
-    /// and a click when the primary button was pressed and released without the pointer moving.
+    /// and a click when the primary button or a lone finger lifted within a few pixels of where
+    /// it went down.
     ///
     /// Dragging and one finger pan, the wheel and two fingers zoom, and Home shows every row
     /// again (`ChartView`). A crosshair's values come from what the series bound, so they are
@@ -41,38 +56,111 @@ impl Session {
         Reaction { redraw, events }
     }
 
-    /// Follows the primary button, and returns where it went down if this input releases it
-    /// there.
-    fn track_click(&mut self, input: &Input) -> Option<Point> {
-        let Input::Pointer(event) = input else {
-            return None;
+    /// An older event for each feed whose first row the view now reaches, once for each first
+    /// row.
+    pub(super) fn older_events(&mut self) -> Vec<Event> {
+        let Some(viewport) = self.chart.viewport else {
+            return Vec::new();
         };
-        match event.action {
-            PointerAction::Pressed(Button::Primary) => {
-                self.pressed = Some(event.point);
+        let mut events = Vec::new();
+        for (&node, feed) in &mut self.feeds {
+            let Some(dataset) = self.graph.output(node.output(0)) else {
+                continue;
+            };
+            let times = key_times(dataset);
+            let wanted = viewport.older_rows_wanted(times, feed.older_asked);
+            if let (Some(_), Some(&first)) = (wanted, times.first()) {
+                feed.older_asked = Some(first);
+                events.push(Event::Older {
+                    feed: node,
+                    before: to_millis(first),
+                });
+            }
+        }
+        events
+    }
+
+    /// Follows the primary button and the fingers, and returns where a click started if this
+    /// input ends one.
+    fn track_click(&mut self, input: &Input) -> Option<Point> {
+        match input {
+            Input::Pointer(event) => match event.action {
+                PointerAction::Pressed(Button::Primary) => {
+                    self.click_start = Some(ClickStart::Button(event.point));
+                    None
+                }
+                PointerAction::Released(Button::Primary) => match self.click_start.take() {
+                    Some(ClickStart::Button(start)) => Some(start),
+                    Some(ClickStart::Finger(..)) | None => None,
+                },
+                PointerAction::Moved => {
+                    if let Some(ClickStart::Button(start)) = self.click_start {
+                        self.keep_click_near(start, event.point);
+                    }
+                    None
+                }
+                PointerAction::Left => {
+                    self.click_start = None;
+                    None
+                }
+                PointerAction::Pressed(_) | PointerAction::Released(_) => None,
+            },
+            Input::Touch(event) => self.track_tap(event),
+            Input::Wheel(_) | Input::Key(_) => None,
+        }
+    }
+
+    /// Follows a finger, and returns where a tap started if this touch ends one. A tap is one
+    /// finger on the chart, lifted near where it touched; a second finger makes a pinch.
+    fn track_tap(&mut self, event: &TouchEvent) -> Option<Point> {
+        let tapping = match self.click_start {
+            Some(ClickStart::Finger(finger, start)) if finger == event.finger => Some(start),
+            Some(ClickStart::Finger(..) | ClickStart::Button(_)) | None => None,
+        };
+        match event.phase {
+            TouchPhase::Started => {
+                // The view hasn't seen this touch yet, so a finger already down shows here.
+                self.click_start = (!self.view.touched() && tapping.is_none())
+                    .then_some(ClickStart::Finger(event.finger, event.point));
                 None
             }
-            PointerAction::Released(Button::Primary) => self.pressed.take(),
-            PointerAction::Moved => {
-                // A browser can report a move to where the button went down.
-                if self.pressed != Some(event.point) {
-                    self.pressed = None;
+            TouchPhase::Moved => {
+                if let Some(start) = tapping {
+                    self.keep_click_near(start, event.point);
                 }
                 None
             }
-            PointerAction::Left => {
-                self.pressed = None;
+            TouchPhase::Ended => {
+                if tapping.is_some() {
+                    self.click_start = None;
+                }
+                tapping
+            }
+            TouchPhase::Cancelled => {
+                self.click_start = None;
                 None
             }
-            PointerAction::Pressed(_) | PointerAction::Released(_) => None,
+        }
+    }
+
+    /// Forgets the click that started at `start` if the press has moved to `now`, more than
+    /// [`CLICK_SLOP`] away.
+    fn keep_click_near(&mut self, start: Point, now: Point) {
+        let (dx, dy) = (now.x - start.x, now.y - start.y);
+        // `<=` is false for NaN, so a point that isn't a number ends the click.
+        let near = dx * dx + dy * dy <= CLICK_SLOP * CLICK_SLOP;
+        if !near {
+            self.click_start = None;
         }
     }
 
     /// The click at `point`, if it is on the plot.
     fn click_event(&self, point: Point) -> Option<Event> {
         let chart = (self.chart_id, &self.chart);
-        let reading = (&self.graph, &self.series);
-        match self.view.point_at(reading, chart, self.area, point) {
+        match self
+            .view
+            .point_at((&self.graph, &self.series), chart, self.area, point)
+        {
             Ok(found) => found.map(|found| {
                 Event::Click(Click {
                     time: to_millis(found.time),
@@ -91,10 +179,10 @@ impl Session {
             Ok(time) => time,
             Err(error) => return Some(Event::Error(error.to_string())),
         };
-        if time == self.crosshair {
+        if time == self.reported_crosshair {
             return None;
         }
-        self.crosshair = time;
+        self.reported_crosshair = time;
         let at = time.map(|time| CrosshairAt {
             time: to_millis(time),
             values: self.values_as_of(time),
@@ -123,34 +211,10 @@ impl Session {
         let dataset = self.graph.output(*series.inputs.get(value.input)?)?;
         value_as_of(dataset, &value.column, time)
     }
-
-    /// An older event for each feed whose first row the view now reaches, once for each first
-    /// row.
-    fn older_events(&mut self) -> Vec<Event> {
-        let Some(viewport) = self.chart.viewport else {
-            return Vec::new();
-        };
-        let mut events = Vec::new();
-        for (&node, feed) in &mut self.feeds {
-            let Some(dataset) = self.graph.output(node.output(0)) else {
-                continue;
-            };
-            let times = feed::times(dataset);
-            let wanted = viewport.older_rows_wanted(times, feed.older_asked);
-            if let (Some(_), Some(&first)) = (wanted, times.first()) {
-                feed.older_asked = Some(first);
-                events.push(Event::Older {
-                    feed: node,
-                    before: to_millis(first),
-                });
-            }
-        }
-        events
-    }
 }
 
 /// The range `viewport` shows, in milliseconds.
-fn time_range(viewport: Viewport) -> TimeRange {
+pub(super) fn time_range(viewport: Viewport) -> TimeRange {
     TimeRange {
         from: to_millis(viewport.start()),
         to: to_millis(viewport.end()),
@@ -160,7 +224,7 @@ fn time_range(viewport: Viewport) -> TimeRange {
 /// `column` of `dataset` in its last row at or before `time`, or `None` if it has no such row,
 /// the value is missing, or the column doesn't hold `f64`s.
 fn value_as_of(dataset: &Dataset, column: &str, time: Timestamp) -> Option<f64> {
-    let row = feed::times(dataset)
+    let row = key_times(dataset)
         .partition_point(|&row_time| row_time <= time)
         .checked_sub(1)?;
     let column = dataset.column(column)?;

@@ -43,7 +43,8 @@ pub struct CrosshairAt {
 pub struct Click {
     /// The time of the row the crosshair snaps to where the user clicked.
     pub time: f64,
-    /// The value there on the pane's first axis that fits something, or `None` if none does.
+    /// The value there on the first axis of the pane that has a scale, which it gets once a
+    /// series on it has rows, or `None` in a pane without one.
     pub value: Option<f64>,
     /// The pane clicked.
     pub pane: PaneId,
@@ -52,9 +53,9 @@ pub struct Click {
 /// A range of times the view shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TimeRange {
-    /// Its start.
+    /// The first time shown, in ms since the Unix epoch.
     pub from: f64,
-    /// Its end.
+    /// The last time shown, which is included, in ms since the Unix epoch.
     pub to: f64,
 }
 

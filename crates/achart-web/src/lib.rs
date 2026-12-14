@@ -10,6 +10,11 @@
 //! `.wasm` compiles in the series and indicators it wants and hands the session their kinds.
 //! Everything here is plain Rust that runs natively; the `wasm-bindgen` exports come on top of
 //! it.
+//!
+//! The session lives in `session`, with what the page adds and removes in `session/nodes.rs` and
+//! the user's input in `session/input.rs`. `feed` holds the feed's node and the checks on the rows
+//! it takes, `theme` the stack of theme layers, `event` what the calls return, and `time` the
+//! conversion between a page's milliseconds and the engine's nanoseconds.
 
 mod error;
 mod event;
@@ -20,19 +25,19 @@ mod time;
 
 pub use error::WebError;
 pub use event::{Click, CrosshairAt, Event, Reaction, Redraw, TimeRange};
-pub use feed::{FEED_KIND, FeedError, FeedSchema, Rows, TIME};
+pub use feed::{FEED_KIND, FEED_SETTINGS_VERSION, FeedError, FeedSchema, Rows, TIME_COLUMN};
 pub use session::Session;
 pub use theme::{ThemeError, ThemeText, ThemeWarning};
 
 use achart_abi::SettingsCodec as _;
 use achart_core::Settings;
 
-/// Reads a series' settings as the graph holds them, a MessagePack map, for the package's
-/// native series (`achart_chart::NativeSeries`).
+/// Decodes settings the graph holds as a MessagePack map. It has the signature
+/// `NativeSeries::new` takes, so a package passes it as is.
 ///
 /// # Errors
 ///
-/// Why the bytes aren't a map of settings.
+/// The codec's message when the bytes aren't a settings map.
 pub fn decode_settings(bytes: &[u8]) -> Result<Settings, String> {
     Settings::decode(bytes).map_err(|error| error.to_string())
 }

@@ -1,14 +1,15 @@
 //! Times as a page gives them, JS numbers of milliseconds since the Unix epoch, and as the engine
 //! keeps them, nanoseconds (ADR 0068).
 
-use achart_core::Timestamp;
+use achart_core::{ColumnValues, Dataset, Timestamp};
 
-/// 2^63, the first nanosecond count past what an `i64` holds, which is the `f64` nearest to the
-/// literal.
+/// 2^63, one past `i64::MAX`: no `Timestamp` counts this many nanoseconds. It is the `f64`
+/// nearest to the literal.
 const NANOS_LIMIT: f64 = 9_223_372_036_854_776_000.0;
 
-/// The nanosecond `millis` milliseconds since the Unix epoch round to, or `None` if `millis`
-/// isn't finite or lies outside what an `i64` of nanoseconds counts, the years 1677 to 2262.
+/// `millis`, milliseconds since the Unix epoch, rounded to the nearest nanosecond. `None` if it
+/// isn't finite or falls outside the years 1677 to 2262, which an `i64` of nanoseconds can't
+/// count.
 ///
 /// A JS time in milliseconds holds 53 bits, so a fraction of a millisecond today keeps about a
 /// quarter of a microsecond; the rounding picks the nearest nanosecond to what it holds.
@@ -32,6 +33,20 @@ pub(crate) fn from_millis(millis: f64) -> Option<Timestamp> {
 )]
 pub(crate) fn to_millis(time: Timestamp) -> f64 {
     time.0 as f64 / 1e6
+}
+
+/// The key times of `dataset`'s rows, or none if its key isn't a time column.
+pub(crate) fn key_times(dataset: &Dataset) -> &[Timestamp] {
+    match dataset.key().map(|key| &key.values) {
+        Some(ColumnValues::Timestamp(times)) => times,
+        Some(
+            ColumnValues::F64(_)
+            | ColumnValues::I64(_)
+            | ColumnValues::Str(_)
+            | ColumnValues::Bool(_),
+        )
+        | None => &[],
+    }
 }
 
 /// The time to step at when the page's clock reads `millis`, after a step at `last`: the clock's

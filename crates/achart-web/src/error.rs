@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use achart_core::{ConnectError, NodeError, NodeId, PaneId};
+use achart_core::{ConnectError, NodeError, NodeId, PaneId, SeriesId};
 use achart_view::LayoutError;
 
 use crate::feed::FeedError;
@@ -15,9 +15,12 @@ pub enum WebError {
     Feed(FeedError),
     /// No feed has this id.
     NoSuchFeed(NodeId),
-    /// The graph has no node with this id to read from.
-    NoSuchInput(NodeId),
-    /// The package compiles in no node of this kind. A plugin's kind needs the plugin host.
+    /// The graph has no node with this id, to read from or to remove.
+    NoSuchNode(NodeId),
+    /// The graph has no series with this id.
+    NoSuchSeries(SeriesId),
+    /// The package compiles in no node or series of this kind. A plugin's kind needs the full
+    /// engine (ADR 0068).
     UnknownKind(String),
     /// The package's factory refused to build the node, such as for settings that don't fit.
     Node(NodeError),
@@ -29,6 +32,13 @@ pub enum WebError {
     Layout(LayoutError),
     /// The settings are too large to encode.
     SettingsTooLarge,
+    /// A range's times aren't ones the chart can show, or its end isn't after its start.
+    BadRange {
+        /// The start given, in milliseconds since the Unix epoch.
+        from: f64,
+        /// The end given.
+        to: f64,
+    },
     /// A size isn't a finite number of pixels, at least 0.
     BadSize {
         /// The width given.
@@ -47,16 +57,22 @@ impl fmt::Display for WebError {
         match self {
             Self::Feed(error) => write!(f, "{error}"),
             Self::NoSuchFeed(node) => write!(f, "{node} isn't a feed of this chart"),
-            Self::NoSuchInput(node) => write!(f, "the chart has no {node} to read"),
+            Self::NoSuchNode(node) => write!(f, "the chart has no {node}"),
+            Self::NoSuchSeries(series) => write!(f, "the chart has no {series}"),
             Self::UnknownKind(kind) => write!(
                 f,
-                "the chart has no node of kind `{kind}`; a plugin's kind needs the full engine"
+                "the chart has no kind `{kind}` built in; a plugin's kind needs the full engine"
             ),
             Self::Node(error) => write!(f, "couldn't build the node: {error}"),
             Self::Connect(error) => write!(f, "{error}"),
             Self::NoSuchPane(pane) => write!(f, "the chart has no pane {}", pane.0),
             Self::Layout(error) => write!(f, "{error}"),
             Self::SettingsTooLarge => f.write_str("the settings are too large"),
+            Self::BadRange { from, to } => write!(
+                f,
+                "a chart can't show {from} to {to}: the times are milliseconds since the Unix \
+                 epoch in the years 1677 to 2262, and the end comes after the start"
+            ),
             Self::BadSize { width, height } => write!(
                 f,
                 "a chart can't be {width} by {height} pixels: a size is a finite number, at \

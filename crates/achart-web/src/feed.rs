@@ -13,13 +13,16 @@ use achart_core::{
     Input as NodeInput, Node, NodeError, Schema, Timestamp, Validity,
 };
 
-use crate::time::from_millis;
+use crate::time::{from_millis, key_times};
 
 /// The kind of a feed's node. Its settings name its [`FeedSchema`] under `schema`.
 pub const FEED_KIND: &str = "achart.feed";
 
+/// The settings version of a feed's node, which its description records (ADR 0062).
+pub const FEED_SETTINGS_VERSION: u32 = 1;
+
 /// The name of the key column of a feed's rows.
-pub const TIME: &str = "time";
+pub const TIME_COLUMN: &str = "time";
 
 /// Which rows a feed takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +43,7 @@ impl FeedSchema {
         }
     }
 
-    /// The columns of the rows besides [`TIME`], in the order [`Rows::columns`] gives them.
+    /// The columns of the rows besides [`TIME_COLUMN`], in the order [`Rows::columns`] gives them.
     #[must_use]
     pub const fn columns(self) -> &'static [&'static str] {
         match self {
@@ -49,11 +52,11 @@ impl FeedSchema {
         }
     }
 
-    /// The schema of a feed's output: [`TIME`] as the key, then each of the
+    /// The schema of a feed's output: [`TIME_COLUMN`] as the key, then each of the
     /// [`columns`](Self::columns) as `f64`.
     #[must_use]
     pub fn schema(self) -> Schema {
-        let time = ColumnSpec::new(TIME, ColumnType::Timestamp);
+        let time = ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp);
         let values = self
             .columns()
             .iter()
@@ -108,14 +111,9 @@ pub enum FeedError {
         /// The row, counted from 0 in the rows given.
         row: usize,
     },
-    /// A row is dated before the rows the feed has: its last row for an append, the one before
-    /// it for an update of the last row.
+    /// A row is dated before the rows the feed has: its last row for an append, its
+    /// second-to-last for an update of the last row.
     BeforeEnd {
-        /// The row, counted from 0 in the rows given.
-        row: usize,
-    },
-    /// A row given as older rows is dated after the feed's first row.
-    AfterStart {
         /// The row, counted from 0 in the rows given.
         row: usize,
     },
@@ -150,9 +148,6 @@ impl fmt::Display for FeedError {
             }
             Self::BeforeEnd { row } => {
                 write!(f, "row {row} is dated before the rows the feed has")
-            }
-            Self::AfterStart { row } => {
-                write!(f, "row {row} is dated after the feed's first row")
             }
             Self::NotOneRow { found } => {
                 write!(f, "updating the last row takes one row, not {found}")
@@ -202,7 +197,7 @@ pub(crate) type Queue = Rc<RefCell<Vec<Change>>>;
 ///
 /// Its rows come from the page, which knows which of them are live, so the node counts every row
 /// as live ([`Node::live_window`]). Its answers come from outside the graph, so it is journaled,
-/// although the lite build keeps no journal.
+/// though [`Session`](crate::Session) drops the journal after each step.
 #[derive(Debug)]
 pub(crate) struct FeedNode {
     schema: FeedSchema,
@@ -225,8 +220,9 @@ impl Node for FeedNode {
         vec![self.schema.schema()]
     }
 
-    /// Sends the queued changes. A node starting over must begin with a reset; a new feed's
-    /// first is the session's, and otherwise the feed starts again from no rows.
+    /// Sends the queued changes. When the graph starts the node over, its first change must be a
+    /// reset. A new feed's queue already starts with the session's reset; otherwise the node sends
+    /// an empty reset first.
     fn update(
         &mut self,
         context: &mut Context<'_>,
@@ -259,16 +255,16 @@ fn no_rows(schema: FeedSchema) -> Result<Dataset, FeedError> {
         time: &[],
         columns: &columns,
     };
-    rows(schema, &given)
+    dataset_of(schema, &given)
 }
 
-/// `given` as a dataset of `schema`, keyed by [`TIME`].
+/// `given` as a dataset of `schema`, keyed by [`TIME_COLUMN`].
 ///
 /// # Errors
 ///
 /// A [`FeedError`] if the rows don't have the schema's columns, a column's length differs from
 /// the times', a time isn't one the chart can show, or the times aren't in order.
-pub(crate) fn rows(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset, FeedError> {
+pub(crate) fn dataset_of(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset, FeedError> {
     let names = schema.columns();
     if given.columns.len() != names.len() {
         return Err(FeedError::Columns {
@@ -282,7 +278,7 @@ pub(crate) fn rows(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset, Feed
         .enumerate()
         .map(|(row, &millis)| from_millis(millis).ok_or(FeedError::BadTime { row }))
         .collect::<Result<Vec<Timestamp>, FeedError>>()?;
-    let mut columns = vec![Column::new(TIME, ColumnValues::Timestamp(times))];
+    let mut columns = vec![Column::new(TIME_COLUMN, ColumnValues::Timestamp(times))];
     for (&name, &values) in names.iter().zip(given.columns) {
         if values.len() != given.time.len() {
             return Err(FeedError::Length {
@@ -293,7 +289,7 @@ pub(crate) fn rows(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset, Feed
         }
         columns.push(column(name, values));
     }
-    Dataset::new(columns, Some(TIME)).map_err(|error| {
+    Dataset::new(columns, Some(TIME_COLUMN)).map_err(|error| {
         if let DatasetError::KeyNotSorted { row, .. } = error {
             FeedError::OutOfOrder { row }
         } else {
@@ -304,55 +300,66 @@ pub(crate) fn rows(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset, Feed
 
 /// A column of `values`, missing where a value is NaN.
 fn column(name: &str, values: &[f64]) -> Column {
-    let values_vec = ColumnValues::F64(values.to_vec());
+    let f64s = ColumnValues::F64(values.to_vec());
     if values.iter().any(|value| value.is_nan()) {
         let validity = Validity::from_bools(values.iter().map(|value| !value.is_nan()));
-        Column::with_validity(name, values_vec, validity)
+        Column::with_validity(name, f64s, validity)
     } else {
-        Column::new(name, values_vec)
+        Column::new(name, f64s)
     }
 }
 
 /// Checks that `edit` with `given` keeps the rows of `current`, the feed's output, in time order,
 /// and returns the change that makes it.
 ///
+/// Older rows keep only those dated before the feed's first row, as a source that loads older
+/// rows does with [`Dataset::rows_before`] (ADR 0036, ADR 0050): a fetch that overlaps the rows
+/// the feed has adds none of them twice, and rows at the first row's time stay with the rows
+/// the feed has.
+///
 /// # Errors
 ///
-/// [`FeedError::BeforeEnd`] for an append or an update of the last row dated before the rows it
-/// goes after, [`FeedError::AfterStart`] for the first older row dated after the feed's first,
-/// and [`FeedError::NotOneRow`] or [`FeedError::NoLastRow`] for an update of the last row.
-pub(crate) fn change(
+/// [`FeedError::BeforeEnd`] for an append dated before the feed's last row or an update dated
+/// before its second-to-last, and [`FeedError::NotOneRow`] or [`FeedError::NoLastRow`] for an
+/// update of the last row.
+pub(crate) fn checked_change(
     edit: Edit,
     current: Option<&Dataset>,
     given: Dataset,
 ) -> Result<Change, FeedError> {
-    let have = current.map(times).unwrap_or_default();
-    let new = times(&given);
+    let have = current.map(key_times).unwrap_or_default();
+    let new = key_times(&given);
     match edit {
-        Edit::SetData => {}
-        Edit::Append => check_after(have.last(), new)?,
+        Edit::SetData => Ok(edit.change(given)),
+        Edit::Append => {
+            check_after(have.last(), new)?;
+            Ok(edit.change(given))
+        }
         Edit::UpdateLast => {
-            if new.len() != 1 {
-                return Err(FeedError::NotOneRow { found: new.len() });
-            }
-            let Some(before_last) = have.len().checked_sub(1) else {
-                return Err(FeedError::NoLastRow);
-            };
-            check_after(
-                before_last.checked_sub(1).and_then(|row| have.get(row)),
-                new,
-            )?;
+            check_update_last(have, new)?;
+            Ok(edit.change(given))
         }
         Edit::Prepend => {
-            if let Some(first) = have.first() {
-                let fit = new.partition_point(|time| time <= first);
-                if fit < new.len() {
-                    return Err(FeedError::AfterStart { row: fit });
-                }
-            }
+            let older = match have.first() {
+                Some(&first) => given.rows_before(first).unwrap_or(given),
+                None => given,
+            };
+            Ok(edit.change(older))
         }
     }
-    Ok(edit.change(given))
+}
+
+/// Fails unless `new` is one row dated at or after `have`'s second-to-last row, which it goes
+/// after once it replaces the last.
+fn check_update_last(have: &[Timestamp], new: &[Timestamp]) -> Result<(), FeedError> {
+    if new.len() != 1 {
+        return Err(FeedError::NotOneRow { found: new.len() });
+    }
+    let Some(last) = have.len().checked_sub(1) else {
+        return Err(FeedError::NoLastRow);
+    };
+    let second_to_last = last.checked_sub(1).and_then(|row| have.get(row));
+    check_after(second_to_last, new)
 }
 
 /// Fails if the first of `new`, which are in order, is dated before `end`.
@@ -360,20 +367,6 @@ fn check_after(end: Option<&Timestamp>, new: &[Timestamp]) -> Result<(), FeedErr
     match (end, new.first()) {
         (Some(end), Some(first)) if first < end => Err(FeedError::BeforeEnd { row: 0 }),
         (Some(_) | None, Some(_) | None) => Ok(()),
-    }
-}
-
-/// The times of a feed's rows.
-pub(crate) fn times(dataset: &Dataset) -> &[Timestamp] {
-    match dataset.key().map(|key| &key.values) {
-        Some(ColumnValues::Timestamp(times)) => times,
-        Some(
-            ColumnValues::F64(_)
-            | ColumnValues::I64(_)
-            | ColumnValues::Str(_)
-            | ColumnValues::Bool(_),
-        )
-        | None => &[],
     }
 }
 

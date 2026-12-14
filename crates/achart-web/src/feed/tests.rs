@@ -5,12 +5,15 @@ use achart_core::{
     Timestamp,
 };
 
-use super::{Edit, FeedError, FeedNode, FeedSchema, Queue, Rows, TIME, change, rows, times};
+use super::{
+    Edit, FeedError, FeedNode, FeedSchema, Queue, Rows, TIME_COLUMN, checked_change, dataset_of,
+};
+use crate::time::key_times;
 
 /// Points at `times` milliseconds, whose values are `values`.
 fn points(times: &[f64], values: &[f64]) -> Result<Dataset, FeedError> {
     let columns = [values];
-    rows(
+    dataset_of(
         FeedSchema::Points,
         &Rows {
             time: times,
@@ -26,7 +29,7 @@ fn at(times: &[f64]) -> Dataset {
 
 /// The times of `dataset`, in nanoseconds.
 fn nanos(dataset: &Dataset) -> Vec<i64> {
-    times(dataset).iter().map(|time| time.0).collect()
+    key_times(dataset).iter().map(|time| time.0).collect()
 }
 
 #[test]
@@ -43,7 +46,7 @@ fn a_schema_names_its_columns() {
     assert_eq!(
         schema.columns,
         [
-            ColumnSpec::new(TIME, ColumnType::Timestamp),
+            ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp),
             ColumnSpec::new("value", ColumnType::F64)
         ],
         "the time, then the values"
@@ -134,7 +137,7 @@ fn rows_that_dont_fit_the_schema_are_refused() {
         ),
     ];
     for (given, error, case) in cases {
-        assert_eq!(rows(FeedSchema::Points, &given), Err(error), "{case}");
+        assert_eq!(dataset_of(FeedSchema::Points, &given), Err(error), "{case}");
     }
 }
 
@@ -155,7 +158,7 @@ fn bars_take_five_columns() {
         time: &[1.0],
         columns: &columns,
     };
-    let dataset = rows(FeedSchema::Bars, &given).unwrap();
+    let dataset = dataset_of(FeedSchema::Bars, &given).unwrap();
     assert_eq!(
         dataset.schema(),
         FeedSchema::Bars.schema(),
@@ -184,14 +187,14 @@ fn each_call_makes_its_change() {
     ];
     for (edit, expected, case) in cases {
         assert_eq!(
-            change(edit, Some(&have), given.clone()),
+            checked_change(edit, Some(&have), given.clone()),
             Ok(expected),
             "{case}"
         );
     }
     let older = at(&[0.5]);
     assert_eq!(
-        change(Edit::Prepend, Some(&have), older.clone()),
+        checked_change(Edit::Prepend, Some(&have), older.clone()),
         Ok(Change::Revise {
             rows: 0..0,
             with: older
@@ -213,15 +216,15 @@ fn appends_must_come_at_or_after_the_last_row() {
         ),
     ];
     for (times, expected, case) in cases {
-        let found = change(Edit::Append, Some(&have), at(&times)).map(|_| ());
+        let found = checked_change(Edit::Append, Some(&have), at(&times)).map(|_| ());
         assert_eq!(found, expected, "{case}");
     }
     assert!(
-        change(Edit::Append, None, at(&[0.0])).is_ok(),
+        checked_change(Edit::Append, None, at(&[0.0])).is_ok(),
         "a feed without rows takes any"
     );
     assert!(
-        change(Edit::SetData, Some(&have), at(&[0.0])).is_ok(),
+        checked_change(Edit::SetData, Some(&have), at(&[0.0])).is_ok(),
         "setData replaces the rows, so any time goes"
     );
 }
@@ -247,50 +250,66 @@ fn an_update_replaces_the_last_row_with_one_at_or_after_the_one_before() {
         (vec![], Err(FeedError::NotOneRow { found: 0 }), "no row"),
     ];
     for (times, expected, case) in cases {
-        let found = change(Edit::UpdateLast, Some(&have), at(&times)).map(|_| ());
+        let found = checked_change(Edit::UpdateLast, Some(&have), at(&times)).map(|_| ());
         assert_eq!(found, expected, "{case}");
     }
     assert_eq!(
-        change(Edit::UpdateLast, Some(&at(&[5.0])), at(&[0.0])).map(|_| ()),
+        checked_change(Edit::UpdateLast, Some(&at(&[5.0])), at(&[0.0])).map(|_| ()),
         Ok(()),
         "the only row may take any time"
     );
     assert_eq!(
-        change(Edit::UpdateLast, Some(&at(&[])), at(&[1.0])),
+        checked_change(Edit::UpdateLast, Some(&at(&[])), at(&[1.0])),
         Err(FeedError::NoLastRow),
         "no rows"
     );
     assert_eq!(
-        change(Edit::UpdateLast, None, at(&[1.0])),
+        checked_change(Edit::UpdateLast, None, at(&[1.0])),
         Err(FeedError::NoLastRow),
         "no output yet"
     );
 }
 
 #[test]
-fn older_rows_must_come_at_or_before_the_first_row() {
+fn older_rows_keep_only_those_before_the_first_row() {
     let have = at(&[5.0, 6.0]);
     let cases = [
-        (vec![3.0, 4.0], Ok(()), "before it"),
-        (vec![4.0, 5.0], Ok(()), "the last at its time"),
+        (vec![3.0, 4.0], vec![3.0, 4.0], "all before it"),
         (
-            vec![3.0, 4.0, 5.5, 7.0],
-            Err(FeedError::AfterStart { row: 2 }),
-            "the first row after it is named",
+            vec![4.0, 5.0],
+            vec![4.0],
+            "a row at its time stays the feed's",
         ),
         (
-            vec![6.0],
-            Err(FeedError::AfterStart { row: 0 }),
-            "all after it",
+            vec![3.0, 4.0, 5.0, 5.5, 7.0],
+            vec![3.0, 4.0],
+            "a fetch that overlaps the rows the feed has",
         ),
+        (vec![6.0], vec![], "all at or after it"),
     ];
-    for (times, expected, case) in cases {
-        let found = change(Edit::Prepend, Some(&have), at(&times)).map(|_| ());
-        assert_eq!(found, expected, "{case}");
+    for (times, kept, case) in cases {
+        let found = checked_change(Edit::Prepend, Some(&have), at(&times));
+        let expected = Change::Revise {
+            rows: 0..0,
+            with: at(&kept),
+        };
+        assert_eq!(found, Ok(expected), "{case}");
     }
-    assert!(
-        change(Edit::Prepend, Some(&at(&[])), at(&[9.0])).is_ok(),
+    assert_eq!(
+        checked_change(Edit::Prepend, Some(&at(&[])), at(&[9.0])),
+        Ok(Change::Revise {
+            rows: 0..0,
+            with: at(&[9.0])
+        }),
         "a feed without rows takes any"
+    );
+    assert_eq!(
+        checked_change(Edit::Prepend, None, at(&[9.0])),
+        Ok(Change::Revise {
+            rows: 0..0,
+            with: at(&[9.0])
+        }),
+        "a feed without an output yet takes any"
     );
 }
 
@@ -372,10 +391,6 @@ fn errors_name_the_row() {
         (
             FeedError::BeforeEnd { row: 0 },
             "row 0 is dated before the rows the feed has",
-        ),
-        (
-            FeedError::AfterStart { row: 4 },
-            "row 4 is dated after the feed's first row",
         ),
         (
             FeedError::NotOneRow { found: 2 },

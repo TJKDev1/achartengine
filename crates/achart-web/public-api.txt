@@ -24,8 +24,6 @@ impl core::marker::UnsafeUnpin for achart_web::Event
 impl core::panic::unwind_safe::RefUnwindSafe for achart_web::Event
 impl core::panic::unwind_safe::UnwindSafe for achart_web::Event
 pub enum achart_web::FeedError
-pub achart_web::FeedError::AfterStart
-pub achart_web::FeedError::AfterStart::row: usize
 pub achart_web::FeedError::BadTime
 pub achart_web::FeedError::BadTime::row: usize
 pub achart_web::FeedError::BeforeEnd
@@ -120,6 +118,9 @@ impl core::marker::UnsafeUnpin for achart_web::ThemeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_web::ThemeError
 impl core::panic::unwind_safe::UnwindSafe for achart_web::ThemeError
 pub enum achart_web::WebError
+pub achart_web::WebError::BadRange
+pub achart_web::WebError::BadRange::from: f64
+pub achart_web::WebError::BadRange::to: f64
 pub achart_web::WebError::BadSize
 pub achart_web::WebError::BadSize::height: f64
 pub achart_web::WebError::BadSize::width: f64
@@ -128,8 +129,9 @@ pub achart_web::WebError::Feed(achart_web::FeedError)
 pub achart_web::WebError::Graph(alloc::string::String)
 pub achart_web::WebError::Layout(achart_view::panes::LayoutError)
 pub achart_web::WebError::NoSuchFeed(achart_core::graph::NodeId)
-pub achart_web::WebError::NoSuchInput(achart_core::graph::NodeId)
+pub achart_web::WebError::NoSuchNode(achart_core::graph::NodeId)
 pub achart_web::WebError::NoSuchPane(achart_core::series::PaneId)
+pub achart_web::WebError::NoSuchSeries(achart_core::series::SeriesId)
 pub achart_web::WebError::Node(achart_core::graph::NodeError)
 pub achart_web::WebError::SettingsTooLarge
 pub achart_web::WebError::Theme(achart_web::ThemeError)
@@ -259,22 +261,26 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_web::Rows<'a>
 pub struct achart_web::Session
 impl achart_web::Session
 pub const achart_web::Session::TOP_PANE: achart_core::series::PaneId
-pub fn achart_web::Session::add_feed(&mut self, achart_web::FeedSchema, &achart_web::Rows<'_>, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
-pub fn achart_web::Session::add_indicator(&mut self, &str, achart_core::graph::NodeId, &achart_core::settings::Settings, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
-pub fn achart_web::Session::add_pane(&mut self, f64) -> core::result::Result<achart_core::series::PaneId, achart_web::WebError>
-pub fn achart_web::Session::add_series(&mut self, &str, achart_core::graph::NodeId, achart_core::series::PaneId, &achart_core::settings::Settings) -> core::result::Result<achart_core::series::SeriesId, achart_web::WebError>
-pub fn achart_web::Session::append(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
 pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>) -> core::result::Result<Self, achart_web::WebError>
-pub fn achart_web::Session::prepend(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
-pub fn achart_web::Session::set_data(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 pub fn achart_web::Session::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_web::Session::set_mode(&mut self, achart_draw::theme::Mode) -> alloc::vec::Vec<achart_web::ThemeWarning>
+pub fn achart_web::Session::set_range(&mut self, core::option::Option<achart_web::TimeRange>) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 pub fn achart_web::Session::set_reduced_motion(&mut self, bool) -> alloc::vec::Vec<achart_web::ThemeWarning>
 pub fn achart_web::Session::set_size(&mut self, f64, f64) -> core::result::Result<(), achart_web::WebError>
 pub fn achart_web::Session::set_theme(&mut self, &[achart_web::ThemeText<'_>]) -> core::result::Result<alloc::vec::Vec<achart_web::ThemeWarning>, achart_web::WebError>
 pub fn achart_web::Session::set_zone(&mut self, achart_view::zone::ZoneOffsets) -> bool
 pub fn achart_web::Session::theme(&self) -> &achart_draw::theme::Theme
+impl achart_web::Session
+pub fn achart_web::Session::add_feed(&mut self, achart_web::FeedSchema, &achart_web::Rows<'_>, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
+pub fn achart_web::Session::add_indicator(&mut self, &str, achart_core::graph::NodeId, &achart_core::settings::Settings, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
+pub fn achart_web::Session::add_pane(&mut self, f64) -> core::result::Result<achart_core::series::PaneId, achart_web::WebError>
+pub fn achart_web::Session::add_series(&mut self, &str, achart_core::graph::NodeId, achart_core::series::PaneId, &achart_core::settings::Settings) -> core::result::Result<achart_core::series::SeriesId, achart_web::WebError>
+pub fn achart_web::Session::append(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::prepend(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::remove_node(&mut self, achart_core::graph::NodeId, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::remove_series(&mut self, achart_core::series::SeriesId) -> core::result::Result<(), achart_web::WebError>
+pub fn achart_web::Session::set_data(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 pub fn achart_web::Session::update_last(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
 impl achart_web::Session
 pub fn achart_web::Session::input(&mut self, &achart_draw::input::Input) -> achart_web::Reaction
@@ -351,5 +357,6 @@ impl core::marker::UnsafeUnpin for achart_web::TimeRange
 impl core::panic::unwind_safe::RefUnwindSafe for achart_web::TimeRange
 impl core::panic::unwind_safe::UnwindSafe for achart_web::TimeRange
 pub const achart_web::FEED_KIND: &str
-pub const achart_web::TIME: &str
+pub const achart_web::FEED_SETTINGS_VERSION: u32
+pub const achart_web::TIME_COLUMN: &str
 pub fn achart_web::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>

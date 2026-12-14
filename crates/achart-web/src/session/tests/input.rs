@@ -2,11 +2,12 @@ use achart_core::{SeriesId, Timestamp};
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
-    WheelDelta, WheelEvent,
+    TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 
 use super::{MINUTE, bars, candles_and_sma, with_rows};
 use crate::session::Session;
+use crate::session::input::time_range;
 use crate::{Click, CrosshairAt, Event, Reaction, TimeRange};
 
 /// The pointer doing `action` at (`x`, `y`).
@@ -39,10 +40,7 @@ fn series(session: &Session) -> Vec<SeriesId> {
 
 /// The range the session's chart shows, in milliseconds.
 fn shown(session: &Session) -> Option<TimeRange> {
-    session.chart.viewport.map(|viewport| TimeRange {
-        from: crate::time::to_millis(viewport.start()),
-        to: crate::time::to_millis(viewport.end()),
-    })
+    session.chart.viewport.map(time_range)
 }
 
 #[test]
@@ -108,7 +106,14 @@ fn a_drag_pans_and_home_shows_every_row_again() {
         150.0,
     ));
     assert_eq!(released.events, [], "a drag is no click");
+}
 
+#[test]
+fn home_shows_every_row_again() {
+    let (mut session, _, _) = candles_and_sma();
+    session.draw();
+    session.input(&wheel(1.0, 184.0));
+    session.input(&pointer(PointerAction::Moved, bar_x(10.0), 150.0));
     let home = Input::Key(KeyEvent {
         key: Key::Named(NamedKey::Home),
         unmodified: Key::Named(NamedKey::Home),
@@ -116,17 +121,98 @@ fn a_drag_pans_and_home_shows_every_row_again() {
         modifiers: Modifiers::default(),
     });
     let reaction = session.input(&home);
-    assert!(reaction.redraw, "redraw");
+    assert!(reaction.redraw, "Home redraws");
     assert_eq!(
         reaction.events.first(),
         Some(&Event::Range(None)),
-        "every row"
+        "Home reports a range of every row"
+    );
+    assert!(
+        matches!(reaction.events.get(1), Some(Event::Crosshair(Some(_)))),
+        "the row under the pointer changes as the view widens: {:?}",
+        reaction.events
+    );
+    assert_eq!(reaction.events.len(), 2, "{:?}", reaction.events);
+    assert_eq!(shown(&session), None, "the view follows every row");
+    let again = session.input(&home);
+    assert_eq!(again.events, [], "Home again changes nothing");
+}
+
+#[test]
+fn a_range_set_by_the_page_returns_its_events() {
+    let (mut session, feed, _) = candles_and_sma();
+    let range = TimeRange {
+        from: -10.0 * MINUTE,
+        to: 20.0 * MINUTE,
+    };
+    assert_eq!(
+        session.set_range(Some(range)),
+        Ok(vec![
+            Event::Range(Some(range)),
+            Event::Older { feed, before: 0.0 }
+        ]),
+        "the range, and older since it starts before the first row"
+    );
+    assert_eq!(shown(&session), Some(range), "the chart shows it");
+    assert_eq!(
+        session.set_range(Some(range)),
+        Ok(Vec::new()),
+        "the same range again"
     );
     assert_eq!(
-        reaction.events.len(),
-        2,
-        "and the crosshair: {:?}",
-        reaction.events
+        session.set_range(None),
+        Ok(vec![Event::Range(None)]),
+        "every row"
+    );
+    for (from, to, case) in [
+        (2.0, 1.0, "an end before the start"),
+        (1.0, 1.0, "an end at the start"),
+        (f64::NAN, 1.0, "a start that isn't a time"),
+        (1.0, f64::INFINITY, "an end that isn't a time"),
+    ] {
+        let refused = session.set_range(Some(TimeRange { from, to }));
+        assert!(
+            matches!(refused, Err(crate::WebError::BadRange { .. })),
+            "{case}: {refused:?}"
+        );
+    }
+    assert_eq!(shown(&session), None, "a refused range leaves the view");
+}
+
+#[test]
+fn rows_that_leave_the_view_before_the_first_row_ask_for_older_ones() {
+    let (mut session, feed, _) = candles_and_sma();
+    let range = TimeRange {
+        from: -10.0 * MINUTE,
+        to: 20.0 * MINUTE,
+    };
+    session.set_range(Some(range)).unwrap();
+    let appended = with_rows(&bars(30, 1), |rows| session.append(feed, rows, 3.0)).unwrap();
+    assert_eq!(
+        appended,
+        [],
+        "an append keeps the first row, which was asked for"
+    );
+    let replaced = with_rows(&bars(-5, 40), |rows| session.set_data(feed, rows, 4.0)).unwrap();
+    assert_eq!(
+        replaced,
+        [Event::Older {
+            feed,
+            before: -5.0 * MINUTE
+        }],
+        "setData brings a new first row, still inside the view"
+    );
+    let (second, events) = with_rows(&bars(0, 3), |rows| {
+        session.add_feed(super::FeedSchema::Bars, rows, 5.0)
+    })
+    .unwrap();
+    assert_eq!(
+        events,
+        [Event::Older {
+            feed: second,
+            before: 0.0
+        }],
+        "a new feed whose first row is inside the view"
     );
 }
 
@@ -164,11 +250,13 @@ fn the_view_asks_for_older_rows_once_for_each_first_row() {
         "past the first row"
     );
     assert_eq!(drag(&mut session, 100.0, 120.0), [], "asked once");
-    with_rows(&bars(-5, 5), |rows| session.prepend(feed, rows, 9.0)).unwrap();
+    // The view still starts before the rows the prepend brings, so it asks for more at once.
+    let prepended = with_rows(&bars(-5, 5), |rows| session.prepend(feed, rows, 9.0)).unwrap();
+    assert_eq!(prepended, older(-5.0 * MINUTE), "past the new first row");
     assert_eq!(
         drag(&mut session, 100.0, 300.0),
-        older(-5.0 * MINUTE),
-        "past the new first row"
+        [],
+        "asked once for it too"
     );
 }
 
@@ -259,7 +347,7 @@ fn a_press_and_release_in_place_is_a_click() {
 }
 
 #[test]
-fn only_a_move_away_or_leaving_stops_a_click() {
+fn only_a_move_past_the_slop_or_leaving_stops_a_click() {
     let (mut session, _, _) = candles_and_sma();
     session.draw();
     let (x, y) = click_point();
@@ -269,7 +357,21 @@ fn only_a_move_away_or_leaving_stops_a_click() {
             1,
             "a move to the same point",
         ),
-        (pointer(PointerAction::Moved, x + 1.0, y), 0, "a move away"),
+        (
+            pointer(PointerAction::Moved, x + 4.0, y),
+            1,
+            "a move of 4 pixels, the slop",
+        ),
+        (
+            pointer(PointerAction::Moved, x + 3.0, y + 3.0),
+            0,
+            "a move of 4.2 pixels on a slant",
+        ),
+        (
+            pointer(PointerAction::Moved, x, f32::NAN),
+            0,
+            "a move to no point",
+        ),
         (pointer(PointerAction::Left, x, y), 0, "leaving the canvas"),
         (
             pointer(PointerAction::Pressed(Button::Secondary), x, y),
@@ -344,5 +446,126 @@ fn a_missing_value_reads_as_none_at_the_crosshair() {
         values_at(&mut session, 344.0),
         [(id, Some(3.0))],
         "the row after it"
+    );
+}
+
+/// `finger` doing `phase` at (`x`, `y`).
+fn touch(phase: TouchPhase, finger: u64, x: f32, y: f32) -> Input {
+    Input::Touch(TouchEvent {
+        phase,
+        finger,
+        point: Point::new(x, y),
+    })
+}
+
+/// The clicks `touches` make, in order.
+fn taps(session: &mut Session, touches: &[Input]) -> Vec<Event> {
+    touches
+        .iter()
+        .flat_map(|input| session.input(input).events)
+        .filter(|event| matches!(event, Event::Click(_)))
+        .collect()
+}
+
+#[test]
+#[expect(clippy::float_cmp, reason = "the minutes are exact")]
+fn a_lone_finger_lifted_in_place_is_a_click() {
+    let (mut session, _, _) = candles_and_sma();
+    session.draw();
+    let (x, y) = click_point();
+    let tap = [
+        touch(TouchPhase::Started, 1, x, y),
+        touch(TouchPhase::Moved, 1, x + 2.0, y),
+        touch(TouchPhase::Ended, 1, x + 2.0, y),
+    ];
+    let clicks = taps(&mut session, &tap);
+    let [Event::Click(found)] = clicks.as_slice() else {
+        panic!("{clicks:?}");
+    };
+    assert_eq!(found.time, 10.0 * MINUTE, "where the finger touched");
+    let cases = [
+        (
+            vec![
+                touch(TouchPhase::Started, 1, x, y),
+                touch(TouchPhase::Moved, 1, x + 5.0, y),
+                touch(TouchPhase::Ended, 1, x + 5.0, y),
+            ],
+            "a finger that pans",
+        ),
+        (
+            vec![
+                touch(TouchPhase::Started, 1, x, y),
+                touch(TouchPhase::Started, 2, x + 50.0, y),
+                touch(TouchPhase::Ended, 2, x + 50.0, y),
+                touch(TouchPhase::Ended, 1, x, y),
+            ],
+            "two fingers, a pinch",
+        ),
+        (
+            vec![
+                touch(TouchPhase::Started, 1, x, y),
+                touch(TouchPhase::Started, 2, x + 50.0, y),
+                touch(TouchPhase::Ended, 1, x, y),
+                touch(TouchPhase::Ended, 2, x + 50.0, y),
+            ],
+            "two fingers, the first lifted first",
+        ),
+        (
+            vec![
+                touch(TouchPhase::Started, 1, x, y),
+                touch(TouchPhase::Cancelled, 1, x, y),
+                touch(TouchPhase::Ended, 1, x, y),
+            ],
+            "a touch the platform took away",
+        ),
+    ];
+    for (touches, case) in cases {
+        assert_eq!(taps(&mut session, &touches), [], "{case}");
+    }
+    assert_eq!(taps(&mut session, &tap).len(), 1, "a tap again after them");
+}
+
+#[test]
+fn only_the_tapping_finger_ends_a_tap() {
+    let (mut session, _, _) = candles_and_sma();
+    session.draw();
+    let (x, y) = click_point();
+    let other_lifts = [
+        touch(TouchPhase::Started, 1, x, y),
+        touch(TouchPhase::Ended, 2, x, y),
+    ];
+    assert_eq!(
+        taps(&mut session, &other_lifts),
+        [],
+        "another finger lifting, which never touched the chart, isn't the tap"
+    );
+    let first_lifts = [touch(TouchPhase::Ended, 1, x, y)];
+    assert_eq!(
+        taps(&mut session, &first_lifts).len(),
+        1,
+        "the tapping finger lifting still is"
+    );
+}
+
+#[test]
+fn a_finger_doesnt_end_a_button_press() {
+    let (mut session, _, _) = candles_and_sma();
+    session.draw();
+    let (x, y) = click_point();
+    let mixed = [
+        pointer(PointerAction::Pressed(Button::Primary), x, y),
+        touch(TouchPhase::Ended, 1, x, y),
+        pointer(PointerAction::Released(Button::Primary), x, y),
+    ];
+    assert_eq!(taps(&mut session, &mixed).len(), 1, "the button's click");
+    let finger_then_button = [
+        touch(TouchPhase::Started, 1, x, y),
+        pointer(PointerAction::Released(Button::Primary), x, y),
+        touch(TouchPhase::Ended, 1, x, y),
+    ];
+    assert_eq!(
+        taps(&mut session, &finger_then_button),
+        [],
+        "a release that no press began ends the tap"
     );
 }
