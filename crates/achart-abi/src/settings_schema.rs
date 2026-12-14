@@ -538,7 +538,7 @@ pub struct InvalidSetting {
 pub enum Problem {
     /// The schema has a field of this name, but the node's settings don't set it.
     Missing,
-    /// The node's settings set it, but the schema has no field of this name.
+    /// The settings set it, but the schema has no field of this name.
     Unknown,
     /// Its type isn't the one its field holds.
     WrongType {
@@ -592,7 +592,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing => f.write_str("is missing"),
-            Self::Unknown => f.write_str("isn't a setting the plugin takes"),
+            Self::Unknown => f.write_str("isn't in the schema"),
             Self::WrongType { expected } => write!(f, "must be {expected}"),
             Self::IntOutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::F64OutOfRange { min, max } => match (min.is_finite(), max.is_finite()) {

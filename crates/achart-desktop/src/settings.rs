@@ -4,11 +4,11 @@
 //! The app describes its settings with a [`SettingsSchema`], as a plugin does (ADR 0040), and a
 //! plugin's schema comes from its module. [`Preferences::pages`] lists the app's form next to
 //! each plugin's, which a settings screen draws with its own widgets. A setting no page shows,
-//! such as a list of plugin ids that a screen would have to show by name, goes in a schema of
-//! its own that the app reads and writes with [`Preferences::app`] and
-//! [`Preferences::set_app_value`] and doesn't pass to `pages`. A plugin's preferences
-//! are the settings each new node of it starts with: a node keeps its own settings in its
-//! description, which a workspace saves.
+//! such as a list of plugin ids, goes in a schema of its own: the app reads and writes it with
+//! [`app`](Preferences::app) and [`set_app_value`](Preferences::set_app_value) and never passes
+//! that schema to `pages`, so a screen can't show the raw ids. A plugin's preferences are the
+//! settings each new node of it starts with: a node keeps its own settings in its description,
+//! which a workspace saves.
 
 mod file;
 
@@ -178,8 +178,11 @@ impl Preferences {
         resolve(schema, saved.unwrap_or(&Settings::new()))
     }
 
-    /// Saves `settings` as the app's settings of `schema`. The saved settings of fields outside
-    /// it stay, such as those of another of the app's schemas or of a newer version of the app.
+    /// Saves `settings` as the app's settings for `schema`. It writes every field it's given,
+    /// defaults included, so the file holds them from then on; a settings screen that saves
+    /// each change as the user makes it calls [`set_app_value`](Self::set_app_value) for it
+    /// instead. The saved settings of fields outside `schema` stay, such as those of another of
+    /// the app's schemas or of a newer version of the app.
     ///
     /// # Errors
     ///
@@ -204,7 +207,8 @@ impl Preferences {
 
     /// Saves `value` as the app's setting `name`, a field of `schema`, and leaves every other
     /// saved setting as it is. A value equal to the field's default is saved too: the user set
-    /// it. [`reset_app_value`](Self::reset_app_value) takes it out again.
+    /// it. [`reset_app_value`](Self::reset_app_value) takes it out again. Nothing is written if
+    /// the same value is saved already.
     ///
     /// # Errors
     ///
@@ -218,24 +222,22 @@ impl Preferences {
         value: impl Into<Setting>,
     ) -> Result<(), PreferencesError> {
         let value = value.into();
-        let fits = schema
+        schema
             .field(name)
             .ok_or(Problem::Unknown)
-            .and_then(|field| field.check(Some(&value)));
-        if let Err(problem) = fits {
-            return Err(PreferencesError::Invalid(InvalidSettings {
-                invalid: vec![InvalidSetting {
-                    name: name.into(),
-                    problem,
-                }],
-            }));
+            .and_then(|field| field.check(Some(&value)))
+            .map_err(|problem| invalid(name, problem))?;
+        if self.values.app.get(name) == Some(&value) {
+            return Ok(());
         }
+        let app = self.values.app.clone().with(name, value);
         let mut values = self.values.clone();
-        values.app = std::mem::take(&mut values.app).with(name, value);
+        values.app = app;
         self.save(values)
     }
 
     /// Takes the app's setting `name` out of the file, so its field's default applies again.
+    /// `name` needn't be a field of any schema, so a setting the app no longer has can go too.
     /// Nothing is written if it wasn't saved.
     ///
     /// # Errors
@@ -245,15 +247,9 @@ impl Preferences {
         if self.values.app.get(name).is_none() {
             return Ok(());
         }
+        let app = without(&self.values.app, name);
         let mut values = self.values.clone();
-        values.app = self
-            .values
-            .app
-            .iter()
-            .filter(|&(saved, _)| saved != name)
-            .fold(Settings::new(), |app, (saved, value)| {
-                app.with(saved, value.clone())
-            });
+        values.app = app;
         self.save(values)
     }
 
@@ -365,6 +361,26 @@ fn check_id(id: &str) -> Result<(), PreferencesError> {
     } else {
         Err(PreferencesError::InvalidId(id.into()))
     }
+}
+
+/// `settings` without the setting `name`.
+fn without(settings: &Settings, name: &str) -> Settings {
+    settings
+        .iter()
+        .filter(|&(saved, _)| saved != name)
+        .fold(Settings::new(), |kept, (saved, value)| {
+            kept.with(saved, value.clone())
+        })
+}
+
+/// The error for the app's setting `name`, which has `problem`.
+fn invalid(name: &str, problem: Problem) -> PreferencesError {
+    PreferencesError::Invalid(InvalidSettings {
+        invalid: vec![InvalidSetting {
+            name: name.into(),
+            problem,
+        }],
+    })
 }
 
 /// `saved` for `schema`: each setting that fits its field, and the field's default where the

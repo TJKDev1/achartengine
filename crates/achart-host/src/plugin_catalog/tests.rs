@@ -396,7 +396,7 @@ fn check_entry_lists_every_value_that_doesnt_fit() {
     assert_eq!(
         invalid.to_string(),
         "the setting `colour` sets how the node looks, which a catalog may not; the setting \
-         `region` isn't a setting the plugin takes; the setting `symbol` must be a str; the \
+         `region` isn't in the schema; the setting `symbol` must be a str; the \
          setting `minutes` must be from 1 to 1440"
     );
 }

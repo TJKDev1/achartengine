@@ -596,6 +596,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   app's settings, the settings each plugin's new nodes start with, and the key changes in one
   TOML file the user can edit, and lists the forms for a settings screen. The theme is an app
   setting the user switches while the app runs, and T switches it in the demo (#61, ADR 0056).
+- **One app setting at a time:** `Preferences::set_app_value` saves one app setting and
+  `reset_app_value` takes one out, writing nothing when the file already holds what they would
+  write. The rest of `[app]` stays as the user left it, unknown keys included, so a settings
+  screen or an app's own state, such as the source picker's pins, doesn't write every default
+  (#480).
 - **Plugin installs:** `achart-desktop` installs plugins from `.wasm` files into a folder the app
   picks, keeps what the user approved for each, and asks again when an upgrade asks for more.
   `PermissionPrompt` shows what a plugin asks for and confirms live orders on a second screen,
@@ -723,6 +728,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **desktop:** `Preferences::set_app` keeps the saved settings of fields outside the schema it's
+  given, such as those of the app's other schemas or of a newer version of the app, where it
+  used to drop them. It still writes every field of its schema, defaults included (#480).
+- **abi:** an unknown setting reads "isn't in the schema", which fits an app's settings as well
+  as a plugin's, in place of "isn't a setting the plugin takes" (#480).
 - **chart:** `ChartView` fills its area with the background token before it draws, so a chart
   drawn in a theme of its own shows its background (#257, ADR 0060).
 - **abi:** `MAX_HOST_CALL_BYTES` lives in `achart-abi`, so a plugin can check a page against
