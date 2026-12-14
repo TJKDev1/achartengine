@@ -35,7 +35,7 @@ pub(super) fn two_charts() -> Graph {
 }
 
 /// Pane `pane` of `chart`, on axis 0.
-fn on(chart: ChartId, pane: u64) -> Placement {
+pub(super) fn on(chart: ChartId, pane: u64) -> Placement {
     Placement {
         chart,
         pane: PaneId(pane),

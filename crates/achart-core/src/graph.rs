@@ -42,6 +42,7 @@ mod drawings;
 mod error;
 mod history;
 mod layers;
+mod repair;
 mod run;
 mod saved;
 mod series;
@@ -50,6 +51,7 @@ mod wiring;
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
 pub use history::{AbandonError, AppEdit, Walked};
 use history::{Direction, History, InverseEdit};
+pub use repair::{RepairError, Repaired};
 use run::{
     Failure, Inbox, Key, Plan, Update, appends_history, brings_stale_rows, feedback_brings_history,
     input_datasets, keeps_live_rows, key_at, plan, resets,
@@ -851,6 +853,7 @@ impl Graph {
     /// Journals `edit`, and adds `inverse`, the edits that undo it, to the history.
     fn record(&mut self, edit: HostEdit, inverse: Vec<InverseEdit>) {
         self.revised();
+        self.history.note(&edit, &inverse);
         self.edits.push(edit);
         self.history.record(inverse);
     }
@@ -1046,6 +1049,8 @@ impl Graph {
     /// starts over and resets every output. That retry happens once: a node that fails while
     /// starting over, or before changing anything, waits for an input change or a host wake.
     pub fn step(&mut self, now: Timestamp) -> Result<(), Vec<RunError>> {
+        // A repair is for load time: the first step ends the time a repair can start.
+        self.history.repairable = false;
         self.run_step(now, None)
     }
 
@@ -1984,6 +1989,8 @@ mod chart_tests;
 mod layer_tests;
 #[cfg(test)]
 mod owner_tests;
+#[cfg(test)]
+mod repair_tests;
 #[cfg(test)]
 mod series_layer_tests;
 #[cfg(test)]

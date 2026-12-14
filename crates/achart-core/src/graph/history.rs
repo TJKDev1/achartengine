@@ -14,7 +14,8 @@
 //! The journal marks what the history is built from: where each group starts and ends, the
 //! edits each undo and redo made, and where the history was set. A [replay](Graph::replay)
 //! records the edits it makes as the live graph did and follows the marks, so it builds the
-//! same history. A [save](Graph::save) keeps the history, and a load puts it back.
+//! same history. A [save](Graph::save) keeps the history, and a load puts it back. The edits
+//! of a [repair](Graph::begin_repair) after a load leave no step.
 //!
 //! An undo or a redo is made whole or not at all. It builds every node it needs before it makes
 //! any edit, so a factory that fails, or builds a node with other ports than before, leaves the
@@ -29,6 +30,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::{fmt, mem};
 
+use super::repair::Repair;
 use super::saved::{SavedEdit, SavedHistory, SavedNode};
 use super::wiring::{Built, Connection, Signature};
 use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
@@ -60,6 +62,10 @@ impl Graph {
         // So an edit in the group can't be folded into one made before it, which an abandon
         // would then leave made.
         self.history.group.replaced = None;
+        self.history.close_repair_window();
+        if let Some(repair) = &mut self.history.repair {
+            repair.begin_group();
+        }
         self.edits.push(HostEdit::BeginGroup);
     }
 
@@ -67,6 +73,9 @@ impl Graph {
     /// edits leaves no step.
     pub fn end_group(&mut self) {
         self.history.group_starts.pop();
+        if let Some(repair) = &mut self.history.repair {
+            repair.end_group();
+        }
         self.finish_group();
         self.edits.push(HostEdit::EndGroup);
     }
@@ -88,6 +97,19 @@ impl Graph {
     /// [`AbandonError::Untracked`] if the undo limit is 0, so the history kept no edit to take
     /// back. The group ends either way.
     pub fn abandon_group(&mut self, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
+        let abandoned = self.take_back_group(factory);
+        if let Some(repair) = &mut self.history.repair {
+            match abandoned {
+                Ok(()) => repair.abandon_group(),
+                Err(_) => repair.end_group(),
+            }
+        }
+        abandoned
+    }
+
+    /// Ends the innermost group for [`abandon_group`](Self::abandon_group), taking back its
+    /// edits.
+    fn take_back_group(&mut self, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
         let Some(start) = self.history.group_starts.pop() else {
             self.finish_group();
             self.edits.push(HostEdit::EndGroup);
@@ -253,13 +275,14 @@ impl Graph {
     /// Whether [`undo`](Self::undo) has a step to take back, counting an open group.
     #[must_use]
     pub fn can_undo(&self) -> bool {
-        !self.history.group.is_empty() || !self.history.undo.is_empty()
+        self.history.repair.is_none()
+            && (!self.history.group.is_empty() || !self.history.undo.is_empty())
     }
 
     /// Whether [`redo`](Self::redo) has a step to make again.
     #[must_use]
     pub fn can_redo(&self) -> bool {
-        !self.history.redo.is_empty()
+        self.history.repair.is_none() && !self.history.redo.is_empty()
     }
 
     /// Keeps at most `limit` steps to undo and `limit` to redo, dropping the ones furthest
@@ -294,6 +317,9 @@ impl Graph {
         direction: Direction,
         factory: &mut dyn NodeFactory,
     ) -> Result<Walked, UndoError> {
+        if self.history.repair.is_some() {
+            return Ok(Walked::Nothing);
+        }
         let Some(step) = self.history.next_step(direction) else {
             return Ok(Walked::Nothing);
         };
@@ -401,7 +427,11 @@ impl Graph {
 
     /// Sets the history to `history`, and journals it. The drawing, chart and series ids it
     /// names are no longer handed out, as if their drawings, charts and series had been added.
+    /// In a repair, `history` is also the one the repair puts back when it ends.
     pub(super) fn set_history(&mut self, history: SavedHistory) {
+        if let Some(repair) = &mut self.history.repair {
+            repair.set_saved(history.clone());
+        }
         if let Some(top) = history.drawing_ids().max() {
             self.next_drawing = self.next_drawing.max(top.0.saturating_add(1));
         }
@@ -417,9 +447,12 @@ impl Graph {
     }
 
     /// The history as a workspace stores it. An open group's edits so far are the latest step
-    /// to undo.
+    /// to undo. In a repair, it is the history [`end_repair`](Graph::end_repair) would leave.
     pub(super) fn saved_history(&self) -> SavedHistory {
-        self.history.save()
+        match &self.history.repair {
+            Some(repair) => repair.floored(&mut |_| false),
+            None => self.history.save(),
+        }
     }
 }
 
@@ -894,6 +927,11 @@ pub(super) struct History {
     applying: Option<Inverse>,
     /// How many steps `undo` and `redo` each keep.
     limit: usize,
+    /// The open repair, if there is one (ADR 0045).
+    pub(super) repair: Option<Repair>,
+    /// Whether a repair can start: no edit, undo, redo or group has been made outside one
+    /// since the graph was made or loaded.
+    pub(super) repairable: bool,
 }
 
 impl Default for History {
@@ -907,11 +945,37 @@ impl Default for History {
             recorded: 0,
             applying: None,
             limit: DEFAULT_UNDO_LIMIT,
+            repair: None,
+            repairable: true,
         }
     }
 }
 
 impl History {
+    /// Notes `edit`, which was just made, with `inverse`, the edits that take it back: in the
+    /// open repair, or else as an edit that stops a repair from starting.
+    pub(super) fn note(&mut self, edit: &HostEdit, inverse: &[InverseEdit]) {
+        match &mut self.repair {
+            Some(repair) => {
+                let inverse: Vec<SavedEdit> = inverse.iter().map(InverseEdit::to_saved).collect();
+                repair.note(edit, &inverse);
+            }
+            None => self.repairable = false,
+        }
+    }
+
+    /// Stops a repair from starting, after a group made outside one (#465).
+    fn close_repair_window(&mut self) {
+        if self.repair.is_none() {
+            self.repairable = false;
+        }
+    }
+
+    /// How many groups are open.
+    pub(super) fn group_depth(&self) -> usize {
+        self.group_depth
+    }
+
     /// Adds `inverse`, the edits that undo the edit just made.
     pub(super) fn record(&mut self, inverse: Vec<InverseEdit>) {
         if self.applying.is_none() {
@@ -944,7 +1008,7 @@ impl History {
 
     /// The steps as a workspace stores them, with the open group's edits so far as the latest
     /// step to undo.
-    fn save(&self) -> SavedHistory {
+    pub(super) fn save(&self) -> SavedHistory {
         let step = |step: &[InverseEdit]| step.iter().map(InverseEdit::to_saved).collect();
         let mut undo: Vec<Vec<SavedEdit>> = self.undo.iter().map(|edits| step(edits)).collect();
         if !self.group.is_empty() {

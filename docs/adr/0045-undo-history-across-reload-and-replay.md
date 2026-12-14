@@ -1,6 +1,6 @@
 # 0045: The undo history survives a reload and a replay
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version) and [ADR 0065](0065-series-plugins.md) (series edits and app edits)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (the saved history holds chart and settings layer edits and each description's settings version) and [ADR 0065](0065-series-plugins.md) (series edits and app edits), and below for repairs after a load (#465)
 - Date: 2026-12-09
 - Issue: #155
 - Amends: [ADR 0035](0035-workspace-json.md)
@@ -117,3 +117,98 @@ above the highest saved node are reserved, as the ids of removed nodes are.
   `Redo` may wrap them, and nothing else about them changes.
 - The first undo of a loaded step can't detect a factory that builds a node with other ports
   than before the save. The redo it leaves has the ports again, from the live graph.
+
+## Amendment: repairs after a load (#465)
+
+An app often fixes what it loaded before the user does anything. AChart gives each chart saved
+before charts drew series its candles, and shows the graph's charts no window has (achart-app
+#19, #44). Made as ordinary edits, the fix is the first step an undo takes back, so the user's
+first undo after opening makes the candles vanish. The issue offers two shapes:
+
+1. **A repair step passed to `Host::open_workspace`**, made as part of the load, as the
+   conversion of an older file is.
+2. **A repair on `Graph`**: edits made in it change the graph and its revision but leave no
+   step and keep the steps to redo, allowed only before the first edit after the load.
+
+**Decision: option 2.** `Graph::begin_repair` and `Graph::end_repair` bracket the repair. Option 1
+would run the app's code inside the open, before it has the windows the open returns, and
+AChart's repair reads them: it places candles on the charts the windows' layouts show, and on
+their first pane. The app would have to rebuild its windows inside a callback, and every host
+built on `achart-core` without `achart-desktop` would need its own hook. Option 2 is one pair of
+calls on the graph, which every host has, and it works after any load, or on a new graph.
+
+**What a repair does.** Its edits are ordinary host edits: the graph checks them, they change
+the revision, the journal records them, and groups and `abandon_group` work in a repair as
+outside one. While it is open, `undo` and `redo` walk nothing, and `can_undo` and `can_redo` are
+`false`. `end_repair` ends any group still open in it and puts back the history as it was when
+the repair began, journaled as a `SetHistory` mark. A repair that made no edit journals no mark.
+A save in a repair saves the history `end_repair` would leave.
+
+A repair that changes the app's own state too, as AChart's adoption of unshown charts changes
+layouts, ends with `end_repair_with`, which takes a test for the saved steps the app's state no
+longer fits, such as those whose app edits name the layouts it changed. Those count as clashing
+too. The history it leaves is journaled, so a replay never runs the test.
+
+**When a repair may start.** Only at load time: before the first edit, undo, redo, group or step
+made outside a repair since the graph was made or loaded. `begin_repair` refuses one after that
+with `RepairError::Edited`, so an app that adds a source the workspace lacks right after the
+open makes that add inside the repair, or starts the repair first. After an edit the history holds the user's own steps, recorded against the
+graph before the repair, and the repair would land under them. Several repairs can follow each
+other, since a repair's own edits don't count.
+
+**The history's floor.** The saved steps were recorded against the graph without the repair, and
+after it each one is undone or redone on top of it. Most still apply: a step that changes the
+symbol of a chart the repair didn't touch doesn't care that the repair added a series. Some
+don't. Undoing the add of a chart removes it, which fails once the repair has placed a series on
+it, and taking back a symbol change the repair made again would quietly undo the repair. So
+`end_repair` keeps the steps to undo from the latest down to the first that clashes with the
+repair, and the steps to redo from the next up to the first that clashes, and drops the clashing
+step and every step beyond it. The repair becomes the floor of the history: the user can undo
+back to it and no further. `Repaired` says how many steps each side lost, counting those the
+undo limit trims when the history is set.
+
+A step clashes when one of its edits names something the repair named, or removes something the
+repair's edits need: a chart's window, a node's or a series' owner, the chart a series is placed
+on, or a layer's scope. What the repair named covers what its edits name, such as a chart it
+added, changed or removed or a node it connected, and what the edits that take them back name.
+A remove takes back the connections it dropped, and a replace whose ports changed the
+connections downstream it dropped, so a saved disconnect of such a wire clashes too, where
+undoing it would fail. A repair that removed or moved a series also clashes with every saved add
+or move of a series, since those put it at a position in the order the repair changed. A repair
+that made a connection clashes with every saved connection, since one between nodes the repair
+didn't touch could still close a cycle through the repair's. The edits of a group abandoned in
+a repair stop counting once the abandon takes them back. A repair that only adds new
+things, as AChart's does, keeps every step that doesn't remove what it builds on. In AChart that
+is every saved step but the adds of the windows and charts the candles go on, which are the
+oldest steps of a workspace.
+
+A repair's adds of series don't count as reordering. They go after the others, so a saved add
+or move still finds every position it names. A saved move's position now counts the repair's
+series too, so after an undo or a redo of one the order can differ from the one the user saw
+before the save, but nothing fails. Counting the adds would drop every saved series edit after
+AChart's repair.
+
+The check works on names, like the check on load, with the connections a repair's edits dropped
+among them. An undo it misses that still fails clears the history, as `UndoError::Diverged`
+already does.
+
+**The journal and replay.** A replay makes the repair's edits as ordinary edits, recording them
+in its history like a live graph outside a repair, then meets the `SetHistory` mark and sets the
+history the live graph had. So a replay of a session, the load, the repair and the user's edits,
+builds the same graph and the same history, and the journal format doesn't change. A replay has
+no repair of its own, and needs none.
+
+**Ids.** The load sets the saved history first, which reserves every chart, series and drawing id
+it names and every node id it puts a node back in, so a repair hands out ids above them, and a
+replay, which sets the same history at the same point, hands out the same ones. Dropping steps
+at the floor doesn't give their ids back. A reopened workspace's history names only the kept
+steps. A later session may hand out ids the dropped steps named, since nothing names them any
+more.
+
+**Saving after a repair.** The save holds the repaired graph and the floored history, which
+applies on top of it: the next open loads it, its fit check passes, and the user undoes the same
+steps as before the save, down to the same floor.
+
+The rejected option for the floor was keeping the whole saved history. An undo of a step under
+the repair would then fail partway, or take back part of the repair, and the first failure
+would clear every step.

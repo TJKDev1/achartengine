@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// A factory that builds this file's nodes and builds `kind` at settings `version`.
-struct AtVersion {
+pub(super) struct AtVersion {
     kind: &'static str,
     version: u32,
 }
@@ -33,7 +33,7 @@ impl NodeFactory for AtVersion {
 }
 
 /// A factory that builds the jitter at settings version 2.
-fn upgraded() -> AtVersion {
+pub(super) fn upgraded() -> AtVersion {
     AtVersion {
         kind: "jitter",
         version: 2,
@@ -50,7 +50,7 @@ fn jitter_upgraded() -> HistoryDropped {
 }
 
 /// The chain, with an undo history that puts back a removed jitter.
-fn removed_jitter() -> SavedGraph {
+pub(super) fn removed_jitter() -> SavedGraph {
     let (mut graph, [_, jitter, ..]) = chain();
     assert!(graph.remove(jitter));
     graph.save()
