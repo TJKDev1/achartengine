@@ -570,7 +570,7 @@ impl Form {
             };
             match edit {
                 FormEdit::Set { field, value } => {
-                    host.set_layer_value(layer, &field, Some(value))?
+                    host.set_layer_value(layer, &field, Some(value))?;
                 }
                 FormEdit::Reset { field } => host.set_layer_value(layer, &field, None)?,
                 FormEdit::Target(index) => self.target = index,

@@ -42,7 +42,7 @@ fn schema() -> SettingsSchema {
         default: 14,
         min: 1,
         max: 500,
-        step: 1,
+        step: 2,
         slider: None,
         unit: "bars".into(),
     };
@@ -294,6 +294,17 @@ impl App {
     fn texts(&mut self) -> Vec<String> {
         texts(&self.draw().commands)
     }
+
+    /// What a fresh screen draws of the form, leaving this one as it is.
+    fn clone_texts(&self) -> Vec<String> {
+        let form = self.form();
+        let mut screen = self.screen.clone();
+        texts(
+            &screen
+                .draw(&plain(&form), &self.theme, window(), measure())
+                .commands,
+        )
+    }
 }
 
 /// The semantic tree of `form` as `screen` would draw it in the test window, moved into the
@@ -369,6 +380,13 @@ fn each_kind_of_field_gets_its_widget() {
     assert_eq!(role("colour"), Some(Role::TextField), "a text field");
     assert_eq!(role("line"), Some(Role::RadioGroup), "a segmented control");
     assert_eq!(role("name"), None, "advanced, hidden");
+    let mut shown = app.clone_texts();
+    shown.retain(|text| ["Solid", "Dashed", "Dotted"].contains(&text.as_str()));
+    assert_eq!(
+        shown,
+        ["Solid", "Dashed", "Dotted"],
+        "the line styles by name"
+    );
     let swatch = find(&tree, key_of("colour", Part::Swatch).0).map(|node| node.role);
     assert_eq!(swatch, Some(Role::Button), "and a swatch beside it");
     let value = |name: &str| find(&tree, control(name).0).map(|node| node.value.clone());
@@ -425,11 +443,11 @@ fn numbers_switches_and_choices_send_their_value() {
         app.edits,
         [FormEdit::Set {
             field: "period".into(),
-            value: Setting::Int(15),
+            value: Setting::Int(16),
         }],
-        "an arrow steps the number"
+        "an arrow steps the number by its step"
     );
-    assert_eq!(app.settings.get("period"), Some(&Setting::Int(15)));
+    assert_eq!(app.settings.get("period"), Some(&Setting::Int(16)));
 
     app.edits.clear();
     assert_eq!(
@@ -596,6 +614,7 @@ fn tab_moves_through_the_controls_in_order_and_escape_closes() {
 #[test]
 fn the_advanced_switch_shows_the_advanced_fields() {
     let mut app = App::new();
+    assert!(!app.screen.advanced(), "hidden at first");
     assert!(!app.texts().contains(&"Name".to_owned()));
     let edits = app.click(super::ADVANCED);
     assert_eq!(edits, [], "the switch changes no setting");
@@ -603,6 +622,17 @@ fn the_advanced_switch_shows_the_advanced_fields() {
     assert!(
         app.texts().contains(&"Name".to_owned()),
         "the advanced field shows"
+    );
+
+    let mut plain = App::new();
+    for group in &mut plain.schema.groups {
+        group
+            .fields
+            .retain(|field| field.importance != Importance::Advanced);
+    }
+    assert!(
+        !plain.texts().contains(&"Advanced".to_owned()),
+        "no switch without an advanced field"
     );
 }
 
@@ -681,6 +711,10 @@ fn a_layer_shows_its_own_values_with_a_reset_and_the_layers_around_it() {
             "{expected} in {shown:?}"
         );
     }
+    assert!(
+        !shown.contains(&"This one".to_owned()),
+        "a value from above is named once, in its note"
+    );
     let tree = semantic_of(&screen, &context, &theme);
     let resets: Vec<&str> = ["period", "price", "bands"]
         .into_iter()
@@ -863,4 +897,85 @@ fn a_number_comes_back_as_an_integer_within_its_limits() {
     for (value, min, max, int, case) in cases {
         assert_eq!(f64_to_int(value, min, max), int, "{case}");
     }
+}
+
+#[test]
+fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
+    let mut app = App::new();
+    let frame = app.draw();
+    let theme = Theme::default();
+    let panel = panel_rect(&theme, window());
+    let padding = theme.length(achart_draw::theme::LengthToken::LargeSpace);
+    let Some(Command::Clip { offset, rect, .. }) = frame.commands.get(2) else {
+        panic!("the form's widgets in a clip: {:?}", frame.commands.get(2));
+    };
+    assert_eq!(
+        (offset.x, offset.y, rect.width, rect.height),
+        (
+            panel.x + padding,
+            panel.y + padding,
+            panel.width - 2.0 * padding,
+            panel.height - 2.0 * padding
+        )
+    );
+    assert_eq!(frame.text_area, None, "no field has focus");
+    app.click(control("colour"));
+    let frame = app.draw();
+    let tree = app.semantic();
+    let field = find(&tree, control("colour").0).expect("drawn").rect;
+    let area = frame.text_area.expect("the colour field has focus");
+    assert_eq!(
+        (area.field.x, area.field.y, area.field.height),
+        (field.x, field.y, field.height),
+        "in the window's pixels"
+    );
+    assert!(
+        area.caret.x >= field.x && area.caret.y >= field.y,
+        "{area:?}"
+    );
+}
+
+#[test]
+fn the_wheel_and_a_finger_land_where_the_form_is_drawn() {
+    let mut app = App::new();
+    let theme = Theme::default();
+    let inner = inside(&theme, panel_rect(&theme, PhysicalSize::new(800, 300)));
+    let small = PhysicalSize::new(800, 300);
+    let form = SettingsForm::new(&app.schema, &app.settings, app.input.as_ref());
+    let context = plain(&form);
+    let before = app.screen.draw(&context, &theme, small, measure());
+    // Near the bottom right of the form, which is past the form's own size in the window's
+    // pixels, so only a point moved into the form's pixels reaches its scroll area.
+    let corner = Point::new(inner.x + inner.width - 8.0, inner.y + inner.height - 8.0);
+    let wheel = Input::Wheel(achart_draw::input::WheelEvent {
+        point: corner,
+        delta: achart_draw::input::WheelDelta::Lines { x: 0.0, y: -3.0 },
+        modifiers: Modifiers::default(),
+    });
+    let response = app.screen.input(&context, &wheel, &theme, measure());
+    assert!(response.used, "the form scrolls");
+    let after = app.screen.draw(&context, &theme, small, measure());
+    assert_ne!(before, after, "and what it shows moved");
+
+    let mut touched = App::new();
+    touched.draw();
+    let tap = touched.centre(control("bands"));
+    for phase in [
+        achart_draw::input::TouchPhase::Started,
+        achart_draw::input::TouchPhase::Ended,
+    ] {
+        touched.input(&Input::Touch(achart_draw::input::TouchEvent {
+            phase,
+            finger: 1,
+            point: tap,
+        }));
+    }
+    assert_eq!(
+        touched.edits,
+        [FormEdit::Set {
+            field: "bands".into(),
+            value: Setting::Bool(true),
+        }],
+        "a tap on the switch"
+    );
 }

@@ -13,6 +13,12 @@ exclude_re = [
   # Sinks, the visitor test plugin and the catalog test plugin's catalog (`Symbols`) have no
   # outputs, so replacing `outputs` with `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|Symbols|Visitor)>::outputs",
+  # A measurer's boundary at a word's own start is never past the line's width, so taking it
+  # into `pieces` with `<=` changes no piece.
+  'achart-ui/src/layout\.rs:.* replace < with <= in pieces',
+  # A trust screen's control counts as past the column only `SLACK` past it, for the rounding of
+  # the layout's sums, so `>` and `>=` differ only for a control exactly that far past.
+  "achart-desktop/src/trust/layout\\.rs:.* replace > with >= in Panel<'t>::lay",
   # `achart_ui::Rows::key`'s default is `None`, which is what the mutant returns.
   "replace Rows::key -> Option<Key> with None",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another

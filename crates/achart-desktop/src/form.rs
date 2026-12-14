@@ -328,7 +328,7 @@ impl SettingsScreen {
             }
         }
         FormResponse {
-            redraw: response.redraw || !edits.is_empty(),
+            redraw: response.redraw,
             edits,
             used: response.used,
             cursor: response.cursor,
@@ -531,20 +531,19 @@ fn row<'f>(
         control(entry, kept, enabled),
     ];
     let label_of = |index: usize| context.targets.get(index).map(String::as_str);
-    let side = if entry.own {
-        Widget::Button(Button {
+    // A value of the target's own has a reset. One from a layer above it says so below, and
+    // one from a layer below names it.
+    let side = match (entry.own, entry.overridden_by, entry.source) {
+        (true, _, _) => Widget::Button(Button {
             key: key_of(name, Part::Reset),
             label: "Reset".into(),
             kind: ButtonKind::Quiet,
             on_press: editable.then_some(Message::Reset(name)),
-        })
-    } else {
-        match entry.source {
-            Source::Layer(index) if index < context.target => {
-                Widget::styled(label_of(index).unwrap_or_default(), TextStyle::Muted)
-            }
-            Source::Layer(_) | Source::Base => Widget::text(""),
+        }),
+        (false, None, Source::Layer(index)) => {
+            Widget::styled(label_of(index).unwrap_or_default(), TextStyle::Muted)
         }
+        (false, Some(_), _) | (false, None, Source::Base) => Widget::text(""),
     };
     cells.push(side);
     let problem = kept

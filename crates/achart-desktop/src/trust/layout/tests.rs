@@ -486,6 +486,13 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
         (1, 1),
         "a row as tall as the column fills it without passing it"
     );
+    let mut scrolled = Panel::new(&theme, measure(), size(600, 400), 0.0);
+    block(&mut scrolled, column);
+    assert_eq!(
+        blocks(&scrolled.finish(&close)),
+        1,
+        "a row as tall as the column of a list"
+    );
     let mut taller = Panel::new(&theme, measure(), size(600, 400), 0.0);
     block(&mut taller, column + 1.0);
     assert!(
@@ -603,9 +610,18 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
     // With the default lengths and text half its size wide per character: 16 px margins and
     // padding, 8 px gaps, 12 px text on 12 px lines, so 6 px a character, and controls 20 px
     // tall with their label's baseline 13 px down. The column starts at (32, 32) and is 336
-    // px wide, and the footer's buttons sit at y = 248.
-    let theme = Theme::default();
-    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0);
+    // px wide, and the footer's buttons sit at y = 248. A wider focus ring, which the screens
+    // don't draw, moves nothing.
+    for ring in ["2", "5"] {
+        let mut layer = achart_draw::theme::Layer::new("ring");
+        let value = achart_draw::theme::Value::parse(ring).expect("a length");
+        layer.set(LengthToken::FocusWidth, value);
+        lays_out_by_the_lengths(&Theme::default().with(layer));
+    }
+}
+
+fn lays_out_by_the_lengths(theme: &Theme) {
+    let mut panel = Panel::new(theme, &Halves, size(400, 300), 0.0);
     panel.toggle(
         ControlId(5),
         true,
@@ -666,6 +682,42 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
     ];
     assert_eq!(layout(&screen), expected);
     assert!(screen.max_scroll.abs() < f32::EPSILON, "it fits");
+}
+
+#[test]
+fn the_column_ends_a_padding_above_the_footer() {
+    let theme = Theme::default();
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+    // In a window 300 px tall the panel runs from 16 to 284, its column from 32, and its
+    // buttons, 20 px tall, from 248, a padding of 16 above the bottom.
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0);
+    assert!((column_of(&mut panel, &close) - 200.0).abs() < 1e-4);
+    // Buttons that start where the column would leave it no room, and a window a pixel
+    // shorter, whose buttons start above it.
+    let only_buttons = |height| {
+        Panel::new(&theme, &Halves, size(400, height), 0.0)
+            .finish(&close)
+            .controls
+            .len()
+    };
+    assert_eq!(only_buttons(84), 1, "the buttons at the column's top");
+    assert_eq!(only_buttons(83), 0, "the buttons above it");
+}
+
+#[test]
+fn the_note_sits_beside_the_buttons_or_above_them() {
+    let theme = Theme::default();
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+    // The note is 23 characters, 138 px, and the button 46 px with 8 px before it.
+    let footer = |column: u32| {
+        let mut panel = Panel::new(&theme, &Halves, size(column + 64, 400), 0.0);
+        panel.footer(&close).height
+    };
+    assert!((footer(192) - 20.0).abs() < 1e-4, "beside, on one line");
+    assert!(
+        (footer(191) - (12.0 + 4.0 + 20.0)).abs() < 1e-4,
+        "a pixel narrower, a line above"
+    );
 }
 
 #[test]

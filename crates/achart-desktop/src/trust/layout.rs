@@ -27,8 +27,9 @@ const MORE_BELOW: &str = "More below: scroll down";
 const TOO_SMALL: &str = "Make the window larger to see this";
 /// A width wider than any window, for text laid out on one line.
 const ONE_LINE: f32 = 1.0e6;
-/// How far past the column a control may reach before it counts as not fitting, for the
-/// rounding of a layout's sums.
+/// How far past the column a control may reach before it counts as not fitting, and a row
+/// past the column's top or bottom before it counts as out of view, for the rounding of a
+/// layout's sums.
 const SLACK: f32 = 0.01;
 
 /// A trust screen as drawn: its draw commands and the controls a click can hit.
@@ -228,8 +229,8 @@ impl<'t> Panel<'t> {
             || self
                 .rows
                 .iter()
-                .any(|row| row.laid.overflows || row.laid.height > column + SLACK)
-            || (!scrolls && self.next > column + SLACK);
+                .any(|row| row.laid.overflows || row.laid.height > column)
+            || (!scrolls && self.next > column);
         if too_small {
             return self.too_small_screen();
         }
@@ -285,8 +286,9 @@ impl<'t> Panel<'t> {
     }
 
     /// The footer: `buttons` at the column's right, and the note beside them if it fits there
-    /// on one line, or above them otherwise. Buttons wider than the column overflow it. Its height leaves room for the note whether or not
-    /// it shows, so scrolling doesn't move the column's bottom.
+    /// on one line, or above them otherwise. Buttons wider than the column overflow it. Its
+    /// height leaves room for the note whether or not it shows, so scrolling doesn't move the
+    /// column's bottom.
     fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
         let (tree, ids) = button_row(buttons);
         let mut laid = self.lay(&tree, self.width, &ids);
@@ -299,7 +301,7 @@ impl<'t> Panel<'t> {
         laid = shifted(laid, left);
         let beside = left - self.theme.length(LengthToken::MediumSpace);
         let note = self.lay(&note_tree(), beside.max(0.0), &[]);
-        let height = if note.height <= laid.height + SLACK {
+        let height = if note.height <= laid.height {
             laid.height
         } else {
             let above = self.lay(&note_tree(), self.width, &[]);
@@ -345,10 +347,8 @@ impl<'t> Panel<'t> {
 
     /// Adds `tree`, whose controls are `ids` in the order of their keys, as the next row.
     fn row_with(&mut self, tree: &Tree, indent: f32, ids: &[ControlId]) {
-        let mut laid = self.lay(tree, (self.width - indent).max(0.0), ids);
-        if indent > 0.0 {
-            laid = shifted(laid, indent);
-        }
+        let laid = self.lay(tree, (self.width - indent).max(0.0), ids);
+        let laid = shifted(laid, indent);
         let top = self.next;
         self.next += laid.height;
         self.rows.push(Row { laid, top });

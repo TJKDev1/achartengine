@@ -341,6 +341,16 @@ fn a_checkbox_label_wraps_beside_its_mark() {
     let tree = panel.tree();
     let height = tree.children.first().map(|node| node.rect.height);
     assert_eq!(height, Some(24.0), "two lines tall");
+    let mut exact = fixed(|| Widget::checkbox(Key(1), "abcdef ghijk", true, Message::Toggled));
+    // 12 characters, one more than fit beside the mark and its gap.
+    exact.area.width = 16.0 + 66.0;
+    let tree = exact.tree();
+    let height = tree.children.first().map(|node| node.rect.height);
+    assert_eq!(
+        height,
+        Some(24.0),
+        "the mark's width and gap leave 11 characters"
+    );
 }
 
 #[test]
