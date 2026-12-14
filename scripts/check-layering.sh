@@ -97,6 +97,9 @@ declare -A allowed=(
   # theme stack and the state hand-off (ADR 0068). No market crates or plugins; the plugin host
   # joins with its `plugins` feature (#227).
   [achart-web]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-frontend-canvas achart-workspace"
+  # The lite web build's .wasm: the browser host with the series and indicators it compiles in
+  # (ADR 0068). The engine's other types reach it through achart-web.
+  [achart-web-package]="achart-web achart-core achart-series achart-market-series achart-indicators"
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
   [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-series achart-view"
@@ -156,6 +159,7 @@ declare -A forbidden=(
   # The web host may use the browser glue, and nothing that needs a window, a GPU or a native
   # plugin runtime (ADR 0068).
   [achart-web]="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
+  [achart-web-package]="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)

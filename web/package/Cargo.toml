@@ -25,6 +25,12 @@ full = []
 # What it may depend on, and why, is ADR 0068.
 [dependencies]
 achart-core = { path = "../../crates/achart-core", version = "0.0.0" }
+# The SMA and EMA nodes.
+achart-indicators = { path = "../../plugins/indicators", version = "0.0.0" }
+# The candles.
+achart-market-series = { path = "../../plugins/market-series", version = "0.0.0" }
+# The line, area, baseline and histogram.
+achart-series = { path = "../../crates/achart-series", version = "0.0.0" }
 achart-web = { path = "../../crates/achart-web", version = "0.0.0" }
 # Writes the JS glue for the exports and the .d.ts the wrapper compiles against (ADR 0068). The
 # build script runs the wasm-bindgen CLI at this exact version, which Cargo.lock pins.
@@ -32,6 +38,12 @@ wasm-bindgen = "0.2.130"
 # Typed calls on the canvas's 2D context, with only the features the Canvas2d forwarding uses.
 web-sys = { version = "0.3.107", default-features = false, features = [
   "CanvasRenderingContext2d",
-  "HtmlCanvasElement",
   "TextMetrics",
 ] }
+
+[dev-dependencies]
+# Encodes settings as the graph holds them.
+achart-abi = { path = "../../crates/achart-abi" }
+# Reads the draw lists the tests draw, and records canvas calls.
+achart-draw = { path = "../../crates/achart-draw" }
+achart-frontend-canvas = { path = "../../crates/achart-frontend-canvas" }

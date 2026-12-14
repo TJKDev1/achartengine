@@ -1,4 +1,20 @@
 pub mod achart_web
+pub use achart_web::Canvas2d
+pub use achart_web::Clock
+pub use achart_web::DateOrder
+pub use achart_web::Grouping
+pub use achart_web::LineCap
+pub use achart_web::Locale
+pub use achart_web::Mode
+pub use achart_web::NativeSeries
+pub use achart_web::OffsetChange
+pub use achart_web::Point
+pub use achart_web::SeriesInstance
+pub use achart_web::SeriesKinds
+pub use achart_web::TextSize
+pub use achart_web::ZoneError
+pub use achart_web::ZoneOffsets
+pub use achart_web::input
 pub enum achart_web::Event
 pub achart_web::Event::Click(achart_web::Click)
 pub achart_web::Event::Crosshair(core::option::Option<achart_web::CrosshairAt>)
@@ -262,7 +278,9 @@ pub struct achart_web::Session
 impl achart_web::Session
 pub const achart_web::Session::TOP_PANE: achart_core::series::PaneId
 pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
+pub fn achart_web::Session::feed_schema(&self, achart_core::graph::NodeId) -> core::option::Option<achart_web::FeedSchema>
 pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>) -> core::result::Result<Self, achart_web::WebError>
+pub fn achart_web::Session::paint(&mut self, &mut impl achart_frontend_canvas::Canvas2d, f64) -> alloc::vec::Vec<achart_web::Event>
 pub fn achart_web::Session::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_web::Session::set_mode(&mut self, achart_draw::theme::Mode) -> alloc::vec::Vec<achart_web::ThemeWarning>
 pub fn achart_web::Session::set_range(&mut self, core::option::Option<achart_web::TimeRange>) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
@@ -360,3 +378,4 @@ pub const achart_web::FEED_KIND: &str
 pub const achart_web::FEED_SETTINGS_VERSION: u32
 pub const achart_web::TIME_COLUMN: &str
 pub fn achart_web::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
+pub fn achart_web::from_millis(f64) -> core::option::Option<achart_core::column::Timestamp>

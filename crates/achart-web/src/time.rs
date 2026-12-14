@@ -13,7 +13,8 @@ const NANOS_LIMIT: f64 = 9_223_372_036_854_776_000.0;
 ///
 /// A JS time in milliseconds holds 53 bits, so a fraction of a millisecond today keeps about a
 /// quarter of a microsecond; the rounding picks the nearest nanosecond to what it holds.
-pub(crate) fn from_millis(millis: f64) -> Option<Timestamp> {
+#[must_use]
+pub fn from_millis(millis: f64) -> Option<Timestamp> {
     let nanos = (millis * 1e6).round();
     // `contains` is false for NaN.
     if !(-NANOS_LIMIT..NANOS_LIMIT).contains(&nanos) {

@@ -109,6 +109,16 @@ excessive_nesting = "deny"
 lto = "thin"
 codegen-units = 1
 
+# The lite web build's .wasm, which `scripts/build-web.sh` builds (ADR 0068): as small as the
+# compiler makes it, since a page downloads it.
+[profile.web]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
 # Several agent worktrees often build at once on one machine. Full debug info makes every
 # compile and link do more work and grows each worktree's target/ by gigabytes. Line tables keep
 # file and line numbers in panics and backtraces; a debugger shows no local variables, so set

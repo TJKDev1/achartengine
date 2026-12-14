@@ -1,0 +1,157 @@
+//! The locale and time zone a page works out with `Intl` and `Date`, as plain values, turned into
+//! the engine's (ADR 0019, ADR 0068).
+
+use achart_core::Timestamp;
+use achart_web::{Clock, DateOrder, Grouping, Locale, OffsetChange, ZoneOffsets, from_millis};
+
+use crate::value::whole_number;
+
+/// How many strings [`locale`] takes.
+pub(crate) const LOCALE_FIELDS: usize = 27;
+
+/// The locale that `fields` describe, in this order:
+///
+/// - the decimal separator, the group separator, and the grouping, `"none"`, `"thousands"` or
+///   `"indian"`;
+/// - the minus sign, the percent sign, and the suffixes of compact thousands, millions,
+///   billions and trillions;
+/// - what a missing value shows;
+/// - the date order, `"ymd"`, `"mdy"` or `"dmy"`, the date separator and the time separator;
+/// - the am and pm markers of a 12-hour clock, both empty for a 24-hour clock;
+/// - the short names of the months from January to December.
+///
+/// The separators and the minus sign are one character each. Days and months below 10 get a
+/// leading zero if `pad_day_and_month`.
+///
+/// # Errors
+///
+/// A message for the page if there aren't [`LOCALE_FIELDS`] fields or one doesn't fit.
+pub(crate) fn locale(fields: Vec<String>, pad_day_and_month: bool) -> Result<Locale, String> {
+    let found = fields.len();
+    let Ok(fields) = <[String; LOCALE_FIELDS]>::try_from(fields) else {
+        return Err(format!("a locale has {LOCALE_FIELDS} fields, not {found}"));
+    };
+    let [
+        decimal,
+        group,
+        grouping,
+        minus,
+        percent_sign,
+        thousands,
+        millions,
+        billions,
+        trillions,
+        missing,
+        date_order,
+        date_separator,
+        time_separator,
+        am,
+        pm,
+        month_names @ ..,
+    ] = fields;
+    Ok(Locale {
+        decimal_separator: one_char("decimal separator", &decimal)?,
+        group_separator: one_char("group separator", &group)?,
+        grouping: grouping_of(&grouping)?,
+        minus_sign: one_char("minus sign", &minus)?,
+        percent_sign,
+        compact_suffixes: [thousands, millions, billions, trillions],
+        missing,
+        date_order: date_order_of(&date_order)?,
+        date_separator: one_char("date separator", &date_separator)?,
+        pad_day_and_month,
+        time_separator: one_char("time separator", &time_separator)?,
+        clock: clock_of(am, pm),
+        month_names,
+    })
+}
+
+/// The zone whose UTC offset is `initial_seconds`, changing to `offsets[i]` seconds at
+/// `times[i]`, milliseconds since the Unix epoch.
+///
+/// # Errors
+///
+/// A message for the page if `times` and `offsets` differ in length, a time isn't one the chart
+/// can show, an offset isn't a whole number of seconds, or the zone refuses the offsets, as
+/// [`ZoneOffsets::new`] does.
+pub(crate) fn zone(
+    initial_seconds: f64,
+    times: &[f64],
+    offsets: &[f64],
+) -> Result<ZoneOffsets, String> {
+    if times.len() != offsets.len() {
+        return Err(format!(
+            "a zone has as many offsets as times of change, not {} and {}",
+            offsets.len(),
+            times.len()
+        ));
+    }
+    let changes = times
+        .iter()
+        .zip(offsets)
+        .map(|(&millis, &seconds)| {
+            Ok(OffsetChange {
+                at: time_of(millis)?,
+                offset_seconds: seconds_of(seconds)?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    ZoneOffsets::new(seconds_of(initial_seconds)?, changes).map_err(|error| error.to_string())
+}
+
+/// The one character of `text`, the locale's `field`.
+fn one_char(field: &str, text: &str) -> Result<char, String> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(only), None) => Ok(only),
+        (None | Some(_), _) => Err(format!("a locale's {field} is one character, not `{text}`")),
+    }
+}
+
+/// The grouping `name` names.
+fn grouping_of(name: &str) -> Result<Grouping, String> {
+    match name {
+        "none" => Ok(Grouping::None),
+        "thousands" => Ok(Grouping::Thousands),
+        "indian" => Ok(Grouping::Indian),
+        other => Err(format!(
+            "a locale's grouping is `none`, `thousands` or `indian`, not `{other}`"
+        )),
+    }
+}
+
+/// The date order `name` names.
+fn date_order_of(name: &str) -> Result<DateOrder, String> {
+    match name {
+        "ymd" => Ok(DateOrder::YearMonthDay),
+        "mdy" => Ok(DateOrder::MonthDayYear),
+        "dmy" => Ok(DateOrder::DayMonthYear),
+        other => Err(format!(
+            "a locale's date order is `ymd`, `mdy` or `dmy`, not `{other}`"
+        )),
+    }
+}
+
+/// A 12-hour clock with the markers `am` and `pm`, or a 24-hour clock if both are empty.
+fn clock_of(am: String, pm: String) -> Clock {
+    if am.is_empty() && pm.is_empty() {
+        Clock::TwentyFourHour
+    } else {
+        Clock::TwelveHour { am, pm }
+    }
+}
+
+/// The time `millis` milliseconds after the Unix epoch.
+fn time_of(millis: f64) -> Result<Timestamp, String> {
+    from_millis(millis).ok_or_else(|| format!("{millis} isn't a time a zone can change at"))
+}
+
+/// `seconds` as a UTC offset in whole seconds.
+fn seconds_of(seconds: f64) -> Result<i32, String> {
+    whole_number(seconds)
+        .and_then(|whole| i32::try_from(whole).ok())
+        .ok_or_else(|| format!("a UTC offset is a whole number of seconds, not {seconds}"))
+}
+
+#[cfg(test)]
+mod tests;

@@ -10,6 +10,7 @@ use achart_core::{
     ChartId, ChartState, Graph, NodeFactory, NodeId, PaneId, Settings, Timestamp, WindowId,
 };
 use achart_draw::theme::{Mode, Theme};
+use achart_frontend_canvas::{Canvas2d, Surface};
 use achart_view::{Area, Chart, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
 
 use crate::WebError;
@@ -140,6 +141,13 @@ impl Session {
         Ok(())
     }
 
+    /// The schema of feed `feed`, which says what columns its rows have, or `None` if the
+    /// session has no such feed.
+    #[must_use]
+    pub fn feed_schema(&self, feed: NodeId) -> Option<FeedSchema> {
+        self.feeds.get(&feed).map(|state| state.schema)
+    }
+
     /// Shows `range`, or every row with `None`, as `setRange` does, and returns the events it
     /// caused: the range if it changed, and older if the view now reaches a feed's first row.
     ///
@@ -222,6 +230,21 @@ impl Session {
             problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
         );
         Redraw { commands, events }
+    }
+
+    /// Draws the chart onto `canvas`, the page's canvas at `ratio` device pixels per CSS pixel,
+    /// as [`draw`](Self::draw) gives it and in the session's theme, and returns the events
+    /// drawing it caused. A ratio that isn't a finite number above 0 draws nothing, as
+    /// [`achart_frontend_canvas::draw`] says.
+    pub fn paint(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Vec<Event> {
+        let Redraw { commands, events } = self.draw();
+        let surface = Surface {
+            width: self.area.x.end,
+            height: self.area.y.end,
+            ratio,
+        };
+        achart_frontend_canvas::draw(&commands, &self.theme, surface, canvas);
+        events
     }
 
     /// Steps the graph at the page's time `now`, or a nanosecond after the last step if that

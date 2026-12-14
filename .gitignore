@@ -8,3 +8,4 @@
 .vscode/
 /mutants.out*
 /spikes/*/target
+/web/dist

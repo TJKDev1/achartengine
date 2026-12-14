@@ -5,6 +5,7 @@ use achart_core::{
 };
 use achart_draw::theme::{ColorToken, Mode, MotionToken};
 use achart_draw::{Color, Command, Paint};
+use achart_frontend_canvas::{Recorder, Surface};
 use achart_indicators::Sma;
 use achart_market_series::Candles;
 use achart_series::{Line, Series};
@@ -249,6 +250,57 @@ fn rows_reach_a_draw_list_of_candles_and_an_sma() {
         })
         .collect();
     assert_eq!(lines, [26], "the SMA's line, a point for each average");
+}
+
+#[test]
+fn a_feed_tells_its_schema() {
+    let (mut session, feed, sma) = candles_and_sma();
+    let gone = removed_feed(&mut session, 3.0);
+    let rows = Rows {
+        time: &[0.0],
+        columns: &[&[1.0]],
+    };
+    let (points, _) = session.add_feed(FeedSchema::Points, &rows, 4.0).unwrap();
+    assert_eq!(session.feed_schema(feed), Some(FeedSchema::Bars), "bars");
+    assert_eq!(
+        session.feed_schema(points),
+        Some(FeedSchema::Points),
+        "points"
+    );
+    assert_eq!(session.feed_schema(sma), None, "an indicator");
+    assert_eq!(session.feed_schema(gone), None, "a removed feed");
+}
+
+#[test]
+fn paint_draws_the_frame_on_a_canvas_and_returns_its_events() {
+    let (mut session, feed, _) = candles_and_sma();
+    let missing = Settings::new().with("column", "missing");
+    session
+        .add_series(LINE, feed, Session::TOP_PANE, &missing)
+        .unwrap();
+    let mut canvas = Recorder::default();
+    let events = session.paint(&mut canvas, 2.0);
+    assert!(
+        matches!(events.as_slice(), [Event::Error(_)]),
+        "the line of a column the bars lack: {events:?}"
+    );
+    let mut expected = Recorder::default();
+    let surface = Surface {
+        width: 400.0,
+        height: 300.0,
+        ratio: 2.0,
+    };
+    let commands = session.draw().commands;
+    achart_frontend_canvas::draw(&commands, session.theme(), surface, &mut expected);
+    assert!(
+        expected.calls.len() > 2,
+        "the frame draws candles: {:?}",
+        expected.calls
+    );
+    assert_eq!(
+        canvas.calls, expected.calls,
+        "the session's list on a canvas of its size, at the ratio given"
+    );
 }
 
 #[test]
