@@ -757,3 +757,11 @@ fn errors_say_what_went_wrong() {
         "the request is too large for the ABI"
     );
 }
+
+#[test]
+fn services_show_whether_they_take_shell_calls() {
+    let services = HostServices::new(Logs::new(), Grants::default());
+    assert!(format!("{services:?}").contains("shell: None"));
+    let shell = services.with_shell(Rc::new(RefCell::new(Recorder::default())));
+    assert!(format!("{shell:?}").contains("shell: Some(Actions)"));
+}
