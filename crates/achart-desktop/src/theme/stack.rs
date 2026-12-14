@@ -6,9 +6,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use achart_draw::theme::{
-    BuiltIn, FileError, Layer, Mode, Modes, MotionToken, Theme, ThemeFile, Value,
-};
+use achart_draw::theme::{BuiltIn, FileError, Layer, Mode, Modes, Theme, ThemeFile};
 
 use super::Appearance;
 use crate::settings::read_at_most;
@@ -173,7 +171,7 @@ impl ThemeStack {
             all.extend(layers);
         }
         if self.options.reduced_motion {
-            all.push(still());
+            all.push(Layer::reduced_motion());
         }
         Theme::from_layers(self.mode, all)
     }
@@ -268,17 +266,6 @@ fn read(path: &Path, name: &str) -> Result<ThemeFile, FileProblem> {
     };
     let text = String::from_utf8(bytes).map_err(|_not_utf8| FileProblem::NotText)?;
     ThemeFile::parse(name, &text).map_err(FileProblem::Invalid)
-}
-
-/// The layer that stops motion: every duration 0.
-fn still() -> Layer {
-    let mut layer = Layer::new("Reduced motion");
-    if let Ok(zero) = Value::try_from(0.0) {
-        for token in MotionToken::ALL {
-            layer.set(token, zero.clone());
-        }
-    }
-    layer
 }
 
 /// A theme file the stack left out, and why ([`ThemeStack::problems`]).

@@ -463,6 +463,20 @@ impl Layer {
         base::color_blind()
     }
 
+    /// The layer a host puts on top of all the others while the user asks for reduced motion,
+    /// called `Reduced motion`: every duration 0, whatever the layers below set (ADR 0060).
+    #[must_use]
+    pub fn reduced_motion() -> Self {
+        let mut layer = Self::new("Reduced motion");
+        // 0 is finite, so it is always a value.
+        if let Ok(zero) = Value::try_from(0.0) {
+            for token in MotionToken::ALL {
+                layer.set(token, zero.clone());
+            }
+        }
+        layer
+    }
+
     /// Sets `token` to `value` in both modes.
     pub fn set(&mut self, token: impl Into<Token>, value: impl Into<Value>) {
         self.values.insert(token.into(), value.into());

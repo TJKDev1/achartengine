@@ -112,6 +112,19 @@ pub struct ChartView {
     hovered: Option<Hit>,
 }
 
+/// What lies under a point of a chart's plot, from [`ChartView::point_at`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlotPoint {
+    /// The time of the row the crosshair snaps to at the point, or the time under the point
+    /// while the chart has no series to snap to.
+    pub time: Timestamp,
+    /// The pane under the point.
+    pub pane: PaneId,
+    /// The value at the point on the first axis of the pane that has a scale, which it gets
+    /// once a series on it has rows, or `None` in a pane without one.
+    pub value: Option<f64>,
+}
+
 /// A placement of a series on a chart: which series, in which pane, on which axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Placed {
@@ -486,6 +499,64 @@ impl ChartView {
         Ok(self
             .crosshair(graph_chart, chart, &plot)
             .map(|crosshair| crosshair.time))
+    }
+
+    /// What lies under `point` on the chart drawn in `area`: the time the crosshair snaps to, the
+    /// pane, and the value on that pane's first axis that has a scale. `None` when the point is
+    /// off the plot or the chart has no rows. A host reads it for a click.
+    ///
+    /// `chart` is the graph's chart's id with its state in the layout. The axes fit what the
+    /// series bound, so `series` must have run
+    /// [`before_frame`](SeriesInstances::before_frame) for the graph as it is.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn point_at(
+        &self,
+        (graph, series): (&Graph, &SeriesInstances),
+        (id, chart): (ChartId, &Chart),
+        area: Area,
+        point: Point,
+    ) -> Result<Option<PlotPoint>, ChartError> {
+        let graph_chart = GraphChart { graph, chart: id };
+        let pixels = plot_pixels(area, chart.panes.panes());
+        let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
+            return Ok(None);
+        };
+        let (px, py) = (f64::from(point.x), f64::from(point.y));
+        // `contains` is false for NaN.
+        if !(plot.x.min()..=plot.x.max()).contains(&px) {
+            return Ok(None);
+        }
+        let Some((pane, span)) = pane_under(chart, py, plot.y) else {
+            return Ok(None);
+        };
+        let reading = Reading {
+            graph,
+            series,
+            chart: id,
+        };
+        let shown = PaneScales::new(reading, pane, span, &plot);
+        let value = pane
+            .axes
+            .iter()
+            .find_map(|axis| scale_of(&shown.scales, axis.id))
+            .map(|scale| scale.value_at(py));
+        let under = plot.scale.time_at(px);
+        let time = self
+            .snapped(graph_chart, chart)
+            .and_then(|(_, snapped)| main_times(graph, snapped))
+            .and_then(|times| {
+                let x = plot.viewport.x_scale(plot.x).ok()?;
+                Crosshair::at_time(&x, under, times, Snap::ToRow)
+            })
+            .map_or(under, |crosshair| crosshair.time);
+        Ok(Some(PlotPoint {
+            time,
+            pane: pane.id,
+            value,
+        }))
     }
 
     /// Follows the crosshair of a linked chart at `time`, or stops following with `None`, and
@@ -1074,6 +1145,17 @@ fn session_scale(
         Err(ScaleError::EmptyDomain) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The pane of `chart` under pixel `y` of a plot down `pixels`, and its span there. As
+/// `PaneLayout::pane_at`, an edge two panes share belongs to the one listed first.
+fn pane_under(chart: &Chart, y: f64, pixels: Span) -> Option<(&Pane, Span)> {
+    chart
+        .panes
+        .panes()
+        .iter()
+        .zip(chart.panes.pane_spans(pixels))
+        .find(|(_, span)| (span.min()..=span.max()).contains(&y))
 }
 
 /// The y scale of `axis` among `scales`.

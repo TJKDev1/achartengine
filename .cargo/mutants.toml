@@ -6,10 +6,10 @@
 cap_lints = true
 
 exclude_re = [
-  # Sources, catalogs and the visitor, panel and form test plugins have no inputs, so replacing `inputs` with
-  # `vec![]` returns the same empty list and no test can tell. Add a node here only when its
-  # `inputs` is `Vec::new()`.
-  "<impl Node for (Bars|Clicker|Counter|CsvBars|Fetcher|Form|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor|Walk)>::inputs",
+  # Sources, catalogs, the web host's feeds and the visitor, panel and form test plugins have no
+  # inputs, so replacing `inputs` with `vec![]` returns the same empty list and no test can tell.
+  # Add a node here only when its `inputs` is `Vec::new()`.
+  "<impl Node for (Bars|Clicker|Counter|CsvBars|FeedNode|Fetcher|Form|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor|Walk)>::inputs",
   # Sinks, the visitor test plugin and the catalog test plugin's catalog (`Symbols`) have no
   # outputs, so replacing `outputs` with `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|Symbols|Visitor)>::outputs",

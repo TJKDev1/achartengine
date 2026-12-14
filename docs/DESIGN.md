@@ -159,6 +159,7 @@ The crate's `input` module holds the events going the other way, from a frontend
 ### 4.8 Web host (`achart-web`)
 - The browser's counterpart of the desktop host ([ADR 0068](adr/0068-lite-web-build.md)). `achart-web-package` in `web/` builds it into a `.wasm` with the series and indicators compiled in, and a hand-written TypeScript wrapper (`createChart`) is its public API. The **lite build** has no plugin host; the **full build** is the same crate with the plugin host on `achart-host-browser`, which runs plugins on the browser's `WebAssembly` API.
 - Rows come from the page through **feeds**, native source nodes: the host queues the page's rows and wakes the node to emit them. Themes are theme files, the desktop's format. The chart's input handling and drawing are `achart-chart`'s, shared with the desktop host.
+- `Session` holds the host in plain Rust. Its graph keeps no undo history and no journal, and steps at the page's time after each call, never back. Feeds check that rows stay in time order before they queue them, and each call returns the events it caused instead of calling into the page.
 - The **way up**: when a page on the lite build adds a plugin, the wrapper loads the full build, moves the chart's state across as `workspace.json` plus each feed's rows, and drops the lite build, so the page keeps its code and its chart. The npm release waits until this works.
 
 ## 5. Data model

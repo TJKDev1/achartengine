@@ -64,6 +64,7 @@ pub const fn achart_chart::ChartView::hovered(&self) -> core::option::Option<ach
 pub fn achart_chart::ChartView::input(&mut self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &mut achart_view::layout::Chart), &achart_draw::input::Input, achart_chart::Size) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, (achart_core::chart::ChartId, &mut achart_view::layout::Chart), &achart_draw::input::Input, achart_view::layout::Area) -> core::result::Result<bool, achart_chart::ChartError>
 pub fn achart_chart::ChartView::new() -> Self
+pub fn achart_chart::ChartView::point_at(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area, achart_draw::Point) -> core::result::Result<core::option::Option<achart_chart::PlotPoint>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::sessions(&self) -> core::option::Option<&achart_view::session::Sessions>
 pub fn achart_chart::ChartView::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_chart::ChartView::set_sessions(&mut self, alloc::vec::Vec<achart_view::session::Session>) -> core::result::Result<(), achart_view::session::SessionError>
@@ -105,6 +106,27 @@ impl core::marker::Unpin for achart_chart::NativeSeries
 impl core::marker::UnsafeUnpin for achart_chart::NativeSeries
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_chart::NativeSeries
 impl !core::panic::unwind_safe::UnwindSafe for achart_chart::NativeSeries
+pub struct achart_chart::PlotPoint
+pub achart_chart::PlotPoint::pane: achart_core::series::PaneId
+pub achart_chart::PlotPoint::time: achart_core::column::Timestamp
+pub achart_chart::PlotPoint::value: core::option::Option<f64>
+impl core::clone::Clone for achart_chart::PlotPoint
+pub fn achart_chart::PlotPoint::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_chart::PlotPoint
+pub fn achart_chart::PlotPoint::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::PlotPoint
+pub fn achart_chart::PlotPoint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::PlotPoint
+impl core::marker::StructuralPartialEq for achart_chart::PlotPoint
+impl core::marker::Forget for achart_chart::PlotPoint
+impl core::marker::Freeze for achart_chart::PlotPoint
+impl core::marker::Move for achart_chart::PlotPoint
+impl core::marker::Send for achart_chart::PlotPoint
+impl core::marker::Sync for achart_chart::PlotPoint
+impl core::marker::Unpin for achart_chart::PlotPoint
+impl core::marker::UnsafeUnpin for achart_chart::PlotPoint
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::PlotPoint
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::PlotPoint
 pub struct achart_chart::SeriesInstances
 impl achart_chart::SeriesInstances
 pub fn achart_chart::SeriesInstances::before_frame(&mut self, &mut achart_core::graph::Graph, &mut dyn achart_chart::SeriesKinds, &[achart_core::chart::ChartId])

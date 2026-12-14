@@ -1,0 +1,99 @@
+//! Why a session refused a call.
+
+use std::fmt;
+
+use achart_core::{ConnectError, NodeError, NodeId, PaneId, SeriesId};
+use achart_view::LayoutError;
+
+use crate::feed::FeedError;
+use crate::theme::ThemeError;
+
+/// Why a [`Session`](crate::Session) refused a call. The session is as it was before the call.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebError {
+    /// A feed refused the rows.
+    Feed(FeedError),
+    /// No feed has this id.
+    NoSuchFeed(NodeId),
+    /// The graph has no node with this id, to read from or to remove.
+    NoSuchNode(NodeId),
+    /// The graph has no series with this id.
+    NoSuchSeries(SeriesId),
+    /// The package compiles in no node or series of this kind. A plugin's kind needs the full
+    /// engine (ADR 0068).
+    UnknownKind(String),
+    /// The package's factory refused to build the node, such as for settings that don't fit.
+    Node(NodeError),
+    /// The node can't read the input, such as an indicator whose input lacks its column.
+    Connect(ConnectError),
+    /// The chart has no pane with this id.
+    NoSuchPane(PaneId),
+    /// The chart can't take another pane of this height.
+    Layout(LayoutError),
+    /// The settings are too large to encode.
+    SettingsTooLarge,
+    /// A range's times aren't ones the chart can show, or its end isn't after its start.
+    BadRange {
+        /// The start given, in milliseconds since the Unix epoch.
+        from: f64,
+        /// The end given.
+        to: f64,
+    },
+    /// A size isn't a finite number of pixels, at least 0.
+    BadSize {
+        /// The width given.
+        width: f64,
+        /// The height given.
+        height: f64,
+    },
+    /// The theme layers were refused.
+    Theme(ThemeError),
+    /// The graph refused an edit the session made, in its words.
+    Graph(String),
+}
+
+impl fmt::Display for WebError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Feed(error) => write!(f, "{error}"),
+            Self::NoSuchFeed(node) => write!(f, "{node} isn't a feed of this chart"),
+            Self::NoSuchNode(node) => write!(f, "the chart has no {node}"),
+            Self::NoSuchSeries(series) => write!(f, "the chart has no {series}"),
+            Self::UnknownKind(kind) => write!(
+                f,
+                "the chart has no kind `{kind}` built in; a plugin's kind needs the full engine"
+            ),
+            Self::Node(error) => write!(f, "couldn't build the node: {error}"),
+            Self::Connect(error) => write!(f, "{error}"),
+            Self::NoSuchPane(pane) => write!(f, "the chart has no pane {}", pane.0),
+            Self::Layout(error) => write!(f, "{error}"),
+            Self::SettingsTooLarge => f.write_str("the settings are too large"),
+            Self::BadRange { from, to } => write!(
+                f,
+                "a chart can't show {from} to {to}: the times are milliseconds since the Unix \
+                 epoch in the years 1677 to 2262, and the end comes after the start"
+            ),
+            Self::BadSize { width, height } => write!(
+                f,
+                "a chart can't be {width} by {height} pixels: a size is a finite number, at \
+                 least 0"
+            ),
+            Self::Theme(error) => write!(f, "{error}"),
+            Self::Graph(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for WebError {}
+
+impl From<FeedError> for WebError {
+    fn from(error: FeedError) -> Self {
+        Self::Feed(error)
+    }
+}
+
+impl From<ThemeError> for WebError {
+    fn from(error: ThemeError) -> Self {
+        Self::Theme(error)
+    }
+}

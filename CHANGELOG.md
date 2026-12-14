@@ -310,6 +310,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **web:** the `achart-web` crate, with `Session`, the `achart.feed` source node, and theme
+  stacks read from theme-file text (#345, ADR 0068).
+- **chart:** `ChartView::point_at`, what lies under a point of the plot, for a click (#345).
+- **draw:** `Layer::reduced_motion`, the layer that sets every duration to 0, which the
+  desktop host's theme stack and the web host share (#345).
 - **desktop:** `layout_edit_windows` gives the windows an app edit of the `Windows` lays out,
   reading every tag the crate wrote and giving `None` for other bytes, so an app that repairs a
   workspace at load finds the saved steps to drop with `end_repair_with` without parsing the

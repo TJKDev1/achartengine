@@ -1,0 +1,362 @@
+pub mod achart_web
+pub enum achart_web::Event
+pub achart_web::Event::Click(achart_web::Click)
+pub achart_web::Event::Crosshair(core::option::Option<achart_web::CrosshairAt>)
+pub achart_web::Event::Error(alloc::string::String)
+pub achart_web::Event::Older
+pub achart_web::Event::Older::before: f64
+pub achart_web::Event::Older::feed: achart_core::graph::NodeId
+pub achart_web::Event::Range(core::option::Option<achart_web::TimeRange>)
+impl core::clone::Clone for achart_web::Event
+pub fn achart_web::Event::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::Event
+pub fn achart_web::Event::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::Event
+pub fn achart_web::Event::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::Event
+impl core::marker::Forget for achart_web::Event
+impl core::marker::Freeze for achart_web::Event
+impl core::marker::Move for achart_web::Event
+impl core::marker::Send for achart_web::Event
+impl core::marker::Sync for achart_web::Event
+impl core::marker::Unpin for achart_web::Event
+impl core::marker::UnsafeUnpin for achart_web::Event
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::Event
+impl core::panic::unwind_safe::UnwindSafe for achart_web::Event
+pub enum achart_web::FeedError
+pub achart_web::FeedError::BadTime
+pub achart_web::FeedError::BadTime::row: usize
+pub achart_web::FeedError::BeforeEnd
+pub achart_web::FeedError::BeforeEnd::row: usize
+pub achart_web::FeedError::Columns
+pub achart_web::FeedError::Columns::expected: usize
+pub achart_web::FeedError::Columns::found: usize
+pub achart_web::FeedError::Dataset(achart_core::dataset::DatasetError)
+pub achart_web::FeedError::Length
+pub achart_web::FeedError::Length::column: &'static str
+pub achart_web::FeedError::Length::found: usize
+pub achart_web::FeedError::Length::rows: usize
+pub achart_web::FeedError::NoLastRow
+pub achart_web::FeedError::NotOneRow
+pub achart_web::FeedError::NotOneRow::found: usize
+pub achart_web::FeedError::OutOfOrder
+pub achart_web::FeedError::OutOfOrder::row: usize
+impl core::clone::Clone for achart_web::FeedError
+pub fn achart_web::FeedError::clone(&self) -> Self
+impl core::cmp::Eq for achart_web::FeedError
+impl core::cmp::PartialEq for achart_web::FeedError
+pub fn achart_web::FeedError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_web::FeedError> for achart_web::WebError
+pub fn achart_web::WebError::from(achart_web::FeedError) -> Self
+impl core::error::Error for achart_web::FeedError
+impl core::fmt::Debug for achart_web::FeedError
+pub fn achart_web::FeedError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_web::FeedError
+pub fn achart_web::FeedError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::FeedError
+impl core::marker::Forget for achart_web::FeedError
+impl core::marker::Freeze for achart_web::FeedError
+impl core::marker::Move for achart_web::FeedError
+impl core::marker::Send for achart_web::FeedError
+impl core::marker::Sync for achart_web::FeedError
+impl core::marker::Unpin for achart_web::FeedError
+impl core::marker::UnsafeUnpin for achart_web::FeedError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::FeedError
+impl core::panic::unwind_safe::UnwindSafe for achart_web::FeedError
+pub enum achart_web::FeedSchema
+pub achart_web::FeedSchema::Bars
+pub achart_web::FeedSchema::Points
+impl achart_web::FeedSchema
+pub const fn achart_web::FeedSchema::columns(self) -> &'static [&'static str]
+pub const fn achart_web::FeedSchema::name(self) -> &'static str
+pub fn achart_web::FeedSchema::schema(self) -> achart_core::schema::Schema
+impl core::clone::Clone for achart_web::FeedSchema
+pub fn achart_web::FeedSchema::clone(&self) -> Self
+impl core::cmp::Eq for achart_web::FeedSchema
+impl core::cmp::PartialEq for achart_web::FeedSchema
+pub fn achart_web::FeedSchema::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::FeedSchema
+pub fn achart_web::FeedSchema::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_web::FeedSchema
+impl core::marker::StructuralPartialEq for achart_web::FeedSchema
+impl core::marker::Forget for achart_web::FeedSchema
+impl core::marker::Freeze for achart_web::FeedSchema
+impl core::marker::Move for achart_web::FeedSchema
+impl core::marker::Send for achart_web::FeedSchema
+impl core::marker::Sync for achart_web::FeedSchema
+impl core::marker::Unpin for achart_web::FeedSchema
+impl core::marker::UnsafeUnpin for achart_web::FeedSchema
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::FeedSchema
+impl core::panic::unwind_safe::UnwindSafe for achart_web::FeedSchema
+pub enum achart_web::ThemeError
+pub achart_web::ThemeError::Base
+pub achart_web::ThemeError::Base::base: alloc::string::String
+pub achart_web::ThemeError::Base::layer: usize
+pub achart_web::ThemeError::File
+pub achart_web::ThemeError::File::error: achart_draw::theme::file::FileError
+pub achart_web::ThemeError::File::layer: usize
+impl core::clone::Clone for achart_web::ThemeError
+pub fn achart_web::ThemeError::clone(&self) -> Self
+impl core::cmp::Eq for achart_web::ThemeError
+impl core::cmp::PartialEq for achart_web::ThemeError
+pub fn achart_web::ThemeError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_web::ThemeError> for achart_web::WebError
+pub fn achart_web::WebError::from(achart_web::ThemeError) -> Self
+impl core::error::Error for achart_web::ThemeError
+impl core::fmt::Debug for achart_web::ThemeError
+pub fn achart_web::ThemeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_web::ThemeError
+pub fn achart_web::ThemeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::ThemeError
+impl core::marker::Forget for achart_web::ThemeError
+impl core::marker::Freeze for achart_web::ThemeError
+impl core::marker::Move for achart_web::ThemeError
+impl core::marker::Send for achart_web::ThemeError
+impl core::marker::Sync for achart_web::ThemeError
+impl core::marker::Unpin for achart_web::ThemeError
+impl core::marker::UnsafeUnpin for achart_web::ThemeError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::ThemeError
+impl core::panic::unwind_safe::UnwindSafe for achart_web::ThemeError
+pub enum achart_web::WebError
+pub achart_web::WebError::BadRange
+pub achart_web::WebError::BadRange::from: f64
+pub achart_web::WebError::BadRange::to: f64
+pub achart_web::WebError::BadSize
+pub achart_web::WebError::BadSize::height: f64
+pub achart_web::WebError::BadSize::width: f64
+pub achart_web::WebError::Connect(achart_core::graph::error::ConnectError)
+pub achart_web::WebError::Feed(achart_web::FeedError)
+pub achart_web::WebError::Graph(alloc::string::String)
+pub achart_web::WebError::Layout(achart_view::panes::LayoutError)
+pub achart_web::WebError::NoSuchFeed(achart_core::graph::NodeId)
+pub achart_web::WebError::NoSuchNode(achart_core::graph::NodeId)
+pub achart_web::WebError::NoSuchPane(achart_core::series::PaneId)
+pub achart_web::WebError::NoSuchSeries(achart_core::series::SeriesId)
+pub achart_web::WebError::Node(achart_core::graph::NodeError)
+pub achart_web::WebError::SettingsTooLarge
+pub achart_web::WebError::Theme(achart_web::ThemeError)
+pub achart_web::WebError::UnknownKind(alloc::string::String)
+impl core::clone::Clone for achart_web::WebError
+pub fn achart_web::WebError::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::WebError
+pub fn achart_web::WebError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_web::FeedError> for achart_web::WebError
+pub fn achart_web::WebError::from(achart_web::FeedError) -> Self
+impl core::convert::From<achart_web::ThemeError> for achart_web::WebError
+pub fn achart_web::WebError::from(achart_web::ThemeError) -> Self
+impl core::error::Error for achart_web::WebError
+impl core::fmt::Debug for achart_web::WebError
+pub fn achart_web::WebError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_web::WebError
+pub fn achart_web::WebError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::WebError
+impl core::marker::Forget for achart_web::WebError
+impl core::marker::Freeze for achart_web::WebError
+impl core::marker::Move for achart_web::WebError
+impl core::marker::Send for achart_web::WebError
+impl core::marker::Sync for achart_web::WebError
+impl core::marker::Unpin for achart_web::WebError
+impl core::marker::UnsafeUnpin for achart_web::WebError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::WebError
+impl core::panic::unwind_safe::UnwindSafe for achart_web::WebError
+pub struct achart_web::Click
+pub achart_web::Click::pane: achart_core::series::PaneId
+pub achart_web::Click::time: f64
+pub achart_web::Click::value: core::option::Option<f64>
+impl core::clone::Clone for achart_web::Click
+pub fn achart_web::Click::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::Click
+pub fn achart_web::Click::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::Click
+pub fn achart_web::Click::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_web::Click
+impl core::marker::StructuralPartialEq for achart_web::Click
+impl core::marker::Forget for achart_web::Click
+impl core::marker::Freeze for achart_web::Click
+impl core::marker::Move for achart_web::Click
+impl core::marker::Send for achart_web::Click
+impl core::marker::Sync for achart_web::Click
+impl core::marker::Unpin for achart_web::Click
+impl core::marker::UnsafeUnpin for achart_web::Click
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::Click
+impl core::panic::unwind_safe::UnwindSafe for achart_web::Click
+pub struct achart_web::CrosshairAt
+pub achart_web::CrosshairAt::time: f64
+pub achart_web::CrosshairAt::values: alloc::vec::Vec<(achart_core::series::SeriesId, core::option::Option<f64>)>
+impl core::clone::Clone for achart_web::CrosshairAt
+pub fn achart_web::CrosshairAt::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::CrosshairAt
+pub fn achart_web::CrosshairAt::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::CrosshairAt
+pub fn achart_web::CrosshairAt::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::CrosshairAt
+impl core::marker::Forget for achart_web::CrosshairAt
+impl core::marker::Freeze for achart_web::CrosshairAt
+impl core::marker::Move for achart_web::CrosshairAt
+impl core::marker::Send for achart_web::CrosshairAt
+impl core::marker::Sync for achart_web::CrosshairAt
+impl core::marker::Unpin for achart_web::CrosshairAt
+impl core::marker::UnsafeUnpin for achart_web::CrosshairAt
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::CrosshairAt
+impl core::panic::unwind_safe::UnwindSafe for achart_web::CrosshairAt
+pub struct achart_web::Reaction
+pub achart_web::Reaction::events: alloc::vec::Vec<achart_web::Event>
+pub achart_web::Reaction::redraw: bool
+impl core::clone::Clone for achart_web::Reaction
+pub fn achart_web::Reaction::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::Reaction
+pub fn achart_web::Reaction::eq(&self, &Self) -> bool
+impl core::default::Default for achart_web::Reaction
+pub fn achart_web::Reaction::default() -> Self
+impl core::fmt::Debug for achart_web::Reaction
+pub fn achart_web::Reaction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::Reaction
+impl core::marker::Forget for achart_web::Reaction
+impl core::marker::Freeze for achart_web::Reaction
+impl core::marker::Move for achart_web::Reaction
+impl core::marker::Send for achart_web::Reaction
+impl core::marker::Sync for achart_web::Reaction
+impl core::marker::Unpin for achart_web::Reaction
+impl core::marker::UnsafeUnpin for achart_web::Reaction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::Reaction
+impl core::panic::unwind_safe::UnwindSafe for achart_web::Reaction
+pub struct achart_web::Redraw
+pub achart_web::Redraw::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_web::Redraw::events: alloc::vec::Vec<achart_web::Event>
+impl core::clone::Clone for achart_web::Redraw
+pub fn achart_web::Redraw::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::Redraw
+pub fn achart_web::Redraw::eq(&self, &Self) -> bool
+impl core::default::Default for achart_web::Redraw
+pub fn achart_web::Redraw::default() -> Self
+impl core::fmt::Debug for achart_web::Redraw
+pub fn achart_web::Redraw::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::Redraw
+impl core::marker::Forget for achart_web::Redraw
+impl core::marker::Freeze for achart_web::Redraw
+impl core::marker::Move for achart_web::Redraw
+impl core::marker::Send for achart_web::Redraw
+impl core::marker::Sync for achart_web::Redraw
+impl core::marker::Unpin for achart_web::Redraw
+impl core::marker::UnsafeUnpin for achart_web::Redraw
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::Redraw
+impl core::panic::unwind_safe::UnwindSafe for achart_web::Redraw
+pub struct achart_web::Rows<'a>
+pub achart_web::Rows::columns: &'a [&'a [f64]]
+pub achart_web::Rows::time: &'a [f64]
+impl<'a> core::clone::Clone for achart_web::Rows<'a>
+pub fn achart_web::Rows<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_web::Rows<'a>
+pub fn achart_web::Rows<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_web::Rows<'a>
+impl<'a> core::marker::Forget for achart_web::Rows<'a>
+impl<'a> core::marker::Freeze for achart_web::Rows<'a>
+impl<'a> core::marker::Move for achart_web::Rows<'a>
+impl<'a> core::marker::Send for achart_web::Rows<'a>
+impl<'a> core::marker::Sync for achart_web::Rows<'a>
+impl<'a> core::marker::Unpin for achart_web::Rows<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_web::Rows<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_web::Rows<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_web::Rows<'a>
+pub struct achart_web::Session
+impl achart_web::Session
+pub const achart_web::Session::TOP_PANE: achart_core::series::PaneId
+pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
+pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>) -> core::result::Result<Self, achart_web::WebError>
+pub fn achart_web::Session::set_locale(&mut self, achart_view::format::Locale) -> bool
+pub fn achart_web::Session::set_mode(&mut self, achart_draw::theme::Mode) -> alloc::vec::Vec<achart_web::ThemeWarning>
+pub fn achart_web::Session::set_range(&mut self, core::option::Option<achart_web::TimeRange>) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::set_reduced_motion(&mut self, bool) -> alloc::vec::Vec<achart_web::ThemeWarning>
+pub fn achart_web::Session::set_size(&mut self, f64, f64) -> core::result::Result<(), achart_web::WebError>
+pub fn achart_web::Session::set_theme(&mut self, &[achart_web::ThemeText<'_>]) -> core::result::Result<alloc::vec::Vec<achart_web::ThemeWarning>, achart_web::WebError>
+pub fn achart_web::Session::set_zone(&mut self, achart_view::zone::ZoneOffsets) -> bool
+pub fn achart_web::Session::theme(&self) -> &achart_draw::theme::Theme
+impl achart_web::Session
+pub fn achart_web::Session::add_feed(&mut self, achart_web::FeedSchema, &achart_web::Rows<'_>, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
+pub fn achart_web::Session::add_indicator(&mut self, &str, achart_core::graph::NodeId, &achart_core::settings::Settings, f64) -> core::result::Result<(achart_core::graph::NodeId, alloc::vec::Vec<achart_web::Event>), achart_web::WebError>
+pub fn achart_web::Session::add_pane(&mut self, f64) -> core::result::Result<achart_core::series::PaneId, achart_web::WebError>
+pub fn achart_web::Session::add_series(&mut self, &str, achart_core::graph::NodeId, achart_core::series::PaneId, &achart_core::settings::Settings) -> core::result::Result<achart_core::series::SeriesId, achart_web::WebError>
+pub fn achart_web::Session::append(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::prepend(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::remove_node(&mut self, achart_core::graph::NodeId, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::remove_series(&mut self, achart_core::series::SeriesId) -> core::result::Result<(), achart_web::WebError>
+pub fn achart_web::Session::set_data(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+pub fn achart_web::Session::update_last(&mut self, achart_core::graph::NodeId, &achart_web::Rows<'_>, f64) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>
+impl achart_web::Session
+pub fn achart_web::Session::input(&mut self, &achart_draw::input::Input) -> achart_web::Reaction
+impl core::fmt::Debug for achart_web::Session
+pub fn achart_web::Session::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_web::Session
+impl core::marker::Freeze for achart_web::Session
+impl core::marker::Move for achart_web::Session
+impl !core::marker::Send for achart_web::Session
+impl !core::marker::Sync for achart_web::Session
+impl core::marker::Unpin for achart_web::Session
+impl core::marker::UnsafeUnpin for achart_web::Session
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_web::Session
+impl !core::panic::unwind_safe::UnwindSafe for achart_web::Session
+pub struct achart_web::ThemeText<'a>
+pub achart_web::ThemeText::name: &'a str
+pub achart_web::ThemeText::text: &'a str
+impl<'a> core::clone::Clone for achart_web::ThemeText<'a>
+pub fn achart_web::ThemeText<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_web::ThemeText<'a>
+impl<'a> core::cmp::PartialEq for achart_web::ThemeText<'a>
+pub fn achart_web::ThemeText<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_web::ThemeText<'a>
+pub fn achart_web::ThemeText<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_web::ThemeText<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_web::ThemeText<'a>
+impl<'a> core::marker::Forget for achart_web::ThemeText<'a>
+impl<'a> core::marker::Freeze for achart_web::ThemeText<'a>
+impl<'a> core::marker::Move for achart_web::ThemeText<'a>
+impl<'a> core::marker::Send for achart_web::ThemeText<'a>
+impl<'a> core::marker::Sync for achart_web::ThemeText<'a>
+impl<'a> core::marker::Unpin for achart_web::ThemeText<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_web::ThemeText<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_web::ThemeText<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_web::ThemeText<'a>
+pub struct achart_web::ThemeWarning
+pub achart_web::ThemeWarning::layer: core::option::Option<usize>
+pub achart_web::ThemeWarning::message: alloc::string::String
+pub achart_web::ThemeWarning::token: core::option::Option<achart_draw::theme::tokens::Token>
+impl core::clone::Clone for achart_web::ThemeWarning
+pub fn achart_web::ThemeWarning::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::ThemeWarning
+pub fn achart_web::ThemeWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::ThemeWarning
+pub fn achart_web::ThemeWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_web::ThemeWarning
+impl core::marker::Forget for achart_web::ThemeWarning
+impl core::marker::Freeze for achart_web::ThemeWarning
+impl core::marker::Move for achart_web::ThemeWarning
+impl core::marker::Send for achart_web::ThemeWarning
+impl core::marker::Sync for achart_web::ThemeWarning
+impl core::marker::Unpin for achart_web::ThemeWarning
+impl core::marker::UnsafeUnpin for achart_web::ThemeWarning
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::ThemeWarning
+impl core::panic::unwind_safe::UnwindSafe for achart_web::ThemeWarning
+pub struct achart_web::TimeRange
+pub achart_web::TimeRange::from: f64
+pub achart_web::TimeRange::to: f64
+impl core::clone::Clone for achart_web::TimeRange
+pub fn achart_web::TimeRange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_web::TimeRange
+pub fn achart_web::TimeRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_web::TimeRange
+pub fn achart_web::TimeRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_web::TimeRange
+impl core::marker::StructuralPartialEq for achart_web::TimeRange
+impl core::marker::Forget for achart_web::TimeRange
+impl core::marker::Freeze for achart_web::TimeRange
+impl core::marker::Move for achart_web::TimeRange
+impl core::marker::Send for achart_web::TimeRange
+impl core::marker::Sync for achart_web::TimeRange
+impl core::marker::Unpin for achart_web::TimeRange
+impl core::marker::UnsafeUnpin for achart_web::TimeRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_web::TimeRange
+impl core::panic::unwind_safe::UnwindSafe for achart_web::TimeRange
+pub const achart_web::FEED_KIND: &str
+pub const achart_web::FEED_SETTINGS_VERSION: u32
+pub const achart_web::TIME_COLUMN: &str
+pub fn achart_web::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>

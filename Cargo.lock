@@ -444,6 +444,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-web"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-chart",
+ "achart-core",
+ "achart-draw",
+ "achart-indicators",
+ "achart-market-series",
+ "achart-series",
+ "achart-view",
+]
+
+[[package]]
 name = "achart-workspace"
 version = "0.0.0"
 dependencies = [

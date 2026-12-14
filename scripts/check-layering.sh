@@ -93,6 +93,10 @@ declare -A allowed=(
   # ADR 0055, ADR 0068). It draws its trust screens and settings forms with achart-ui (ADR 0063).
   # No market crates or plugins.
   [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-ui achart-workspace"
+  # The browser host, the web counterpart of the desktop host: the graph, feeds, the chart, the
+  # theme stack and the state hand-off (ADR 0068). No market crates or plugins; the plugin host
+  # joins with its `plugins` feature (#227).
+  [achart-web]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-frontend-canvas achart-workspace"
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
   [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-series achart-view"
@@ -149,6 +153,9 @@ declare -A forbidden=(
   # the other plugin runtimes and tokio stay out.
   [achart-desktop]="wasmi* extism* pyo3* tokio*"
   [achart-demo]="wasmi* extism* pyo3* tokio*"
+  # The web host may use the browser glue, and nothing that needs a window, a GPU or a native
+  # plugin runtime (ADR 0068).
+  [achart-web]="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)
