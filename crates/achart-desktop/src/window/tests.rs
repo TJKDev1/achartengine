@@ -19,9 +19,9 @@ use std::collections::BTreeMap;
 use achart_frontend_wgpu::RendererError;
 
 use super::{
-    DrawFailure, IconSize, MultiWindowApp, ONLY, OneWindow, PendingDrops, SinceRebuild, attributes,
-    draw_failure, ending_failure, last_call, monotonic_now, next_step_at, system_mode_change,
-    windows_to_change,
+    DrawFailure, Fonts, IconSize, ImeArea, MultiWindowApp, ONLY, OneWindow, PendingDrops,
+    SinceRebuild, attributes, cursor_icon, draw_failure, ending_failure, fonts_changed, last_call,
+    monotonic_now, next_step_at, system_mode_change, text_event, typed, windows_to_change,
 };
 use crate::tests::empty_folder;
 use crate::{App, DesktopError, FileDrop, FileStorage, Host, WindowIcon, WindowKey, WindowOptions};
@@ -872,4 +872,125 @@ fn one_window_passes_file_drops_to_its_app() {
     );
     assert_eq!(one.app.drops, vec![hovered, dropped]);
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn the_input_methods_text_reaches_a_panel_as_text_events() {
+    use achart_draw::input::TextEvent;
+    use winit::event::Ime;
+    assert_eq!(
+        text_event(&Ime::Preedit("ka".into(), Some((0, 2)))),
+        Some(TextEvent::Preedit {
+            text: "ka".into(),
+            cursor: Some((0, 2)),
+        })
+    );
+    assert_eq!(
+        text_event(&Ime::Commit("か".into())),
+        Some(TextEvent::Commit("か".into()))
+    );
+    assert_eq!(text_event(&Ime::Enabled), None, "focus says it");
+    assert_eq!(text_event(&Ime::Disabled), None);
+}
+
+#[test]
+fn each_panel_cursor_has_its_system_cursor() {
+    use crate::Cursor;
+    use winit::window::CursorIcon;
+    let cursors = [
+        (Cursor::Arrow, CursorIcon::Default),
+        (Cursor::Hand, CursorIcon::Pointer),
+        (Cursor::Text, CursorIcon::Text),
+        (Cursor::ResizeLeftRight, CursorIcon::EwResize),
+        (Cursor::ResizeUpDown, CursorIcon::NsResize),
+    ];
+    for (cursor, icon) in cursors {
+        assert_eq!(cursor_icon(cursor), icon, "{cursor:?}");
+    }
+}
+
+#[test]
+fn the_candidate_window_keeps_clear_of_the_caret_in_whole_pixels() {
+    let caret = |x, y, width, height| achart_draw::Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let area = ImeArea::of(caret(10.4, 20.6, 1.0, 14.2)).unwrap();
+    assert_eq!(
+        area,
+        ImeArea {
+            x: 10,
+            y: 20,
+            width: 2,
+            height: 15,
+        },
+        "rounded out"
+    );
+    assert_eq!(area.position(), winit::dpi::PhysicalPosition::new(10, 20));
+    assert_eq!(area.size(), PhysicalSize::new(2, 15));
+    assert_eq!(
+        ImeArea::of(caret(-3.0, 5.0, 0.0, 0.0)),
+        Some(ImeArea {
+            x: -3,
+            y: 5,
+            width: 1,
+            height: 1,
+        }),
+        "at least a pixel"
+    );
+    assert_eq!(ImeArea::of(caret(f32::NAN, 0.0, 1.0, 1.0)), None);
+    assert_eq!(ImeArea::of(caret(0.0, 0.0, f32::INFINITY, 1.0)), None);
+    let far = ImeArea::of(caret(4e9, -4e9, 1.0, 1.0)).unwrap();
+    assert_eq!((far.x, far.y), (1_000_000_000, -1_000_000_000), "clamped");
+}
+
+#[test]
+fn the_measurer_moves_on_when_a_font_or_weight_changes() {
+    let dark = Theme::new(Mode::Dark);
+    let fonts = [Fonts::of(&dark)];
+    assert!(!fonts_changed(None, &fonts), "the first frame");
+    assert!(!fonts_changed(Some(&fonts), &[Fonts::of(&dark)]));
+    let mut layer = achart_draw::theme::Layer::new("test");
+    let weight = achart_draw::theme::Value::parse_for(
+        achart_draw::theme::Token::from(WeightToken::Text).kind(),
+        "700",
+    );
+    layer.set(WeightToken::Text, weight.unwrap());
+    let heavy = Fonts::of(&dark.with(layer));
+    assert!(
+        fonts_changed(Some(&fonts), std::slice::from_ref(&heavy)),
+        "a weight"
+    );
+    let mut layer = achart_draw::theme::Layer::new("test");
+    let font = achart_draw::theme::Value::parse_for(
+        achart_draw::theme::Token::from(FontToken::Mono).kind(),
+        "serif",
+    );
+    layer.set(FontToken::Mono, font.unwrap());
+    assert!(
+        fonts_changed(Some(&fonts), &[Fonts::of(&dark.with(layer))]),
+        "a font"
+    );
+    let two = [Fonts::of(&dark), Fonts::of(&dark)];
+    assert!(
+        fonts_changed(Some(&two), &[Fonts::of(&dark), heavy]),
+        "a window's own layer"
+    );
+}
+
+#[test]
+fn a_pressed_key_types_its_printable_text() {
+    use achart_draw::input::TextEvent;
+    assert_eq!(typed(true, Some("a")), Some(TextEvent::Commit("a".into())));
+    assert_eq!(typed(true, Some("ø")), Some(TextEvent::Commit("ø".into())));
+    assert_eq!(typed(false, Some("a")), None, "a key coming up");
+    assert_eq!(typed(true, None), None, "a key that types nothing");
+    assert_eq!(typed(true, Some("\r")), None, "Enter");
+    assert_eq!(typed(true, Some("\u{8}")), None, "Backspace");
+    assert_eq!(
+        typed(true, Some("a\t")),
+        Some(TextEvent::Commit("a".into()))
+    );
 }

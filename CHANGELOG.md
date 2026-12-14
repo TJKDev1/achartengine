@@ -295,6 +295,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   panel role too. `Windows::place` and `Windows::set_focused` take the host, `set_focused`
   returns whether to draw again, and `MultiWindowApp::focused` takes the host and returns the
   same, so a window's focused panel hears when the window loses and gets the keyboard.
+  `MultiWindowApp` has `text`, `cursor` and `text_area`, with defaults that do nothing.
 - **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
 - **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
   field, so code that builds one adds `primary: false` (#474).
@@ -339,6 +340,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   window keeps each resolved list until it changes (#304).
 - **Panel deadline and fonts:** `Host::watch_views` stops a View's calls after 16 ms, and
   `Host::fonts_changed` moves the native measurer's generation on (#304).
+- **Input method and cursor in desktop windows:** `run_windows` hands the input method's
+  preedit and committed text, and the text a key types while a text field has focus, to the
+  new `MultiWindowApp::text`, turns the input method on by the caret
+  `MultiWindowApp::text_area` gives, and shows the cursor `MultiWindowApp::cursor` asks for,
+  which an app on `Windows` takes from `Windows::text`, `text_area` and `cursor`. It calls
+  `Host::watch_views` as it starts, and `Host::fonts_changed` when a window's scale factor or
+  the fonts or weights of the app's theme or a window's change (#304, ADR 0063).
 - **host:** a panel's Theme, View and Input messages are counted in its node's `Meter`, apart
   from its updates: `Meter::take_panel` gives a `PanelUsage` with the count, fuel, ticks and
   slowest ticks of each kind, and `Meter::updates` counts the node's updates (#455).

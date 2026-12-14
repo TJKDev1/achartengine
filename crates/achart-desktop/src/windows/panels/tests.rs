@@ -743,17 +743,15 @@ fn a_focused_text_field_keeps_the_letters_a_command_is_bound_to() {
     assert!(app.input(key, &tab).used, "Tab moves to the name field");
     app.draw(key);
     assert!(app.windows.text_area(&app.host, key).is_some());
+    // Plain typing: the key, then its text, which the event loop sends as committed text.
     let typed = app.input(key, &character("s"));
     assert!(typed.used, "the field keeps the letter");
     let routed = app
         .windows
-        .text(&mut app.host, key, TextEvent::Commit("ab".into()));
+        .text(&mut app.host, key, TextEvent::Commit("s".into()));
     assert!(routed.used && routed.redraw);
-    assert!(
-        texts(&app.draw(key)).contains(&"ab".to_owned()),
-        "{:?}",
-        texts(&app.draw(key))
-    );
+    let drawn = texts(&app.draw(key));
+    assert!(drawn.contains(&"s".to_owned()), "{drawn:?}");
 }
 
 fn key_named(named: NamedKey) -> Input {
