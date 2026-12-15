@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 
 use achart_abi::{Settings, SettingsCodec as _};
 use achart_core::{
-    AxisId, ChartId, ChartState, Drawing, DrawingId, Graph, LayerScope, Node, NodeDescription,
-    NodeError, NodeId, Owner, PaneId, Placement, Series, SettingsLayer, WindowId,
+    AxisId, ChartId, ChartState, Drawing, DrawingId, DrawingPlacement, Graph, LayerScope, Node,
+    NodeDescription, NodeError, NodeId, Owner, PaneId, Placement, Series, SettingsLayer, WindowId,
 };
 use achart_indicators::{Ema, Sma};
 use achart_sources::RandomWalk;
@@ -66,7 +66,7 @@ impl LargeWorkspace {
             for _ in 0..CHARTS_PER_WINDOW {
                 let chart = add_chart(&mut graph, id)?;
                 set_theme_layer(&mut graph, ThemeScope::Chart(chart))?;
-                drawings.extend(add_drawings(&mut graph)?);
+                drawings.extend(add_drawings(&mut graph, chart)?);
                 charts.push(chart);
             }
             windows.push(saved_window(window, &charts)?);
@@ -201,14 +201,21 @@ fn add_series(
     Ok(())
 }
 
-/// Adds a chart's trendlines.
-fn add_drawings(graph: &mut Graph) -> Result<Vec<DrawingId>, Error> {
+/// Adds `chart`'s trendlines, on its price pane.
+fn add_drawings(graph: &mut Graph, chart: ChartId) -> Result<Vec<DrawingId>, Error> {
     (0..DRAWINGS_PER_CHART)
         .map(|drawing| {
-            Ok(graph.add_drawing(Drawing {
-                tool: "achart.trendline".into(),
-                state: trendline_state(drawing)?,
-            }))
+            graph
+                .add_drawing(Drawing {
+                    tool: "achart.trendline".into(),
+                    state: trendline_state(drawing)?,
+                    placement: DrawingPlacement {
+                        chart,
+                        pane: PaneId(0),
+                        axis: None,
+                    },
+                })
+                .map_err(|error| Error::context("drawing", error))
         })
         .collect()
 }

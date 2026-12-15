@@ -240,3 +240,40 @@ fn versions_before_7_read_past_a_placement() {
         "version 6 has no placements, so both drawings go on the same chart"
     );
 }
+
+#[test]
+fn a_file_without_a_layout_needs_ids_below_2_53_for_the_window_it_gets() {
+    let text = |windows: &str, history: &str| {
+        format!(
+            r#"{{"version": 7, "seed": 0, "nodes": [], "connections": [],
+            "drawings": [{{"tool": "t", "state": "01"}}],
+            "windows": [{windows}], "charts": [], "series": [], "layers": [],
+            "history": {{"undo": [{history}], "redo": []}},
+            "layouts": [], "shells": {{}}}}"#
+        )
+    };
+    let refused = Err(ReadError::Field {
+        path: String::from("drawings"),
+        expected: "drawings that a new window and chart below 2^53 can hold",
+    });
+    let top = "9007199254740991";
+    assert_eq!(
+        Workspace::from_json(&text(top, "")),
+        refused,
+        "window 2^53 - 1 leaves no window id"
+    );
+    let chart_named = format!(r#"[{{"edit": "remove-chart", "chart": {top}}}]"#);
+    assert_eq!(
+        Workspace::from_json(&text("", &chart_named)),
+        refused,
+        "the history names chart 2^53 - 1, which leaves no chart id"
+    );
+    let below = "9007199254740990";
+    let read = Workspace::from_json(&text(below, "")).unwrap();
+    let keys: Vec<u64> = read.windows.iter().map(|window| window.key).collect();
+    assert_eq!(
+        keys,
+        [9_007_199_254_740_991],
+        "the last window id below 2^53"
+    );
+}
