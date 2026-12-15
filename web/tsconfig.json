@@ -1,0 +1,38 @@
+{
+  // Type-checks the wrapper, its unit tests and the test page: `npx tsc --noEmit`. It needs
+  // `scripts/build-web.sh` to have run, since the wrapper compiles against the glue's
+  // `dist/achart_lite.d.ts` and the test page imports the built wrapper.
+  // `tsconfig.build.json` writes the wrapper into `dist/`.
+  "compilerOptions": {
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "esnext.disposable", "dom", "dom.iterable"],
+    "types": [],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "useUnknownInCatchVariables": true,
+
+    // The unit tests run on the sources with Node's type stripping, so the sources import each
+    // other as `.ts`, which `tsc` rewrites to `.js`, and use only syntax Node can strip.
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+
+    // `src/` and `dist/` read as one folder, so `src/index.ts` imports the glue as
+    // `./achart_lite.js`, which is where the glue lies beside the compiled wrapper.
+    "rootDirs": ["src", "dist"],
+
+    "noEmit": true
+  },
+  "include": ["src", "test"]
+}

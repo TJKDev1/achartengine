@@ -1,0 +1,12 @@
+{
+  // Writes the wrapper in `src/` into `dist/` as ESM with `.d.ts` files, beside the glue that
+  // `scripts/build-web.sh` writes there first.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true
+  },
+  "include": ["src"]
+}

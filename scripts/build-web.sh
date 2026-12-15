@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the lite web build into web/dist/ (ADR 0068): achart_lite_bg.wasm, its JS glue
-# achart_lite.js and the glue's achart_lite.d.ts, which the TypeScript wrapper compiles against.
+# achart_lite.js and the glue's achart_lite.d.ts, then the TypeScript wrapper in web/src/, which
+# compiles against that .d.ts, as index.js and its modules beside them.
 #
 # Three steps: cargo builds the package crate with the `web` profile, the wasm-bindgen CLI writes
 # the glue, and wasm-opt shrinks the module. rust-toolchain.toml pins cargo, and this script checks
@@ -9,8 +10,11 @@
 # `cargo install --locked wasm-bindgen-cli --version <that version>`. wasm-opt is whatever
 # binaryen is installed, and versions differ by a few hundred bytes.
 #
+# The wrapper is compiled with the TypeScript that web/package-lock.json pins, so run `npm ci` in
+# web/ first.
+#
 # Usage: scripts/build-web.sh   (needs cargo, the wasm32-unknown-unknown target, wasm-bindgen,
-# wasm-opt, gzip and jq)
+# wasm-opt, gzip, jq and web/node_modules)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,6 +28,11 @@ for tool in cargo wasm-bindgen wasm-opt gzip jq; do
     exit 1
   fi
 done
+tsc=web/node_modules/.bin/tsc
+if [ ! -x "$tsc" ]; then
+  echo "build-web: web/node_modules has no tsc; run npm ci in web/" >&2
+  exit 1
+fi
 
 # The version of the `wasm-bindgen` crate that Cargo.lock holds. tr strips Windows' CRs.
 locked=$(tr -d '\r' <Cargo.lock | awk '
@@ -77,3 +86,5 @@ build_module() {
 }
 
 build_module achart_lite ""
+"$tsc" -p web/tsconfig.build.json
+echo "build-web: compiled the wrapper into $dist"
