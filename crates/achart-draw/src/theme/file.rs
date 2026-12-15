@@ -1,9 +1,10 @@
 //! Theme files: a layer's values, the theme it builds on and the modes it has, as text.
 
 use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use core::fmt;
 
 use super::value::read_number;
@@ -80,14 +81,17 @@ impl ThemeFile {
             ..Self::default()
         };
         let mut section = None;
-        let mut sections_seen = BTreeSet::new();
+        // A list, since it holds at most the two modes. A `BTreeSet<Mode>` would add 4 KB of
+        // B-tree code to the web build (#527).
+        let mut sections_seen = Vec::new();
         for (line, content) in lines(text) {
             let at_line = |problem| FileError { line, problem };
             if let Some(header) = content.strip_prefix('[') {
                 let mode = read_section(header).map_err(at_line)?;
-                if !sections_seen.insert(mode) {
+                if sections_seen.contains(&mode) {
                     return Err(at_line(Problem::Repeated(content.to_owned())));
                 }
+                sections_seen.push(mode);
                 section = Some(mode);
                 continue;
             }
