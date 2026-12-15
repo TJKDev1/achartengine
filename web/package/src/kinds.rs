@@ -1,12 +1,19 @@
 //! The kinds the lite build compiles in, and the factory that hands them to `achart-web`
 //! (ADR 0068): SMA and EMA nodes, and candles, line, area, baseline and histogram series.
+//!
+//! Each kind's settings schema is the one its crate declares, `Sma::SETTINGS` or
+//! `Candles::SETTINGS`, which the SMA and EMA plugins and the series plugins declare too, so a
+//! page's settings are checked as a plugin's are.
 
-use achart_core::settings::{StaticField, StaticGroup, StaticSettingsSchema};
-use achart_core::{ColumnType, Node, NodeDescription, NodeError, NodeFactory, NodeId, Settings};
+use achart_core::settings::StaticSettingsSchema;
+use achart_core::{Node, NodeDescription, NodeError, NodeFactory, NodeId};
 use achart_indicators::{Ema, Sma};
 use achart_market_series::Candles;
 use achart_series::{Area, Baseline, Histogram, Line, Series};
-use achart_web::{NativeSeries, SeriesInstance, SeriesKinds, decode_settings};
+use achart_web::{
+    NativeSeries, SeriesInstance, SeriesKinds, SettingsSchema, SettingsSchemas, ToSchema,
+    decode_settings,
+};
 
 /// The SMA's node kind, the SMA plugin's id.
 pub(crate) const SMA: &str = "achart.sma";
@@ -16,19 +23,8 @@ pub(crate) const EMA: &str = "achart.ema";
 /// The settings version of the SMA and EMA, which their plugins' schemas give too (ADR 0062).
 const SETTINGS_VERSION: u32 = 1;
 
-/// The settings of an SMA or an EMA, as `plugins/sma` and `plugins/ema` declare them, so a page's
-/// settings reach the native node as they would reach the plugin (ADR 0068).
-const AVERAGE_SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[
-            StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-            StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
-        ],
-    }],
-};
-
-/// Builds the package's nodes and starts its series for `achart-web`'s session.
+/// Builds the package's nodes, starts its series, and gives their settings, for `achart-web`'s
+/// session.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Kinds;
 
@@ -36,7 +32,8 @@ pub(crate) struct Kinds;
 /// package has no such kind.
 pub(crate) fn settings_of(kind: &str) -> Option<StaticSettingsSchema> {
     match kind {
-        SMA | EMA => Some(AVERAGE_SETTINGS),
+        SMA => Some(Sma::SETTINGS),
+        EMA => Some(Ema::SETTINGS),
         _ => series(kind).map(|series| series.settings()),
     }
 }
@@ -49,16 +46,12 @@ impl NodeFactory for Kinds {
     ) -> Result<Box<dyn Node>, NodeError> {
         let settings =
             decode_settings(&description.settings).map_err(|message| NodeError { message })?;
-        let node: Box<dyn Node> = match description.kind.as_str() {
-            SMA => Box::new(average(&settings, Sma::new)?),
-            EMA => Box::new(average(&settings, Ema::new)?),
-            other => {
-                return Err(NodeError {
-                    message: format!("the package builds no node of kind `{other}`"),
-                });
-            }
+        let node: Result<Box<dyn Node>, String> = match description.kind.as_str() {
+            SMA => Sma::from_settings(&settings).map(|sma| -> Box<dyn Node> { Box::new(sma) }),
+            EMA => Ema::from_settings(&settings).map(|ema| -> Box<dyn Node> { Box::new(ema) }),
+            other => Err(format!("the package builds no node of kind `{other}`")),
         };
-        Ok(node)
+        node.map_err(|message| NodeError { message })
     }
 
     fn settings_version(&self, kind: &str) -> Option<u32> {
@@ -73,6 +66,12 @@ impl SeriesKinds for Kinds {
     }
 }
 
+impl SettingsSchemas for Kinds {
+    fn settings_schema(&self, kind: &str) -> Option<SettingsSchema> {
+        settings_of(kind).map(ToSchema::to_schema)
+    }
+}
+
 /// A series of `kind`, or `None` if the package has no such kind.
 fn series(kind: &str) -> Option<Box<dyn Series>> {
     let series: Box<dyn Series> = match kind {
@@ -84,18 +83,6 @@ fn series(kind: &str) -> Option<Box<dyn Series>> {
         _ => return None,
     };
     Some(series)
-}
-
-/// The SMA or EMA that `new` builds from `settings`, read as its plugin reads them.
-fn average<T>(settings: &Settings, new: fn(String, u32) -> Option<T>) -> Result<T, NodeError> {
-    let refused = |message: String| NodeError { message };
-    let column = settings.str("column").map_err(|e| refused(e.to_string()))?;
-    let period = settings.int("period").map_err(|e| refused(e.to_string()))?;
-    // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error, as in the
-    // plugins.
-    let period = u32::try_from(period).unwrap_or(0);
-    new(column.to_owned(), period)
-        .ok_or_else(|| refused("the period must be from 1 to u32::MAX".into()))
 }
 
 #[cfg(test)]

@@ -2,7 +2,9 @@
 
 - Status: accepted, amended by [ADR 0070](0070-performance-budgets.md) (the crosshair is drawn on a
   canvas of its own), and by #345, which built the session: the feeds' key column, older rows that
-  overlap, the click's value, theme layer names and kinds the package lacks
+  overlap, the click's value, theme layer names and kinds the package lacks, and by #346, which built
+  the package: the text placement set on every frame, the wasm-opt step, settings checked against
+  each kind's schema, and a series' columns checked when it is added
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
@@ -135,9 +137,11 @@ The script's tree check reads each crate's default features only, so it gains an
   freeing Rust objects from JS, and the `.d.ts` the wrapper compiles against. Without it we would
   hand-write that glue and its memory rules for every export. The CLI must match the crate's
   version to the patch, so CI installs `wasm-bindgen-cli` at the version `Cargo.lock` holds.
-- **`web-sys`** gives typed calls on `CanvasRenderingContext2d`, `HtmlCanvasElement` and
-  `TextMetrics`, with only those features turned on. DOM events don't go through it: the TS
-  wrapper listens for them and passes plain numbers and strings, so `web-sys` stays small.
+- **`web-sys`** gives typed calls on `CanvasRenderingContext2d` and `TextMetrics`, with only
+  those features turned on (#346 found no use for `HtmlCanvasElement`, and binds the context's
+  `direction`, which `web-sys` lacks, in a `wasm-bindgen` import of its own). DOM events don't go
+  through it: the TS wrapper listens for them and passes plain numbers and strings, so `web-sys`
+  stays small.
 - **`js-sys`** comes in with `web-sys` either way. `achart-web` and `achart-host-browser` use it
   directly only in the full build, for `WebAssembly.Module` and `WebAssembly.Instance` and the
   `host_call` import. The lite build has no direct use.
@@ -204,9 +208,11 @@ mapping for each command:
   line's width across or down has no inside left, and goes in one `fill` in the line's colour
   after the stroke. A dashed outline is a polyline around the moved-in rectangle from its
   top-left corner.
-- **`Text`**: `fill_text` at the origin, the left end of the baseline. `achart-web` sets
-  `textBaseline = "alphabetic"` and `textAlign = "left"` once, when it wraps the context, so the
-  trait has no setters for them. The font string is `"<weight> <size>px <families>"`. A family the
+- **`Text`**: `fill_text` at the origin, the left end of the baseline. The package's `Canvas2d`
+  sets `textBaseline = "alphabetic"`, `textAlign = "left"` and `direction = "ltr"` at the start
+  of every frame, so the trait has no setters for them. Every frame rather than once, because
+  setting a canvas's width or height on a resize resets its context; `ltr`, because a page whose
+  `dir` is `rtl` would otherwise turn `left` into the end of each label. The font string is `"<weight> <size>px <families>"`. A family the
   theme names, such as Inter, goes in quotes; the generic families of ADR 0061 map to CSS ones: `ui`
   to `system-ui, sans-serif`, `mono` to `ui-monospace, monospace`, `serif` to `serif`. A size of 0
   draws nothing.
@@ -418,7 +424,13 @@ indicator, and an indicator's settings are the settings of the node it adds, wit
 schema gives (ADR 0040), so `{ column: "close", period: 20 }` reaches the native SMA in the lite
 build exactly as it would reach the SMA plugin. `"sma"` is the node kind `achart.sma`, the SMA
 plugin's id. A kind the package doesn't compile in, such as another plugin's id, is refused at the
-call with a `ChartError` that says the full engine is needed. The session asks the package's
+call with a `ChartError` that says the full engine is needed. The session fills in the settings a page
+leaves out with the kind's defaults and checks them against the kind's schema (ADR 0040), as the
+desktop host checks a plugin's, so the lite and full builds refuse the same settings: a native
+kind's schema is the one its plugin declares, which the kind's crate holds, such as
+`Sma::SETTINGS`. `addSeries` binds the series with its settings and checks it against its
+input's columns at the call, so a line of `close` on a feed of points is a `ChartError` there and
+not a failure when drawn. The session asks the package's
 factory: a node kind it builds has a settings version, and a series kind is one it can start an
 instance of, which the session starts and drops to find out. Series options are the series' settings (ADR 0065), with colours as theme
 tokens or colours (ADR 0039).
@@ -453,10 +465,12 @@ without features and the full one with `full`:
 
 1. `cargo build -p achart-web-package --profile web --target wasm32-unknown-unknown`;
 2. `wasm-bindgen --target web --out-name achart_lite` (or `achart_full`);
-3. `wasm-opt -Oz`, with the features `rustc`'s target enables named one by one
-   (`--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
-   --enable-mutable-globals --enable-reference-types --enable-multivalue`), never `--all-features`,
-   which would let it use features some browsers lack.
+3. `wasm-opt -Oz --one-caller-inline-max-function-size 0`, with the features `rustc`'s target
+   enables named one by one (`--enable-bulk-memory --enable-nontrapping-float-to-int
+   --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue`),
+   never `--all-features`, which would let it use features some browsers lack. Inlining a
+   function into its one caller makes the module smaller but compresses worse: on the first lite
+   build it took off 18,000 bytes and added 19,500 bytes gzipped, so the flag turns it off.
 
 Then `tsc` compiles the wrapper.
 

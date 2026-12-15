@@ -21,7 +21,7 @@ pub(crate) enum Value {
 
 impl Value {
     /// The number, if this is one.
-    pub(crate) fn number(&self) -> Option<f64> {
+    pub(crate) fn as_number(&self) -> Option<f64> {
         match *self {
             Self::Number(number) => Some(number),
             Self::Null | Self::Bool(_) | Self::Text(_) | Self::List(_) => None,
@@ -29,7 +29,7 @@ impl Value {
     }
 
     /// The boolean, if this is one.
-    pub(crate) fn boolean(&self) -> Option<bool> {
+    pub(crate) fn as_bool(&self) -> Option<bool> {
         match *self {
             Self::Bool(value) => Some(value),
             Self::Null | Self::Number(_) | Self::Text(_) | Self::List(_) => None,
@@ -78,7 +78,7 @@ pub(crate) fn whole_number(number: f64) -> Option<i64> {
 }
 
 /// The id the page gave as `number`: a whole number from 0, or `None` if it isn't one.
-pub(crate) fn id_of(number: f64) -> Option<u64> {
+pub(crate) fn id_from_js(number: f64) -> Option<u64> {
     whole_number(number).and_then(|id| u64::try_from(id).ok())
 }
 
@@ -88,7 +88,7 @@ pub(crate) fn id_of(number: f64) -> Option<u64> {
     reason = "ids count up from 0 by one for each node, series or pane a page adds, so they stay \
               far below 2^53"
 )]
-pub(crate) fn number_of(id: u64) -> f64 {
+pub(crate) fn js_id(id: u64) -> f64 {
     id as f64
 }
 
@@ -106,9 +106,10 @@ pub(crate) fn event(event: &Event) -> Value {
     let fields = match event {
         Event::Crosshair(None) => vec!["crosshair".into(), Value::Null],
         Event::Crosshair(Some(at)) => {
-            let values = at.values.iter().map(|&(series, value)| {
-                Value::List(vec![number_of(series.0).into(), value.into()])
-            });
+            let values = at
+                .values
+                .iter()
+                .map(|&(series, value)| Value::List(vec![js_id(series.0).into(), value.into()]));
             vec![
                 "crosshair".into(),
                 at.time.into(),
@@ -119,12 +120,12 @@ pub(crate) fn event(event: &Event) -> Value {
             "click".into(),
             click.time.into(),
             click.value.into(),
-            number_of(click.pane.0).into(),
+            js_id(click.pane.0).into(),
         ],
         Event::Range(None) => vec!["range".into(), Value::Null],
         Event::Range(Some(range)) => vec!["range".into(), range.from.into(), range.to.into()],
         Event::Older { feed, before } => {
-            vec!["older".into(), node_number(*feed).into(), (*before).into()]
+            vec!["older".into(), js_node_id(*feed).into(), (*before).into()]
         }
         Event::Error(message) => vec!["error".into(), message.as_str().into()],
     };
@@ -141,7 +142,7 @@ pub(crate) fn events(events: &[Event]) -> Value {
 pub(crate) fn warnings(warnings: &[ThemeWarning]) -> Value {
     let warning = |warning: &ThemeWarning| {
         let layer = warning.layer.map_or(Value::Null, |layer| {
-            number_of(u64::try_from(layer).unwrap_or(u64::MAX)).into()
+            js_id(u64::try_from(layer).unwrap_or(u64::MAX)).into()
         });
         let token = warning
             .token
@@ -151,9 +152,18 @@ pub(crate) fn warnings(warnings: &[ThemeWarning]) -> Value {
     Value::List(warnings.iter().map(warning).collect())
 }
 
+/// `count` and `noun`, plural unless `count` is 1, as `1 column` and `5 columns`, for a message.
+pub(crate) fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
 /// The number the page holds for `node`.
-pub(crate) fn node_number(node: achart_core::NodeId) -> f64 {
-    number_of(u64::try_from(node.index()).unwrap_or(u64::MAX))
+pub(crate) fn js_node_id(node: achart_core::NodeId) -> f64 {
+    js_id(u64::try_from(node.index()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

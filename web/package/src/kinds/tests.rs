@@ -1,10 +1,11 @@
 use achart_abi::SettingsCodec as _;
 use achart_core::{NodeDescription, NodeFactory, NodeId, Settings};
+use achart_indicators::{Ema, Sma};
 use achart_market_series::Candles;
 use achart_series::{Area, Baseline, Histogram, Line};
-use achart_web::SeriesKinds;
+use achart_web::{SeriesKinds, SettingsSchemas as _, ToSchema};
 
-use super::{AVERAGE_SETTINGS, EMA, Kinds, SMA, settings_of};
+use super::{EMA, Kinds, SMA, settings_of};
 
 /// What `Kinds` builds for a node of `kind` with `settings`: the name of its output's value
 /// column, or the error's message.
@@ -120,11 +121,19 @@ fn each_series_kind_starts_and_gives_its_settings() {
 }
 
 #[test]
-fn the_averages_settings_are_their_plugins() {
-    assert_eq!(settings_of(SMA), Some(AVERAGE_SETTINGS), "SMA");
-    assert_eq!(settings_of(EMA), Some(AVERAGE_SETTINGS), "EMA");
+fn the_averages_settings_are_achart_indicators() {
+    assert_eq!(settings_of(SMA), Some(Sma::SETTINGS), "SMA");
+    assert_eq!(settings_of(EMA), Some(Ema::SETTINGS), "EMA");
     assert_eq!(settings_of("achart.rsi"), None, "a plugin's kind");
-    let defaults = AVERAGE_SETTINGS.defaults();
-    assert_eq!(defaults.str("column"), Ok("close"), "the column");
-    assert_eq!(defaults.int("period"), Ok(20), "the period");
+}
+
+#[test]
+fn each_kinds_schema_is_its_declared_settings() {
+    let kinds = [SMA, EMA, "chart.candles", "chart.histogram"];
+    for kind in kinds {
+        let declared = settings_of(kind).map(ToSchema::to_schema);
+        assert_eq!(Kinds.settings_schema(kind), declared, "{kind}");
+        assert!(declared.is_some(), "{kind} has one");
+    }
+    assert_eq!(Kinds.settings_schema("achart.rsi"), None, "a plugin's kind");
 }

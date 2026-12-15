@@ -2,14 +2,15 @@
 # Builds the lite web build into web/dist/ (ADR 0068): achart_lite_bg.wasm, its JS glue
 # achart_lite.js and the glue's achart_lite.d.ts, which the TypeScript wrapper compiles against.
 #
-# Three steps, each with a pinned tool: cargo builds the package crate with the `web` profile,
-# the wasm-bindgen CLI writes the glue, and wasm-opt shrinks the module. The CLI must be the
-# version of the `wasm-bindgen` crate in Cargo.lock to the patch, or the glue won't match the
-# module; install it with `cargo install --locked wasm-bindgen-cli --version <that version>`.
-# wasm-opt comes with binaryen.
+# Three steps: cargo builds the package crate with the `web` profile, the wasm-bindgen CLI writes
+# the glue, and wasm-opt shrinks the module. rust-toolchain.toml pins cargo, and this script checks
+# the CLI against Cargo.lock: the CLI must be the version of the `wasm-bindgen` crate there to the
+# patch, or the glue won't match the module; install it with
+# `cargo install --locked wasm-bindgen-cli --version <that version>`. wasm-opt is whatever
+# binaryen is installed, and versions differ by a few hundred bytes.
 #
 # Usage: scripts/build-web.sh   (needs cargo, the wasm32-unknown-unknown target, wasm-bindgen,
-# wasm-opt and gzip)
+# wasm-opt, gzip and jq)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,7 +18,7 @@ cd "$(dirname "$0")/.."
 dist=web/dist
 target=wasm32-unknown-unknown
 
-for tool in cargo wasm-bindgen wasm-opt gzip; do
+for tool in cargo wasm-bindgen wasm-opt gzip jq; do
   if ! command -v "$tool" >/dev/null; then
     echo "build-web: $tool isn't installed" >&2
     exit 1
@@ -50,17 +51,20 @@ wasm_features=(
   --enable-multivalue
 )
 
+# Where cargo builds, which CARGO_TARGET_DIR or a config may move. tr strips Windows' CRs.
+target_dir=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory | tr -d '\r')
+
 mkdir -p "$dist"
 
 # Builds the package with `features` (empty for none) into $dist/<name>_bg.wasm and its glue.
 # The full build (#227) will call it again with `full` and the name `achart_full`, after the lite
-# build, since both write the same file in target/.
+# build, since both write the same file in the target directory.
 build_module() {
   local name=$1 features=$2
   cargo build -p achart-web-package --profile web --target "$target" --locked \
     ${features:+--features "$features"}
   wasm-bindgen --target web --out-name "$name" --out-dir "$dist" \
-    "target/$target/web/achart_web_package.wasm"
+    "$target_dir/$target/web/achart_web_package.wasm"
   # Inlining a function into its one caller makes the module smaller but compresses worse. With
   # it, the lite .wasm was 18,000 bytes smaller but 19,500 bytes larger gzipped, and gzipped is
   # what a page downloads, so wasm-opt is told not to.

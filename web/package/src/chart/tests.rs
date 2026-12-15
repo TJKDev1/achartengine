@@ -68,7 +68,7 @@ fn add_bars(chart: &mut Chart, first: i32, count: i32) -> f64 {
             1.0,
         )
         .unwrap();
-    items(added).first().and_then(Value::number).unwrap()
+    items(added).first().and_then(Value::as_number).unwrap()
 }
 
 /// Does `edit` to `feed` with `count` bars from minute `first`.
@@ -103,11 +103,11 @@ fn candles_and_sma() -> Chart {
         Value::List(vec![1.0.into(), Value::List(Vec::new())]),
         "the SMA"
     );
-    let candles = chart.add_series("chart.candles", (feed, 0.0), Vec::new());
+    let candles = chart.add_series("chart.candles", feed, 0.0, Vec::new());
     assert_eq!(candles, Ok(0.0), "the candles");
     let column = vec!["column".into(), "sma".into()];
     assert_eq!(
-        chart.add_series("chart.line", (1.0, 0.0), column),
+        chart.add_series("chart.line", 1.0, 0.0, column),
         Ok(1.0),
         "the line"
     );
@@ -193,7 +193,7 @@ fn points_feed_a_line() {
         "feed 0"
     );
     let column = vec!["column".into(), "value".into()];
-    chart.add_series("chart.line", (0.0, 0.0), column).unwrap();
+    chart.add_series("chart.line", 0.0, 0.0, column).unwrap();
     assert_eq!(
         lines(&mut chart),
         [2],
@@ -206,7 +206,7 @@ fn each_feed_edit_changes_the_rows() {
     let mut chart = chart();
     let feed = add_bars(&mut chart, 0, 3);
     chart
-        .add_series("chart.candles", (feed, 0.0), Vec::new())
+        .add_series("chart.candles", feed, 0.0, Vec::new())
         .unwrap();
     let steps = [
         ("setData", FeedEdit::SetData, (0, 2), 2),
@@ -244,7 +244,7 @@ fn feed_calls_that_dont_fit_are_refused() {
     let short = chart.add_feed("points", packed(&[0.0, 1.0], &[1.0]), 3.0);
     assert_eq!(
         short,
-        Err("2 rows of 1 columns have 2 values, not 1".to_owned()),
+        Err("2 rows of 1 column need 2 values, not 1".to_owned()),
         "too few values"
     );
     let cases = [
@@ -312,7 +312,7 @@ fn packed_rows_split_into_columns() {
             },
             1
         ),
-        Err("0 rows of 1 columns have 0 values, not 1".to_owned()),
+        Err("0 rows of 1 column need 0 values, not 1".to_owned()),
         "values for no rows"
     );
 }
@@ -370,7 +370,7 @@ fn indicators_and_series_that_dont_fit_are_refused() {
         ),
     ];
     for (case, kind, (input, pane), expected) in cases {
-        let refused = chart.add_series(kind, (input, pane), Vec::new());
+        let refused = chart.add_series(kind, input, pane, Vec::new());
         assert_eq!(refused, Err(expected.to_owned()), "{case}");
     }
 }
@@ -390,7 +390,7 @@ fn nodes_series_and_panes_come_and_go() {
     );
     let column = vec!["column".into(), "sma".into()];
     assert_eq!(
-        chart.add_series("chart.line", (1.0, 2.0), column),
+        chart.add_series("chart.line", 1.0, 2.0, column),
         Ok(2.0),
         "in the new pane"
     );
@@ -522,7 +522,7 @@ fn themes_modes_and_motion_return_warnings() {
     );
     assert_eq!(
         chart.set_theme(&names, &texts[..1]),
-        Err("a theme stack has a name for each layer, not 2 names for 1 layers".to_owned()),
+        Err("a theme stack has a name for each layer, not 2 names for 1 layer".to_owned()),
         "a name too many"
     );
     let light = items(chart.set_mode("light").unwrap());
@@ -599,22 +599,28 @@ fn a_tap_is_a_click_and_unknown_input_is_refused() {
     assert!(ended.contains(&"click".to_owned()), "a tap: {ended:?}");
     let none = Modifiers::NONE;
     let refused = [
-        chart.pointer("click", 0, at_bar(0.0), none),
-        chart.touch("hold", 3, at_bar(0.0)),
-        chart.wheel(5, (0.0, 1.0), at_bar(0.0), none),
-        chart.key("press", "a", "a", none),
+        (
+            "a pointer action",
+            chart.pointer("click", 0, at_bar(0.0), none),
+        ),
+        ("a touch phase", chart.touch("hold", 3, at_bar(0.0))),
+        (
+            "a wheel mode",
+            chart.wheel(5, (0.0, 1.0), at_bar(0.0), none),
+        ),
+        ("a key state", chart.key("press", "a", "a", none)),
     ];
-    for refusal in refused {
-        assert!(refusal.is_err(), "{refusal:?}");
+    for (case, refusal) in refused {
+        assert!(refusal.is_err(), "{case}: {refusal:?}");
     }
 }
 
 #[test]
-fn paint_draws_on_the_canvas_at_its_ratio() {
+fn draw_paints_the_canvas_at_its_ratio() {
     let mut chart = candles_and_sma();
     let mut canvas = Recorder::default();
     assert_eq!(
-        chart.paint(&mut canvas, 2.0),
+        chart.draw(&mut canvas, 2.0),
         Value::List(Vec::new()),
         "no events"
     );
@@ -641,5 +647,110 @@ fn a_size_must_be_finite() {
         chart.set_size(f64::NAN, 1.0),
         Err("a chart can't be NaN by 1 pixels: a size is a finite number, at least 0".to_owned()),
         "NaN"
+    );
+}
+
+#[test]
+fn settings_that_dont_fit_a_kinds_schema_are_refused() {
+    let mut chart = chart();
+    let feed = add_bars(&mut chart, 0, 3);
+    let series = |name: &str, value: Value| vec![name.into(), value];
+    let cases = [
+        (
+            "a histogram colouring it lacks",
+            "chart.histogram",
+            series("colors", "bogus".into()),
+            "the settings don't fit `chart.histogram`: the setting `colors` must be one of its \
+             options",
+        ),
+        (
+            "bars wider than their room",
+            "chart.histogram",
+            series("bar_fraction", Value::Number(5.0)),
+            "the settings don't fit `chart.histogram`: the setting `bar_fraction` must be from 0 \
+             to 1",
+        ),
+        (
+            "bars of NaN",
+            "chart.histogram",
+            series("bar_fraction", Value::Number(f64::NAN)),
+            "the settings don't fit `chart.histogram`: the setting `bar_fraction` must be from 0 \
+             to 1",
+        ),
+        (
+            "an area down to infinity",
+            "chart.area",
+            series("base", Value::Number(f64::INFINITY)),
+            "the settings don't fit `chart.area`: the setting `base` must be from",
+        ),
+        (
+            "a baseline at minus infinity",
+            "chart.baseline",
+            series("base", Value::Number(f64::NEG_INFINITY)),
+            "the settings don't fit `chart.baseline`: the setting `base` must be from",
+        ),
+        (
+            "a setting the kind lacks",
+            "chart.candles",
+            series("wick", Value::Number(1.0)),
+            "the settings don't fit `chart.candles`: the setting `wick` isn't in the schema",
+        ),
+    ];
+    for (case, kind, settings, expected) in cases {
+        let refused = chart.add_series(kind, feed, 0.0, settings).unwrap_err();
+        // An f64 range's ends print in full, so the message is checked up to them.
+        assert!(refused.starts_with(expected), "{case}: {refused}");
+    }
+    let zero = chart.add_indicator(
+        "achart.sma",
+        feed,
+        series("period", Value::Number(0.0)),
+        2.0,
+    );
+    assert_eq!(
+        zero,
+        Err(
+            "the settings don't fit `achart.sma`: the setting `period` must be from 1 to \
+             4294967295"
+                .to_owned()
+        ),
+        "a period of 0"
+    );
+}
+
+#[test]
+fn a_series_of_a_column_its_input_lacks_is_refused() {
+    let mut chart = chart();
+    let time = [0.0];
+    let points = chart
+        .add_feed(
+            "points",
+            Packed {
+                time: &time,
+                values: &[1.0],
+            },
+            1.0,
+        )
+        .unwrap();
+    let points = items(points).first().and_then(Value::as_number).unwrap();
+    let refused = chart.add_series("chart.line", points, 0.0, Vec::new());
+    assert_eq!(
+        refused,
+        Err(
+            "a `chart.line` series can't read its input: the output bound to input 0 has no \
+             column named `close`"
+                .to_owned()
+        ),
+        "a line of close on points"
+    );
+    assert_eq!(
+        chart.output_columns(points),
+        Ok(vec!["time".to_owned(), "value".to_owned()]),
+        "the column to pick instead"
+    );
+    assert_eq!(
+        chart.output_columns(4.0),
+        Err("the chart has no node 4".to_owned()),
+        "a node the chart lacks"
     );
 }

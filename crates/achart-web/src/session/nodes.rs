@@ -3,6 +3,8 @@
 
 use std::rc::Rc;
 
+use achart_chart::SeriesInstance;
+
 use achart_core::{Change, NodeDescription, NodeId, PaneId, Placement, Series, SeriesId, Settings};
 
 use super::{FeedState, Session, encode};
@@ -111,11 +113,13 @@ impl Session {
 
     /// Adds an indicator of `kind`, such as `achart.sma`, which reads the first output of
     /// `input`, a feed or another indicator, with `settings` under the names its schema gives
-    /// (ADR 0040), and steps the graph at `now`. Returns its id and the events of the step.
+    /// (ADR 0040) and the schema's defaults for the rest, and steps the graph at `now`. Returns
+    /// its id and the events of the step.
     ///
     /// # Errors
     ///
-    /// [`WebError::UnknownKind`] if the package's factory has no settings version for `kind`,
+    /// [`WebError::UnknownKind`] if the package's factory has no settings version or schema for
+    /// `kind`, [`WebError::Settings`] if the settings don't fit the schema,
     /// [`WebError::NoSuchNode`] if the graph has no node `input`, [`WebError::Node`] if the
     /// factory refuses the settings, [`WebError::Connect`] if the indicator can't read `input`'s
     /// output, and [`WebError::SettingsTooLarge`]. Nothing is added.
@@ -129,10 +133,11 @@ impl Session {
         let Some(settings_version) = self.nodes.settings_version(kind) else {
             return Err(WebError::UnknownKind(kind.to_owned()));
         };
+        let settings = self.checked_settings(kind, settings)?;
         self.check_input(input)?;
         let description = NodeDescription {
             kind: kind.to_owned(),
-            settings: encode(settings)?,
+            settings: encode(&settings)?,
             settings_version,
         };
         let node = self
@@ -162,13 +167,18 @@ impl Session {
     }
 
     /// Adds a series of `kind`, such as `chart.candles`, of the first output of `input`, with
-    /// `settings` (ADR 0065), on the first axis of `pane`.
+    /// `settings` (ADR 0065) and the schema's defaults for the rest, on the first axis of `pane`.
+    ///
+    /// The series binds with the settings and is checked against `input`'s output now, so a
+    /// line of a column the output lacks is refused here rather than failing when drawn.
     ///
     /// # Errors
     ///
-    /// [`WebError::UnknownKind`] if the package has no series of `kind`, [`WebError::NoSuchNode`],
-    /// [`WebError::NoSuchPane`], [`WebError::SettingsTooLarge`], and [`WebError::Graph`] if the
-    /// graph refuses the series. Nothing is added.
+    /// [`WebError::UnknownKind`] if the package has no series of `kind`,
+    /// [`WebError::Settings`] if the settings don't fit its schema, [`WebError::NoSuchNode`],
+    /// [`WebError::Unfit`] if it can't read `input`'s output, [`WebError::NoSuchPane`],
+    /// [`WebError::SettingsTooLarge`], and [`WebError::Graph`] if the graph refuses the series.
+    /// Nothing is added.
     pub fn add_series(
         &mut self,
         kind: &str,
@@ -177,12 +187,17 @@ impl Session {
         settings: &Settings,
     ) -> Result<SeriesId, WebError> {
         // `SeriesKinds` tells whether it has a kind only by starting an instance of it. The
-        // instance is dropped, and the next frame starts the series' own; an instance that fails
-        // to start is of a kind the package has, and the frame reports why.
-        if self.kinds.start(kind).is_none() {
+        // instance binds here to check the input, and is dropped: the next frame starts the
+        // series' own. An instance that fails to start is of a kind the package has, and the
+        // frame reports why.
+        let Some(instance) = self.kinds.start(kind) else {
             return Err(WebError::UnknownKind(kind.to_owned()));
-        }
+        };
+        let settings = encode(&self.checked_settings(kind, settings)?)?;
         self.check_input(input)?;
+        if let Ok(instance) = instance {
+            self.check_series(kind, instance, &settings, input)?;
+        }
         let Some(axis) = self
             .chart
             .panes
@@ -193,7 +208,7 @@ impl Session {
         };
         let series = Series {
             kind: kind.to_owned(),
-            settings: encode(settings)?,
+            settings,
             inputs: vec![input.output(0)],
             owner: None,
             placements: vec![Placement {
@@ -253,6 +268,59 @@ impl Session {
         let mut events = self.step(now);
         events.extend(self.older_events());
         Ok(events)
+    }
+
+    /// The names of the columns of the first output of `node`, the key first, such as `time` and
+    /// `sma` for an SMA, so a page can pick the column a series draws. Empty while the output has
+    /// no schema.
+    ///
+    /// # Errors
+    ///
+    /// [`WebError::NoSuchNode`] if the graph has no such node.
+    pub fn output_columns(&self, node: NodeId) -> Result<Vec<String>, WebError> {
+        self.check_input(node)?;
+        let schema = self.graph.output_schema(node.output(0));
+        let columns = schema.map(|schema| &schema.columns[..]).unwrap_or_default();
+        Ok(columns.iter().map(|column| column.name.clone()).collect())
+    }
+
+    /// `settings` with the defaults of `kind`'s schema for the settings they lack, checked
+    /// against the schema.
+    fn checked_settings(&self, kind: &str, settings: &Settings) -> Result<Settings, WebError> {
+        let Some(schema) = self.schemas.settings_schema(kind) else {
+            return Err(WebError::UnknownKind(kind.to_owned()));
+        };
+        let filled = schema.fill_defaults(settings.clone());
+        schema
+            .check(&filled)
+            .map_err(|invalid| WebError::Settings {
+                kind: kind.to_owned(),
+                invalid,
+            })?;
+        Ok(filled)
+    }
+
+    /// Binds `instance`, a series of `kind`, with `settings` and checks it can read `input`'s
+    /// first output, if that output has a schema yet.
+    fn check_series(
+        &self,
+        kind: &str,
+        mut instance: Box<dyn SeriesInstance>,
+        settings: &[u8],
+        input: NodeId,
+    ) -> Result<(), WebError> {
+        let Some(schema) = self.graph.output_schema(input.output(0)) else {
+            return Ok(());
+        };
+        let outputs = [schema.clone()];
+        let unfit = |reason: String| WebError::Unfit {
+            kind: kind.to_owned(),
+            reason,
+        };
+        let bound = instance.bind(settings, &outputs).map_err(unfit)?;
+        bound
+            .check(&outputs)
+            .map_err(|mismatch| unfit(mismatch.to_string()))
     }
 
     /// Fails if the graph has no node `input`.

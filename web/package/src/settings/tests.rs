@@ -13,16 +13,43 @@ fn given(pairs: &[(&str, Value)]) -> Vec<Value> {
 }
 
 #[test]
-fn settings_start_from_the_kinds_defaults() {
+fn only_the_settings_given_are_set() {
     let settings = settings_for("achart.sma", Vec::new()).unwrap();
-    let expected = Settings::new()
-        .with("column", "close")
-        .with("period", 20_i64);
-    assert_eq!(settings, expected, "the SMA plugin's defaults");
+    assert_eq!(
+        settings,
+        Settings::new(),
+        "the session fills in the defaults"
+    );
 }
 
 #[test]
-fn given_settings_replace_the_defaults_with_the_schemas_types() {
+fn a_name_the_schema_lacks_keeps_its_values_type() {
+    let given = given(&[
+        ("length", Value::Number(5.0)),
+        ("label", Value::from("x")),
+        ("shown", Value::Bool(true)),
+    ]);
+    let expected = Settings::new()
+        .with("length", 5.0)
+        .with("label", "x")
+        .with("shown", true);
+    assert_eq!(
+        settings_for("achart.sma", given),
+        Ok(expected),
+        "for the session to refuse"
+    );
+    assert_eq!(
+        settings_for("achart.sma", vec![Value::from("length"), Value::Null]),
+        Err(
+            "the setting `length` of `achart.sma` takes a number, a string or true or false"
+                .to_owned()
+        ),
+        "null"
+    );
+}
+
+#[test]
+fn given_settings_get_the_schemas_types() {
     let cases = [
         (
             "an integer from a whole number",
@@ -76,12 +103,6 @@ fn settings_that_dont_fit_the_kind_are_refused() {
             "achart.rsi",
             Vec::new(),
             "the chart has no kind `achart.rsi` built in; a plugin's kind needs the full engine",
-        ),
-        (
-            "a name the kind lacks",
-            "achart.sma",
-            given(&[("length", Value::Number(5.0))]),
-            "`achart.sma` has no setting `length`",
         ),
         (
             "a name that isn't a string",

@@ -11,7 +11,7 @@ use achart_web::{
 
 use crate::kinds::Kinds;
 use crate::settings::settings_for;
-use crate::value::{self, Value, id_of, node_number, number_of};
+use crate::value::{self, Value, counted, id_from_js, js_id, js_node_id};
 use crate::{input, locale};
 
 /// A chart on a web page: the session, with the package's kinds compiled in.
@@ -51,8 +51,8 @@ impl Chart {
     ///
     /// The session's message if it fails to start. A new session always starts.
     pub(crate) fn new() -> Result<Self, String> {
-        let session =
-            Session::new(Box::new(Kinds), Box::new(Kinds)).map_err(|error| error.to_string())?;
+        let session = Session::new(Box::new(Kinds), Box::new(Kinds), Box::new(Kinds))
+            .map_err(|error| error.to_string())?;
         Ok(Self { session })
     }
 
@@ -86,12 +86,12 @@ impl Chart {
             .add_feed(schema, &rows, now)
             .map_err(|error| error.to_string())?;
         Ok(Value::List(vec![
-            node_number(feed).into(),
+            js_node_id(feed).into(),
             value::events(&events),
         ]))
     }
 
-    /// Does `edit` with `rows` to `feed`, and returns the events.
+    /// Applies `edit` to `feed` with `rows`, and returns the events.
     pub(crate) fn edit_feed(
         &mut self,
         edit: FeedEdit,
@@ -99,7 +99,7 @@ impl Chart {
         rows: Packed<'_>,
         now: f64,
     ) -> Result<Value, String> {
-        let feed = node(feed)?;
+        let feed = node_id(feed)?;
         let Some(schema) = self.session.feed_schema(feed) else {
             return Err(WebError::NoSuchFeed(feed).to_string());
         };
@@ -113,12 +113,13 @@ impl Chart {
             FeedEdit::Append => self.session.append(feed, &rows, now),
             FeedEdit::UpdateLast => self.session.update_last(feed, &rows, now),
             FeedEdit::Prepend => self.session.prepend(feed, &rows, now),
-        };
-        Ok(value::events(&events.map_err(|error| error.to_string())?))
+        }
+        .map_err(|error| error.to_string())?;
+        Ok(value::events(&events))
     }
 
-    /// Adds an indicator of `kind` reading `input`, with `settings` over its defaults, and
-    /// returns `[indicator, events]`.
+    /// Adds an indicator of `kind` reading `input`, with `settings`, which the session fills
+    /// with the kind's defaults and checks against its schema, and returns `[indicator, events]`.
     pub(crate) fn add_indicator(
         &mut self,
         kind: &str,
@@ -126,39 +127,48 @@ impl Chart {
         settings: Vec<Value>,
         now: f64,
     ) -> Result<Value, String> {
-        let input = node(input)?;
+        let input = node_id(input)?;
         let settings = settings_for(kind, settings)?;
         let (indicator, events) = self
             .session
             .add_indicator(kind, input, &settings, now)
             .map_err(|error| error.to_string())?;
         Ok(Value::List(vec![
-            node_number(indicator).into(),
+            js_node_id(indicator).into(),
             value::events(&events),
         ]))
     }
 
-    /// Adds a series of `kind` of `input` in `pane`, with `settings` over its defaults, and
-    /// returns its id.
+    /// Adds a series of `kind` of `input` in `pane`, with `settings`, which the session fills
+    /// with the kind's defaults and checks against its schema, and returns its id.
     pub(crate) fn add_series(
         &mut self,
         kind: &str,
-        (input, pane): (f64, f64),
+        input: f64,
+        pane: f64,
         settings: Vec<Value>,
     ) -> Result<f64, String> {
-        let input = node(input)?;
-        let pane = PaneId(id("pane", pane)?);
+        let input = node_id(input)?;
+        let pane = PaneId(parse_id("pane", pane)?);
         let settings = settings_for(kind, settings)?;
         let series = self
             .session
             .add_series(kind, input, pane, &settings)
             .map_err(|error| error.to_string())?;
-        Ok(number_of(series.0))
+        Ok(js_id(series.0))
+    }
+
+    /// The names of the columns of the first output of `node`, the key first.
+    pub(crate) fn output_columns(&self, node: f64) -> Result<Vec<String>, String> {
+        let node = node_id(node)?;
+        self.session
+            .output_columns(node)
+            .map_err(|error| error.to_string())
     }
 
     /// Takes the feed or indicator `node` out, and returns the events.
     pub(crate) fn remove_node(&mut self, node: f64, now: f64) -> Result<Value, String> {
-        let node = self::node(node)?;
+        let node = node_id(node)?;
         let events = self
             .session
             .remove_node(node, now)
@@ -168,7 +178,7 @@ impl Chart {
 
     /// Takes series `series` off the chart.
     pub(crate) fn remove_series(&mut self, series: f64) -> Result<(), String> {
-        let series = SeriesId(id("series", series)?);
+        let series = SeriesId(parse_id("series", series)?);
         self.session
             .remove_series(series)
             .map_err(|error| error.to_string())
@@ -180,7 +190,7 @@ impl Chart {
             .session
             .add_pane(height)
             .map_err(|error| error.to_string())?;
-        Ok(number_of(pane.0))
+        Ok(js_id(pane.0))
     }
 
     /// Shows the times from `from` to `to`, or every row with `None`, and returns the events.
@@ -224,9 +234,9 @@ impl Chart {
     ) -> Result<Value, String> {
         if names.len() != texts.len() {
             return Err(format!(
-                "a theme stack has a name for each layer, not {} names for {} layers",
-                names.len(),
-                texts.len()
+                "a theme stack has a name for each layer, not {} for {}",
+                counted(names.len(), "name"),
+                counted(texts.len(), "layer")
             ));
         }
         let layers: Vec<ThemeText<'_>> = names
@@ -302,7 +312,7 @@ impl Chart {
 
     /// Draws the chart onto `canvas` at `ratio` device pixels per CSS pixel, and returns the
     /// events drawing it caused.
-    pub(crate) fn paint(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Value {
+    pub(crate) fn draw(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Value {
         value::events(&self.session.paint(canvas, ratio))
     }
 
@@ -321,8 +331,9 @@ fn split(rows: Packed<'_>, count: usize) -> Result<Vec<&[f64]>, String> {
     let wanted = rows.time.len() * count;
     if rows.values.len() != wanted {
         return Err(format!(
-            "{} rows of {count} columns have {wanted} values, not {}",
-            rows.time.len(),
+            "{} of {} need {wanted} values, not {}",
+            counted(rows.time.len(), "row"),
+            counted(count, "column"),
             rows.values.len()
         ));
     }
@@ -333,16 +344,16 @@ fn split(rows: Packed<'_>, count: usize) -> Result<Vec<&[f64]>, String> {
 }
 
 /// The node the page calls `number`.
-fn node(number: f64) -> Result<NodeId, String> {
-    let index = id("node", number)?;
+fn node_id(number: f64) -> Result<NodeId, String> {
+    let index = parse_id("node", number)?;
     usize::try_from(index)
         .map(NodeId::from_index)
         .map_err(|_too_large| format!("the chart has no node {number}"))
 }
 
 /// The id of a `what` the page calls `number`.
-fn id(what: &str, number: f64) -> Result<u64, String> {
-    id_of(number).ok_or_else(|| format!("`{number}` isn't the id of a {what}"))
+fn parse_id(what: &str, number: f64) -> Result<u64, String> {
+    id_from_js(number).ok_or_else(|| format!("`{number}` isn't the id of a {what}"))
 }
 
 #[cfg(test)]

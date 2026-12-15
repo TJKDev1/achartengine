@@ -4,7 +4,7 @@
 use achart_core::Timestamp;
 use achart_web::{Clock, DateOrder, Grouping, Locale, OffsetChange, ZoneOffsets, from_millis};
 
-use crate::value::whole_number;
+use crate::value::{counted, whole_number};
 
 /// How many strings [`locale`] takes.
 pub(crate) const LOCALE_FIELDS: usize = 27;
@@ -81,9 +81,9 @@ pub(crate) fn zone(
 ) -> Result<ZoneOffsets, String> {
     if times.len() != offsets.len() {
         return Err(format!(
-            "a zone has as many offsets as times of change, not {} and {}",
-            offsets.len(),
-            times.len()
+            "a zone needs an offset for each time of change, not {} for {}",
+            counted(offsets.len(), "offset"),
+            counted(times.len(), "time")
         ));
     }
     let changes = times

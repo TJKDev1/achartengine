@@ -1,15 +1,18 @@
 //! The exponential moving average, written as a [`Node`] that updates incrementally.
 
+use achart_core::settings::StaticSettingsSchema;
 use achart_core::{
-    Change, ColumnMeta, Context, Dataset, Input, Node, NodeError, Schema, SentEnd, Timestamp,
-    changes_from_row, first_changed_row,
+    Change, ColumnMeta, Context, Dataset, Input, Node, NodeError, Schema, SentEnd, Settings,
+    Timestamp, changes_from_row, first_changed_row,
 };
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::line::{F64Column, input_schema, output, output_schema, time_and_values};
+use crate::line::{
+    F64Column, SETTINGS, from_settings, input_schema, output, output_schema, time_and_values,
+};
 
 /// Exponential moving average of one column, updated from the changes on its input.
 ///
@@ -40,6 +43,21 @@ pub struct Ema {
 }
 
 impl Ema {
+    /// The settings an EMA takes (ADR 0040): `column`, the `f64` column to average,
+    /// `close` by default, and `period`, an integer from 1 to `u32::MAX`, 20 by default. The
+    /// EMA plugin declares them and the lite web build checks a page's settings against them.
+    pub const SETTINGS: StaticSettingsSchema = SETTINGS;
+
+    /// The EMA that `settings` describe, as [`SETTINGS`](Self::SETTINGS) gives them.
+    ///
+    /// # Errors
+    ///
+    /// The message of the setting that is missing or of another type, or of a period outside 1
+    /// to `u32::MAX`.
+    pub fn from_settings(settings: &Settings) -> Result<Self, String> {
+        from_settings(settings, Self::new)
+    }
+
     /// The average of `column` with `alpha = 2 / (period + 1)`.
     ///
     /// `None` if `period` is 0.

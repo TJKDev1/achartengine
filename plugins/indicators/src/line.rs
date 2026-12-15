@@ -4,13 +4,41 @@
 //! Both indicators read a missing input row as having no value, and leave an output row missing
 //! when they have no value for it (ADR 0015).
 
+use achart_core::settings::{StaticField, StaticGroup, StaticSettingsSchema};
 use achart_core::{
-    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema,
+    Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, NodeError, Schema, Settings,
     Timestamp, Validity,
 };
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
+
+/// The settings of both indicators (ADR 0040): the `f64` column to average and the period.
+pub(crate) const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Inputs",
+        fields: &[
+            StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+            StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
+        ],
+    }],
+};
+
+/// The indicator `new` builds from `settings`, which [`SETTINGS`] describes.
+///
+/// # Errors
+///
+/// The message of the setting that is missing or of another type, or of a period outside 1
+/// to `u32::MAX`.
+pub(crate) fn from_settings<T>(
+    settings: &Settings,
+    new: fn(String, u32) -> Option<T>,
+) -> Result<T, String> {
+    let column = settings.str("column")?;
+    // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error.
+    let period = u32::try_from(settings.int("period")?).unwrap_or(0);
+    new(column.into(), period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
+}
 
 /// What an indicator of `column` needs: that `f64` column and a time key of any name.
 pub(crate) fn input_schema(column: &str) -> Schema {

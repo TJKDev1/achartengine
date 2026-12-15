@@ -2,7 +2,7 @@ use achart_core::{NodeId, PaneId, SeriesId};
 use achart_draw::theme::{ColorToken, Token};
 use achart_web::{Click, CrosshairAt, Event, ThemeWarning, TimeRange};
 
-use super::{Value, event, events, id_of, node_number, number_of, warnings, whole_number};
+use super::{Value, counted, event, events, id_from_js, js_id, js_node_id, warnings, whole_number};
 
 /// A list of `values`.
 fn list(values: impl IntoIterator<Item = Value>) -> Value {
@@ -40,15 +40,15 @@ fn ids_are_whole_numbers_from_zero() {
         (f64::NAN, None),
     ];
     for (number, expected) in cases {
-        assert_eq!(id_of(number), expected, "{number}");
+        assert_eq!(id_from_js(number), expected, "{number}");
     }
     assert_eq!(
-        Value::from(number_of(7)),
+        Value::from(js_id(7)),
         Value::Number(7.0),
         "an id as a number"
     );
     assert_eq!(
-        Value::from(node_number(NodeId::from_index(4))),
+        Value::from(js_node_id(NodeId::from_index(4))),
         Value::Number(4.0),
         "a node's id"
     );
@@ -64,8 +64,8 @@ fn values_say_what_they_hold() {
         (Value::List(Vec::new()), None, None, None),
     ];
     for (value, number, boolean, text) in cases {
-        assert_eq!(value.number(), number, "{value:?}'s number");
-        assert_eq!(value.boolean(), boolean, "{value:?}'s boolean");
+        assert_eq!(value.as_number(), number, "{value:?}'s number");
+        assert_eq!(value.as_bool(), boolean, "{value:?}'s boolean");
         assert_eq!(value.clone().into_text(), text, "{value:?}'s text");
     }
     assert_eq!(Value::from(None), Value::Null, "no number");
@@ -174,4 +174,11 @@ fn warnings_are_arrays_of_layer_token_and_message() {
         list([Value::Null, Value::Null, "too little contrast".into()]),
     ]);
     assert_eq!(warnings(&given), expected, "both warnings");
+}
+
+#[test]
+fn counts_are_plural_unless_one() {
+    assert_eq!(counted(0, "row"), "0 rows", "none");
+    assert_eq!(counted(1, "row"), "1 row", "one");
+    assert_eq!(counted(2, "row"), "2 rows", "two");
 }

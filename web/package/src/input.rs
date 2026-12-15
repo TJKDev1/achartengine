@@ -81,8 +81,7 @@ pub(crate) fn touch(phase: &str, finger: u32, point: Point) -> Result<Input, Str
 }
 
 /// A scroll of the DOM's `deltaX` and `deltaY` in its `deltaMode`: 0 for pixels, 1 for lines,
-/// and 2 for pages, which count as 3 lines each. Both deltas are negated, since a DOM delta is
-/// positive where the engine's is negative.
+/// and 2 for pages, which count as 3 lines each.
 ///
 /// # Errors
 ///
@@ -93,26 +92,18 @@ pub(crate) fn wheel(
     point: Point,
     modifiers: Modifiers,
 ) -> Result<Input, String> {
-    let moved = |delta: f64, lines_each: f64| {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a scroll needs far less than an f32's precision"
-        )]
-        let delta = (-delta * lines_each) as f32;
-        delta
-    };
     let delta = match mode {
         0 => WheelDelta::Pixels {
-            x: moved(dx, 1.0),
-            y: moved(dy, 1.0),
+            x: engine_delta(dx, 1.0),
+            y: engine_delta(dy, 1.0),
         },
         1 => WheelDelta::Lines {
-            x: moved(dx, 1.0),
-            y: moved(dy, 1.0),
+            x: engine_delta(dx, 1.0),
+            y: engine_delta(dy, 1.0),
         },
         2 => WheelDelta::Lines {
-            x: moved(dx, LINES_PER_PAGE),
-            y: moved(dy, LINES_PER_PAGE),
+            x: engine_delta(dx, LINES_PER_PAGE),
+            y: engine_delta(dy, LINES_PER_PAGE),
         },
         other => return Err(format!("{other} isn't a wheel delta mode")),
     };
@@ -150,6 +141,16 @@ pub(crate) fn key(
     }))
 }
 
+/// The engine's delta for the DOM's `delta`, which counts `lines_each` lines or pixels per
+/// unit: negated, since a DOM delta is positive where the engine's is negative.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a scroll needs far less than an f32's precision"
+)]
+fn engine_delta(delta: f64, lines_each: f64) -> f32 {
+    (-delta * lines_each) as f32
+}
+
 /// The button the DOM's `button` numbers.
 fn button_of(button: i32) -> Button {
     match button {
@@ -168,6 +169,19 @@ fn button_of(button: i32) -> Button {
 /// letters and digits, or the text the key types, such as `a`, `+` or `é`. A name the engine
 /// has no key for is [`Key::Other`].
 fn key_of(key: &str) -> Key {
+    if let Some(named) = named_key(key) {
+        return Key::Named(named);
+    }
+    let is_name = key.len() > 1 && key.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    if is_name || key.is_empty() {
+        Key::Other
+    } else {
+        Key::Character(key.to_owned())
+    }
+}
+
+/// The engine's named key for the DOM's `key` value, if it has one.
+fn named_key(key: &str) -> Option<NamedKey> {
     let named = match key {
         "Enter" => NamedKey::Enter,
         "Escape" => NamedKey::Escape,
@@ -187,16 +201,9 @@ fn key_of(key: &str) -> Key {
         "Control" => NamedKey::Control,
         "Alt" => NamedKey::Alt,
         "Meta" => NamedKey::Meta,
-        _ => {
-            let is_name = key.len() > 1 && key.bytes().all(|byte| byte.is_ascii_alphanumeric());
-            return if is_name || key.is_empty() {
-                Key::Other
-            } else {
-                Key::Character(key.to_owned())
-            };
-        }
+        _ => return None,
     };
-    Key::Named(named)
+    Some(named)
 }
 
 #[cfg(test)]

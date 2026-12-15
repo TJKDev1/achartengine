@@ -308,8 +308,20 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
   field, so code that builds one adds `primary: false` (#474).
 
+- **web:** `Session::new` takes the package's `SettingsSchemas` as well. `add_indicator` and
+  `add_series` fill in the kind's defaults and check the settings against its schema, as the
+  desktop host does a plugin's, and `add_series` refuses a series that can't read its input's
+  columns instead of reporting it when drawn (#346, ADR 0068).
+
 ### Added
 
+- **web:** `achart-web-package`, the lite `.wasm` with the `Engine` export, and
+  `scripts/build-web.sh` (#346, ADR 0068).
+- **web:** `Session::paint` draws a frame on a `Canvas2d`, `Session::output_columns` names a
+  node's output columns, `Session::feed_schema` tells a feed's schema, and `from_millis` is
+  public. `achart-web` re-exports the engine types its calls take (#346).
+- **indicators:** `Sma::SETTINGS` and `Ema::SETTINGS`, the settings the SMA and EMA plugins
+  declare, and `from_settings`, which builds either from them as the plugins do (#346).
 - **web:** the `achart-web` crate, with `Session`, the `achart.feed` source node, and theme
   stacks read from theme-file text (#345, ADR 0068).
 - **chart:** `ChartView::point_at`, what lies under a point of the plot, for a click (#345).

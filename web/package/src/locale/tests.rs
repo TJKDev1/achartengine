@@ -188,7 +188,7 @@ fn offsets_that_dont_fit_are_refused() {
             0.0,
             &[0.0],
             &[0.0, 3600.0],
-            "a zone has as many offsets as times of change, not 2 and 1",
+            "a zone needs an offset for each time of change, not 2 offsets for 1 time",
         ),
         (
             "a time past 2262",

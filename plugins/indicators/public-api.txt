@@ -1,6 +1,8 @@
 pub mod achart_indicators
 pub struct achart_indicators::Ema
 impl achart_indicators::Ema
+pub const achart_indicators::Ema::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+pub fn achart_indicators::Ema::from_settings(&achart_core::settings::Settings) -> core::result::Result<Self, alloc::string::String>
 pub fn achart_indicators::Ema::new(impl core::convert::Into<alloc::string::String>, u32) -> core::option::Option<Self>
 impl achart_core::graph::Node for achart_indicators::Ema
 pub fn achart_indicators::Ema::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
@@ -21,6 +23,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_indicators::Ema
 impl core::panic::unwind_safe::UnwindSafe for achart_indicators::Ema
 pub struct achart_indicators::Sma
 impl achart_indicators::Sma
+pub const achart_indicators::Sma::SETTINGS: achart_core::settings::schema::StaticSettingsSchema
+pub fn achart_indicators::Sma::from_settings(&achart_core::settings::Settings) -> core::result::Result<Self, alloc::string::String>
 pub fn achart_indicators::Sma::new(impl core::convert::Into<alloc::string::String>, u32) -> core::option::Option<Self>
 impl achart_core::graph::Node for achart_indicators::Sma
 pub fn achart_indicators::Sma::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>

@@ -26,12 +26,13 @@ mod time;
 pub use error::WebError;
 pub use event::{Click, CrosshairAt, Event, Reaction, Redraw, TimeRange};
 pub use feed::{FEED_KIND, FEED_SETTINGS_VERSION, FeedError, FeedSchema, Rows, TIME_COLUMN};
-pub use session::Session;
+pub use session::{Session, SettingsSchemas};
 pub use theme::{ThemeError, ThemeText, ThemeWarning};
 pub use time::from_millis;
 
 // The engine's types that the session's calls take and give, so the package crate builds them
 // from this crate alone, as ADR 0068 lists its dependencies.
+pub use achart_abi::settings_schema::{SettingsSchema, ToSchema};
 pub use achart_chart::{NativeSeries, SeriesInstance, SeriesKinds};
 pub use achart_draw::Point;
 pub use achart_draw::input;

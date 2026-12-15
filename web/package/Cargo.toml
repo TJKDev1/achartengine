@@ -19,7 +19,7 @@ workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# The way up to the full engine, with the plugin host (#227). Reserved; it turns nothing on yet.
+# The full build, with the plugin host (#227). Reserved: it turns nothing on yet.
 full = []
 
 # What it may depend on, and why, is ADR 0068.
