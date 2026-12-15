@@ -613,20 +613,7 @@ impl Token {
     /// Every token, in the order theme files list them: colours, lengths, durations, knobs,
     /// fonts, weights, dashes.
     pub fn all() -> impl Iterator<Item = Self> {
-        let colors = ColorToken::ALL.into_iter().map(Self::Color);
-        let lengths = LengthToken::ALL.into_iter().map(Self::Length);
-        let motions = MotionToken::ALL.into_iter().map(Self::Motion);
-        let knobs = Knob::ALL.into_iter().map(Self::Knob);
-        let fonts = FontToken::ALL.into_iter().map(Self::Font);
-        let weights = WeightToken::ALL.into_iter().map(Self::Weight);
-        let dashes = DashToken::ALL.into_iter().map(Self::Dash);
-        colors
-            .chain(lengths)
-            .chain(motions)
-            .chain(knobs)
-            .chain(fonts)
-            .chain(weights)
-            .chain(dashes)
+        ALL.into_iter()
     }
 
     /// The token's name in theme files, such as `color.up` or `knob.density`.
@@ -715,6 +702,46 @@ impl From<DashToken> for Token {
         Self::Dash(token)
     }
 }
+
+/// How many tokens there are.
+const COUNT: usize = ColorToken::ALL.len()
+    + LengthToken::ALL.len()
+    + MotionToken::ALL.len()
+    + Knob::ALL.len()
+    + FontToken::ALL.len()
+    + WeightToken::ALL.len()
+    + DashToken::ALL.len();
+
+/// Every token, in the order of [`Token::all`]. It's one array, not a chain of the kinds' arrays,
+/// because each place that walks a seven-link chain gets its own copy of the chain's code, which
+/// the web build downloads (#527).
+#[expect(
+    clippy::indexing_slicing,
+    reason = "evaluated at compile time, where an index out of bounds fails the build"
+)]
+const ALL: [Token; COUNT] = {
+    let mut all = [Token::Knob(Knob::Canvas); COUNT];
+    let mut next = 0;
+    // Appends every token of one kind. A `const` can't call a closure, so this is a macro.
+    macro_rules! append {
+        ($kind:ident, $variant:ident) => {
+            let mut index = 0;
+            while index < $kind::ALL.len() {
+                all[next] = Token::$variant($kind::ALL[index]);
+                next += 1;
+                index += 1;
+            }
+        };
+    }
+    append!(ColorToken, Color);
+    append!(LengthToken, Length);
+    append!(MotionToken, Motion);
+    append!(Knob, Knob);
+    append!(FontToken, Font);
+    append!(WeightToken, Weight);
+    append!(DashToken, Dash);
+    all
+};
 
 /// Each renamed token's old name, and the token it names now.
 const OLD_NAMES: [(&str, Token); 4] = [

@@ -2,8 +2,8 @@
 
 use super::contrast::{Pair, below_minimum, contrast, pairs};
 use super::{
-    BuiltIn, ColorToken, Kind, Knob, Layer, LengthToken, Mode, MotionToken, Origin, Reason,
-    Resolved, Source, Theme, Token, Value, Warning, base,
+    BuiltIn, ColorToken, DashToken, FontToken, Kind, Knob, Layer, LengthToken, Mode, MotionToken,
+    Origin, Reason, Resolved, Source, Theme, Token, Value, Warning, WeightToken, base,
 };
 use crate::{Color, Length, Paint};
 use alloc::borrow::ToOwned;
@@ -404,6 +404,23 @@ fn fills_are_see_through_versions_of_their_colours() {
             assert!(fill_color.a < 255, "{name}: {fill:?} is see-through");
         }
     }
+}
+
+#[test]
+fn every_token_comes_once_in_order() {
+    let all: Vec<Token> = Token::all().collect();
+    // Strictly increasing, so each token comes once and in the order its kind's array lists it.
+    assert!(all.is_sorted_by(|a, b| a < b), "{all:?}");
+    let kinds = [
+        ColorToken::ALL.map(Token::Color).to_vec(),
+        LengthToken::ALL.map(Token::Length).to_vec(),
+        MotionToken::ALL.map(Token::Motion).to_vec(),
+        Knob::ALL.map(Token::Knob).to_vec(),
+        FontToken::ALL.map(Token::Font).to_vec(),
+        WeightToken::ALL.map(Token::Weight).to_vec(),
+        DashToken::ALL.map(Token::Dash).to_vec(),
+    ];
+    assert_eq!(all, kinds.concat());
 }
 
 #[test]
