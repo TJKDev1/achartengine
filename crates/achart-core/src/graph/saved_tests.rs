@@ -1,10 +1,12 @@
 //! Tests of saving a graph and loading it back (#128).
 
+use super::chart_tests::{LEFT, hourly};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all, run};
 use super::{
     ConnectError, Connection, Graph, LoadError, MAX_LOADED_ID, NodeError, NodeId, SavedGraph,
     SavedHistory, SavedNode, Unbuilt, Unconnected,
 };
+use crate::chart::ChartId;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
 use crate::drawing::{Drawing, DrawingId};
@@ -484,21 +486,26 @@ fn a_description_survives_a_save() {
     );
 }
 
-/// A drawing made with `tool`, whose state is `state`.
+/// A drawing made with `tool`, whose state is `state`, on pane 0 of chart 0.
 fn drawing(tool: &str, state: &[u8]) -> Drawing {
     Drawing {
         tool: tool.to_owned(),
-        state: state.to_vec(),
+        ..super::drawing_tests::line(state)
     }
 }
 
-/// The chain with three drawings added, the first one's state changed and the second removed,
-/// so ids 0 and 2 are left. Id 2 is from a tool no app has.
+/// The chain with chart 0 in window `LEFT`, and three drawings added on it, the first one's
+/// state changed and the second removed, so ids 0 and 2 are left. Id 2 is from a tool no app
+/// has.
 fn chain_with_drawings() -> Graph {
     let mut graph = chain(4);
-    let first = graph.add_drawing(drawing("line", &[1]));
-    let removed = graph.add_drawing(drawing("line", &[2]));
-    graph.add_drawing(drawing("missing-plugin-tool", &[3]));
+    assert!(graph.add_window(LEFT));
+    assert_eq!(graph.add_chart(hourly("BTC", LEFT)), Ok(ChartId(0)));
+    let first = graph.add_drawing(drawing("line", &[1])).unwrap();
+    let removed = graph.add_drawing(drawing("line", &[2])).unwrap();
+    graph
+        .add_drawing(drawing("missing-plugin-tool", &[3]))
+        .unwrap();
     graph.set_drawing_state(first, vec![9]);
     graph.remove_drawing(removed);
     graph
@@ -549,7 +556,7 @@ fn a_loaded_drawing_is_not_an_edit_to_undo() {
     let mut nodes = factory(RandomWalk::new(100.0));
     let mut graph = Graph::load(&saved, &mut nodes).unwrap().graph;
     assert!(!graph.can_undo(), "nothing to undo");
-    graph.add_drawing(drawing("line", &[5]));
+    graph.add_drawing(drawing("line", &[5])).unwrap();
     assert_eq!(
         graph.undo(&mut nodes).map(|walked| walked.is_step()),
         Ok(true),

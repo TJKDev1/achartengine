@@ -5,9 +5,10 @@ use std::fs;
 use std::path::Path;
 
 use achart_core::{
-    AppEdit, AxisId, ChartState, Drawing, HistoryDropped, LayerScope, Missing, NodeDescription,
-    NodeId, Owner, PaneId, Placement, SavedGraph, SavedHistory, SavedNode, Series, SeriesId,
-    SettingsLayer, Timestamp, Unplaced, Walked, WindowId,
+    AppEdit, AxisId, ChartState, Drawing, DrawingPlacement, DroppedDrawing, HistoryDropped,
+    LayerScope, Missing, NodeDescription, NodeId, Owner, PaneId, Placement, SavedGraph,
+    SavedHistory, SavedNode, Series, SeriesId, SettingsLayer, Timestamp, Unplaced, Walked,
+    WindowId,
 };
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
@@ -51,12 +52,19 @@ impl Session {
             .connect(walk.output(0), removed.input(0))
             .unwrap();
         let counter = add(&mut host, PLUGINS[2]);
-        host.graph_mut().add_drawing(Drawing {
-            tool: "trendline".into(),
-            state: vec![0x92, 1, 2],
-        });
         // The counter is a panel of window 3 of `windows`, and each window has its chart.
         add_window_charts(&mut host);
+        host.graph_mut()
+            .add_drawing(Drawing {
+                tool: "trendline".into(),
+                state: vec![0x92, 1, 2],
+                placement: DrawingPlacement {
+                    chart: ChartId(1),
+                    pane: PaneId(0),
+                    axis: None,
+                },
+            })
+            .unwrap();
         host.graph_mut()
             .set_owner(counter, Some(Owner::Window(WindowId(3))))
             .unwrap();
@@ -667,6 +675,55 @@ fn an_open_reports_placements_on_charts_not_saved() {
             .map(|kept| kept.placements.clone()),
         Some(vec![on_chart_0(0)]),
         "the series keeps the placement whose chart was saved"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn an_open_reports_drawings_whose_pane_or_chart_is_gone() {
+    let folder = empty_folder("workspace-dropped-drawings");
+    let (mut host, _) = charted_host(&empty_folder("workspace-dropped-drawings-stores"));
+    host.save_workspace(&folder, &[first_window()]).unwrap();
+    let path = folder.join(WORKSPACE_FILE);
+    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
+    let drawing = |chart, pane| Drawing {
+        tool: "trendline".into(),
+        state: vec![0x92],
+        placement: DrawingPlacement {
+            chart: ChartId(chart),
+            pane: PaneId(pane),
+            axis: None,
+        },
+    };
+    edited.graph.drawings = vec![drawing(5, 0), drawing(0, 0), drawing(0, 7)];
+    edited.graph.history = SavedHistory::default();
+    fs::write(&path, edited.to_json()).unwrap();
+
+    let mut reopened = reopening_host(&empty_folder("workspace-dropped-drawings-other"), &[]);
+    let opened = reopened.open_workspace(&folder).unwrap();
+    assert_eq!(
+        opened.dropped_drawings,
+        [
+            DroppedDrawing {
+                drawing: drawing(0, 7),
+                missing: Missing::Pane,
+            },
+            DroppedDrawing {
+                drawing: drawing(5, 0),
+                missing: Missing::Chart,
+            },
+        ],
+        "the pane check's first, then the load's"
+    );
+    let kept: Vec<Drawing> = reopened
+        .graph()
+        .drawings()
+        .map(|(_, kept)| kept.clone())
+        .collect();
+    assert_eq!(
+        kept,
+        [drawing(0, 0)],
+        "the drawing on chart 0's pane 0 stays"
     );
     fs::remove_dir_all(&folder).unwrap();
 }

@@ -13,8 +13,8 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    AppEdit, ChartState, Graph, LayerScope, NodeId, Owner, Placement, Rng, SavedEdit, SavedGraph,
-    Series, SeriesId, SettingsLayer, Timestamp, WindowId,
+    AppEdit, ChartState, Drawing, DrawingId, DrawingPlacement, Graph, LayerScope, NodeId, Owner,
+    Placement, Rng, SavedEdit, SavedGraph, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, Pane, PaneId,
@@ -22,7 +22,7 @@ use achart_view::{
 };
 
 use super::{BASE, describe, factory, with, written_workspace};
-use crate::{ReadError, SavedWindow, WindowsError, Workspace, check_workspace};
+use crate::{MissingPanes, ReadError, SavedWindow, WindowsError, Workspace, check_workspace};
 
 mod fixture;
 
@@ -309,10 +309,34 @@ const BAD_VALUES: &[(&str, &str, &str, &str)] = &[
         "a string",
     ),
     (
-        "\"pane\": 0",
-        "\"pane\": \"0\"",
+        "\"chart\": 0,\n          \"pane\": 0",
+        "\"chart\": 0,\n          \"pane\": \"0\"",
         "series[0].placements[0].pane",
         "an unsigned integer",
+    ),
+    (
+        "\"chart\": 2,\n        \"pane\": 0",
+        "\"chart\": 2,\n        \"pane\": \"0\"",
+        "drawings[0].placement.pane",
+        "an unsigned integer",
+    ),
+    (
+        "\"chart\": 2,\n        \"pane\": 0",
+        "\"chart\": 9007199254740992,\n        \"pane\": 0",
+        "drawings[0].placement.chart",
+        "an unsigned integer below 2^53",
+    ),
+    (
+        "\"pane\": 0,\n        \"axis\": 1",
+        "\"pane\": 0,\n        \"axis\": -1",
+        "drawings[0].placement.axis",
+        "an unsigned integer",
+    ),
+    (
+        "\"state\": \"9201\",\n      \"placement\": {",
+        "\"state\": \"9201\",\n      \"placement\": 3, \"x\": {",
+        "drawings[0].placement",
+        "an object",
     ),
     (
         "\"edit\": \"set-owner\",\n          \"node\": 2,\n          \"owner\": null",
@@ -453,7 +477,8 @@ impl Session {
         let windows = self.windows();
         let nodes = self.nodes();
         let series = self.series();
-        match self.below(19) {
+        let drawings: Vec<DrawingId> = self.graph.drawings().map(|(id, _)| id).collect();
+        match self.below(22) {
             0 => {
                 let id = WindowId(self.next_window);
                 self.next_window += 1;
@@ -582,6 +607,33 @@ impl Session {
                     let _refused = self.graph.restart(node, &mut factory);
                 }
             }
+            18 => {
+                if let Some(chart) = self.pick(&charts) {
+                    let axis = self.rng.next_u64() % 3;
+                    let placement = DrawingPlacement {
+                        chart,
+                        pane: PaneId(self.rng.next_u64() % 3),
+                        axis: (axis < 2).then_some(AxisId(axis)),
+                    };
+                    let state = vec![u8::try_from(self.below(256)).unwrap()];
+                    let _refused = self.graph.add_drawing(Drawing {
+                        tool: "line".to_owned(),
+                        state,
+                        placement,
+                    });
+                }
+            }
+            19 => {
+                if let Some(id) = self.pick(&drawings) {
+                    let state = vec![u8::try_from(self.below(256)).unwrap()];
+                    self.graph.set_drawing_state(id, state);
+                }
+            }
+            20 => {
+                if let Some(id) = self.pick(&drawings) {
+                    self.graph.remove_drawing(id);
+                }
+            }
             _ => {
                 let walked = if self.below(2) == 0 {
                     self.graph.undo(&mut factory)
@@ -667,6 +719,9 @@ fn a_session_survives_a_save_and_a_load() {
         "set-series",
         "remove-series",
         "move-series",
+        "add-drawing",
+        "set-drawing",
+        "remove-drawing",
     ];
     for kind in made {
         assert!(
@@ -688,7 +743,7 @@ fn laid_out(seed: u64, saved: &SavedGraph) -> Workspace {
     assert_eq!(check_workspace(&workspace), Ok(()), "seed {seed}");
     assert_eq!(
         workspace.clone().drop_missing_panes(),
-        [],
+        MissingPanes::default(),
         "seed {seed}: every placement's pane is in its chart's layout"
     );
     workspace
@@ -782,21 +837,55 @@ fn three_panes() -> PaneLayout {
 }
 
 /// Undoes every step of `live` and `loaded`, then redoes them, checking after each that both
-/// save the same and the app gets the same app edits.
+/// save the same, as [`comparable`] puts it, and the app gets the same app edits.
 fn walk_back_together(seed: u64, live: &mut Graph, loaded: &mut Graph) {
     let mut redos = 0;
     while !live.save().history.undo.is_empty() {
         let walked = (live.undo(&mut factory), loaded.undo(&mut factory));
         assert_eq!(walked.0, walked.1, "seed {seed}: the same app edits");
         assert!(walked.0.is_ok(), "seed {seed}: {walked:?}");
-        assert_eq!(loaded.save(), live.save(), "seed {seed}: after an undo");
+        assert_eq!(
+            comparable(loaded),
+            comparable(live),
+            "seed {seed}: after an undo"
+        );
         redos += 1;
     }
     for _ in 0..redos {
         let walked = (live.redo(&mut factory), loaded.redo(&mut factory));
         assert_eq!(walked.0, walked.1, "seed {seed}: the same app edits");
-        assert_eq!(loaded.save(), live.save(), "seed {seed}: after a redo");
+        assert_eq!(
+            comparable(loaded),
+            comparable(live),
+            "seed {seed}: after a redo"
+        );
     }
+}
+
+/// `graph`'s save with its drawings in one order and no drawing ids in its history.
+///
+/// A drawing that a step undone after a reload puts back gets a number after the saved ones, so
+/// it is drawn on top, while the live graph puts it back in its old place (ADR 0045). Removing a
+/// chart removes its drawings (#421), so a session's undos do that often.
+fn comparable(graph: &Graph) -> SavedGraph {
+    let mut saved = graph.save();
+    saved.drawings.sort_by_key(|drawing| {
+        (
+            drawing.placement,
+            drawing.tool.clone(),
+            drawing.state.clone(),
+        )
+    });
+    let history = &mut saved.history;
+    for edit in history.undo.iter_mut().chain(&mut history.redo).flatten() {
+        if let SavedEdit::AddDrawing { id, .. }
+        | SavedEdit::SetDrawing { id, .. }
+        | SavedEdit::RemoveDrawing { id } = edit
+        {
+            *id = DrawingId(0);
+        }
+    }
+    saved
 }
 
 /// Replays `loaded`'s journal, which starts with the load, into an empty graph, and checks it

@@ -12,9 +12,9 @@ use alloc::vec::Vec;
 use achart_abi::Settings;
 use achart_core::{
     AppEdit, Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset,
-    Drawing, DrawingId, Graph, Input, LayerScope, Node, NodeDescription, NodeError, NodeId, Owner,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Schema, Series, SeriesId,
-    SettingsLayer, Timestamp, WindowId,
+    Drawing, DrawingId, DrawingPlacement, Graph, Input, LayerScope, Node, NodeDescription,
+    NodeError, NodeId, Owner, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Schema,
+    Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
@@ -161,11 +161,18 @@ fn saved_chart() -> (Graph, Workspace) {
             .set_owner(panel, Some(Owner::Window(WindowId(window))))
             .unwrap();
     }
-    graph.add_drawing(Drawing {
-        tool: String::from("trendline"),
-        state: vec![0x92, 0x01, 0xff],
-    });
     let windows = saved_windows(&mut graph, [pass, noise]);
+    graph
+        .add_drawing(Drawing {
+            tool: String::from("trendline"),
+            state: vec![0x92, 0x01, 0xff],
+            placement: DrawingPlacement {
+                chart: ChartId(0),
+                pane: PaneId(5),
+                axis: Some(AxisId(9)),
+            },
+        })
+        .unwrap();
     let workspace = Workspace {
         graph: graph.save(),
         windows,
@@ -428,10 +435,17 @@ fn wire(from: usize, to: usize) -> Connection {
     )
 }
 
+/// A trendline of `state` on pane 0 of chart 0 and its main axis, where a read puts the
+/// drawings of `fixtures/version-3.json`, which has no chart (#421).
 fn trendline(state: Vec<u8>) -> Drawing {
     Drawing {
         tool: String::from("trendline"),
         state,
+        placement: DrawingPlacement {
+            chart: ChartId(0),
+            pane: PaneId(0),
+            axis: None,
+        },
     }
 }
 
@@ -555,14 +569,19 @@ fn version_3_still_opens() {
             ],
             connections: vec![wire(0, 2)],
             drawings: vec![trendline(vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0])],
-            windows: BTreeSet::new(),
-            charts: BTreeMap::new(),
+            // The file has no chart, so a window of one chart joins it to hold the drawings.
+            windows: BTreeSet::from([WindowId(0)]),
+            charts: BTreeMap::from([(ChartId(0), chart_in(0, ""))]),
             owners: BTreeMap::new(),
             layers: BTreeMap::new(),
             series: Vec::new(),
             history: fixture_history(),
         },
-        windows: Vec::new(),
+        windows: vec![first_chart(Chart {
+            viewport: None,
+            panes: PaneLayout::default(),
+            link: None,
+        })],
         shells: BTreeMap::new(),
     };
     assert_eq!(Workspace::from_json(text), Ok(expected));
@@ -810,6 +829,12 @@ fn version_1_still_opens() {
             drawings: vec![Drawing {
                 tool: String::from("trendline"),
                 state: vec![0x92, 0xcd, 0x03, 0xe8, 0xcd, 0x07, 0xd0],
+                // The chart's top pane, on its main axis.
+                placement: DrawingPlacement {
+                    chart: ChartId(0),
+                    pane: PaneId(4),
+                    axis: None,
+                },
             }],
             windows: BTreeSet::from([WindowId(0)]),
             charts: BTreeMap::from([(ChartId(0), chart_in(0, ""))]),
@@ -902,6 +927,11 @@ fn written_history() -> SavedHistory {
                     drawing: Drawing {
                         tool: String::from("trendline"),
                         state: vec![0x92, 0xff],
+                        placement: DrawingPlacement {
+                            chart: ChartId(3),
+                            pane: PaneId(0),
+                            axis: None,
+                        },
                     },
                 },
                 SavedEdit::SetDrawing {
@@ -1060,6 +1090,11 @@ fn written_workspace() -> Workspace {
             drawings: vec![Drawing {
                 tool: String::from("trendline"),
                 state: vec![0x92, 0x01],
+                placement: DrawingPlacement {
+                    chart: ChartId(2),
+                    pane: PaneId(0),
+                    axis: Some(AxisId(1)),
+                },
             }],
             windows: BTreeSet::from([WindowId(4), WindowId(9)]),
             charts: BTreeMap::from([
@@ -2481,6 +2516,7 @@ fn chart_with_fixed_y() -> Chart {
     }
 }
 
+mod drawings;
 mod theme;
 mod version_6;
 mod version_7;

@@ -324,6 +324,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
   desktop host does a plugin's, and `add_series` refuses a series that can't read its input's
   columns instead of reporting it when drawn (#346, ADR 0068).
 
+- **core, workspace, tools:** a drawing has a `placement`, the chart, pane and axis it is on
+  (#421, ADR 0066). `Graph::add_drawing` returns a `Result` and refuses a chart the graph lacks,
+  removing a chart removes its drawings in the same step, and a load drops a drawing whose chart
+  or pane is gone (`Loaded::dropped_drawings`, `Workspace::drop_missing_panes` returns
+  `MissingPanes`). `workspace.json` version 7 writes each drawing's `placement`, and a read puts
+  the drawings of an older file on the first chart. A load cuts the history steps that don't fit
+  the graph, keeping the ones before them, where it dropped the whole history, and
+  `HistoryDropped::Mismatched` counts the steps cut. `Editor::handle` and `Editor::draw` take a
+  `Plot`, the pane they edit, and a gesture stays on the pane it started on
+  (`Editor::captured`).
+
 ### Added
 
 - **web:** `achart-web-package`, the lite `.wasm` with the `Engine` export, and

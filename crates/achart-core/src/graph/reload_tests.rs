@@ -1,16 +1,18 @@
 //! Tests of keeping the undo history across a reload or a replay (#155, ADR 0045).
 
+use super::chart_tests::{LEFT, hourly};
+use super::drawing_tests::line;
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::undo_tests::{NodeShape, broken, chain, shape};
 use super::{
     Connection, Graph, HistoryDropped, MAX_LOADED_ID, Node, NodeError, NodeId, ReplayError,
     SavedEdit, SavedGraph, SavedHistory, SavedNode, UndoError,
 };
+use crate::chart::ChartId;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
-use crate::drawing::{Drawing, DrawingId};
+use crate::drawing::DrawingId;
 use crate::journal::{HostEdit, JournalStep};
-use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec;
@@ -465,29 +467,93 @@ fn twice(edit: SavedEdit) -> Vec<Vec<SavedEdit>> {
 }
 
 #[test]
-fn a_history_that_doesnt_fit_is_dropped() {
+fn the_step_that_doesnt_fit_is_cut_with_the_steps_past_it() {
+    // In each case the oldest step, the one an undo or a redo runs last, doesn't fit, and a
+    // step before it does if there is one.
     for (case, steps) in misfits().into_iter().chain(more_misfits()) {
-        for history in [
-            SavedHistory {
-                undo: steps.clone(),
-                redo: Vec::new(),
-            },
-            SavedHistory {
-                undo: Vec::new(),
-                redo: steps.clone(),
-            },
-        ] {
+        let kept = steps.len() - 1;
+        let cases = [
+            (
+                SavedHistory {
+                    undo: steps.clone(),
+                    redo: Vec::new(),
+                },
+                HistoryDropped::Mismatched { undo: 1, redo: 0 },
+            ),
+            (
+                SavedHistory {
+                    undo: Vec::new(),
+                    redo: steps.clone(),
+                },
+                HistoryDropped::Mismatched { undo: 0, redo: 1 },
+            ),
+        ];
+        for (history, cut) in cases {
+            let latest: Vec<Vec<SavedEdit>> = steps.iter().skip(1).cloned().collect();
+            let expected = SavedHistory {
+                undo: if history.undo.is_empty() {
+                    Vec::new()
+                } else {
+                    latest.clone()
+                },
+                redo: if history.redo.is_empty() {
+                    Vec::new()
+                } else {
+                    latest
+                },
+            };
             let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
-            assert_eq!(
-                loaded.history_dropped,
-                Some(HistoryDropped::Mismatched),
-                "{case}: dropped"
-            );
+            assert_eq!(loaded.history_dropped, Some(cut), "{case}: cut");
             let graph = loaded.graph;
-            assert!(!graph.can_undo() && !graph.can_redo(), "{case}: empty");
-            assert_eq!(graph.nodes.len(), 4, "{case}: no id is reserved");
+            assert_eq!(
+                graph.saved_history(),
+                expected,
+                "{case}: the latest {kept} kept"
+            );
+            if kept == 0 {
+                assert_eq!(graph.nodes.len(), 4, "{case}: no id is reserved");
+            }
         }
     }
+}
+
+#[test]
+fn a_cut_keeps_the_latest_steps_that_fit_and_they_undo() {
+    // Oldest first. The node above the bound makes the middle step not fit, so the oldest
+    // goes with it, though it would fit on its own.
+    let fits = vec![SavedEdit::Remove { node: NodeId(1) }];
+    let history = SavedHistory {
+        undo: vec![
+            fits.clone(),
+            vec![SavedEdit::Remove {
+                node: NodeId(MAX_LOADED_ID + 1),
+            }],
+            vec![SavedEdit::Restore {
+                node: saved_walk(1),
+            }],
+            vec![SavedEdit::Remove { node: NodeId(1) }],
+        ],
+        redo: vec![vec![SavedEdit::Remove { node: NodeId(9) }], fits],
+    };
+    let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
+    assert_eq!(
+        loaded.history_dropped,
+        Some(HistoryDropped::Mismatched { undo: 2, redo: 1 }),
+        "the oldest two steps to undo and the last step to redo"
+    );
+    let mut graph = loaded.graph;
+    assert_eq!(graph.nodes.len(), 4, "no id is reserved for the cut steps");
+    assert!(
+        graph.undo(&mut nodes()).unwrap().is_step(),
+        "the latest step"
+    );
+    assert!(!graph.exists(NodeId(1)), "which removed node 1");
+    assert!(
+        graph.undo(&mut nodes()).unwrap().is_step(),
+        "the one before"
+    );
+    assert!(graph.exists(NodeId(1)), "which put it back");
+    assert!(!graph.can_undo(), "and no more");
 }
 
 #[test]
@@ -634,12 +700,12 @@ fn history_marks_display_as_sentences() {
     }
 }
 
-/// A drawing made with the tool `line`, holding `state`.
-fn line(state: &[u8]) -> Drawing {
-    Drawing {
-        tool: "line".to_owned(),
-        state: state.to_vec(),
-    }
+/// [`chain`] with window `LEFT` and chart 0 in it, which [`line`] draws on.
+fn charted_chain() -> Graph {
+    let (mut graph, _) = chain();
+    assert!(graph.add_window(LEFT));
+    assert_eq!(graph.add_chart(hourly("BTC", LEFT)), Ok(ChartId(0)));
+    graph
 }
 
 /// Each drawing's id and state, in drawing order.
@@ -652,8 +718,8 @@ fn drawn(graph: &Graph) -> Vec<(u64, Vec<u8>)> {
 
 #[test]
 fn an_undo_after_a_reload_takes_back_a_drawing_move() {
-    let (mut graph, _) = chain();
-    let id = graph.add_drawing(line(&[1]));
+    let mut graph = charted_chain();
+    let id = graph.add_drawing(line(&[1])).unwrap();
     graph.begin_group();
     graph.set_drawing_state(id, vec![2]);
     graph.set_drawing_state(id, vec![3]);
@@ -687,10 +753,10 @@ fn an_undo_after_a_reload_takes_back_a_drawing_move() {
 
 #[test]
 fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
-    let (mut graph, _) = chain();
-    graph.add_drawing(line(&[1]));
-    let removed = graph.add_drawing(line(&[2]));
-    graph.add_drawing(line(&[3]));
+    let mut graph = charted_chain();
+    graph.add_drawing(line(&[1])).unwrap();
+    let removed = graph.add_drawing(line(&[2])).unwrap();
+    graph.add_drawing(line(&[3])).unwrap();
     graph.remove_drawing(removed);
     let saved = graph.save();
     assert_eq!(
@@ -705,7 +771,7 @@ fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
     assert_eq!(reloaded.save(), saved, "a reload saves the same");
     assert_eq!(
         reloaded.add_drawing(line(&[4])),
-        DrawingId(3),
+        Ok(DrawingId(3)),
         "a new drawing gets no id the history names"
     );
     let mut built = nodes();
@@ -728,8 +794,8 @@ fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
 
 #[test]
 fn a_replay_of_a_reloaded_graph_repeats_its_drawing_undos() {
-    let (mut graph, _) = chain();
-    let id = graph.add_drawing(line(&[1]));
+    let mut graph = charted_chain();
+    let id = graph.add_drawing(line(&[1])).unwrap();
     graph.set_drawing_state(id, vec![2]);
     graph.remove_drawing(id);
     let mut reloaded = reload(&graph);
@@ -753,7 +819,8 @@ fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
         undo: vec![vec![edit]],
         redo: Vec::new(),
     };
-    let mut drawn_once = chain_with(SavedHistory::default());
+    let mut drawn_once = charted_chain().save();
+    drawn_once.history = SavedHistory::default();
     drawn_once.drawings = vec![line(&[1])];
     let cases = [
         (
@@ -783,8 +850,8 @@ fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
         let loaded = Graph::load(&saved, &mut nodes()).unwrap();
         assert_eq!(
             loaded.history_dropped,
-            Some(HistoryDropped::Mismatched),
-            "{case}: dropped"
+            Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
+            "{case}: cut"
         );
     }
     let fits = one(SavedEdit::SetDrawing {

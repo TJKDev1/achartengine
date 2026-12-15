@@ -74,10 +74,14 @@ fn an_app_edit_is_a_step_an_undo_hands_back() {
 #[test]
 fn a_step_without_app_edits_hands_back_a_step_with_none() {
     let mut graph = Graph::new();
-    graph.add_drawing(crate::Drawing {
-        tool: "line".into(),
-        state: Vec::new(),
-    });
+    assert!(graph.add_window(crate::WindowId(0)));
+    let chart = crate::ChartState {
+        symbol: alloc::string::String::new(),
+        timeframe: alloc::string::String::new(),
+        window: crate::WindowId(0),
+    };
+    assert_eq!(graph.add_chart(chart), Ok(crate::ChartId(0)));
+    graph.add_drawing(super::drawing_tests::line(&[])).unwrap();
     assert_eq!(
         graph.undo(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {

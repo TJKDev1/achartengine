@@ -12,7 +12,7 @@ use super::{
     SavedNode,
 };
 use crate::chart::{ChartId, Owner, WindowId};
-use crate::drawing::{Drawing, DrawingId};
+use crate::drawing::DrawingId;
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
 use crate::series::SeriesId;
@@ -400,10 +400,7 @@ fn a_step_is_dropped_if_it_names_what_the_repair_named_or_removes_what_it_needs(
         series: Box::new(series),
     };
     let on_eth = line(0, Some(Owner::Chart(BTC)), &[on(ETH, 0)]);
-    let drawing = Drawing {
-        tool: "trendline".to_owned(),
-        state: Vec::new(),
-    };
+    let drawing = super::drawing_tests::on(BTC, 0, &[]);
     let wire = Connection::forward(NodeId(0).output(0), node.input(0));
     let cases: Vec<(&str, HostEdit, SavedEdit, bool)> = vec![
         (

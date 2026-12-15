@@ -1,8 +1,11 @@
-//! What the frozen `fixtures/version-7-theme-layers.json` holds, written out here rather than
-//! taken from the writer's tests, so a change to those can't change what the fixture must read
-//! as. It is what `fixtures/version-6.json` converts to, with a log axis, so it has every member
-//! and every kind of edit. The frozen `fixtures/version-7.json`, from before #458, holds the
-//! same workspace with its theme layers as `theme` members.
+//! What the frozen `fixtures/version-7-drawing-placements.json` holds, written out here rather
+//! than taken from the writer's tests, so a change to those can't change what the fixture must
+//! read as. It is what `fixtures/version-6.json` converts to, with a log axis and drawings on
+//! other panes and axes, so it has every member and every kind of edit. The frozen
+//! `fixtures/version-7-theme-layers.json`, from before #421, holds the same workspace with no
+//! placements, which a read puts on chart 2's pane 0 ([`before_placements`]), and the frozen
+//! `fixtures/version-7.json`, from before #458, holds that with its theme layers as `theme`
+//! members too.
 
 use achart_abi::SettingsCodec;
 use alloc::borrow::ToOwned;
@@ -13,9 +16,9 @@ use alloc::vec::Vec;
 
 use achart_abi::Settings;
 use achart_core::{
-    AppEdit, ChartState, Connection, Drawing, DrawingId, LayerScope, NodeDescription, NodeId,
-    Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Series,
-    SeriesId, SettingsLayer, Timestamp, WindowId,
+    AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, LayerScope,
+    NodeDescription, NodeId, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
@@ -24,9 +27,9 @@ use achart_view::{
 
 use crate::{SavedWindow, Workspace};
 
-/// The workspace `fixtures/version-7-theme-layers.json` holds, and `fixtures/version-7.json`
-/// reads as. Window 4's layout has the graph's charts 2 to
-/// 4, and the graph's chart 0, which a series is placed on, is in no layout.
+/// The workspace `fixtures/version-7-drawing-placements.json` holds. Window 4's layout has the
+/// graph's charts 2 to 4, and the graph's chart 0, which a series is placed on, is in no layout.
+/// The drawing is on chart 4's hidden axis, and the one the history puts back on chart 3.
 pub(super) fn version_7() -> Workspace {
     Workspace {
         graph: graph(),
@@ -71,7 +74,7 @@ fn graph() -> SavedGraph {
                 NodeId::from_index(1).input(0),
             ),
         ],
-        drawings: vec![trendline(vec![0x92, 0x01])],
+        drawings: vec![trendline(vec![0x92, 0x01], on(4, 0, Some(3)))],
         windows: BTreeSet::from([WindowId(4), WindowId(9)]),
         charts: charts(),
         owners: BTreeMap::from([
@@ -188,7 +191,7 @@ fn history() -> SavedHistory {
             vec![
                 SavedEdit::AddDrawing {
                     id: DrawingId(1),
-                    drawing: trendline(vec![0x92, 0xff]),
+                    drawing: trendline(vec![0x92, 0xff], on(3, 0, None)),
                 },
                 SavedEdit::SetDrawing {
                     id: DrawingId(0),
@@ -286,10 +289,39 @@ fn node(id: usize, kind: &str, settings: Vec<u8>, settings_version: u32) -> Save
     }
 }
 
-fn trendline(state: Vec<u8>) -> Drawing {
+fn trendline(state: Vec<u8>, placement: DrawingPlacement) -> Drawing {
     Drawing {
         tool: String::from("trendline"),
         state,
+        placement,
+    }
+}
+
+/// The workspace the frozen files from before #421 read as: [`version_7`] with every drawing on
+/// the first chart of window 4's layout, chart 2, on its top pane and main axis.
+pub(super) fn before_placements() -> Workspace {
+    let mut workspace = version_7();
+    let graph = &mut workspace.graph;
+    let history = graph.history.undo.iter_mut().chain(&mut graph.history.redo);
+    let put_back = history.flatten().filter_map(|edit| {
+        if let SavedEdit::AddDrawing { drawing, .. } = edit {
+            Some(drawing)
+        } else {
+            None
+        }
+    });
+    for drawing in graph.drawings.iter_mut().chain(put_back) {
+        drawing.placement = on(2, 0, None);
+    }
+    workspace
+}
+
+/// Pane `pane` of chart `chart`, on `axis` or the pane's main axis.
+fn on(chart: u64, pane: u64, axis: Option<u64>) -> DrawingPlacement {
+    DrawingPlacement {
+        chart: ChartId(chart),
+        pane: PaneId(pane),
+        axis: axis.map(AxisId),
     }
 }
 

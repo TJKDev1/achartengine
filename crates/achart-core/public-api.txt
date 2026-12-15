@@ -514,6 +514,29 @@ impl core::marker::Unpin for achart_core::DatasetError
 impl core::marker::UnsafeUnpin for achart_core::DatasetError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DatasetError
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DatasetError
+pub enum achart_core::DrawingError
+pub achart_core::DrawingError::NoSuchChart(achart_core::ChartId)
+impl core::clone::Clone for achart_core::DrawingError
+pub fn achart_core::DrawingError::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::DrawingError
+impl core::cmp::PartialEq for achart_core::DrawingError
+pub fn achart_core::DrawingError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_core::DrawingError
+impl core::fmt::Debug for achart_core::DrawingError
+pub fn achart_core::DrawingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::DrawingError
+pub fn achart_core::DrawingError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::DrawingError
+impl core::marker::StructuralPartialEq for achart_core::DrawingError
+impl core::marker::Forget for achart_core::DrawingError
+impl core::marker::Freeze for achart_core::DrawingError
+impl core::marker::Move for achart_core::DrawingError
+impl core::marker::Send for achart_core::DrawingError
+impl core::marker::Sync for achart_core::DrawingError
+impl core::marker::Unpin for achart_core::DrawingError
+impl core::marker::UnsafeUnpin for achart_core::DrawingError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DrawingError
+impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingError
 pub enum achart_core::Edge
 pub achart_core::Edge::Feedback
 pub achart_core::Edge::Forward
@@ -578,6 +601,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
 pub enum achart_core::HistoryDropped
 pub achart_core::HistoryDropped::Incomplete
 pub achart_core::HistoryDropped::Mismatched
+pub achart_core::HistoryDropped::Mismatched::redo: usize
+pub achart_core::HistoryDropped::Mismatched::undo: usize
 pub achart_core::HistoryDropped::SettingsVersion
 pub achart_core::HistoryDropped::SettingsVersion::installed: u32
 pub achart_core::HistoryDropped::SettingsVersion::kind: alloc::string::String
@@ -1561,6 +1586,7 @@ impl core::marker::UnsafeUnpin for achart_core::Dataset
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Dataset
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Dataset
 pub struct achart_core::Drawing
+pub achart_core::Drawing::placement: achart_core::DrawingPlacement
 pub achart_core::Drawing::state: alloc::vec::Vec<u8>
 pub achart_core::Drawing::tool: alloc::string::String
 impl core::clone::Clone for achart_core::Drawing
@@ -1607,6 +1633,56 @@ impl core::marker::Unpin for achart_core::DrawingId
 impl core::marker::UnsafeUnpin for achart_core::DrawingId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DrawingId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingId
+pub struct achart_core::DrawingPlacement
+pub achart_core::DrawingPlacement::axis: core::option::Option<achart_core::AxisId>
+pub achart_core::DrawingPlacement::chart: achart_core::ChartId
+pub achart_core::DrawingPlacement::pane: achart_core::PaneId
+impl core::clone::Clone for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::DrawingPlacement
+impl core::cmp::Ord for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_core::DrawingPlacement
+pub fn achart_core::DrawingPlacement::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_core::DrawingPlacement
+impl core::marker::StructuralPartialEq for achart_core::DrawingPlacement
+impl core::marker::Forget for achart_core::DrawingPlacement
+impl core::marker::Freeze for achart_core::DrawingPlacement
+impl core::marker::Move for achart_core::DrawingPlacement
+impl core::marker::Send for achart_core::DrawingPlacement
+impl core::marker::Sync for achart_core::DrawingPlacement
+impl core::marker::Unpin for achart_core::DrawingPlacement
+impl core::marker::UnsafeUnpin for achart_core::DrawingPlacement
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DrawingPlacement
+impl core::panic::unwind_safe::UnwindSafe for achart_core::DrawingPlacement
+pub struct achart_core::DroppedDrawing
+pub achart_core::DroppedDrawing::drawing: achart_core::Drawing
+pub achart_core::DroppedDrawing::missing: achart_core::Missing
+impl core::clone::Clone for achart_core::DroppedDrawing
+pub fn achart_core::DroppedDrawing::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::DroppedDrawing
+impl core::cmp::PartialEq for achart_core::DroppedDrawing
+pub fn achart_core::DroppedDrawing::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::DroppedDrawing
+pub fn achart_core::DroppedDrawing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_core::DroppedDrawing
+pub fn achart_core::DroppedDrawing::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::DroppedDrawing
+impl core::marker::Forget for achart_core::DroppedDrawing
+impl core::marker::Freeze for achart_core::DroppedDrawing
+impl core::marker::Move for achart_core::DroppedDrawing
+impl core::marker::Send for achart_core::DroppedDrawing
+impl core::marker::Sync for achart_core::DroppedDrawing
+impl core::marker::Unpin for achart_core::DroppedDrawing
+impl core::marker::UnsafeUnpin for achart_core::DroppedDrawing
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DroppedDrawing
+impl core::panic::unwind_safe::UnwindSafe for achart_core::DroppedDrawing
 pub struct achart_core::Graph
 impl achart_core::Graph
 pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::AbandonError>
@@ -1664,9 +1740,10 @@ pub fn achart_core::Graph::take_journal(&mut self) -> achart_core::Journal
 pub fn achart_core::Graph::wake(&mut self, achart_core::NodeId) -> bool
 pub fn achart_core::Graph::with_seed(u64) -> Self
 impl achart_core::Graph
-pub fn achart_core::Graph::add_drawing(&mut self, achart_core::Drawing) -> achart_core::DrawingId
+pub fn achart_core::Graph::add_drawing(&mut self, achart_core::Drawing) -> core::result::Result<achart_core::DrawingId, achart_core::DrawingError>
 pub fn achart_core::Graph::drawing(&self, achart_core::DrawingId) -> core::option::Option<&achart_core::Drawing>
 pub fn achart_core::Graph::drawings(&self) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::DrawingId, &achart_core::Drawing)>
+pub fn achart_core::Graph::drawings_in_pane(&self, achart_core::ChartId, achart_core::PaneId) -> impl core::iter::traits::iterator::Iterator<Item = (achart_core::DrawingId, core::option::Option<achart_core::AxisId>, &achart_core::Drawing)>
 pub fn achart_core::Graph::remove_drawing(&mut self, achart_core::DrawingId) -> core::option::Option<achart_core::Drawing>
 pub fn achart_core::Graph::set_drawing_state(&mut self, achart_core::DrawingId, alloc::vec::Vec<u8>) -> bool
 impl achart_core::Graph
@@ -1845,6 +1922,7 @@ impl core::marker::UnsafeUnpin for achart_core::Licence
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Licence
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Licence
 pub struct achart_core::Loaded
+pub achart_core::Loaded::dropped_drawings: alloc::vec::Vec<achart_core::DroppedDrawing>
 pub achart_core::Loaded::graph: achart_core::Graph
 pub achart_core::Loaded::history_dropped: core::option::Option<achart_core::HistoryDropped>
 pub achart_core::Loaded::unbuilt: alloc::vec::Vec<achart_core::Unbuilt>
@@ -2103,6 +2181,7 @@ pub achart_core::SavedGraph::windows: alloc::collections::btree::set::BTreeSet<a
 impl achart_core::SavedGraph
 pub fn achart_core::SavedGraph::keep_unbuilt(&mut self, &[achart_core::Unbuilt], &[achart_core::Unconnected])
 pub fn achart_core::SavedGraph::next_chart_id(&self) -> achart_core::ChartId
+pub fn achart_core::SavedGraph::take_drawings(&mut self, impl core::ops::function::FnMut(&achart_core::Drawing) -> bool) -> alloc::vec::Vec<achart_core::Drawing>
 impl core::clone::Clone for achart_core::SavedGraph
 pub fn achart_core::SavedGraph::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::SavedGraph

@@ -141,14 +141,15 @@ impl Graph {
         Ok(())
     }
 
-    /// Takes pane `pane` of `chart` out of every series' placements, and records `edit`, the
-    /// app's removal of the pane, in one group, so one undo puts the pane back with the series
-    /// placed in it (ADR 0065).
+    /// Removes the drawings on pane `pane` of `chart`, takes the pane out of every series'
+    /// placements, and records `edit`, the app's removal of the pane, in one group, so one undo
+    /// puts the pane back with its drawings and the series placed in it (ADR 0065, #421).
     ///
     /// Panes are app state, so the app removes the pane from its layout and hands the graph the
-    /// edit that takes it back. The graph makes a [`set_series`](Self::set_series) for each
-    /// series placed in the pane, in the graph's order, then records `edit`. A series keeps its
-    /// other placements, and one with none left stays in the graph without being drawn.
+    /// edit that takes it back. The graph removes each drawing on the pane in drawing order,
+    /// then makes a [`set_series`](Self::set_series) for each series placed in the pane, in the
+    /// graph's order, then records `edit`. A series keeps its other placements, and one with
+    /// none left stays in the graph without being drawn.
     ///
     /// # Errors
     ///
@@ -163,6 +164,9 @@ impl Graph {
             return Err(SeriesError::NoSuchChart(chart));
         }
         self.begin_group();
+        self.remove_drawings_where(|drawing| {
+            drawing.placement.chart == chart && drawing.placement.pane == pane
+        });
         self.clear_placements(|placement| placement.chart == chart && placement.pane == pane);
         self.app_edit(edit);
         self.end_group();

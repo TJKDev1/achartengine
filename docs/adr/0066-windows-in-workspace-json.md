@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below) and #357 (version 7, below)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below) and #421 (drawings on a chart and a pane, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -268,8 +268,9 @@ Three items needed changes of their own, which block the first release with #357
 - **Which preset a node follows (#330).** ADR 0062 keeps a copy of each preset a node follows as
   a settings layer, and the graph keeps layers it doesn't read under any key, so #330 records the
   preset a node follows as a node-scoped layer of its own kind, with no new member.
-- **Drawings on a chart and a pane (#421).** They need a member of their own, which joins
-  version 7 before the first release, as the paragraph on optional members allows.
+- **Drawings on a chart and a pane (#421), done.** They need a member of their own, which joins
+  version 7 before the first release, as the paragraph on optional members allows, and is
+  described below.
 
 **Theme layers (#458).** `Windows` reads each window's and chart's theme layer from the graph
 and sets it with the graph's layer edits, and `SavedWindow` no longer holds them. Their key is
@@ -308,6 +309,96 @@ fit even then fails the check a load makes, which drops it and says so.
 `fixtures/version-7-theme-layers.json`, which the writer writes now, and both read as the same
 workspace.
 
+**Drawings on a chart and a pane (#421).** A `Drawing` has a `DrawingPlacement`: a chart, a
+pane of it and an axis of the pane, or `None` for the pane's main axis, its first, so the
+drawing follows whichever axis is main. It mirrors a series' `Placement` (ADR 0065) with one
+place where a series has a list: a drawing's points are times and values on one plot, and the
+same line on two charts is two drawings. The graph checks that it has the chart, as for a series,
+and keeps the pane and the axis without reading them, since the app holds the panes (ADR 0018).
+The points the issue left open each take the stricter option:
+
+- **Removal.** `Graph::remove_chart` removes the drawings on the chart in its group, first and
+  in drawing order, so one undo puts them back with their ids and their place in the drawing
+  order; `remove_window` takes them through its charts. The graph refuses to remove a chart
+  with a drawing on it outside that group, as it refuses one with a series placed on it, so an
+  undo or a replay can't leave a drawing on a chart that is gone. `Graph::remove_pane` removes
+  the drawings on the pane before the app's edit, in the same group. `Graph::add_drawing`
+  refuses a chart the graph lacks (`DrawingError::NoSuchChart`).
+- **Load.** `Graph::load` adds the charts before the drawings, and drops a drawing whose chart
+  wasn't saved and reports it (`Loaded::dropped_drawings`). `Workspace::drop_missing_panes`
+  drops the drawings on a pane their chart's layout doesn't have as well as the series'
+  placements, and returns both (`MissingPanes`); `Host::open_workspace` reports both kinds of
+  dropped drawing in `Opened::dropped_drawings`. A drawing's id isn't saved, so dropping one
+  would shift the numbers the history names the others by. `SavedGraph::take_drawings` renumbers
+  the history with the drawings left and gives each dropped one a number after every other, so
+  the history never names another drawing in its place, and a step that names a dropped one as
+  there fails the load's check, which cuts it as below.
+- **The history check.** A saved `add-drawing` needs its chart there, and a `remove-chart`
+  needs every drawing on the chart gone. The load checks both, so a step the graph would refuse
+  is cut at the load rather than failing at the undo.
+- **Cutting a history.** Before #421 a load that found any step not fitting dropped the whole
+  history. Now it walks each stack as an undo or a redo runs it, from the present graph, and
+  cuts the first step that doesn't fit with every step past it, keeping the steps before it:
+  the latest steps to undo and the next steps to redo, as an undo limit keeps the latest steps.
+  That is sound for every shape of history, because the check walks the same order an undo or a
+  redo does: each kept step was checked against what the kept steps before it leave, and no
+  kept step depends on a cut one. The two stacks start from the present graph each, so a cut in
+  one leaves the other alone. `HistoryDropped::Mismatched { undo, redo }` says how many steps
+  each stack lost. It covers a step that names what the graph lacks, a drawing put back on a
+  chart that is gone, a chart removed with drawings on it, and an id above its bound, now
+  checked per step. The other reasons still drop the whole history. An unbuilt node or a
+  connection the load didn't make can matter to a step that doesn't name it, such as one that
+  rewires the node downstream, so no step is known to be safe. An old settings version is the
+  same rule `Graph::check_history` applies after an install, which this change leaves as it
+  is.
+- **The member.** Version 7 gains `placement` on a drawing, in `drawings` and in `add-drawing`
+  edits: `chart`, below 2^53 as every chart id, `pane`, and `axis`, left out for the main axis.
+  Pane and axis ids are any unsigned integer, as in a series' placement, since a layout's pane
+  and axis ids have no lower bound. An engine from between #357 and #421 that opens such a file
+  drops the placements and saves none, and the next read places the drawings as below; that
+  loses where they were, which is acceptable only because no engine with version 7 has shipped.
+- **Files without placements.** A file has a placement on every drawing, in the history too,
+  or on none: no engine writes some of each, so a read refuses such a file. A file with none,
+  of versions 1 to 6 or a version 7 file from before #421, puts every drawing on the first chart
+  in reading order of the layout with the lowest key, on that chart's top pane and main axis.
+  Versions 1 to 4 have one chart, so their drawings go on it. A file with no layout, such as a
+  headless run's or a version 1 to 3 file with a `null` viewport, gets a window holding one chart
+  with the default panes and every row shown, numbered one above every window the graph has or
+  its history names and at `SavedGraph::next_chart_id`, so a read loses no drawing. A graph
+  chart that no layout shows was rejected as the place: nothing says which panes it has.
+- **The history of such a file.** Before #421 removing a chart left its drawings, so a saved
+  `remove-chart` of the chart they now go on would be refused in an undo or a redo. The two
+  stacks differ. A step to redo that removes the chart is the user closing it, so the read puts
+  a `remove-drawing` of each drawing on that chart right before each such `remove-chart` in the
+  steps to redo, as a live graph records a close, walking the stack as a redo runs it and
+  keeping track of which drawings are there; a drawing the history puts back goes on the same
+  chart. The step's inverse then puts them back. A step to undo that removes the chart takes
+  back opening it, which before #421 left the drawings alone. Removing them there would let the
+  user undo past it, which moves the drawings into the steps to redo, and lose them for good
+  with the next edit, which clears that stack. So the read leaves the steps to undo as they are,
+  and the load cuts the latest step that removes the chart while drawings are on it, with every
+  older step, and reports it (`HistoryDropped::Mismatched`). The user keeps the newer steps and
+  the drawings, and loses only the undos that would have taken the drawings' chart away. A step
+  to redo that doesn't fit, such as one that puts a drawing back while that chart is gone, is
+  cut the same way.
+- **The editor.** `achart-tools`' `Editor` draws and edits one pane: `handle` and `draw` take a
+  `Plot`, the chart, the pane, the frame of its main axis and the frames of its other axes by
+  id, in place of one frame. It draws the pane's drawings each with its axis's frame, leaves out
+  one whose axis has no frame, as it leaves out one whose tool it wasn't given, and puts a new
+  drawing on the main axis of the pane the gesture started on. A gesture stays on its pane: it
+  remembers the chart and the pane it started on, and `Editor::captured` names them, so a host
+  sends every event to that pane's plot until the gesture ends, as a pointer capture would. A
+  pointer event with another plot cancels the gesture without an edit, and the draft of a new
+  drawing is drawn on its own pane only. A gesture whose axis loses its frame ends without an
+  edit too.
+- **Bounds.** Nothing grows without a bound already there: a drawing has one placement, its
+  chart is a chart of the graph, below 2^53, and the reader adds at most one window and one
+  chart.
+
+`fixtures/version-7-theme-layers.json` and `fixtures/version-7.json`, written before #421,
+stay frozen beside `fixtures/version-7-drawing-placements.json`, which the writer writes now;
+the older two read as it does with every drawing on chart 2's top pane.
+
 ## Consequences
 
 - `Chart::viewport` is an `Option`, `Workspace` has `windows` and `shells` in place of `layout`,
@@ -329,6 +420,16 @@ workspace.
   for its layouts unless they pair with the graph's, and the graph's charts no layout shows are
   reported in `Opened::unshown` until the app puts them in a window. An app passes the app edits
   of every undo and redo through `Windows::walked` before it applies its own.
+- Drawings (#421): `Drawing` gains `placement`, `Graph::add_drawing` returns a `Result`,
+  `Loaded` gains `dropped_drawings`, `Workspace::drop_missing_panes` returns `MissingPanes`,
+  `Opened` gains `dropped_drawings`, `Editor::handle` and `Editor::draw` take a `Plot`, and
+  `Editor::captured` is new. The desktop and the web build don't draw drawings yet, so no app
+  changes with them. After a reload, an undo that puts a drawing back draws it on top
+  (ADR 0045); closing a chart now removes its drawings, so this happens more often.
+- `HistoryDropped::Mismatched` has the counts of the steps cut, and a load keeps the steps
+  before the first that doesn't fit where it dropped the whole history. A pre-#421 file whose
+  steps to undo take back opening the chart its drawings go on loses those steps and the older
+  ones, and the report says how many.
 - Theme layers (#458): `SavedWindow` loses `theme` and `chart_themes` and `WindowsError` its
   `NoSuchChart`, and `Windows::set_window_theme` and `set_chart_theme` take the host. An engine
   from before #458 that opens a newer file keeps its theme layers and saves them again, though it

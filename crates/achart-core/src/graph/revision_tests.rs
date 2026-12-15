@@ -1,18 +1,22 @@
 //! Tests of the revision that tells a host whether a save would change (#278).
 
+use super::chart_tests::{LEFT, hourly};
 use super::replay_tests::{RandomWalk, describe, factory};
 use super::undo_tests::chain;
 use super::{Connection, Graph, NodeId, wiring};
+use crate::chart::ChartId;
 use crate::column::Timestamp;
 use crate::drawing::Drawing;
-use alloc::borrow::ToOwned;
 use alloc::vec;
 
 fn line() -> Drawing {
-    Drawing {
-        tool: "line".to_owned(),
-        state: vec![1],
-    }
+    super::drawing_tests::line(&[1])
+}
+
+/// Adds window `LEFT` and chart 0 in it, which [`line`] draws on.
+fn add_chart(graph: &mut Graph) {
+    assert!(graph.add_window(LEFT));
+    assert_eq!(graph.add_chart(hourly("BTC", LEFT)), Ok(ChartId(0)));
 }
 
 #[test]
@@ -37,7 +41,7 @@ fn every_saved_edit_changes_the_revision() {
             graph.replace(jitter, describe("walk"), &mut nodes).unwrap();
         }),
         ("add a drawing", |graph, _| {
-            graph.add_drawing(line());
+            graph.add_drawing(line()).unwrap();
         }),
         ("undo", |graph, _| {
             let mut nodes = factory(RandomWalk::new(100.0));
@@ -50,6 +54,7 @@ fn every_saved_edit_changes_the_revision() {
     ];
     for (case, edit) in cases {
         let (mut graph, nodes) = chain();
+        add_chart(&mut graph);
         let before = graph.revision();
         edit(&mut graph, nodes);
         assert_ne!(graph.revision(), before, "{case}");
@@ -68,7 +73,8 @@ fn a_redo_and_drawing_edits_change_the_revision() {
     );
     assert_ne!(graph.revision(), undone, "the redo");
 
-    let id = graph.add_drawing(line());
+    add_chart(&mut graph);
+    let id = graph.add_drawing(line()).unwrap();
     let added = graph.revision();
     assert!(graph.set_drawing_state(id, vec![2]));
     let moved = graph.revision();

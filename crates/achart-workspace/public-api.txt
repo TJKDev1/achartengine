@@ -92,6 +92,28 @@ impl core::marker::Unpin for achart_workspace::WindowsError
 impl core::marker::UnsafeUnpin for achart_workspace::WindowsError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::WindowsError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::WindowsError
+pub struct achart_workspace::MissingPanes
+pub achart_workspace::MissingPanes::drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
+pub achart_workspace::MissingPanes::placements: alloc::vec::Vec<achart_core::graph::saved::Unplaced>
+impl core::clone::Clone for achart_workspace::MissingPanes
+pub fn achart_workspace::MissingPanes::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::MissingPanes
+impl core::cmp::PartialEq for achart_workspace::MissingPanes
+pub fn achart_workspace::MissingPanes::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::MissingPanes
+pub fn achart_workspace::MissingPanes::default() -> Self
+impl core::fmt::Debug for achart_workspace::MissingPanes
+pub fn achart_workspace::MissingPanes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::MissingPanes
+impl core::marker::Forget for achart_workspace::MissingPanes
+impl core::marker::Freeze for achart_workspace::MissingPanes
+impl core::marker::Move for achart_workspace::MissingPanes
+impl core::marker::Send for achart_workspace::MissingPanes
+impl core::marker::Sync for achart_workspace::MissingPanes
+impl core::marker::Unpin for achart_workspace::MissingPanes
+impl core::marker::UnsafeUnpin for achart_workspace::MissingPanes
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::MissingPanes
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::MissingPanes
 pub struct achart_workspace::SavedTheme
 pub achart_workspace::SavedTheme::dark: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub achart_workspace::SavedTheme::light: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -172,7 +194,7 @@ pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
 pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>
 pub achart_workspace::Workspace::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl achart_workspace::Workspace
-pub fn achart_workspace::Workspace::drop_missing_panes(&mut self) -> alloc::vec::Vec<achart_core::graph::saved::Unplaced>
+pub fn achart_workspace::Workspace::drop_missing_panes(&mut self) -> achart_workspace::MissingPanes
 pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<Self, achart_workspace::ReadError>
 pub fn achart_workspace::Workspace::take_panels_from_owners(&mut self)
 pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String

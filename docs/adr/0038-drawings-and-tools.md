@@ -1,6 +1,6 @@
 # 0038: Drawings live in the graph, and the host drives stateless tools
 
-- Status: accepted, amended for drawing colours (#212)
+- Status: accepted, amended for drawing colours (#212) and by [ADR 0066](0066-windows-in-workspace-json.md) (#421: a drawing is on a pane of a chart, and goes with the chart or the pane)
 - Date: 2026-12-09
 - Issue: #17
 

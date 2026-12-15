@@ -9,7 +9,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::tests::{at, frame};
+use crate::tests::{PANE_0, at, charted, frame, plot};
 use crate::{Editor, Tool, Trendline, TrendlineState};
 
 /// A rising trendline and a falling one, with a drawing between them from a tool the app
@@ -32,13 +32,16 @@ fn chart() -> (Graph, [TrendlineState; 2]) {
             a: 0xc0,
         }),
     };
-    let mut graph = Graph::with_seed(11);
-    graph.add_drawing(trendline(rising));
-    graph.add_drawing(Drawing {
-        tool: "fibonacci".to_owned(),
-        state: vec![0x91, 0x07],
-    });
-    graph.add_drawing(trendline(falling));
+    let mut graph = charted(11);
+    graph.add_drawing(trendline(rising)).unwrap();
+    graph
+        .add_drawing(Drawing {
+            tool: "fibonacci".to_owned(),
+            state: vec![0x91, 0x07],
+            placement: PANE_0,
+        })
+        .unwrap();
+    graph.add_drawing(trendline(falling)).unwrap();
     (graph, [rising, falling])
 }
 
@@ -46,6 +49,7 @@ fn trendline(state: TrendlineState) -> Drawing {
     Drawing {
         tool: Trendline::KIND.to_owned(),
         state: state.encode(),
+        placement: PANE_0,
     }
 }
 
@@ -100,9 +104,9 @@ fn a_loaded_trendline_draws_as_the_saved_one_did() {
     let (graph, _) = chart();
     let tools: [&dyn Tool; 1] = [&Trendline];
     let editor = Editor::new(5.0);
-    let before = editor.draw(&graph, &tools, &frame()).unwrap();
+    let before = editor.draw(&graph, &tools, &plot(&frame())).unwrap();
     let after = editor
-        .draw(&through_json(&graph), &tools, &frame())
+        .draw(&through_json(&graph), &tools, &plot(&frame()))
         .unwrap();
     assert_eq!(after, before, "the same commands and shapes");
     assert!(!after.commands.is_empty(), "the lines are drawn");

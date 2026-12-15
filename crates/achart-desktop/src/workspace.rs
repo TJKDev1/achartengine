@@ -7,8 +7,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{error, fmt};
 
-use achart_core::{ChartId, HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced};
-use achart_workspace::{ReadError, SavedWindow, WindowsError, Workspace, check_workspace};
+use achart_core::{
+    ChartId, DroppedDrawing, HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced,
+};
+use achart_workspace::{
+    MissingPanes, ReadError, SavedWindow, WindowsError, Workspace, check_workspace,
+};
 
 use crate::Host;
 use crate::host::factory::LoadReport;
@@ -39,6 +43,10 @@ pub struct Opened {
     /// ([`achart_core::Loaded::unplaced`]), each in the order of the series and of each series'
     /// placements (ADR 0065, ADR 0066).
     pub unplaced: Vec<Unplaced>,
+    /// The drawings the open dropped: first those on a pane their chart's layout doesn't have
+    /// ([`Workspace::drop_missing_panes`]), then those whose chart wasn't saved
+    /// ([`achart_core::Loaded::dropped_drawings`]), each in drawing order (#421).
+    pub dropped_drawings: Vec<DroppedDrawing>,
     /// The graph's charts no window's layout has, in order of id, which no window shows
     /// ([`Workspace::unshown_charts`]). A version 6 file keeps its own graph charts beside layouts
     /// whose charts the conversion numbers again unless they pair up (ADR 0066). The app can put
@@ -122,14 +130,18 @@ impl Host {
     /// runs the graph it ran before, with the stores it had.
     ///
     /// A series' placement whose chart or pane is gone is dropped and listed in
-    /// [`Opened::unplaced`] (ADR 0065, ADR 0066). A file of an older format version opens as
+    /// [`Opened::unplaced`] (ADR 0065, ADR 0066), and a drawing whose chart or pane is gone in
+    /// [`Opened::dropped_drawings`] (#421). A file of an older format version opens as
     /// version 7 reads it: each of its layouts becomes a graph window's, and each of their charts
     /// a new chart of the graph.
     pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
         let path = folder.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
         let mut workspace = Workspace::from_json(&text).map_err(WorkspaceError::Read)?;
-        let mut unplaced = workspace.drop_missing_panes();
+        let MissingPanes {
+            placements: mut unplaced,
+            drawings: mut dropped_drawings,
+        } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
         let stores = self.storage.borrow().folder().to_path_buf();
         self.storage
@@ -140,11 +152,13 @@ impl Host {
             unconnected,
             history_dropped,
             unplaced: chart_gone,
+            dropped_drawings: drawings_gone,
         } = self.run_loaded(&workspace.graph).map_err(|error| {
             self.storage.borrow_mut().switch_to(stores);
             WorkspaceError::Load(error)
         })?;
         unplaced.extend(chart_gone);
+        dropped_drawings.extend(drawings_gone);
         self.left_out = LeftOut {
             unbuilt: unbuilt.clone(),
             unconnected: unconnected.clone(),
@@ -156,6 +170,7 @@ impl Host {
             unconnected,
             history_dropped,
             unplaced,
+            dropped_drawings,
             unshown,
         })
     }

@@ -7,9 +7,9 @@ use std::rc::{Rc, Weak};
 
 use achart_core::Change;
 use achart_core::{
-    Context, Graph, HistoryDropped, Input, JournalStep, LoadError, Node, NodeDescription,
-    NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema, Unbuilt,
-    Unconnected, UndoError, Unplaced, Walked,
+    Context, DroppedDrawing, Graph, HistoryDropped, Input, JournalStep, LoadError, Node,
+    NodeDescription, NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema,
+    Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
@@ -140,6 +140,7 @@ impl Host {
             unconnected: loaded.unconnected,
             history_dropped: loaded.history_dropped,
             unplaced: loaded.unplaced,
+            dropped_drawings: loaded.dropped_drawings,
         })
     }
 
@@ -243,6 +244,8 @@ pub(crate) struct LoadReport {
     pub(crate) history_dropped: Option<HistoryDropped>,
     /// The placements it dropped because their chart wasn't saved.
     pub(crate) unplaced: Vec<Unplaced>,
+    /// The drawings it dropped because their chart wasn't saved.
+    pub(crate) dropped_drawings: Vec<DroppedDrawing>,
 }
 
 impl NodeFactory for Factory<'_> {

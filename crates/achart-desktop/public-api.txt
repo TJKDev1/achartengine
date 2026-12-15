@@ -1287,6 +1287,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_desktop::OpenEntry<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenEntry<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenEntry<'a>
 pub struct achart_desktop::Opened
+pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>

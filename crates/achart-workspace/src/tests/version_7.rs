@@ -9,23 +9,30 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_core::{ChartState, LayerScope, Missing, Placement, SeriesId, Unplaced, WindowId};
+use achart_core::{
+    ChartState, Drawing, DrawingPlacement, DroppedDrawing, LayerScope, Missing, Placement,
+    SeriesId, Unplaced, WindowId,
+};
 use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, PaneId};
 
 use super::{written_layout, written_workspace};
 use crate::{
-    ReadError, SavedTheme, ThemeScope, WindowsError, Workspace, check_workspace, layout_from_json,
-    layout_to_json,
+    MissingPanes, ReadError, SavedTheme, ThemeScope, WindowsError, Workspace, check_workspace,
+    layout_from_json, layout_to_json,
 };
 
 mod fixture;
 
 /// The frozen fixture the writer writes, which a later format version must still read to the
 /// same workspace.
-const FIXTURE: &str = include_str!("../../fixtures/version-7-theme-layers.json");
+const FIXTURE: &str = include_str!("../../fixtures/version-7-drawing-placements.json");
+
+/// The frozen fixture an engine from before #421 wrote, with no drawing placements, which reads
+/// to [`fixture::before_placements`].
+const THEME_LAYERS: &str = include_str!("../../fixtures/version-7-theme-layers.json");
 
 /// The frozen fixture an engine from before #458 wrote, with its theme layers as `theme` members
-/// of its layouts, which reads to the same workspace as [`FIXTURE`].
+/// of its layouts, which reads to the same workspace as [`THEME_LAYERS`].
 const THEME_MEMBERS: &str = include_str!("../../fixtures/version-7.json");
 
 #[test]
@@ -36,8 +43,13 @@ fn the_writer_writes_the_fixture() {
 
 #[test]
 fn version_7_still_opens() {
-    let expected = fixture::version_7();
-    for (text, name) in [(FIXTURE, "theme layers"), (THEME_MEMBERS, "theme members")] {
+    let placed = fixture::version_7();
+    let unplaced = fixture::before_placements();
+    for (text, name, expected) in [
+        (FIXTURE, "drawing placements", &placed),
+        (THEME_LAYERS, "theme layers", &unplaced),
+        (THEME_MEMBERS, "theme members", &unplaced),
+    ] {
         let read = Workspace::from_json(text).unwrap();
         assert_eq!(read.graph, expected.graph, "the graph, from {name}");
         assert_eq!(read.shells, expected.shells, "the shells, from {name}");
@@ -325,8 +337,10 @@ fn placements_on_a_pane_that_is_gone_are_dropped_and_reported() {
     line.series.placements = vec![placed(0, 5), placed(0, 0), placed(6, 5), placed(2, 3)];
     let other = workspace.graph.series.get_mut(1).unwrap();
     other.series.placements = vec![placed(3, 0), placed(3, 9)];
+    let dropped = workspace.drop_missing_panes();
+    assert_eq!(dropped.drawings, [], "no drawing is on a pane that is gone");
     assert_eq!(
-        workspace.drop_missing_panes(),
+        dropped.placements,
         [
             Unplaced {
                 series: SeriesId(3),
@@ -357,7 +371,55 @@ fn placements_on_a_pane_that_is_gone_are_dropped_and_reported() {
         [vec![placed(0, 0), placed(6, 5)], vec![placed(3, 0)]],
         "a pane its chart has, and any pane of a chart in no layout, stay"
     );
-    assert_eq!(workspace.drop_missing_panes(), [], "nothing left to drop");
+    assert_eq!(
+        workspace.drop_missing_panes(),
+        MissingPanes::default(),
+        "nothing left to drop"
+    );
+}
+
+#[test]
+fn drawings_on_a_pane_that_is_gone_are_dropped_and_reported() {
+    let mut workspace = written_workspace();
+    workspace.graph.charts.insert(
+        ChartId(6),
+        ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(9),
+        },
+    );
+    let drawing = |chart, pane| Drawing {
+        tool: String::from("line"),
+        state: Vec::new(),
+        placement: DrawingPlacement {
+            chart: ChartId(chart),
+            pane: PaneId(pane),
+            axis: None,
+        },
+    };
+    workspace.graph.drawings = vec![drawing(2, 3), drawing(2, 0), drawing(6, 5), drawing(3, 9)];
+    let dropped = workspace.drop_missing_panes();
+    assert_eq!(dropped.placements, [], "every series' placement stays");
+    assert_eq!(
+        dropped.drawings,
+        [
+            DroppedDrawing {
+                drawing: drawing(2, 3),
+                missing: Missing::Pane,
+            },
+            DroppedDrawing {
+                drawing: drawing(3, 9),
+                missing: Missing::Pane,
+            },
+        ],
+        "the drawings on a pane their chart's layout lacks, in drawing order"
+    );
+    assert_eq!(
+        workspace.graph.drawings,
+        [drawing(2, 0), drawing(6, 5)],
+        "a pane its chart has, and any pane of a chart in no layout, keep theirs"
+    );
 }
 
 #[test]
