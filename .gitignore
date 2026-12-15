@@ -9,3 +9,4 @@
 /mutants.out*
 /spikes/*/target
 /web/dist
+/web/node_modules
