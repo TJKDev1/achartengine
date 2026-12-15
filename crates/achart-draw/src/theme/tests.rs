@@ -421,6 +421,9 @@ fn every_token_comes_once_in_order() {
         DashToken::ALL.map(Token::Dash).to_vec(),
     ];
     assert_eq!(all, kinds.concat());
+    for (index, token) in all.into_iter().enumerate() {
+        assert_eq!(token.index(), index, "{token:?}");
+    }
 }
 
 #[test]

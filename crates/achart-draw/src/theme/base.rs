@@ -8,8 +8,7 @@
 //! check that every value parses and resolves without the layers, and the contrast ratios that
 //! [`ColorToken`] promises.
 
-use alloc::collections::BTreeMap;
-
+use super::token_map::TokenMap;
 use super::{
     ColorToken, DashToken, FontToken, Knob, Layer, LengthToken, Mode, MotionToken, Token, Value,
     WeightToken,
@@ -29,7 +28,7 @@ pub(super) const fn text(token: Token, mode: Mode) -> &'static str {
 }
 
 /// The base's values for `mode`, parsed.
-pub(super) fn values(mode: Mode) -> BTreeMap<Token, Value> {
+pub(super) fn values(mode: Mode) -> TokenMap<Value> {
     Token::all()
         .filter_map(|token| {
             Some((

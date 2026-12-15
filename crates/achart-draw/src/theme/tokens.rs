@@ -636,6 +636,27 @@ impl Token {
         Self::all().find(|token| token.name() == name)
     }
 
+    /// The token's place in [`Token::all`], from 0. Each kind's array lists its tokens in the
+    /// order the enum declares them, which the tests check, so a token's place in its kind is
+    /// its discriminant.
+    pub(super) const fn index(self) -> usize {
+        const LENGTHS: usize = ColorToken::ALL.len();
+        const MOTIONS: usize = LENGTHS + LengthToken::ALL.len();
+        const KNOBS: usize = MOTIONS + MotionToken::ALL.len();
+        const FONTS: usize = KNOBS + Knob::ALL.len();
+        const WEIGHTS: usize = FONTS + FontToken::ALL.len();
+        const DASHES: usize = WEIGHTS + WeightToken::ALL.len();
+        match self {
+            Self::Color(token) => token as usize,
+            Self::Length(token) => LENGTHS + token as usize,
+            Self::Motion(token) => MOTIONS + token as usize,
+            Self::Knob(knob) => KNOBS + knob as usize,
+            Self::Font(token) => FONTS + token as usize,
+            Self::Weight(token) => WEIGHTS + token as usize,
+            Self::Dash(token) => DASHES + token as usize,
+        }
+    }
+
     /// The token whose old name is `name`, if there is one. Theme files still read the old names
     /// for two releases after a rename, with a warning (ADR 0061).
     #[must_use]
@@ -704,7 +725,7 @@ impl From<DashToken> for Token {
 }
 
 /// How many tokens there are.
-const COUNT: usize = ColorToken::ALL.len()
+pub(super) const COUNT: usize = ColorToken::ALL.len()
     + LengthToken::ALL.len()
     + MotionToken::ALL.len()
     + Knob::ALL.len()
@@ -719,7 +740,7 @@ const COUNT: usize = ColorToken::ALL.len()
     clippy::indexing_slicing,
     reason = "evaluated at compile time, where an index out of bounds fails the build"
 )]
-const ALL: [Token; COUNT] = {
+pub(super) const ALL: [Token; COUNT] = {
     let mut all = [Token::Knob(Knob::Canvas); COUNT];
     let mut next = 0;
     // Appends every token of one kind. A `const` can't call a closure, so this is a macro.

@@ -2,9 +2,9 @@
 //! (DESIGN §9, ADR 0060), and steps of the ladder of surfaces too close to tell apart
 //! (ADR 0061).
 
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
+use super::token_map::TokenMap;
 use super::{ColorToken, Resolved, Theme, Token, Warning};
 use crate::{Color, Oklab};
 
@@ -224,7 +224,7 @@ const LEAST_STEP: f64 = 0.01;
 
 /// A warning for each step of the ladder in `table` closer than [`LEAST_STEP`] to the one under
 /// it. Each step is laid over the background first.
-pub(super) fn ladder(table: &BTreeMap<Token, Resolved>) -> Vec<Warning> {
+pub(super) fn ladder(table: &TokenMap<Resolved>) -> Vec<Warning> {
     let color = |step| color_or_black(table, ColorToken::surface(step));
     let canvas = color(0);
     (1..=Theme::TOP_STEP + 1)
@@ -254,8 +254,8 @@ pub(super) fn below_minimum(ratio: f64, minimum: f64) -> bool {
 }
 
 /// The colour of `token` in `table`, or black if it has none.
-fn color_or_black(table: &BTreeMap<Token, Resolved>, token: ColorToken) -> Color {
-    match table.get(&Token::Color(token)) {
+fn color_or_black(table: &TokenMap<Resolved>, token: ColorToken) -> Color {
+    match table.get(Token::Color(token)) {
         Some(Resolved::Color(color)) => *color,
         Some(
             Resolved::Length(_)

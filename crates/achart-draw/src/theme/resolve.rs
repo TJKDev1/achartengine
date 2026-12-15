@@ -14,11 +14,12 @@
 //! and starts the next round, as a cycle does, so no cycle runs through the ladder.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::token_map::TokenMap;
 use super::value::{Failure, Lookup, Operand};
 use super::{
     ColorToken, GenericFamily, Kind, Layer, Mode, Origin, Reason, Resolved, Theme, Token, Value,
@@ -29,13 +30,13 @@ use crate::{Color, DashPattern, Oklab, Weight};
 /// What resolving a stack gives.
 pub(super) struct Resolution {
     /// Every token's value.
-    pub(super) table: BTreeMap<Token, Resolved>,
+    pub(super) table: TokenMap<Resolved>,
     /// Where each token's value came from.
-    pub(super) origins: BTreeMap<Token, Origin>,
+    pub(super) origins: TokenMap<Origin>,
     /// The values dropped on the way.
     pub(super) warnings: Vec<Warning>,
     /// Each surface-relative token's values on steps 1 to 3. `table` holds its value on step 0.
-    pub(super) raised: BTreeMap<Token, Vec<Resolved>>,
+    pub(super) raised: TokenMap<Vec<Resolved>>,
 }
 
 /// Resolves `layers` on the base for `mode`, skipping the values in `dropped` without a warning.
@@ -48,26 +49,22 @@ pub(super) fn resolve(
     let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
     // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
-    let steps: Vec<BTreeMap<Token, Operand>> = (1..=Theme::TOP_STEP)
+    let steps: Vec<TokenMap<Operand>> = (1..=Theme::TOP_STEP)
         .map(|step| resolve_on(layers, mode, &base, step, ground.dropped.clone()).values)
         .collect();
     let raised = ground
         .surface_relative
         .iter()
-        .map(|&token| {
+        .map(|(token, ())| {
             let values = steps
                 .iter()
-                .filter_map(|values| values.get(&token).cloned().map(rounded))
+                .filter_map(|values| values.get(token).cloned().map(rounded))
                 .collect();
             (token, values)
         })
         .collect();
     Resolution {
-        table: ground
-            .values
-            .into_iter()
-            .map(|(token, value)| (token, rounded(value)))
-            .collect(),
+        table: ground.values.map(rounded),
         origins: ground.origins,
         warnings: ground.warnings,
         raised,
@@ -76,12 +73,12 @@ pub(super) fn resolve(
 
 /// What resolving the stack on one step gives.
 struct Outcome {
-    values: BTreeMap<Token, Operand>,
-    origins: BTreeMap<Token, Origin>,
+    values: TokenMap<Operand>,
+    origins: TokenMap<Origin>,
     warnings: Vec<Warning>,
     dropped: BTreeSet<(Origin, Token)>,
     /// The surface-relative tokens.
-    surface_relative: BTreeSet<Token>,
+    surface_relative: TokenMap<()>,
 }
 
 /// Resolves `layers` on the base for `mode` on step `step` of the ladder, skipping the values in
@@ -89,7 +86,7 @@ struct Outcome {
 fn resolve_on(
     layers: &[Layer],
     mode: Mode,
-    base: &BTreeMap<Token, Value>,
+    base: &TokenMap<Value>,
     step: u8,
     dropped: BTreeSet<(Origin, Token)>,
 ) -> Outcome {
@@ -108,7 +105,7 @@ struct Resolver<'a> {
     layers: &'a [Layer],
     mode: Mode,
     /// The base's values for `mode`.
-    base: &'a BTreeMap<Token, Value>,
+    base: &'a TokenMap<Value>,
     /// The values of the base alone, or `None` when resolving the base alone.
     fallback: Option<&'a Outcome>,
     /// The values dropped in every round so far, which later rounds skip. A value is dropped
@@ -117,16 +114,17 @@ struct Resolver<'a> {
     dropped: BTreeSet<(Origin, Token)>,
     warnings: Vec<Warning>,
     /// Where each token's value came from, on the whole stack, in this round.
-    origins: BTreeMap<Token, Origin>,
-    /// Each token resolved or being resolved in this round, by the number of layers it is
-    /// resolved on, which is fewer than all of them under `below`.
-    states: BTreeMap<(usize, Token), State>,
+    origins: TokenMap<Origin>,
+    /// Each token resolved or being resolved in this round, at the number of layers it is
+    /// resolved on, which is fewer than all of them under `below`: a map for each number from 0
+    /// to all the layers.
+    states: Vec<TokenMap<State>>,
     /// The values being evaluated, each waiting on the next.
     path: Vec<Pending>,
     /// The step of the ladder `{surface}` reads.
     step: u8,
     /// The surface-relative tokens on the whole stack, in this round.
-    surface_relative: BTreeSet<Token>,
+    surface_relative: TokenMap<()>,
 }
 
 /// How far a token has got in this round.
@@ -170,7 +168,7 @@ enum Stop {
 }
 
 impl<'a> Resolver<'a> {
-    fn new(layers: &'a [Layer], mode: Mode, base: &'a BTreeMap<Token, Value>, step: u8) -> Self {
+    fn new(layers: &'a [Layer], mode: Mode, base: &'a TokenMap<Value>, step: u8) -> Self {
         Self {
             layers,
             mode,
@@ -178,23 +176,23 @@ impl<'a> Resolver<'a> {
             fallback: None,
             dropped: BTreeSet::new(),
             warnings: Vec::new(),
-            origins: BTreeMap::new(),
-            states: BTreeMap::new(),
+            origins: TokenMap::new(),
+            states: (0..=layers.len()).map(|_| TokenMap::new()).collect(),
             path: Vec::new(),
             step,
-            surface_relative: BTreeSet::new(),
+            surface_relative: TokenMap::new(),
         }
     }
 
     /// Resolves every token on the whole stack, in as many rounds as it takes.
     fn run(mut self) -> Outcome {
         loop {
-            self.states.clear();
+            self.states.iter_mut().for_each(TokenMap::clear);
             self.path.clear();
             self.origins.clear();
             self.surface_relative.clear();
             let height = self.layers.len();
-            let round: Result<BTreeMap<_, _>, Restart> = Token::all()
+            let round: Result<TokenMap<_>, Restart> = Token::all()
                 .map(|token| Ok((token, self.token(height, token)?.value)))
                 .collect();
             match round {
@@ -217,22 +215,33 @@ impl<'a> Resolver<'a> {
 
     /// The value of `token` on the bottom `height` layers, and what it depends on.
     fn token(&mut self, height: usize, token: Token) -> Result<Found, Restart> {
-        match self.states.get(&(height, token)) {
+        match self.state(height, token) {
             Some(State::Done(done)) => return Ok(done.clone()),
             Some(State::Resolving) => return Err(self.break_cycle(height, token)),
             None => {}
         }
-        self.states.insert((height, token), State::Resolving);
+        self.set_state(height, token, State::Resolving);
         let (origin, found) = self.first_valid(height, token)?;
-        self.states
-            .insert((height, token), State::Done(found.clone()));
+        self.set_state(height, token, State::Done(found.clone()));
         if height == self.layers.len() {
             self.origins.insert(token, origin);
             if found.surface_chain.is_some() {
-                self.surface_relative.insert(token);
+                self.surface_relative.insert(token, ());
             }
         }
         Ok(found)
+    }
+
+    /// How far `token` on the bottom `height` layers has got in this round.
+    fn state(&self, height: usize, token: Token) -> Option<&State> {
+        self.states.get(height)?.get(token)
+    }
+
+    /// Notes how far `token` on the bottom `height` layers has got in this round.
+    fn set_state(&mut self, height: usize, token: Token, state: State) {
+        if let Some(states) = self.states.get_mut(height) {
+            states.insert(token, state);
+        }
     }
 
     /// The topmost value for `token` on the bottom `height` layers that resolves, dropping the
@@ -291,7 +300,7 @@ impl<'a> Resolver<'a> {
             blame: None,
             surface_chain: self
                 .fallback
-                .is_some_and(|alone| alone.surface_relative.contains(&token))
+                .is_some_and(|alone| alone.surface_relative.contains(token))
                 .then_some((Origin::Base, token)),
         };
         Ok((Origin::Base, found))
@@ -311,7 +320,7 @@ impl<'a> Resolver<'a> {
                 candidates.push((Origin::Layer { index, mode: None }, value));
             }
         }
-        if let Some(value) = self.base.get(&token) {
+        if let Some(value) = self.base.get(token) {
             candidates.push((Origin::Base, value));
         }
         candidates
@@ -332,7 +341,7 @@ impl<'a> Resolver<'a> {
     /// base alone never needs the 0 of the token's kind.
     fn fallback(&self, token: Token) -> Operand {
         self.fallback
-            .and_then(|alone| alone.values.get(&token).cloned())
+            .and_then(|alone| alone.values.get(token).cloned())
             .unwrap_or_else(|| zero(token.kind()))
     }
 
