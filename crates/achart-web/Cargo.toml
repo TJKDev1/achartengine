@@ -23,6 +23,8 @@ achart-abi = { path = "../achart-abi", version = "0.0.0" }
 achart-chart = { path = "../achart-chart", version = "0.0.0" }
 achart-core = { path = "../achart-core", version = "0.0.0" }
 achart-draw = { path = "../achart-draw", version = "0.0.0" }
+# Draws a frame's list on the page's canvas through the `Canvas2d` trait.
+achart-frontend-canvas = { path = "../achart-frontend-canvas", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
 
 [dev-dependencies]

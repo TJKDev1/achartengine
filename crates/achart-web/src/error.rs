@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use achart_abi::settings_schema::InvalidSettings;
 use achart_core::{ConnectError, NodeError, NodeId, PaneId, SeriesId};
 use achart_view::LayoutError;
 
@@ -32,6 +33,20 @@ pub enum WebError {
     Layout(LayoutError),
     /// The settings are too large to encode.
     SettingsTooLarge,
+    /// The settings don't fit the kind's schema (ADR 0040).
+    Settings {
+        /// The node or series kind.
+        kind: String,
+        /// Every setting that doesn't fit, and why.
+        invalid: InvalidSettings,
+    },
+    /// A series can't read its input, such as a line of a column the input lacks.
+    Unfit {
+        /// The series kind.
+        kind: String,
+        /// Why, in the series' or the check's words.
+        reason: String,
+    },
     /// A range's times aren't ones the chart can show, or its end isn't after its start.
     BadRange {
         /// The start given, in milliseconds since the Unix epoch.
@@ -68,6 +83,12 @@ impl fmt::Display for WebError {
             Self::NoSuchPane(pane) => write!(f, "the chart has no pane {}", pane.0),
             Self::Layout(error) => write!(f, "{error}"),
             Self::SettingsTooLarge => f.write_str("the settings are too large"),
+            Self::Settings { kind, invalid } => {
+                write!(f, "the settings don't fit `{kind}`: {invalid}")
+            }
+            Self::Unfit { kind, reason } => {
+                write!(f, "a `{kind}` series can't read its input: {reason}")
+            }
             Self::BadRange { from, to } => write!(
                 f,
                 "a chart can't show {from} to {to}: the times are milliseconds since the Unix \

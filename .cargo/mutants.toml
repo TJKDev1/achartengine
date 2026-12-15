@@ -103,7 +103,13 @@ exclude_re = [
 # The demo is a binary with no tests: running it is the check for it.
 # `achart-bench` is benchmark code with no API of its own: running the benchmarks is the check
 # for it (ADR 0070).
+# The lite web build's `wasm-bindgen` exports and its `Canvas2d` on the browser's context only
+# forward, to `web/package/src/chart.rs` and to `web-sys`, and need a browser to run: natively,
+# wasm-bindgen's JS values and web-sys's calls abort. `chart.rs` and the modules it calls are
+# tested natively, and the browser test (#348) runs the forwarding.
 exclude_globs = [
+  "web/package/src/exports.rs",
+  "web/package/src/canvas.rs",
   "crates/achart-frontend-wgpu/src/renderer.rs",
   "crates/achart-frontend-wgpu/src/renderer/**",
   "demo/**",

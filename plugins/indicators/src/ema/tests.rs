@@ -345,3 +345,24 @@ fn another_live_bar_at_the_last_time_is_appended() {
         "the second bar at time 4 is new, so it reaches an alert"
     );
 }
+
+#[test]
+fn settings_build_the_ema_its_plugin_builds() {
+    let settings = Ema::SETTINGS
+        .defaults()
+        .with("column", "open")
+        .with("period", 3_i64);
+    let ema = Ema::from_settings(&settings).unwrap();
+    assert_eq!(ema.column, "open", "the column");
+    assert!(
+        (ema.alpha - 0.5).abs() < 1e-12,
+        "2 / (3 + 1): {}",
+        ema.alpha
+    );
+    let zero = Ema::SETTINGS.defaults().with("period", 0_i64);
+    assert_eq!(
+        Ema::from_settings(&zero).unwrap_err(),
+        "the period must be from 1 to u32::MAX",
+        "a period of 0"
+    );
+}

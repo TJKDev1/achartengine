@@ -5,13 +5,17 @@ use achart_core::{
 };
 use achart_draw::theme::{ColorToken, Mode, MotionToken};
 use achart_draw::{Color, Command, Paint};
+use achart_frontend_canvas::{Recorder, Surface};
 use achart_indicators::Sma;
 use achart_market_series::Candles;
 use achart_series::{Line, Series};
 use achart_view::{LayoutError, Locale, ZoneOffsets};
 
 use super::Session;
-use crate::{Event, FeedError, FeedSchema, Rows, ThemeError, ThemeText, WebError, decode_settings};
+use crate::{
+    Event, FeedError, FeedSchema, Rows, SettingsSchema, SettingsSchemas, ThemeError, ThemeText,
+    ToSchema as _, WebError, decode_settings,
+};
 
 mod input;
 
@@ -19,12 +23,13 @@ const SMA: &str = "achart.sma";
 const FAILS: &str = "test.fails";
 const CANDLES: &str = "chart.candles";
 const LINE: &str = "chart.line";
+const BROKEN: &str = "test.broken";
 
 /// A minute, in milliseconds.
 const MINUTE: f64 = 60_000.0;
 
 /// The kinds a package compiles in for the tests: an SMA and a node that always fails, and
-/// candles and a line.
+/// candles, a line and a series that never starts.
 struct Kinds;
 
 impl NodeFactory for Kinds {
@@ -60,9 +65,23 @@ impl SeriesKinds for Kinds {
         let series: Box<dyn Series> = match kind {
             CANDLES => Box::new(Candles),
             LINE => Box::new(Line),
+            BROKEN => return Some(Err("it never starts".into())),
             _ => return None,
         };
         Some(Ok(Box::new(NativeSeries::new(series, decode_settings))))
+    }
+}
+
+impl SettingsSchemas for Kinds {
+    fn settings_schema(&self, kind: &str) -> Option<SettingsSchema> {
+        let schema = match kind {
+            SMA => Sma::SETTINGS.to_schema(),
+            CANDLES => Candles::SETTINGS.to_schema(),
+            LINE => Line::SETTINGS.to_schema(),
+            FAILS | BROKEN => SettingsSchema::default(),
+            _ => return None,
+        };
+        Some(schema)
     }
 }
 
@@ -93,7 +112,7 @@ impl Node for Fails {
 /// A session with the test kinds, 400 by 300 pixels, so its plot runs from 24 to 344 across and
 /// from 24 to 276 down.
 fn session() -> Session {
-    let mut session = Session::new(Box::new(Kinds), Box::new(Kinds)).unwrap();
+    let mut session = Session::new(Box::new(Kinds), Box::new(Kinds), Box::new(Kinds)).unwrap();
     session.set_size(400.0, 300.0).unwrap();
     session
 }
@@ -249,6 +268,56 @@ fn rows_reach_a_draw_list_of_candles_and_an_sma() {
         })
         .collect();
     assert_eq!(lines, [26], "the SMA's line, a point for each average");
+}
+
+#[test]
+fn a_feed_tells_its_schema() {
+    let (mut session, feed, sma) = candles_and_sma();
+    let gone = removed_feed(&mut session, 3.0);
+    let rows = Rows {
+        time: &[0.0],
+        columns: &[&[1.0]],
+    };
+    let (points, _) = session.add_feed(FeedSchema::Points, &rows, 4.0).unwrap();
+    assert_eq!(session.feed_schema(feed), Some(FeedSchema::Bars), "bars");
+    assert_eq!(
+        session.feed_schema(points),
+        Some(FeedSchema::Points),
+        "points"
+    );
+    assert_eq!(session.feed_schema(sma), None, "an indicator");
+    assert_eq!(session.feed_schema(gone), None, "a removed feed");
+}
+
+#[test]
+fn paint_draws_the_frame_on_a_canvas_and_returns_its_events() {
+    let (mut session, feed, _) = candles_and_sma();
+    session
+        .add_series(BROKEN, feed, Session::TOP_PANE, &Settings::new())
+        .unwrap();
+    let mut canvas = Recorder::default();
+    let events = session.paint(&mut canvas, 2.0);
+    assert!(
+        matches!(events.as_slice(), [Event::Error(message)] if message.contains("it never starts")),
+        "a series that doesn't start: {events:?}"
+    );
+    let mut expected = Recorder::default();
+    let surface = Surface {
+        width: 400.0,
+        height: 300.0,
+        ratio: 2.0,
+    };
+    let commands = session.draw().commands;
+    achart_frontend_canvas::draw(&commands, session.theme(), surface, &mut expected);
+    assert!(
+        expected.calls.len() > 2,
+        "the frame draws candles: {:?}",
+        expected.calls
+    );
+    assert_eq!(
+        canvas.calls, expected.calls,
+        "the session's list on a canvas of its size, at the ratio given"
+    );
 }
 
 #[test]
@@ -439,9 +508,14 @@ fn indicators_the_package_cant_build_or_connect_are_refused() {
     let no_input = session.add_indicator(SMA, gone, &sma_of_close(5), 3.0);
     assert_eq!(no_input, Err(WebError::NoSuchNode(gone)), "no input");
     let zero = session.add_indicator(SMA, feed, &sma_of_close(0), 3.0);
-    assert!(
-        matches!(&zero, Err(WebError::Node(error)) if error.message == "a period of 0"),
-        "{zero:?}"
+    assert_eq!(
+        zero.map_err(|error| error.to_string()),
+        Err(
+            "the settings don't fit `achart.sma`: the setting `period` must be from 1 to \
+             4294967295"
+                .into()
+        ),
+        "a period the schema refuses"
     );
     let unfit = session.add_indicator(SMA, point_feed, &sma_of_close(5), 3.0);
     assert!(
@@ -488,8 +562,8 @@ fn series_go_in_the_pane_asked_for() {
     assert_eq!(placed.kind, LINE, "of the kind asked for");
     assert_eq!(
         decode_settings(&placed.settings),
-        Ok(close.clone()),
-        "with its settings"
+        Ok(Line::SETTINGS.to_schema().fill_defaults(close.clone())),
+        "with its settings and the defaults for the rest"
     );
 
     let cases = [
@@ -819,5 +893,135 @@ fn a_session_shows_its_chart_and_feeds_when_debugged() {
     assert!(
         debugged.contains(&format!("feeds: [{feed:?}]")),
         "{debugged}"
+    );
+}
+
+#[test]
+fn settings_are_filled_with_the_defaults_and_checked_against_the_schema() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 30), 1.0);
+    let (sma, _) = session
+        .add_indicator(SMA, feed, &Settings::new(), 2.0)
+        .unwrap();
+    let saved = session.graph.description(sma).unwrap();
+    assert_eq!(
+        decode_settings(&saved.settings),
+        Ok(Sma::SETTINGS.defaults()),
+        "the SMA plugin's defaults"
+    );
+    let mut refused = |settings: Settings| {
+        let error = session
+            .add_series(CANDLES, feed, Session::TOP_PANE, &settings)
+            .unwrap_err();
+        error.to_string()
+    };
+    let cases = [
+        (
+            "a body wider than a bar",
+            Settings::new().with("body_fraction", 5.0),
+            "the settings don't fit `chart.candles`: the setting `body_fraction` must be from 0 \
+             to 1",
+        ),
+        (
+            "a body of NaN",
+            Settings::new().with("body_fraction", f64::NAN),
+            "the settings don't fit `chart.candles`: the setting `body_fraction` must be from 0 \
+             to 1",
+        ),
+        (
+            "a setting the schema lacks",
+            Settings::new().with("wick", 1.0),
+            "the settings don't fit `chart.candles`: the setting `wick` isn't in the schema",
+        ),
+    ];
+    for (case, settings, expected) in cases {
+        assert_eq!(refused(settings), expected, "{case}");
+    }
+    assert_eq!(
+        session.graph.series_in_order().count(),
+        0,
+        "no series was added"
+    );
+}
+
+#[test]
+fn a_kind_without_a_schema_is_one_the_package_lacks() {
+    struct NoSchemas;
+    impl SettingsSchemas for NoSchemas {
+        fn settings_schema(&self, _kind: &str) -> Option<SettingsSchema> {
+            None
+        }
+    }
+    let mut session = Session::new(Box::new(Kinds), Box::new(Kinds), Box::new(NoSchemas)).unwrap();
+    let feed = add_bars(&mut session, &bars(0, 3), 1.0);
+    let sma = session.add_indicator(SMA, feed, &sma_of_close(2), 2.0);
+    assert_eq!(sma, Err(WebError::UnknownKind(SMA.into())), "an indicator");
+    let line = session.add_series(LINE, feed, Session::TOP_PANE, &Settings::new());
+    assert_eq!(line, Err(WebError::UnknownKind(LINE.into())), "a series");
+}
+
+#[test]
+fn a_series_of_a_column_its_input_lacks_is_refused_when_added() {
+    let (mut session, _, sma) = candles_and_sma();
+    let points = Rows {
+        time: &[0.0],
+        columns: &[&[1.0]],
+    };
+    let (point_feed, _) = session.add_feed(FeedSchema::Points, &points, 3.0).unwrap();
+    let series = session.graph.series_in_order().count();
+    let cases = [
+        ("a line of close on points", point_feed),
+        ("a line of close on an SMA", sma),
+    ];
+    for (case, input) in cases {
+        let refused = session.add_series(LINE, input, Session::TOP_PANE, &Settings::new());
+        assert_eq!(
+            refused.map_err(|error| error.to_string()),
+            Err(
+                "a `chart.line` series can't read its input: the output bound to input 0 has \
+                 no column named `close`"
+                    .into()
+            ),
+            "{case}"
+        );
+    }
+    let candles = session.add_series(CANDLES, sma, Session::TOP_PANE, &Settings::new());
+    assert!(
+        matches!(&candles, Err(WebError::Unfit { kind, .. }) if kind == CANDLES),
+        "candles of an SMA: {candles:?}"
+    );
+    assert_eq!(
+        session.graph.series_in_order().count(),
+        series,
+        "no series was added"
+    );
+    let value = Settings::new().with("column", "value");
+    assert!(
+        session
+            .add_series(LINE, point_feed, Session::TOP_PANE, &value)
+            .is_ok(),
+        "a line of the points' value"
+    );
+}
+
+#[test]
+fn a_node_tells_its_output_columns() {
+    let (mut session, feed, sma) = candles_and_sma();
+    let gone = removed_feed(&mut session, 3.0);
+    let names = |columns: &[&str]| columns.iter().map(|&name| name.to_owned()).collect();
+    assert_eq!(
+        session.output_columns(feed),
+        Ok(names(&["time", "open", "high", "low", "close", "volume"])),
+        "bars"
+    );
+    assert_eq!(
+        session.output_columns(sma),
+        Ok(names(&["time", "sma"])),
+        "an SMA"
+    );
+    assert_eq!(
+        session.output_columns(gone),
+        Err(WebError::NoSuchNode(gone)),
+        "a removed feed"
     );
 }

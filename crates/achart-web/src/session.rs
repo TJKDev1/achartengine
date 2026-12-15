@@ -5,11 +5,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::SettingsCodec as _;
+use achart_abi::settings_schema::SettingsSchema;
 use achart_chart::{ChartView, SeriesInstances, SeriesKinds};
 use achart_core::{
     ChartId, ChartState, Graph, NodeFactory, NodeId, PaneId, Settings, Timestamp, WindowId,
 };
 use achart_draw::theme::{Mode, Theme};
+use achart_frontend_canvas::{Canvas2d, Surface};
 use achart_view::{Area, Chart, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
 
 use crate::WebError;
@@ -38,6 +40,8 @@ pub struct Session {
     nodes: Box<dyn NodeFactory>,
     /// Starts the package's series, such as `chart.candles`.
     kinds: Box<dyn SeriesKinds>,
+    /// The settings of each of the package's kinds, which a page's settings are checked against.
+    schemas: Box<dyn SettingsSchemas>,
     /// The running series instances, bound before each frame.
     series: SeriesInstances,
     /// Draws `chart` and turns input into changes to it.
@@ -61,6 +65,15 @@ pub struct Session {
     click_start: Option<input::ClickStart>,
 }
 
+/// The settings each node and series kind a package compiles in takes (ADR 0040), which a
+/// [`Session`] fills a page's settings with and checks them against before it adds the node or
+/// the series, as the desktop host does a plugin's. The lite and the full build check the same
+/// schemas, so they refuse the same settings.
+pub trait SettingsSchemas {
+    /// The settings `kind` takes, or `None` if the package has no node or series of `kind`.
+    fn settings_schema(&self, kind: &str) -> Option<SettingsSchema>;
+}
+
 /// A feed the session added.
 struct FeedState {
     schema: FeedSchema,
@@ -76,9 +89,9 @@ impl Session {
     /// it.
     pub const TOP_PANE: PaneId = PaneId(0);
 
-    /// A session whose indicators `nodes` builds and whose series `kinds` starts, with no rows, a
-    /// chart of one pane, a size of 0, the engine's base theme in dark mode, the default locale
-    /// and UTC.
+    /// A session whose indicators `nodes` builds and whose series `kinds` starts, with the
+    /// settings `schemas` gives for each, with no rows, a chart of one pane, a size of 0, the
+    /// engine's base theme in dark mode, the default locale and UTC.
     ///
     /// `nodes` gives the settings version of each kind it builds
     /// ([`NodeFactory::settings_version`]), which a saved graph records (ADR 0062); a kind
@@ -87,7 +100,11 @@ impl Session {
     /// # Errors
     ///
     /// [`WebError::Graph`] if the graph refuses the chart, which a new graph doesn't.
-    pub fn new(nodes: Box<dyn NodeFactory>, kinds: Box<dyn SeriesKinds>) -> Result<Self, WebError> {
+    pub fn new(
+        nodes: Box<dyn NodeFactory>,
+        kinds: Box<dyn SeriesKinds>,
+        schemas: Box<dyn SettingsSchemas>,
+    ) -> Result<Self, WebError> {
         let mut graph = Graph::new();
         graph.set_undo_limit(0);
         let window = WindowId(1);
@@ -106,6 +123,7 @@ impl Session {
             graph,
             nodes,
             kinds,
+            schemas,
             series: SeriesInstances::new(),
             view: ChartView::new(),
             chart_id,
@@ -138,6 +156,13 @@ impl Session {
         }
         self.area = area(width, height);
         Ok(())
+    }
+
+    /// The schema of feed `feed`, which says what columns its rows have, or `None` if the
+    /// session has no such feed.
+    #[must_use]
+    pub fn feed_schema(&self, feed: NodeId) -> Option<FeedSchema> {
+        self.feeds.get(&feed).map(|state| state.schema)
     }
 
     /// Shows `range`, or every row with `None`, as `setRange` does, and returns the events it
@@ -222,6 +247,20 @@ impl Session {
             problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
         );
         Redraw { commands, events }
+    }
+
+    /// Draws the frame [`draw`](Self::draw) builds onto `canvas` in the session's theme, at
+    /// `ratio` device pixels per CSS pixel, and returns the events drawing caused. A ratio that
+    /// isn't a finite number above 0 draws nothing.
+    pub fn paint(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Vec<Event> {
+        let Redraw { commands, events } = self.draw();
+        let surface = Surface {
+            width: self.area.x.end,
+            height: self.area.y.end,
+            ratio,
+        };
+        achart_frontend_canvas::draw(&commands, &self.theme, surface, canvas);
+        events
     }
 
     /// Steps the graph at the page's time `now`, or a nanosecond after the last step if that

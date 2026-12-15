@@ -517,3 +517,40 @@ fn another_live_bar_at_the_last_time_is_appended() {
         "the second bar at time 4 is new, so it reaches an alert"
     );
 }
+
+#[test]
+fn settings_build_the_sma_its_plugin_builds() {
+    let defaults = Sma::SETTINGS.defaults();
+    let sma = Sma::from_settings(&defaults).unwrap();
+    assert_eq!(
+        (sma.column.as_str(), sma.period),
+        ("close", 20),
+        "the defaults"
+    );
+    let refusals = [
+        (
+            "a period of 0",
+            defaults.clone().with("period", 0_i64),
+            "the period must be from 1 to u32::MAX",
+        ),
+        (
+            "a period past u32",
+            defaults.clone().with("period", 1_i64 << 32),
+            "the period must be from 1 to u32::MAX",
+        ),
+        (
+            "no column",
+            achart_core::Settings::new().with("period", 5_i64),
+            "setting `column`",
+        ),
+        (
+            "a period as a string",
+            defaults.with("period", "5"),
+            "setting `period`",
+        ),
+    ];
+    for (case, settings, expected) in refusals {
+        let error = Sma::from_settings(&settings).unwrap_err();
+        assert!(error.contains(expected), "{case}: {error}");
+    }
+}

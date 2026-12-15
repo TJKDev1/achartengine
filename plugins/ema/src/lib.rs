@@ -8,27 +8,16 @@
 
 use achart_indicators::Ema;
 use achart_sdk::Settings;
-use achart_sdk::core::ColumnType;
-use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+use achart_sdk::settings_schema::SettingsSchema;
 
 /// The EMA the settings describe.
 fn ema(settings: &Settings) -> Result<Ema, String> {
-    let column = settings.str("column")?;
-    // `new` refuses 0, so a period outside `u32` becomes 0 and gets the same error.
-    let period = u32::try_from(settings.int("period")?).unwrap_or(0);
-    Ema::new(column, period).ok_or_else(|| "the period must be from 1 to u32::MAX".into())
+    Ema::from_settings(settings)
 }
 
 /// The EMA's settings, which the host checks and an app shows as a form (ADR 0040).
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Inputs",
-        fields: &[
-            Field::column("column", "Source", "close", &[ColumnType::F64]),
-            Field::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
-        ],
-    }],
-};
+/// `achart-indicators` declares them, so the lite web build checks the same ones.
+const SETTINGS: SettingsSchema = Ema::SETTINGS;
 
 achart_sdk::compute_plugin!(ema, id = "achart.ema", settings = SETTINGS);
 
