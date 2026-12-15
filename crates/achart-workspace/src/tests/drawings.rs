@@ -74,39 +74,47 @@ fn drawings_without_a_placement_go_on_the_lowest_keys_first_chart_and_its_top_pa
     assert_eq!(written.graph, read.graph, "a save writes the placements");
 }
 
+/// The steps of a close of chart 0 and window 0 that first take the drawings `drawings`.
+fn close_taking(drawings: &[u64]) -> Vec<SavedEdit> {
+    let mut step: Vec<SavedEdit> = drawings
+        .iter()
+        .map(|&id| SavedEdit::RemoveDrawing { id: DrawingId(id) })
+        .collect();
+    step.push(SavedEdit::RemoveChart { id: ChartId(0) });
+    step.push(SavedEdit::RemoveWindow { id: WindowId(0) });
+    step
+}
+
 #[test]
-fn a_history_that_closes_the_chart_takes_its_drawings_first() {
+fn a_redo_that_closes_the_chart_takes_its_drawings_first_and_an_undo_is_cut() {
     let history = format!(
         r#"{{"undo": [{CLOSE}, [{{"edit": "add-drawing", "id": 2, "tool": "t", "state": "03"}}]],
             "redo": [{CLOSE}]}}"#
     );
     let read = Workspace::from_json(&before_placements(&history)).unwrap();
-    let remove = |id| SavedEdit::RemoveDrawing { id: DrawingId(id) };
-    let close = |drawings: &[u64]| -> Vec<SavedEdit> {
-        let mut step: Vec<SavedEdit> = drawings.iter().map(|&id| remove(id)).collect();
-        step.push(SavedEdit::RemoveChart { id: ChartId(0) });
-        step.push(SavedEdit::RemoveWindow { id: WindowId(0) });
-        step
-    };
     assert_eq!(
         read.graph.history.undo,
         [
-            close(&[0, 1, 2]),
+            close_taking(&[]),
             vec![SavedEdit::AddDrawing {
                 id: DrawingId(2),
                 drawing: drawing(3),
             }]
         ],
-        "the close takes the two drawings and the one the later undo puts back, on chart 0 too"
+        "the steps to undo are left as they are"
     );
     assert_eq!(
         read.graph.history.redo,
-        [close(&[0, 1])],
-        "the redo takes the two drawings"
+        [close_taking(&[0, 1])],
+        "the redo closes the chart, so it takes the two drawings first"
     );
 
     let mut loaded = Graph::load(&read.graph, &mut factory).unwrap();
-    assert_eq!(loaded.history_dropped, None, "the history fits");
+    assert_eq!(
+        loaded.history_dropped,
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
+        "the undo that takes back opening chart 0 would take its drawings, so it is cut"
+    );
     let graph = &mut loaded.graph;
     let states = |graph: &Graph| -> Vec<u8> {
         graph
@@ -114,35 +122,43 @@ fn a_history_that_closes_the_chart_takes_its_drawings_first() {
             .filter_map(|(_, drawing)| drawing.state.first().copied())
             .collect()
     };
-    for _ in 0..2 {
-        assert!(graph.undo(&mut factory).unwrap().is_step());
-    }
-    assert_eq!(states(graph), [], "the close took every drawing");
-    assert!(graph.chart(ChartId(0)).is_none(), "and the chart");
+    assert!(
+        graph.undo(&mut factory).unwrap().is_step(),
+        "the newer step"
+    );
+    assert_eq!(states(graph), [1, 2, 3], "puts drawing 2 back");
+    assert!(!graph.can_undo(), "the cut step is gone");
+    assert!(graph.chart(ChartId(0)).is_some(), "so chart 0 stays");
     assert!(graph.redo(&mut factory).unwrap().is_step());
-    assert_eq!(states(graph), [1, 2, 3], "the redo puts them back");
-    assert!(graph.chart(ChartId(0)).is_some(), "with the chart");
-    assert!(graph.redo(&mut factory).unwrap().is_step());
-    assert_eq!(states(graph), [1, 2], "the next redo takes drawing 2 again");
+    assert_eq!(states(graph), [1, 2], "the redo takes drawing 2 again");
     assert!(graph.redo(&mut factory).unwrap().is_step());
     assert_eq!(states(graph), [], "the saved redo closes the chart");
-    assert!(graph.chart(ChartId(0)).is_none());
+    assert!(graph.chart(ChartId(0)).is_none(), "and the chart");
+    assert!(graph.undo(&mut factory).unwrap().is_step());
+    assert_eq!(states(graph), [1, 2], "an undo puts them back");
+    assert!(graph.chart(ChartId(0)).is_some(), "with the chart");
 }
 
 #[test]
-fn a_history_that_puts_a_drawing_back_on_a_closed_chart_is_dropped_at_the_load() {
+fn a_redo_that_puts_a_drawing_back_on_a_closed_chart_is_cut_at_the_load() {
     let history = format!(
-        r#"{{"undo": [[{{"edit": "add-drawing", "id": 2, "tool": "t", "state": "03"}}], {CLOSE}],
-            "redo": []}}"#
+        r#"{{"undo": [],
+            "redo": [[{{"edit": "add-drawing", "id": 2, "tool": "t", "state": "03"}}], {CLOSE}]}}"#
     );
     let read = Workspace::from_json(&before_placements(&history)).unwrap();
     let loaded = Graph::load(&read.graph, &mut factory).unwrap();
     assert_eq!(
         loaded.history_dropped,
-        Some(HistoryDropped::Mismatched),
-        "chart 0 is gone when the older step puts drawing 2 back, so the load says so"
+        Some(HistoryDropped::Mismatched { undo: 0, redo: 1 }),
+        "chart 0 is gone when the later step puts drawing 2 back, so the load cuts it"
     );
-    assert_eq!(loaded.graph.drawings().count(), 2, "the drawings load");
+    let graph = loaded.graph;
+    assert_eq!(graph.drawings().count(), 2, "the drawings load");
+    assert_eq!(
+        graph.save().history.redo,
+        [close_taking(&[0, 1])],
+        "the close before it is kept"
+    );
 }
 
 #[test]

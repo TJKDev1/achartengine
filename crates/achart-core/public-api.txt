@@ -601,6 +601,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::EditError
 pub enum achart_core::HistoryDropped
 pub achart_core::HistoryDropped::Incomplete
 pub achart_core::HistoryDropped::Mismatched
+pub achart_core::HistoryDropped::Mismatched::redo: usize
+pub achart_core::HistoryDropped::Mismatched::undo: usize
 pub achart_core::HistoryDropped::SettingsVersion
 pub achart_core::HistoryDropped::SettingsVersion::installed: u32
 pub achart_core::HistoryDropped::SettingsVersion::kind: alloc::string::String

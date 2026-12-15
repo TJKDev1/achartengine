@@ -168,8 +168,14 @@ fn the_reasons_read_as_sentences() {
              made",
         ),
         (
-            HistoryDropped::Mismatched,
-            "the undo history was dropped, because it doesn't match the graph",
+            HistoryDropped::Mismatched { undo: 2, redo: 1 },
+            "the load cut 2 steps to undo and 1 step to redo from the undo history, because \
+             they don't match the graph",
+        ),
+        (
+            HistoryDropped::Mismatched { undo: 1, redo: 0 },
+            "the load cut 1 step to undo and 0 steps to redo from the undo history, because \
+             they don't match the graph",
         ),
         (
             jitter_upgraded(),

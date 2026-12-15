@@ -251,7 +251,7 @@ fn a_history_that_names_a_dropped_drawing_is_dropped_and_one_that_does_not_is_re
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
         loaded.history_dropped,
-        Some(HistoryDropped::Mismatched),
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
         "the step names ETH's drawing"
     );
 
@@ -337,7 +337,7 @@ fn a_saved_history_must_take_a_charts_drawings_before_the_chart() {
     };
     assert_eq!(
         dropped(vec![remove_eth.clone()]),
-        Some(HistoryDropped::Mismatched),
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
         "drawing 2 is still on ETH"
     );
     let first_the_drawing = vec![
@@ -369,7 +369,7 @@ fn a_saved_history_must_take_a_charts_drawings_before_the_chart() {
     ];
     assert_eq!(
         dropped(vec![put_back_on_eth]),
-        Some(HistoryDropped::Mismatched),
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
         "a drawing put back on ETH counts there"
     );
     let added_on_a_missing_chart = vec![SavedEdit::AddDrawing {
@@ -378,7 +378,7 @@ fn a_saved_history_must_take_a_charts_drawings_before_the_chart() {
     }];
     assert_eq!(
         dropped(vec![added_on_a_missing_chart]),
-        Some(HistoryDropped::Mismatched),
+        Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
         "a drawing needs its chart"
     );
 }

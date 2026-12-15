@@ -27,8 +27,8 @@ pub(super) const UNPLACED: DrawingPlacement = DrawingPlacement {
 };
 
 /// Gives every drawing of `graph` and of its history that was read without a placement the
-/// placement the module docs describe, and makes the history remove those drawings before it
-/// removes their chart ([`remove_drawings_first`]). `windows` are the file's, with the graph's
+/// placement the module docs describe, and makes the steps to redo remove those drawings before
+/// they remove their chart ([`remove_drawings_first`]). `windows` are the file's, with the graph's
 /// chart ids, and a window joins them if none has a layout. `path` names the drawings in an
 /// error.
 ///
@@ -69,7 +69,6 @@ pub(super) fn place_drawings(
     let there: BTreeSet<DrawingId> = (0..graph.drawings.len())
         .map(|number| DrawingId(u64::try_from(number).unwrap_or(u64::MAX)))
         .collect();
-    remove_drawings_first(&mut graph.history.undo, placement.chart, &there);
     remove_drawings_first(&mut graph.history.redo, placement.chart, &there);
     Ok(())
 }
@@ -167,16 +166,21 @@ fn chart_for_drawings(
     })
 }
 
-/// Makes `steps`, the history's steps to undo or to redo, remove each drawing on `chart` right
-/// before the edit that removes the chart, as a live graph records a close. Without that, the
-/// graph refuses to remove a chart with a drawing on it, and the undo or the redo fails.
+/// Makes `steps`, the history's steps to redo, remove each drawing on `chart` right before the
+/// edit that removes the chart, as a live graph records a close. Without that, the graph
+/// refuses to remove a chart with a drawing on it, and the redo fails.
 ///
-/// `there` are the drawings the graph has, all on `chart`. It walks the steps as an undo or a
-/// redo runs them, the latest first, keeping track of which drawings are there: an edit that
-/// puts a drawing back puts it on `chart` too, since a read gave it the same placement. A
-/// history this doesn't fit, such as one that puts a drawing back while `chart` is gone, fails
-/// the check a load makes, which drops it and says so
-/// ([`HistoryDropped`](achart_core::HistoryDropped)).
+/// A step to redo that removes the chart is the user closing it, so its drawings go with it.
+/// The steps to undo are left as they are: one that removes the chart takes back opening it,
+/// which before #421 left the drawings alone, and removing them there would let an undo and a
+/// new edit lose them. A load cuts such a step with the steps older than it instead, and says
+/// so ([`HistoryDropped::Mismatched`](achart_core::HistoryDropped::Mismatched)).
+///
+/// `there` are the drawings the graph has, all on `chart`. It walks the steps as a redo runs
+/// them, the next first, keeping track of which drawings are there: an edit that puts a drawing
+/// back puts it on `chart` too, since a read gave it the same placement. A step this doesn't
+/// fit, such as one that puts a drawing back while `chart` is gone, fails the check a load
+/// makes, which cuts it with the steps past it and says so.
 fn remove_drawings_first(
     steps: &mut [Vec<SavedEdit>],
     chart: ChartId,

@@ -467,29 +467,93 @@ fn twice(edit: SavedEdit) -> Vec<Vec<SavedEdit>> {
 }
 
 #[test]
-fn a_history_that_doesnt_fit_is_dropped() {
+fn the_step_that_doesnt_fit_is_cut_with_the_steps_past_it() {
+    // In each case the oldest step, the one an undo or a redo runs last, doesn't fit, and a
+    // step before it does if there is one.
     for (case, steps) in misfits().into_iter().chain(more_misfits()) {
-        for history in [
-            SavedHistory {
-                undo: steps.clone(),
-                redo: Vec::new(),
-            },
-            SavedHistory {
-                undo: Vec::new(),
-                redo: steps.clone(),
-            },
-        ] {
+        let kept = steps.len() - 1;
+        let cases = [
+            (
+                SavedHistory {
+                    undo: steps.clone(),
+                    redo: Vec::new(),
+                },
+                HistoryDropped::Mismatched { undo: 1, redo: 0 },
+            ),
+            (
+                SavedHistory {
+                    undo: Vec::new(),
+                    redo: steps.clone(),
+                },
+                HistoryDropped::Mismatched { undo: 0, redo: 1 },
+            ),
+        ];
+        for (history, cut) in cases {
+            let latest: Vec<Vec<SavedEdit>> = steps.iter().skip(1).cloned().collect();
+            let expected = SavedHistory {
+                undo: if history.undo.is_empty() {
+                    Vec::new()
+                } else {
+                    latest.clone()
+                },
+                redo: if history.redo.is_empty() {
+                    Vec::new()
+                } else {
+                    latest
+                },
+            };
             let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
-            assert_eq!(
-                loaded.history_dropped,
-                Some(HistoryDropped::Mismatched),
-                "{case}: dropped"
-            );
+            assert_eq!(loaded.history_dropped, Some(cut), "{case}: cut");
             let graph = loaded.graph;
-            assert!(!graph.can_undo() && !graph.can_redo(), "{case}: empty");
-            assert_eq!(graph.nodes.len(), 4, "{case}: no id is reserved");
+            assert_eq!(
+                graph.saved_history(),
+                expected,
+                "{case}: the latest {kept} kept"
+            );
+            if kept == 0 {
+                assert_eq!(graph.nodes.len(), 4, "{case}: no id is reserved");
+            }
         }
     }
+}
+
+#[test]
+fn a_cut_keeps_the_latest_steps_that_fit_and_they_undo() {
+    // Oldest first. The node above the bound makes the middle step not fit, so the oldest
+    // goes with it, though it would fit on its own.
+    let fits = vec![SavedEdit::Remove { node: NodeId(1) }];
+    let history = SavedHistory {
+        undo: vec![
+            fits.clone(),
+            vec![SavedEdit::Remove {
+                node: NodeId(MAX_LOADED_ID + 1),
+            }],
+            vec![SavedEdit::Restore {
+                node: saved_walk(1),
+            }],
+            vec![SavedEdit::Remove { node: NodeId(1) }],
+        ],
+        redo: vec![vec![SavedEdit::Remove { node: NodeId(9) }], fits],
+    };
+    let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
+    assert_eq!(
+        loaded.history_dropped,
+        Some(HistoryDropped::Mismatched { undo: 2, redo: 1 }),
+        "the oldest two steps to undo and the last step to redo"
+    );
+    let mut graph = loaded.graph;
+    assert_eq!(graph.nodes.len(), 4, "no id is reserved for the cut steps");
+    assert!(
+        graph.undo(&mut nodes()).unwrap().is_step(),
+        "the latest step"
+    );
+    assert!(!graph.exists(NodeId(1)), "which removed node 1");
+    assert!(
+        graph.undo(&mut nodes()).unwrap().is_step(),
+        "the one before"
+    );
+    assert!(graph.exists(NodeId(1)), "which put it back");
+    assert!(!graph.can_undo(), "and no more");
 }
 
 #[test]
@@ -786,8 +850,8 @@ fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
         let loaded = Graph::load(&saved, &mut nodes()).unwrap();
         assert_eq!(
             loaded.history_dropped,
-            Some(HistoryDropped::Mismatched),
-            "{case}: dropped"
+            Some(HistoryDropped::Mismatched { undo: 1, redo: 0 }),
+            "{case}: cut"
         );
     }
     let fits = one(SavedEdit::SetDrawing {

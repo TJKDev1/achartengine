@@ -164,8 +164,8 @@ impl ReadWindow {
 /// where the layer is there: before the first removal of `scope`. A history from before #458
 /// that puts the window or the chart back after that doesn't put its theme layer back with it,
 /// so a later removal needs no edit. Edits of the layer itself, which only a history written
-/// after #458 holds, count too. A history this doesn't fit fails the check a load makes, which
-/// drops it and says so ([`HistoryDropped`](achart_core::HistoryDropped)).
+/// after #458 holds, count too. A step this doesn't fit fails the check a load makes, which
+/// cuts it with the steps past it and says so ([`HistoryDropped`](achart_core::HistoryDropped)).
 fn remove_layer_first(steps: &mut [Vec<SavedEdit>], scope: ThemeScope, key: &[u8]) {
     let mut there = true;
     for step in steps.iter_mut().rev() {

@@ -222,9 +222,11 @@
 //!   gets a window of one chart with the default panes for them, numbered after every window
 //!   and chart the graph has or its history names. Before #421 removing a chart left its
 //!   drawings, so a read puts a `remove-drawing` of each drawing on the chart right before each
-//!   `remove-chart` of it in the history, as a live graph records a close; a history this
-//!   doesn't fit, such as one that puts a drawing back while its chart is gone, fails the check
-//!   a load makes, which drops it and says so.
+//!   `remove-chart` of it in the steps to redo, as a live graph records a close. The steps to
+//!   undo are left as they are: a load cuts the step that removes the chart while drawings are
+//!   on it, with the steps older than it, and says so. A step that doesn't fit for another
+//!   reason, such as one that puts a drawing back while its chart is gone, is cut the same
+//!   way.
 //! - `history` is the undo history (ADR 0045): the steps to undo and to redo, the latest last,
 //!   each a list of the edits that take it back or make it again. An edit's `edit` member is
 //!   `remove` (with `node`), `restore` or `replace` (with a node's members), `restart` (with
