@@ -12,11 +12,17 @@ use crate::{Drag, Look, Part, Tool, ToolError};
 
 /// Creates, selects, drags and deletes the drawings on one pane of a chart, from input events.
 ///
-/// Call [`handle`](Self::handle) with each event on the pane's plot, and the [`Plot`] it is. A primary press on a drawing
-/// selects it and grabs the handle or body under the pointer. With a tool [armed](Self::arm), a
-/// press starts a new drawing instead, which the user places by dragging from one end to the
-/// other or by clicking at each end. Delete or Backspace removes the selected drawing. Escape
-/// cancels the gesture under way, else the armed tool, else the selection.
+/// Call [`handle`](Self::handle) with each event on the pane's plot, and the [`Plot`] it is. A
+/// primary press on a drawing selects it and grabs the handle or body under the pointer. With a
+/// tool [armed](Self::arm), a press starts a new drawing instead, which the user places by
+/// dragging from one end to the other or by clicking at each end. Delete or Backspace removes
+/// the selected drawing. Escape cancels the gesture under way, else the armed tool, else the
+/// selection.
+///
+/// A gesture stays on the pane it started on. While one is under way,
+/// [`captured`](Self::captured) names that pane, and the host sends every event to its plot, as
+/// a pointer capture would, even when the pointer is over another pane. A pointer event with
+/// another plot cancels the gesture without an edit.
 ///
 /// During a gesture the editor draws a draft and leaves the graph alone. When the gesture ends
 /// it makes one edit, adding the new drawing or setting the dragged one's new state, and none
@@ -92,6 +98,10 @@ pub struct Layer {
 struct Gesture {
     /// The drawing dragged, or `None` for a new one, which isn't in the graph yet.
     drawing: Option<DrawingId>,
+    /// The chart of the pane it started on.
+    chart: ChartId,
+    /// The pane it started on, which a new drawing goes on.
+    pane: PaneId,
     /// The kind of tool that made it.
     tool: String,
     /// The axis that places it, `None` for the pane's main axis.
@@ -151,9 +161,19 @@ impl Editor {
         self.selected
     }
 
+    /// The chart and pane of the gesture under way, to which the host sends every event until it
+    /// ends. `None` when there is no gesture.
+    #[must_use]
+    pub fn captured(&self) -> Option<(ChartId, PaneId)> {
+        self.gesture
+            .as_ref()
+            .map(|gesture| (gesture.chart, gesture.pane))
+    }
+
     /// Acts on `input`: a press, move or release of the primary button, or Delete, Backspace or
     /// Escape. `tools` are the tools the app knows, and `plot` is the pane the event is on, with
-    /// the frames that map its pixels. A new drawing goes on `plot`'s pane and main axis.
+    /// the frames that map its pixels. A new drawing goes on the main axis of the pane it was
+    /// started on. During a gesture, a pointer event on another plot cancels it.
     ///
     /// # Errors
     ///
@@ -196,8 +216,8 @@ impl Editor {
     ///
     /// A drawing whose tool isn't in `tools`, such as one from a plugin that isn't installed,
     /// or whose axis isn't in `plot`, isn't drawn, and the graph keeps it as it is. A drawing
-    /// its tool fails to draw goes in [`Layer::failed`]. A new drawing being placed is drawn on
-    /// the pane it was started on.
+    /// its tool fails to draw goes in [`Layer::failed`]. A new drawing being placed is drawn only
+    /// on the pane it was started on.
     ///
     /// # Errors
     ///
@@ -234,7 +254,11 @@ impl Editor {
                 Err(error) => layer.failed.push((id, error)),
             }
         }
-        if let Some(gesture) = self.gesture.as_ref().filter(|g| g.drawing.is_none()) {
+        let placing = self
+            .gesture
+            .as_ref()
+            .filter(|gesture| gesture.drawing.is_none() && gesture.is_on(plot));
+        if let Some(gesture) = placing {
             let tool = find_known(tools, &gesture.tool)?;
             // A new drawing can't be hit until it is made, so its shapes are left out.
             let drawn = tool.draw(&gesture.draft, plot.frame, Look::Selected)?;
@@ -260,7 +284,7 @@ impl Editor {
             None => {}
         }
         if let Some(kind) = self.armed.clone() {
-            return self.start_new(kind, point, tools, plot.frame);
+            return self.start_new(kind, point, tools, plot);
         }
         self.grab(point, graph, tools, plot)
     }
@@ -271,11 +295,13 @@ impl Editor {
         kind: String,
         point: Point,
         tools: &[&dyn Tool],
-        frame: &Frame,
+        plot: &Plot<'_>,
     ) -> Result<Response, ToolError> {
-        let created = find_known(tools, &kind)?.create(point, frame)?;
+        let created = find_known(tools, &kind)?.create(point, plot.frame)?;
         self.gesture = Some(Gesture {
             drawing: None,
+            chart: plot.chart,
+            pane: plot.pane,
             tool: kind,
             axis: None,
             part: created.dragging,
@@ -318,6 +344,8 @@ impl Editor {
         self.selected = Some(id);
         self.gesture = Some(Gesture {
             drawing: Some(id),
+            chart: plot.chart,
+            pane: plot.pane,
             tool,
             axis: placement.axis,
             part,
@@ -339,14 +367,15 @@ impl Editor {
         let Some(gesture) = &mut self.gesture else {
             return Ok(Response::Ignored);
         };
-        let Some(frame) = plot.frame_of(gesture.axis) else {
+        let Some(frame) = gesture.frame_on(plot) else {
             return Ok(self.cancel());
         };
         gesture.draft = gesture.dragged_to(point, tools, frame)?;
         Ok(Response::Used)
     }
 
-    /// Drops the gesture under way without an edit, as when the axis it drags on is gone.
+    /// Drops the gesture under way without an edit, as when the axis it drags on is gone or the
+    /// event is on another pane.
     fn cancel(&mut self) -> Response {
         self.gesture = None;
         Response::Used
@@ -364,6 +393,9 @@ impl Editor {
         let Some(gesture) = &mut self.gesture else {
             return Ok(Response::Ignored);
         };
+        if !gesture.is_on(plot) {
+            return Ok(self.cancel());
+        }
         let clicked = within(gesture.from, point, self.tolerance);
         if gesture.drawing.is_none() && gesture.ends_on == Ending::Release && clicked {
             gesture.ends_on = Ending::NextPress;
@@ -373,11 +405,11 @@ impl Editor {
     }
 
     /// Ends the gesture with the pointer at `point`, and makes its edit. A new drawing goes on
-    /// `plot`'s pane and main axis.
+    /// the main axis of the pane the gesture started on.
     ///
     /// A new drawing still as it was created, such as a line whose two clicks landed on the
     /// same pixel, isn't added, and its tool stays armed. One `graph` refuses, since it lacks
-    /// `plot`'s chart, isn't added either.
+    /// the gesture's chart, isn't added either.
     fn finish(
         &mut self,
         point: Point,
@@ -388,7 +420,7 @@ impl Editor {
         let Some(gesture) = &self.gesture else {
             return Ok(Response::Ignored);
         };
-        let Some(frame) = plot.frame_of(gesture.axis) else {
+        let Some(frame) = gesture.frame_on(plot) else {
             return Ok(self.cancel());
         };
         let state = gesture.dragged_to(point, tools, frame)?;
@@ -399,8 +431,8 @@ impl Editor {
             None if state == gesture.start => {}
             None => {
                 let placement = DrawingPlacement {
-                    chart: plot.chart,
-                    pane: plot.pane,
+                    chart: gesture.chart,
+                    pane: gesture.pane,
                     axis: None,
                 };
                 let tool = gesture.tool;
@@ -460,6 +492,17 @@ impl Editor {
 }
 
 impl Gesture {
+    /// Whether `plot` is the pane the gesture started on.
+    fn is_on(&self, plot: &Plot<'_>) -> bool {
+        (plot.chart, plot.pane) == (self.chart, self.pane)
+    }
+
+    /// The frame that maps the gesture's pixels on `plot`, `None` if `plot` is another pane or
+    /// lacks the gesture's axis.
+    fn frame_on<'a>(&self, plot: &Plot<'a>) -> Option<&'a Frame> {
+        plot.frame_of(self.axis).filter(|_| self.is_on(plot))
+    }
+
     /// The state with the grabbed part dragged from where the gesture began to `point`.
     fn dragged_to(
         &self,

@@ -157,6 +157,7 @@ pub struct achart_tools::Editor
 impl achart_tools::Editor
 pub fn achart_tools::Editor::arm(&mut self, &str)
 pub fn achart_tools::Editor::armed(&self) -> core::option::Option<&str>
+pub fn achart_tools::Editor::captured(&self) -> core::option::Option<(achart_core::chart::ChartId, achart_core::series::PaneId)>
 pub fn achart_tools::Editor::draw(&self, &achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Plot<'_>) -> core::result::Result<achart_tools::Layer, achart_tools::ToolError>
 pub fn achart_tools::Editor::handle(&mut self, &achart_draw::input::Input, &mut achart_core::graph::Graph, &[&dyn achart_tools::Tool], &achart_tools::Plot<'_>) -> core::result::Result<achart_tools::Response, achart_tools::ToolError>
 pub fn achart_tools::Editor::new(f64) -> Self

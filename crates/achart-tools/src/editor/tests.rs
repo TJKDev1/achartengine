@@ -887,3 +887,162 @@ fn a_new_drawing_on_a_chart_the_graph_lacks_is_not_added() {
         "the tool stays armed"
     );
 }
+
+#[test]
+fn a_new_line_is_drafted_only_on_the_pane_it_started_on() {
+    let mut chart = Chart::new();
+    chart.editor.arm(Trendline::KIND);
+    assert_eq!(chart.editor.captured(), None, "no gesture yet");
+    chart.send_all(&[
+        press(100.0, 800.0),
+        release(100.0, 800.0),
+        move_to(300.0, 600.0),
+    ]);
+    assert_eq!(
+        chart.editor.captured(),
+        Some((CHART, PaneId(0))),
+        "the click captured pane 0"
+    );
+    assert_ne!(chart.draw().commands, [], "the draft on pane 0");
+    let main = frame();
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    for elsewhere in [
+        Plot {
+            pane: PaneId(2),
+            ..plot(&main)
+        },
+        Plot {
+            chart: ChartId(1),
+            ..plot(&main)
+        },
+    ] {
+        let layer = chart.editor.draw(&chart.graph, &tools, &elsewhere).unwrap();
+        assert_eq!(layer.commands, [], "no draft on {elsewhere:?}");
+    }
+}
+
+#[test]
+fn a_second_click_on_another_pane_cancels_the_new_line() {
+    let mut chart = Chart::new();
+    chart.editor.arm(Trendline::KIND);
+    chart.send_all(&[press(100.0, 800.0), release(100.0, 800.0)]);
+    let main = frame();
+    let pane_2 = Plot {
+        pane: PaneId(2),
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    let pressed = chart
+        .editor
+        .handle(&press(300.0, 600.0), &mut chart.graph, &tools, &pane_2)
+        .unwrap();
+    assert_eq!(pressed, Response::Used, "the draft has to disappear");
+    assert_eq!(chart.lines(), [], "no line on either pane");
+    assert_eq!(chart.editor.captured(), None, "the gesture is over");
+    assert_eq!(
+        chart.editor.armed(),
+        Some(Trendline::KIND),
+        "the tool stays armed"
+    );
+    assert!(!chart.undo(), "no edit was made");
+}
+
+#[test]
+fn a_release_on_another_pane_cancels_a_new_line() {
+    let mut chart = Chart::new();
+    chart.editor.arm(Trendline::KIND);
+    chart.send_all(&[press(100.0, 800.0), move_to(300.0, 600.0)]);
+    let main = frame();
+    let other_chart = Plot {
+        chart: ChartId(1),
+        ..plot(&main)
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    let released = chart
+        .editor
+        .handle(
+            &release(300.0, 600.0),
+            &mut chart.graph,
+            &tools,
+            &other_chart,
+        )
+        .unwrap();
+    assert_eq!(released, Response::Used);
+    assert_eq!(chart.lines(), [], "no line added");
+    assert_eq!(chart.editor.captured(), None, "the gesture is over");
+}
+
+/// Grabs the end of the line at (300, 600) on pane 0 with `axes`, then sends a move and a
+/// release to pane 2, which has the same frames. Returns the responses to the move and release.
+fn drag_onto_pane_2(chart: &mut Chart, axes: &[(AxisId, Frame)]) -> [Response; 2] {
+    let main = frame();
+    let pane_0 = Plot {
+        axes,
+        ..plot(&main)
+    };
+    let pane_2 = Plot {
+        pane: PaneId(2),
+        ..pane_0
+    };
+    let tools: [&dyn Tool; 1] = [&chart.trendline];
+    let pressed = chart
+        .editor
+        .handle(&press(300.0, 600.0), &mut chart.graph, &tools, &pane_0)
+        .unwrap();
+    assert_eq!(pressed, Response::Used, "the handle is grabbed");
+    assert_eq!(chart.editor.captured(), Some((CHART, PaneId(0))));
+    [move_to(300.0, 500.0), release(300.0, 500.0)].map(|input| {
+        chart
+            .editor
+            .handle(&input, &mut chart.graph, &tools, &pane_2)
+            .unwrap()
+    })
+}
+
+#[test]
+fn dragging_a_line_onto_another_pane_cancels_the_drag() {
+    let (mut chart, _) = Chart::with_line();
+    let responses = drag_onto_pane_2(&mut chart, &[]);
+    assert_eq!(
+        responses,
+        [Response::Used, Response::Ignored],
+        "the move cancels the drag, so the release has none to end"
+    );
+    assert_eq!(
+        chart.lines(),
+        [TrendlineState {
+            start: at(100, 200.0),
+            end: at(300, 400.0),
+            color: None,
+        }],
+        "the line is where it was"
+    );
+    assert!(!chart.undo(), "no edit was made");
+}
+
+#[test]
+fn dragging_a_line_on_an_axis_onto_another_pane_cancels_the_drag() {
+    let mut chart = Chart::new();
+    let on_axis = DrawingPlacement {
+        axis: Some(AxisId(3)),
+        ..PANE_0
+    };
+    chart
+        .graph
+        .add_drawing(placed(at(100, 20.0), at(300, 40.0), on_axis))
+        .unwrap();
+    chart.graph.set_undo_limit(0);
+    chart.graph.set_undo_limit(10);
+    let responses = drag_onto_pane_2(&mut chart, &[(AxisId(3), tenfold())]);
+    assert_eq!(responses, [Response::Used, Response::Ignored]);
+    assert_eq!(
+        chart.lines(),
+        [TrendlineState {
+            start: at(100, 20.0),
+            end: at(300, 40.0),
+            color: None,
+        }],
+        "pane 2 has an axis 3 too, but the line stays as it was"
+    );
+    assert!(!chart.undo(), "no edit was made");
+}
