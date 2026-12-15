@@ -42,6 +42,9 @@ winit = { version = "0.30.13", default-features = false, features = [
   "wayland-dlopen",
   "wayland-csd-adwaita-notitle",
 ] }
+# The native folder dialog an app opens to pick a workspace's folder (#478): the system's own on
+# Windows and macOS, and the XDG desktop portal on Linux, which needs no GTK.
+rfd = "0.18"
 # Plugins' network calls (ADRs 0022, 0024, 0025): blocking clients on worker threads that wake
 # the event loop, so the host runs no async runtime. TLS is rustls with ring, which needs no C
 # toolchain, and certificates are checked against the operating system's store.
