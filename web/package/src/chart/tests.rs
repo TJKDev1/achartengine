@@ -701,12 +701,14 @@ fn settings_that_dont_fit_a_kinds_schema_are_refused() {
         // An f64 range's ends print in full, so the message is checked up to them.
         assert!(refused.starts_with(expected), "{case}: {refused}");
     }
-    let zero = chart.add_indicator(
-        "achart.sma",
-        feed,
-        series("period", Value::Number(0.0)),
-        2.0,
-    );
+}
+
+#[test]
+fn an_indicator_period_its_schema_refuses_is_refused() {
+    let mut chart = chart();
+    let feed = add_bars(&mut chart, 0, 3);
+    let period = vec!["period".into(), Value::Number(0.0)];
+    let zero = chart.add_indicator("achart.sma", feed, period, 2.0);
     assert_eq!(
         zero,
         Err(
