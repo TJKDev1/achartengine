@@ -256,10 +256,15 @@ pub(super) fn disconnect_all(ports: &mut [Ports], node: NodeId) -> Vec<Connectio
 
 /// The connections into and out of `node`, as [`disconnect_all`] lists them.
 pub(super) fn connections_of(ports: &[Ports], node: NodeId) -> Vec<Connection> {
-    let into = (0..ports.get(node.0).map_or(0, |own| own.sources.len()))
-        .filter_map(|port| connection_into(ports, node.input(port)));
-    let out_of = consumer_connections(ports, node);
-    into.chain(out_of).collect()
+    let mut connections = Vec::new();
+    let count = ports.get(node.0).map_or(0, |own| own.sources.len());
+    for port in 0..count {
+        if let Some(connection) = connection_into(ports, node.input(port)) {
+            connections.push(connection);
+        }
+    }
+    connections.extend(consumer_connections(ports, node));
+    connections
 }
 
 /// The connection into `port`, or `None` if nothing feeds it.
@@ -311,22 +316,26 @@ pub(super) fn consumer_connections(ports: &[Ports], node: NodeId) -> Vec<Connect
     let Some(own) = ports.get(node.0) else {
         return Vec::new();
     };
-    own.consumers
-        .iter()
-        .flatten()
-        .filter_map(|&to| connection_into(ports, to))
-        .collect()
+    let mut connections = Vec::new();
+    for consumers in &own.consumers {
+        for &to in consumers {
+            if let Some(connection) = connection_into(ports, to) {
+                connections.push(connection);
+            }
+        }
+    }
+    connections
 }
 
 /// The schema fed to each of `node`'s inputs, in port order, as [`fed_schema`] gives it.
 /// `None` if there is no such node or an input is unconnected.
 pub(super) fn input_schemas(ports: &[Ports], node: NodeId) -> Option<Vec<Schema>> {
-    ports
-        .get(node.0)?
-        .sources
-        .iter()
-        .map(|source| fed_schema(ports, (*source)?).cloned())
-        .collect()
+    let sources = &ports.get(node.0)?.sources;
+    let mut schemas = Vec::with_capacity(sources.len());
+    for source in sources {
+        schemas.push(fed_schema(ports, (*source)?)?.clone());
+    }
+    Some(schemas)
 }
 
 /// The schema input `port` needs, and what feeds it now.

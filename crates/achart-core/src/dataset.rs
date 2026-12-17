@@ -219,20 +219,16 @@ impl Dataset {
         if rows.start > rows.end || rows.end > self.row_count {
             return None;
         }
-        let columns = self
-            .columns
-            .iter()
-            .map(|column| {
-                let mut copy =
-                    Column::new(column.name.clone(), column.values.copy_rows(rows.clone())?);
-                copy.meta = column.meta.clone();
-                if let Some(validity) = &column.validity {
-                    copy.validity = Some(validity.copy_rows(rows.clone())?);
-                    drop_full_validity(&mut copy);
-                }
-                Some(copy)
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let mut columns = Vec::with_capacity(self.columns.len());
+        for column in &self.columns {
+            let mut copy = Column::new(column.name.clone(), column.values.copy_rows(rows.clone())?);
+            copy.meta = column.meta.clone();
+            if let Some(validity) = &column.validity {
+                copy.validity = Some(validity.copy_rows(rows.clone())?);
+                drop_full_validity(&mut copy);
+            }
+            columns.push(copy);
+        }
         // A run of rows from a sorted key is still sorted and has no missing value, so the
         // checks of `new` still hold.
         Some(Self {
@@ -514,7 +510,8 @@ impl fmt::Display for EditError {
         match self {
             Self::RowsOutOfRange { rows, row_count } => write!(
                 f,
-                "rows {rows:?} are out of range for a dataset of {row_count} rows"
+                "rows {}..{} are out of range for a dataset of {row_count} rows",
+                rows.start, rows.end
             ),
             Self::ColumnsDiffer => f.write_str("the new rows have different columns"),
             Self::KeyNotSorted { row } => {

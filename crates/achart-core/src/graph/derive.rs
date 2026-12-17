@@ -151,15 +151,16 @@ fn with_declared_tags(derived: Vec<Schema>, declared: &[Schema]) -> Option<Vec<S
     if derived.len() != declared.len() {
         return None;
     }
-    derived
-        .into_iter()
-        .zip(declared)
-        .map(|(schema, declared)| {
-            let schema = Schema {
-                tags: declared.tags.clone(),
-                ..schema
-            };
-            schema.satisfies(declared).is_ok().then_some(schema)
-        })
-        .collect()
+    let mut tagged = Vec::with_capacity(derived.len());
+    for (schema, declared) in derived.into_iter().zip(declared) {
+        let schema = Schema {
+            tags: declared.tags.clone(),
+            ..schema
+        };
+        if schema.satisfies(declared).is_err() {
+            return None;
+        }
+        tagged.push(schema);
+    }
+    Some(tagged)
 }

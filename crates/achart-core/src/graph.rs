@@ -1489,14 +1489,13 @@ impl Graph {
                 from_history,
             };
         }
-        let inputs: Vec<Input<'_>> = datasets
-            .iter()
-            .zip(&sent)
-            .map(|(&dataset, port_changes)| Input {
+        let mut inputs = Vec::with_capacity(datasets.len());
+        for (&dataset, port_changes) in datasets.iter().zip(&sent) {
+            inputs.push(Input {
                 dataset,
                 changes: port_changes,
-            })
-            .collect();
+            });
+        }
         let mut context = Context {
             now,
             rng,
@@ -1671,20 +1670,27 @@ impl Graph {
             return Vec::new();
         };
         if ports.inputs.is_empty() {
-            let started = self.started_at.get(id.0).copied().flatten();
-            return started.map(Key::Timestamp).into_iter().collect();
+            return match self.started_at.get(id.0).copied().flatten() {
+                Some(started) => vec![Key::Timestamp(started)],
+                None => Vec::new(),
+            };
         }
-        ports
-            .sources
-            .iter()
-            .flatten()
-            .filter_map(|&source| {
-                let dataset = self.output(source.from)?;
-                let live_end = dataset.row_count().checked_sub(1)?;
-                let first_live = self.first_live_row(source.from).min(live_end);
-                key_at(dataset, first_live.checked_sub(1)?)
-            })
-            .collect()
+        let mut ends = Vec::new();
+        for source in ports.sources.iter().flatten() {
+            let Some(dataset) = self.output(source.from) else {
+                continue;
+            };
+            let Some(live_end) = dataset.row_count().checked_sub(1) else {
+                continue;
+            };
+            let first_live = self.first_live_row(source.from).min(live_end);
+            if let Some(prev) = first_live.checked_sub(1)
+                && let Some(key) = key_at(dataset, prev)
+            {
+                ends.push(key);
+            }
+        }
+        ends
     }
 
     /// For a source, the time its new rows have to be dated at or after to be live: the step's
@@ -1854,22 +1860,21 @@ fn build_restart(
     set: &[Rebuild],
     build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
 ) -> Result<Vec<Built>, RestartError> {
-    set.iter()
-        .map(|rebuild| {
-            let node = rebuild.node;
-            let new = build(node, &rebuild.description)
-                .map_err(|error| RestartError::Build { node, error })?;
-            if rebuild
-                .signature
-                .as_ref()
-                .is_none_or(|signature| new.has(signature))
-            {
-                Ok(new)
-            } else {
-                Err(RestartError::OtherPorts { node })
-            }
-        })
-        .collect()
+    let mut nodes = Vec::with_capacity(set.len());
+    for rebuild in set {
+        let node = rebuild.node;
+        let new = build(node, &rebuild.description)
+            .map_err(|error| RestartError::Build { node, error })?;
+        if rebuild
+            .signature
+            .as_ref()
+            .is_some_and(|signature| !new.has(signature))
+        {
+            return Err(RestartError::OtherPorts { node });
+        }
+        nodes.push(new);
+    }
+    Ok(nodes)
 }
 
 /// `first`, then an edit that makes each of `connections` again, with its kind of edge.
@@ -1878,7 +1883,9 @@ fn then_connect(
     connections: impl IntoIterator<Item = Connection>,
 ) -> Vec<InverseEdit> {
     let mut edits = vec![first];
-    edits.extend(connections.into_iter().map(InverseEdit::Connect));
+    for connection in connections {
+        edits.push(InverseEdit::Connect(connection));
+    }
     edits
 }
 
@@ -1900,18 +1907,22 @@ fn connect_edit(connection: Connection) -> HostEdit {
 /// resets on every input in its first update, after it waited or failed, and after it was
 /// connected again.
 fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Change>]) -> Licence {
-    let upstream = ports
-        .get(id.0)
-        .into_iter()
-        .flat_map(|ports| ports.sources.iter().flatten())
-        .filter_map(|source| read.get(source.from.node.0).copied());
-    let resets = sent.iter().flatten().filter_map(|change| match change {
-        Change::Reset(dataset) => Some(dataset.licence()),
-        Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
-    });
-    upstream
-        .chain(resets)
-        .fold(Licence::default(), Licence::and)
+    let mut licence = Licence::default();
+    if let Some(own) = ports.get(id.0) {
+        for source in own.sources.iter().flatten() {
+            if let Some(&record) = read.get(source.from.node.0) {
+                licence = licence.and(record);
+            }
+        }
+    }
+    for port_changes in sent {
+        for change in port_changes {
+            if let Change::Reset(dataset) = change {
+                licence = licence.and(dataset.licence());
+            }
+        }
+    }
+    licence
 }
 
 /// Adds `licence` to the record in `read` of node `from`, and of every node it feeds, directly
@@ -1936,11 +1947,13 @@ fn tighten(read: &mut [Licence], ports: &[Ports], from: NodeId, licence: Licence
             continue;
         }
         *record = stricter;
-        let consumers = ports
-            .get(node.0)
-            .into_iter()
-            .flat_map(|ports| ports.consumers.iter().flatten());
-        pending.extend(consumers.map(|input| input.node));
+        if let Some(own) = ports.get(node.0) {
+            for consumers in &own.consumers {
+                for input in consumers {
+                    pending.push(input.node);
+                }
+            }
+        }
     }
 }
 

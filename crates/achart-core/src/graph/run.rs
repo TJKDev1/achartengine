@@ -203,20 +203,19 @@ pub(super) fn input_datasets<'a>(
     node: NodeId,
     outputs: &'a [Vec<Option<Dataset>>],
 ) -> Option<Vec<&'a Dataset>> {
-    ports
-        .get(node.0)?
-        .sources
-        .iter()
-        .map(|source| {
-            let source = (*source)?;
-            let from = source.from;
-            let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
-            match source.edge {
-                Edge::Forward => dataset,
-                Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from)),
-            }
-        })
-        .collect()
+    let sources = &ports.get(node.0)?.sources;
+    let mut datasets = Vec::with_capacity(sources.len());
+    for source in sources {
+        let source = (*source)?;
+        let from = source.from;
+        let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
+        let resolved = match source.edge {
+            Edge::Forward => dataset?,
+            Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from))?,
+        };
+        datasets.push(resolved);
+    }
+    Some(datasets)
 }
 
 /// Whether `change`, which has been applied to make `output`, keeps the output's live rows,

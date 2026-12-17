@@ -353,11 +353,10 @@ impl StrValues {
             };
             translated.push(u32::try_from(index).ok()?);
         }
-        let codes = other
-            .codes
-            .iter()
-            .map(|&code| translated.get(usize::try_from(code).ok()?).copied())
-            .collect::<Option<_>>()?;
+        let mut codes = Vec::with_capacity(other.codes.len());
+        for &code in &other.codes {
+            codes.push(*translated.get(usize::try_from(code).ok()?)?);
+        }
         Some(StrEdit { codes, new_strings })
     }
 
@@ -375,8 +374,11 @@ impl StrValues {
     /// The strings in `rows`, encoded afresh so the dictionary holds only the strings they use.
     /// `None` if `rows` is out of range.
     pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
-        let strs: Option<Vec<&str>> = rows.map(|row| self.get(row)).collect();
-        Self::from_strs(strs?)
+        let mut strs = Vec::with_capacity(rows.len());
+        for row in rows {
+            strs.push(self.get(row)?);
+        }
+        Self::from_strs(strs)
     }
 
     /// Replaces `rows` with the rows of `edit`, which must come from [`encode`](Self::encode)
