@@ -22,7 +22,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "random_walk" => Box::new(RandomWalk::new(100.0, 0.02).unwrap()),
         "fast" => Box::new(Sma::new("close", 5).unwrap()),
         "slow" => Box::new(Sma::new("close", 20).unwrap()),
-        "ma_cross" => Box::new(Recomputed::new(MaCross::new("sma", "sma", 1.0).unwrap())),
+        "ma_cross" => Box::new(MaCross::new("sma", "sma", 1.0).unwrap()),
         "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
         other => {
             return Err(NodeError {

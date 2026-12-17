@@ -118,7 +118,7 @@ impl Run {
         let fast = graph.add_node(Box::new(Sma::new("close", 5).unwrap()), describe("fast"));
         let slow = graph.add_node(Box::new(Sma::new("close", 20).unwrap()), describe("slow"));
         let strategy = graph.add_node(
-            Box::new(Recomputed::new(MaCross::new("sma", "sma", 1.0).unwrap())),
+            Box::new(MaCross::new("sma", "sma", 1.0).unwrap()),
             describe("ma_cross"),
         );
         let (node, link) = alert_node(host, &settings(WEBHOOK));
