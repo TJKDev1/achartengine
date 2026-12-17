@@ -154,9 +154,10 @@ pub enum CheckLook {
 
 /// A one-line text field.
 ///
-/// The panel keeps the text; `Ui` keeps the caret, the selection and the text being composed.
-/// Each edit sends the whole new text. Typing arrives as the input method's committed text
-/// (ADR 0009), and the keys move the caret, select and delete.
+/// The panel keeps the text; `Ui` keeps the caret, the selection, the text being composed and
+/// the field's undo history. Each edit sends the whole new text. Typing arrives as the input
+/// method's committed text (ADR 0009), and the keys move the caret, select, delete, undo and
+/// redo.
 #[derive(Debug)]
 pub struct TextField<'a, M> {
     /// The field's key.

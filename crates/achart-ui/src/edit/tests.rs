@@ -4,6 +4,7 @@ use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::text::{Boundary, Metrics};
 
 use super::{Caret, Edited, key, replace, stops};
+use crate::history::EditKind;
 
 /// The boundaries a measurer would give for `text`, one per character, with `e` and a combining
 /// acute accent (U+0301) as one grapheme.
@@ -212,7 +213,7 @@ fn shift_extends_the_selection_and_an_arrow_collapses_it() {
 fn backspace_and_delete_remove_a_grapheme_a_word_or_the_selection() {
     let edited = |text: &str, caret: Caret, named: NamedKey, modifiers: Modifiers| {
         let (caret, edited) = apply(text, caret, &press(named, modifiers));
-        (edited.text, caret.caret)
+        (edited.change.map(|change| change.text), caret.caret)
     };
     let text = "ae\u{301}b";
     let cases: [DeleteCase; 7] = [
@@ -242,6 +243,30 @@ fn backspace_and_delete_remove_a_grapheme_a_word_or_the_selection() {
         (Some("10"), 0),
         "a word and its space"
     );
+    assert_eq!(
+        apply("ab", Caret::at(1), &press(BACK, NONE))
+            .1
+            .change
+            .map(|change| change.kind),
+        Some(EditKind::Backspace),
+        "backspace kind"
+    );
+    assert_eq!(
+        apply("ab", Caret::at(1), &press(DELETE, NONE))
+            .1
+            .change
+            .map(|change| change.kind),
+        Some(EditKind::Delete),
+        "delete kind"
+    );
+    assert_eq!(
+        apply("ab", selected(0, 1), &press(BACK, NONE))
+            .1
+            .change
+            .map(|change| change.kind),
+        Some(EditKind::Replace),
+        "selection delete kind"
+    );
 }
 
 #[test]
@@ -264,7 +289,7 @@ fn commands_select_all_copy_and_cut() {
     let (caret, copy) = apply(text, selected, &command("c"));
     assert_eq!(copy.copied.as_deref(), Some("btc"), "copied");
     assert_eq!(
-        (copy.text, caret),
+        (copy.change, caret),
         (None, selected),
         "copying changes nothing"
     );
@@ -274,7 +299,11 @@ fn commands_select_all_copy_and_cut() {
         Some("btc"),
         "cut copies, whatever the case"
     );
-    assert_eq!(cut.text.as_deref(), Some(" usd"), "and removes");
+    assert_eq!(
+        cut.change.as_ref().map(|change| change.text.as_str()),
+        Some(" usd"),
+        "and removes"
+    );
     assert_eq!(caret, Caret::at(0), "the caret where the cut was");
     let (_, nothing) = apply(text, Caret::at(1), &command("c"));
     assert_eq!(nothing, Edited::default(), "copy with nothing selected");

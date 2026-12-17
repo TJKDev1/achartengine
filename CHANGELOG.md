@@ -404,6 +404,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **ui:** text and number fields keep a bounded per-field undo and redo history in `Ui`, keyed by
+  the field's `Key` (up to 100 steps per field, dropping the oldest). Contiguous single-character
+  typing, Backspace runs and Delete runs coalesce into one step, while cursor movement, selection
+  changes, pastes, cuts and input-method commits start a new step. Control+Z / Command+Z undo and
+  Control+Y / Command+Y / Control+Shift+Z / Command+Shift+Z redo, restoring text and caret (or a
+  number field's draft) and keeping the shortcut even on an empty stack so it never undoes the
+  graph. A field's history is dropped when it leaves the tree or when the panel replaces its text
+  from outside (#463, ADR 0063).
 - **palette:** the `#![no_std]` `achart-palette` crate (#499, ADR 0075), on `achart-core`,
   `achart-abi`, `achart-draw` and `achart-ui`. Covers scope prefix parsing (`>`, `@`, `+`, `#`,
   `~`, `!`), contract query parsing with an `Intents` hook for app-side natural-language parsing,

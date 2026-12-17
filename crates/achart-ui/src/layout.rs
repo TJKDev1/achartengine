@@ -504,11 +504,15 @@ impl Placer<'_, '_> {
         inner: f32,
         unit: Option<f32>,
     ) -> FieldPart {
-        let field = state.cloned().unwrap_or_default();
-        let caret = field.caret.within(&text);
+        let caret = state
+            .map_or(Caret::default(), |field| field.caret)
+            .within(&text);
         let mut shown = text.clone();
         let mut preedit = None;
-        if let Some(composing) = field.preedit.as_ref().filter(|p| !p.text.is_empty()) {
+        if let Some(composing) = state
+            .and_then(|field| field.preedit.as_ref())
+            .filter(|p| !p.text.is_empty())
+        {
             shown.insert_str(caret.caret, &composing.text);
             preedit = Some(Composing {
                 start: caret.caret,
@@ -525,7 +529,7 @@ impl Placer<'_, '_> {
             stops,
             caret,
             preedit,
-            scroll: field.scroll,
+            scroll: state.map_or(0.0, |field| field.scroll),
             stepper: unit.is_some(),
             unit: unit.unwrap_or(0.0),
         };

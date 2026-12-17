@@ -5,6 +5,7 @@ use alloc::string::String;
 
 use crate::Key;
 use crate::edit::Caret;
+use crate::history::History;
 
 /// The state of text fields and scrolling widgets, by key.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -13,14 +14,18 @@ pub(crate) struct State {
     scrolls: BTreeMap<Key, f32>,
 }
 
-/// A text or number field's caret, composing, scroll and, for a number field, what the user
-/// typed that hasn't been read yet.
+/// A text or number field's caret, composing, scroll, undo history and, for a number field,
+/// what the user typed that hasn't been read yet.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Field {
     pub(crate) caret: Caret,
     pub(crate) preedit: Option<Preedit>,
+    /// True while a preedit is shown, and across the empty preedit desktop backends send right
+    /// before an input-method commit so the commit still counts as an IME commit.
+    pub(crate) composing: bool,
     pub(crate) scroll: f32,
     pub(crate) draft: Option<String>,
+    pub(crate) history: History,
 }
 
 /// The text the input method is composing, and its cursor in that text.
@@ -37,6 +42,17 @@ impl State {
 
     pub(crate) fn field_mut(&mut self, key: Key) -> &mut Field {
         self.fields.entry(key).or_default()
+    }
+
+    pub(crate) fn existing_field_mut(&mut self, key: Key) -> Option<&mut Field> {
+        self.fields.get_mut(&key)
+    }
+
+    /// Ends any open edit run on the field with `key`.
+    pub(crate) fn break_run(&mut self, key: Key) {
+        if let Some(field) = self.fields.get_mut(&key) {
+            field.history.break_run();
+        }
     }
 
     /// How far the widget with `key` has scrolled, 0 if it hasn't.
@@ -58,6 +74,7 @@ impl State {
     pub(crate) fn end_composing(&mut self) {
         for field in self.fields.values_mut() {
             field.preedit = None;
+            field.composing = false;
         }
     }
 }

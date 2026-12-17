@@ -20,6 +20,7 @@ use achart_draw::{Point, Rect};
 use crate::Key;
 use crate::draw::popover_rect;
 use crate::edit::{self, Caret, replace};
+use crate::history::{EditKind, Snapshot};
 use crate::layout::{Ctx, FieldPart, Laid, Part, fits, float};
 use crate::number;
 use crate::state::Preedit;
@@ -213,6 +214,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             (Widget::TextField(_) | Widget::NumberField(_), Spot::Text, Part::Field(part)) => {
                 let offset = self.offset_at(laid.rect, part, point);
                 self.set_caret(key, part.caret_moved(offset, shift));
+                self.ui.state.break_run(key);
                 self.ui.pressed = Some(key);
             }
             (Widget::NumberField(field), Spot::Down | Spot::Up, Part::Field(part)) => {
@@ -315,6 +317,13 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         {
             self.out.used = true;
             return;
+        }
+        // Any key outside an active preedit ends a pending post-preedit IME commit window so a
+        // cancelled composition never misclassifies the next typed character as an IME commit.
+        if let Some(key) = self.ui.focus
+            && let Some(field) = self.ui.state.existing_field_mut(key)
+        {
+            field.composing = false;
         }
         let modifiers = event.modifiers;
         let plain = !(modifiers.control || modifiers.alt || modifiers.meta);
@@ -422,14 +431,18 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     /// The field keeps every key that types, so the host's keymap, which may bind a bare letter,
     /// doesn't act on what the user is typing: a character key, whose text arrives as the input
     /// method's commit, Space, Enter, every key while the input method composes, and undo and
-    /// redo, which the field doesn't do yet (#463) and which must not undo the graph instead.
-    /// Escape, the other arrows and the keymap's chords, such as Ctrl+S, go on.
+    /// redo (even when the stack is empty, so they never undo the graph instead). Escape, the
+    /// other arrows and the keymap's chords, such as Ctrl+S, go on.
     fn field_key(&mut self, laid: &'l Laid<'w, M>, event: &KeyEvent) {
         let Part::Field(part) = &laid.part else {
             return;
         };
         if part.preedit.is_some() || types(event) {
             self.out.used = true;
+            return;
+        }
+        if let Some(direction) = history_key(event) {
+            self.undo_or_redo(laid, part, direction);
             return;
         }
         let named = match &event.key {
@@ -439,6 +452,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         match (laid.widget, named) {
             (Widget::TextField(field), Some(NamedKey::Enter)) => {
                 self.out.used = true;
+                self.ui.state.break_run(field.key);
                 if event.state == KeyState::Repeated {
                     return;
                 }
@@ -464,12 +478,38 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 self.commit_number(field);
             }
             (Widget::NumberField(field), Some(NamedKey::Escape)) => {
-                if self.ui.state.field_mut(field.key).draft.take().is_some() {
+                let state = self.ui.state.field_mut(field.key);
+                if state.draft.take().is_some() {
+                    state.history.clear();
                     self.used();
                 }
             }
             _ => self.edit(laid, part, event),
         }
+    }
+
+    /// Undoes or redoes one step in a focused field, keeping the shortcut even when its stack
+    /// is empty.
+    fn undo_or_redo(&mut self, laid: &Laid<'w, M>, part: &FieldPart, direction: HistoryDirection) {
+        self.out.used = true;
+        let Some(key) = laid.widget.key() else {
+            return;
+        };
+        let current = Snapshot {
+            text: part.text.clone(),
+            caret: part.caret,
+        };
+        let history = &mut self.ui.state.field_mut(key).history;
+        let restored = match direction {
+            HistoryDirection::Undo => history.undo(current),
+            HistoryDirection::Redo => history.redo(current),
+        };
+        let Some(snapshot) = restored else {
+            return;
+        };
+        self.used();
+        self.set_caret(key, snapshot.caret);
+        self.set_text(laid.widget, snapshot.text);
     }
 
     /// Applies an edit key to a focused field's text.
@@ -483,13 +523,52 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return;
         }
         self.used();
-        self.set_caret(key, caret);
         if edited.copied.is_some() {
             self.out.copied = edited.copied;
         }
-        if let Some(text) = edited.text {
-            self.set_text(laid.widget, text);
+        if let Some(change) = edited.change {
+            self.apply_edit(
+                laid,
+                part,
+                Snapshot {
+                    text: change.text,
+                    caret,
+                },
+                change.kind,
+            );
+        } else {
+            self.set_caret(key, caret);
+            self.ui.state.break_run(key);
         }
+    }
+
+    /// Records a text change in the field's undo history, updates its caret and applies the
+    /// new text.
+    fn apply_edit(
+        &mut self,
+        laid: &Laid<'w, M>,
+        part: &FieldPart,
+        after: Snapshot,
+        kind: EditKind,
+    ) {
+        let Some(key) = laid.widget.key() else {
+            return;
+        };
+        if after.text == part.text {
+            self.ui.state.break_run(key);
+        } else {
+            let before = Snapshot {
+                text: part.text.clone(),
+                caret: part.caret,
+            };
+            self.ui
+                .state
+                .field_mut(key)
+                .history
+                .record(before, &after.text, after.caret, kind);
+        }
+        self.set_caret(key, after.caret);
+        self.set_text(laid.widget, after.text);
     }
 
     /// What a field's new text does: a text field sends it, and a number field keeps it until
@@ -512,14 +591,16 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         let limits = (field.min, field.max);
         let from = number::parse(&part.text, field.step, limits).unwrap_or(field.value);
         let value = number::stepped(from, by, limits);
+        let state = self.ui.state.field_mut(field.key);
+        state.history.clear();
         match step {
             Step::Send => {
-                self.ui.state.field_mut(field.key).draft = None;
+                state.draft = None;
                 self.send_number(field, value);
             }
             Step::Keep => {
                 let shown = number::format(value, field.step);
-                self.ui.state.field_mut(field.key).draft = Some(shown);
+                state.draft = Some(shown);
                 self.out.redraw = true;
             }
         }
@@ -528,11 +609,16 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     /// Reads what the user typed into a number field and sends it, or drops it if it isn't a
     /// number.
     fn commit_number(&mut self, field: &NumberField<'_, M>) {
-        let Some(draft) = self.ui.state.field_mut(field.key).draft.take() else {
+        let state = self.ui.state.field_mut(field.key);
+        let Some(draft) = state.draft.take() else {
             return;
         };
+        state.history.break_run();
         self.out.redraw = true;
         if let Some(value) = number::parse(&draft, field.step, (field.min, field.max)) {
+            if value.to_bits() != field.value.to_bits() {
+                state.history.expect_text(number::format(value, field.step));
+            }
             self.send_number(field, value);
         }
     }
@@ -554,6 +640,9 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 if let Some(field) = self.focused_number() {
                     self.commit_number(field);
                 }
+                if let Some(key) = self.ui.focus {
+                    self.ui.state.break_run(key);
+                }
                 self.ui.state.end_composing();
                 self.ui.open = None;
                 self.ui.pressed = None;
@@ -572,14 +661,25 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         };
         if part.preedit.is_none() && part.caret.has_selection() && !text.is_empty() {
             let (edited, caret) = replace(&part.text, part.caret, "");
-            self.set_caret(key, caret);
-            self.set_text(laid.widget, edited);
+            self.apply_edit(
+                laid,
+                part,
+                Snapshot {
+                    text: edited,
+                    caret,
+                },
+                EditKind::PreeditSelection,
+            );
+        } else if part.preedit.is_none() {
+            self.ui.state.break_run(key);
         }
         let composing = (!text.is_empty()).then(|| Preedit {
             text: text.into(),
             cursor,
         });
-        self.ui.state.field_mut(key).preedit = composing;
+        let field = self.ui.state.field_mut(key);
+        field.composing = composing.is_some() || part.preedit.is_some();
+        field.preedit = composing;
         self.used();
     }
 
@@ -589,10 +689,27 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return;
         };
         let (edited, caret) = replace(&part.text, part.caret, text);
-        self.ui.state.field_mut(key).preedit = None;
-        self.set_caret(key, caret);
+        let field = self.ui.state.field_mut(key);
+        let was_composing = field.composing;
+        field.preedit = None;
+        field.composing = false;
+        let kind = if was_composing {
+            EditKind::ImeCommit
+        } else if is_single_char(text) {
+            EditKind::Insert
+        } else {
+            EditKind::Replace
+        };
         self.used();
-        self.set_text(laid.widget, edited);
+        self.apply_edit(
+            laid,
+            part,
+            Snapshot {
+                text: edited,
+                caret,
+            },
+            kind,
+        );
     }
 
     fn focused_field(&self) -> Option<(&'l Laid<'w, M>, Key, &'l FieldPart)> {
@@ -743,6 +860,9 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         if let Some(field) = self.focused_number() {
             self.commit_number(field);
         }
+        if let Some(old) = self.ui.focus {
+            self.ui.state.break_run(old);
+        }
         self.ui.state.end_composing();
         self.ui.open = None;
         self.ui.focus = to;
@@ -837,21 +957,52 @@ enum Step {
     Keep,
 }
 
-/// Whether `event` is a key a focused text field keeps without editing: a key that types,
-/// Space, or undo and redo with Control or Command.
+/// Which direction an undo or redo shortcut moves in a field's history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryDirection {
+    Undo,
+    Redo,
+}
+
+/// Whether `event` is an undo or redo chord for a focused field: Control or Command with Z
+/// (undo), Shift+Z (redo) or Y (redo).
+fn history_key(event: &KeyEvent) -> Option<HistoryDirection> {
+    let modifiers = event.modifiers;
+    let command = modifiers.control || modifiers.meta;
+    if !command || modifiers.alt {
+        return None;
+    }
+    let (KeyName::Character(_), KeyName::Character(letter)) = (&event.key, &event.unmodified)
+    else {
+        return None;
+    };
+    if letter.eq_ignore_ascii_case("z") {
+        Some(if modifiers.shift {
+            HistoryDirection::Redo
+        } else {
+            HistoryDirection::Undo
+        })
+    } else if letter.eq_ignore_ascii_case("y") && !modifiers.shift {
+        Some(HistoryDirection::Redo)
+    } else {
+        None
+    }
+}
+
+/// Whether `text` is a single Unicode character, as one keystroke commits.
+fn is_single_char(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some() && chars.next().is_none()
+}
+
+/// Whether `event` is a key a focused text field keeps without editing: a key that types, or
+/// Space without Control or Command.
 fn types(event: &KeyEvent) -> bool {
     if edit::types_text(event) {
         return true;
     }
-    let modifiers = event.modifiers;
-    let command = modifiers.control || modifiers.meta;
-    match (&event.key, &event.unmodified) {
-        (KeyName::Character(_), KeyName::Character(letter)) if command => {
-            letter.eq_ignore_ascii_case("z") || letter.eq_ignore_ascii_case("y")
-        }
-        (KeyName::Named(NamedKey::Space), _) => !command,
-        (KeyName::Named(_) | KeyName::Character(_) | KeyName::Other, _) => false,
-    }
+    let command = event.modifiers.control || event.modifiers.meta;
+    matches!(event.key, KeyName::Named(NamedKey::Space)) && !command
 }
 
 impl FieldPart {

@@ -17,7 +17,8 @@ use crate::state::State;
 use crate::widget::Widget;
 
 /// What the widgets of one panel keep from one tree to the next: focus, hover, the pressed
-/// widget, the open dropdown, scroll offsets and text fields' carets, each by the widget's key.
+/// widget, the open dropdown, scroll offsets, and text fields' carets and undo histories, each
+/// by the widget's key.
 ///
 /// A panel keeps one `Ui` and builds its widget tree from its own state whenever the host asks
 /// for a View or sends an Input. [`view`](Self::view) lays the tree out and draws it, and
@@ -182,8 +183,14 @@ impl Ui {
     /// what the user typed into it rather than sending it, and composing ends.
     pub fn set_focus(&mut self, key: Option<Key>) {
         if self.focus != key {
-            if let Some(old) = self.focus {
-                self.state.field_mut(old).draft = None;
+            if let Some(old) = self.focus
+                && let Some(field) = self.state.existing_field_mut(old)
+            {
+                if field.draft.take().is_some() {
+                    field.history.clear();
+                } else {
+                    field.history.break_run();
+                }
             }
             self.state.end_composing();
             self.open = None;
@@ -322,6 +329,7 @@ fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
                 let kept = state.field_mut(key);
                 kept.scroll = field.scroll;
                 kept.caret = field.caret;
+                kept.history.sync(&field.text);
             }
             Part::Rows { offset, .. } | Part::Scroll { offset, .. } => {
                 state.set_scroll(key, *offset);
