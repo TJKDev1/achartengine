@@ -201,6 +201,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         DesktopError::Plugin(_)
         | DesktopError::NotANode(_)
         | DesktopError::NotAPanel(_)
+        | DesktopError::NotAShell(_)
         | DesktopError::NotASeries(_)
         | DesktopError::Series(_)
         | DesktopError::AlreadyLoaded(_)
@@ -276,6 +277,9 @@ impl Factory<'_> {
             .plugins
             .get(&description.kind)
             .ok_or_else(|| DesktopError::UnknownPlugin(description.kind.clone()))?;
+        if loaded.role == Role::Shell {
+            return Err(DesktopError::NotANode(description.kind.clone()));
+        }
         let installed = settings_version(loaded.schema.as_ref());
         if description.settings_version != installed {
             return Err(DesktopError::Node(NodeError {

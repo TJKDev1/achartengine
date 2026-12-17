@@ -296,6 +296,38 @@ fn press_invokes_a_plugins_command_on_the_bus() {
     assert_eq!(pressed, Err(InvokeError::UnknownCommand));
 }
 
+#[test]
+fn only_the_apps_reserved_commands_are_reserved() {
+    let app = commands(&[("save", Some("s")), ("theme", Some("t"))]);
+    let plugins = [plugin("a.plugin", &[("save", Some("p"))])];
+    let keymap = Keymap::new(&app, &plugins, &KeyOverrides::new());
+    let reserved = |text: &str| {
+        keymap
+            .reserved(&press(Modifiers::NONE, typed(text)), &["save"])
+            .cloned()
+    };
+    assert_eq!(reserved("s"), Some(app_command("save")));
+    assert_eq!(reserved("t"), None, "the app's, not reserved");
+    assert_eq!(reserved("p"), None, "a plugin's of the same id");
+    assert_eq!(reserved("x"), None, "bound to nothing");
+    let repeated = KeyEvent {
+        state: KeyState::Repeated,
+        ..press(Modifiers::NONE, typed("s"))
+    };
+    let released = KeyEvent {
+        state: KeyState::Released,
+        ..press(Modifiers::NONE, typed("s"))
+    };
+    assert_eq!(keymap.reserved(&repeated, &["save"]), None);
+    assert_eq!(keymap.reserved(&released, &["save"]), None);
+    assert!(keymap.is_reserved(&press(Modifiers::NONE, typed("s")), &["save"]));
+    assert!(keymap.is_reserved(&repeated, &["save"]));
+    assert!(keymap.is_reserved(&released, &["save"]));
+    assert!(!keymap.is_reserved(&press(Modifiers::NONE, typed("t")), &["save"]));
+    assert!(!keymap.is_reserved(&press(Modifiers::NONE, typed("p")), &["save"]));
+    assert!(!keymap.is_reserved(&press(Modifiers::NONE, typed("x")), &["save"]));
+}
+
 /// Control and Meta, the primary modifier's resolutions, in a test's order.
 const BOTH: [(PrimaryModifier, Modifiers, Modifiers); 2] = [
     (

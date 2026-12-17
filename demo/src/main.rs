@@ -1,7 +1,8 @@
 //! A random walk and its moving average, both plugins, on a chart of line series with the walk's
 //! volume in a pane under them.
 //!
-//! Usage: `achart-demo [--install <plugin.wasm>] [plugin folder] [data folder] [cache folder]`.
+//! Usage: `achart-demo [--install <plugin.wasm>] [--shell <shell.wasm>] [plugin folder]
+//! [data folder] [cache folder]`.
 //! The plugin folder holds the wasm32 builds of `achart-test-plugin-random-walk` and
 //! `achart-plugin-sma`, and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh`
 //! builds them and starts the demo. The data folder, `target/demo-data` by default, is a
@@ -19,6 +20,11 @@
 //! installs it into `installed/` under the data folder if you approve it. E opens the moving
 //! average's settings form over the window, where you edit its settings in any layer of its
 //! stack.
+//!
+//! With `--shell`, a shell plugin arranges every window (ADR 0064). The save chord, which the
+//! host keeps, runs first; then the shell gets the pointer and the keys, as the host routes
+//! them, and the demo's keymap only the keys nothing used, which may run the shell's own
+//! commands. The demo carries out none of the shell's calls yet (#332).
 //!
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press Home
 //! to see every bar again. N opens another window on the same graph, and M moves the chart last
@@ -39,14 +45,15 @@ use std::time::Duration;
 use std::{env, fs};
 
 use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
-use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
+use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp, WindowId};
 use achart_desktop::{
-    APPEARANCE, Appearance, Beside, ChartWindow, Cursor, Decision, DesktopError, DialogId,
-    FileStorage, FolderAnswer, FolderPurpose, FolderRequest, FormContext, FormEdit, Host, Keymap,
-    LayerTarget, ModeSetting, MultiWindowApp, NewChart, Owner, PLUGINS_FOLDER, PermissionPrompt,
-    PhysicalSize, PluginFile, PluginFolder, Preferences, SavedWindow, SettingsScreen, Subject,
-    TargetScope, TextArea, ThemeFiles, ThemeOptions, ThemeStack, WORKSPACE_FILE, WasmtimeRuntime,
-    WindowKey, WindowOptions, Windows, chord_from_text, monotonic_clock, run_windows, target_label,
+    APPEARANCE, Appearance, Beside, ChartWindow, CommandRef, CommandRun, Cursor, Decision,
+    DesktopError, DialogId, FileStorage, FolderAnswer, FolderPurpose, FolderRequest, FormContext,
+    FormEdit, Host, Keymap, LayerTarget, ModeSetting, MultiWindowApp, NewChart, PLUGINS_FOLDER,
+    PermissionPrompt, PhysicalSize, PluginFile, PluginFolder, Preferences, SavedWindow,
+    SettingsScreen, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions, ThemeStack,
+    WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text,
+    monotonic_clock, run_windows, target_label,
 };
 use achart_draw::input::{Input, TextEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -85,9 +92,14 @@ const MOVE_CHART: &str = "move-chart";
 /// The demo's command that opens the moving average's settings form.
 const EDIT_SETTINGS: &str = "edit-settings";
 
+/// The commands whose chords the host keeps: they run before a shell sees the key, and the
+/// shell can't offer or run them (ADR 0064).
+const RESERVED: &[&str] = &[SAVE];
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = env::args().skip(1).peekable();
     let install_path = install_arg(&mut args)?;
+    let shell_path = shell_arg(&mut args)?;
     let plugins = PathBuf::from(
         args.next()
             .unwrap_or_else(|| "target/wasm32-unknown-unknown/release".into()),
@@ -111,7 +123,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         .transpose()?;
     let (settings, appearance, theme_files, theme) = open_theme(&preferences, &data, &mut windows);
     let commands = app_commands()?;
+    // The shell's commands go on the bus as it loads, so the keymap binds their chords too.
+    let shell = shell_path
+        .map(|path| load_shell(&mut host, &path))
+        .transpose()?;
     let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
+    if let Some(id) = shell {
+        start_shell(&mut host, &id, &theme, (&commands, &keymap))?;
+    }
     let options = WindowOptions {
         title: String::new(),
         step_every: Duration::from_millis(250),
@@ -269,6 +288,42 @@ fn install_arg(
         .next()
         .ok_or("--install needs the path of a .wasm file")?;
     Ok(Some(PathBuf::from(path)))
+}
+
+/// The path after `--shell`, if `args` start with it.
+fn shell_arg(
+    args: &mut Peekable<impl Iterator<Item = String>>,
+) -> Result<Option<PathBuf>, &'static str> {
+    if args.next_if(|arg| arg == "--shell").is_none() {
+        return Ok(None);
+    }
+    let path = args
+        .next()
+        .ok_or("--shell needs the path of a .wasm file")?;
+    Ok(Some(PathBuf::from(path)))
+}
+
+/// Loads the shell plugin at `path`, and returns its id.
+fn load_shell(host: &mut Host, path: &Path) -> Result<String, Box<dyn Error>> {
+    let wasm = fs::read(path)?;
+    // A shell may hold no permission, so it gets none.
+    Ok(host.load_plugin(&wasm, &[])?)
+}
+
+/// Starts the loaded shell plugin `id` with `theme`, and tells it the app's `commands` with the
+/// chords of `keymap`, but for the reserved ones, whose chords the host keeps.
+fn start_shell(
+    host: &mut Host,
+    id: &str,
+    theme: &Theme,
+    (commands, keymap): (&Commands, &Keymap),
+) -> Result<(), Box<dyn Error>> {
+    host.start_shell(id, None, theme, None)?;
+    host.shell_installed(commands, keymap, RESERVED);
+    if let Some(failure) = host.shell_failure() {
+        report(&format!("the shell failed: {failure}"));
+    }
+    Ok(())
 }
 
 /// A plugin the demo loaded: its id, and the schema of the settings its nodes take.
@@ -685,6 +740,35 @@ impl Demo {
         true
     }
 
+    /// Runs the command the keymap binds to `input`, if it is a key bound to one, pressed in
+    /// `window`, and says whether the windows should draw again. `None` if `input` isn't a key
+    /// with a command, so it goes on to the windows.
+    fn press(&mut self, host: &mut Host, window: WindowKey, input: &Input) -> Option<bool> {
+        let Input::Key(key) = input else {
+            return None;
+        };
+        // A bound key runs its command only, and doesn't reach the chart.
+        let command = self.keymap.command_for(key)?.clone();
+        Some(self.run(host, window, &command))
+    }
+
+    /// Runs `command`, pressed in `window`, and says whether the windows should draw again:
+    /// the demo's own here, the shell's in the shell, and another plugin's on the bus, which
+    /// hands it to the plugin's nodes at the next step.
+    fn run(&mut self, host: &mut Host, window: WindowKey, command: &CommandRef) -> bool {
+        match host.run_command(WindowId(window.0), command) {
+            Ok(CommandRun::App) => self.run_command(host, window, &command.command),
+            Ok(CommandRun::Shell { redraw }) => redraw,
+            Ok(CommandRun::Queued) => false,
+            // The bus is full until the next step, or the plugin has gone: the key press is
+            // lost, and the demo carries on.
+            Err(error) => {
+                report(&format!("couldn't run the command: {error}"));
+                false
+            }
+        }
+    }
+
     /// Saves the graph and the windows as the workspace.
     fn save(&self, host: &mut Host) {
         // A failed save leaves the old workspace, so the demo reports it and runs on.
@@ -884,25 +968,27 @@ impl MultiWindowApp for Demo {
             }
             return Ok(response.redraw);
         }
-        if let Input::Key(key) = input {
-            // A plugin's command is on the bus now, and reaches its nodes at the next step.
-            match self.keymap.press(key, host.bus()) {
-                // A bound key runs its command only, and doesn't reach the chart.
-                Ok(Some(command)) => {
-                    // The command borrows the keymap, which running it may not.
-                    let app_command =
-                        (command.owner == Owner::App).then(|| command.command.clone());
-                    let redraw = app_command.is_some_and(|id| self.run_command(host, window, &id));
-                    return Ok(redraw);
+        // A shell gets the keys before the keymap, but for the chords the host keeps, which it
+        // never gets, even on a repeat or release (ADR 0064).
+        if host.shell().is_some() {
+            if let Input::Key(key) = input
+                && self.keymap.is_reserved(key, RESERVED)
+            {
+                if let Some(command) = self.keymap.reserved(key, RESERVED) {
+                    let command = command.command.clone();
+                    return Ok(self.run_command(host, window, &command));
                 }
-                Ok(None) => {}
-                // The bus is full until the next step, or the plugin has gone: the key press
-                // is lost, and the demo carries on.
-                Err(error) => {
-                    report(&format!("couldn't run the command: {error}"));
-                    return Ok(false);
-                }
+                return Ok(false);
             }
+            let routed = self.windows.input(host, window, input, size)?;
+            if routed.used {
+                return Ok(routed.redraw);
+            }
+            let pressed = self.press(host, window, input);
+            return Ok(pressed.unwrap_or(false) || routed.redraw);
+        }
+        if let Some(redraw) = self.press(host, window, input) {
+            return Ok(redraw);
         }
         // The demo opens no panels, so the keymap runs before the windows see a key.
         self.windows
@@ -910,10 +996,19 @@ impl MultiWindowApp for Demo {
             .map(|routed| routed.redraw)
     }
 
+    fn take_title_bar_press(&mut self, window: WindowKey) -> bool {
+        if self.install.is_some() || self.form.is_some() {
+            return false;
+        }
+        self.windows.take_title_bar_press(window)
+    }
+
     fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError> {
         // The demo's charts have no symbol, so no sources follow one.
         let (changed, _symbols) = self.windows.receive(host);
-        Ok(changed)
+        // A shell that failed while one window drew leaves every window to its placement.
+        let followed = self.windows.follow_shell(host);
+        Ok(changed || followed)
     }
 
     fn draw(
@@ -922,10 +1017,8 @@ impl MultiWindowApp for Demo {
         window: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        host.before_frame(&self.windows.shown_charts(window));
-        let (graph, series) = host.draw_parts();
-        let mut commands = self.windows.draw(graph, series, window, size)?;
-        for problem in series.take_problems() {
+        let mut commands = self.windows.draw_window(host, window, size, &self.theme)?;
+        for problem in host.series_mut().take_problems() {
             report(&format!("{}: {}", problem.series, problem.kind));
         }
         // The status line goes under the prompt and the form, which cover the window.
@@ -1003,6 +1096,10 @@ impl MultiWindowApp for Demo {
         window: WindowKey,
         event: TextEvent,
     ) -> Result<bool, DesktopError> {
+        // The prompt takes no text, and nothing behind it may get any while it's open.
+        if self.install.is_some() {
+            return Ok(false);
+        }
         let Some(form) = &mut self.form else {
             return Ok(self.windows.text(host, window, event).redraw);
         };
@@ -1030,12 +1127,18 @@ impl MultiWindowApp for Demo {
     }
 
     fn cursor(&self, window: WindowKey) -> Cursor {
+        if self.install.is_some() {
+            return Cursor::Arrow;
+        }
         self.form
             .as_ref()
             .map_or_else(|| self.windows.cursor(window), |form| form.cursor)
     }
 
     fn text_area(&self, host: &Host, window: WindowKey) -> Option<TextArea> {
+        if self.install.is_some() {
+            return None;
+        }
         match &self.form {
             Some(form) => form.text_area,
             None => self.windows.text_area(host, window),

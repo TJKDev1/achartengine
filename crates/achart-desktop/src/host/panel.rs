@@ -113,6 +113,11 @@ impl PanelTheme {
             generation,
         }
     }
+
+    /// The lengths and durations the Theme message carries.
+    pub(crate) const fn values(&self) -> &ThemeValues {
+        &self.values
+    }
 }
 
 /// A panel's last View and when it may be stale.
@@ -237,7 +242,8 @@ impl Host {
 
     /// Stops each of a panel's View calls 16 ms after it starts, besides its fuel, as ADR 0063
     /// asks in live use. A thread wakes the plugin runtime while a View runs, and sleeps
-    /// otherwise. [`run_windows`](crate::run_windows) calls it as its loop starts. Tests and
+    /// otherwise. It covers the shell's Views too. [`run_windows`](crate::run_windows) calls it
+    /// as its loop starts; an app that runs its own loop opts in by calling it. Tests and
     /// replays don't, so their results don't depend on the machine's speed. If the thread can't
     /// start, Views run on fuel alone.
     pub fn watch_views(&mut self) {

@@ -408,3 +408,45 @@ manifest that lists the shell role with any permission doesn't decode, even besi
 role, and the SDK's `const` check refuses it when the plugin builds. Services sit in a section
 of their own, so the host refuses a shell that provides or needs one when it reads them.
 Commands and theme tokens stay allowed.
+
+## Amendment: the shell in the desktop host's windows (#308)
+
+`achart-desktop` lays windows out from the shell's items. These choices fill what the
+decision left open:
+
+- **A press on a shell region leaves the keyboard where it is.** A press on a panel or a chart
+  moves the keyboard there, as before; the shell takes the keyboard with its Keyboard target
+  call, so a click on a toolbar button doesn't take the arrow keys from the chart.
+- **The host keeps the point of a context press.** A secondary-button press on a chart keeps
+  the chart, the point in the window's pixels and the crosshair's time there. Run command
+  (#332) turns the point into the price on the chart's scale when it runs the command.
+- **The title bar is a seam until the host draws one.** The app gives each window the part of
+  the title bar the shell may draw in; the content area is the rest of the window below it. A
+  primary press there that no region holds moves the window, and a second within the
+  platform's double-click time, with no press elsewhere between, maximizes it or puts it back.
+  The app gives that time, and without it the host takes 500 ms. With the system's title bar,
+  as now on every platform, the area is `None`.
+- **A panel and the charts stay in the shell's part of the window.** The host cuts each one's
+  area to the content area, or to the title-bar area if it has no part in the content area, so
+  no item covers the host's own title-bar controls. An area outside both shows nothing.
+- **The shell's drawings resolve with the app's theme.** One instance arranges every window
+  and gets one Theme, the app's, and lays out its drawings with those lengths. A window whose
+  own layer changed a length would misalign them, so the host resolves the shell's drawings
+  with the app's theme and gives the window's layer to its charts and panels only. Sending a
+  Theme for each window instead would change the Theme on nearly every draw and throw away
+  every View each frame.
+- **The shell's own commands run in the shell.** Installed lists them with the shell's id as
+  their plugin, beside every other command, so its menus and palette can offer them. The shell
+  has no node on the bus, so a chord the keymap binds to one, or a Run command for one, goes to
+  the shell as a Command.
+- **Paste reaches the app, which reads the clipboard.** The paste chord, the primary modifier
+  and V alone, while the shell has the keyboard and a focused text field, goes to neither the
+  shell nor the keymap: the app reads the clipboard's text and sends it as committed text. The
+  desktop host has no clipboard yet (#461).
+- **A View is asked again** when the View the window would send differs from the last one,
+  which covers a resize, a symbol, a readout, a panel's title and the keyboard target; after a
+  Theme, an Installed, a command or an Input answered with redraw, which may change any window;
+  and never otherwise. A failed shell leaves each window to its `Placement` until #333 draws the
+  plain window. A shell that fails, or that another replaces, takes its items, its part of the
+  pointer and the keyboard, its captures and the last context press with it in every window,
+  and the windows draw again.

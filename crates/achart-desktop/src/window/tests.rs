@@ -1024,15 +1024,41 @@ fn the_measurer_moves_on_when_a_font_or_weight_changes() {
 
 #[test]
 fn a_pressed_key_types_its_printable_text() {
-    use achart_draw::input::TextEvent;
-    assert_eq!(typed(true, Some("a")), Some(TextEvent::Commit("a".into())));
-    assert_eq!(typed(true, Some("ø")), Some(TextEvent::Commit("ø".into())));
-    assert_eq!(typed(false, Some("a")), None, "a key coming up");
-    assert_eq!(typed(true, None), None, "a key that types nothing");
-    assert_eq!(typed(true, Some("\r")), None, "Enter");
-    assert_eq!(typed(true, Some("\u{8}")), None, "Backspace");
+    use achart_draw::input::{Modifiers, TextEvent};
+    let none = Modifiers::NONE;
+    let alt = Modifiers { alt: true, ..none };
+    let alt_gr = Modifiers {
+        control: true,
+        alt: true,
+        ..none
+    };
+    let control = Modifiers {
+        control: true,
+        ..none
+    };
+    let meta = Modifiers { meta: true, ..none };
     assert_eq!(
-        typed(true, Some("a\t")),
+        typed(true, none, Some("a")),
+        Some(TextEvent::Commit("a".into()))
+    );
+    assert_eq!(
+        typed(true, alt, Some("ø")),
+        Some(TextEvent::Commit("ø".into())),
+        "Option/Alt composes characters"
+    );
+    assert_eq!(
+        typed(true, alt_gr, Some("€")),
+        Some(TextEvent::Commit("€".into())),
+        "AltGr on Windows sets Control and Alt"
+    );
+    assert_eq!(typed(true, control, Some("s")), None, "a Control chord");
+    assert_eq!(typed(true, meta, Some("s")), None, "a Meta/Command chord");
+    assert_eq!(typed(false, none, Some("a")), None, "a key coming up");
+    assert_eq!(typed(true, none, None), None, "a key that types nothing");
+    assert_eq!(typed(true, none, Some("\r")), None, "Enter");
+    assert_eq!(typed(true, none, Some("\u{8}")), None, "Backspace");
+    assert_eq!(
+        typed(true, none, Some("a\t")),
         Some(TextEvent::Commit("a".into()))
     );
 }
@@ -1541,4 +1567,54 @@ fn a_confirm_dialog_blocks_closing_an_app_until_confirmed() {
     assert!(failure.is_none(), "clean close");
 
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_second_press_on_the_title_bar_within_a_double_click_maximizes() {
+    use super::{DOUBLE_CLICK, TitleBarAction, TitleBarClicks};
+
+    let interval = DOUBLE_CLICK;
+    let mut clicks = TitleBarClicks::default();
+    let first = monotonic_now();
+    let soon = first + interval;
+    let late = soon + Duration::from_millis(1);
+    assert_eq!(
+        clicks.press(true, first, interval),
+        Some(TitleBarAction::Drag)
+    );
+    assert_eq!(
+        clicks.press(true, soon, interval),
+        Some(TitleBarAction::Maximize)
+    );
+    assert_eq!(
+        clicks.press(true, soon, interval),
+        Some(TitleBarAction::Drag),
+        "a third press starts again"
+    );
+    assert_eq!(
+        clicks.press(true, late + interval, interval),
+        Some(TitleBarAction::Drag),
+        "too late"
+    );
+    assert_eq!(clicks.press(false, late + interval, interval), None);
+    assert_eq!(
+        clicks.press(true, late + interval, interval),
+        Some(TitleBarAction::Drag),
+        "a press elsewhere ends the double-click"
+    );
+    let mut slow = TitleBarClicks::default();
+    let longer = interval * 2;
+    slow.press(true, first, longer);
+    assert_eq!(
+        slow.press(true, late, longer),
+        Some(TitleBarAction::Maximize),
+        "the app's interval"
+    );
+    let mut back = TitleBarClicks::default();
+    back.press(true, late, interval);
+    assert_eq!(
+        back.press(true, first, interval),
+        Some(TitleBarAction::Maximize),
+        "a clock that went back counts no time"
+    );
 }

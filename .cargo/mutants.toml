@@ -64,10 +64,10 @@ exclude_re = [
   'achart-frontend-wgpu/src/input\.rs:.* replace key_without_modifiers ->',
   # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
   # wall clock, as `monotonic_clock` does. The demo is the check for them, and for the defaults
-  # of `App`'s and `MultiWindowApp`'s methods, such as `text` and `cursor`, which only the loop
-  # calls. `step_time`, which decides a step's time, is tested in
-  # `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|MultiWindowApp::text|MultiWindowApp::cursor|MultiWindowApp::text_area|replace run(_windows)? ->)',
+  # of `App`'s and `MultiWindowApp`'s methods, such as `text`, `cursor`,
+  # `take_title_bar_press` and `double_click`, which only the loop calls. `step_time`, which
+  # decides a step's time, is tested in `achart-desktop/src/tests.rs`.
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|MultiWindowApp::text|MultiWindowApp::cursor|MultiWindowApp::text_area|MultiWindowApp::take_title_bar_press|MultiWindowApp::double_click|replace run(_windows)? ->)',
   # `NativePicker::show` opens the OS's native folder dialog through `rfd`, which needs a windowing
   # session and waits for user input, so CI can't run it. All non-native folder dialog logic
   # (queuing, busy checks, folder checks, worker thread and delivery) runs against fake pickers in
@@ -96,6 +96,9 @@ exclude_re = [
   # race or on a spurious wake, neither of which a test can arrange. `WatchState::watches`,
   # which says whether the same View is still armed, is tested on its own terms.
   'achart-desktop/src/host/panel\.rs:.* replace && with \|\| in watch$',
+  # With `||`, `Host::shell_view` sets the shell's View deadline without a View watch as well,
+  # where nothing ticks the runtime, so the deadline never passes.
+  'achart-desktop/src/host/shell\.rs:\d+:28: replace && with \|\| in Host::shell_view',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have, and so does the texture
