@@ -599,6 +599,9 @@ pub achart_draw::theme::ColorToken::Live
 pub achart_draw::theme::ColorToken::Neutral
 pub achart_draw::theme::ColorToken::NeutralFill
 pub achart_draw::theme::ColorToken::OnAccent
+pub achart_draw::theme::ColorToken::PaletteSelectedRow
+pub achart_draw::theme::ColorToken::PaletteSurface
+pub achart_draw::theme::ColorToken::PaletteText
 pub achart_draw::theme::ColorToken::Paper
 pub achart_draw::theme::ColorToken::Scrim
 pub achart_draw::theme::ColorToken::SelectedOption
@@ -634,7 +637,7 @@ pub achart_draw::theme::ColorToken::VolumeUp
 pub achart_draw::theme::ColorToken::Warning
 pub achart_draw::theme::ColorToken::Watermark
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 71]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 74]
 pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::ColorToken::is_host_only(self) -> bool
 pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
@@ -862,6 +865,9 @@ pub achart_draw::theme::LengthToken::LargeSpace
 pub achart_draw::theme::LengthToken::LineWidth
 pub achart_draw::theme::LengthToken::MediumRadius
 pub achart_draw::theme::LengthToken::MediumSpace
+pub achart_draw::theme::LengthToken::PaletteRadius
+pub achart_draw::theme::LengthToken::PaletteRowHeight
+pub achart_draw::theme::LengthToken::PaletteWidth
 pub achart_draw::theme::LengthToken::SelectedOptionUnderlineWidth
 pub achart_draw::theme::LengthToken::SelectedRowMarkWidth
 pub achart_draw::theme::LengthToken::SmallRadius
@@ -873,7 +879,7 @@ pub achart_draw::theme::LengthToken::TextXl
 pub achart_draw::theme::LengthToken::TextXs
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
-pub const achart_draw::theme::LengthToken::ALL: [Self; 18]
+pub const achart_draw::theme::LengthToken::ALL: [Self; 21]
 pub fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::LengthToken

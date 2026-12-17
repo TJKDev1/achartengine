@@ -26,6 +26,58 @@ const ASK_SCROLL: Key = Key::named("palette.ask.scroll");
 const ASK_BACK: Key = Key::named("palette.ask.back");
 const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
 
+/// Contiguous rows sharing one [`RowGroup`], pre-formatted for `achart-ui`'s [`List`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroupRows {
+    pub(crate) group: RowGroup,
+    pub(crate) start: usize,
+    pub(crate) items: Vec<(Key, String)>,
+}
+
+impl GroupRows {
+    pub(crate) fn local_selected(&self, global: Option<usize>) -> Option<usize> {
+        let local = global?.checked_sub(self.start)?;
+        (local < self.items.len()).then_some(local)
+    }
+}
+
+impl Rows for GroupRows {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, str> {
+        self.items
+            .get(index)
+            .map_or(Cow::Borrowed(""), |(_, line)| Cow::Borrowed(line.as_str()))
+    }
+
+    fn key(&self, index: usize) -> Option<Key> {
+        self.items.get(index).map(|(key, _)| *key)
+    }
+}
+
+pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
+    let mut groups: Vec<GroupRows> = Vec::new();
+    for (index, row) in rows.iter().enumerate() {
+        let entry = (Key::named(row.id.as_str()), format_row_line(row));
+        if let Some(last) = groups.last_mut().filter(|g| g.group == row.group) {
+            last.items.push(entry);
+        } else {
+            groups.push(GroupRows {
+                group: row.group.clone(),
+                start: index,
+                items: vec![entry],
+            });
+        }
+    }
+    groups
+}
+
+pub(crate) fn group_list_key(group_index: usize) -> Key {
+    Key::named("palette.group").child(group_index as u64)
+}
+
 /// Unified `achart-ui` message across Search, Form and Ask levels.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum UiMessage {
@@ -33,7 +85,6 @@ pub(crate) enum UiMessage {
     QuerySubmitted,
     ClearScope,
     ListRowSelected(usize),
-    RowButtonActivated(usize),
     DisableSearchAsYouType(String),
     Form(FormMessage),
     AskBack,
@@ -153,10 +204,8 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
         return Widget::styled(message, TextStyle::Muted);
     }
     let selected = palette.selected_index();
-    let groups = group_ranges(&palette.rows.rows);
-    if groups.len() == 1 {
-        let (group, _) = groups.first().copied().unwrap_or((&RowGroup::Commands, 0));
-        let heading = group.heading(palette.show_plugin_ids);
+    if let [single] = palette.groups.as_slice() {
+        let heading = single.group.heading(palette.show_plugin_ids);
         return Widget::Stack(Stack {
             axis: Axis::Column,
             gap: Gap::Small,
@@ -165,7 +214,7 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
                 Widget::styled(heading, TextStyle::Muted),
                 Widget::List(List {
                     key: PALETTE_LIST,
-                    rows: &palette.rows,
+                    rows: single,
                     selected,
                     shown: palette.style.max_group_rows.max(1),
                     label: Cow::Borrowed("Palette results"),
@@ -183,25 +232,21 @@ fn grouped_scroll_area(
     height: f32,
 ) -> Widget<'_, UiMessage> {
     let mut items = Vec::new();
-    let mut last_group: Option<&RowGroup> = None;
-    for (index, row) in palette.rows.rows.iter().enumerate() {
-        if last_group != Some(&row.group) {
-            items.push(Widget::styled(
-                row.group.heading(palette.show_plugin_ids),
-                TextStyle::Muted,
-            ));
-            last_group = Some(&row.group);
-        }
-        let is_selected = selected == Some(index);
-        items.push(Widget::Button(Button {
-            key: Key::named(row.id.as_str()),
-            label: Cow::Owned(format_row_line(row)),
-            kind: if is_selected {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Quiet
-            },
-            on_press: Some(UiMessage::RowButtonActivated(index)),
+    for (group_index, group) in palette.groups.iter().enumerate() {
+        let start = group.start;
+        let heading = group.group.heading(palette.show_plugin_ids);
+        let list_label = format!("{heading} results");
+        let local_selected = group.local_selected(selected);
+        items.push(Widget::styled(heading, TextStyle::Muted));
+        items.push(Widget::List(List {
+            key: group_list_key(group_index),
+            rows: group,
+            selected: local_selected,
+            shown: group.items.len().max(1),
+            label: Cow::Owned(list_label),
+            on_select: Some(Handler::new(move |local| {
+                UiMessage::ListRowSelected(start + local)
+            })),
         }));
     }
     Widget::Scroll(Scroll {
@@ -214,16 +259,6 @@ fn grouped_scroll_area(
             children: items,
         })),
     })
-}
-
-fn group_ranges(rows: &[PaletteRow]) -> Vec<(&RowGroup, usize)> {
-    let mut groups: Vec<(&RowGroup, usize)> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        if groups.last().is_none_or(|(g, _)| *g != &row.group) {
-            groups.push((&row.group, index));
-        }
-    }
-    groups
 }
 
 impl Rows for crate::rows::BuiltRows {

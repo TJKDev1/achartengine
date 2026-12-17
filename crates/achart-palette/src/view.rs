@@ -20,7 +20,7 @@ use achart_draw::semantic::Node as SemanticNode;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
-use achart_ui::{Area, Cursor, Key, TextArea, Ui};
+use achart_ui::{Area, Cursor, Key, Roles, TextArea, Ui};
 
 use crate::form::FormState;
 use crate::history::RowId;
@@ -32,32 +32,57 @@ pub(crate) const QUERY_FIELD: Key = Key::named("palette.query");
 pub(crate) const PALETTE_LIST: Key = Key::named("palette.list");
 pub(crate) const FOLLOWUP_FIELD: Key = Key::named("palette.ask.followup");
 
-/// Theme tokens and dimensions used to draw the palette box.
+/// Theme tokens and dimensions used to draw the palette box (ADR 0075).
 ///
-/// Defaults mirror the trust screens (`ColorToken::Surface1`, `ColorToken::Border`) so themes
-/// without palette-specific overrides restyle the palette consistently (ADR 0075).
+/// Defaults name the engine's palette tokens (`color.palette-surface`,
+/// `color.palette-selected-row`, `color.palette-text`, `radius.palette`, `width.palette`, and
+/// `height.palette-row`), each defaulting in the base theme to the corresponding trust screen role
+/// so a theme can restyle the palette alone or let it inherit trust-screen styling.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteStyle {
     /// Fill colour token of the palette box.
     pub surface: ColorToken,
+    /// Selected row fill colour token inside the palette.
+    pub selected_row: ColorToken,
+    /// Primary text colour token inside the palette.
+    pub text: ColorToken,
     /// Outline colour token of the palette box.
     pub border: ColorToken,
-    /// Preferred box width, in pixels.
-    pub width: f32,
+    /// Corner radius length token of the palette box.
+    pub radius: LengthToken,
+    /// Preferred box width length token.
+    pub width: LengthToken,
+    /// Result row height length token.
+    pub row_height: LengthToken,
     /// Maximum box height, in pixels.
     pub max_height: f32,
-    /// Maximum number of visible rows per group list.
+    /// Maximum number of visible rows per single-group list.
     pub max_group_rows: usize,
 }
 
 impl Default for PaletteStyle {
     fn default() -> Self {
         Self {
-            surface: ColorToken::Surface1,
+            surface: ColorToken::PaletteSurface,
+            selected_row: ColorToken::PaletteSelectedRow,
+            text: ColorToken::PaletteText,
             border: ColorToken::Border,
-            width: 560.0,
+            radius: LengthToken::PaletteRadius,
+            width: LengthToken::PaletteWidth,
+            row_height: LengthToken::PaletteRowHeight,
             max_height: 440.0,
             max_group_rows: 8,
+        }
+    }
+}
+
+impl PaletteStyle {
+    pub(crate) const fn ui_roles(self) -> Roles {
+        Roles {
+            text: self.text,
+            selected_row: self.selected_row,
+            selected_row_text: self.text,
+            row_height: Some(self.row_height),
         }
     }
 }
@@ -96,6 +121,13 @@ pub struct PaletteFrame {
     /// Clamped palette box rectangle in window pixels.
     pub rect: Rect,
     /// Draw commands in window pixels (surface, border, clipped widgets, optional popover).
+    ///
+    /// Commands sit on surface step 1 (`color.surface-1`, matching `achart-draw`'s palette
+    /// contrast checks), so hosts must resolve [`Paint::Token`]s at step 1 (for example via
+    /// [`Theme::resolve_tokens`] or [`Theme::paint`]). Resolving at step 0 collapses
+    /// [`ColorToken::PaletteSelectedRow`] (`{surface+1}` -> `color.surface-1`) onto
+    /// [`ColorToken::PaletteSurface`]. Open dropdown popovers are currently appended here and
+    /// will move to a separate surface step 2 layer when host integration lands (#500).
     pub commands: Vec<Command>,
     /// Focused text field and caret in window pixels for the OS input method.
     pub text_area: Option<TextArea>,
@@ -213,7 +245,7 @@ pub(crate) enum PressState {
     Idle,
     /// A press went down inside the palette box (not on a list row).
     Inside,
-    /// A press went down on a single-group list row, keeping its row id and window rectangle.
+    /// A press went down on a list row, keeping its row id and window rectangle.
     Row {
         /// Stable row identifier resolved on release so refreshes never fire a shifted row.
         id: RowId,
@@ -241,6 +273,7 @@ pub(crate) struct PaletteState {
     pub(crate) query: String,
     pub(crate) level: PaletteLevel,
     pub(crate) rows: BuiltRows,
+    pub(crate) groups: Vec<tree::GroupRows>,
     pub(crate) selected_id: Option<RowId>,
     pub(crate) user_moved_selection: bool,
     pub(crate) show_plugin_ids: bool,
@@ -288,8 +321,7 @@ impl Palette {
     /// Creates a closed palette styled with `style`.
     #[must_use]
     pub fn with_style(style: PaletteStyle) -> Self {
-        let mut ui = Ui::new();
-        ui.set_semantic_tree(true);
+        let ui = make_ui(style);
         Self {
             state: PaletteState {
                 open: false,
@@ -298,6 +330,7 @@ impl Palette {
                 query: String::new(),
                 level: PaletteLevel::Search,
                 rows: BuiltRows::default(),
+                groups: Vec::new(),
                 selected_id: None,
                 user_moved_selection: false,
                 show_plugin_ids: false,
@@ -326,8 +359,7 @@ impl Palette {
         self.state.wait.reset();
         self.state.press = PressState::Idle;
         self.state.ime = ImeState::Idle;
-        self.ui = Ui::new();
-        self.ui.set_semantic_tree(true);
+        self.ui = make_ui(self.state.style);
         self.ui.set_focus(Some(QUERY_FIELD));
         self.refresh(ctx);
     }
@@ -343,6 +375,7 @@ impl Palette {
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
         self.state.rows = BuiltRows::default();
+        self.state.groups.clear();
         self.state.selected_id = None;
         self.state.user_moved_selection = false;
         self.state.wait.reset();
@@ -426,6 +459,7 @@ impl Palette {
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
         self.state.rows = build_rows(self.state.scope, &self.state.query, ctx);
+        self.state.groups = tree::build_groups(&self.state.rows.rows);
         if self.state.user_moved_selection {
             if let Some(id) = &self.state.selected_id
                 && self.state.rows.index_of(id).is_none()
@@ -521,6 +555,12 @@ impl Palette {
 
     /// Lays out and draws the palette box inside `placement` using `achart-ui`.
     ///
+    /// The returned [`PaletteFrame::commands`] sit on surface step 1 (matching `achart-draw`'s
+    /// contrast checks): hosts must resolve [`Paint::Token`]s at step 1, because step 0 collapses
+    /// [`ColorToken::PaletteSelectedRow`] to [`ColorToken::PaletteSurface`]. Any open dropdown
+    /// popover is appended in [`PaletteFrame::commands`] until step-2 popover separation lands
+    /// in #500.
+    ///
     /// Returns an empty [`PaletteFrame`] when the palette is closed.
     pub fn draw(&mut self, placement: Placement, draw: &DrawContext<'_>) -> PaletteFrame {
         if !self.state.open {
@@ -534,12 +574,9 @@ impl Palette {
         let lengths = Lengths::from_theme(draw.theme);
         let margin = draw.theme.length(LengthToken::LargeSpace);
         let padding = draw.theme.length(LengthToken::MediumSpace);
-        let rect = palette_rect(
-            placement,
-            self.state.style.width,
-            self.state.style.max_height,
-            margin,
-        );
+        let width = draw.theme.length(self.state.style.width);
+        let radius = draw.theme.length(self.state.style.radius);
+        let rect = palette_rect(placement, width, self.state.style.max_height, margin);
         let inner = inset_rect(rect, padding);
         self.state.rect = rect;
         self.state.inner = inner;
@@ -550,7 +587,7 @@ impl Palette {
         };
         let widget_tree = tree::build_tree(&self.state, inner.height);
         let frame = self.ui.view(&widget_tree, area, &lengths, draw.measure);
-        assemble_frame(self.state.style, rect, inner, frame)
+        assemble_frame(self.state.style, rect, inner, radius, frame)
     }
 
     fn has_active_preview(&self) -> bool {
@@ -593,25 +630,33 @@ pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margi
     }
 }
 
+/// Unit-circle `(cos, sin)` samples across a 90-degree corner in four 22.5-degree steps.
+const QUARTER_ARC: [(f32, f32); 5] = [
+    (1.0, 0.0),
+    (0.923_879_5, 0.382_683_43),
+    (0.707_106_77, 0.707_106_77),
+    (0.382_683_43, 0.923_879_5),
+    (0.0, 1.0),
+];
+
+fn make_ui(style: PaletteStyle) -> Ui {
+    let mut ui = Ui::new();
+    ui.set_semantic_tree(true);
+    ui.set_roles(style.ui_roles());
+    ui
+}
+
 fn assemble_frame(
     style: PaletteStyle,
     rect: Rect,
     inner: Rect,
+    radius: f32,
     frame: achart_ui::Frame,
 ) -> PaletteFrame {
+    let [surface_cmd, border_cmd] = box_commands(style, rect, radius);
     let mut commands = vec![
-        Command::FillRects {
-            color: Paint::Token(style.surface),
-            rects: vec![rect],
-        },
-        Command::StrokeRects {
-            stroke: Stroke {
-                color: Paint::Token(style.border),
-                width: Length::Token(LengthToken::ThinLineWidth),
-                dash: Dash::SOLID,
-            },
-            rects: vec![rect],
-        },
+        surface_cmd,
+        border_cmd,
         Command::Clip {
             offset: Point::new(inner.x, inner.y),
             rect: Rect {
@@ -649,6 +694,105 @@ fn assemble_frame(
         text_area,
         semantic,
     }
+}
+
+fn box_commands(style: PaletteStyle, rect: Rect, radius: f32) -> [Command; 2] {
+    let stroke = Stroke {
+        color: Paint::Token(style.border),
+        width: Length::Token(LengthToken::ThinLineWidth),
+        dash: Dash::SOLID,
+    };
+    let max_radius = rect.width.min(rect.height) / 2.0;
+    if !(rect.width.is_finite()
+        && rect.height.is_finite()
+        && max_radius > 0.0
+        && radius.is_finite()
+        && radius > 0.0)
+    {
+        return [
+            Command::FillRects {
+                color: Paint::Token(style.surface),
+                rects: vec![rect],
+            },
+            Command::StrokeRects {
+                stroke,
+                rects: vec![rect],
+            },
+        ];
+    }
+    let clamped = radius.min(max_radius);
+    let perimeter = rounded_rect_perimeter(rect, clamped);
+    let center = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let mut triangles = Vec::with_capacity(perimeter.len());
+    for pair in perimeter.windows(2) {
+        if let [a, b] = pair {
+            triangles.push([center, *a, *b]);
+        }
+    }
+    if let (Some(&last), Some(&first)) = (perimeter.last(), perimeter.first()) {
+        triangles.push([center, last, first]);
+    }
+    let mut outline = perimeter;
+    if let Some(&first) = outline.first() {
+        outline.push(first);
+    }
+    [
+        Command::FillTriangles {
+            color: Paint::Token(style.surface),
+            triangles,
+        },
+        Command::Polyline {
+            stroke,
+            points: outline,
+        },
+    ]
+}
+
+fn rounded_rect_perimeter(rect: Rect, radius: f32) -> Vec<Point> {
+    struct Corner {
+        center: (f32, f32),
+        start: (f32, f32),
+        end: (f32, f32),
+    }
+
+    let (left, top) = (rect.x, rect.y);
+    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
+    let corners = [
+        // Top-left: left edge up to top edge.
+        Corner {
+            center: (left + radius, top + radius),
+            start: (-radius, 0.0),
+            end: (0.0, -radius),
+        },
+        // Top-right: top edge across to right edge.
+        Corner {
+            center: (right - radius, top + radius),
+            start: (0.0, -radius),
+            end: (radius, 0.0),
+        },
+        // Bottom-right: right edge down to bottom edge.
+        Corner {
+            center: (right - radius, bottom - radius),
+            start: (radius, 0.0),
+            end: (0.0, radius),
+        },
+        // Bottom-left: bottom edge across to left edge.
+        Corner {
+            center: (left + radius, bottom - radius),
+            start: (0.0, radius),
+            end: (-radius, 0.0),
+        },
+    ];
+    let mut points = Vec::with_capacity(corners.len() * QUARTER_ARC.len());
+    for corner in corners {
+        for (cos, sin) in QUARTER_ARC {
+            points.push(Point::new(
+                corner.center.0 + corner.start.0 * cos + corner.end.0 * sin,
+                corner.center.1 + corner.start.1 * cos + corner.end.1 * sin,
+            ));
+        }
+    }
+    points
 }
 
 fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {

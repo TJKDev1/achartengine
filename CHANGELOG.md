@@ -12,6 +12,11 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **draw and palette:** `ColorToken` gains `PaletteSurface`, `PaletteSelectedRow` and
+  `PaletteText`, and `LengthToken` gains `PaletteRadius`, `PaletteWidth` and `PaletteRowHeight`,
+  so exhaustive matches on either enum need new arms (#508, ADR 0075). `PaletteStyle` replaces
+  `width: f32` with `width: LengthToken` and adds `selected_row`, `text`, `radius` and
+  `row_height` token fields defaulting to the palette tokens.
 - **core, abi, sdk:** `StaticSettingsSchema` gains `version`, `presets` and `steps` fields,
   `StaticGroup` gains `role`, and `StaticField` gains `importance`, `help`, `when`, `local`,
   `slider` and `unit`, with `const` builders for settings versions, group roles, importance, help
@@ -26,7 +31,6 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Permission::Net` or `Permission::UserHosts` whose `str` setting leaves `.local()` or
   `.not_local()` unset. Struct literals building `StaticSettingsSchema`, `StaticGroup` or
   `StaticField` directly must switch to the constructors or set the new fields.
-
 - **core:** `Graph::abandon_group` returns `Result<Walked, AbandonError>` instead of
   `Result<(), AbandonError>`, handing back `Walked::Nothing` when no group is open or the group
   had no edits, and `Walked::Step` with the take-back bytes of the group's app edits, latest
@@ -419,6 +423,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **draw, ui and palette:** command palette theme tokens (#508, ADR 0075): `color.palette-surface`
+  (`{color.surface-1}`), `color.palette-selected-row` (`{color.selected-row}`), `color.palette-text`
+  (`{color.text}`), `radius.palette` (`{radius.large}`), `width.palette` (`560`) and
+  `height.palette-row` (`2 * {size.text-md}`), with WCAG AA 4.5:1 contrast checks for
+  `color.palette-text` on `color.palette-surface` and `color.palette-selected-row` at surface
+  step 1. `achart-ui` adds `Roles` (`Ui::roles`, `Ui::set_roles`) so a host screen can substitute
+  text, selected-row and list row-height tokens while leaving other panels unchanged.
+  `achart-palette` draws its box surface, rounded corners, width, selected rows, text and row
+  height from these tokens across single-group and multi-group results.
 - **ui:** text and number fields keep a bounded per-field undo and redo history in `Ui`, keyed by
   the field's `Key` (up to 100 steps per field, dropping the oldest). Contiguous single-character
   typing, Backspace runs and Delete runs coalesce into one step, while cursor movement, selection

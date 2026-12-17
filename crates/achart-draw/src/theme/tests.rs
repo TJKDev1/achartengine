@@ -120,8 +120,8 @@ fn every_built_in_theme_meets_wcag_aa() {
     }
     assert_eq!(
         pairs().len(),
-        164,
-        "6 colours on steps 0 to 4, 30 on steps 0 to 3, 6 on steps 0 and 1, and 2 on the chrome"
+        166,
+        "6 colours on steps 0 to 4, 30 on steps 0 to 3, 6 on steps 0 and 1, 2 on the chrome, and 2 on the palette"
     );
 }
 
@@ -138,6 +138,7 @@ fn text_needs_4_5_and_marks_3() {
         ColorToken::SelectedRowDown,
         ColorToken::SelectedOptionText,
         ColorToken::OnAccent,
+        ColorToken::PaletteText,
     ];
     for pair in pairs() {
         let minimum = if text.contains(&pair.front) {
@@ -460,8 +461,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 118,
-        "71 colours, 18 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 124,
+        "74 colours, 21 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();
@@ -480,6 +481,28 @@ fn names_find_their_tokens() {
     assert_eq!(BuiltIn::from_name("sepia"), None, "unknown theme");
     assert_eq!(Mode::Light.to_string(), "light", "mode name");
     assert_eq!(Mode::default(), Mode::Dark, "dark is the default");
+}
+
+fn knob_scale(token: LengthToken) -> f32 {
+    match token {
+        LengthToken::LineWidth | LengthToken::ThinLineWidth | LengthToken::DrawingWidth => 0.5,
+        LengthToken::FocusWidth
+        | LengthToken::SelectedRowMarkWidth
+        | LengthToken::SelectedOptionUnderlineWidth
+        | LengthToken::HeadingRuleWidth
+        | LengthToken::PaletteWidth => 1.0,
+        LengthToken::TextXs
+        | LengthToken::TextSm
+        | LengthToken::TextMd
+        | LengthToken::TextLg
+        | LengthToken::TextXl
+        | LengthToken::PaletteRowHeight => 1.5,
+        LengthToken::SmallSpace | LengthToken::MediumSpace | LengthToken::LargeSpace => 0.75,
+        LengthToken::SmallRadius
+        | LengthToken::MediumRadius
+        | LengthToken::LargeRadius
+        | LengthToken::PaletteRadius => 3.0,
+    }
 }
 
 #[test]
@@ -504,6 +527,9 @@ fn lengths_follow_their_knobs() {
         (LengthToken::SmallRadius, 2.0),
         (LengthToken::MediumRadius, 4.0),
         (LengthToken::LargeRadius, 8.0),
+        (LengthToken::PaletteRadius, 8.0),
+        (LengthToken::PaletteWidth, 560.0),
+        (LengthToken::PaletteRowHeight, 24.0),
     ];
     let knobs = layer(
         "knobs",
@@ -515,25 +541,11 @@ fn lengths_follow_their_knobs() {
         ],
     );
     let turned = theme.with(knobs);
-    let scale = |token: LengthToken| match token {
-        LengthToken::LineWidth | LengthToken::ThinLineWidth | LengthToken::DrawingWidth => 0.5,
-        LengthToken::FocusWidth
-        | LengthToken::SelectedRowMarkWidth
-        | LengthToken::SelectedOptionUnderlineWidth
-        | LengthToken::HeadingRuleWidth => 1.0,
-        LengthToken::TextXs
-        | LengthToken::TextSm
-        | LengthToken::TextMd
-        | LengthToken::TextLg
-        | LengthToken::TextXl => 1.5,
-        LengthToken::SmallSpace | LengthToken::MediumSpace | LengthToken::LargeSpace => 0.75,
-        LengthToken::SmallRadius | LengthToken::MediumRadius | LengthToken::LargeRadius => 3.0,
-    };
     for (token, pixels) in lengths {
         assert_eq!(theme.length(token), pixels, "{token:?}");
         assert_eq!(
             turned.length(token),
-            pixels * scale(token),
+            pixels * knob_scale(token),
             "{token:?} turned"
         );
     }
@@ -1257,4 +1269,301 @@ fn reasons_explain_themselves() {
     for (reason, message) in cases {
         assert_eq!(reason.to_string(), message, "{reason:?}");
     }
+}
+
+fn assert_palette_defaults_match_base(base: &Theme, mode: Mode) {
+    assert_eq!(
+        base.color(ColorToken::PaletteSurface),
+        base.color(ColorToken::Surface1),
+        "{mode}: surface follows Surface1"
+    );
+    for step in 0..=Theme::TOP_STEP {
+        assert_eq!(
+            base.paint(Paint::Token(ColorToken::PaletteSelectedRow), step),
+            base.paint(Paint::Token(ColorToken::SelectedRow), step),
+            "{mode} step {step}: selected row follows SelectedRow"
+        );
+    }
+    assert_eq!(
+        base.color(ColorToken::PaletteText),
+        base.color(ColorToken::Text),
+        "{mode}: text follows Text"
+    );
+    assert_eq!(
+        base.length(LengthToken::PaletteRadius),
+        base.length(LengthToken::LargeRadius),
+        "{mode}: radius follows LargeRadius"
+    );
+    assert_eq!(
+        base.length(LengthToken::PaletteWidth),
+        560.0,
+        "{mode}: default width"
+    );
+    assert_eq!(
+        base.length(LengthToken::PaletteRowHeight),
+        2.0 * base.length(LengthToken::TextMd),
+        "{mode}: row height follows TextMd"
+    );
+}
+
+#[test]
+fn palette_tokens_default_to_trust_screen_roles_in_both_modes() {
+    let expected_sources = [
+        (
+            Token::Color(ColorToken::PaletteSurface),
+            "{color.surface-1}",
+        ),
+        (
+            Token::Color(ColorToken::PaletteSelectedRow),
+            "{color.selected-row}",
+        ),
+        (Token::Color(ColorToken::PaletteText), "{color.text}"),
+        (Token::Length(LengthToken::PaletteRadius), "{radius.large}"),
+        (Token::Length(LengthToken::PaletteWidth), "560"),
+        (
+            Token::Length(LengthToken::PaletteRowHeight),
+            "2 * {size.text-md}",
+        ),
+    ];
+    for mode in Mode::ALL {
+        let base = Theme::new(mode);
+        assert_eq!(base.warnings(), [], "{mode}");
+        for (token, written) in expected_sources {
+            let source = base.source(token);
+            assert_eq!(source.origin, Origin::Base, "{mode} {token:?}");
+            assert_eq!(source.value.to_string(), written, "{mode} {token:?}");
+        }
+        assert_palette_defaults_match_base(&base, mode);
+    }
+}
+
+#[test]
+fn overriding_base_roles_propagates_to_palette_tokens() {
+    for mode in Mode::ALL {
+        let base_override = layer(
+            "roles",
+            &[
+                (Token::Color(ColorToken::Surface1), "#202428"),
+                (Token::Color(ColorToken::SelectedRow), "#303840"),
+                (Token::Color(ColorToken::Text), "#f0f4f8"),
+                (Token::Length(LengthToken::LargeRadius), "12"),
+                (Token::Length(LengthToken::TextMd), "15"),
+            ],
+        );
+        let themed = Theme::new(mode).with(base_override);
+        assert_eq!(
+            themed.color(ColorToken::PaletteSurface),
+            hex(0x20_24_28),
+            "{mode}: surface follows Surface1 override"
+        );
+        assert_eq!(
+            themed.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
+            hex(0x30_38_40),
+            "{mode}: selected row follows SelectedRow override"
+        );
+        assert_eq!(
+            themed.color(ColorToken::PaletteText),
+            hex(0xf0_f4_f8),
+            "{mode}: text follows Text override"
+        );
+        assert_eq!(
+            themed.length(LengthToken::PaletteRadius),
+            12.0,
+            "{mode}: radius follows LargeRadius override"
+        );
+        assert_eq!(
+            themed.length(LengthToken::PaletteRowHeight),
+            30.0,
+            "{mode}: row height follows TextMd override"
+        );
+    }
+}
+
+fn assert_base_roles_untouched(themed: &Theme, base: &Theme, mode: Mode) {
+    assert_eq!(
+        themed.color(ColorToken::Surface1),
+        base.color(ColorToken::Surface1),
+        "{mode}: Surface1 untouched"
+    );
+    assert_eq!(
+        themed.paint(Paint::Token(ColorToken::SelectedRow), 1),
+        base.paint(Paint::Token(ColorToken::SelectedRow), 1),
+        "{mode}: SelectedRow untouched"
+    );
+    assert_eq!(
+        themed.color(ColorToken::Text),
+        base.color(ColorToken::Text),
+        "{mode}: Text untouched"
+    );
+    assert_eq!(
+        themed.length(LengthToken::LargeRadius),
+        base.length(LengthToken::LargeRadius),
+        "{mode}: LargeRadius untouched"
+    );
+    assert_eq!(
+        themed.length(LengthToken::TextMd),
+        base.length(LengthToken::TextMd),
+        "{mode}: TextMd untouched"
+    );
+}
+
+#[test]
+fn overriding_palette_tokens_restyles_palette_alone() {
+    let text = "\
+color.palette-surface = \"#101014\"
+color.palette-selected-row = \"#221810\"
+color.palette-text = \"#f4f4f5\"
+radius.palette = 14
+width.palette = 640
+height.palette-row = 36
+";
+    for mode in Mode::ALL {
+        let base = Theme::new(mode);
+        let file = super::ThemeFile::parse("dark-palette", text).unwrap();
+        let written = file.to_string();
+        assert_eq!(
+            super::ThemeFile::parse("dark-palette", &written).unwrap(),
+            file,
+            "{mode}: theme file round-trips palette tokens"
+        );
+        let themed = Theme::from_layers(mode, vec![file.layer]);
+        assert_eq!(
+            themed.warnings(),
+            [],
+            "{mode}: high-contrast palette warns nothing"
+        );
+        assert_eq!(
+            themed.color(ColorToken::PaletteSurface),
+            hex(0x10_10_14),
+            "{mode}: palette surface overridden"
+        );
+        assert_eq!(
+            themed.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
+            hex(0x22_18_10),
+            "{mode}: palette selected row overridden"
+        );
+        assert_eq!(
+            themed.color(ColorToken::PaletteText),
+            hex(0xf4_f4_f5),
+            "{mode}: palette text overridden"
+        );
+        assert_eq!(
+            themed.length(LengthToken::PaletteRadius),
+            14.0,
+            "{mode}: palette radius overridden"
+        );
+        assert_eq!(
+            themed.length(LengthToken::PaletteWidth),
+            640.0,
+            "{mode}: palette width overridden"
+        );
+        assert_eq!(
+            themed.length(LengthToken::PaletteRowHeight),
+            36.0,
+            "{mode}: palette row height overridden"
+        );
+        assert_base_roles_untouched(&themed, &base, mode);
+    }
+}
+
+#[test]
+fn palette_contrast_checks_text_on_surface_and_selected_row() {
+    let bad_surface = layer(
+        "bad-surface",
+        &[
+            (Token::Color(ColorToken::PaletteSurface), "#18181b"),
+            (Token::Color(ColorToken::PaletteText), "#27272a"),
+        ],
+    );
+    let themed = Theme::new(Mode::Light).with(bad_surface);
+    let has_surface_warning = themed.warnings().iter().any(|warning| {
+        matches!(
+            warning,
+            Warning::LowContrast {
+                front: ColorToken::PaletteText,
+                back: ColorToken::PaletteSurface,
+                step: 1,
+                minimum,
+                ..
+            } if *minimum == 4.5
+        )
+    });
+    assert!(
+        has_surface_warning,
+        "low contrast between palette text and surface warns: {:?}",
+        themed.warnings()
+    );
+
+    let bad_selected = layer(
+        "bad-selected",
+        &[
+            (Token::Color(ColorToken::PaletteSurface), "#101010"),
+            (Token::Color(ColorToken::PaletteSelectedRow), "#e5e5e5"),
+            (Token::Color(ColorToken::PaletteText), "#ffffff"),
+        ],
+    );
+    let themed = Theme::new(Mode::Dark).with(bad_selected);
+    let has_selected_warning = themed.warnings().iter().any(|warning| {
+        matches!(
+            warning,
+            Warning::LowContrast {
+                front: ColorToken::PaletteText,
+                back: ColorToken::PaletteSelectedRow,
+                step: 1,
+                minimum,
+                ..
+            } if *minimum == 4.5
+        )
+    });
+    assert!(
+        has_selected_warning,
+        "low contrast between palette text and selected row warns: {:?}",
+        themed.warnings()
+    );
+}
+
+#[test]
+fn partial_palette_override_warns_when_inherited_selected_row_clashes() {
+    // Dark palette surface with white text on a Light theme, leaving color.palette-selected-row
+    // to inherit Light mode's pale surface-2 selected row fill.
+    let partial = layer(
+        "dark-palette-on-light",
+        &[
+            (Token::Color(ColorToken::PaletteSurface), "#101014"),
+            (Token::Color(ColorToken::PaletteText), "#ffffff"),
+        ],
+    );
+    let themed = Theme::new(Mode::Light).with(partial);
+    let has_selected_warning = themed.warnings().iter().any(|warning| {
+        matches!(
+            warning,
+            Warning::LowContrast {
+                front: ColorToken::PaletteText,
+                back: ColorToken::PaletteSelectedRow,
+                step: 1,
+                minimum,
+                ..
+            } if *minimum == 4.5
+        )
+    });
+    let has_surface_warning = themed.warnings().iter().any(|warning| {
+        matches!(
+            warning,
+            Warning::LowContrast {
+                front: ColorToken::PaletteText,
+                back: ColorToken::PaletteSurface,
+                ..
+            }
+        )
+    });
+    assert!(
+        has_selected_warning,
+        "omitting color.palette-selected-row on an inverted palette warns on step 1: {:?}",
+        themed.warnings()
+    );
+    assert!(
+        !has_surface_warning,
+        "white text on dark palette surface itself passes contrast: {:?}",
+        themed.warnings()
+    );
 }

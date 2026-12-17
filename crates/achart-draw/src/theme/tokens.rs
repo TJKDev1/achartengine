@@ -158,11 +158,18 @@ pub enum ColorToken {
     HandleFill,
     /// The edge of a selected drawing's handles.
     HandleOutline,
+    /// The command palette's background: [`Surface1`](Self::Surface1) in the base (ADR 0075).
+    PaletteSurface,
+    /// The command palette's selected row fill: [`SelectedRow`](Self::SelectedRow) in the base
+    /// (ADR 0075).
+    PaletteSelectedRow,
+    /// The command palette's text: [`Text`](Self::Text) in the base (ADR 0075).
+    PaletteText,
 }
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 74] = [
         Self::Background,
         Self::Surface1,
         Self::Surface2,
@@ -234,6 +241,9 @@ impl ColorToken {
         Self::DrawingSelected,
         Self::HandleFill,
         Self::HandleOutline,
+        Self::PaletteSurface,
+        Self::PaletteSelectedRow,
+        Self::PaletteText,
     ];
 
     /// The token's name in theme files, such as `color.up`.
@@ -312,6 +322,9 @@ impl ColorToken {
             Self::DrawingSelected => "color.drawing-selected",
             Self::HandleFill => "color.handle-fill",
             Self::HandleOutline => "color.handle-outline",
+            Self::PaletteSurface => "color.palette-surface",
+            Self::PaletteSelectedRow => "color.palette-selected-row",
+            Self::PaletteText => "color.palette-text",
         }
     }
 
@@ -352,7 +365,8 @@ impl ColorToken {
     }
 }
 
-/// A named length of the theme, in pixels: a line width, a font size, a gap or a corner radius.
+/// A named length of the theme, in pixels: a line width, a font size, a gap, a corner radius, or
+/// a palette dimension.
 ///
 /// The base gives both modes the same lengths, the ones below when every knob is 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -393,11 +407,19 @@ pub enum LengthToken {
     MediumRadius,
     /// The corners of popovers and dialogs, 8 pixels.
     LargeRadius,
+    /// The command palette's corner radius: [`LargeRadius`](Self::LargeRadius) in the base
+    /// (ADR 0075).
+    PaletteRadius,
+    /// The command palette's preferred width, 560 pixels in the base (ADR 0075).
+    PaletteWidth,
+    /// The command palette's row height, twice [`TextMd`](Self::TextMd) (24 pixels) in the base
+    /// (ADR 0075).
+    PaletteRowHeight,
 }
 
 impl LengthToken {
     /// Every length token, in the order theme files list them.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::LineWidth,
         Self::ThinLineWidth,
         Self::FocusWidth,
@@ -416,6 +438,9 @@ impl LengthToken {
         Self::SmallRadius,
         Self::MediumRadius,
         Self::LargeRadius,
+        Self::PaletteRadius,
+        Self::PaletteWidth,
+        Self::PaletteRowHeight,
     ];
 
     /// The token's name in theme files, such as `width.line`.
@@ -440,6 +465,9 @@ impl LengthToken {
             Self::SmallRadius => "radius.small",
             Self::MediumRadius => "radius.medium",
             Self::LargeRadius => "radius.large",
+            Self::PaletteRadius => "radius.palette",
+            Self::PaletteWidth => "width.palette",
+            Self::PaletteRowHeight => "height.palette-row",
         }
     }
 

@@ -2,7 +2,7 @@
 //!
 //! The theme keeps these where a `BTreeMap<Token, V>` would do, because each map type compiles to
 //! its own copy of the B-tree's code, 4 to 10 KB of the web build's `.wasm` per value type
-//! (#527), and the 118 tokens are known at compile time. A lookup indexes a `Vec`.
+//! (#527), and the 124 tokens are known at compile time. A lookup indexes a `Vec`.
 
 use alloc::vec::Vec;
 use core::fmt;

@@ -67,7 +67,7 @@ mod ui;
 mod widget;
 
 pub use key::Key;
-pub use ui::{Area, Cursor, Frame, Popover, Response, TextArea, Ui};
+pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
 pub use widget::{
     Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, List, NumberField,
     Rows, Scroll, Stack, Swatch, Text, TextField, TextStyle, Widget,

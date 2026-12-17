@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use achart_draw::semantic::Node;
 use achart_draw::text::Measure;
-use achart_draw::theme::{LengthToken, Lengths};
+use achart_draw::theme::{ColorToken, LengthToken, Lengths};
 use achart_draw::{Command, Rect};
 
 use crate::Key;
@@ -39,12 +39,45 @@ pub struct Ui {
     pub(crate) measures: Measures,
     /// Whether [`view`](Self::view) builds the semantic tree.
     semantic: bool,
+    /// Theme roles used when laying out and drawing widgets.
+    pub(crate) roles: Roles,
     pub(crate) focus: Option<Key>,
     pub(crate) hover: Option<Hover>,
     pub(crate) pressed: Option<Key>,
     pub(crate) open: Option<Open>,
     pub(crate) area: Area,
     pub(crate) cursor: Cursor,
+}
+
+/// Theme roles that [`Ui`] draws and lays out its controls with (ADR 0061, ADR 0075).
+///
+/// [`Default`] uses the standard widget roles (`color.text`, `color.selected-row`,
+/// `color.selected-row-text`, and the default control height for [`List`](crate::List) rows).
+/// The command palette replaces them with its own tokens so a theme can restyle the palette
+/// alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Roles {
+    /// Body text, headings, control labels, field text, preedit underlines, and carets.
+    pub text: ColorToken,
+    /// Selected row fill in lists and dropdown popovers, and text field selection highlights.
+    pub selected_row: ColorToken,
+    /// Selected row text in lists and dropdown popovers.
+    pub selected_row_text: ColorToken,
+    /// Optional length token for [`List`](crate::List) row height. `None`, or a non-finite or
+    /// non-positive resolved length, falls back to the default control height (`size.text-md`
+    /// line height plus twice `space.small`).
+    pub row_height: Option<LengthToken>,
+}
+
+impl Default for Roles {
+    fn default() -> Self {
+        Self {
+            text: ColorToken::Text,
+            selected_row: ColorToken::SelectedRow,
+            selected_row_text: ColorToken::SelectedRowText,
+            row_height: None,
+        }
+    }
 }
 
 /// The panel's area as the host's View request gives it.
@@ -203,6 +236,17 @@ impl Ui {
         self.semantic = build;
     }
 
+    /// The theme roles this `Ui` draws and lays out controls with.
+    #[must_use]
+    pub const fn roles(&self) -> Roles {
+        self.roles
+    }
+
+    /// Replaces the theme roles this `Ui` draws and lays out controls with.
+    pub fn set_roles(&mut self, roles: Roles) {
+        self.roles = roles;
+    }
+
     /// Forgets every run of text measured so far, so the next View measures again. A panel
     /// calls it on each Theme message.
     pub fn forget_measures(&mut self) {
@@ -223,7 +267,7 @@ impl Ui {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
         measures.begin_view();
-        let ctx = Ctx::new(lengths, measure, &measures);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
         let laid = self.lay_out(ctx, root);
         let look = self.look();
         let popover = self
@@ -254,6 +298,7 @@ impl Ui {
             focus: self.focus.filter(|_| self.area.focused),
             hover: self.hover,
             open: self.open.filter(|_| self.area.focused),
+            roles: self.roles,
         }
     }
 

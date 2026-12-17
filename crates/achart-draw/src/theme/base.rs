@@ -70,7 +70,7 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
             "mix({knob.canvas}, {knob.ink}, 0.16 * {knob.contrast})",
             "mix({knob.canvas}, {knob.ink}, 0.28 * {knob.contrast})",
         ),
-        ColorToken::Chrome => "{color.surface-1}",
+        ColorToken::Chrome | ColorToken::PaletteSurface => "{color.surface-1}",
         ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
         ColorToken::Grid => by_mode(
             mode,
@@ -111,7 +111,8 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         ColorToken::SelectedRowText
         | ColorToken::SelectedOptionText
         | ColorToken::SelectedOptionUnderline
-        | ColorToken::LastPrice => "{color.text}",
+        | ColorToken::LastPrice
+        | ColorToken::PaletteText => "{color.text}",
         ColorToken::LastPriceUp | ColorToken::LastPriceDown => "{color.last-price}",
         ColorToken::Accent | ColorToken::Series1 => by_mode(mode, "#2962ff", "#5b8cff"),
         ColorToken::Focus
@@ -181,6 +182,9 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         // Nothing is drawn behind neutral areas such as a volume profile, so they take twice the
         // opacity of the other fills.
         ColorToken::NeutralFill => "alpha({color.neutral}, 2 * {knob.fill-opacity})",
+        // References `color.selected-row` (not `{surface+1}` directly) so overriding
+        // `color.selected-row` propagates to the palette (ADR 0075).
+        ColorToken::PaletteSelectedRow => "{color.selected-row}",
     }
 }
 
@@ -212,6 +216,9 @@ const fn length(token: LengthToken) -> &'static str {
         LengthToken::SmallRadius => "2 * {knob.roundness}",
         LengthToken::MediumRadius => "4 * {knob.roundness}",
         LengthToken::LargeRadius => "8 * {knob.roundness}",
+        LengthToken::PaletteRadius => "{radius.large}",
+        LengthToken::PaletteWidth => "560",
+        LengthToken::PaletteRowHeight => "2 * {size.text-md}",
     }
 }
 

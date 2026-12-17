@@ -79,6 +79,10 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 7] = [
 /// The text of the title bar, on the chrome.
 const ON_CHROME: [ColorToken; 2] = [ColorToken::Text, ColorToken::TextMuted];
 
+/// The surfaces the command palette draws its text on, on step 1 as trust screens sit on
+/// `color.surface-1` (ADR 0075).
+const ON_PALETTE: [ColorToken; 2] = [ColorToken::PaletteSurface, ColorToken::PaletteSelectedRow];
+
 /// One measurement of the check.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Pair {
@@ -140,6 +144,14 @@ pub(super) fn pairs() -> Vec<Pair> {
         pairs.push(Pair {
             front,
             back: ColorToken::Chrome,
+            step: 1,
+            minimum: 4.5,
+        });
+    }
+    for back in ON_PALETTE {
+        pairs.push(Pair {
+            front: ColorToken::PaletteText,
+            back,
             step: 1,
             minimum: 4.5,
         });

@@ -69,7 +69,7 @@ impl Ui {
     ) -> Response<M> {
         let mut measures = core::mem::take(&mut self.measures);
         measures.begin(lengths, measure);
-        let ctx = Ctx::new(lengths, measure, &measures);
+        let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
         let laid = self.lay_out(ctx, root);
         let mut dispatch = Dispatch::new(self, ctx, &laid);
         handle(&mut dispatch);
@@ -165,7 +165,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             self.out.used = true;
             return;
         }
-        let hit = hit(self.laid, point);
+        let hit = hit(self.laid, point, self.ctx.row_height());
         let hover = hit.and_then(|(laid, spot)| laid.widget.key().map(|key| Hover { key, spot }));
         self.set_hover(hover);
         self.out.cursor = hit.map_or(Cursor::Arrow, |(laid, spot)| cursor(laid.widget, spot));
@@ -181,7 +181,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             self.out.redraw = true;
         }
         self.ui.state.end_composing();
-        let hit = hit(self.laid, point);
+        let hit = hit(self.laid, point, self.ctx.row_height());
         if let Some(open) = self.ui.open {
             if let Some(row) = self.popover_row(open.key, point) {
                 self.pick(open.key, row);
@@ -244,7 +244,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return;
         };
         self.out.used = true;
-        let over = hit(self.laid, point).and_then(|(laid, _)| laid.widget.key());
+        let over =
+            hit(self.laid, point, self.ctx.row_height()).and_then(|(laid, _)| laid.widget.key());
         if over != Some(key) {
             return;
         }
@@ -273,16 +274,21 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn wheel(&mut self, wheel: &WheelEvent) {
-        let dy = match wheel.delta {
-            WheelDelta::Lines { y, .. } => y * self.ctx.control_height(),
-            WheelDelta::Pixels { y, .. } => y,
-        };
         let mut path = Vec::new();
         under(self.laid, wheel.point, &mut path);
         for laid in path.into_iter().rev() {
-            if let Some((key, offset, most)) = scrolls(laid)
-                && self.scroll_to(key, offset, (offset - dy).clamp(0.0, most))
-            {
+            let Some(area) = scrolls(laid, self.ctx) else {
+                continue;
+            };
+            let dy = match wheel.delta {
+                WheelDelta::Lines { y, .. } => y * area.step,
+                WheelDelta::Pixels { y, .. } => y,
+            };
+            if self.scroll_to(
+                area.key,
+                area.offset,
+                (area.offset - dy).clamp(0.0, area.most),
+            ) {
                 self.out.used = true;
                 return;
             }
@@ -870,16 +876,18 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         let Some(key) = to else {
             return;
         };
-        if keyboard && let Some((_, _, part)) = self.focused_field() {
-            self.set_caret(
-                key,
-                Caret {
-                    caret: part.text.len(),
-                    anchor: 0,
-                },
-            );
+        if keyboard {
+            if let Some((_, _, part)) = self.focused_field() {
+                self.set_caret(
+                    key,
+                    Caret {
+                        caret: part.text.len(),
+                        anchor: 0,
+                    },
+                );
+            }
+            self.show(key);
         }
-        self.show(key);
     }
 
     /// Scrolls every scroll area around the widget with `key` so it shows with its focus ring.
@@ -910,17 +918,17 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
 
     /// Scrolls a list so row `row` shows.
     fn show_row(&mut self, list: &Laid<'w, M>, row: usize) {
-        let Some((key, offset, _)) = scrolls(list) else {
+        let Some(area) = scrolls(list, self.ctx) else {
             return;
         };
-        let height = self.ctx.control_height();
+        let height = area.step;
         let target = Rect {
-            y: list.rect.y + height * float(row) - offset,
+            y: list.rect.y + height * float(row) - area.offset,
             height,
             ..list.rect
         };
-        let to = reveal(list.rect, target, offset);
-        self.scroll_to(key, offset, to);
+        let to = reveal(list.rect, target, area.offset);
+        self.scroll_to(area.key, area.offset, to);
     }
 
     fn set_hover(&mut self, hover: Option<Hover>) {
@@ -1045,7 +1053,11 @@ fn move_in_list(
 }
 
 /// The widget with a key under `point` that is drawn last, and which part of it.
-fn hit<'l, 'w, M>(laid: &'l Laid<'w, M>, point: Point) -> Option<(&'l Laid<'w, M>, Spot)> {
+fn hit<'l, 'w, M>(
+    laid: &'l Laid<'w, M>,
+    point: Point,
+    row_height: f32,
+) -> Option<(&'l Laid<'w, M>, Spot)> {
     if !contains(laid.rect, point) {
         return None;
     }
@@ -1053,16 +1065,16 @@ fn hit<'l, 'w, M>(laid: &'l Laid<'w, M>, point: Point) -> Option<(&'l Laid<'w, M
         .children
         .iter()
         .rev()
-        .find_map(|child| hit(child, point))
+        .find_map(|child| hit(child, point, row_height))
     {
         return Some(found);
     }
     laid.widget.key()?;
-    Some((laid, spot(laid, point)))
+    Some((laid, spot(laid, point, row_height)))
 }
 
 /// Which part of `laid` is at `point`, which lies in it.
-fn spot<M>(laid: &Laid<'_, M>, point: Point) -> Spot {
+fn spot<M>(laid: &Laid<'_, M>, point: Point, row_height: f32) -> Spot {
     let rect = laid.rect;
     match (laid.widget, &laid.part) {
         (Widget::Segmented(_), Part::Options(widths)) => {
@@ -1076,8 +1088,7 @@ fn spot<M>(laid: &Laid<'_, M>, point: Point) -> Spot {
             Spot::Whole
         }
         (Widget::List(list), Part::Rows { offset, .. }) => {
-            let row = rect.height / float(list.shown.max(1));
-            let index = fits(point.y - rect.y + offset, row);
+            let index = fits(point.y - rect.y + offset, row_height);
             if index < list.rows.len() {
                 Spot::Row {
                     index,
@@ -1129,18 +1140,34 @@ fn under<'l, 'w, M>(laid: &'l Laid<'w, M>, point: Point, path: &mut Vec<&'l Laid
     }
 }
 
-/// A scrolling widget's key, offset and largest offset, or `None` for any other widget.
-fn scrolls<M>(laid: &Laid<'_, M>) -> Option<(Key, f32, f32)> {
+/// What scrolling one widget needs: its key, current offset, largest offset, and pixels per line.
+struct Scrollable {
+    key: Key,
+    offset: f32,
+    most: f32,
+    step: f32,
+}
+
+/// A scrolling widget's key, offset, largest offset and line step, or `None` for any other widget.
+fn scrolls<M>(laid: &Laid<'_, M>, ctx: Ctx<'_>) -> Option<Scrollable> {
     let key = laid.widget.key()?;
     match (laid.widget, &laid.part) {
         (Widget::List(list), Part::Rows { offset, .. }) => {
-            let row = laid.rect.height / float(list.shown.max(1));
+            let row = ctx.row_height();
             let content = row * float(list.rows.len());
-            Some((key, *offset, (content - laid.rect.height).max(0.0)))
+            Some(Scrollable {
+                key,
+                offset: *offset,
+                most: (content - laid.rect.height).max(0.0),
+                step: row,
+            })
         }
-        (Widget::Scroll(_), Part::Scroll { offset, content }) => {
-            Some((key, *offset, (content - laid.rect.height).max(0.0)))
-        }
+        (Widget::Scroll(_), Part::Scroll { offset, content }) => Some(Scrollable {
+            key,
+            offset: *offset,
+            most: (content - laid.rect.height).max(0.0),
+            step: ctx.control_height(),
+        }),
         _ => None,
     }
 }
@@ -1168,12 +1195,13 @@ fn focus_order<M>(laid: &Laid<'_, M>, order: &mut Vec<Key>) {
     }
 }
 
-/// The offset that scrolls `view`, now at `offset`, just far enough for `target` to show: down
-/// to its bottom if it reaches below the view, and up to its top if it starts above it.
+/// The offset that scrolls `view`, now at `offset`, just far enough for `target` to show: up to
+/// its top if it starts above the view, or down to its bottom if it reaches below without pushing
+/// its top past the view's top (so a target taller than `view` aligns its top).
 fn reveal(view: Rect, target: Rect, offset: f32) -> f32 {
-    let up = (view.y - target.y).max(0.0);
-    let down = (target.y + target.height - (view.y + view.height)).max(0.0);
-    if up > 0.0 { offset - up } else { offset + down }
+    let top = target.y - view.y;
+    let bottom = target.y + target.height - (view.y + view.height);
+    offset + bottom.max(0.0).min(top)
 }
 
 fn contains(rect: Rect, point: Point) -> bool {
