@@ -8,6 +8,3 @@
 use achart_sdk::series::Line;
 
 achart_sdk::series_plugin!(Line, id = "chart.line", settings = Line::SETTINGS);
-
-#[cfg(test)]
-mod tests;

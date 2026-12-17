@@ -121,12 +121,21 @@ strip = true
 
 # Several agent worktrees often build at once on one machine. Full debug info makes every
 # compile and link do more work and grows each worktree's target/ by gigabytes. Line tables keep
-# file and line numbers in panics and backtraces; a debugger shows no local variables, so set
-# `CARGO_PROFILE_DEV_DEBUG=true` for a session that needs them.
+# file and line numbers in panics and backtraces for workspace crates; a debugger shows no local
+# variables, so set `CARGO_PROFILE_DEV_DEBUG=true` for a session that needs them.
 [profile.dev]
 debug = "line-tables-only"
 
-# Tests that run plugins spend most of their time in Cranelift compiling the plugins' debug
+# External dependencies and build scripts rarely need debug info during local test runs. Leaving
+# it off shrinks third-party rlibs, unpacked object files and test binary symbol tables while
+# workspace crates keep line tables.
+[profile.dev.package."*"]
+debug = 0
+
+[profile.dev.build-override]
+debug = 0
+
+# Tests that run plugins spend most of their time in Cranelift compiling the plugins' test
 # builds, and an unoptimized Cranelift is about ten times slower. Optimizing wasmtime and its
 # compiler took achart-desktop's tests from 72-132 s to 12 s, which every mutant in it waits for
 # in CI's mutants job. Debug assertions stay on, and the plugins' own builds are unchanged.

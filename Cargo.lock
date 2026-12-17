@@ -160,6 +160,9 @@ dependencies = [
  "achart-core",
  "achart-host",
  "achart-indicators",
+ "achart-market-series",
+ "achart-sdk",
+ "achart-sources",
  "achart-view",
  "hmac",
  "sha2 0.11.3",
@@ -206,7 +209,6 @@ dependencies = [
 name = "achart-plugin-candles"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-market-series",
  "achart-sdk",
 ]
@@ -216,7 +218,6 @@ name = "achart-plugin-ema"
 version = "0.0.0"
 dependencies = [
  "achart-abi",
- "achart-host-wasmtime",
  "achart-indicators",
  "achart-sdk",
 ]
@@ -225,7 +226,6 @@ dependencies = [
 name = "achart-plugin-line"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-sdk",
 ]
 
@@ -234,7 +234,6 @@ name = "achart-plugin-sma"
 version = "0.0.0"
 dependencies = [
  "achart-abi",
- "achart-host-wasmtime",
  "achart-indicators",
  "achart-sdk",
 ]
@@ -243,7 +242,6 @@ dependencies = [
 name = "achart-plugin-trendline"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-sdk",
  "achart-tools",
 ]
@@ -283,7 +281,6 @@ dependencies = [
 name = "achart-test-plugin-bar-replay"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-sdk",
  "achart-transforms",
 ]
@@ -332,7 +329,6 @@ dependencies = [
 name = "achart-test-plugin-histogram"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-sdk",
 ]
 
@@ -381,7 +377,6 @@ dependencies = [
 name = "achart-test-plugin-random-walk"
 version = "0.0.0"
 dependencies = [
- "achart-host-wasmtime",
  "achart-sdk",
  "achart-sources",
 ]

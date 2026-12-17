@@ -93,6 +93,17 @@ fn described(kind: &str) -> NodeDescription {
 /// The target that plugins are built for.
 const TARGET: &str = "wasm32-unknown-unknown";
 
+/// The Cargo profile [`build`] defines via `--config` for test plugins, so neither this
+/// workspace nor downstream ones need a `[profile.test-plugin]` table in `Cargo.toml`.
+const TEST_PLUGIN_PROFILE: &str = "test-plugin";
+const TEST_PLUGIN_PROFILE_CONFIG: [&str; 5] = [
+    "profile.test-plugin.inherits=\"dev\"",
+    "profile.test-plugin.opt-level=1",
+    "profile.test-plugin.debug=0",
+    "profile.test-plugin.incremental=false",
+    "profile.test-plugin.strip=\"symbols\"",
+];
+
 /// Fuel for instantiating the plugin, which runs its start function, if it has one, before the
 /// node sets the fuel for each request.
 const START_FUEL: u64 = 1_000_000;
@@ -120,8 +131,9 @@ macro_rules! build_plugin {
 /// Builds `package` for `wasm32-unknown-unknown` and returns its module.
 ///
 /// `dir` is any directory in the package's workspace, and `cargo` is the cargo to run. Each
-/// package is built once per test run, with the `dev` profile. The module is found by the
-/// package's name, so its library must not set `[lib] name`.
+/// package is built once per test run, with the `test-plugin` profile (inheriting `dev` with
+/// debug assertions on, `opt-level = 1`, no debug info or incremental cache, and stripped
+/// symbols). The module is found by the package's name, so its library must not set `[lib] name`.
 ///
 /// The build goes to `target/test-plugins` in the workspace, because the `cargo test` running
 /// the tests holds the lock on the workspace's own target directory.
@@ -140,10 +152,26 @@ pub fn build(cargo: &str, dir: &str, package: &str) -> Result<Vec<u8>, String> {
         return Ok(wasm.clone());
     }
     let target_dir = workspace_dir(cargo, dir)?.join("target/test-plugins");
-    let status = Command::new(cargo)
-        .args(["build", "--locked", "--target", TARGET, "-p", package])
+    let mut command = Command::new(cargo);
+    command.args([
+        "build",
+        "--locked",
+        "--profile",
+        TEST_PLUGIN_PROFILE,
+        "--target",
+        TARGET,
+        "-p",
+        package,
+    ]);
+    for entry in TEST_PLUGIN_PROFILE_CONFIG {
+        command.args(["--config", entry]);
+    }
+    // `CARGO_INCREMENTAL=1` in the environment (such as CI's mutants job) overrides the profile's
+    // `incremental = false`, so clear it for the plugin build.
+    let status = command
         .arg("--target-dir")
         .arg(&target_dir)
+        .env("CARGO_INCREMENTAL", "0")
         .current_dir(dir)
         .status()
         .map_err(|error| format!("couldn't run cargo: {error}"))?;
@@ -152,7 +180,10 @@ pub fn build(cargo: &str, dir: &str, package: &str) -> Result<Vec<u8>, String> {
             "building `{package}` for {TARGET} failed; see cargo's output above"
         ));
     }
-    let file = format!("{TARGET}/debug/{}.wasm", package.replace('-', "_"));
+    let file = format!(
+        "{TARGET}/{TEST_PLUGIN_PROFILE}/{}.wasm",
+        package.replace('-', "_")
+    );
     let wasm = fs::read(target_dir.join(&file))
         .map_err(|error| format!("couldn't read {file}: {error}"))?;
     built.insert(package.into(), wasm.clone());
