@@ -190,8 +190,8 @@ pub enum HostEdit {
         /// The layer's key.
         key: Vec<u8>,
     },
-    /// [`Graph::app_edit`](crate::Graph::app_edit) recorded an app edit, or an undo or a redo
-    /// handed one to the app. The graph keeps it only in its history.
+    /// [`Graph::app_edit`](crate::Graph::app_edit) recorded an app edit, or an undo, a redo or
+    /// an abandon handed one to the app. The graph keeps it only in its history.
     App(AppEdit),
     /// [`Graph::add_series`](crate::Graph::add_series) added a series, or an undo or a redo put
     /// a removed one back.

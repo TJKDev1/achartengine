@@ -377,7 +377,8 @@ impl Windows {
                 Ok((key, node))
             }
             Err(error) => {
-                // Taking back a window's add builds no node, so it can't fail.
+                // Taking back a window's add builds no node and records no app edit, so it
+                // can't fail and leaves nothing for the app to apply.
                 let _taken_back = host.with_factory(|graph, factory| graph.abandon_group(factory));
                 Err(error)
             }
