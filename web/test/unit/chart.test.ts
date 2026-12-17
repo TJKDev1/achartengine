@@ -34,6 +34,7 @@ class FakeEngine {
   readonly removedNodes: number[] = [];
   readonly removedSeries: number[] = [];
   readonly indicators: { kind: string; input: number; settings: SettingList }[] = [];
+  measureCacheClears = 0;
   freed = 0;
 
   onAddFeed?: ((id: number) => RawEvent[]) | undefined;
@@ -44,6 +45,7 @@ class FakeEngine {
   onSetSize?: ((width: number, height: number) => void) | undefined;
   onSetTheme?: ((names: string[], texts: string[]) => RawWarning[]) | undefined;
   onSetRange?: ((from: number, to: number) => RawEvent[]) | undefined;
+  onClearMeasureCache?: (() => void) | undefined;
   onDraw?: ((ratio: number) => RawEvent[]) | undefined;
   onPointer?: (() => Reaction) | undefined;
   onFree?: (() => void) | undefined;
@@ -138,6 +140,11 @@ class FakeEngine {
 
   key(): Reaction {
     return [false, []];
+  }
+
+  clearMeasureCache(): void {
+    this.measureCacheClears += 1;
+    this.onClearMeasureCache?.();
   }
 
   draw(_context: CanvasRenderingContext2D, ratio: number): RawEvent[] {
@@ -456,6 +463,15 @@ test("a fault in draw, resize or media listeners detaches DOM, emits error once 
         dom.target?.pointer("move", 0, 10, 10, 0);
       },
     },
+    {
+      name: "fontsLoaded trap",
+      trigger: (engine, dom) => {
+        engine.onClearMeasureCache = () => {
+          throw new WebAssembly.RuntimeError("unreachable");
+        };
+        dom.target?.fontsLoaded();
+      },
+    },
   ];
 
   for (const { name, trigger } of triggerCases) {
@@ -515,6 +531,46 @@ test("initial media preferences apply in constructor, and colorScheme only rebui
   assert.deepEqual(engine.modes, ["light", "light"], "system mode picks up updated light scheme");
   dom.target?.colorScheme(true);
   assert.deepEqual(engine.modes, ["light", "light", "dark"], "system mode reacts live to colorScheme");
+});
+
+test("fontsLoaded clears the measure cache before scheduling a redraw and skips destroyed charts", () => {
+  const order: string[] = [];
+  const engine = new FakeEngine();
+  engine.onClearMeasureCache = () => {
+    order.push("clearMeasureCache");
+  };
+  let target: DomTarget | null = null;
+  const bind: DomBinder = (_canvas, givenTarget) => {
+    target = givenTarget;
+    return {
+      dark: false,
+      reduced: false,
+      requestFrame() {
+        order.push("requestFrame");
+      },
+      cancelFrame() {},
+      detach() {},
+    };
+  };
+  const { chart } = createHarness({ engine, bind });
+  assert.ok(target !== null, "DOM target bound");
+
+  (target as DomTarget).fontsLoaded();
+  assert.deepEqual(
+    order,
+    ["clearMeasureCache", "requestFrame"],
+    "clears cached measurements before requesting a redraw",
+  );
+  assert.equal(engine.measureCacheClears, 1, "cleared once");
+
+  chart.destroy();
+  (target as DomTarget).fontsLoaded();
+  assert.deepEqual(
+    order,
+    ["clearMeasureCache", "requestFrame"],
+    "destroyed chart ignores fontsLoaded",
+  );
+  assert.equal(engine.measureCacheClears, 1, "still cleared once after destroy");
 });
 
 test("setRange covers local time zone offsets for the requested span", () => {

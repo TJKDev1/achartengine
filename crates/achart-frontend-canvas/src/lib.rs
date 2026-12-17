@@ -28,7 +28,7 @@ mod measure;
 mod painter;
 mod recorder;
 
-pub use measure::CanvasMeasure;
+pub use measure::{CachedMeasure, CanvasMeasure, MeasureCache};
 pub use recorder::{Call, Recorder};
 
 use achart_draw::Command;

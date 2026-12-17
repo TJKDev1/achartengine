@@ -344,12 +344,18 @@ export class LiteChart implements Chart {
   }
 
   /**
-   * A web font finished loading, so text measures and draws differently. #528 adds the engine
-   * call that clears its cache of text measurements, which goes here before the redraw.
+   * A web font finished loading, so text measures and draws differently: drops the cached
+   * measurements and schedules a redraw.
    */
   #fontsLoaded(): void {
-    if (this.#live() !== null) {
+    if (this.#live() === null) {
+      return;
+    }
+    try {
+      this.#call((engine) => engine.clearMeasureCache());
       this.#dom.requestFrame();
+    } catch (thrown) {
+      this.#reportListenerError(thrown);
     }
   }
 

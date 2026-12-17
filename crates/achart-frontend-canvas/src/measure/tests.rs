@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, Kind, Layer, Theme, Value, WeightToken};
 
-use super::{CanvasMeasure, MAX_KEPT};
+use super::{CanvasMeasure, MAX_KEPT, MeasureCache};
 use crate::Call::{MeasureText, SetFont};
 use crate::{Call, Recorder, TextSize};
 
@@ -175,4 +175,122 @@ fn a_line_never_reaches_less_than_0() {
     };
     let metrics = CanvasMeasure::new(recorder, Theme::default()).measure(&run("a"));
     assert_eq!((metrics.ascent, metrics.descent), (0.0, 0.0));
+}
+
+#[test]
+fn generation_advances_on_clear_and_theme_change() {
+    let mut measure = measure();
+    assert_eq!(measure.generation(), 0, "starts at 0");
+    measure.clear();
+    assert_eq!(measure.generation(), 1, "clear advances generation");
+    measure.set_theme(Theme::default());
+    assert_eq!(measure.generation(), 2, "set_theme advances generation");
+}
+
+/// A recorder whose characters are `width` pixels wide on a line of `ascent` and `descent`.
+fn recorder_of(width: f64, ascent: f64, descent: f64) -> Recorder {
+    Recorder {
+        char_size: TextSize {
+            width,
+            ascent,
+            descent,
+        },
+        ..Recorder::default()
+    }
+}
+
+#[test]
+fn a_measure_cache_reuses_results_across_borrowed_canvases_until_cleared() {
+    let mut cache = MeasureCache::new();
+    assert!(cache.is_empty(), "starts empty");
+    assert_eq!(cache.len(), 0, "zero entries");
+    assert_eq!(cache.generation(), 0, "starts at generation 0");
+
+    let theme = Theme::default();
+    let mut narrow = recorder_of(7.0, 9.0, 3.0);
+    let first = {
+        let measurer = cache.measurer(&mut narrow, &theme);
+        assert_eq!(measurer.generation(), 0, "measurer starts at generation 0");
+        measurer.measure(&run("100.00"))
+    };
+    assert_eq!(first.advance, 42.0, "6 chars at 7px each");
+    assert_eq!((first.ascent, first.descent), (9.0, 3.0), "font line");
+    assert!(!narrow.calls.is_empty(), "measured on the canvas");
+    assert_eq!(cache.len(), 1, "one cached entry");
+    assert!(!cache.is_empty(), "no longer empty");
+
+    let mut wide = recorder_of(12.0, 14.0, 4.0);
+    let cached = cache.measurer(&mut wide, &theme).measure(&run("100.00"));
+    assert_eq!(cached, first, "reuses the cached metrics");
+    assert_eq!(wide.calls, [], "cache hit makes no canvas calls");
+
+    let mono = Run {
+        font: FontToken::Mono.into(),
+        ..run("100.00")
+    };
+    let mono_metrics = cache.measurer(&mut wide, &theme).measure(&mono);
+    assert_eq!(mono_metrics.advance, 72.0, "other font measures freshly");
+    assert_eq!(cache.len(), 2, "keyed by font and text");
+
+    cache.clear();
+    assert!(cache.is_empty(), "cleared");
+    assert_eq!(cache.generation(), 1, "clear advances generation");
+    wide.calls.clear();
+    {
+        let measurer = cache.measurer(&mut wide, &theme);
+        assert_eq!(measurer.generation(), 1, "measurer reports generation");
+        let after = measurer.measure(&run("100.00"));
+        assert_eq!(after.advance, 72.0, "remeasured on the wider font");
+        assert_eq!((after.ascent, after.descent), (14.0, 4.0), "new line");
+    }
+    assert!(
+        !wide.calls.is_empty(),
+        "remeasuring after clear calls the canvas"
+    );
+    assert_eq!(cache.len(), 1, "only the newly measured entry is kept");
+}
+
+#[test]
+fn a_measure_cache_ignores_non_drawable_sizes() {
+    let mut cache = MeasureCache::new();
+    let theme = Theme::default();
+    let mut recorder = recorder_of(7.0, 9.0, 3.0);
+    for bad_size in [0.0, -10.0, f32::NAN, f32::INFINITY] {
+        let bad = Run {
+            size: bad_size,
+            ..run("100.00")
+        };
+        assert_eq!(
+            cache.measurer(&mut recorder, &theme).measure(&bad),
+            Metrics::default(),
+            "non-drawable size {bad_size}"
+        );
+    }
+    assert_eq!(recorder.calls, [], "bad sizes make no canvas calls");
+    assert!(cache.is_empty(), "bad sizes aren't cached");
+}
+
+#[test]
+fn a_measure_cache_forgets_entries_past_the_limit() {
+    let mut cache = MeasureCache::new();
+    let theme = Theme::default();
+    let mut recorder = Recorder {
+        char_size: TextSize {
+            width: 7.0,
+            ascent: 9.0,
+            descent: 3.0,
+        },
+        ..Recorder::default()
+    };
+    {
+        let measurer = cache.measurer(&mut recorder, &theme);
+        for number in 0..MAX_KEPT {
+            let text = format!("{number}");
+            measurer.measure(&run(&text));
+        }
+    }
+    assert_eq!(cache.len(), MAX_KEPT, "kept up to the cap");
+    let extra = cache.measurer(&mut recorder, &theme).measure(&run("extra"));
+    assert_eq!(extra.advance, 35.0, "5 chars at 7px");
+    assert_eq!(cache.len(), 1, "previous entries dropped past the cap");
 }

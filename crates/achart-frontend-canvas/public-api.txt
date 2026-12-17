@@ -62,6 +62,21 @@ impl core::marker::Unpin for achart_frontend_canvas::LineCap
 impl core::marker::UnsafeUnpin for achart_frontend_canvas::LineCap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::LineCap
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::LineCap
+pub struct achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C: core::fmt::Debug> core::fmt::Debug for achart_frontend_canvas::CachedMeasure<'a, C>
+pub fn achart_frontend_canvas::CachedMeasure<'a, C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<C: achart_frontend_canvas::Canvas2d> achart_draw::text::Measure for achart_frontend_canvas::CachedMeasure<'_, C>
+pub fn achart_frontend_canvas::CachedMeasure<'_, C>::generation(&self) -> u64
+pub fn achart_frontend_canvas::CachedMeasure<'_, C>::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
+impl<'a, C> core::marker::Forget for achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C> !core::marker::Freeze for achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C> core::marker::Move for achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C> core::marker::Send for achart_frontend_canvas::CachedMeasure<'a, C> where core::cell::RefCell<&'a mut C>: core::marker::Send
+impl<'a, C> !core::marker::Sync for achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C> core::marker::Unpin for achart_frontend_canvas::CachedMeasure<'a, C> where core::cell::RefCell<&'a mut C>: core::marker::Unpin
+impl<'a, C> core::marker::UnsafeUnpin for achart_frontend_canvas::CachedMeasure<'a, C> where core::cell::RefCell<&'a mut C>: core::marker::UnsafeUnpin
+impl<'a, C> !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::CachedMeasure<'a, C>
+impl<'a, C> !core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::CachedMeasure<'a, C>
 pub struct achart_frontend_canvas::CanvasMeasure<C>
 impl<C: achart_frontend_canvas::Canvas2d> achart_frontend_canvas::CanvasMeasure<C>
 pub fn achart_frontend_canvas::CanvasMeasure<C>::canvas_mut(&mut self) -> &mut C
@@ -69,6 +84,7 @@ pub fn achart_frontend_canvas::CanvasMeasure<C>::clear(&mut self)
 pub fn achart_frontend_canvas::CanvasMeasure<C>::new(C, achart_draw::theme::Theme) -> Self
 pub fn achart_frontend_canvas::CanvasMeasure<C>::set_theme(&mut self, achart_draw::theme::Theme)
 impl<C: achart_frontend_canvas::Canvas2d> achart_draw::text::Measure for achart_frontend_canvas::CanvasMeasure<C>
+pub fn achart_frontend_canvas::CanvasMeasure<C>::generation(&self) -> u64
 pub fn achart_frontend_canvas::CanvasMeasure<C>::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
 impl<C: core::fmt::Debug> core::fmt::Debug for achart_frontend_canvas::CanvasMeasure<C>
 pub fn achart_frontend_canvas::CanvasMeasure<C>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -81,6 +97,29 @@ impl<C> core::marker::Unpin for achart_frontend_canvas::CanvasMeasure<C> where c
 impl<C> core::marker::UnsafeUnpin for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::marker::UnsafeUnpin
 impl<C> !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::CanvasMeasure<C>
 impl<C> core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::CanvasMeasure<C> where core::cell::RefCell<C>: core::panic::unwind_safe::UnwindSafe
+pub struct achart_frontend_canvas::MeasureCache
+impl achart_frontend_canvas::MeasureCache
+pub fn achart_frontend_canvas::MeasureCache::clear(&mut self)
+pub const fn achart_frontend_canvas::MeasureCache::generation(&self) -> u64
+pub const fn achart_frontend_canvas::MeasureCache::is_empty(&self) -> bool
+pub const fn achart_frontend_canvas::MeasureCache::len(&self) -> usize
+pub fn achart_frontend_canvas::MeasureCache::measurer<'a, C: achart_frontend_canvas::Canvas2d>(&'a mut self, &'a mut C, &'a achart_draw::theme::Theme) -> achart_frontend_canvas::CachedMeasure<'a, C>
+pub const fn achart_frontend_canvas::MeasureCache::new() -> Self
+impl core::clone::Clone for achart_frontend_canvas::MeasureCache
+pub fn achart_frontend_canvas::MeasureCache::clone(&self) -> Self
+impl core::default::Default for achart_frontend_canvas::MeasureCache
+pub fn achart_frontend_canvas::MeasureCache::default() -> Self
+impl core::fmt::Debug for achart_frontend_canvas::MeasureCache
+pub fn achart_frontend_canvas::MeasureCache::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_canvas::MeasureCache
+impl core::marker::Freeze for achart_frontend_canvas::MeasureCache
+impl core::marker::Move for achart_frontend_canvas::MeasureCache
+impl core::marker::Send for achart_frontend_canvas::MeasureCache
+impl core::marker::Sync for achart_frontend_canvas::MeasureCache
+impl core::marker::Unpin for achart_frontend_canvas::MeasureCache
+impl core::marker::UnsafeUnpin for achart_frontend_canvas::MeasureCache
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::MeasureCache
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::MeasureCache
 pub struct achart_frontend_canvas::Recorder
 pub achart_frontend_canvas::Recorder::calls: alloc::vec::Vec<achart_frontend_canvas::Call>
 pub achart_frontend_canvas::Recorder::char_size: achart_frontend_canvas::TextSize
