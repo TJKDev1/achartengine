@@ -43,7 +43,7 @@ impl Session {
             queue,
             older_asked: None,
         };
-        self.feeds.insert(id, feed);
+        self.feeds.push((id, feed));
         let mut events = self.step(now);
         events.extend(self.older_events());
         Ok((id, events))
@@ -162,7 +162,7 @@ impl Session {
         if !self.graph.remove(node) {
             return Err(WebError::NoSuchNode(node));
         }
-        self.feeds.remove(&node);
+        self.feeds.retain(|(id, _)| *id != node);
         Ok(self.step(now))
     }
 
@@ -258,7 +258,7 @@ impl Session {
         rows: &Rows<'_>,
         now: f64,
     ) -> Result<Vec<Event>, WebError> {
-        let Some(state) = self.feeds.get(&feed) else {
+        let Some(state) = self.feed(feed) else {
             return Err(WebError::NoSuchFeed(feed));
         };
         let given = feed::dataset_of(state.schema, rows)?;

@@ -63,7 +63,7 @@ impl Session {
             return Vec::new();
         };
         let mut events = Vec::new();
-        for (&node, feed) in &mut self.feeds {
+        for &mut (node, ref mut feed) in &mut self.feeds {
             let Some(dataset) = self.graph.output(node.output(0)) else {
                 continue;
             };
