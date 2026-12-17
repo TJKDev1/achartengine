@@ -22,6 +22,8 @@
 //! calls that need I/O fail with [`ErrorKind::Failed`].
 
 use core::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
+use core::cell::RefCell;
 use core::fmt;
 use core::marker::PhantomData;
 
@@ -255,23 +257,51 @@ fn malformed(message: String) -> HostError {
     }
 }
 
-/// Sends an encoded host call and returns the host's encoded answer.
-#[cfg(target_arch = "wasm32")]
-fn send(request: &[u8]) -> Result<Vec<u8>, HostError> {
-    crate::export::call_host(request).ok_or_else(|| HostError {
-        kind: ErrorKind::Failed,
-        message: "the plugin had no memory left for the host call, or the host gave no answer"
-            .into(),
-    })
+#[cfg(not(target_arch = "wasm32"))]
+type NativeHandler = Box<dyn FnMut(&[u8]) -> Result<Vec<u8>, HostError>>;
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    /// Active native test host for this thread while a harness call is running.
+    static NATIVE_HOST: RefCell<Option<NativeHandler>> = const { RefCell::new(None) };
 }
 
-/// Natively there's no host to send the call to.
 #[cfg(not(target_arch = "wasm32"))]
-fn send(_request: &[u8]) -> Result<Vec<u8>, HostError> {
-    Err(HostError {
-        kind: ErrorKind::Failed,
-        message: "there's no host when a plugin runs natively".into(),
-    })
+struct RestoreNativeHost(Option<NativeHandler>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for RestoreNativeHost {
+    fn drop(&mut self) {
+        NATIVE_HOST.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+
+/// Runs `run` with `handler` answering host calls on this thread, restoring any previous handler
+/// when `run` returns or unwinds.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn with_native_host<R>(
+    handler: impl FnMut(&[u8]) -> Result<Vec<u8>, HostError> + 'static,
+    run: impl FnOnce() -> R,
+) -> R {
+    let previous = NATIVE_HOST.with(|slot| slot.borrow_mut().replace(Box::new(handler)));
+    let _restore = RestoreNativeHost(previous);
+    run()
+}
+
+#[cfg(target_arch = "wasm32")]
+use crate::export::call_host as send;
+
+/// Natively there's no host to send the call to unless a test harness installed one.
+#[cfg(not(target_arch = "wasm32"))]
+fn send(request: &[u8]) -> Result<Vec<u8>, HostError> {
+    let mut active = RestoreNativeHost(NATIVE_HOST.with(|slot| slot.borrow_mut().take()));
+    let Some(handler) = active.0.as_mut() else {
+        return Err(HostError {
+            kind: ErrorKind::Failed,
+            message: "there's no host when a plugin runs natively".into(),
+        });
+    };
+    handler(request)
 }
 
 #[cfg(test)]

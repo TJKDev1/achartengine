@@ -9,10 +9,11 @@ exclude_re = [
   # Sources, catalogs, the web host's feeds and the visitor, panel and form test plugins have no
   # inputs, so replacing `inputs` with `vec![]` returns the same empty list and no test can tell.
   # Add a node here only when its `inputs` is `Vec::new()`.
-  "<impl Node for (Bars|Clicker|Counter|CsvBars|FeedNode|Fetcher|Form|History|Listener|Logger|Marker|RandomWalk|Rows|Script|Symbols|Visitor|Walk)>::inputs",
-  # Sinks, the visitor test plugin and the catalog test plugin's catalog (`Symbols`) have no
-  # outputs, so replacing `outputs` with `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
-  "<impl Node for (AlertSink|Symbols|Visitor)>::outputs",
+  "<impl Node for (Bars|Clicker|Counter|CsvBars|FeedNode|Fetcher|Form|History|Listener|Logger|Marker|NoteNode|PaletteProvider|RandomWalk|Rows|Script|Symbols|Visitor|Walk)>::inputs",
+  # Sinks, the visitor test plugin, the catalog test plugin's catalog (`Symbols`), and the palette
+  # test plugin's provider (`PaletteProvider`) have no outputs, so replacing `outputs` with
+  # `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
+  "<impl Node for (AlertSink|PaletteProvider|Symbols|Visitor)>::outputs",
   # `achart_ui::Rows::key`'s default is `None`, which is what the mutant returns.
   "replace Rows::key -> Option<Key> with None",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another
@@ -27,15 +28,12 @@ exclude_re = [
   # `ignore_infallible` and `ignore_infallible_value` (achart-abi's `write.rs`) take results whose
   # error can't exist, so their bodies do nothing.
   'replace ignore_infallible(_value)? with \(\)',
-  # The SDK's host-call path builds only for wasm32, and cargo-mutants runs the mutated crate's
-  # tests natively, where it doesn't exist. The logger test plugin
-  # (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build, and the counter test
-  # plugin (`test-plugins/counter`) reads the answers to its storage calls through it, and checks
-  # that a dropped token makes the host forget its call. Natively `send` only fails, which
-  # `natively_storage_calls_fail` checks, so `forget` does too.
+  # The SDK's wasm32 host-call bridge (`call_host` and `unpack`) builds only for wasm32, and
+  # cargo-mutants runs the mutated crate's tests natively, where it doesn't exist. The logger test
+  # plugin (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build, and the counter
+  # test plugin (`test-plugins/counter`) reads the answers to its storage calls through it and
+  # checks that a dropped token makes the host forget its call.
   'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
-  'achart-sdk/src/host\.rs:.* (log|send|forget)( |$)',
-  'achart-sdk/src/host\.rs:.* <impl Drop for Token<T>>::drop',
   # Natively the host measures nothing, so `Measurer::measure` gives `Metrics::default()` with or
   # without its body. The panel test plugin (`test-plugins/panel`) measures through it in a wasm
   # build and checks the layout against a native measurer to the bit, and `within`, which keeps

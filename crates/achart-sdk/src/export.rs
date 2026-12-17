@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::ptr;
 use std::slice;
 
+use achart_abi::{ErrorKind, HostError};
 use achart_series::Series;
 use achart_tools::Tool;
 
@@ -150,11 +151,16 @@ unsafe extern "C" {
     fn host_call(ptr: u32, len: u32) -> u64;
 }
 
-/// Sends a host call and returns the host's answer, or `None` if memory is exhausted.
-pub(crate) fn call_host(request: &[u8]) -> Option<Vec<u8>> {
+/// Sends a host call and returns the host's answer, or an error if memory is exhausted or the host
+/// gave no answer.
+pub(crate) fn call_host(request: &[u8]) -> Result<Vec<u8>, HostError> {
     let request = into_buffer(request);
     if request == 0 {
-        return None;
+        return Err(HostError {
+            kind: ErrorKind::Failed,
+            message: "the plugin had no memory left for the host call, or the host gave no answer"
+                .into(),
+        });
     }
     let (ptr, len) = unpack(request);
     // SAFETY: the request is in a buffer from `alloc`, which the host takes over and frees.
@@ -163,7 +169,11 @@ pub(crate) fn call_host(request: &[u8]) -> Option<Vec<u8>> {
     // A host answers in a buffer from `alloc`, and 0 is never one. Reading at 0 would be
     // undefined behaviour, so a host that broke the ABI gets no answer read.
     if ptr == 0 {
-        return None;
+        return Err(HostError {
+            kind: ErrorKind::Failed,
+            message: "the plugin had no memory left for the host call, or the host gave no answer"
+                .into(),
+        });
     }
     // SAFETY: the host wrote its answer, `len` bytes at `ptr`, into a buffer from `alloc`.
     let bytes =
@@ -173,7 +183,7 @@ pub(crate) fn call_host(request: &[u8]) -> Option<Vec<u8>> {
     unsafe {
         free(ptr, len);
     }
-    Some(answer)
+    Ok(answer)
 }
 
 /// Splits `ptr << 32 | len` into its halves.

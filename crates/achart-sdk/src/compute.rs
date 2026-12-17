@@ -1,5 +1,6 @@
-//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages, or a
-//! source's catalog behind `InitCatalog` and Update (ADR 0067).
+//! A compute plugin: a node behind the ABI's Init, Update and `OutputsFor` messages, a
+//! source's catalog behind `InitCatalog` and Update (ADR 0067), or a palette provider behind
+//! `InitPalette` and Update (ADR 0075).
 
 use core::fmt;
 
@@ -16,8 +17,9 @@ pub(crate) type MakeNode<N> = Box<dyn Fn(&Settings) -> Result<Box<N>, String>>;
 /// [`compute_plugin!`](crate::compute_plugin) keeps one for the exports. A plugin's tests can
 /// make their own and send it requests encoded with `achart-abi`.
 ///
-/// The node is the one Init builds, or the source's catalog that `InitCatalog` builds, which
-/// has no ports and serves the [`catalog`](crate::catalog) contract in its updates.
+/// The node is the one Init builds, the source's catalog that `InitCatalog` builds, or the
+/// palette provider that `InitPalette` builds. Catalogs and palette providers have no ports and
+/// serve their contracts in their updates.
 pub struct ComputePlugin {
     state: NodeState<dyn Node>,
 }
@@ -38,6 +40,19 @@ impl ComputePlugin {
         Self {
             state: NodeState {
                 make_catalog: Some(boxed(make)),
+                ..self.state
+            },
+        }
+    }
+
+    /// The same plugin, whose palette provider `make` builds from the settings in `InitPalette`.
+    /// The palette provider is a node with no ports, which serves the [`palette`](crate::palette)
+    /// contracts (ADR 0075).
+    #[must_use]
+    pub fn with_palette<P: Node + 'static>(self, make: fn(&Settings) -> Result<P, String>) -> Self {
+        Self {
+            state: NodeState {
+                make_palette: Some(boxed(make)),
                 ..self.state
             },
         }
@@ -72,6 +87,8 @@ pub(crate) struct NodeState<N: ?Sized> {
     make: MakeNode<N>,
     /// Builds the source's catalog from the settings in `InitCatalog`, if the plugin has one.
     make_catalog: Option<MakeNode<N>>,
+    /// Builds the palette provider from the settings in `InitPalette`, if the plugin has one.
+    make_palette: Option<MakeNode<N>>,
     /// The node, once Init has built it.
     node: Option<Box<N>>,
     /// The plugin's copy of each input, kept by applying the changes. `None` until the input's
@@ -85,6 +102,7 @@ impl<N: ?Sized + Node> NodeState<N> {
         Self {
             make,
             make_catalog: None,
+            make_palette: None,
             node: None,
             inputs: Vec::new(),
         }
@@ -127,8 +145,11 @@ impl<N: ?Sized + Node> NodeState<N> {
             Request::InitCatalog {
                 abi_version,
                 settings,
-            } => self.init_catalog(abi_version, &settings),
-            Request::InitPalette { .. } => Err("the plugin has no palette provider".into()),
+            } => self.init_portless(abi_version, &settings, Portless::Catalog),
+            Request::InitPalette {
+                abi_version,
+                settings,
+            } => self.init_portless(abi_version, &settings, Portless::Palette),
             Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
                 Err("a compute plugin doesn't answer the tool messages".into())
             }
@@ -159,21 +180,36 @@ impl<N: ?Sized + Node> NodeState<N> {
         Ok(ports)
     }
 
-    /// Handles `InitCatalog`: builds the source's catalog and answers that it has no ports.
-    fn init_catalog(&mut self, abi_version: u32, settings: &[u8]) -> Result<Response, String> {
+    /// Handles `InitCatalog` and `InitPalette`: builds the portless instance and answers that it
+    /// has no ports.
+    fn init_portless(
+        &mut self,
+        abi_version: u32,
+        settings: &[u8],
+        kind: Portless,
+    ) -> Result<Response, String> {
         check_abi_version(abi_version)?;
-        // A catalog has no orders grant, whatever an earlier Init in this instance said.
+        // A catalog or palette instance has no orders grant, whatever an earlier Init said.
         crate::host::set_granted_orders(None);
-        let make = self
-            .make_catalog
-            .as_ref()
-            .ok_or("the plugin has no catalog")?;
-        let catalog = make(&decode_settings(settings)?)?;
-        if !catalog.inputs().is_empty() || !catalog.outputs().is_empty() {
-            return Err("a catalog has no ports".into());
+        let (builder, missing, has_ports) = match kind {
+            Portless::Catalog => (
+                self.make_catalog.as_ref(),
+                "the plugin has no catalog",
+                "a catalog has no ports",
+            ),
+            Portless::Palette => (
+                self.make_palette.as_ref(),
+                "the plugin has no palette provider",
+                "a palette provider has no ports",
+            ),
+        };
+        let make = builder.ok_or(missing)?;
+        let instance = make(&decode_settings(settings)?)?;
+        if !instance.inputs().is_empty() || !instance.outputs().is_empty() {
+            return Err(has_ports.into());
         }
         self.inputs = Vec::new();
-        self.node = Some(catalog);
+        self.node = Some(instance);
         Ok(Response::Ports {
             inputs: Vec::new(),
             outputs: Vec::new(),
@@ -244,6 +280,13 @@ fn check_abi_version(abi_version: u32) -> Result<(), String> {
 
 pub(crate) fn decode_settings(settings: &[u8]) -> Result<Settings, String> {
     Settings::decode(settings).map_err(|error| format!("couldn't decode the settings: {error}"))
+}
+
+/// Which portless instance `InitCatalog` or `InitPalette` builds.
+#[derive(Clone, Copy)]
+enum Portless {
+    Catalog,
+    Palette,
 }
 
 /// What an Update request says about the step, which the node reads from its [`Context`].

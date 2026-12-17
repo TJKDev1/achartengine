@@ -616,14 +616,189 @@ fn a_catalog_has_no_orders_grant() {
     assert_eq!(crate::host::orders(), None, "after InitCatalog");
 }
 
+fn init_palette(settings: &Settings) -> Vec<u8> {
+    encode_init_palette(&settings.encode().unwrap()).unwrap()
+}
+
+/// A palette provider with no ports, whose updates fail with its `prefix` setting so a test
+/// can tell it ran and what it was built with.
+#[derive(Debug)]
+struct Provider {
+    prefix: String,
+}
+
+impl Node for Provider {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Err(NodeError {
+            message: format!("answering {}", self.prefix),
+        })
+    }
+}
+
+fn make_provider(settings: &Settings) -> Result<Provider, String> {
+    Ok(Provider {
+        prefix: settings.str("prefix")?.into(),
+    })
+}
+
+/// A node with no inputs and one output, which can't be a palette provider either.
+#[derive(Debug)]
+struct Emits;
+
+impl Node for Emits {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![report(&[]).schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![Vec::new()])
+    }
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`with_palette` takes a function that can refuse the settings"
+)]
+fn make_emits(_settings: &Settings) -> Result<Emits, String> {
+    Ok(Emits)
+}
+
 #[test]
-fn a_compute_plugin_without_a_palette_provider_refuses_init_palette() {
-    let mut plugin = ComputePlugin::new(make);
+fn init_palette_builds_the_provider_and_updates_reach_it() {
+    let mut plugin = ComputePlugin::new(make)
+        .with_catalog(make_catalog)
+        .with_palette(make_provider);
     assert_eq!(
-        answer(&mut plugin, &encode_init_palette(&[0x80]).unwrap()),
-        error("the plugin has no palette provider"),
-        "InitPalette without a palette provider"
+        answer(
+            &mut plugin,
+            &init_palette(&Settings::new().with("prefix", "notes"))
+        ),
+        Response::Ports {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+        },
+        "no ports"
     );
+    assert_eq!(
+        update(&mut plugin, &Rng::new(1), &[]),
+        error("answering notes"),
+        "the palette provider updates with no inputs"
+    );
+
+    let mut catalog = ComputePlugin::new(make)
+        .with_catalog(make_catalog)
+        .with_palette(make_provider);
+    answer(
+        &mut catalog,
+        &init_catalog(&Settings::new().with("market", "spot")),
+    );
+    assert_eq!(
+        update(&mut catalog, &Rng::new(1), &[]),
+        error("listing spot"),
+        "InitCatalog still builds the catalog alongside a palette provider"
+    );
+
+    let mut node = ComputePlugin::new(make).with_palette(make_provider);
+    answer(&mut node, &init(&Settings::new()));
+    assert_eq!(
+        update(&mut node, &Rng::new(1), &[]),
+        error("the node has 2 inputs, but the update has changes for 0"),
+        "Init still builds the node alongside a palette provider"
+    );
+}
+
+#[test]
+fn init_palette_refuses_missing_provider_ports_bad_settings_and_other_abi_versions() {
+    let other_version = Request::InitPalette {
+        abi_version: ABI_VERSION + 1,
+        settings: Settings::new().with("prefix", "notes").encode().unwrap(),
+    };
+    let cases = [
+        (
+            "no palette provider",
+            ComputePlugin::new(make),
+            init_palette(&Settings::new()),
+            "the plugin has no palette provider".into(),
+        ),
+        (
+            "a provider with inputs and outputs",
+            ComputePlugin::new(make).with_palette(make),
+            init_palette(&Settings::new()),
+            "a palette provider has no ports".into(),
+        ),
+        (
+            "a provider with an input",
+            ComputePlugin::new(make).with_palette(make_watcher),
+            init_palette(&Settings::new()),
+            "a palette provider has no ports".into(),
+        ),
+        (
+            "a provider with an output",
+            ComputePlugin::new(make).with_palette(make_emits),
+            init_palette(&Settings::new()),
+            "a palette provider has no ports".into(),
+        ),
+        (
+            "the provider's error",
+            ComputePlugin::new(make).with_palette(make_provider),
+            init_palette(&Settings::new()),
+            "the setting `prefix` is missing".into(),
+        ),
+        (
+            "settings that don't decode",
+            ComputePlugin::new(make).with_palette(make_provider),
+            encode_init_palette(b"").unwrap(),
+            "couldn't decode the settings: expected settings: a map at byte 0".into(),
+        ),
+        (
+            "another ABI version",
+            ComputePlugin::new(make).with_palette(make_provider),
+            other_version.encode().unwrap(),
+            format!(
+                "built for ABI version {ABI_VERSION}, but the host speaks {}",
+                ABI_VERSION + 1
+            ),
+        ),
+    ];
+    for (case, mut plugin, request, message) in cases {
+        assert_eq!(answer(&mut plugin, &request), error(&message), "{case}");
+        assert_eq!(
+            update(&mut plugin, &Rng::new(1), &[]),
+            error("Update came before Init"),
+            "{case}: nothing was built"
+        );
+    }
+}
+
+#[test]
+fn a_palette_provider_has_no_orders_grant() {
+    let mut plugin = ComputePlugin::new(make).with_palette(make_provider);
+    let live = encode_init(&Settings::new().encode().unwrap(), Some(Orders::Live)).unwrap();
+    answer(&mut plugin, &live);
+    assert_eq!(crate::host::orders(), Some(Orders::Live), "after Init");
+    let notes = init_palette(&Settings::new().with("prefix", "notes"));
+    answer(&mut plugin, &notes);
+    assert_eq!(crate::host::orders(), None, "after InitPalette");
 }
 
 #[test]

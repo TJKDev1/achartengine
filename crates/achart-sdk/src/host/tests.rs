@@ -1,13 +1,19 @@
 use core::marker::PhantomData;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use achart_abi::shell::ShellCall;
-use achart_abi::{CallResult, CallValue};
+use achart_abi::{CallResult, CallValue, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
+use achart_draw::text::{Metrics, Run};
+use achart_draw::theme::{FontToken, WeightToken};
+use achart_draw::{Font, Weight};
 use achart_view::{Direction, Place};
 
 use super::{
     ErrorKind, HostError, HttpMethod, SecretPlace, SecretUse, SocketEvent, Token, bus, command,
-    net, results, service, shell, storage,
+    log, measure_text, net, results, service, shell, storage, with_native_host,
 };
 
 /// A token for call `id`, as `start` makes when the host answers Pending. Each test runs on
@@ -109,6 +115,11 @@ fn a_dropped_token_throws_its_result_away() {
         results::take(2),
         None,
         "an arrived result goes with its token"
+    );
+    assert_eq!(
+        results::arrive(vec![ok(2, &())]),
+        Err("no host call is waiting for result 2".into()),
+        "a dropped token whose result already arrived isn't abandoned"
     );
 }
 
@@ -583,7 +594,7 @@ fn natively_text_isnt_measured() {
         weight: Weight::Token(WeightToken::Text),
     };
     assert_eq!(
-        super::measure_text(&run),
+        measure_text(&run),
         Err(failed("there's no host when a plugin runs natively"))
     );
     assert_eq!(super::Measurer.measure(&run), Metrics::default());
@@ -629,4 +640,203 @@ fn natively_shell_calls_fail_whatever_they_answer() {
     ] {
         assert_eq!(shell::call(call), Err(no_host.clone()), "{call:?}");
     }
+}
+
+#[test]
+fn native_host_sends_log_and_forget() {
+    let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen_in = Rc::clone(&seen);
+    with_native_host(
+        move |raw| {
+            let request = HostRequest::decode(raw)?;
+            if let HostRequest::Log { level, message } = request {
+                seen_in.borrow_mut().push(format!("{level:?}:{message}"));
+                return Ok(HostResponse::Done.encode().unwrap());
+            }
+            if let HostRequest::Forget { id } = request {
+                return match id {
+                    50 => Ok(HostResponse::Done.encode().unwrap()),
+                    51 => Ok(HostResponse::Error(failed("refused")).encode().unwrap()),
+                    52 => Ok(vec![0xc1]),
+                    other => panic!("unexpected forget id: {other}"),
+                };
+            }
+            panic!("unexpected host request: {request:?}");
+        },
+        || {
+            log(LogLevel::Warn, "heads up");
+            assert!(super::forget(50), "Done counts as forgotten");
+            assert!(!super::forget(51), "Error doesn't count as forgotten");
+            assert!(!super::forget(52), "undecodable answer isn't forgotten");
+
+            drop(token::<()>(50));
+            assert!(
+                results::arrive(vec![ok(50, &())]).is_err(),
+                "forgotten token isn't kept in abandoned table"
+            );
+            drop(token::<()>(51));
+            assert_eq!(
+                results::arrive(vec![ok(51, &())]),
+                Ok(()),
+                "unforgotten token falls back to throwing its result away"
+            );
+        },
+    );
+    assert_eq!(
+        *seen.borrow(),
+        vec![String::from("Warn:heads up")],
+        "log reached native host"
+    );
+}
+
+fn with_reply<R>(raw_reply: Vec<u8>, run: impl FnOnce() -> R) -> R {
+    with_native_host(move |_raw| Ok(raw_reply.clone()), run)
+}
+
+#[test]
+fn native_host_checks_pending_and_finish_responses() {
+    let done = HostResponse::Done.encode().unwrap();
+    let value = HostResponse::Value(Vec::new()).encode().unwrap();
+    let pending = HostResponse::Pending { id: 9 }.encode().unwrap();
+
+    assert_eq!(
+        with_reply(done.clone(), || storage::get("k"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "start_pending rejects Done"
+    );
+    assert_eq!(
+        with_reply(value.clone(), || storage::get("k"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "start_pending rejects Value"
+    );
+    assert_eq!(
+        with_reply(vec![0xc1], || storage::get("k"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "ask rejects corrupt host response"
+    );
+    assert_eq!(
+        with_reply(pending, || bus::publish("p", b""))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "finish rejects Pending"
+    );
+    assert_eq!(
+        with_reply(value, || bus::publish("p", b""))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "finish rejects Value"
+    );
+    assert_eq!(
+        with_reply(done, || bus::publish("p", b"")),
+        Ok(()),
+        "finish accepts Done"
+    );
+}
+
+#[test]
+fn native_host_checks_value_responses() {
+    let run = Run {
+        content: "ok",
+        size: 12.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    let metrics_reply = HostResponse::Value(
+        Metrics {
+            advance: 7.0,
+            ..Metrics::default()
+        }
+        .encode()
+        .unwrap(),
+    )
+    .encode()
+    .unwrap();
+    assert!(
+        with_reply(metrics_reply, || measure_text(&run))
+            .unwrap()
+            .advance
+            .to_bits()
+            == 7.0_f32.to_bits(),
+        "value decodes valid Metrics"
+    );
+    assert_eq!(
+        with_reply(HostResponse::Value(vec![0xc1]).encode().unwrap(), || {
+            measure_text(&run)
+        })
+        .unwrap_err()
+        .kind,
+        ErrorKind::Malformed,
+        "value rejects corrupt value bytes"
+    );
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(failed("no font")).encode().unwrap(),
+            || { measure_text(&run) }
+        )
+        .unwrap_err()
+        .message,
+        "no font",
+        "value forwards host error"
+    );
+    assert_eq!(
+        with_reply(HostResponse::Done.encode().unwrap(), || measure_text(&run))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Malformed,
+        "value rejects Done"
+    );
+}
+
+#[test]
+fn send_and_with_native_host_restore_handler_after_panic() {
+    let mut calls = 0_u32;
+    with_native_host(
+        move |_raw| {
+            calls += 1;
+            assert!(calls != 1, "handler panics on first call");
+            Ok(HostResponse::Done.encode().unwrap())
+        },
+        || {
+            let panicked = std::panic::catch_unwind(|| bus::publish("first", b""));
+            assert!(panicked.is_err(), "first call panics inside handler");
+            assert_eq!(
+                bus::publish("second", b""),
+                Ok(()),
+                "send's drop guard restored the native host handler after panic"
+            );
+
+            let nested = std::panic::catch_unwind(|| {
+                with_native_host(
+                    |_raw| Ok(HostResponse::Error(failed("inner")).encode().unwrap()),
+                    || {
+                        assert_eq!(
+                            bus::publish("inner", b"").unwrap_err().message,
+                            "inner",
+                            "inner handler overrides outer"
+                        );
+                        panic!("inner panic");
+                    },
+                );
+            });
+            assert!(nested.is_err(), "nested closure panicked");
+            assert_eq!(
+                bus::publish("after-inner", b""),
+                Ok(()),
+                "with_native_host restored the outer handler after unwind"
+            );
+        },
+    );
+    assert_eq!(
+        bus::publish("outside", b""),
+        Err(failed("there's no host when a plugin runs natively")),
+        "with_native_host cleared the handler on exit"
+    );
 }

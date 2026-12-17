@@ -367,6 +367,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-palette"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-panel"
 version = "0.0.0"
 dependencies = [
