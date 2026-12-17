@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use achart_core::{Column, ColumnValues, Dataset};
+use achart_core::{ColumnValues, Dataset};
 
 use crate::viewport::Viewport;
 
@@ -71,20 +71,47 @@ impl SeriesFit<'_> {
     /// histogram's base of 0 doesn't count there.
     #[must_use]
     pub fn extent(&self, viewport: &Viewport, scale: AxisScale) -> Option<(f64, f64)> {
-        let inputs: Vec<&Dataset> = self.inputs.iter().copied().collect::<Option<_>>()?;
-        let main = inputs.first()?;
-        let drawn = inputs.iter().all(|input| input.row_count() > 0)
-            && !rows_in_view(main, viewport).is_empty();
-        if !drawn {
+        let mut main = None;
+        for input in self.inputs {
+            let dataset = (*input)?;
+            if dataset.row_count() == 0 {
+                return None;
+            }
+            if main.is_none() {
+                main = Some(dataset);
+            }
+        }
+        if rows_in_view(main?, viewport).is_empty() {
             return None;
         }
-        let columns = self.fit.columns.iter().filter_map(|fitted| {
-            let dataset = inputs.get(fitted.input)?;
-            let column = dataset.column(&fitted.column)?;
-            Some(values(column, rows_in_view(dataset, viewport)))
-        });
-        let values = columns.flatten().chain(self.fit.include.iter().copied());
-        extent_of(values.filter(|&value| scale.places(value)))
+        let mut bounds: Option<(f64, f64)> = None;
+        let mut include = |value: f64| {
+            if value.is_finite() && scale.places(value) {
+                bounds = Some(match bounds {
+                    Some((low, high)) => (low.min(value), high.max(value)),
+                    None => (value, value),
+                });
+            }
+        };
+        for fitted in &self.fit.columns {
+            let Some(dataset) = self.inputs.get(fitted.input).copied().flatten() else {
+                continue;
+            };
+            let Some(column) = dataset.column(&fitted.column) else {
+                continue;
+            };
+            for row in rows_in_view(dataset, viewport) {
+                if column.is_valid(row)
+                    && let Some(value) = number(&column.values, row)
+                {
+                    include(value);
+                }
+            }
+        }
+        for &value in &self.fit.include {
+            include(value);
+        }
+        bounds
     }
 }
 
@@ -114,13 +141,6 @@ fn rows_in_view(dataset: &Dataset, viewport: &Viewport) -> Range<usize> {
     }
 }
 
-/// The values of `column` in `rows` that the column holds, as `f64`. A column of anything but
-/// numbers has none.
-fn values(column: &Column, rows: Range<usize>) -> impl Iterator<Item = f64> + '_ {
-    rows.filter(|&row| column.is_valid(row))
-        .filter_map(|row| number(&column.values, row))
-}
-
 /// The number in `row` of `values`, or `None` if it holds no number there.
 #[expect(
     clippy::cast_precision_loss,
@@ -136,11 +156,16 @@ fn number(values: &ColumnValues, row: usize) -> Option<f64> {
 
 /// The lowest and the highest finite value of `values`, or `None` if there is none.
 pub(crate) fn extent_of(values: impl Iterator<Item = f64>) -> Option<(f64, f64)> {
-    let mut finite = values.filter(|value| value.is_finite());
-    let first = finite.next()?;
-    Some(finite.fold((first, first), |(low, high), value| {
-        (low.min(value), high.max(value))
-    }))
+    let mut bounds: Option<(f64, f64)> = None;
+    for value in values {
+        if value.is_finite() {
+            bounds = Some(match bounds {
+                Some((low, high)) => (low.min(value), high.max(value)),
+                None => (value, value),
+            });
+        }
+    }
+    bounds
 }
 
 #[cfg(test)]

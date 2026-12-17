@@ -116,20 +116,59 @@ fn month_text(locale: &Locale, date: Date) -> String {
 
 /// `date` in the locale's order, separator and padding.
 fn date_text(locale: &Locale, date: Date) -> String {
-    let Date { year, month, day } = date;
-    let (month, day) = if locale.pad_day_and_month {
-        (format!("{month:02}"), format!("{day:02}"))
-    } else {
-        (format!("{month}"), format!("{day}"))
-    };
-    let year = format!("{year:04}");
-    let parts = match locale.date_order {
-        DateOrder::YearMonthDay => [year, month, day],
-        DateOrder::MonthDayYear => [month, day, year],
-        DateOrder::DayMonthYear => [day, month, year],
-    };
-    let separator = String::from(locale.date_separator);
-    parts.join(&separator)
+    let mut out = String::with_capacity(12);
+    let sep = locale.date_separator;
+    let width = if locale.pad_day_and_month { 2 } else { 1 };
+    match locale.date_order {
+        DateOrder::YearMonthDay => {
+            push_int(&mut out, date.year, 4);
+            out.push(sep);
+            push_int(&mut out, date.month, width);
+            out.push(sep);
+            push_int(&mut out, date.day, width);
+        }
+        DateOrder::MonthDayYear => {
+            push_int(&mut out, date.month, width);
+            out.push(sep);
+            push_int(&mut out, date.day, width);
+            out.push(sep);
+            push_int(&mut out, date.year, 4);
+        }
+        DateOrder::DayMonthYear => {
+            push_int(&mut out, date.day, width);
+            out.push(sep);
+            push_int(&mut out, date.month, width);
+            out.push(sep);
+            push_int(&mut out, date.year, 4);
+        }
+    }
+    out
+}
+
+fn push_int(out: &mut String, value: i64, width: usize) {
+    let mut digits = [b'0'; 20];
+    let mut len = 0;
+    let mut rem = value.unsigned_abs();
+    loop {
+        if let Some(slot) = digits.get_mut(len) {
+            *slot = b'0' + u8::try_from(rem % 10).unwrap_or(0);
+            len += 1;
+        }
+        rem /= 10;
+        if rem == 0 {
+            break;
+        }
+    }
+    let sign_len = usize::from(value < 0);
+    if value < 0 {
+        out.push('-');
+    }
+    for _ in (len + sign_len)..width {
+        out.push('0');
+    }
+    for &byte in digits.get(..len).unwrap_or_default().iter().rev() {
+        out.push(char::from(byte));
+    }
 }
 
 /// The time of day `time_of_day` nanoseconds after midnight, down to `precision`.

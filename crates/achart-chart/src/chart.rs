@@ -1008,24 +1008,26 @@ impl ChartView {
             let Some(paint) = bound.legend.first().map(|value| value.paint) else {
                 continue;
             };
-            let parts: Vec<String> = bound
-                .legend
-                .iter()
-                .map(|value| {
-                    let text = placed
-                        .inputs
-                        .get(value.input)
-                        .and_then(|&port| graph.output(port))
-                        .map_or_else(
-                            || self.locale.number(None, &NumberFormat::default()),
-                            |dataset| self.value_text(dataset, &value.column, row.crosshair),
-                        );
-                    alloc::format!("{} {text}", value.label)
-                })
-                .collect();
+            let mut content = String::new();
+            for value in &bound.legend {
+                if !content.is_empty() {
+                    content.push(' ');
+                }
+                let text = placed
+                    .inputs
+                    .get(value.input)
+                    .and_then(|&port| graph.output(port))
+                    .map_or_else(
+                        || self.locale.number(None, &NumberFormat::default()),
+                        |dataset| self.value_text(dataset, &value.column, row.crosshair),
+                    );
+                content.push_str(&value.label);
+                content.push(' ');
+                content.push_str(&text);
+            }
             lines.push(Command::Text {
                 origin,
-                content: parts.join(" "),
+                content,
                 size: LABEL_SIZE,
                 color: paint,
                 font: FontToken::Ui.into(),

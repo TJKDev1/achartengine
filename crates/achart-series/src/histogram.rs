@@ -250,42 +250,59 @@ fn histogram_drawn(
     };
     let columns = Columns::in_view(times, x);
     let width = bar_width(columns.spacing(), style.bar_fraction);
-    let bars = columns
-        .rows()
-        .iter()
-        .cloned()
-        .flat_map(|column| tallest(column.filter_map(candidate), style.base))
-        .filter_map(|bar| {
-            let center = to_f32(x.pixel_of(*times.get(bar.row)?));
-            center.is_finite().then_some((center, bar))
-        });
     let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
-    for (center, bar) in bars {
-        let rect = Rect {
-            x: center - width / 2.0,
-            y: bar.top.min(base),
-            width,
-            height: (bar.top - base).abs(),
-        };
-        if let Some(shapes) = shapes.as_deref_mut() {
-            shapes.push(RowShape {
-                row: bar.row,
-                shape: Shape::Rect(rect),
-            });
-        }
-        match bar.group {
-            Group::AboveOrUp => above_or_up.push(rect),
-            Group::BelowOrDown => below_or_down.push(rect),
+    for column in columns.rows() {
+        for bar in column_tallest(column.clone(), &candidate, style.base)
+            .into_iter()
+            .flatten()
+        {
+            let Some(&time) = times.get(bar.row) else {
+                continue;
+            };
+            let center = to_f32(x.pixel_of(time));
+            if !center.is_finite() {
+                continue;
+            }
+            let rect = Rect {
+                x: center - width / 2.0,
+                y: bar.top.min(base),
+                width,
+                height: (bar.top - base).abs(),
+            };
+            if let Some(shapes) = shapes.as_deref_mut() {
+                shapes.push(RowShape {
+                    row: bar.row,
+                    shape: Shape::Rect(rect),
+                });
+            }
+            match bar.group {
+                Group::AboveOrUp => above_or_up.push(rect),
+                Group::BelowOrDown => below_or_down.push(rect),
+            }
         }
     }
-    let commands = [
-        (above_or_up, colors.above_or_up),
-        (below_or_down, colors.below_or_down),
-    ]
-    .into_iter()
-    .filter(|(rects, _)| !rects.is_empty())
-    .map(|(rects, color)| Command::FillRects { color, rects });
-    Ok(commands.collect())
+    Ok(fill_commands(above_or_up, below_or_down, &colors))
+}
+
+fn fill_commands(
+    above_or_up: Vec<Rect>,
+    below_or_down: Vec<Rect>,
+    colors: &GroupColors,
+) -> Vec<Command> {
+    let mut commands = Vec::new();
+    if !above_or_up.is_empty() {
+        commands.push(Command::FillRects {
+            color: colors.above_or_up,
+            rects: above_or_up,
+        });
+    }
+    if !below_or_down.is_empty() {
+        commands.push(Command::FillRects {
+            color: colors.below_or_down,
+            rects: below_or_down,
+        });
+    }
+    commands
 }
 
 /// A bar [`histogram`] can draw, with the row and value it came from.
@@ -302,25 +319,30 @@ struct HistogramBar {
 /// reaching lowest under it, in row order. Bars between them would be hidden behind them, so a
 /// column draws at most two bars however many rows it holds. Of bars that tie, the first is
 /// kept.
-fn tallest(
-    mut bars: impl Iterator<Item = HistogramBar>,
+fn column_tallest(
+    rows: core::ops::Range<usize>,
+    candidate: &impl Fn(usize) -> Option<HistogramBar>,
     base: f64,
-) -> impl Iterator<Item = HistogramBar> {
-    let (low, high) = bars.next().map_or((None, None), |first| {
-        let (low, high) = bars.fold((first, first), |(low, high), bar| {
-            (
-                if bar.value < low.value { bar } else { low },
-                if bar.value > high.value { bar } else { high },
-            )
-        });
-        (Some(low), Some(high))
-    });
-    let mut pair = [
-        low.filter(|low| low.value < base),
-        high.filter(|high| high.value >= base),
-    ];
-    pair.sort_by_key(|bar| bar.map(|bar| bar.row));
-    pair.into_iter().flatten()
+) -> [Option<HistogramBar>; 2] {
+    let mut low: Option<HistogramBar> = None;
+    let mut high: Option<HistogramBar> = None;
+    for row in rows {
+        let Some(bar) = candidate(row) else {
+            continue;
+        };
+        if low.is_none_or(|cur| bar.value < cur.value) {
+            low = Some(bar);
+        }
+        if high.is_none_or(|cur| bar.value > cur.value) {
+            high = Some(bar);
+        }
+    }
+    let low = low.filter(|bar| bar.value < base);
+    let high = high.filter(|bar| bar.value >= base);
+    match (low, high) {
+        (Some(a), Some(b)) if a.row > b.row => [Some(b), Some(a)],
+        pair => [pair.0, pair.1],
+    }
 }
 
 /// The two groups [`histogram`] sorts bars into, each drawn in one colour.

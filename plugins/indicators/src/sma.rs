@@ -119,11 +119,11 @@ impl Sma {
     /// node must give the same averages whatever changes brought the input to where it is, so a
     /// replay or the plugin build matches it to the bit.
     fn average(&self, column: F64Column<'_>, row: usize) -> Option<f64> {
-        // Summing `Option`s gives `None` if any of them is `None`.
-        let sum: Option<f64> = (row..row.saturating_add(self.period))
-            .map(|input_row| column.get(input_row))
-            .sum();
-        Some(sum? / self.divisor)
+        let mut sum = 0.0;
+        for input_row in row..row.saturating_add(self.period) {
+            sum += column.get(input_row)?;
+        }
+        Some(sum / self.divisor)
     }
 
     /// The times of output `rows`: each the time of its window's last input row.

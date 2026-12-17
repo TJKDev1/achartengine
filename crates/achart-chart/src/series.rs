@@ -355,10 +355,13 @@ impl SeriesInstances {
             return None;
         }
         let ports = &running.checked.as_ref()?.ports;
-        let inputs: Vec<&Dataset> = ports
-            .iter()
-            .map(|&port| graph.output(port).filter(|dataset| dataset.row_count() > 0))
-            .collect::<Option<_>>()?;
+        let mut inputs = Vec::with_capacity(ports.len());
+        for &port in ports {
+            let dataset = graph
+                .output(port)
+                .filter(|dataset| dataset.row_count() > 0)?;
+            inputs.push(dataset);
+        }
         let settings = running.draft.as_ref().or(running.bound_with.as_ref())?;
         let instance = running.instance.as_mut()?;
         let started = self.clock.as_ref().map(|clock| clock());
@@ -573,12 +576,17 @@ impl Outputs {
     fn of(graph: &Graph, ports: &[OutputPort]) -> Self {
         Self {
             ports: ports.to_vec(),
-            schemas: ports
-                .iter()
-                .map(|&port| graph.output_schema(port).cloned())
-                .collect(),
+            schemas: output_schemas(graph, ports),
         }
     }
+}
+
+fn output_schemas(graph: &Graph, ports: &[OutputPort]) -> Option<Vec<Schema>> {
+    let mut schemas = Vec::with_capacity(ports.len());
+    for &port in ports {
+        schemas.push(graph.output_schema(port)?.clone());
+    }
+    Some(schemas)
 }
 
 impl Running {
@@ -598,11 +606,7 @@ impl Running {
         let settings = self.draft.as_deref().unwrap_or(&series.settings);
         let mut new_inputs = false;
         if self.bound_with.as_deref() != Some(settings) {
-            let schemas: Option<Vec<Schema>> = series
-                .inputs
-                .iter()
-                .map(|&port| graph.output_schema(port).cloned())
-                .collect();
+            let schemas = output_schemas(graph, &series.inputs);
             let bound = instance
                 .bind(settings, schemas.as_deref().unwrap_or_default())
                 .map_err(|message| problems.push(Problem::Bind(message)))

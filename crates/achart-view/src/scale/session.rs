@@ -173,18 +173,19 @@ impl SessionScale {
         // count can't be known before making them: try longer steps until they fit. The
         // longest step makes at most one tick, so the search ends. Taking at most every step
         // once keeps a mistake in `TimeStep::nanos` from looping forever.
-        let steps = core::iter::successors(Some(TimeStep::at_least(min_step)), |&step| {
+        let mut step = TimeStep::at_least(min_step);
+        for _ in 0..TimeStep::COUNT {
+            let candidates = plan.candidates(step, limit);
+            if candidates.len() <= limit {
+                return plan.label(step, &plan.thin(candidates, min_step, step), locale);
+            }
             let longer = TimeStep::at_least(step.nanos() + 1);
-            (longer != step).then_some(longer)
-        })
-        .take(TimeStep::COUNT);
-        steps
-            .map(|step| (step, plan.candidates(step, limit)))
-            .find(|(_, candidates)| candidates.len() <= limit)
-            .map(|(step, candidates)| {
-                plan.label(step, &plan.thin(candidates, min_step, step), locale)
-            })
-            .unwrap_or_default()
+            if longer == step {
+                break;
+            }
+            step = longer;
+        }
+        Vec::new()
     }
 }
 

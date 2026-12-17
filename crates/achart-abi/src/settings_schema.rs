@@ -368,21 +368,25 @@ impl SettingsSchema {
     /// [`InvalidSettings`], listing every setting that doesn't fit: first the fields' in the
     /// schema's order, then the unknown ones by name.
     pub fn check(&self, settings: &Settings) -> Result<(), InvalidSettings> {
-        let unknown = self.unknown(settings).map(|name| InvalidSetting {
-            name: name.into(),
-            problem: Problem::Unknown,
-        });
-        let invalid: Vec<InvalidSetting> = self
-            .fields()
-            .filter_map(|field| {
-                let problem = field.check(settings.get(&field.name)).err()?;
-                Some(InvalidSetting {
-                    name: field.name.clone(),
-                    problem,
-                })
-            })
-            .chain(unknown)
-            .collect();
+        let mut invalid = Vec::new();
+        for group in &self.groups {
+            for field in &group.fields {
+                if let Err(problem) = field.check(settings.get(&field.name)) {
+                    invalid.push(InvalidSetting {
+                        name: field.name.clone(),
+                        problem,
+                    });
+                }
+            }
+        }
+        for (name, _) in settings.iter() {
+            if self.field(name).is_none() {
+                invalid.push(InvalidSetting {
+                    name: name.into(),
+                    problem: Problem::Unknown,
+                });
+            }
+        }
         if invalid.is_empty() {
             Ok(())
         } else {
