@@ -89,4 +89,35 @@ fn the_const_writer_writes_f64s_as_rmp_does() {
         encode::write_f64(&mut expected, value).unwrap();
         assert_eq!(&writer.bytes[..writer.len], expected, "f64 {value}");
     }
+    let other_nan = f64::from_bits(f64::NAN.to_bits() ^ 1);
+    assert!(other_nan.is_nan(), "still a NaN");
+    let mut writer = ConstWriter::<16>::new();
+    writer.f64(other_nan);
+    let mut expected = Vec::new();
+    encode::write_f64(&mut expected, f64::NAN).unwrap();
+    assert_eq!(
+        &writer.bytes[..writer.len],
+        expected,
+        "non-canonical NaN writes as canonical NaN"
+    );
+}
+
+#[test]
+fn the_const_writer_writes_map_lengths_as_rmp_does() {
+    for len in [0, 15, 16, 0xffff, 0x1_0000, 0xffff_ffff] {
+        let Ok(len_usize) = usize::try_from(len) else {
+            continue;
+        };
+        let mut writer = ConstWriter::<8>::new();
+        writer.map(len_usize);
+        assert!(!writer.too_large, "map of {len} fits u32");
+        let mut expected = Vec::new();
+        encode::write_map_len(&mut expected, len).unwrap();
+        assert_eq!(&writer.bytes[..writer.len], expected, "map of {len}");
+    }
+    if let Ok(over) = usize::try_from(u64::from(u32::MAX) + 1) {
+        let mut writer = ConstWriter::<8>::new();
+        writer.map(over);
+        assert!(writer.too_large, "map past u32::MAX sets too_large");
+    }
 }

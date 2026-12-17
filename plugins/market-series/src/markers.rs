@@ -126,23 +126,18 @@ pub struct Markers;
 
 impl Markers {
     /// The markers' settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[
-            StaticGroup {
-                label: "Inputs",
-                // `labels` decides whether the series reads `text`, so it is an input (ADR 0062).
-                fields: &[StaticField::bool("labels", "Labels", false)],
-            },
-            StaticGroup {
-                label: "Style",
-                fields: &[
-                    StaticField::f64("size", "Size", 8.0, 1.0..=64.0, 1.0),
-                    StaticField::f64("gap", "Gap", 4.0, 0.0..=64.0, 1.0),
-                    StaticField::f64("text_size", "Text size", 12.0, 6.0..=72.0, 1.0),
-                ],
-            },
-        ],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        // `labels` decides whether the series reads `text`, so it is an input (ADR 0062).
+        StaticGroup::inputs("Inputs", &[StaticField::bool("labels", "Labels", false)]),
+        StaticGroup::style(
+            "Style",
+            &[
+                StaticField::f64("size", "Size", 8.0, 1.0..=64.0, 1.0),
+                StaticField::f64("gap", "Gap", 4.0, 0.0..=64.0, 1.0),
+                StaticField::f64("text_size", "Text size", 12.0, 6.0..=72.0, 1.0),
+            ],
+        ),
+    ]);
 }
 
 impl Series for Markers {

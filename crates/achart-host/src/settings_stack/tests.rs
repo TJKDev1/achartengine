@@ -12,15 +12,13 @@ use super::{
 };
 use crate::check_settings;
 
-const RSI: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[
-            StaticField::int("period", "Period", 14, 1..=500, 1),
-            StaticField::f64("level", "Level", 70.0, 0.0..=100.0, 1.0),
-        ],
-    }],
-};
+const RSI: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[
+        StaticField::int("period", "Period", 14, 1..=500, 1),
+        StaticField::f64("level", "Level", 70.0, 0.0..=100.0, 1.0),
+    ],
+)]);
 
 /// RSI's settings at version 2, whose step renamed `length` to `period`.
 fn rsi() -> SettingsSchema {
@@ -271,32 +269,30 @@ fn warnings_go_layer_by_layer_from_the_bottom() {
     );
 }
 
-const KINDS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Style",
-        fields: &[
-            StaticField::choice(
-                "shape",
-                "Shape",
-                "line",
-                &[
-                    StaticChoice {
-                        value: "line",
-                        label: "Line",
-                    },
-                    StaticChoice {
-                        value: "area",
-                        label: "Area",
-                    },
-                ],
-            ),
-            StaticField::colour("colour", "Colour", "#2962ff"),
-            StaticField::line_style("style", "Style", LineStyle::Solid),
-            StaticField::column("column", "Source", "close", &[]),
-            StaticField::text("label", "Label", "MA"),
-        ],
-    }],
-};
+const KINDS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Style",
+    &[
+        StaticField::choice(
+            "shape",
+            "Shape",
+            "line",
+            &[
+                StaticChoice {
+                    value: "line",
+                    label: "Line",
+                },
+                StaticChoice {
+                    value: "area",
+                    label: "Area",
+                },
+            ],
+        ),
+        StaticField::colour("colour", "Colour", "#2962ff"),
+        StaticField::line_style("style", "Style", LineStyle::Solid),
+        StaticField::column("column", "Source", "close", &[]),
+        StaticField::text("label", "Label", "MA"),
+    ],
+)]);
 
 /// Values to try for each field of [`KINDS`]: some fit it, and some don't.
 fn candidates(field: &str) -> Vec<Setting> {

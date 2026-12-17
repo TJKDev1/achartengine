@@ -134,26 +134,24 @@ impl Resolve {
 const VERSION: u32 = 2;
 
 /// An indicator's settings with a field of each common kind.
-const FIELDS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "Inputs",
-            fields: &[
-                StaticField::int("period", "Period", 20, 1..=500, 1),
-                StaticField::f64("level", "Level", 70.0, 0.0..=100.0, 1.0),
-                StaticField::choice("source", "Source", "close", SOURCES),
-                StaticField::bool("smooth", "Smooth", false),
-            ],
-        },
-        StaticGroup {
-            label: "Style",
-            fields: &[
-                StaticField::colour("color", "Colour", "#2962ff"),
-                StaticField::choice("style", "Line", "solid", STYLES),
-            ],
-        },
-    ],
-};
+const FIELDS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Inputs",
+        &[
+            StaticField::int("period", "Period", 20, 1..=500, 1),
+            StaticField::f64("level", "Level", 70.0, 0.0..=100.0, 1.0),
+            StaticField::choice("source", "Source", "close", SOURCES),
+            StaticField::bool("smooth", "Smooth", false),
+        ],
+    ),
+    StaticGroup::style(
+        "Style",
+        &[
+            StaticField::colour("color", "Colour", "#2962ff"),
+            StaticField::choice("style", "Line", "solid", STYLES),
+        ],
+    ),
+]);
 
 const SOURCES: &[StaticChoice] = &[
     StaticChoice {

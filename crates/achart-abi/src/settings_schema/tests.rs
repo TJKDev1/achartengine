@@ -26,28 +26,26 @@ const AVERAGES: &[StaticChoice] = &[
 ];
 
 /// A schema with every kind of field, in two groups.
-const EVERY_KIND: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "Inputs",
-            fields: &[
-                StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-                StaticField::int("period", "Period", 20, 1..=500, 1),
-                StaticField::choice("average", "Average", "simple", AVERAGES),
-                StaticField::f64("offset", "Offset", -0.5, f64::NEG_INFINITY..=1.0, 0.25),
-                StaticField::bool("smooth", "Smooth", true),
-            ],
-        },
-        StaticGroup {
-            label: "Style",
-            fields: &[
-                StaticField::colour("colour", "Colour", "#ff8800"),
-                StaticField::line_style("line", "Line", LineStyle::Dashed),
-                StaticField::text("title", "Title", "MA"),
-            ],
-        },
-    ],
-};
+const EVERY_KIND: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Inputs",
+        &[
+            StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+            StaticField::int("period", "Period", 20, 1..=500, 1),
+            StaticField::choice("average", "Average", "simple", AVERAGES),
+            StaticField::f64("offset", "Offset", -0.5, f64::NEG_INFINITY..=1.0, 0.25),
+            StaticField::bool("smooth", "Smooth", true),
+        ],
+    ),
+    StaticGroup::inputs(
+        "Style",
+        &[
+            StaticField::colour("colour", "Colour", "#ff8800"),
+            StaticField::line_style("line", "Line", LineStyle::Dashed),
+            StaticField::text("title", "Title", "MA"),
+        ],
+    ),
+]);
 
 /// [`EVERY_KIND`]'s defaults.
 fn defaults() -> Settings {
@@ -68,8 +66,8 @@ fn decode(bytes: &[u8]) -> Result<SettingsSchema, DecodeError> {
 
 /// A schema of one group, `G`, holding `fields`.
 fn one_group(fields: &'static [StaticField]) -> StaticSettingsSchema {
-    let groups = Box::leak(Box::new([StaticGroup { label: "G", fields }]));
-    StaticSettingsSchema { groups }
+    let groups = Box::leak(Box::new([StaticGroup::inputs("G", fields)]));
+    StaticSettingsSchema::new(groups)
 }
 
 #[test]
@@ -144,7 +142,7 @@ fn the_sdk_writes_adr_0062s_other_parts_at_their_defaults() {
 
 #[test]
 fn an_empty_schema_is_version_1_with_no_groups_presets_or_steps() {
-    const EMPTY: StaticSettingsSchema = StaticSettingsSchema { groups: &[] };
+    const EMPTY: StaticSettingsSchema = StaticSettingsSchema::EMPTY;
     const BYTES: [u8; 5] = [0x94, 1, 0x90, 0x90, 0x90];
     assert_eq!(encode_static::<5>(&EMPTY), Ok(BYTES));
     assert_eq!(decode(&BYTES), Ok(SettingsSchema::default()));
@@ -288,39 +286,24 @@ const C: StaticField = StaticField::bool("c", "C", false);
 const BROKEN_GROUPS: &[(&str, &[StaticGroup], &str)] = &[
     (
         "an empty group label",
-        &[StaticGroup {
-            label: "",
-            fields: &[B],
-        }],
+        &[StaticGroup::inputs("", &[B])],
         "a group's label must be 1 to 256 bytes",
     ),
     (
         "a group without fields",
-        &[StaticGroup {
-            label: "G",
-            fields: &[],
-        }],
+        &[StaticGroup::inputs("G", &[])],
         "a group must have at least one field",
     ),
     (
         "a name used twice in a group",
-        &[StaticGroup {
-            label: "G",
-            fields: &[B, C, B],
-        }],
+        &[StaticGroup::inputs("G", &[B, C, B])],
         "each setting's name may be used once",
     ),
     (
         "a name used in two groups",
         &[
-            StaticGroup {
-                label: "G",
-                fields: &[B],
-            },
-            StaticGroup {
-                label: "H",
-                fields: &[B],
-            },
+            StaticGroup::inputs("G", &[B]),
+            StaticGroup::inputs("H", &[B]),
         ],
         "each setting's name may be used once",
     ),
@@ -330,24 +313,18 @@ const BROKEN_GROUPS: &[(&str, &[StaticGroup], &str)] = &[
 fn check_refuses_broken_groups_and_names_used_twice() {
     for &(case, groups, message) in BROKEN_GROUPS {
         assert_eq!(
-            check_static(&StaticSettingsSchema { groups }),
+            check_static(&StaticSettingsSchema::new(groups)),
             Err(message),
             "{case}"
         );
     }
     let apart = [
-        StaticGroup {
-            label: "G",
-            fields: &[B],
-        },
-        StaticGroup {
-            label: "H",
-            fields: &[C],
-        },
+        StaticGroup::inputs("G", &[B]),
+        StaticGroup::inputs("H", &[C]),
     ];
     let groups = Box::leak(Box::new(apart));
     assert_eq!(
-        check_static(&StaticSettingsSchema { groups }),
+        check_static(&StaticSettingsSchema::new(groups)),
         Ok(()),
         "two names in two groups"
     );
@@ -383,17 +360,11 @@ fn check_keeps_the_decoders_limits() {
     );
     let (first, second) = bools(MAX_FIELDS + 1).split_at(MAX_FIELDS / 2);
     let groups = Box::leak(Box::new([
-        StaticGroup {
-            label: "G",
-            fields: first,
-        },
-        StaticGroup {
-            label: "H",
-            fields: second,
-        },
+        StaticGroup::inputs("G", first),
+        StaticGroup::inputs("H", second),
     ]));
     assert_eq!(
-        check_static(&StaticSettingsSchema { groups }),
+        check_static(&StaticSettingsSchema::new(groups)),
         Err("a settings schema may have at most 256 fields"),
         "one more, across two groups"
     );
@@ -1064,11 +1035,11 @@ fn check_static_keeps_labels_within_max_label_bytes() {
         }]));
         Box::leak(Box::new([StaticField::choice("c", "C", "a", options)]))
     };
-    let group = |bytes: usize| StaticSettingsSchema {
-        groups: Box::leak(Box::new([StaticGroup {
-            label: label(bytes),
-            fields: field(1),
-        }])),
+    let group = |bytes: usize| {
+        StaticSettingsSchema::new(Box::leak(Box::new([StaticGroup::inputs(
+            label(bytes),
+            field(1),
+        )])))
     };
     assert_eq!(check_static(&one_group(field(MAX_LABEL))), Ok(()));
     assert_eq!(

@@ -42,16 +42,14 @@ fn random_walk(settings: &Settings) -> Result<Walk, String> {
 /// The walk's settings (ADR 0040). [`RandomWalk::new`] takes any positive start and a
 /// volatility below 1, which closed ranges can't say, so the schema asks for a start from 0.01
 /// to a million and a volatility up to 0.99.
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Walk",
-        fields: &[
-            Field::f64("start", "Start", 100.0, 0.01..=1_000_000.0, 1.0),
-            Field::f64("volatility", "Volatility", 0.01, 0.0..=0.99, 0.01),
-            Field::int("bars", "Bars an update", 1, 1..=100_000, 1),
-        ],
-    }],
-};
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Walk",
+    &[
+        Field::f64("start", "Start", 100.0, 0.01..=1_000_000.0, 1.0),
+        Field::f64("volatility", "Volatility", 0.01, 0.0..=0.99, 0.01),
+        Field::int("bars", "Bars an update", 1, 1..=100_000, 1),
+    ],
+)]);
 
 /// The walk: the native one, which makes one bar an update, or a batch of bars an update.
 #[derive(Debug)]

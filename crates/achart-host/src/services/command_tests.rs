@@ -26,15 +26,13 @@ use crate::{
 const MARKER: &str = "test.marker";
 const OTHER: &str = "test.other";
 
-const MARK_AT_PARAMS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Mark",
-        fields: &[
-            StaticField::int("period", "Period", 20, 1..=500, 1),
-            StaticField::text("label", "Label", "default"),
-        ],
-    }],
-};
+const MARK_AT_PARAMS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Mark",
+    &[
+        StaticField::int("period", "Period", 20, 1..=500, 1),
+        StaticField::text("label", "Label", "default"),
+    ],
+)]);
 
 /// What a marker offers: `mark` (in a chart's menu, no parameters), `clear` (no parameters),
 /// and `mark-at` (with parameters).

@@ -114,15 +114,15 @@ use achart_sdk::core::{
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 /// The settings the plugin takes: the column to average and the period.
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Inputs",
-        fields: &[
-            Field::column("column", "Source", "close", &[ColumnType::F64]),
-            Field::int("period", "Period", 20, 1..=500, 1),
-        ],
-    }],
-};
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Inputs",
+    &[
+        Field::column("column", "Source", "close", &[ColumnType::F64]),
+        Field::int("period", "Period", 20, 1..=500, 1)
+            .primary()
+            .with_unit("bars"),
+    ],
+)]);
 
 achart_sdk::compute_plugin!(moving_average, id = "example.sma", settings = SETTINGS);
 

@@ -1,4 +1,4 @@
-use achart_abi::settings_schema::ToSchema;
+use achart_abi::settings_schema::{FieldKind, Importance, ToSchema};
 use achart_abi::{Response, SettingsCodec, encode_init, encode_update};
 use achart_sdk::core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Timestamp};
 use achart_sdk::{ComputePlugin, Settings};
@@ -123,7 +123,14 @@ fn a_new_bar_costs_one_value() {
 
 #[test]
 fn the_default_settings_build_the_ema() {
-    let defaults = SETTINGS.to_schema().defaults();
+    let schema = SETTINGS.to_schema();
+    let period = schema.field("period").expect("period field");
+    assert_eq!(period.importance, Importance::Primary, "period is primary");
+    let FieldKind::Int { unit, .. } = &period.kind else {
+        panic!("period is an integer");
+    };
+    assert_eq!(unit, "bars", "period unit is bars");
+    let defaults = schema.defaults();
     let ema = ema(&defaults).unwrap();
     assert_eq!(
         ema.inputs()[0].columns[0].name,

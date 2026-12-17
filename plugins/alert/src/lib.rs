@@ -159,16 +159,14 @@ fn alert_sink(settings: &Settings) -> Result<AlertSink, String> {
     })
 }
 
-/// The alert's settings, which the host checks and an app shows as a form (ADR 0040).
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Alert",
-        fields: &[
-            Field::text("text", "Text", "Alert"),
-            Field::text("webhook", "Webhook URL", ""),
-        ],
-    }],
-};
+/// The alert's settings, which the host checks and an app shows as a form (ADR 0040, ADR 0062).
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Alert",
+    &[
+        Field::text("text", "Text", "Alert").not_local(),
+        Field::text("webhook", "Webhook URL", "").local(),
+    ],
+)]);
 
 achart_sdk::sink_plugin!(
     alert_sink,

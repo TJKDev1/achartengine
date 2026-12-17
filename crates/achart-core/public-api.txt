@@ -26,13 +26,56 @@ pub const achart_core::calendar::NANOS_PER_DAY: i64
 pub fn achart_core::calendar::date_from_days(i64) -> achart_core::calendar::Date
 pub fn achart_core::calendar::days_from_date(achart_core::calendar::Date) -> i64
 pub mod achart_core::settings
+pub enum achart_core::settings::GroupRole
+pub achart_core::settings::GroupRole::Inputs
+pub achart_core::settings::GroupRole::Style
+impl core::clone::Clone for achart_core::settings::GroupRole
+pub fn achart_core::settings::GroupRole::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::settings::GroupRole
+impl core::cmp::PartialEq for achart_core::settings::GroupRole
+pub fn achart_core::settings::GroupRole::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::GroupRole
+pub fn achart_core::settings::GroupRole::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::GroupRole
+impl core::marker::StructuralPartialEq for achart_core::settings::GroupRole
+impl core::marker::Forget for achart_core::settings::GroupRole
+impl core::marker::Freeze for achart_core::settings::GroupRole
+impl core::marker::Move for achart_core::settings::GroupRole
+impl core::marker::Send for achart_core::settings::GroupRole
+impl core::marker::Sync for achart_core::settings::GroupRole
+impl core::marker::Unpin for achart_core::settings::GroupRole
+impl core::marker::UnsafeUnpin for achart_core::settings::GroupRole
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::GroupRole
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::GroupRole
+pub enum achart_core::settings::Importance
+pub achart_core::settings::Importance::Advanced
+pub achart_core::settings::Importance::Primary
+pub achart_core::settings::Importance::Secondary
+impl core::clone::Clone for achart_core::settings::Importance
+pub fn achart_core::settings::Importance::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::settings::Importance
+impl core::cmp::PartialEq for achart_core::settings::Importance
+pub fn achart_core::settings::Importance::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::Importance
+pub fn achart_core::settings::Importance::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::Importance
+impl core::marker::StructuralPartialEq for achart_core::settings::Importance
+impl core::marker::Forget for achart_core::settings::Importance
+impl core::marker::Freeze for achart_core::settings::Importance
+impl core::marker::Move for achart_core::settings::Importance
+impl core::marker::Send for achart_core::settings::Importance
+impl core::marker::Sync for achart_core::settings::Importance
+impl core::marker::Unpin for achart_core::settings::Importance
+impl core::marker::UnsafeUnpin for achart_core::settings::Importance
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::Importance
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::Importance
 pub enum achart_core::settings::LineStyle
 pub achart_core::settings::LineStyle::Dashed
 pub achart_core::settings::LineStyle::Dotted
 pub achart_core::settings::LineStyle::Solid
 impl achart_core::settings::LineStyle
 pub const achart_core::settings::LineStyle::ALL: [Self; 3]
-pub fn achart_core::settings::LineStyle::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_core::settings::LineStyle::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_core::settings::LineStyle::name(self) -> &'static str
 impl core::clone::Clone for achart_core::settings::LineStyle
 pub fn achart_core::settings::LineStyle::clone(&self) -> Self
@@ -52,6 +95,27 @@ impl core::marker::Unpin for achart_core::settings::LineStyle
 impl core::marker::UnsafeUnpin for achart_core::settings::LineStyle
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::LineStyle
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::LineStyle
+pub enum achart_core::settings::OutOfRange
+pub achart_core::settings::OutOfRange::Clamp
+pub achart_core::settings::OutOfRange::Reset
+impl core::clone::Clone for achart_core::settings::OutOfRange
+pub fn achart_core::settings::OutOfRange::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::settings::OutOfRange
+impl core::cmp::PartialEq for achart_core::settings::OutOfRange
+pub fn achart_core::settings::OutOfRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::OutOfRange
+pub fn achart_core::settings::OutOfRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::OutOfRange
+impl core::marker::StructuralPartialEq for achart_core::settings::OutOfRange
+impl core::marker::Forget for achart_core::settings::OutOfRange
+impl core::marker::Freeze for achart_core::settings::OutOfRange
+impl core::marker::Move for achart_core::settings::OutOfRange
+impl core::marker::Send for achart_core::settings::OutOfRange
+impl core::marker::Sync for achart_core::settings::OutOfRange
+impl core::marker::Unpin for achart_core::settings::OutOfRange
+impl core::marker::UnsafeUnpin for achart_core::settings::OutOfRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::OutOfRange
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::OutOfRange
 pub enum achart_core::settings::Setting
 pub achart_core::settings::Setting::Bool(bool)
 pub achart_core::settings::Setting::F64(f64)
@@ -110,6 +174,7 @@ pub achart_core::settings::StaticFieldKind::Text
 pub achart_core::settings::StaticFieldKind::Text::default: &'static str
 impl achart_core::settings::StaticFieldKind
 pub fn achart_core::settings::StaticFieldKind::default_value(&self) -> achart_core::settings::Setting
+pub const fn achart_core::settings::StaticFieldKind::is_str(&self) -> bool
 impl core::clone::Clone for achart_core::settings::StaticFieldKind
 pub fn achart_core::settings::StaticFieldKind::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticFieldKind
@@ -127,6 +192,83 @@ impl core::marker::Unpin for achart_core::settings::StaticFieldKind
 impl core::marker::UnsafeUnpin for achart_core::settings::StaticFieldKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticFieldKind
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticFieldKind
+pub enum achart_core::settings::StaticSlider
+pub achart_core::settings::StaticSlider::F64(achart_core::settings::Slider<f64>)
+pub achart_core::settings::StaticSlider::Int(achart_core::settings::Slider<i64>)
+impl core::clone::Clone for achart_core::settings::StaticSlider
+pub fn achart_core::settings::StaticSlider::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticSlider
+pub fn achart_core::settings::StaticSlider::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticSlider
+pub fn achart_core::settings::StaticSlider::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticSlider
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticSlider
+impl core::marker::Forget for achart_core::settings::StaticSlider
+impl core::marker::Freeze for achart_core::settings::StaticSlider
+impl core::marker::Move for achart_core::settings::StaticSlider
+impl core::marker::Send for achart_core::settings::StaticSlider
+impl core::marker::Sync for achart_core::settings::StaticSlider
+impl core::marker::Unpin for achart_core::settings::StaticSlider
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticSlider
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticSlider
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticSlider
+pub enum achart_core::settings::StaticTransform
+pub achart_core::settings::StaticTransform::Copy
+pub achart_core::settings::StaticTransform::Copy::field: &'static str
+pub achart_core::settings::StaticTransform::Copy::from: &'static str
+pub achart_core::settings::StaticTransform::LinearMap
+pub achart_core::settings::StaticTransform::LinearMap::field: &'static str
+pub achart_core::settings::StaticTransform::LinearMap::multiply: f64
+pub achart_core::settings::StaticTransform::LinearMap::offset: f64
+pub achart_core::settings::StaticTransform::LinearMap::out_of_range: achart_core::settings::OutOfRange
+pub achart_core::settings::StaticTransform::ValueMap
+pub achart_core::settings::StaticTransform::ValueMap::field: &'static str
+pub achart_core::settings::StaticTransform::ValueMap::pairs: &'static [achart_core::settings::StaticValuePair]
+impl achart_core::settings::StaticTransform
+pub const fn achart_core::settings::StaticTransform::copy(&'static str, &'static str) -> Self
+pub const fn achart_core::settings::StaticTransform::linear_map(&'static str, f64, f64, achart_core::settings::OutOfRange) -> Self
+pub const fn achart_core::settings::StaticTransform::value_map(&'static str, &'static [achart_core::settings::StaticValuePair]) -> Self
+impl core::clone::Clone for achart_core::settings::StaticTransform
+pub fn achart_core::settings::StaticTransform::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticTransform
+pub fn achart_core::settings::StaticTransform::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticTransform
+pub fn achart_core::settings::StaticTransform::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticTransform
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticTransform
+impl core::marker::Forget for achart_core::settings::StaticTransform
+impl core::marker::Freeze for achart_core::settings::StaticTransform
+impl core::marker::Move for achart_core::settings::StaticTransform
+impl core::marker::Send for achart_core::settings::StaticTransform
+impl core::marker::Sync for achart_core::settings::StaticTransform
+impl core::marker::Unpin for achart_core::settings::StaticTransform
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticTransform
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticTransform
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticTransform
+pub enum achart_core::settings::StaticValue
+pub achart_core::settings::StaticValue::Bool(bool)
+pub achart_core::settings::StaticValue::F64(f64)
+pub achart_core::settings::StaticValue::Int(i64)
+pub achart_core::settings::StaticValue::Str(&'static str)
+impl achart_core::settings::StaticValue
+pub fn achart_core::settings::StaticValue::to_setting(self) -> achart_core::settings::Setting
+impl core::clone::Clone for achart_core::settings::StaticValue
+pub fn achart_core::settings::StaticValue::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticValue
+pub fn achart_core::settings::StaticValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticValue
+pub fn achart_core::settings::StaticValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticValue
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticValue
+impl core::marker::Forget for achart_core::settings::StaticValue
+impl core::marker::Freeze for achart_core::settings::StaticValue
+impl core::marker::Move for achart_core::settings::StaticValue
+impl core::marker::Send for achart_core::settings::StaticValue
+impl core::marker::Sync for achart_core::settings::StaticValue
+impl core::marker::Unpin for achart_core::settings::StaticValue
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticValue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticValue
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticValue
 pub struct achart_core::settings::SettingError
 impl core::clone::Clone for achart_core::settings::SettingError
 pub fn achart_core::settings::SettingError::clone(&self) -> Self
@@ -180,6 +322,26 @@ impl core::marker::Unpin for achart_core::settings::Settings
 impl core::marker::UnsafeUnpin for achart_core::settings::Settings
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::Settings
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::Settings
+pub struct achart_core::settings::Slider<T>
+pub achart_core::settings::Slider::max: T
+pub achart_core::settings::Slider::min: T
+impl<T: core::clone::Clone> core::clone::Clone for achart_core::settings::Slider<T>
+pub fn achart_core::settings::Slider<T>::clone(&self) -> Self
+impl<T: core::cmp::PartialEq> core::cmp::PartialEq for achart_core::settings::Slider<T>
+pub fn achart_core::settings::Slider<T>::eq(&self, &Self) -> bool
+impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for achart_core::settings::Slider<T>
+impl<T: core::fmt::Debug> core::fmt::Debug for achart_core::settings::Slider<T>
+pub fn achart_core::settings::Slider<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<T: core::marker::Copy> core::marker::Copy for achart_core::settings::Slider<T>
+impl<T> core::marker::Forget for achart_core::settings::Slider<T>
+impl<T> core::marker::Freeze for achart_core::settings::Slider<T> where T: core::marker::Freeze + core::marker::Freeze
+impl<T> core::marker::Move for achart_core::settings::Slider<T>
+impl<T> core::marker::Send for achart_core::settings::Slider<T> where T: core::marker::Send
+impl<T> core::marker::Sync for achart_core::settings::Slider<T> where T: core::marker::Sync
+impl<T> core::marker::Unpin for achart_core::settings::Slider<T> where T: core::marker::Unpin
+impl<T> core::marker::UnsafeUnpin for achart_core::settings::Slider<T> where T: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
+impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::Slider<T> where T: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
+impl<T> core::panic::unwind_safe::UnwindSafe for achart_core::settings::Slider<T> where T: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
 pub struct achart_core::settings::StaticChoice
 pub achart_core::settings::StaticChoice::label: &'static str
 pub achart_core::settings::StaticChoice::value: &'static str
@@ -202,10 +364,17 @@ impl core::marker::UnsafeUnpin for achart_core::settings::StaticChoice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticChoice
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticChoice
 pub struct achart_core::settings::StaticField
+pub achart_core::settings::StaticField::help: &'static str
+pub achart_core::settings::StaticField::importance: achart_core::settings::Importance
 pub achart_core::settings::StaticField::kind: achart_core::settings::StaticFieldKind
 pub achart_core::settings::StaticField::label: &'static str
+pub achart_core::settings::StaticField::local: core::option::Option<bool>
 pub achart_core::settings::StaticField::name: &'static str
+pub achart_core::settings::StaticField::slider: core::option::Option<achart_core::settings::StaticSlider>
+pub achart_core::settings::StaticField::unit: &'static str
+pub achart_core::settings::StaticField::when: core::option::Option<achart_core::settings::StaticWhen>
 impl achart_core::settings::StaticField
+pub const fn achart_core::settings::StaticField::advanced(self) -> Self
 pub const fn achart_core::settings::StaticField::bool(&'static str, &'static str, bool) -> Self
 pub const fn achart_core::settings::StaticField::choice(&'static str, &'static str, &'static str, &'static [achart_core::settings::StaticChoice]) -> Self
 pub const fn achart_core::settings::StaticField::colour(&'static str, &'static str, &'static str) -> Self
@@ -213,7 +382,17 @@ pub const fn achart_core::settings::StaticField::column(&'static str, &'static s
 pub const fn achart_core::settings::StaticField::f64(&'static str, &'static str, f64, core::ops::range::RangeInclusive<f64>, f64) -> Self
 pub const fn achart_core::settings::StaticField::int(&'static str, &'static str, i64, core::ops::range::RangeInclusive<i64>, u64) -> Self
 pub const fn achart_core::settings::StaticField::line_style(&'static str, &'static str, achart_core::settings::LineStyle) -> Self
+pub const fn achart_core::settings::StaticField::local(self) -> Self
+pub const fn achart_core::settings::StaticField::not_local(self) -> Self
+pub const fn achart_core::settings::StaticField::primary(self) -> Self
+pub const fn achart_core::settings::StaticField::secondary(self) -> Self
 pub const fn achart_core::settings::StaticField::text(&'static str, &'static str, &'static str) -> Self
+pub const fn achart_core::settings::StaticField::with_f64_slider(self, core::ops::range::RangeInclusive<f64>) -> Self
+pub const fn achart_core::settings::StaticField::with_help(self, &'static str) -> Self
+pub const fn achart_core::settings::StaticField::with_importance(self, achart_core::settings::Importance) -> Self
+pub const fn achart_core::settings::StaticField::with_int_slider(self, core::ops::range::RangeInclusive<i64>) -> Self
+pub const fn achart_core::settings::StaticField::with_unit(self, &'static str) -> Self
+pub const fn achart_core::settings::StaticField::with_when(self, &'static str, &'static [achart_core::settings::StaticValue]) -> Self
 impl core::clone::Clone for achart_core::settings::StaticField
 pub fn achart_core::settings::StaticField::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticField
@@ -234,6 +413,11 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticField
 pub struct achart_core::settings::StaticGroup
 pub achart_core::settings::StaticGroup::fields: &'static [achart_core::settings::StaticField]
 pub achart_core::settings::StaticGroup::label: &'static str
+pub achart_core::settings::StaticGroup::role: achart_core::settings::GroupRole
+impl achart_core::settings::StaticGroup
+pub const fn achart_core::settings::StaticGroup::inputs(&'static str, &'static [achart_core::settings::StaticField]) -> Self
+pub const fn achart_core::settings::StaticGroup::style(&'static str, &'static [achart_core::settings::StaticField]) -> Self
+pub const fn achart_core::settings::StaticGroup::with_role(self, achart_core::settings::GroupRole) -> Self
 impl core::clone::Clone for achart_core::settings::StaticGroup
 pub fn achart_core::settings::StaticGroup::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticGroup
@@ -251,10 +435,64 @@ impl core::marker::Unpin for achart_core::settings::StaticGroup
 impl core::marker::UnsafeUnpin for achart_core::settings::StaticGroup
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticGroup
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticGroup
+pub struct achart_core::settings::StaticPreset
+pub achart_core::settings::StaticPreset::label: &'static str
+pub achart_core::settings::StaticPreset::name: &'static str
+pub achart_core::settings::StaticPreset::values: &'static [(&'static str, achart_core::settings::StaticValue)]
+impl achart_core::settings::StaticPreset
+pub const fn achart_core::settings::StaticPreset::new(&'static str, &'static str, &'static [(&'static str, achart_core::settings::StaticValue)]) -> Self
+impl core::clone::Clone for achart_core::settings::StaticPreset
+pub fn achart_core::settings::StaticPreset::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticPreset
+pub fn achart_core::settings::StaticPreset::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticPreset
+pub fn achart_core::settings::StaticPreset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticPreset
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticPreset
+impl core::marker::Forget for achart_core::settings::StaticPreset
+impl core::marker::Freeze for achart_core::settings::StaticPreset
+impl core::marker::Move for achart_core::settings::StaticPreset
+impl core::marker::Send for achart_core::settings::StaticPreset
+impl core::marker::Sync for achart_core::settings::StaticPreset
+impl core::marker::Unpin for achart_core::settings::StaticPreset
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticPreset
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticPreset
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticPreset
+pub struct achart_core::settings::StaticRename
+pub achart_core::settings::StaticRename::new: &'static str
+pub achart_core::settings::StaticRename::old: &'static str
+impl achart_core::settings::StaticRename
+pub const fn achart_core::settings::StaticRename::new(&'static str, &'static str) -> Self
+impl core::clone::Clone for achart_core::settings::StaticRename
+pub fn achart_core::settings::StaticRename::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::settings::StaticRename
+impl core::cmp::PartialEq for achart_core::settings::StaticRename
+pub fn achart_core::settings::StaticRename::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticRename
+pub fn achart_core::settings::StaticRename::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticRename
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticRename
+impl core::marker::Forget for achart_core::settings::StaticRename
+impl core::marker::Freeze for achart_core::settings::StaticRename
+impl core::marker::Move for achart_core::settings::StaticRename
+impl core::marker::Send for achart_core::settings::StaticRename
+impl core::marker::Sync for achart_core::settings::StaticRename
+impl core::marker::Unpin for achart_core::settings::StaticRename
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticRename
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticRename
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticRename
 pub struct achart_core::settings::StaticSettingsSchema
 pub achart_core::settings::StaticSettingsSchema::groups: &'static [achart_core::settings::StaticGroup]
+pub achart_core::settings::StaticSettingsSchema::presets: &'static [achart_core::settings::StaticPreset]
+pub achart_core::settings::StaticSettingsSchema::steps: &'static [achart_core::settings::StaticStep]
+pub achart_core::settings::StaticSettingsSchema::version: u32
 impl achart_core::settings::StaticSettingsSchema
+pub const achart_core::settings::StaticSettingsSchema::EMPTY: Self
 pub fn achart_core::settings::StaticSettingsSchema::defaults(&self) -> achart_core::settings::Settings
+pub const fn achart_core::settings::StaticSettingsSchema::new(&'static [achart_core::settings::StaticGroup]) -> Self
+pub const fn achart_core::settings::StaticSettingsSchema::with_presets(self, &'static [achart_core::settings::StaticPreset]) -> Self
+pub const fn achart_core::settings::StaticSettingsSchema::with_steps(self, &'static [achart_core::settings::StaticStep]) -> Self
+pub const fn achart_core::settings::StaticSettingsSchema::with_version(self, u32) -> Self
 impl core::clone::Clone for achart_core::settings::StaticSettingsSchema
 pub fn achart_core::settings::StaticSettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::settings::StaticSettingsSchema
@@ -272,6 +510,75 @@ impl core::marker::Unpin for achart_core::settings::StaticSettingsSchema
 impl core::marker::UnsafeUnpin for achart_core::settings::StaticSettingsSchema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticSettingsSchema
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticSettingsSchema
+pub struct achart_core::settings::StaticStep
+pub achart_core::settings::StaticStep::renames: &'static [achart_core::settings::StaticRename]
+pub achart_core::settings::StaticStep::resets: &'static [&'static str]
+pub achart_core::settings::StaticStep::to: u32
+pub achart_core::settings::StaticStep::transforms: &'static [achart_core::settings::StaticTransform]
+impl achart_core::settings::StaticStep
+pub const fn achart_core::settings::StaticStep::to(u32) -> Self
+pub const fn achart_core::settings::StaticStep::with_renames(self, &'static [achart_core::settings::StaticRename]) -> Self
+pub const fn achart_core::settings::StaticStep::with_resets(self, &'static [&'static str]) -> Self
+pub const fn achart_core::settings::StaticStep::with_transforms(self, &'static [achart_core::settings::StaticTransform]) -> Self
+impl core::clone::Clone for achart_core::settings::StaticStep
+pub fn achart_core::settings::StaticStep::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticStep
+pub fn achart_core::settings::StaticStep::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticStep
+pub fn achart_core::settings::StaticStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticStep
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticStep
+impl core::marker::Forget for achart_core::settings::StaticStep
+impl core::marker::Freeze for achart_core::settings::StaticStep
+impl core::marker::Move for achart_core::settings::StaticStep
+impl core::marker::Send for achart_core::settings::StaticStep
+impl core::marker::Sync for achart_core::settings::StaticStep
+impl core::marker::Unpin for achart_core::settings::StaticStep
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticStep
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticStep
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticStep
+pub struct achart_core::settings::StaticValuePair
+pub achart_core::settings::StaticValuePair::new: achart_core::settings::StaticValue
+pub achart_core::settings::StaticValuePair::old: achart_core::settings::StaticValue
+impl achart_core::settings::StaticValuePair
+pub const fn achart_core::settings::StaticValuePair::new(achart_core::settings::StaticValue, achart_core::settings::StaticValue) -> Self
+impl core::clone::Clone for achart_core::settings::StaticValuePair
+pub fn achart_core::settings::StaticValuePair::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticValuePair
+pub fn achart_core::settings::StaticValuePair::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticValuePair
+pub fn achart_core::settings::StaticValuePair::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticValuePair
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticValuePair
+impl core::marker::Forget for achart_core::settings::StaticValuePair
+impl core::marker::Freeze for achart_core::settings::StaticValuePair
+impl core::marker::Move for achart_core::settings::StaticValuePair
+impl core::marker::Send for achart_core::settings::StaticValuePair
+impl core::marker::Sync for achart_core::settings::StaticValuePair
+impl core::marker::Unpin for achart_core::settings::StaticValuePair
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticValuePair
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticValuePair
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticValuePair
+pub struct achart_core::settings::StaticWhen
+pub achart_core::settings::StaticWhen::field: &'static str
+pub achart_core::settings::StaticWhen::values: &'static [achart_core::settings::StaticValue]
+impl core::clone::Clone for achart_core::settings::StaticWhen
+pub fn achart_core::settings::StaticWhen::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::settings::StaticWhen
+pub fn achart_core::settings::StaticWhen::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::settings::StaticWhen
+pub fn achart_core::settings::StaticWhen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::settings::StaticWhen
+impl core::marker::StructuralPartialEq for achart_core::settings::StaticWhen
+impl core::marker::Forget for achart_core::settings::StaticWhen
+impl core::marker::Freeze for achart_core::settings::StaticWhen
+impl core::marker::Move for achart_core::settings::StaticWhen
+impl core::marker::Send for achart_core::settings::StaticWhen
+impl core::marker::Sync for achart_core::settings::StaticWhen
+impl core::marker::Unpin for achart_core::settings::StaticWhen
+impl core::marker::UnsafeUnpin for achart_core::settings::StaticWhen
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticWhen
+impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticWhen
 pub enum achart_core::AbandonError
 pub achart_core::AbandonError::Undo(achart_core::UndoError)
 pub achart_core::AbandonError::Untracked

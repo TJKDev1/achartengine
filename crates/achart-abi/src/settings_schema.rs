@@ -48,8 +48,8 @@
 //! list each type at most once. A label is at most [`MAX_LABEL`] bytes, so a form that wraps
 //! it on every frame stays quick.
 //!
-//! A [`StaticSettingsSchema`] declares groups and fields only, and its encoding has the rest
-//! of the layout at the defaults it lists.
+//! A [`StaticSettingsSchema`] declares the whole layout in `const`, and [`check_static`]
+//! checks the decoder's rules at compile time.
 
 // Each limit of `decode` is a macro as well as a constant, so the error messages here and in
 // `declare` can name it with `concat!`, which takes literals only.
@@ -96,10 +96,12 @@ use core::fmt;
 use crate::{Setting, Settings};
 
 pub use declare::{
-    LineStyle, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema,
-    ToSchema, check_static, encode_static, static_len,
+    GroupRole, Importance, LineStyle, Slider, StaticChoice, StaticField, StaticFieldKind,
+    StaticGroup, StaticPreset, StaticRename, StaticSettingsSchema, StaticSlider, StaticStep,
+    StaticTransform, StaticValue, StaticValuePair, StaticWhen, ToSchema, check_plugin_settings,
+    check_static, encode_static, static_len,
 };
-pub(crate) use declare::{field_count, write_static_into};
+pub(crate) use declare::{field_count, has_style_group, write_static_into};
 pub use decode::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 pub(crate) use decode::{SchemaLimits, read_schema};
 pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
@@ -125,6 +127,11 @@ const STYLE: u64 = 1;
 const PRIMARY: u64 = 0;
 const SECONDARY: u64 = 1;
 const ADVANCED: u64 = 2;
+
+// The tags of `Transform`'s variants.
+const VALUE_MAP: u64 = 0;
+const LINEAR_MAP: u64 = 1;
+const COPY: u64 = 2;
 
 /// The settings a plugin's node takes, as the host reads them from the module.
 ///
@@ -155,16 +162,6 @@ pub struct Group {
     pub fields: Vec<Field>,
 }
 
-/// What a group's settings change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GroupRole {
-    /// What the node computes, such as a period. Only these may be in a built-in preset.
-    Inputs,
-    /// Only how the node looks, such as a colour. A panel has none: its looks come from its
-    /// plugin tokens (ADR 0060).
-    Style,
-}
-
 /// One setting.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
@@ -186,17 +183,6 @@ pub struct Field {
     pub local: bool,
 }
 
-/// Which of a form's views shows a field (ADR 0062).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Importance {
-    /// The primary view, a quick panel of the few settings changed most, and the full view.
-    Primary,
-    /// The full view.
-    Secondary,
-    /// The full view, behind a switch.
-    Advanced,
-}
-
 /// When a field applies: while an earlier bool or choice field holds one of `values`, as
 /// "band width" applies while "bands" is on. A form hides or dims a field that doesn't apply,
 /// and its value still resolves and reaches the plugin.
@@ -207,16 +193,6 @@ pub struct When {
     pub field: String,
     /// Values that field can hold. At least one.
     pub values: Vec<Setting>,
-}
-
-/// The range a form's slider covers, inside the field's limits, so a period from 1 to
-/// `u32::MAX` can get a slider from 2 to 200 and still take any value typed in.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Slider<T> {
-    /// The slider's left end, at least the field's min and below `max`. An `f64` one is finite.
-    pub min: T,
-    /// The slider's right end, at most the field's max. An `f64` one is finite.
-    pub max: T,
 }
 
 /// A built-in preset: a named set of values for the plugin's input fields (ADR 0062).
@@ -406,32 +382,7 @@ impl Default for SettingsSchema {
     }
 }
 
-impl Group {
-    /// An input group, as a [`StaticGroup`] declares it.
-    fn inputs(label: String, fields: Vec<Field>) -> Self {
-        Self {
-            label,
-            role: GroupRole::Inputs,
-            fields,
-        }
-    }
-}
-
 impl Field {
-    /// A secondary field with no help or `when`, which isn't local, as a [`StaticField`]
-    /// declares it.
-    fn secondary(name: String, label: String, kind: FieldKind) -> Self {
-        Self {
-            name,
-            label,
-            kind,
-            importance: Importance::Secondary,
-            help: String::new(),
-            when: None,
-            local: false,
-        }
-    }
-
     /// The setting's default value.
     #[must_use]
     pub fn default_value(&self) -> Setting {

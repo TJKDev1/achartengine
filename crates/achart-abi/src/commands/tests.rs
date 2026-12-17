@@ -54,15 +54,13 @@ const fn entry(context: MenuContext, command: &'static str) -> StaticMenuEntry {
     StaticMenuEntry { context, command }
 }
 
-const MARK_PARAMS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Mark",
-        fields: &[
-            StaticField::int("period", "Period", 20, 1..=500, 1),
-            StaticField::text("label", "Label", ""),
-        ],
-    }],
-};
+const MARK_PARAMS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Mark",
+    &[
+        StaticField::int("period", "Period", 20, 1..=500, 1),
+        StaticField::text("label", "Label", ""),
+    ],
+)]);
 
 const MARKER: StaticCommands = StaticCommands {
     commands: &[
@@ -200,7 +198,7 @@ fn metadata_layout_is_fixed_and_empty_meta_matches_two_fields() {
         menu: &[],
     };
     const EMPTY_PARAMS: StaticCommands = StaticCommands {
-        commands: &[command("a", "A").with_parameters(StaticSettingsSchema { groups: &[] })],
+        commands: &[command("a", "A").with_parameters(StaticSettingsSchema::EMPTY)],
         keybindings: &[],
         menu: &[],
     };
@@ -389,38 +387,46 @@ fn a_command_is_found_by_id() {
 }
 
 const BYTES_33: &str = "012345678901234567890123456789012";
-const NINE_FIELDS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "First",
-            fields: &[
-                StaticField::bool("f1", "F1", false),
-                StaticField::bool("f2", "F2", false),
-                StaticField::bool("f3", "F3", false),
-                StaticField::bool("f4", "F4", false),
-            ],
-        },
-        StaticGroup {
-            label: "Second",
-            fields: &[
-                StaticField::bool("f5", "F5", false),
-                StaticField::bool("f6", "F6", false),
-                StaticField::bool("f7", "F7", false),
-                StaticField::bool("f8", "F8", false),
-                StaticField::bool("f9", "F9", false),
-            ],
-        },
-    ],
-};
-const BAD_PARAM_SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Bad",
-        fields: &[StaticField::int("period", "Period", 0, 1..=10, 1)],
-    }],
-};
+const NINE_FIELDS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "First",
+        &[
+            StaticField::bool("f1", "F1", false),
+            StaticField::bool("f2", "F2", false),
+            StaticField::bool("f3", "F3", false),
+            StaticField::bool("f4", "F4", false),
+        ],
+    ),
+    StaticGroup::inputs(
+        "Second",
+        &[
+            StaticField::bool("f5", "F5", false),
+            StaticField::bool("f6", "F6", false),
+            StaticField::bool("f7", "F7", false),
+            StaticField::bool("f8", "F8", false),
+            StaticField::bool("f9", "F9", false),
+        ],
+    ),
+]);
+const BAD_PARAM_SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Bad",
+    &[StaticField::int("period", "Period", 0, 1..=10, 1)],
+)]);
+const STYLE_PARAM_SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+    "Style",
+    &[StaticField::bool("b", "B", false)],
+)]);
 
 /// Commands that break a rule, each with the message the check gives.
-const BROKEN: [(StaticCommands, &str); 26] = [
+const BROKEN: [(StaticCommands, &str); 27] = [
+    (
+        StaticCommands {
+            commands: &[command("mark", "Mark").with_parameters(STYLE_PARAM_SCHEMA)],
+            keybindings: &[],
+            menu: &[],
+        },
+        "a command's parameters may have no style groups",
+    ),
     (
         StaticCommands {
             commands: &[command("Mark", "Mark")],
@@ -684,28 +690,26 @@ fn aliases_keywords_and_parameters_fit_exact_limits() {
     // 32-byte ASCII and 32-byte multi-byte UTF-8 (16 × "é" = 32 bytes).
     const ASCII_32: &str = "01234567890123456789012345678901";
     const UTF8_32: &str = "éééééééééééééééé";
-    const EIGHT_FIELDS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[
-            StaticGroup {
-                label: "First",
-                fields: &[
-                    StaticField::bool("f1", "F1", false),
-                    StaticField::bool("f2", "F2", false),
-                    StaticField::bool("f3", "F3", false),
-                    StaticField::bool("f4", "F4", false),
-                ],
-            },
-            StaticGroup {
-                label: "Second",
-                fields: &[
-                    StaticField::bool("f5", "F5", false),
-                    StaticField::bool("f6", "F6", false),
-                    StaticField::bool("f7", "F7", false),
-                    StaticField::bool("f8", "F8", false),
-                ],
-            },
-        ],
-    };
+    const EIGHT_FIELDS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        StaticGroup::inputs(
+            "First",
+            &[
+                StaticField::bool("f1", "F1", false),
+                StaticField::bool("f2", "F2", false),
+                StaticField::bool("f3", "F3", false),
+                StaticField::bool("f4", "F4", false),
+            ],
+        ),
+        StaticGroup::inputs(
+            "Second",
+            &[
+                StaticField::bool("f5", "F5", false),
+                StaticField::bool("f6", "F6", false),
+                StaticField::bool("f7", "F7", false),
+                StaticField::bool("f8", "F8", false),
+            ],
+        ),
+    ]);
     const AT_LIMIT: StaticCommands = StaticCommands {
         commands: &[command("mark", "Mark")
             .with_aliases(&["a", ASCII_32, UTF8_32, "four"])
@@ -774,8 +778,8 @@ fn utf8_terms_count_bytes_not_characters() {
 fn text_parameters(text_len: usize) -> StaticSettingsSchema {
     let text: &'static str = String::leak("a".repeat(text_len));
     let fields: &'static [StaticField] = vec![StaticField::text("t", "T", text)].leak();
-    let groups: &'static [StaticGroup] = vec![StaticGroup { label: "G", fields }].leak();
-    StaticSettingsSchema { groups }
+    let groups: &'static [StaticGroup] = vec![StaticGroup::inputs("G", fields)].leak();
+    StaticSettingsSchema::new(groups)
 }
 
 #[test]

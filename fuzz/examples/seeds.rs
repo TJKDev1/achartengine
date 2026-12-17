@@ -1284,50 +1284,48 @@ fn palette_ask_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
 
 /// A schema with every kind of field, as the SDK writes it, with ADR 0062's other parts at
 /// their defaults.
-const SDK_SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "Inputs",
-            fields: &[
-                StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-                StaticField::int("period", "Period", 20, 1..=500, 1),
-                StaticField::choice(
-                    "average",
-                    "Average",
-                    "simple",
-                    &[
-                        StaticChoice {
-                            value: "simple",
-                            label: "Simple",
-                        },
-                        StaticChoice {
-                            value: "exponential",
-                            label: "Exponential",
-                        },
-                    ],
-                ),
-                StaticField::f64("offset", "Offset", -0.5, f64::NEG_INFINITY..=1.0, 0.25),
-                StaticField::bool("smooth", "Smooth", true),
-            ],
-        },
-        StaticGroup {
-            label: "Style",
-            fields: &[
-                StaticField::colour("colour", "Colour", "#ff8800"),
-                StaticField::line_style("line", "Line", LineStyle::Dashed),
-                StaticField::text("title", "Title", "MA"),
-            ],
-        },
-    ],
-};
+const SDK_SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Inputs",
+        &[
+            StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+            StaticField::int("period", "Period", 20, 1..=500, 1),
+            StaticField::choice(
+                "average",
+                "Average",
+                "simple",
+                &[
+                    StaticChoice {
+                        value: "simple",
+                        label: "Simple",
+                    },
+                    StaticChoice {
+                        value: "exponential",
+                        label: "Exponential",
+                    },
+                ],
+            ),
+            StaticField::f64("offset", "Offset", -0.5, f64::NEG_INFINITY..=1.0, 0.25),
+            StaticField::bool("smooth", "Smooth", true),
+        ],
+    ),
+    StaticGroup::inputs(
+        "Style",
+        &[
+            StaticField::colour("colour", "Colour", "#ff8800"),
+            StaticField::line_style("line", "Line", LineStyle::Dashed),
+            StaticField::text("title", "Title", "MA"),
+        ],
+    ),
+]);
 
 const SDK_SCHEMA_BYTES: [u8; static_len(&SDK_SCHEMA)] = match encode_static(&SDK_SCHEMA) {
     Ok(bytes) => bytes,
     Err(message) => panic!("{}", message),
 };
 
-/// Settings schemas in ADR 0062's layout, written by hand until the SDK's encoder writes presets,
-/// steps and the rest of a field (#323).
+/// Settings schemas in ADR 0062's layout, written by hand to cover dynamic edge cases beside
+/// `SDK_SCHEMA`.
 fn settings_schemas() -> Seeds {
     let mut average = Pack::default();
     average.array(4).uint(2);

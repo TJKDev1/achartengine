@@ -19,12 +19,10 @@ use super::{
 use crate::grants_file::Approval;
 use crate::tests::empty_folder;
 
-const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
-    }],
-};
+const PERIOD: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+)]);
 
 fn approve_all(file: &PluginFile) -> Approval {
     Approval {

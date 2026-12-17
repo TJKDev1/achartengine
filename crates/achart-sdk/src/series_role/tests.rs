@@ -48,7 +48,7 @@ struct Inputs;
 
 impl Series for Inputs {
     fn settings(&self) -> StaticSettingsSchema {
-        StaticSettingsSchema { groups: &[] }
+        StaticSettingsSchema::EMPTY
     }
 
     fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {

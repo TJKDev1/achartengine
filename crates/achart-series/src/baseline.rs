@@ -78,18 +78,10 @@ pub struct Baseline;
 
 impl Baseline {
     /// The baseline's settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[
-            StaticGroup {
-                label: "Inputs",
-                fields: &[COLUMN],
-            },
-            StaticGroup {
-                label: "Style",
-                fields: &[BASE],
-            },
-        ],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        StaticGroup::inputs("Inputs", &[COLUMN]),
+        StaticGroup::style("Style", &[BASE]),
+    ]);
 }
 
 impl Series for Baseline {

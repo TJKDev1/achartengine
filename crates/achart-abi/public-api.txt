@@ -1827,12 +1827,24 @@ pub const achart_abi::services::MAX_SERVICES: usize
 pub const achart_abi::services::SECTION: &str
 pub const fn achart_abi::services::check_range(&str) -> core::result::Result<(), &'static str>
 pub mod achart_abi::settings_schema
+pub use achart_abi::settings_schema::GroupRole
+pub use achart_abi::settings_schema::Importance
 pub use achart_abi::settings_schema::LineStyle
+pub use achart_abi::settings_schema::OutOfRange
+pub use achart_abi::settings_schema::Slider
 pub use achart_abi::settings_schema::StaticChoice
 pub use achart_abi::settings_schema::StaticField
 pub use achart_abi::settings_schema::StaticFieldKind
 pub use achart_abi::settings_schema::StaticGroup
+pub use achart_abi::settings_schema::StaticPreset
+pub use achart_abi::settings_schema::StaticRename
 pub use achart_abi::settings_schema::StaticSettingsSchema
+pub use achart_abi::settings_schema::StaticSlider
+pub use achart_abi::settings_schema::StaticStep
+pub use achart_abi::settings_schema::StaticTransform
+pub use achart_abi::settings_schema::StaticValue
+pub use achart_abi::settings_schema::StaticValuePair
+pub use achart_abi::settings_schema::StaticWhen
 pub enum achart_abi::settings_schema::FieldKind
 pub achart_abi::settings_schema::FieldKind::Bool
 pub achart_abi::settings_schema::FieldKind::Bool::default: bool
@@ -1848,14 +1860,14 @@ pub achart_abi::settings_schema::FieldKind::F64
 pub achart_abi::settings_schema::FieldKind::F64::default: f64
 pub achart_abi::settings_schema::FieldKind::F64::max: f64
 pub achart_abi::settings_schema::FieldKind::F64::min: f64
-pub achart_abi::settings_schema::FieldKind::F64::slider: core::option::Option<achart_abi::settings_schema::Slider<f64>>
+pub achart_abi::settings_schema::FieldKind::F64::slider: core::option::Option<achart_core::settings::schema::Slider<f64>>
 pub achart_abi::settings_schema::FieldKind::F64::step: f64
 pub achart_abi::settings_schema::FieldKind::F64::unit: alloc::string::String
 pub achart_abi::settings_schema::FieldKind::Int
 pub achart_abi::settings_schema::FieldKind::Int::default: i64
 pub achart_abi::settings_schema::FieldKind::Int::max: i64
 pub achart_abi::settings_schema::FieldKind::Int::min: i64
-pub achart_abi::settings_schema::FieldKind::Int::slider: core::option::Option<achart_abi::settings_schema::Slider<i64>>
+pub achart_abi::settings_schema::FieldKind::Int::slider: core::option::Option<achart_core::settings::schema::Slider<i64>>
 pub achart_abi::settings_schema::FieldKind::Int::step: u64
 pub achart_abi::settings_schema::FieldKind::Int::unit: alloc::string::String
 pub achart_abi::settings_schema::FieldKind::LineStyle
@@ -1878,70 +1890,6 @@ impl core::marker::Unpin for achart_abi::settings_schema::FieldKind
 impl core::marker::UnsafeUnpin for achart_abi::settings_schema::FieldKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::FieldKind
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::FieldKind
-pub enum achart_abi::settings_schema::GroupRole
-pub achart_abi::settings_schema::GroupRole::Inputs
-pub achart_abi::settings_schema::GroupRole::Style
-impl core::clone::Clone for achart_abi::settings_schema::GroupRole
-pub fn achart_abi::settings_schema::GroupRole::clone(&self) -> Self
-impl core::cmp::Eq for achart_abi::settings_schema::GroupRole
-impl core::cmp::PartialEq for achart_abi::settings_schema::GroupRole
-pub fn achart_abi::settings_schema::GroupRole::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_abi::settings_schema::GroupRole
-pub fn achart_abi::settings_schema::GroupRole::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_abi::settings_schema::GroupRole
-impl core::marker::StructuralPartialEq for achart_abi::settings_schema::GroupRole
-impl core::marker::Forget for achart_abi::settings_schema::GroupRole
-impl core::marker::Freeze for achart_abi::settings_schema::GroupRole
-impl core::marker::Move for achart_abi::settings_schema::GroupRole
-impl core::marker::Send for achart_abi::settings_schema::GroupRole
-impl core::marker::Sync for achart_abi::settings_schema::GroupRole
-impl core::marker::Unpin for achart_abi::settings_schema::GroupRole
-impl core::marker::UnsafeUnpin for achart_abi::settings_schema::GroupRole
-impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::GroupRole
-impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::GroupRole
-pub enum achart_abi::settings_schema::Importance
-pub achart_abi::settings_schema::Importance::Advanced
-pub achart_abi::settings_schema::Importance::Primary
-pub achart_abi::settings_schema::Importance::Secondary
-impl core::clone::Clone for achart_abi::settings_schema::Importance
-pub fn achart_abi::settings_schema::Importance::clone(&self) -> Self
-impl core::cmp::Eq for achart_abi::settings_schema::Importance
-impl core::cmp::PartialEq for achart_abi::settings_schema::Importance
-pub fn achart_abi::settings_schema::Importance::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_abi::settings_schema::Importance
-pub fn achart_abi::settings_schema::Importance::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_abi::settings_schema::Importance
-impl core::marker::StructuralPartialEq for achart_abi::settings_schema::Importance
-impl core::marker::Forget for achart_abi::settings_schema::Importance
-impl core::marker::Freeze for achart_abi::settings_schema::Importance
-impl core::marker::Move for achart_abi::settings_schema::Importance
-impl core::marker::Send for achart_abi::settings_schema::Importance
-impl core::marker::Sync for achart_abi::settings_schema::Importance
-impl core::marker::Unpin for achart_abi::settings_schema::Importance
-impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Importance
-impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Importance
-impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Importance
-pub enum achart_abi::settings_schema::OutOfRange
-pub achart_abi::settings_schema::OutOfRange::Clamp
-pub achart_abi::settings_schema::OutOfRange::Reset
-impl core::clone::Clone for achart_abi::settings_schema::OutOfRange
-pub fn achart_abi::settings_schema::OutOfRange::clone(&self) -> Self
-impl core::cmp::Eq for achart_abi::settings_schema::OutOfRange
-impl core::cmp::PartialEq for achart_abi::settings_schema::OutOfRange
-pub fn achart_abi::settings_schema::OutOfRange::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_abi::settings_schema::OutOfRange
-pub fn achart_abi::settings_schema::OutOfRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_abi::settings_schema::OutOfRange
-impl core::marker::StructuralPartialEq for achart_abi::settings_schema::OutOfRange
-impl core::marker::Forget for achart_abi::settings_schema::OutOfRange
-impl core::marker::Freeze for achart_abi::settings_schema::OutOfRange
-impl core::marker::Move for achart_abi::settings_schema::OutOfRange
-impl core::marker::Send for achart_abi::settings_schema::OutOfRange
-impl core::marker::Sync for achart_abi::settings_schema::OutOfRange
-impl core::marker::Unpin for achart_abi::settings_schema::OutOfRange
-impl core::marker::UnsafeUnpin for achart_abi::settings_schema::OutOfRange
-impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::OutOfRange
-impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::OutOfRange
 pub enum achart_abi::settings_schema::Problem
 pub achart_abi::settings_schema::Problem::F64OutOfRange
 pub achart_abi::settings_schema::Problem::F64OutOfRange::max: f64
@@ -2004,7 +1952,7 @@ pub achart_abi::settings_schema::Transform::LinearMap
 pub achart_abi::settings_schema::Transform::LinearMap::field: alloc::string::String
 pub achart_abi::settings_schema::Transform::LinearMap::multiply: f64
 pub achart_abi::settings_schema::Transform::LinearMap::offset: f64
-pub achart_abi::settings_schema::Transform::LinearMap::out_of_range: achart_abi::settings_schema::OutOfRange
+pub achart_abi::settings_schema::Transform::LinearMap::out_of_range: achart_core::settings::schema::OutOfRange
 pub achart_abi::settings_schema::Transform::ValueMap
 pub achart_abi::settings_schema::Transform::ValueMap::field: alloc::string::String
 pub achart_abi::settings_schema::Transform::ValueMap::pairs: alloc::vec::Vec<achart_abi::settings_schema::ValuePair>
@@ -2046,7 +1994,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Ch
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Choice
 pub struct achart_abi::settings_schema::Field
 pub achart_abi::settings_schema::Field::help: alloc::string::String
-pub achart_abi::settings_schema::Field::importance: achart_abi::settings_schema::Importance
+pub achart_abi::settings_schema::Field::importance: achart_core::settings::schema::Importance
 pub achart_abi::settings_schema::Field::kind: achart_abi::settings_schema::FieldKind
 pub achart_abi::settings_schema::Field::label: alloc::string::String
 pub achart_abi::settings_schema::Field::local: bool
@@ -2074,7 +2022,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Field
 pub struct achart_abi::settings_schema::Group
 pub achart_abi::settings_schema::Group::fields: alloc::vec::Vec<achart_abi::settings_schema::Field>
 pub achart_abi::settings_schema::Group::label: alloc::string::String
-pub achart_abi::settings_schema::Group::role: achart_abi::settings_schema::GroupRole
+pub achart_abi::settings_schema::Group::role: achart_core::settings::schema::GroupRole
 impl core::clone::Clone for achart_abi::settings_schema::Group
 pub fn achart_abi::settings_schema::Group::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::Group
@@ -2205,26 +2153,6 @@ impl core::marker::Unpin for achart_abi::settings_schema::SettingsSchema
 impl core::marker::UnsafeUnpin for achart_abi::settings_schema::SettingsSchema
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::SettingsSchema
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::SettingsSchema
-pub struct achart_abi::settings_schema::Slider<T>
-pub achart_abi::settings_schema::Slider::max: T
-pub achart_abi::settings_schema::Slider::min: T
-impl<T: core::clone::Clone> core::clone::Clone for achart_abi::settings_schema::Slider<T>
-pub fn achart_abi::settings_schema::Slider<T>::clone(&self) -> Self
-impl<T: core::cmp::PartialEq> core::cmp::PartialEq for achart_abi::settings_schema::Slider<T>
-pub fn achart_abi::settings_schema::Slider<T>::eq(&self, &Self) -> bool
-impl<T: core::cmp::PartialEq> core::marker::StructuralPartialEq for achart_abi::settings_schema::Slider<T>
-impl<T: core::fmt::Debug> core::fmt::Debug for achart_abi::settings_schema::Slider<T>
-pub fn achart_abi::settings_schema::Slider<T>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<T: core::marker::Copy> core::marker::Copy for achart_abi::settings_schema::Slider<T>
-impl<T> core::marker::Forget for achart_abi::settings_schema::Slider<T>
-impl<T> core::marker::Freeze for achart_abi::settings_schema::Slider<T> where T: core::marker::Freeze + core::marker::Freeze
-impl<T> core::marker::Move for achart_abi::settings_schema::Slider<T>
-impl<T> core::marker::Send for achart_abi::settings_schema::Slider<T> where T: core::marker::Send
-impl<T> core::marker::Sync for achart_abi::settings_schema::Slider<T> where T: core::marker::Sync
-impl<T> core::marker::Unpin for achart_abi::settings_schema::Slider<T> where T: core::marker::Unpin
-impl<T> core::marker::UnsafeUnpin for achart_abi::settings_schema::Slider<T> where T: core::marker::UnsafeUnpin + core::marker::UnsafeUnpin
-impl<T> core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Slider<T> where T: core::panic::unwind_safe::RefUnwindSafe + core::panic::unwind_safe::RefUnwindSafe
-impl<T> core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Slider<T> where T: core::panic::unwind_safe::UnwindSafe + core::panic::unwind_safe::UnwindSafe
 pub struct achart_abi::settings_schema::Step
 pub achart_abi::settings_schema::Step::renames: alloc::vec::Vec<achart_abi::settings_schema::Rename>
 pub achart_abi::settings_schema::Step::resets: alloc::vec::Vec<alloc::string::String>
@@ -2296,6 +2224,7 @@ pub trait achart_abi::settings_schema::ToSchema
 pub fn achart_abi::settings_schema::ToSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
 impl achart_abi::settings_schema::ToSchema for achart_core::settings::schema::StaticSettingsSchema
 pub fn achart_core::settings::schema::StaticSettingsSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
+pub const fn achart_abi::settings_schema::check_plugin_settings(&achart_core::settings::schema::StaticSettingsSchema, achart_abi::settings_schema::StyleGroups, &[achart_abi::manifest::StaticPermission]) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::settings_schema::check_static(&achart_core::settings::schema::StaticSettingsSchema) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::settings_schema::colour_rgba(&str) -> core::option::Option<[u8; 4]>
 pub const fn achart_abi::settings_schema::encode_static<const N: usize>(&achart_core::settings::schema::StaticSettingsSchema) -> core::result::Result<[u8; N], &'static str>

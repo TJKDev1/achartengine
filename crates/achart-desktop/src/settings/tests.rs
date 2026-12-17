@@ -8,22 +8,15 @@ use super::*;
 use crate::keymap::{CommandRef, chord_from_text};
 use crate::tests::empty_folder;
 
-const APP: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        crate::APPEARANCE,
-        StaticGroup {
-            label: "Chart",
-            fields: &[StaticField::bool("grid", "Grid", true)],
-        },
-    ],
-};
+const APP: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    crate::APPEARANCE,
+    StaticGroup::inputs("Chart", &[StaticField::bool("grid", "Grid", true)]),
+]);
 
-const SMA: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
-    }],
-};
+const SMA: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+)]);
 
 #[test]
 fn a_missing_file_gives_the_defaults() {
@@ -92,12 +85,10 @@ fn settings_that_dont_fit_are_refused_and_nothing_changes() {
 }
 
 /// Settings no page shows: a list of plugin ids, kept apart from [`APP`].
-const PINS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Picker",
-        fields: &[StaticField::text("picker.pinned", "Pinned", "")],
-    }],
-};
+const PINS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Picker",
+    &[StaticField::text("picker.pinned", "Pinned", "")],
+)]);
 
 /// The `[app]` lines of the file at `path`, in the order the file holds them.
 fn app_lines(path: &Path) -> Vec<String> {

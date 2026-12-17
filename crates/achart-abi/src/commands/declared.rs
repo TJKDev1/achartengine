@@ -14,7 +14,8 @@ use super::{
 use crate::const_write::{ConstWriter, same_str};
 use crate::manifest::valid_id;
 use crate::settings_schema::{
-    StaticSettingsSchema, ToSchema, check_static, field_count, static_len, write_static_into,
+    StaticSettingsSchema, ToSchema, check_static, field_count, has_style_group, static_len,
+    write_static_into,
 };
 
 /// [`Commands`] as a plugin declares them, which [`StaticCommands::encode`] turns into the
@@ -414,6 +415,9 @@ const fn check_keywords(keywords: &[&str]) -> Result<(), &'static str> {
 const fn check_parameters(parameters: &StaticSettingsSchema) -> Result<(), &'static str> {
     if field_count(parameters.groups) > MAX_PARAMETER_FIELDS {
         return Err("a command's parameters may have at most 8 fields");
+    }
+    if has_style_group(parameters.groups) {
+        return Err("a command's parameters may have no style groups");
     }
     if let Err(message) = check_static(parameters) {
         return Err(message);

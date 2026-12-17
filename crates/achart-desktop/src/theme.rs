@@ -71,10 +71,7 @@ const DEFAULT_APPEARANCE_FIELDS: [StaticField; 3] = appearance_fields(DEFAULT_TH
 /// its own picker for them. An app with a bundled default theme can build its own [`StaticGroup`]
 /// from [`appearance_fields`], or keep this group and let [`ThemeFiles::appearance`] and
 /// [`ThemeStack::build`] resolve `default` to its bundled default.
-pub const APPEARANCE: StaticGroup = StaticGroup {
-    label: "Appearance",
-    fields: &DEFAULT_APPEARANCE_FIELDS,
-};
+pub const APPEARANCE: StaticGroup = StaticGroup::inputs("Appearance", &DEFAULT_APPEARANCE_FIELDS);
 
 /// The name of the engine's built-in theme.
 const DEFAULT_THEME: &str = "default";

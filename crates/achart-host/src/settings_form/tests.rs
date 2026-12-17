@@ -11,24 +11,22 @@ use alloc::vec::Vec;
 use super::{FormEntry, SettingsForm, TargetState, View, check_settings};
 use crate::settings_stack::{Layer, Source, resolve};
 
-const MA: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "Inputs",
-            fields: &[
-                StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-                StaticField::int("period", "Period", 20, 1..=500, 1),
-            ],
-        },
-        StaticGroup {
-            label: "Style",
-            fields: &[
-                StaticField::line_style("line", "Line", LineStyle::Solid),
-                StaticField::column("label", "Label", "symbol", &[]),
-            ],
-        },
-    ],
-};
+const MA: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Inputs",
+        &[
+            StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+            StaticField::int("period", "Period", 20, 1..=500, 1),
+        ],
+    ),
+    StaticGroup::inputs(
+        "Style",
+        &[
+            StaticField::line_style("line", "Line", LineStyle::Solid),
+            StaticField::column("label", "Label", "symbol", &[]),
+        ],
+    ),
+]);
 
 fn ma() -> SettingsSchema {
     MA.to_schema()
@@ -362,16 +360,14 @@ fn the_primary_view_shows_the_primary_fields() {
     );
 }
 
-const BANDS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Style",
-        fields: &[
-            StaticField::bool("bands", "Bands", false),
-            StaticField::int("width", "Width", 2, 1..=10, 1),
-            StaticField::int("offset", "Offset", 0, 0..=10, 1),
-        ],
-    }],
-};
+const BANDS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Style",
+    &[
+        StaticField::bool("bands", "Bands", false),
+        StaticField::int("width", "Width", 2, 1..=10, 1),
+        StaticField::int("offset", "Offset", 0, 0..=10, 1),
+    ],
+)]);
 
 /// Bands whose `width` applies while `bands` is on, and whose `offset` applies always.
 fn bands() -> SettingsSchema {

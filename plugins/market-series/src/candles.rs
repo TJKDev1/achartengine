@@ -105,18 +105,16 @@ pub struct Candles;
 
 impl Candles {
     /// The candles' settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[StaticGroup {
-            label: "Style",
-            fields: &[StaticField::f64(
-                "body_fraction",
-                "Body width",
-                0.7,
-                0.0..=1.0,
-                0.05,
-            )],
-        }],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[StaticField::f64(
+            "body_fraction",
+            "Body width",
+            0.7,
+            0.0..=1.0,
+            0.05,
+        )],
+    )]);
 }
 
 impl Series for Candles {

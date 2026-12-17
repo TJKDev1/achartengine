@@ -95,16 +95,14 @@ pub struct VolumeProfile;
 
 impl VolumeProfile {
     /// The volume profile's settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[StaticGroup {
-            label: "Style",
-            fields: &[
-                StaticField::f64("row_fraction", "Row height", 0.8, 0.0..=1.0, 0.05),
-                StaticField::f64("width_fraction", "Width", 0.25, 0.05..=1.0, 0.05),
-                StaticField::choice("side", "Side", "right", SIDES),
-            ],
-        }],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[
+            StaticField::f64("row_fraction", "Row height", 0.8, 0.0..=1.0, 0.05),
+            StaticField::f64("width_fraction", "Width", 0.25, 0.05..=1.0, 0.05),
+            StaticField::choice("side", "Side", "right", SIDES),
+        ],
+    )]);
 }
 
 /// The options of the volume profile's `side` setting.

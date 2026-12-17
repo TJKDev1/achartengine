@@ -28,15 +28,13 @@ use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 /// The plugin's id, which it publishes its selections as.
 const ID: &str = "test.marker";
 
-const MARK_AT_PARAMS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Mark",
-        fields: &[
-            Field::int("time", "Time", 0, 0..=1_000_000, 1),
-            Field::f64("price", "Price", 0.0, 0.0..=1_000_000.0, 0.5),
-        ],
-    }],
-};
+const MARK_AT_PARAMS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Mark",
+    &[
+        Field::int("time", "Time", 0, 0..=1_000_000, 1),
+        Field::f64("price", "Price", 0.0, 0.0..=1_000_000.0, 0.5),
+    ],
+)]);
 
 const COMMANDS: Commands = Commands {
     commands: &[

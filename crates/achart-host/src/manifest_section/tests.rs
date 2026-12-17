@@ -50,12 +50,10 @@ fn module(sections: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
-    }],
-};
+const PERIOD: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+)]);
 
 fn period_bytes() -> Vec<u8> {
     encode_static::<{ static_len(&PERIOD) }>(&PERIOD)
@@ -503,12 +501,10 @@ const MARKER: StaticCommands = StaticCommands {
     menu: &[],
 };
 
-const RICH_PARAMS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Mark",
-        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
-    }],
-};
+const RICH_PARAMS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Mark",
+    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+)]);
 
 const RICH_MARKER: StaticCommands = StaticCommands {
     commands: &[StaticCommand::new("mark", "Mark")

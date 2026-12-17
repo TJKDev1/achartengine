@@ -13,16 +13,18 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 
-/// The settings of both indicators (ADR 0040): the `f64` column to average and the period.
-pub(crate) const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[
+/// The settings of both indicators (ADR 0040, ADR 0062): the `f64` column to average and the
+/// primary period in bars.
+pub(crate) const SETTINGS: StaticSettingsSchema =
+    StaticSettingsSchema::new(&[StaticGroup::inputs(
+        "Inputs",
+        &[
             StaticField::column("column", "Source", "close", &[ColumnType::F64]),
-            StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1),
+            StaticField::int("period", "Period", 20, 1..=u32::MAX as i64, 1)
+                .primary()
+                .with_unit("bars"),
         ],
-    }],
-};
+    )]);
 
 /// The indicator `new` builds from `settings`, which [`SETTINGS`] describes.
 ///

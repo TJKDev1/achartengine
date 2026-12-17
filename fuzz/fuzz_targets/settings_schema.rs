@@ -1,6 +1,6 @@
 //! `SettingsSchema::decode` on any bytes: a plugin's `achart.settings` section, in ADR 0062's
-//! layout. The SDK's `const` encoder writes groups and fields only until #323, so there is no
-//! round trip; the target checks what a decoded schema promises.
+//! layout. `achart-abi` has only a `const` encoder for `StaticSettingsSchema`, so there is no
+//! runtime round trip; the target checks what a decoded schema promises.
 
 #![no_main]
 
