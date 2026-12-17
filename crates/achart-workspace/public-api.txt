@@ -1,11 +1,12 @@
 pub mod achart_workspace
+pub use achart_workspace::SyntaxError
 pub enum achart_workspace::ReadError
 pub achart_workspace::ReadError::Field
 pub achart_workspace::ReadError::Field::expected: &'static str
 pub achart_workspace::ReadError::Field::path: alloc::string::String
 pub achart_workspace::ReadError::Layout(achart_view::layout::ChartLayoutError)
 pub achart_workspace::ReadError::Panes(achart_view::panes::LayoutError)
-pub achart_workspace::ReadError::Syntax(achart_workspace::SyntaxError)
+pub achart_workspace::ReadError::Syntax(achart_json::SyntaxError)
 pub achart_workspace::ReadError::UnknownVersion
 pub achart_workspace::ReadError::UnknownVersion::version: u64
 pub achart_workspace::ReadError::Viewport(achart_view::viewport::ViewportError)
@@ -165,30 +166,6 @@ impl core::marker::Unpin for achart_workspace::SavedWindow
 impl core::marker::UnsafeUnpin for achart_workspace::SavedWindow
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SavedWindow
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SavedWindow
-pub struct achart_workspace::SyntaxError
-pub achart_workspace::SyntaxError::at: usize
-pub achart_workspace::SyntaxError::expected: &'static str
-impl core::clone::Clone for achart_workspace::SyntaxError
-pub fn achart_workspace::SyntaxError::clone(&self) -> Self
-impl core::cmp::Eq for achart_workspace::SyntaxError
-impl core::cmp::PartialEq for achart_workspace::SyntaxError
-pub fn achart_workspace::SyntaxError::eq(&self, &Self) -> bool
-impl core::error::Error for achart_workspace::SyntaxError
-impl core::fmt::Debug for achart_workspace::SyntaxError
-pub fn achart_workspace::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::fmt::Display for achart_workspace::SyntaxError
-pub fn achart_workspace::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_workspace::SyntaxError
-impl core::marker::StructuralPartialEq for achart_workspace::SyntaxError
-impl core::marker::Forget for achart_workspace::SyntaxError
-impl core::marker::Freeze for achart_workspace::SyntaxError
-impl core::marker::Move for achart_workspace::SyntaxError
-impl core::marker::Send for achart_workspace::SyntaxError
-impl core::marker::Sync for achart_workspace::SyntaxError
-impl core::marker::Unpin for achart_workspace::SyntaxError
-impl core::marker::UnsafeUnpin for achart_workspace::SyntaxError
-impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SyntaxError
-impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SyntaxError
 pub struct achart_workspace::Workspace
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
 pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>

@@ -253,7 +253,6 @@
 
 extern crate alloc;
 
-mod json;
 mod read;
 mod theme;
 mod write;
@@ -266,7 +265,7 @@ use core::fmt;
 use achart_core::{DroppedDrawing, Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
 use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, PaneId, ViewportError};
 
-pub use json::SyntaxError;
+pub use achart_json::SyntaxError;
 pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
 
 /// Version of this crate, as set in `Cargo.toml`.
@@ -547,7 +546,7 @@ impl Workspace {
     /// [`check_workspace`] won't read back.
     #[must_use]
     pub fn to_json(&self) -> String {
-        json::write(&write::workspace(self))
+        achart_json::write(&write::workspace(self))
     }
 
     /// Reads a workspace from `workspace.json` text of any format version up to
@@ -560,7 +559,7 @@ impl Workspace {
     /// A [`ReadError`] if the text isn't JSON, its version is unknown, a value is missing or out
     /// of place, or the windows break a rule of [`check_workspace`].
     pub fn from_json(text: &str) -> Result<Self, ReadError> {
-        read::workspace(&json::parse(text).map_err(ReadError::Syntax)?)
+        read::workspace(&achart_json::parse(text).map_err(ReadError::Syntax)?)
     }
 
     /// Gives each window the nodes the graph's owners put in it as its panels, in order of id,
@@ -661,7 +660,7 @@ pub struct MissingPanes {
 /// bytes of its own, such as the app edits of `achart-desktop`'s windows (ADR 0065).
 #[must_use]
 pub fn layout_to_json(layout: &ChartLayout) -> String {
-    json::write(&write::layout_node(layout.root()))
+    achart_json::write(&write::layout_node(layout.root()))
 }
 
 /// Reads a layout that [`layout_to_json`] wrote.
@@ -671,7 +670,7 @@ pub fn layout_to_json(layout: &ChartLayout) -> String {
 /// A [`ReadError`] if the text isn't JSON, a value is missing or out of place, or the layout
 /// breaks a rule of [`ChartLayout::new`].
 pub fn layout_from_json(text: &str) -> Result<ChartLayout, ReadError> {
-    read::layout(&json::parse(text).map_err(ReadError::Syntax)?)
+    read::layout(&achart_json::parse(text).map_err(ReadError::Syntax)?)
 }
 
 #[cfg(test)]

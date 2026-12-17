@@ -35,9 +35,11 @@ declare -A allowed=(
   # Drawing tools and the editor that drives them (ADR 0038): drawings live in the graph, and
   # tools draw with draw commands and hit-test with the view.
   [achart-tools]="achart-core achart-draw achart-view"
+  # JSON value tree, parser and writer (ADR 0035, ADR 0074).
+  [achart-json]=""
   # workspace.json: the saved graph from core, settings from the ABI, viewport and panes from
-  # the view (ADR 0035).
-  [achart-workspace]="achart-core achart-abi achart-view"
+  # the view, and JSON from achart-json (ADR 0035, ADR 0074).
+  [achart-workspace]="achart-core achart-abi achart-view achart-json"
   # The plugin side of the ABI: plugins link it instead of the host. A tool plugin implements
   # achart-tools' `Tool` and draws with achart-draw (ADR 0048), and a series plugin
   # achart-series' `Series` (ADR 0065).
@@ -123,6 +125,7 @@ declare -A forbidden=(
   [achart-draw]="$engine_forbidden"
   [achart-ui]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
+  [achart-json]="$engine_forbidden"
   [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-frontend-canvas]="$engine_forbidden"

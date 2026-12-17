@@ -15,12 +15,12 @@ use achart_core::{
     LayerScope, NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph,
     SavedHistory, SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
+use achart_json::Json;
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
     Pane, PaneId, PaneLayout, Span, Split, SplitChild, SplitId, Viewport, YAxis, YRange,
 };
 
-use crate::json::Json;
 use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
     MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace,

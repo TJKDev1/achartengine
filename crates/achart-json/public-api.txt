@@ -1,0 +1,52 @@
+pub mod achart_json
+pub enum achart_json::Json
+pub achart_json::Json::Array(alloc::vec::Vec<achart_json::Json>)
+pub achart_json::Json::Bool(bool)
+pub achart_json::Json::Null
+pub achart_json::Json::Number(alloc::string::String)
+pub achart_json::Json::Object(alloc::vec::Vec<(alloc::string::String, achart_json::Json)>)
+pub achart_json::Json::Str(alloc::string::String)
+impl core::clone::Clone for achart_json::Json
+pub fn achart_json::Json::clone(&self) -> Self
+impl core::cmp::Eq for achart_json::Json
+impl core::cmp::PartialEq for achart_json::Json
+pub fn achart_json::Json::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_json::Json
+pub fn achart_json::Json::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_json::Json
+impl core::marker::Forget for achart_json::Json
+impl core::marker::Freeze for achart_json::Json
+impl core::marker::Move for achart_json::Json
+impl core::marker::Send for achart_json::Json
+impl core::marker::Sync for achart_json::Json
+impl core::marker::Unpin for achart_json::Json
+impl core::marker::UnsafeUnpin for achart_json::Json
+impl core::panic::unwind_safe::RefUnwindSafe for achart_json::Json
+impl core::panic::unwind_safe::UnwindSafe for achart_json::Json
+pub struct achart_json::SyntaxError
+pub achart_json::SyntaxError::at: usize
+pub achart_json::SyntaxError::expected: &'static str
+impl core::clone::Clone for achart_json::SyntaxError
+pub fn achart_json::SyntaxError::clone(&self) -> Self
+impl core::cmp::Eq for achart_json::SyntaxError
+impl core::cmp::PartialEq for achart_json::SyntaxError
+pub fn achart_json::SyntaxError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_json::SyntaxError
+impl core::fmt::Debug for achart_json::SyntaxError
+pub fn achart_json::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_json::SyntaxError
+pub fn achart_json::SyntaxError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_json::SyntaxError
+impl core::marker::StructuralPartialEq for achart_json::SyntaxError
+impl core::marker::Forget for achart_json::SyntaxError
+impl core::marker::Freeze for achart_json::SyntaxError
+impl core::marker::Move for achart_json::SyntaxError
+impl core::marker::Send for achart_json::SyntaxError
+impl core::marker::Sync for achart_json::SyntaxError
+impl core::marker::Unpin for achart_json::SyntaxError
+impl core::marker::UnsafeUnpin for achart_json::SyntaxError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_json::SyntaxError
+impl core::panic::unwind_safe::UnwindSafe for achart_json::SyntaxError
+pub const achart_json::MAX_DEPTH: usize
+pub fn achart_json::parse(&str) -> core::result::Result<achart_json::Json, achart_json::SyntaxError>
+pub fn achart_json::write(&achart_json::Json) -> alloc::string::String

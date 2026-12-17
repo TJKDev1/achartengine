@@ -12,12 +12,12 @@ use achart_core::{
     NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
     SavedSeries, Series, SeriesId, SettingsLayer, WindowId,
 };
+use achart_json::Json;
 use achart_view::{
     AxisScale, AxisSide, Chart, ChartId, Direction, LayoutNode, Pane, PaneLayout, Span, Split,
     Viewport, YAxis, YRange,
 };
 
-use crate::json::Json;
 use crate::{FORMAT_VERSION, SavedWindow, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {

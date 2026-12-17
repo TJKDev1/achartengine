@@ -799,6 +799,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
   under Valgrind. `TextureRenderer` draws into a texture on the GPU without a window, for
   benchmarks that time a frame up to `Queue::submit`. It refuses an empty texture or one larger
   than the GPU allows with `RendererError::TextureSize` (#409, ADR 0070).
+- **json:** `achart-json` holds the engine's `no_std` JSON value tree (`Json`), RFC 8259 parser
+  (`parse`, `SyntaxError`, `MAX_DEPTH`) and indented writer (`write`), moved out of
+  `achart-workspace` so the developer control channel can share them without linking the
+  workspace format. `achart-workspace` uses it and re-exports `SyntaxError`, with no change to
+  what it reads or writes (#513, ADR 0074).
 
 ### Changed
 

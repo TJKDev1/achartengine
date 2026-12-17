@@ -1,51 +1,23 @@
-//! The JSON that `workspace.json` is written in: a value tree, a parser and a writer.
-//!
-//! The engine has no serialization library (ADR 0035), and a workspace needs only plain JSON
-//! (RFC 8259), so this is the whole of it. Numbers keep the text they were written as, so an
-//! `i64` or a `u64` reads back exactly, beyond the 2^53 an `f64` holds.
+//! RFC 8259 JSON parser.
 
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt::{self, Write as _};
 
-/// A JSON value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Json {
-    Null,
-    Bool(bool),
-    /// A number as it was written, which the grammar has checked.
-    Number(String),
-    Str(String),
-    Array(Vec<Json>),
-    /// Members in the order they were written. A name appears once.
-    Object(Vec<(String, Json)>),
-}
+use crate::{Json, SyntaxError};
 
-/// Why a text isn't JSON: what was expected at byte `at`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SyntaxError {
-    /// The byte offset of the problem, counted from 0.
-    pub at: usize,
-    /// What should have been there.
-    pub expected: &'static str,
-}
-
-impl fmt::Display for SyntaxError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "expected {} at byte {}", self.expected, self.at)
-    }
-}
-
-impl core::error::Error for SyntaxError {}
-
-/// How deeply arrays and objects may nest. A workspace nests five deep; the limit keeps a
-/// hostile file from overflowing the stack.
-const MAX_DEPTH: usize = 64;
+/// How deeply arrays and objects may nest when [`parse`] reads them. The limit keeps a hostile
+/// input from overflowing the stack.
+pub const MAX_DEPTH: usize = 64;
 
 /// Parses `text`, which must hold one value and nothing after it but whitespace. A leading
 /// byte-order mark is skipped, since some Windows editors add one when they save a file.
-pub(crate) fn parse(text: &str) -> Result<Json, SyntaxError> {
+///
+/// # Errors
+///
+/// A [`SyntaxError`] if `text` isn't valid JSON (RFC 8259), nests arrays or objects past
+/// [`MAX_DEPTH`], repeats a member name in an object, or holds trailing non-whitespace bytes.
+pub fn parse(text: &str) -> Result<Json, SyntaxError> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
         at: 0,
@@ -59,15 +31,6 @@ pub(crate) fn parse(text: &str) -> Result<Json, SyntaxError> {
         return Err(parser.error("the end of the text"));
     }
     Ok(value)
-}
-
-/// Writes `value` with two spaces of indent per level and a final newline, so a change to one
-/// node changes few lines. Arrays of numbers and strings stay on one line.
-pub(crate) fn write(value: &Json) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value, 0);
-    out.push('\n');
-    out
 }
 
 struct Parser<'a> {
@@ -138,7 +101,9 @@ impl Parser<'_> {
         if self.eat(b']') {
             return Ok(Json::Array(items));
         }
-        loop {
+        // Each item takes at least one byte, so this bound is never reached; it keeps a bug in
+        // the cursor from looping forever.
+        for _ in 0..=self.bytes.len() {
             items.push(self.value(depth + 1)?);
             self.skip_whitespace();
             if self.eat(b']') {
@@ -148,6 +113,7 @@ impl Parser<'_> {
                 return Err(self.error("',' or ']'"));
             }
         }
+        Err(self.error("',' or ']'"))
     }
 
     /// Reads a string, from its opening quote.
@@ -322,90 +288,3 @@ impl Parser<'_> {
         }
     }
 }
-
-fn write_value(out: &mut String, value: &Json, depth: usize) {
-    match value {
-        Json::Null => out.push_str("null"),
-        Json::Bool(true) => out.push_str("true"),
-        Json::Bool(false) => out.push_str("false"),
-        Json::Number(text) => out.push_str(text),
-        Json::Str(text) => write_string(out, text),
-        Json::Array(items) => write_array(out, items, depth),
-        Json::Object(members) => write_object(out, members, depth),
-    }
-}
-
-fn write_array(out: &mut String, items: &[Json], depth: usize) {
-    let flat = items
-        .iter()
-        .all(|item| !matches!(item, Json::Array(_) | Json::Object(_)));
-    if flat {
-        out.push('[');
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                out.push_str(", ");
-            }
-            write_value(out, item, depth);
-        }
-        out.push(']');
-        return;
-    }
-    out.push('[');
-    for (i, item) in items.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        new_line(out, depth + 1);
-        write_value(out, item, depth + 1);
-    }
-    new_line(out, depth);
-    out.push(']');
-}
-
-fn write_object(out: &mut String, members: &[(String, Json)], depth: usize) {
-    if members.is_empty() {
-        out.push_str("{}");
-        return;
-    }
-    out.push('{');
-    for (i, (name, value)) in members.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        new_line(out, depth + 1);
-        write_string(out, name);
-        out.push_str(": ");
-        write_value(out, value, depth + 1);
-    }
-    new_line(out, depth);
-    out.push('}');
-}
-
-fn new_line(out: &mut String, depth: usize) {
-    out.push('\n');
-    for _ in 0..depth {
-        out.push_str("  ");
-    }
-}
-
-fn write_string(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if u32::from(c) < 0x20 => {
-                // Writing to a String can't fail.
-                let _infallible = write!(out, "\\u{:04x}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-#[cfg(test)]
-mod tests;
