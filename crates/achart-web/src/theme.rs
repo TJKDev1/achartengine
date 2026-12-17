@@ -135,9 +135,13 @@ impl ThemeLayers {
                 Modes::Both => None,
             },
         );
+        let mut layers = Vec::with_capacity(files.len());
+        for file in files {
+            layers.push(file.layer);
+        }
         Ok(Self {
             builtin,
-            layers: files.into_iter().map(|file| file.layer).collect(),
+            layers,
             fixed,
         })
     }
@@ -146,7 +150,9 @@ impl ThemeLayers {
     /// `reduced_motion`.
     pub(crate) fn theme(&self, mode: Mode, reduced_motion: bool) -> Theme {
         let mut layers = self.builtin.layers();
-        layers.extend(self.layers.iter().cloned());
+        for layer in &self.layers {
+            layers.push(layer.clone());
+        }
         if reduced_motion {
             layers.push(Layer::reduced_motion());
         }
@@ -159,16 +165,16 @@ impl ThemeLayers {
         // The built-in theme's layers lie under the page's, and the reduced-motion layer, which
         // sets only numbers, has nothing to warn about.
         let under = self.builtin.layers().len();
-        let page_layer = |index: usize| index.checked_sub(under);
-        theme
-            .warnings()
-            .iter()
-            .map(|warning| ThemeWarning {
-                layer: layer_of(warning).and_then(page_layer),
+        let raw = theme.warnings();
+        let mut out = Vec::with_capacity(raw.len());
+        for warning in raw {
+            out.push(ThemeWarning {
+                layer: layer_of(warning).and_then(|index| index.checked_sub(under)),
                 token: token_of(warning),
                 message: message(warning),
-            })
-            .collect()
+            });
+        }
+        out
     }
 }
 
@@ -244,9 +250,11 @@ fn message(warning: &Warning) -> String {
             minimum,
             ..
         } => format!(
-            "`{}` on `{}` has a contrast of {ratio:.2}, under the {minimum} that WCAG AA asks for",
+            "`{}` on `{}` has a contrast of {}, under the {} that WCAG AA asks for",
             front.name(),
-            back.name()
+            back.name(),
+            crate::error::fixed_f64(*ratio, 2),
+            crate::error::plain_f64(*minimum),
         ),
     }
 }

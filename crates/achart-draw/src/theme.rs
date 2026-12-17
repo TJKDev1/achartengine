@@ -12,7 +12,7 @@
 //! knob moves every token the base writes in terms of it.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -27,6 +27,7 @@ mod file;
 mod fonts;
 mod lengths;
 mod resolve;
+mod token_map;
 mod tokens;
 mod value;
 
@@ -36,6 +37,8 @@ pub use fonts::{FontToken, GenericFamily, WeightToken};
 pub use lengths::Lengths;
 pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
 pub use value::{Value, ValueError};
+
+use token_map::TokenMap;
 
 /// A theme: the engine's base, layers on top of it, and the mode to draw in.
 ///
@@ -48,12 +51,12 @@ pub struct Theme {
     layers: Vec<Layer>,
     mode: Mode,
     /// Every token's value, resolved from `layers` in `mode`.
-    table: BTreeMap<Token, Resolved>,
+    table: TokenMap<Resolved>,
     /// Where each value in `table` came from.
-    origins: BTreeMap<Token, Origin>,
+    origins: TokenMap<Origin>,
     /// Each surface-relative token's values on steps 1 to [`Theme::TOP_STEP`] of the ladder.
     /// `table` holds its value on step 0.
-    raised: BTreeMap<Token, Vec<Resolved>>,
+    raised: TokenMap<Vec<Resolved>>,
     /// What resolving `layers` found wrong.
     warnings: Vec<Warning>,
 }
@@ -78,9 +81,9 @@ impl Theme {
         let mut theme = Self {
             layers,
             mode,
-            table: BTreeMap::new(),
-            origins: BTreeMap::new(),
-            raised: BTreeMap::new(),
+            table: TokenMap::new(),
+            origins: TokenMap::new(),
+            raised: TokenMap::new(),
             warnings: Vec::new(),
         };
         theme.resolve();
@@ -135,7 +138,7 @@ impl Theme {
     #[must_use]
     pub fn resolved(&self, token: Token) -> Resolved {
         self.table
-            .get(&token)
+            .get(token)
             .cloned()
             .unwrap_or(Resolved::Number(0.0))
     }
@@ -143,7 +146,7 @@ impl Theme {
     /// The colour of `token`.
     #[must_use]
     pub fn color(&self, token: ColorToken) -> Color {
-        if let Some(Resolved::Color(color)) = self.table.get(&token.into()) {
+        if let Some(Resolved::Color(color)) = self.table.get(token.into()) {
             *color
         } else {
             TRANSPARENT
@@ -153,7 +156,7 @@ impl Theme {
     /// The length of `token`, in pixels.
     #[must_use]
     pub fn length(&self, token: LengthToken) -> f32 {
-        if let Some(Resolved::Length(pixels)) = self.table.get(&token.into()) {
+        if let Some(Resolved::Length(pixels)) = self.table.get(token.into()) {
             *pixels
         } else {
             0.0
@@ -163,7 +166,7 @@ impl Theme {
     /// The duration of `token`, in milliseconds.
     #[must_use]
     pub fn motion(&self, token: MotionToken) -> u32 {
-        if let Some(Resolved::Duration(millis)) = self.table.get(&token.into()) {
+        if let Some(Resolved::Duration(millis)) = self.table.get(token.into()) {
             *millis
         } else {
             0
@@ -175,7 +178,7 @@ impl Theme {
     #[must_use]
     pub fn families(&self, font: Font) -> &[String] {
         let Font::Token(token) = font;
-        if let Some(Resolved::Font(families)) = self.table.get(&token.into()) {
+        if let Some(Resolved::Font(families)) = self.table.get(token.into()) {
             families
         } else {
             &[]
@@ -188,7 +191,7 @@ impl Theme {
         match weight {
             Weight::Number(number) => Weight::resolved(f32::from(number)),
             Weight::Token(token) => {
-                if let Some(Resolved::Weight(weight)) = self.table.get(&token.into()) {
+                if let Some(Resolved::Weight(weight)) = self.table.get(token.into()) {
                     *weight
                 } else {
                     REGULAR
@@ -203,7 +206,7 @@ impl Theme {
         match dash {
             Dash::Pattern(pattern) => pattern,
             Dash::Token(token) => {
-                if let Some(Resolved::Dash(pattern)) = self.table.get(&token.into()) {
+                if let Some(Resolved::Dash(pattern)) = self.table.get(token.into()) {
                     *pattern
                 } else {
                     DashPattern::SOLID
@@ -233,7 +236,7 @@ impl Theme {
     fn color_on(&self, token: ColorToken, step: u8) -> Color {
         let raised = usize::from(step.min(Self::TOP_STEP))
             .checked_sub(1)
-            .and_then(|index| self.raised.get(&token.into())?.get(index));
+            .and_then(|index| self.raised.get(token.into())?.get(index));
         match raised {
             Some(Resolved::Color(color)) => *color,
             Some(
@@ -262,7 +265,7 @@ impl Theme {
     /// resetting a token in a layer means removing it from that layer.
     #[must_use]
     pub fn source(&self, token: Token) -> Source {
-        let origin = self.origins.get(&token).copied().unwrap_or(Origin::Base);
+        let origin = self.origins.get(token).copied().unwrap_or(Origin::Base);
         let value = match origin {
             Origin::Layer { index, mode } => self.layers.get(index).and_then(|layer| match mode {
                 Some(mode) => layer.for_mode(mode).get(&token),
@@ -290,32 +293,36 @@ impl Theme {
     /// The warnings about what the layers' sources held: names that aren't tokens, old names,
     /// and values that didn't read.
     fn layer_warnings(&self) -> Vec<Warning> {
-        let skipped = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer.skipped.iter().map(move |name| Warning::Skipped {
-                layer: index,
-                name: name.clone(),
-            })
-        });
-        let bad_values = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer
-                .bad_values
-                .iter()
-                .map(move |(token, value)| Warning::BadValue {
-                    layer: index,
+        let mut warnings = Vec::new();
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for name in &entry.skipped {
+                warnings.push(Warning::Skipped {
+                    layer,
+                    name: name.clone(),
+                });
+            }
+        }
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for old in &entry.renamed {
+                if let Some(new) = Token::from_old_name(old) {
+                    warnings.push(Warning::Renamed {
+                        layer,
+                        old: old.clone(),
+                        new,
+                    });
+                }
+            }
+        }
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for (token, value) in &entry.bad_values {
+                warnings.push(Warning::BadValue {
+                    layer,
                     token: *token,
                     value: value.clone(),
-                })
-        });
-        let renamed = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer.renamed.iter().filter_map(move |old| {
-                Some(Warning::Renamed {
-                    layer: index,
-                    old: old.clone(),
-                    new: Token::from_old_name(old)?,
-                })
-            })
-        });
-        skipped.chain(renamed).chain(bad_values).collect()
+                });
+            }
+        }
+        warnings
     }
 
     fn resolve(&mut self) {
@@ -335,7 +342,7 @@ impl Theme {
     /// other colour. While they don't, the topmost layer that sets either loses its values for
     /// both, with a warning for each such layer.
     fn resolve_marks(&mut self) -> (resolve::Resolution, Vec<Warning>) {
-        let mut dropped = BTreeSet::new();
+        let mut dropped = Vec::new();
         let mut warnings = Vec::new();
         loop {
             let resolution = resolve::resolve(&self.layers, self.mode, dropped.clone());
@@ -347,7 +354,7 @@ impl Theme {
             }
             let topmost_setter = [ColorToken::Live, ColorToken::Paper]
                 .into_iter()
-                .filter_map(|token| match resolution.origins.get(&token.into()) {
+                .filter_map(|token| match resolution.origins.get(token.into()) {
                     Some(Origin::Layer { index, .. }) => Some(*index),
                     Some(Origin::Base) | None => None,
                 })
@@ -360,7 +367,7 @@ impl Theme {
             };
             for token in [ColorToken::Live, ColorToken::Paper] {
                 for mode in [None, Some(self.mode)] {
-                    dropped.insert((Origin::Layer { index, mode }, token.into()));
+                    dropped.push((Origin::Layer { index, mode }, token.into()));
                 }
             }
         }
@@ -468,11 +475,9 @@ impl Layer {
     #[must_use]
     pub fn reduced_motion() -> Self {
         let mut layer = Self::new("Reduced motion");
-        // 0 is finite, so it is always a value.
-        if let Ok(zero) = Value::try_from(0.0) {
-            for token in MotionToken::ALL {
-                layer.set(token, zero.clone());
-            }
+        let zero = Value::zero();
+        for token in MotionToken::ALL {
+            layer.set(token, zero.clone());
         }
         layer
     }

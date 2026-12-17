@@ -527,6 +527,7 @@ fn settings_build_the_sma_its_plugin_builds() {
         ("close", 20),
         "the defaults"
     );
+    assert_eq!(alloc::format!("{sma:?}"), "Sma(close, 20)", "debug format");
     let refusals = [
         (
             "a period of 0",

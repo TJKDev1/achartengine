@@ -5,6 +5,7 @@
 //! schema; this module checks and encodes them.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
 use achart_core::ColumnType;
 pub use achart_core::settings::{
@@ -125,8 +126,12 @@ pub trait ToSchema {
 
 impl ToSchema for StaticSettingsSchema {
     fn to_schema(self) -> SettingsSchema {
+        let mut groups = Vec::with_capacity(self.groups.len());
+        for &group in self.groups {
+            groups.push(to_group(group));
+        }
         SettingsSchema {
-            groups: self.groups.iter().copied().map(to_group).collect(),
+            groups,
             ..SettingsSchema::default()
         }
     }
@@ -166,8 +171,11 @@ pub(crate) const fn write_static_into<const N: usize>(
 }
 
 fn to_group(group: StaticGroup) -> Group {
-    let fields = group.fields.iter().copied().map(to_field);
-    Group::inputs(group.label.into(), fields.collect())
+    let mut fields = Vec::with_capacity(group.fields.len());
+    for &field in group.fields {
+        fields.push(to_field(field));
+    }
+    Group::inputs(group.label.into(), fields)
 }
 
 fn to_field(field: StaticField) -> Field {
@@ -206,16 +214,19 @@ fn to_kind(kind: StaticFieldKind) -> FieldKind {
         StaticFieldKind::Text { default } => FieldKind::Text {
             default: default.into(),
         },
-        StaticFieldKind::Choice { default, options } => FieldKind::Choice {
-            default: default.into(),
-            options: options
-                .iter()
-                .map(|option| Choice {
+        StaticFieldKind::Choice { default, options } => {
+            let mut choices = Vec::with_capacity(options.len());
+            for option in options {
+                choices.push(Choice {
                     value: option.value.into(),
                     label: option.label.into(),
-                })
-                .collect(),
-        },
+                });
+            }
+            FieldKind::Choice {
+                default: default.into(),
+                options: choices,
+            }
+        }
         StaticFieldKind::Colour { default } => FieldKind::Colour {
             default: default.into(),
         },

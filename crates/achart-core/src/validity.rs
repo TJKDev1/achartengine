@@ -118,11 +118,11 @@ impl Validity {
             return;
         };
         self.truncate(rows.start);
-        for valid in new
-            .into_iter()
-            .chain((0..tail.len).map(|row| tail.get(row) == Some(true)))
-        {
+        for valid in new {
             self.push(valid);
+        }
+        for row in 0..tail.len {
+            self.push(tail.get(row) == Some(true));
         }
     }
 

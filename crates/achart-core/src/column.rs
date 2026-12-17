@@ -1,11 +1,12 @@
 //! Typed columns, the storage unit of a [`Dataset`](crate::Dataset).
 
-use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::calendar::{Date, NANOS_PER_DAY, date_from_days, days_from_date};
+use crate::hash::StableHasher;
 use crate::meta::ColumnMeta;
 use crate::validity::Validity;
 
@@ -256,22 +257,27 @@ impl StrValues {
     /// Returns `None` if there are more than `u32::MAX` distinct strings.
     #[must_use]
     pub fn from_strs<'a>(strs: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut code_of: BTreeMap<&str, u32> = BTreeMap::new();
+        let mut index = StrIndex::default();
         let mut encoded = Self::default();
         for s in strs {
-            let code = if let Some(&code) = code_of.get(s) {
-                code
-            } else {
-                let code = u32::try_from(encoded.dictionary.len()).ok()?;
-                code_of.insert(s, code);
-                encoded.dictionary.push(String::from(s));
-                encoded.row_counts.push(0);
-                code
-            };
-            encoded.codes.push(code);
-            encoded.count_row(code);
+            encoded.push_str(&mut index, s)?;
         }
         Some(encoded)
+    }
+
+    fn push_str(&mut self, index: &mut StrIndex, s: &str) -> Option<()> {
+        let code = if let Some(code) = index.get(&self.dictionary, s) {
+            code
+        } else {
+            let code = u32::try_from(self.dictionary.len()).ok()?;
+            self.dictionary.push(String::from(s));
+            self.row_counts.push(0);
+            index.insert(&self.dictionary, code);
+            code
+        };
+        self.codes.push(code);
+        self.count_row(code);
+        Some(())
     }
 
     /// The string in `row`, or `None` if `row` is out of range.
@@ -347,11 +353,10 @@ impl StrValues {
             };
             translated.push(u32::try_from(index).ok()?);
         }
-        let codes = other
-            .codes
-            .iter()
-            .map(|&code| translated.get(usize::try_from(code).ok()?).copied())
-            .collect::<Option<_>>()?;
+        let mut codes = Vec::with_capacity(other.codes.len());
+        for &code in &other.codes {
+            codes.push(*translated.get(usize::try_from(code).ok()?)?);
+        }
         Some(StrEdit { codes, new_strings })
     }
 
@@ -369,8 +374,11 @@ impl StrValues {
     /// The strings in `rows`, encoded afresh so the dictionary holds only the strings they use.
     /// `None` if `rows` is out of range.
     pub(crate) fn copy_rows(&self, rows: Range<usize>) -> Option<Self> {
-        let strs: Option<Vec<&str>> = rows.map(|row| self.get(row)).collect();
-        Self::from_strs(strs?)
+        let mut strs = Vec::with_capacity(rows.len());
+        for row in rows {
+            strs.push(self.get(row)?);
+        }
+        Self::from_strs(strs)
     }
 
     /// Replaces `rows` with the rows of `edit`, which must come from [`encode`](Self::encode)
@@ -398,7 +406,7 @@ impl StrValues {
         for code in removed {
             self.uncount_row(code);
         }
-        self.codes.splice(rows, edit.codes);
+        crate::dataset::splice_copy(&mut self.codes, rows, &edit.codes);
     }
 
     /// Counts one more row using `code`.
@@ -441,13 +449,119 @@ pub(crate) struct StrEdit {
     new_strings: Vec<(usize, String)>,
 }
 
+/// Deterministic open-addressed index from string to dictionary code, used while building a
+/// [`StrValues`] without pulling `BTreeMap<&str, u32>` into the lite `.wasm` (#527).
+#[derive(Default)]
+struct StrIndex {
+    /// Power-of-two table of dictionary codes; `None` marks an empty slot.
+    slots: Vec<Option<u32>>,
+    len: usize,
+}
+
+impl StrIndex {
+    fn get(&self, dictionary: &[String], target: &str) -> Option<u32> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = hash_slot(target, mask);
+        for _ in 0..self.slots.len() {
+            let code = self.slots.get(slot).copied().flatten()?;
+            if dictionary
+                .get(usize::try_from(code).ok()?)
+                .is_some_and(|entry| entry == target)
+            {
+                return Some(code);
+            }
+            slot = (slot + 1) & mask;
+        }
+        None
+    }
+
+    fn insert(&mut self, dictionary: &[String], code: u32) {
+        if self.len * 2 >= self.slots.len() {
+            self.grow(dictionary);
+        }
+        self.place(dictionary, code);
+        self.len += 1;
+    }
+
+    fn grow(&mut self, dictionary: &[String]) {
+        let next_cap = (self.slots.len() * 2).max(16);
+        let old = core::mem::replace(&mut self.slots, vec![None; next_cap]);
+        for code in old.into_iter().flatten() {
+            self.place(dictionary, code);
+        }
+    }
+
+    fn place(&mut self, dictionary: &[String], code: u32) {
+        let Some(text) = usize::try_from(code)
+            .ok()
+            .and_then(|index| dictionary.get(index))
+        else {
+            return;
+        };
+        let mask = self.slots.len() - 1;
+        let mut slot = hash_slot(text, mask);
+        for _ in 0..self.slots.len() {
+            let Some(cell) = self.slots.get_mut(slot) else {
+                return;
+            };
+            if cell.is_none() {
+                *cell = Some(code);
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
+
+fn hash_slot(text: &str, mask: usize) -> usize {
+    let mut hasher = StableHasher::new();
+    hasher.write_bytes(text.as_bytes());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "only the low bits masked to a power-of-two table size are kept"
+    )]
+    {
+        (hasher.finish() as usize) & mask
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ColumnType, ColumnValues, StrValues, Timestamp};
     use alloc::borrow::ToOwned;
     use alloc::format;
+    use alloc::string::String;
     use alloc::vec;
+    use alloc::vec::Vec;
     use core::ops::Range;
+
+    #[test]
+    fn many_distinct_strings_keep_first_appearance_codes() {
+        let labels: Vec<String> = (0..40).map(|i| format!("sym-{i}")).collect();
+        let repeated: Vec<&str> = labels
+            .iter()
+            .chain(labels.iter().rev())
+            .map(String::as_str)
+            .collect();
+        let values = StrValues::from_strs(repeated).unwrap();
+        assert_eq!(
+            values.dictionary().len(),
+            40,
+            "one entry per distinct label"
+        );
+        for (i, label) in labels.iter().enumerate() {
+            assert_eq!(values.get(i), Some(label.as_str()), "first pass at row {i}");
+            assert_eq!(
+                values.get(79 - i),
+                Some(label.as_str()),
+                "second pass at row {}",
+                79 - i
+            );
+        }
+    }
 
     #[test]
     fn len_and_type_match_each_variant() {
@@ -706,5 +820,36 @@ mod tests {
     fn common_prefix_matches_nan_with_itself() {
         let nan = ColumnValues::F64(vec![f64::NAN, 1.0]);
         assert_eq!(nan.common_prefix(&nan.clone()), 2, "the same NaN");
+    }
+
+    #[test]
+    fn str_index_spreads_hashes_and_grows_at_half_load() {
+        let dictionary: Vec<String> = (0..10).map(|i| format!("sym-{i}")).collect();
+        let slots: Vec<usize> = dictionary
+            .iter()
+            .map(|name| super::hash_slot(name, 15))
+            .collect();
+        assert!(
+            slots.iter().any(|&slot| slot != 0) && slots.iter().any(|&slot| slot != 1),
+            "hash_slot spreads across buckets: {slots:?}"
+        );
+        let mut index = super::StrIndex::default();
+        for code in 0..8_u32 {
+            index.insert(&dictionary, code);
+        }
+        assert_eq!(index.slots.len(), 16, "8 entries fit in 16 slots");
+        index.insert(&dictionary, 8);
+        assert_eq!(
+            index.slots.len(),
+            32,
+            "9th entry doubles table at half load"
+        );
+        for (code, name) in dictionary.iter().take(9).enumerate() {
+            assert_eq!(
+                index.get(&dictionary, name),
+                u32::try_from(code).ok(),
+                "lookup {name}"
+            );
+        }
     }
 }

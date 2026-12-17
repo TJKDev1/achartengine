@@ -8,10 +8,10 @@
 //!
 //! The conversions are Björn Ottosson's, with the matrices CSS Color 4 computes to 16 digits.
 //! White's lightness then lies within 1e-15 of 1, and every grey's chroma below 1e-15, where
-//! Ottosson's published 10-digit matrices miss by up to 4e-8. They run in `f64` with `libm` for the cube root, the sRGB
-//! curve and the trigonometry, so every platform gets the same bits.
+//! Ottosson's published 10-digit matrices miss by up to 4e-8. They run in `f64` with deterministic
+//! pure-Rust IEEE-754 arithmetic and `libm`, so every platform gets the same bits.
 
-use core::f64::consts::PI;
+use core::f64::consts::{LN_2, PI};
 
 use crate::Color;
 
@@ -53,8 +53,13 @@ impl Color {
     /// This colour in OKLab.
     #[must_use]
     pub fn to_oklab(self) -> Oklab {
-        let linear = [self.r, self.g, self.b].map(linear_from_byte);
-        let cone = multiply(&LINEAR_SRGB_TO_LMS, linear).map(libm::cbrt);
+        let linear = [
+            linear_from_byte(self.r),
+            linear_from_byte(self.g),
+            linear_from_byte(self.b),
+        ];
+        let [cone_l, cone_m, cone_s] = multiply(&LINEAR_SRGB_TO_LMS, linear);
+        let cone = [cbrt(cone_l), cbrt(cone_m), cbrt(cone_s)];
         let [lightness, a, b] = multiply(&LMS_TO_OKLAB, cone);
         Oklab {
             lightness,
@@ -77,12 +82,11 @@ impl Color {
     #[must_use]
     pub fn from_oklch(color: Oklch) -> Self {
         let chroma = srgb_chroma(color);
-        let linear = Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
-        let [r, g, b] = linear.map(byte_from_linear);
+        let [lr, lg, lb] = Oklch { chroma, ..color }.to_oklab().to_linear_srgb();
         Self {
-            r,
-            g,
-            b,
+            r: byte_from_linear(lr),
+            g: byte_from_linear(lg),
+            b: byte_from_linear(lb),
             a: byte_from_fraction(color.alpha),
         }
     }
@@ -124,11 +128,11 @@ impl Oklch {
         let zero_if_nan = |part: f64| if part.is_nan() { 0.0 } else { part };
         let chroma = zero_if_nan(self.chroma);
         let hue = if self.hue.is_finite() { self.hue } else { 0.0 };
-        let radians = hue * PI / 180.0;
+        let (sin_h, cos_h) = sin_cos_deg(hue);
         Oklab {
             lightness: zero_if_nan(self.lightness),
-            a: chroma * libm::cos(radians),
-            b: chroma * libm::sin(radians),
+            a: chroma * cos_h,
+            b: chroma * sin_h,
             alpha: self.alpha,
         }
     }
@@ -152,18 +156,24 @@ impl Oklab {
             };
         }
         let degrees = libm::atan2(self.b, self.a) * 180.0 / PI;
+        let hue = if degrees > 0.0 {
+            degrees
+        } else {
+            let shifted = degrees + 360.0;
+            if shifted < 360.0 { shifted } else { 0.0 }
+        };
         Oklch {
             lightness: self.lightness,
             chroma,
-            hue: libm::fmod(degrees + 360.0, 360.0),
+            hue,
             alpha: self.alpha,
         }
     }
 
     /// The red, green and blue light of this colour, from 0 to 1 inside sRGB.
     fn to_linear_srgb(self) -> [f64; 3] {
-        let cone = multiply(&OKLAB_TO_LMS, [self.lightness, self.a, self.b]);
-        multiply(&LMS_TO_LINEAR_SRGB, cone.map(|c| c * c * c))
+        let [l, m, s] = multiply(&OKLAB_TO_LMS, [self.lightness, self.a, self.b]);
+        multiply(&LMS_TO_LINEAR_SRGB, [l * l * l, m * m * m, s * s * s])
     }
 }
 
@@ -253,7 +263,12 @@ const LMS_TO_LINEAR_SRGB: [[f64; 3]; 3] = [
 /// `matrix` times the column `vector`.
 fn multiply(matrix: &[[f64; 3]; 3], vector: [f64; 3]) -> [f64; 3] {
     let [x, y, z] = vector;
-    matrix.map(|[a, b, c]| a * x + b * y + c * z)
+    let [r0, r1, r2] = *matrix;
+    [
+        r0[0] * x + r0[1] * y + r0[2] * z,
+        r1[0] * x + r1[1] * y + r1[2] * z,
+        r2[0] * x + r2[1] * y + r2[2] * z,
+    ]
 }
 
 /// Whether linear red, green and blue light all lie in sRGB, give or take [`ROUNDING`].
@@ -291,29 +306,205 @@ fn linear_from_byte(byte: u8) -> f64 {
     if c <= 0.040_45 {
         c / 12.92
     } else {
-        libm::pow((c + 0.055) / 1.055, 2.4)
+        pow_unit((c + 0.055) / 1.055, 2.4)
     }
 }
 
 /// The sRGB channel for linear light, which is clamped to 0 to 1 first.
 fn byte_from_linear(linear: f64) -> u8 {
-    let c = linear.clamp(0.0, 1.0);
+    // `max(0.0)` maps `NaN` to `0.0` (unlike `f64::clamp`, which keeps `NaN`), so `NaN` never
+    // reaches `pow_unit`.
+    #[expect(
+        clippy::manual_clamp,
+        reason = "max(0.0).min(1.0) maps NaN to 0.0 instead of passing NaN through"
+    )]
+    let c = linear.max(0.0).min(1.0);
     let encoded = if c <= 0.003_130_8 {
         c * 12.92
     } else {
-        1.055 * libm::pow(c, 1.0 / 2.4) - 0.055
+        1.055 * pow_unit(c, 1.0 / 2.4) - 0.055
     };
     byte_from_fraction(encoded)
+}
+
+/// Exact IEEE-754 remainder `|hue| mod 360` in `[0, 360)` for any finite `hue`.
+fn rem_deg360_pos(hue: f64) -> f64 {
+    // 360.0 == (45 << 47) * 2^-44, with IEEE-754 biased exponent 1023 + 8 = 1031.
+    const DEN: u64 = 45_u64 << 47;
+    const DEN_BIASED: i32 = 1031;
+    let mag = hue.abs();
+    if mag < 360.0 {
+        return mag;
+    }
+    let bits = mag.to_bits();
+    let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let mut rem = (bits & ((1_u64 << 52) - 1)) + (1_u64 << 52);
+    for _ in 0..(biased - DEN_BIASED) {
+        if rem >= DEN {
+            rem -= DEN;
+        }
+        rem <<= 1;
+    }
+    if rem >= DEN {
+        rem -= DEN;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "rem < DEN < 2^53 converts to f64 without loss"
+    )]
+    let rem_f = rem as f64;
+    // Scale by 2^-44 exactly.
+    rem_f * f64::from_bits(0x3d30_0000_0000_0000)
+}
+
+/// `(sin(hue), cos(hue))` for a finite angle in degrees, reduced directly in degrees to
+/// `[-45, 45]` so the lite `.wasm` skips `libm`'s `rem_pio2_large` tables (#527).
+fn sin_cos_deg(hue: f64) -> (f64, f64) {
+    const SIN_COEFFS: [f64; 8] = [
+        -1.0 / 1_307_674_368_000.0,
+        1.0 / 6_227_020_800.0,
+        -1.0 / 39_916_800.0,
+        1.0 / 362_880.0,
+        -1.0 / 5_040.0,
+        1.0 / 120.0,
+        -1.0 / 6.0,
+        1.0,
+    ];
+    const COS_COEFFS: [f64; 9] = [
+        1.0 / 20_922_789_888_000.0,
+        -1.0 / 87_178_291_200.0,
+        1.0 / 479_001_600.0,
+        -1.0 / 3_628_800.0,
+        1.0 / 40_320.0,
+        -1.0 / 720.0,
+        1.0 / 24.0,
+        -0.5,
+        1.0,
+    ];
+    let wrapped = rem_deg360_pos(hue);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "wrapped is in [0, 360), so round(wrapped / 90) is in 0..=4"
+    )]
+    let quadrant = libm::round(wrapped / 90.0) as i32;
+    let rad = (wrapped - f64::from(quadrant) * 90.0) * (PI / 180.0);
+    let sq = rad * rad;
+    let sin_val = rad * horner(sq, &SIN_COEFFS);
+    let cos_val = horner(sq, &COS_COEFFS);
+    let (sin_pos, cos_pos) = match quadrant & 3 {
+        0 => (sin_val, cos_val),
+        1 => (cos_val, -sin_val),
+        2 => (-sin_val, -cos_val),
+        _ => (-cos_val, sin_val),
+    };
+    if hue < 0.0 {
+        (-sin_pos, cos_pos)
+    } else {
+        (sin_pos, cos_pos)
+    }
+}
+
+/// Evaluates a polynomial with coefficients ordered from highest degree down to the constant term.
+fn horner(value: f64, coeffs: &[f64]) -> f64 {
+    let mut acc = 0.0;
+    for &coeff in coeffs {
+        acc = acc * value + coeff;
+    }
+    acc
+}
+
+/// Cube root to full `f64` precision across all finite `f64` values via Halley's iteration,
+/// avoiding `libm::cbrt` + `libm::fma` (#527).
+fn cbrt(value: f64) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    let mag = value.abs();
+    // Scale subnormals by 2^54 (cube root 2^18) before extracting the exponent.
+    let mut bits = mag.to_bits();
+    let mut exp_adjust = 0_i32;
+    if (bits >> 52) == 0 {
+        bits = (mag * f64::from_bits(0x4350_0000_0000_0000)).to_bits();
+        exp_adjust = -18;
+    }
+    let unbiased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0) - 1023;
+    let q = unbiased.div_euclid(3);
+    let r = unbiased.rem_euclid(3);
+    // Reduce to [1, 8) so Halley's step cannot overflow or underflow.
+    let norm_exp = u64::try_from(1023 + r).unwrap_or(1023);
+    let norm = f64::from_bits((norm_exp << 52) + (bits & ((1_u64 << 52) - 1)));
+    let mut root = f64::from_bits(norm.to_bits() / 3 + (682_u64 << 52));
+    for _ in 0..4 {
+        let cubed = root * root * root;
+        root *= (cubed + 2.0 * norm) / (2.0 * cubed + norm);
+    }
+    let out_exp = u64::try_from(q + exp_adjust + 1023).unwrap_or(0);
+    (root * f64::from_bits(out_exp << 52)).copysign(value)
+}
+
+/// `base^exp` for positive `base` in `(0, 1]` and small positive `exp` (the sRGB transfer curve),
+/// avoiding `libm::pow` (#527).
+fn pow_unit(base: f64, exp: f64) -> f64 {
+    const LOG_COEFFS: [f64; 10] = [
+        1.0 / 19.0,
+        1.0 / 17.0,
+        1.0 / 15.0,
+        1.0 / 13.0,
+        1.0 / 11.0,
+        1.0 / 9.0,
+        1.0 / 7.0,
+        1.0 / 5.0,
+        1.0 / 3.0,
+        1.0,
+    ];
+    const EXP_COEFFS: [f64; 13] = [
+        1.0 / 479_001_600.0,
+        1.0 / 39_916_800.0,
+        1.0 / 3_628_800.0,
+        1.0 / 362_880.0,
+        1.0 / 40_320.0,
+        1.0 / 5_040.0,
+        1.0 / 720.0,
+        1.0 / 120.0,
+        1.0 / 24.0,
+        1.0 / 6.0,
+        0.5,
+        1.0,
+        1.0,
+    ];
+    // Split base = mantissa * 2^exponent with mantissa in [0.75, 1.5).
+    let bits = base.to_bits();
+    let mut exponent = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0) - 1023;
+    let mut mantissa = f64::from_bits((bits & ((1_u64 << 52) - 1)) + (1023_u64 << 52));
+    if (bits & (1_u64 << 51)) != 0 {
+        mantissa *= 0.5;
+        exponent += 1;
+    }
+    // ln(mantissa) via 2u * sum(u^(2k)/(2k+1)) with |u| <= 0.2.
+    let ratio = (mantissa - 1.0) / (mantissa + 1.0);
+    let ln_mantissa = 2.0 * ratio * horner(ratio * ratio, &LOG_COEFFS);
+    let power = exp * (f64::from(exponent) + ln_mantissa / LN_2);
+    // 2^power = 2^whole * exp(frac * ln 2) with |frac| <= 0.5.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "base is in [0.003, 1.0] and exp <= 2.4, so power lies in [-25, 0]"
+    )]
+    let whole = libm::round(power) as i32;
+    let scaled_frac = (power - f64::from(whole)) * LN_2;
+    let exp_frac = horner(scaled_frac, &EXP_COEFFS);
+    let scale_bits = u64::try_from(whole + 1023).unwrap_or(0) << 52;
+    exp_frac * f64::from_bits(scale_bits)
 }
 
 /// `fraction` of 255, clamped to 0 to 1 and rounded with halves up, so 0.5 gives 128.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "the value is rounded and lies from 0 to 255"
+    clippy::manual_clamp,
+    reason = "the value is rounded and lies from 0 to 255, and max(0.0).min(1.0) maps NaN to 0.0"
 )]
 fn byte_from_fraction(fraction: f64) -> u8 {
-    libm::round(fraction.clamp(0.0, 1.0) * 255.0) as u8
+    libm::round(fraction.max(0.0).min(1.0) * 255.0) as u8
 }
 
 #[cfg(test)]

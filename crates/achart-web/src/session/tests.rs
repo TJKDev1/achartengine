@@ -548,10 +548,7 @@ fn rows_out_of_order_are_refused_and_the_graph_is_unchanged() {
             "{case}: the rows are unchanged"
         );
         assert_eq!(session.last_step, last_step, "{case}: no step");
-        let queued = session
-            .feeds
-            .get(&feed)
-            .map(|feed| feed.queue.borrow().len());
+        let queued = session.feed(feed).map(|feed| feed.queue.borrow().len());
         assert_eq!(queued, Some(0), "{case}: nothing queued");
     }
     let gone = removed_feed(&mut session, 10.0);

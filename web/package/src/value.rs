@@ -106,15 +106,11 @@ pub(crate) fn event(event: &Event) -> Value {
     let fields = match event {
         Event::Crosshair(None) => vec!["crosshair".into(), Value::Null],
         Event::Crosshair(Some(at)) => {
-            let values = at
-                .values
-                .iter()
-                .map(|&(series, value)| Value::List(vec![js_id(series.0).into(), value.into()]));
-            vec![
-                "crosshair".into(),
-                at.time.into(),
-                Value::List(values.collect()),
-            ]
+            let mut values = Vec::with_capacity(at.values.len());
+            for &(series, value) in &at.values {
+                values.push(Value::List(vec![js_id(series.0).into(), value.into()]));
+            }
+            vec!["crosshair".into(), at.time.into(), Value::List(values)]
         }
         Event::Click(click) => vec![
             "click".into(),
@@ -134,22 +130,31 @@ pub(crate) fn event(event: &Event) -> Value {
 
 /// `events` as an array of [`event`]s.
 pub(crate) fn events(events: &[Event]) -> Value {
-    Value::List(events.iter().map(event).collect())
+    let mut out = Vec::with_capacity(events.len());
+    for item in events {
+        out.push(event(item));
+    }
+    Value::List(out)
 }
 
 /// `warnings` as an array of `[layer or null, token or null, message]`, with the layer counted
 /// in the page's stack and the token by its name in a theme file, such as `color.up`.
 pub(crate) fn warnings(warnings: &[ThemeWarning]) -> Value {
-    let warning = |warning: &ThemeWarning| {
+    let mut out = Vec::with_capacity(warnings.len());
+    for warning in warnings {
         let layer = warning.layer.map_or(Value::Null, |layer| {
             js_id(u64::try_from(layer).unwrap_or(u64::MAX)).into()
         });
         let token = warning
             .token
             .map_or(Value::Null, |token| token.name().into());
-        Value::List(vec![layer, token, warning.message.as_str().into()])
-    };
-    Value::List(warnings.iter().map(warning).collect())
+        out.push(Value::List(vec![
+            layer,
+            token,
+            warning.message.as_str().into(),
+        ]));
+    }
+    Value::List(out)
 }
 
 /// `count` and `noun`, plural unless `count` is 1, as `1 column` and `5 columns`, for a message.

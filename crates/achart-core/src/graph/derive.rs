@@ -5,7 +5,7 @@
 //! graph derives them again after every edit that rewires a node, and drops the connections
 //! out of it that no longer fit.
 
-use alloc::collections::BTreeSet;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
@@ -54,21 +54,33 @@ impl Graph {
     /// its sources' final schemas. Dropping a connection only removes an edge, so the order
     /// computed at the start stays valid.
     pub(super) fn rederive(&mut self, starts: impl IntoIterator<Item = NodeId>) -> Vec<Connection> {
-        let mut pending: BTreeSet<NodeId> = starts.into_iter().collect();
+        let mut pending = vec![false; self.nodes.len()];
         // Most edits change no schema, because most nodes keep `outputs_for`'s default. Checking
         // the starts first skips sorting the whole graph for them, which would make loading a
         // workspace of n nodes cost O(n²).
-        if pending
-            .iter()
-            .all(|&node| self.derived_outputs(node) == self.current_outputs(node))
-        {
+        let mut any_changed = false;
+        for node in starts {
+            if let Some(slot) = pending.get_mut(node.0)
+                && !*slot
+            {
+                *slot = true;
+                if self.derived_outputs(node) != self.current_outputs(node) {
+                    any_changed = true;
+                }
+            }
+        }
+        if !any_changed {
             return Vec::new();
         }
         let mut dropped = Vec::new();
         for node in self.order() {
-            if !pending.remove(&node) {
+            let Some(slot) = pending.get_mut(node.0) else {
+                continue;
+            };
+            if !*slot {
                 continue;
             }
+            *slot = false;
             let derived = self.derived_outputs(node);
             let Some(ports) = self.ports.get_mut(node.0) else {
                 continue;
@@ -84,7 +96,9 @@ impl Graph {
                     Edge::Forward => {}
                     Edge::Feedback => continue,
                 }
-                pending.insert(connection.to.node);
+                if let Some(slot) = pending.get_mut(connection.to.node.0) {
+                    *slot = true;
+                }
                 if !self.fits(connection) {
                     wiring::disconnect(&mut self.ports, connection.to);
                     dropped.push(connection);
@@ -137,15 +151,16 @@ fn with_declared_tags(derived: Vec<Schema>, declared: &[Schema]) -> Option<Vec<S
     if derived.len() != declared.len() {
         return None;
     }
-    derived
-        .into_iter()
-        .zip(declared)
-        .map(|(schema, declared)| {
-            let schema = Schema {
-                tags: declared.tags.clone(),
-                ..schema
-            };
-            schema.satisfies(declared).is_ok().then_some(schema)
-        })
-        .collect()
+    let mut tagged = Vec::with_capacity(derived.len());
+    for (schema, declared) in derived.into_iter().zip(declared) {
+        let schema = Schema {
+            tags: declared.tags.clone(),
+            ..schema
+        };
+        if schema.satisfies(declared).is_err() {
+            return None;
+        }
+        tagged.push(schema);
+    }
+    Some(tagged)
 }

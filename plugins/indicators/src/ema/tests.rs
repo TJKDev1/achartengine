@@ -354,6 +354,7 @@ fn settings_build_the_ema_its_plugin_builds() {
         .with("period", 3_i64);
     let ema = Ema::from_settings(&settings).unwrap();
     assert_eq!(ema.column, "open", "the column");
+    assert_eq!(alloc::format!("{ema:?}"), "Ema(open)", "debug format");
     assert!(
         (ema.alpha - 0.5).abs() < 1e-12,
         "2 / (3 + 1): {}",

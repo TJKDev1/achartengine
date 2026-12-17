@@ -63,11 +63,13 @@ impl Graph {
     /// The keys of the layers scoped to `scope`, in order.
     #[must_use]
     pub fn layers_scoped(&self, scope: LayerScope) -> Vec<Vec<u8>> {
-        self.layers
-            .iter()
-            .filter(|(_, layer)| layer.scope == scope)
-            .map(|(key, _)| key.clone())
-            .collect()
+        let mut keys = Vec::new();
+        for (key, layer) in self.layers.iter() {
+            if layer.scope == scope {
+                keys.push(key.clone());
+            }
+        }
+        keys
     }
 
     /// Sets the layer under `key` and records the edit unless nothing changed, for

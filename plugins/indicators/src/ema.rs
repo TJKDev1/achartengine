@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::line::{
     F64Column, SETTINGS, from_settings, input_schema, output, output_schema, time_and_values,
@@ -32,7 +33,7 @@ use crate::line::{
 /// Each update recomputes from the first input row that changed and sends the rows from there
 /// on, so a new bar or a forming bar costs one value. Every value depends on all the ones
 /// before it, so a revise recomputes all the rows after the revised ones.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Ema {
     column: String,
     alpha: f64,
@@ -40,6 +41,15 @@ pub struct Ema {
     values: Vec<Option<f64>>,
     /// Where the output rows sent end, `None` while none were.
     sent_end: Option<SentEnd>,
+}
+
+// `Node: Debug` keeps this method in the `dyn Node` vtable; formatting `column`, `alpha`,
+// `values` and `sent_end` with `Debug` would pull `str`, `f64` and `i128` `Debug` code into the
+// lite `.wasm` (#527).
+impl fmt::Debug for Ema {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Ema({})", self.column)
+    }
 }
 
 impl Ema {

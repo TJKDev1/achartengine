@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 use core::ops::Range;
 
 use crate::line::{
@@ -46,7 +47,7 @@ use crate::line::{
 /// };
 /// graph.add_node(Box::new(sma), description);
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Sma {
     column: String,
     period: usize,
@@ -56,6 +57,15 @@ pub struct Sma {
     input_rows: usize,
     /// Where the output rows sent end, `None` while none were.
     sent_end: Option<SentEnd>,
+}
+
+// `Node: Debug` keeps this method in the `dyn Node` vtable; formatting `column`, `divisor` and
+// `sent_end` with `Debug` would pull `str`, `f64` and `i128` `Debug` code into the lite `.wasm`
+// (#527).
+impl fmt::Debug for Sma {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Sma({}, {})", self.column, self.period)
+    }
 }
 
 impl Sma {
@@ -109,11 +119,11 @@ impl Sma {
     /// node must give the same averages whatever changes brought the input to where it is, so a
     /// replay or the plugin build matches it to the bit.
     fn average(&self, column: F64Column<'_>, row: usize) -> Option<f64> {
-        // Summing `Option`s gives `None` if any of them is `None`.
-        let sum: Option<f64> = (row..row.saturating_add(self.period))
-            .map(|input_row| column.get(input_row))
-            .sum();
-        Some(sum? / self.divisor)
+        let mut sum = 0.0;
+        for input_row in row..row.saturating_add(self.period) {
+            sum += column.get(input_row)?;
+        }
+        Some(sum / self.divisor)
     }
 
     /// The times of output `rows`: each the time of its window's last input row.
@@ -132,8 +142,10 @@ impl Sma {
         column: F64Column<'_>,
     ) -> Result<Dataset, NodeError> {
         let rows = first..self.window_count(column.len());
-        let averages: Vec<Option<f64>> =
-            rows.clone().map(|row| self.average(column, row)).collect();
+        let mut averages = Vec::with_capacity(rows.len());
+        for row in rows.clone() {
+            averages.push(self.average(column, row));
+        }
         let times = self.window_ends(rows, times);
         output("sma", times, &averages, column.meta().derived())
     }

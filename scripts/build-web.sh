@@ -35,10 +35,12 @@ if [ ! -x "$tsc" ]; then
   exit 1
 fi
 
-# The version of the `wasm-bindgen` crate that Cargo.lock holds. tr strips Windows' CRs.
-locked=$(tr -d '\r' <Cargo.lock | awk '
+# The version of the `wasm-bindgen` crate that Cargo.lock holds. `sub` strips Windows' CRs without
+# a pipe that would fail with SIGPIPE under `pipefail` when awk exits early.
+locked=$(awk '
+  { sub(/\r$/, "") }
   $0 == "name = \"wasm-bindgen\"" { found = 1; next }
-  found { gsub(/^version = "|"$/, ""); print; exit }')
+  found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
 cli=$(wasm-bindgen --version | tr -d '\r' | awk '{ print $2 }')
 if [ -z "$locked" ]; then
   echo "build-web: Cargo.lock has no wasm-bindgen crate" >&2
@@ -75,10 +77,12 @@ build_module() {
     ${features:+--features "$features"}
   wasm-bindgen --target web --out-name "$name" --out-dir "$dist" \
     "$target_dir/$target/web/achart_web_package.wasm"
-  # Inlining a function into its one caller makes the module smaller but compresses worse. With
-  # it, the lite .wasm was 18,000 bytes smaller but 19,500 bytes larger gzipped, and gzipped is
-  # what a page downloads, so wasm-opt is told not to.
-  wasm-opt -Oz --one-caller-inline-max-function-size 0 "${wasm_features[@]}" \
+  # Unrestricted one-caller inlining shrinks the raw module but compresses much worse gzipped.
+  # Capping it at 20 instructions, converging, and stripping custom metadata sections keeps the
+  # gzipped module smallest while staying on the explicit feature list above (#527).
+  wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge \
+    --strip-debug --strip-producers --strip-target-features \
+    "${wasm_features[@]}" \
     "$dist/${name}_bg.wasm" -o "$dist/${name}_bg.wasm"
   local size gzipped
   size=$(wc -c <"$dist/${name}_bg.wasm" | tr -d ' ')

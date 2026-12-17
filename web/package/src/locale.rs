@@ -28,39 +28,36 @@ pub(crate) const LOCALE_FIELDS: usize = 27;
 /// A message for the page if there aren't [`LOCALE_FIELDS`] fields or one doesn't fit.
 pub(crate) fn locale(fields: Vec<String>, pad_day_and_month: bool) -> Result<Locale, String> {
     let found = fields.len();
-    let Ok(fields) = <[String; LOCALE_FIELDS]>::try_from(fields) else {
+    if found != LOCALE_FIELDS {
         return Err(format!("a locale has {LOCALE_FIELDS} fields, not {found}"));
-    };
-    let [
-        decimal,
-        group,
+    }
+    let mut iter = fields.into_iter();
+    let mut next = || iter.next().unwrap_or_default();
+    let decimal_separator = one_char("decimal separator", &next())?;
+    let group_separator = one_char("group separator", &next())?;
+    let grouping = grouping_of(&next())?;
+    let minus_sign = one_char("minus sign", &next())?;
+    let percent_sign = next();
+    let compact_suffixes = [next(), next(), next(), next()];
+    let missing = next();
+    let date_order = date_order_of(&next())?;
+    let date_separator = one_char("date separator", &next())?;
+    let time_separator = one_char("time separator", &next())?;
+    let am = next();
+    let pm = next();
+    let month_names = core::array::from_fn(|_| next());
+    Ok(Locale {
+        decimal_separator,
+        group_separator,
         grouping,
-        minus,
+        minus_sign,
         percent_sign,
-        thousands,
-        millions,
-        billions,
-        trillions,
+        compact_suffixes,
         missing,
         date_order,
         date_separator,
-        time_separator,
-        am,
-        pm,
-        month_names @ ..,
-    ] = fields;
-    Ok(Locale {
-        decimal_separator: one_char("decimal separator", &decimal)?,
-        group_separator: one_char("group separator", &group)?,
-        grouping: grouping_of(&grouping)?,
-        minus_sign: one_char("minus sign", &minus)?,
-        percent_sign,
-        compact_suffixes: [thousands, millions, billions, trillions],
-        missing,
-        date_order: date_order_of(&date_order)?,
-        date_separator: one_char("date separator", &date_separator)?,
         pad_day_and_month,
-        time_separator: one_char("time separator", &time_separator)?,
+        time_separator,
         clock: clock_of(am, pm),
         month_names,
     })
@@ -86,16 +83,13 @@ pub(crate) fn zone(
             counted(times.len(), "time")
         ));
     }
-    let changes = times
-        .iter()
-        .zip(offsets)
-        .map(|(&millis, &seconds)| {
-            Ok(OffsetChange {
-                at: time_of(millis)?,
-                offset_seconds: seconds_of(seconds)?,
-            })
-        })
-        .collect::<Result<_, String>>()?;
+    let mut changes = Vec::with_capacity(times.len());
+    for (&millis, &seconds) in times.iter().zip(offsets) {
+        changes.push(OffsetChange {
+            at: time_of(millis)?,
+            offset_seconds: seconds_of(seconds)?,
+        });
+    }
     ZoneOffsets::new(seconds_of(initial_seconds)?, changes).map_err(|error| error.to_string())
 }
 
@@ -143,14 +137,59 @@ fn clock_of(am: String, pm: String) -> Clock {
 
 /// The time `millis` milliseconds after the Unix epoch.
 fn time_of(millis: f64) -> Result<Timestamp, String> {
-    from_millis(millis).ok_or_else(|| format!("{millis} isn't a time a zone can change at"))
+    from_millis(millis)
+        .ok_or_else(|| format!("{} isn't a time a zone can change at", js_number(millis)))
 }
 
 /// `seconds` as a UTC offset in whole seconds.
 fn seconds_of(seconds: f64) -> Result<i32, String> {
     whole_number(seconds)
         .and_then(|whole| i32::try_from(whole).ok())
-        .ok_or_else(|| format!("a UTC offset is a whole number of seconds, not {seconds}"))
+        .ok_or_else(|| {
+            format!(
+                "a UTC offset is a whole number of seconds, not {}",
+                js_number(seconds)
+            )
+        })
+}
+
+/// Formats a JS `f64` for error messages through `achart-view`'s formatter so the lite `.wasm`
+/// skips `core::num::flt2dec` (#527).
+pub(crate) fn js_number(value: f64) -> String {
+    if value.is_nan() {
+        return String::from("NaN");
+    }
+    if value.is_infinite() {
+        return String::from(if value.is_sign_negative() {
+            "-inf"
+        } else {
+            "inf"
+        });
+    }
+    let abs = value.abs();
+    if abs.fract() == 0.0 && abs < 1e19 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked finite non-negative integer below 1e19 (< u64::MAX)"
+        )]
+        let whole = abs as u64;
+        return if value.is_sign_negative() && whole > 0 {
+            format!("-{whole}")
+        } else {
+            whole.to_string()
+        };
+    }
+    let locale = Locale {
+        grouping: Grouping::None,
+        ..Locale::default()
+    };
+    #[expect(
+        clippy::default_trait_access,
+        reason = "NumberFormat isn't re-exported by achart-web; layering keeps achart-view out of this crate"
+    )]
+    let format = Default::default();
+    locale.number(Some(value), &format)
 }
 
 #[cfg(test)]

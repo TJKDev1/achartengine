@@ -327,13 +327,13 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
             let (width, height) = (across.length - line.width, down.length - line.width);
             if line.dashes.is_some() {
                 let (right, bottom) = (left + width, top + height);
-                let corners = [(left, top), (right, top), (right, bottom), (left, bottom)];
-                let around: Vec<_> = corners
-                    .iter()
-                    .chain(corners.first())
-                    .copied()
-                    .map(Some)
-                    .collect();
+                let around = [
+                    Some((left, top)),
+                    Some((right, top)),
+                    Some((right, bottom)),
+                    Some((left, bottom)),
+                    Some((left, top)),
+                ];
                 self.dashed_polyline(&around, &line);
             } else {
                 self.canvas.rect(left, top, width, height);

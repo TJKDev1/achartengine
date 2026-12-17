@@ -9,6 +9,9 @@
     against each kind's schema, and a series' columns checked when it is added
   - #347 (wrapper): how a theme layer is named, the backing store's size under device emulation,
     and backing-aligned logical sizes with `devicePixelRatio`
+  - #527 (size): `wasm-opt` caps one-caller inlining at 20, converges and strips metadata
+    sections, and the lite `.wasm` budget moves from 120,000 to 157,000 bytes gzipped (149,502
+    bytes measured plus 5 %)
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
@@ -476,12 +479,14 @@ without features and the full one with `full`:
 
 1. `cargo build -p achart-web-package --profile web --target wasm32-unknown-unknown`;
 2. `wasm-bindgen --target web --out-name achart_lite` (or `achart_full`);
-3. `wasm-opt -Oz --one-caller-inline-max-function-size 0`, with the features `rustc`'s target
-   enables named one by one (`--enable-bulk-memory --enable-nontrapping-float-to-int
-   --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue`),
-   never `--all-features`, which would let it use features some browsers lack. Inlining a
-   function into its one caller makes the module smaller but compresses worse: on the first lite
-   build it took off 18,000 bytes and added 19,500 bytes gzipped, so the flag turns it off.
+3. `wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge --strip-debug
+   --strip-producers --strip-target-features`, with the features `rustc`'s target enables named
+   one by one (`--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext
+   --enable-mutable-globals --enable-reference-types --enable-multivalue`), never `--all-features`,
+   which would let it use features some browsers lack. Unrestricted one-caller inlining shrinks
+   the raw module but compresses worse: on the first lite build turning it off saved 19,500 bytes
+   gzipped; after #527's size cuts, capping it at 20 instructions with `--converge` and stripping
+   custom metadata sections saves another 798 bytes gzipped.
 
 Then `tsc` compiles the wrapper.
 
@@ -511,17 +516,35 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 
 `scripts/check-web-size.sh` builds the package and fails CI when either is over its budget:
 
-- the lite `.wasm`, gzipped at level 9: 120,000 bytes, the top of #228's guess. When the build
-  first lands, the budget drops to its measured size plus 5 %, and each later raise says why in
-  its commit, as `check-wasm-size.sh` asks.
+- the lite `.wasm`, gzipped at level 9: 157,000 bytes (#527 amended #228's initial 120,000-byte
+  guess to the measured 149,279 bytes plus 5 % on macOS with `wasm-opt` 134, 342,335 bytes raw).
+  Each later raise says why in its commit, as `check-wasm-size.sh` asks.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
 
 The full `.wasm` and its chunk are reported, without a budget until the way up works.
 
-If the lite build doesn't fit, the order of things to try is: `wasm-opt` passes, keeping
-`core::fmt` out of hot paths that pull it in, a smaller allocator, and a size audit with
-`twiggy`, each measured. A new dependency for any of these needs asking first.
+#527 brought the lite `.wasm` down from 237,866 bytes gzipped (600,629 raw) at `cef18bb` — and
+~241.8 KB after #531, #534 and #542 landed on `main` — to 149,279 bytes gzipped (342,335 raw)
+without adding dependencies or changing public APIs: replacing internal `BTreeMap` and `BTreeSet`
+tables with fixed token slots and sorted lists, dropping `core::num::dec2flt` and `flt2dec`,
+encoding `Settings` directly instead of pulling in `rmp`, replacing heavy `libm` trig, power, cube
+root and `fmod` routines with small IEEE-754 helpers, keeping `Debug` impls off `Dataset` and
+`Node`, indirection on unused open-repair history, flattening nested `core::iter` adapter chains,
+and tuning `wasm-opt`.
+
+120,000 bytes isn't reachable on stable Rust without breaking public APIs or adding dependencies.
+In a `twiggy` audit of the tuned module, about 101 KB gzipped is the engine's own code across the
+eleven crates compiled in (`achart-core` 22.3 KB, `achart-web` and package 19.6 KB, `achart-draw`
+theme 17.7 KB, `achart-view` 17.6 KB, `achart-chart` 12.2 KB, series and indicators 5.8 KB,
+`achart-frontend-canvas` 2.0 KB, other `achart-draw` 1.9 KB, `achart-abi` 1.6 KB). The rest is
+`core` and `alloc` (`Vec`, `core::iter`, error `Display`, `u128` division), `dlmalloc` (2.9 KB),
+`wasm-bindgen` glue (2.9 KB), the public `Layer` `BTreeMap<Token, Value>` (2.7 KB), remaining
+`libm` (2.4 KB) and the data segment (10.1 KB). Three optional cuts remain outside this record's
+stable-Rust, no-new-dependency rules: a small allocator crate (`lol_alloc` or `talc`, about 2 to
+2.5 KB gzipped; needs asking first), nightly `-Z build-std` with `panic_immediate_abort` and
+`-Zlocation-detail=none` (about 2 to 4 KB), and replacing `Layer`'s public `BTreeMap` fields (about
+2.5 KB, a breaking API change). Even all three together stay above 140,000 bytes.
 
 ### Tests
 

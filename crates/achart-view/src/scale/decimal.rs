@@ -1,10 +1,10 @@
 //! Round decimal numbers for tick values, and the round-number ticks the linear and log scales
 //! share.
 
-use alloc::format;
 use alloc::vec::Vec;
 
 use super::{Tick, count_as_f64};
+use crate::decimal::scale_pow10;
 use crate::format::{Locale, NumberFormat, TickLabels};
 
 /// Ticks at multiples of the smallest round step that splits `min..=max` into at most `target`
@@ -39,17 +39,19 @@ pub(super) fn round_ticks(
         values.push(value);
         multiple += 1.0;
     }
-    let largest = values
-        .iter()
-        .fold(0.0, |largest: f64, value| largest.max(value.abs()));
+    let mut largest = 0.0_f64;
+    for &value in &values {
+        largest = largest.max(value.abs());
+    }
     let labels = TickLabels::new(locale, format, largest, exponent);
-    values
-        .into_iter()
-        .map(|value| Tick {
+    let mut ticks = Vec::with_capacity(values.len());
+    for value in values {
+        ticks.push(Tick {
             value,
             label: labels.label(value),
-        })
-        .collect()
+        });
+    }
+    ticks
 }
 
 /// `mantissa × 10^exponent`, rounded once.
@@ -61,9 +63,9 @@ pub(super) fn decimal(mantissa: f64, exponent: i32) -> f64 {
         .ok()
         .and_then(|index| EXACT_POWERS.get(index));
     let Some(&power) = exact_power else {
-        // No power of ten past 10^22 is exact, so multiplying by one would round twice. The
-        // parser reads the decimal and rounds it once.
-        return format!("{mantissa}e{exponent}").parse().unwrap_or(f64::NAN);
+        // No power of ten past 10^22 is exact, so multiplying by one would round twice. Exact
+        // scaling rounds the product once without pulling `dec2flt` into the lite `.wasm` (#527).
+        return scale_pow10(mantissa, exponent);
     };
     if exponent.is_negative() {
         mantissa / power

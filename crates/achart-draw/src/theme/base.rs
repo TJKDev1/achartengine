@@ -8,8 +8,7 @@
 //! check that every value parses and resolves without the layers, and the contrast ratios that
 //! [`ColorToken`] promises.
 
-use alloc::collections::BTreeMap;
-
+use super::token_map::TokenMap;
 use super::{
     ColorToken, DashToken, FontToken, Knob, Layer, LengthToken, Mode, MotionToken, Token, Value,
     WeightToken,
@@ -29,15 +28,14 @@ pub(super) const fn text(token: Token, mode: Mode) -> &'static str {
 }
 
 /// The base's values for `mode`, parsed.
-pub(super) fn values(mode: Mode) -> BTreeMap<Token, Value> {
-    Token::all()
-        .filter_map(|token| {
-            Some((
-                token,
-                Value::parse_for(token.kind(), text(token, mode)).ok()?,
-            ))
-        })
-        .collect()
+pub(super) fn values(mode: Mode) -> TokenMap<Value> {
+    let mut map = TokenMap::new();
+    for token in Token::all() {
+        if let Ok(value) = Value::parse_for(token.kind(), text(token, mode)) {
+            map.insert(token, value);
+        }
+    }
+    map
 }
 
 /// The base's colour for `token`, which is the same in both modes where it is written in terms of
@@ -289,27 +287,20 @@ const fn knob(knob: Knob, mode: Mode) -> &'static str {
 /// fifth to eighth series lines are dashed, each differently, because the sky blue lies close to
 /// the blue (ADR 0061).
 pub(super) fn color_blind() -> Layer {
-    let mut layer = Layer::new("color-blind");
-    layer.trusted = true;
-    let dashes = [
+    const DASHES: [(DashToken, &str); 4] = [
         (DashToken::Series5, "4 2"),
         (DashToken::Series6, "0 2"),
         (DashToken::Series7, "6 2 0 2"),
         (DashToken::Series8, "8 3 2 3"),
     ];
-    for (token, text) in dashes {
-        if let Ok(value) = Value::parse_for(super::Kind::Dash, text) {
-            layer.set(token, value);
-        }
-    }
-    let both = [
+    const BOTH: [(ColorToken, &str); 4] = [
         (ColorToken::Down, "{color.series-4}"),
         // The bluish green, so drawings don't look like the blue and vermilion data.
         (ColorToken::Drawing, "{color.series-3}"),
         (ColorToken::Series8, "{knob.ink}"),
         (ColorToken::Info, "{color.series-5}"),
     ];
-    let light = [
+    const LIGHT: [(ColorToken, &str); 11] = [
         // The live mark moves to a cyan, as the palette's blues take the hues around the base's.
         (ColorToken::Live, "oklch(0.33 0.08 198)"),
         (ColorToken::Up, "#0072b2"),
@@ -323,7 +314,7 @@ pub(super) fn color_blind() -> Layer {
         (ColorToken::Series6, "#ab5b89"),
         (ColorToken::Series7, "#827a00"),
     ];
-    let dark = [
+    const DARK: [(ColorToken, &str); 11] = [
         (ColorToken::Live, "oklch(0.82 0.14 198)"),
         (ColorToken::Up, "#3e99dc"),
         (ColorToken::Accent, "#3e99dc"),
@@ -336,15 +327,22 @@ pub(super) fn color_blind() -> Layer {
         (ColorToken::Series6, "#cc79a7"),
         (ColorToken::Series7, "#f0e442"),
     ];
-    for (token, text) in both {
-        if let Ok(value) = Value::parse(text) {
-            layer.set(token, value);
+    let mut layer = Layer::new("color-blind");
+    layer.trusted = true;
+    for &(token, text) in &DASHES {
+        if let Ok(value) = Value::parse_for(super::Kind::Dash, text) {
+            layer.set(Token::Dash(token), value);
         }
     }
-    for (mode, values) in [(Mode::Light, light), (Mode::Dark, dark)] {
-        for (token, text) in values {
+    for &(token, text) in &BOTH {
+        if let Ok(value) = Value::parse(text) {
+            layer.set(Token::Color(token), value);
+        }
+    }
+    for (mode, values) in [(Mode::Light, &LIGHT[..]), (Mode::Dark, &DARK[..])] {
+        for &(token, text) in values {
             if let Ok(value) = Value::parse(text) {
-                layer.set_for(mode, token, value);
+                layer.set_for(mode, Token::Color(token), value);
             }
         }
     }

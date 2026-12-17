@@ -1,7 +1,6 @@
 //! A chart on a web page as plain Rust: the graph with its feeds and indicators, the chart that
 //! shows their series, the theme, and the events of the JS API (ADR 0068).
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::SettingsCodec as _;
@@ -51,7 +50,9 @@ pub struct Session {
     chart_id: ChartId,
     /// The panes and viewport, which the session owns.
     chart: Chart,
-    feeds: BTreeMap<NodeId, FeedState>,
+    /// Feeds added to the session, kept sorted by id. A chart has a handful, so a list avoids a
+    /// `BTreeMap` instantiation in the lite `.wasm` (#527).
+    feeds: Vec<(NodeId, FeedState)>,
     /// The time of the latest step, which the next must come after.
     last_step: Option<Timestamp>,
     /// The canvas, in CSS pixels.
@@ -135,7 +136,7 @@ impl Session {
                 panes: PaneLayout::default(),
                 link: None,
             },
-            feeds: BTreeMap::new(),
+            feeds: Vec::new(),
             last_step: None,
             area: area(0.0, 0.0),
             theme_layers,
@@ -166,7 +167,14 @@ impl Session {
     /// session has no such feed.
     #[must_use]
     pub fn feed_schema(&self, feed: NodeId) -> Option<FeedSchema> {
-        self.feeds.get(&feed).map(|state| state.schema)
+        self.feed(feed).map(|state| state.schema)
+    }
+
+    fn feed(&self, id: NodeId) -> Option<&FeedState> {
+        self.feeds
+            .iter()
+            .find(|(node, _)| *node == id)
+            .map(|(_, state)| state)
     }
 
     /// Shows `range`, or every row with `None`, as `setRange` does, and returns the events it
@@ -309,10 +317,12 @@ impl Session {
 
     /// Appends any new series problems from the frame to `events`.
     fn collect_series_errors(&mut self, events: &mut Vec<Event>) {
-        let problems = self.series.take_problems().into_iter();
-        events.extend(
-            problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
-        );
+        for problem in self.series.take_problems() {
+            events.push(Event::Error(format!(
+                "{}: {}",
+                problem.series, problem.kind
+            )));
+        }
     }
 
     /// Steps the graph at the page's time `now`, or a nanosecond after the last step if that
@@ -322,10 +332,11 @@ impl Session {
         self.last_step = Some(now);
         let failed = self.graph.step(now).err().unwrap_or_default();
         drop(self.graph.take_journal());
-        failed
-            .into_iter()
-            .map(|error| Event::Error(error.to_string()))
-            .collect()
+        let mut events = Vec::with_capacity(failed.len());
+        for error in failed {
+            events.push(Event::Error(error.to_string()));
+        }
+        events
     }
 
     /// Builds the theme again from the layers, mode and motion, and returns its warnings.
@@ -339,7 +350,10 @@ impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
             .field("chart", &self.chart)
-            .field("feeds", &self.feeds.keys().collect::<Vec<_>>())
+            .field(
+                "feeds",
+                &self.feeds.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+            )
             .field("last_step", &self.last_step)
             .field("mode", &self.mode)
             .finish_non_exhaustive()

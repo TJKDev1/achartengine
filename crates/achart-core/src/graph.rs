@@ -16,10 +16,11 @@
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BinaryHeap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::{fmt, mem};
 
 use crate::change::Change;
@@ -46,6 +47,7 @@ mod repair;
 mod run;
 mod saved;
 mod series;
+mod table;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
@@ -61,6 +63,7 @@ pub use saved::{
     SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;
+use table::{SortedMap, SortedSet};
 use wiring::{Built, Ports, Signature};
 pub use wiring::{Connection, Edge};
 
@@ -389,20 +392,20 @@ pub struct Graph {
     /// Each node's random number generator.
     rngs: Vec<Rng>,
     /// The drawings on the chart, in the order they are drawn (ADR 0038).
-    drawings: BTreeMap<DrawingId, Drawing>,
+    drawings: SortedMap<DrawingId, Drawing>,
     /// The id the next drawing gets: one above every id handed out so far.
     next_drawing: u64,
     /// The windows the host added (ADR 0062).
-    windows: BTreeSet<WindowId>,
+    windows: SortedSet<WindowId>,
     /// The charts, each in one of `windows`.
-    charts: BTreeMap<ChartId, ChartState>,
+    charts: SortedMap<ChartId, ChartState>,
     /// The id the next chart gets: one above every id handed out so far or named by the
     /// history.
     next_chart: u64,
     /// The owner of each node that has one, a chart in `charts` or a window in `windows`.
-    owners: BTreeMap<NodeId, Owner>,
+    owners: SortedMap<NodeId, Owner>,
     /// The settings layers, by the key the host gave each (ADR 0062).
-    layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    layers: SortedMap<Vec<u8>, SettingsLayer>,
     /// The series, in the order the panes draw them (ADR 0065), each with what is queued for
     /// it. Each owner is in `charts` or `windows`, and so is each placement's chart.
     series: Vec<KeptSeries>,
@@ -826,19 +829,26 @@ impl Graph {
         if !self.exists(node) {
             return None;
         }
-        let mut set = BTreeSet::new();
+        let mut seen = vec![false; self.nodes.len()];
         let mut pending = vec![node];
         while let Some(next) = pending.pop() {
-            if set.insert(next) {
-                let consumers = self
-                    .ports
-                    .get(next.0)
-                    .into_iter()
-                    .flat_map(|ports| ports.consumers.iter().flatten());
-                pending.extend(consumers.map(|input| input.node));
+            let Some(slot) = seen.get_mut(next.0) else {
+                continue;
+            };
+            if *slot {
+                continue;
             }
+            *slot = true;
+            let consumers = self
+                .ports
+                .get(next.0)
+                .into_iter()
+                .flat_map(|ports| ports.consumers.iter().flatten());
+            pending.extend(consumers.map(|input| input.node));
         }
-        set.into_iter()
+        seen.into_iter()
+            .enumerate()
+            .filter_map(|(id, included)| included.then_some(NodeId(id)))
             .map(|id| {
                 let (description, signature) = self.recipe(id)?;
                 Some(Rebuild {
@@ -1002,22 +1012,28 @@ impl Graph {
                 *count += 1;
             }
         }
-        // A BTreeSet hands out the lowest ready id first, which is what makes the order stable.
-        let mut ready: BTreeSet<NodeId> = (0..self.nodes.len())
-            .filter(|&node| waiting_on.get(node) == Some(&0))
-            .map(NodeId)
-            .collect();
+        // A min-heap hands out the lowest ready id first, which is what makes the order stable,
+        // without instantiating `BTreeSet<NodeId>` in the lite `.wasm` (#527).
+        let mut ready: BinaryHeap<Reverse<NodeId>> = BinaryHeap::new();
+        for (node, &waiting) in waiting_on.iter().enumerate() {
+            if waiting == 0 {
+                ready.push(Reverse(NodeId(node)));
+            }
+        }
         let mut order = Vec::with_capacity(self.nodes.len());
-        while let Some(node) = ready.pop_first() {
+        while let Some(Reverse(node)) = ready.pop() {
             order.push(node);
-            for &next in after.get(node.0).into_iter().flatten() {
+            let Some(nexts) = after.get(node.0) else {
+                continue;
+            };
+            for &next in nexts {
                 let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };
                 // Queue `next` when this was its last unmet input. Checking before the decrement
                 // means a node can't be queued twice, even if the count is ever wrong.
                 if *count == 1 {
-                    ready.insert(next);
+                    ready.push(Reverse(next));
                 }
                 *count = count.saturating_sub(1);
             }
@@ -1478,14 +1494,13 @@ impl Graph {
                 from_history,
             };
         }
-        let inputs: Vec<Input<'_>> = datasets
-            .iter()
-            .zip(&sent)
-            .map(|(&dataset, port_changes)| Input {
+        let mut inputs = Vec::with_capacity(datasets.len());
+        for (&dataset, port_changes) in datasets.iter().zip(&sent) {
+            inputs.push(Input {
                 dataset,
                 changes: port_changes,
-            })
-            .collect();
+            });
+        }
         let mut context = Context {
             now,
             rng,
@@ -1551,10 +1566,15 @@ impl Graph {
         // node can return older rows and then an append on the same port. A late row on any port
         // means the source is filling a gap, and its other ports may carry rows of that gap
         // dated inside its window, so then every change carries history (ADR 0050).
-        let mut own_history = produced
-            .iter()
-            .flatten()
-            .any(|change| brings_stale_rows(change, stale_before));
+        let mut own_history = false;
+        'stale: for changes in produced {
+            for change in changes {
+                if brings_stale_rows(change, stale_before) {
+                    own_history = true;
+                    break 'stale;
+                }
+            }
+        }
         let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);
@@ -1660,20 +1680,27 @@ impl Graph {
             return Vec::new();
         };
         if ports.inputs.is_empty() {
-            let started = self.started_at.get(id.0).copied().flatten();
-            return started.map(Key::Timestamp).into_iter().collect();
+            return match self.started_at.get(id.0).copied().flatten() {
+                Some(started) => vec![Key::Timestamp(started)],
+                None => Vec::new(),
+            };
         }
-        ports
-            .sources
-            .iter()
-            .flatten()
-            .filter_map(|&source| {
-                let dataset = self.output(source.from)?;
-                let live_end = dataset.row_count().checked_sub(1)?;
-                let first_live = self.first_live_row(source.from).min(live_end);
-                key_at(dataset, first_live.checked_sub(1)?)
-            })
-            .collect()
+        let mut ends = Vec::new();
+        for source in ports.sources.iter().flatten() {
+            let Some(dataset) = self.output(source.from) else {
+                continue;
+            };
+            let Some(live_end) = dataset.row_count().checked_sub(1) else {
+                continue;
+            };
+            let first_live = self.first_live_row(source.from).min(live_end);
+            if let Some(prev) = first_live.checked_sub(1)
+                && let Some(key) = key_at(dataset, prev)
+            {
+                ends.push(key);
+            }
+        }
+        ends
     }
 
     /// For a source, the time its new rows have to be dated at or after to be live: the step's
@@ -1843,22 +1870,21 @@ fn build_restart(
     set: &[Rebuild],
     build: &mut dyn FnMut(NodeId, &NodeDescription) -> Result<Built, NodeError>,
 ) -> Result<Vec<Built>, RestartError> {
-    set.iter()
-        .map(|rebuild| {
-            let node = rebuild.node;
-            let new = build(node, &rebuild.description)
-                .map_err(|error| RestartError::Build { node, error })?;
-            if rebuild
-                .signature
-                .as_ref()
-                .is_none_or(|signature| new.has(signature))
-            {
-                Ok(new)
-            } else {
-                Err(RestartError::OtherPorts { node })
-            }
-        })
-        .collect()
+    let mut nodes = Vec::with_capacity(set.len());
+    for rebuild in set {
+        let node = rebuild.node;
+        let new = build(node, &rebuild.description)
+            .map_err(|error| RestartError::Build { node, error })?;
+        if rebuild
+            .signature
+            .as_ref()
+            .is_some_and(|signature| !new.has(signature))
+        {
+            return Err(RestartError::OtherPorts { node });
+        }
+        nodes.push(new);
+    }
+    Ok(nodes)
 }
 
 /// `first`, then an edit that makes each of `connections` again, with its kind of edge.
@@ -1867,7 +1893,9 @@ fn then_connect(
     connections: impl IntoIterator<Item = Connection>,
 ) -> Vec<InverseEdit> {
     let mut edits = vec![first];
-    edits.extend(connections.into_iter().map(InverseEdit::Connect));
+    for connection in connections {
+        edits.push(InverseEdit::Connect(connection));
+    }
     edits
 }
 
@@ -1889,18 +1917,22 @@ fn connect_edit(connection: Connection) -> HostEdit {
 /// resets on every input in its first update, after it waited or failed, and after it was
 /// connected again.
 fn handed_licence(read: &[Licence], ports: &[Ports], id: NodeId, sent: &[Vec<Change>]) -> Licence {
-    let upstream = ports
-        .get(id.0)
-        .into_iter()
-        .flat_map(|ports| ports.sources.iter().flatten())
-        .filter_map(|source| read.get(source.from.node.0).copied());
-    let resets = sent.iter().flatten().filter_map(|change| match change {
-        Change::Reset(dataset) => Some(dataset.licence()),
-        Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => None,
-    });
-    upstream
-        .chain(resets)
-        .fold(Licence::default(), Licence::and)
+    let mut licence = Licence::default();
+    if let Some(own) = ports.get(id.0) {
+        for source in own.sources.iter().flatten() {
+            if let Some(&record) = read.get(source.from.node.0) {
+                licence = licence.and(record);
+            }
+        }
+    }
+    for port_changes in sent {
+        for change in port_changes {
+            if let Change::Reset(dataset) = change {
+                licence = licence.and(dataset.licence());
+            }
+        }
+    }
+    licence
 }
 
 /// Adds `licence` to the record in `read` of node `from`, and of every node it feeds, directly
@@ -1925,11 +1957,13 @@ fn tighten(read: &mut [Licence], ports: &[Ports], from: NodeId, licence: Licence
             continue;
         }
         *record = stricter;
-        let consumers = ports
-            .get(node.0)
-            .into_iter()
-            .flat_map(|ports| ports.consumers.iter().flatten());
-        pending.extend(consumers.map(|input| input.node));
+        if let Some(own) = ports.get(node.0) {
+            for consumers in &own.consumers {
+                for input in consumers {
+                    pending.push(input.node);
+                }
+            }
+        }
     }
 }
 

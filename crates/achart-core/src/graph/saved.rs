@@ -582,10 +582,22 @@ impl Graph {
             nodes,
             connections,
             drawings: self.drawings.values().cloned().collect(),
-            windows: self.windows.clone(),
-            charts: self.charts.clone(),
-            owners: self.owners.clone(),
-            layers: self.layers.clone(),
+            windows: self.windows.iter().copied().collect(),
+            charts: self
+                .charts
+                .iter()
+                .map(|(&id, chart)| (id, chart.clone()))
+                .collect(),
+            owners: self
+                .owners
+                .iter()
+                .map(|(&node, &owner)| (node, owner))
+                .collect(),
+            layers: self
+                .layers
+                .iter()
+                .map(|(key, layer)| (key.clone(), layer.clone()))
+                .collect(),
             series: self
                 .series_in_order()
                 .map(|(id, series)| SavedSeries {

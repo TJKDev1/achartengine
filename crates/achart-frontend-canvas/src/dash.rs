@@ -46,12 +46,14 @@ impl Dashes {
     /// The dashes of `pattern` on a line `width` pixels wide, or `None` if the line is solid or
     /// its repeat is shorter than [`MIN_PERIOD`].
     pub(crate) fn new(pattern: DashPattern, width: f64) -> Option<Self> {
-        let lengths: Vec<f64> = pattern
-            .lengths()
-            .iter()
-            .map(|&length| f64::from(length) * width)
-            .collect();
-        let period: f64 = lengths.iter().sum();
+        let raw = pattern.lengths();
+        let mut lengths = Vec::with_capacity(raw.len());
+        let mut period = 0.0;
+        for &length in raw {
+            let scaled = f64::from(length) * width;
+            period += scaled;
+            lengths.push(scaled);
+        }
         // Written as `!(a >= b)` so a period that isn't a number counts as too fine.
         if !(period >= MIN_PERIOD && period.is_finite()) {
             return None;
@@ -92,10 +94,11 @@ impl Dots {
         let mut lengths = Vec::new();
         let mut previous = start;
         // The last gap runs on to the first dot of the next repeat.
-        for &dot in rest.iter().chain([&(start + period)]) {
+        for &dot in rest {
             lengths.extend([0.0, dot - previous]);
             previous = dot;
         }
+        lengths.extend([0.0, start + period - previous]);
         Some(Self { lengths, start })
     }
 }
@@ -197,13 +200,60 @@ pub(crate) fn visible(
 }
 
 /// `value` wrapped into one repeat, from 0 up to `period`.
+///
+/// Requires a finite normal positive `period` (`>= f64::MIN_POSITIVE`; [`Dashes::new`] enforces
+/// `period >= MIN_PERIOD`). Returns `NaN` if `value` isn't finite or `period` violates that
+/// invariant.
 pub(crate) fn wrap(value: f64, period: f64) -> f64 {
-    let wrapped = value % period;
-    if wrapped < 0.0 {
-        wrapped + period
+    let rem = rem_pos(value, period);
+    if value.is_sign_negative() && rem > 0.0 {
+        period - rem
     } else {
-        wrapped
+        rem
     }
+}
+
+/// Exact IEEE-754 remainder `|value| mod period` for finite `value` and normal positive finite
+/// `period` (`>= f64::MIN_POSITIVE`), avoiding `compiler_builtins::fmod` +
+/// `linear_mul_reduction` in the lite `.wasm` (#527).
+fn rem_pos(value: f64, period: f64) -> f64 {
+    let mag = value.abs();
+    if !mag.is_finite() || !period.is_finite() || period < f64::MIN_POSITIVE {
+        return f64::NAN;
+    }
+    if mag < period {
+        return mag;
+    }
+    let (mut rem, exp_x) = unpack_normal(mag);
+    let (den, exp_y) = unpack_normal(period);
+    for _ in 0..(exp_x - exp_y) {
+        if rem >= den {
+            rem -= den;
+        }
+        rem <<= 1;
+    }
+    if rem >= den {
+        rem -= den;
+    }
+    // `rem` is an integer in `0..den < 2^53`, so `rem as f64` is exact, and splitting
+    // `2^exp_y = 2^half * 2^rest` keeps both scale factors normal across all `exp_y >= -1074`.
+    let half = exp_y / 2;
+    let rest = exp_y - half;
+    let pow2 = |exp: i32| f64::from_bits(u64::try_from(exp + 1023).unwrap_or(0) << 52);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "rem < den < 2^53 converts to f64 without loss"
+    )]
+    let rem_f = rem as f64;
+    (rem_f * pow2(half)) * pow2(rest)
+}
+
+/// Decomposes a finite normal positive `f64` into normalized `(significand, exp2)` with bit 52
+/// set, such that `value == significand * 2^exp2`.
+fn unpack_normal(value: f64) -> (u64, i32) {
+    let bits = value.to_bits();
+    let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    ((bits & ((1_u64 << 52) - 1)) + (1_u64 << 52), biased - 1075)
 }
 
 #[cfg(test)]

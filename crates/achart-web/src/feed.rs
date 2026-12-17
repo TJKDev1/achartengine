@@ -56,13 +56,14 @@ impl FeedSchema {
     /// [`columns`](Self::columns) as `f64`.
     #[must_use]
     pub fn schema(self) -> Schema {
-        let time = ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp);
-        let values = self
-            .columns()
-            .iter()
-            .map(|&name| ColumnSpec::new(name, ColumnType::F64));
+        let names = self.columns();
+        let mut columns = Vec::with_capacity(names.len() + 1);
+        columns.push(ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp));
+        for &name in names {
+            columns.push(ColumnSpec::new(name, ColumnType::F64));
+        }
         Schema {
-            columns: std::iter::once(time).chain(values).collect(),
+            columns,
             key: Some(ColumnType::Timestamp),
             tags: Vec::new(),
         }
@@ -198,10 +199,18 @@ pub(crate) type Queue = Rc<RefCell<Vec<Change>>>;
 /// Its rows come from the page, which knows which of them are live, so the node counts every row
 /// as live ([`Node::live_window`]). Its answers come from outside the graph, so it is journaled,
 /// though [`Session`](crate::Session) drops the journal after each step.
-#[derive(Debug)]
 pub(crate) struct FeedNode {
     schema: FeedSchema,
     queue: Queue,
+}
+
+// `Node: Debug` keeps this method in the `dyn Node` vtable even when nothing formats it.
+// Deriving `Debug` over `queue`'s `Dataset`s would pull `str`, `i128` and `f64` `Debug`
+// formatting and Unicode tables into the lite `.wasm` (#527).
+impl fmt::Debug for FeedNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FeedNode")
+    }
 }
 
 impl FeedNode {
@@ -272,12 +281,13 @@ pub(crate) fn dataset_of(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset
             found: given.columns.len(),
         });
     }
-    let times = given
-        .time
-        .iter()
-        .enumerate()
-        .map(|(row, &millis)| from_millis(millis).ok_or(FeedError::BadTime { row }))
-        .collect::<Result<Vec<Timestamp>, FeedError>>()?;
+    let mut times = Vec::with_capacity(given.time.len());
+    for (row, &millis) in given.time.iter().enumerate() {
+        let Some(time) = from_millis(millis) else {
+            return Err(FeedError::BadTime { row });
+        };
+        times.push(time);
+    }
     let mut columns = vec![Column::new(TIME_COLUMN, ColumnValues::Timestamp(times))];
     for (&name, &values) in names.iter().zip(given.columns) {
         if values.len() != given.time.len() {

@@ -666,20 +666,18 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
-        panes
-            .iter()
-            .zip(spans)
-            .map(|(pane, span)| {
-                let scales = pane_y_scales(reading, pane, span, viewport);
-                let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
-                PreparedPane {
-                    pane,
-                    span,
-                    scales,
-                    axis_ticks,
-                }
-            })
-            .collect()
+        let mut prepared = Vec::with_capacity(panes.len());
+        for (pane, span) in panes.iter().zip(spans) {
+            let scales = pane_y_scales(reading, pane, span, viewport);
+            let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+            prepared.push(PreparedPane {
+                pane,
+                span,
+                scales,
+                axis_ticks,
+            });
+        }
+        prepared
     }
 
     /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
@@ -692,26 +690,27 @@ impl ChartView {
         labels: Option<LabelMeasure<'_>>,
     ) -> Vec<AxisTicks> {
         let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
-        pane.axes
-            .iter()
-            .filter_map(|axis| {
-                if axis.side == AxisSide::Hidden {
-                    return None;
-                }
-                let scale = scale_of(scales, axis.id)?;
-                let format = Self::axis_format(reading, pane.id, axis.id);
-                let ticks = scale
-                    .ticks(target, &self.locale, &format)
-                    .into_iter()
-                    .map(|tick| measure_tick(tick, labels))
-                    .collect();
-                Some(AxisTicks {
-                    side: axis.side,
-                    scale,
-                    ticks,
-                })
-            })
-            .collect()
+        let mut out = Vec::new();
+        for axis in &pane.axes {
+            if axis.side == AxisSide::Hidden {
+                continue;
+            }
+            let Some(scale) = scale_of(scales, axis.id) else {
+                continue;
+            };
+            let format = Self::axis_format(reading, pane.id, axis.id);
+            let raw = scale.ticks(target, &self.locale, &format);
+            let mut ticks = Vec::with_capacity(raw.len());
+            for tick in raw {
+                ticks.push(measure_tick(tick, labels));
+            }
+            out.push(AxisTicks {
+                side: axis.side,
+                scale,
+                ticks,
+            });
+        }
+        out
     }
 
     /// The width reserved on `wanted` side of the plot: [`MARGIN`] without a visible axis on that
@@ -924,15 +923,27 @@ impl ChartView {
             series,
             chart,
         } = reading;
-        graph
-            .series_in_pane(chart, pane)
-            .filter(|&(_, on, _)| on == axis)
-            .find_map(|(id, _, placed)| {
-                let column = series.bound(id)?.fit.columns.first()?;
-                let dataset = graph.output(*placed.inputs.get(column.input)?)?;
-                Some(NumberFormat::of(&dataset.column(&column.column)?.meta))
-            })
-            .unwrap_or_default()
+        for (id, on, placed) in graph.series_in_pane(chart, pane) {
+            if on != axis {
+                continue;
+            }
+            let Some(bound) = series.bound(id) else {
+                continue;
+            };
+            let Some(column) = bound.fit.columns.first() else {
+                continue;
+            };
+            let Some(&port) = placed.inputs.get(column.input) else {
+                continue;
+            };
+            let Some(dataset) = graph.output(port) else {
+                continue;
+            };
+            if let Some(meta) = dataset.column(&column.column) {
+                return NumberFormat::of(&meta.meta);
+            }
+        }
+        NumberFormat::default()
     }
 
     /// The labels of the time axis, under the plot.
@@ -951,13 +962,12 @@ impl ChartView {
         };
         let Some(measure) = measure else {
             let y = plot.y.max() as f32 + TIME_LABEL_DROP;
-            return ticks
-                .into_iter()
-                .map(|tick| {
-                    let x = plot.scale.pixel_of(tick.value) as f32;
-                    label(Point::new(x, y), tick.label)
-                })
-                .collect();
+            let mut labels = Vec::with_capacity(ticks.len());
+            for tick in ticks {
+                let x = plot.scale.pixel_of(tick.value) as f32;
+                labels.push(label(Point::new(x, y), tick.label));
+            }
+            return labels;
         };
         let mut labels = Vec::new();
         let mut last_right: Option<f32> = None;
@@ -1008,24 +1018,26 @@ impl ChartView {
             let Some(paint) = bound.legend.first().map(|value| value.paint) else {
                 continue;
             };
-            let parts: Vec<String> = bound
-                .legend
-                .iter()
-                .map(|value| {
-                    let text = placed
-                        .inputs
-                        .get(value.input)
-                        .and_then(|&port| graph.output(port))
-                        .map_or_else(
-                            || self.locale.number(None, &NumberFormat::default()),
-                            |dataset| self.value_text(dataset, &value.column, row.crosshair),
-                        );
-                    alloc::format!("{} {text}", value.label)
-                })
-                .collect();
+            let mut content = String::new();
+            for value in &bound.legend {
+                if !content.is_empty() {
+                    content.push(' ');
+                }
+                let text = placed
+                    .inputs
+                    .get(value.input)
+                    .and_then(|&port| graph.output(port))
+                    .map_or_else(
+                        || self.locale.number(None, &NumberFormat::default()),
+                        |dataset| self.value_text(dataset, &value.column, row.crosshair),
+                    );
+                content.push_str(&value.label);
+                content.push(' ');
+                content.push_str(&text);
+            }
             lines.push(Command::Text {
                 origin,
-                content: parts.join(" "),
+                content,
                 size: LABEL_SIZE,
                 color: paint,
                 font: FontToken::Ui.into(),
@@ -1359,18 +1371,27 @@ impl ChartView {
             return viewport;
         }
         let GraphChart { graph, chart } = graph_chart;
-        let range = graph
-            .series_in_order()
-            .filter(|(_, series)| {
-                series
-                    .placements
-                    .iter()
-                    .any(|placement| placement.chart == chart)
-            })
-            .filter_map(|(_, series)| main_times(graph, series))
-            .filter_map(|times| Some((*times.first()?, *times.last()?)))
-            .reduce(|(start, end), (first, last)| (start.min(first), end.max(last)))?;
-        let (start, end) = range;
+        let mut range: Option<(Timestamp, Timestamp)> = None;
+        for (_, series) in graph.series_in_order() {
+            if !series
+                .placements
+                .iter()
+                .any(|placement| placement.chart == chart)
+            {
+                continue;
+            }
+            let Some(times) = main_times(graph, series) else {
+                continue;
+            };
+            let (Some(&first), Some(&last)) = (times.first(), times.last()) else {
+                continue;
+            };
+            range = Some(match range {
+                Some((start, end)) => (start.min(first), end.max(last)),
+                None => (first, last),
+            });
+        }
+        let (start, end) = range?;
         // One row has no width to show, so it gets a nanosecond.
         let end = if end > start {
             end
@@ -1388,17 +1409,16 @@ impl ChartView {
         chart: &Chart,
     ) -> Option<(SeriesId, &'g Series)> {
         let GraphChart { graph, chart: id } = graph_chart;
-        let mut placed = chart
-            .panes
-            .panes()
-            .iter()
-            .flat_map(|pane| graph.series_in_pane(id, pane.id))
-            .map(|(id, _, series)| (id, series));
-        let first = placed.next();
-        let picked = self
-            .snap
-            .and_then(|snap| first.into_iter().chain(placed).find(|&(id, _)| id == snap));
-        picked.or(first)
+        let mut first: Option<(SeriesId, &'g Series)> = None;
+        for pane in chart.panes.panes() {
+            for (series_id, _, series) in graph.series_in_pane(id, pane.id) {
+                if self.snap.is_none() || self.snap == Some(series_id) {
+                    return Some((series_id, series));
+                }
+                first.get_or_insert((series_id, series));
+            }
+        }
+        first
     }
 
     /// The crosshair under the pointer, on the nearest row of the main input it snaps to, or
@@ -1513,11 +1533,11 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
 
 /// The datasets of `series`' inputs, `None` for an output with none.
 fn inputs<'g>(graph: &'g Graph, series: &Series) -> Vec<Option<&'g Dataset>> {
-    series
-        .inputs
-        .iter()
-        .map(|&port| graph.output(port))
-        .collect()
+    let mut datasets = Vec::with_capacity(series.inputs.len());
+    for &port in &series.inputs {
+        datasets.push(graph.output(port));
+    }
+    datasets
 }
 
 /// The time key of `series`' main input, if it has a dataset keyed by time.
@@ -1622,28 +1642,31 @@ fn pane_y_scales(
         series,
         chart,
     } = reading;
-    pane.axes
-        .iter()
-        .filter_map(|axis| {
-            let placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = graph
-                .series_in_pane(chart, pane.id)
-                .filter(|&(_, on, _)| on == axis.id)
-                .filter_map(|(id, _, placed)| Some((series.bound(id)?, inputs(graph, placed))))
-                .collect();
-            let fits: Vec<SeriesFit<'_>> = placed
-                .iter()
-                .map(|(bound, inputs)| SeriesFit {
-                    fit: &bound.fit,
-                    inputs,
-                })
-                .collect();
-            // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken plugin makes
-            // values whose distance overflows.
-            let pixels = Span::new(span.end, span.start);
-            let scale = axis.y_scale(viewport, &fits, pixels)?;
-            Some((axis.id, scale))
-        })
-        .collect()
+    let pixels = Span::new(span.end, span.start);
+    let mut scales = Vec::with_capacity(pane.axes.len());
+    for axis in &pane.axes {
+        let mut placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = Vec::new();
+        for (id, on, item) in graph.series_in_pane(chart, pane.id) {
+            if on == axis.id
+                && let Some(bound) = series.bound(id)
+            {
+                placed.push((bound, inputs(graph, item)));
+            }
+        }
+        let mut fits: Vec<SeriesFit<'_>> = Vec::with_capacity(placed.len());
+        for (bound, inputs) in &placed {
+            fits.push(SeriesFit {
+                fit: &bound.fit,
+                inputs,
+            });
+        }
+        // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken plugin makes
+        // values whose distance overflows.
+        if let Some(scale) = axis.y_scale(viewport, &fits, pixels) {
+            scales.push((axis.id, scale));
+        }
+    }
+    scales
 }
 
 /// Measures `tick`'s label when `labels` is given.
@@ -1659,13 +1682,15 @@ fn widths_of(prepared: &[PreparedPane<'_>]) -> AxisWidths {
     let mut max_right = 0.0_f64;
     for pane in prepared {
         for axis in &pane.axis_ticks {
-            let widest = axis
-                .ticks
-                .iter()
-                .filter_map(|(_, metrics)| {
-                    positive_finite(metrics.as_ref()?.advance).map(f64::from)
-                })
-                .fold(0.0_f64, f64::max);
+            let mut widest = 0.0_f64;
+            for (_, metrics) in &axis.ticks {
+                if let Some(advance) = metrics
+                    .as_ref()
+                    .and_then(|metrics| positive_finite(metrics.advance))
+                {
+                    widest = widest.max(f64::from(advance));
+                }
+            }
             match axis.side {
                 AxisSide::Left => max_left = max_left.max(widest),
                 AxisSide::Right => max_right = max_right.max(widest),
@@ -1772,16 +1797,17 @@ fn clip(x: Span, y: Span, commands: Vec<Command>) -> Command {
     reason = "pixel positions fit an f32 to well under a pixel"
 )]
 fn pane_dividers(plot: &Plot, spans: &[Span]) -> Option<Command> {
+    let (_, rest) = spans.split_first()?;
+    if rest.is_empty() {
+        return None;
+    }
     let (left, right) = (plot.x.min() as f32, plot.x.max() as f32);
-    let segments: Vec<[Point; 2]> = spans
-        .iter()
-        .skip(1)
-        .map(|span| {
-            let y = span.min() as f32;
-            [Point::new(left, y), Point::new(right, y)]
-        })
-        .collect();
-    (!segments.is_empty()).then_some(Command::Segments {
+    let mut segments = Vec::with_capacity(rest.len());
+    for span in rest {
+        let y = span.min() as f32;
+        segments.push([Point::new(left, y), Point::new(right, y)]);
+    }
+    Some(Command::Segments {
         stroke: DIVIDER_STROKE,
         segments,
     })

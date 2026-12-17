@@ -1,7 +1,7 @@
 use achart_core::Timestamp;
 use achart_web::{Clock, DateOrder, Grouping, Locale, OffsetChange, ZoneOffsets};
 
-use super::{LOCALE_FIELDS, locale, zone};
+use super::{LOCALE_FIELDS, js_number, locale, zone};
 
 const MONTHS: [&str; 12] = [
     "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.",
@@ -225,5 +225,29 @@ fn offsets_that_dont_fit_are_refused() {
             Err(expected.to_owned()),
             "{case}"
         );
+    }
+}
+
+#[test]
+fn js_number_formats_specials_timestamps_and_tiny_negatives() {
+    let cases = [
+        (f64::NAN, "NaN", "nan"),
+        (f64::INFINITY, "inf", "+inf"),
+        (f64::NEG_INFINITY, "-inf", "-inf"),
+        (-0.0, "0", "negative zero"),
+        (-42.0, "-42", "negative integer"),
+        (1000.5, "1000.5", "no thousands grouping"),
+        (
+            1_770_000_000_000.5,
+            "1770000000000.5",
+            "fractional 2026 Unix timestamp",
+        ),
+        (-1e-7, "-0.0000001", "tiny negative doesn't format as -0"),
+        (-1e-12, "-1e-12", "scientific tiny negative"),
+        (1e16, "10000000000000000", "integer below 1e19"),
+        (1e19, "1e19", "integer at 1e19 uses scientific"),
+    ];
+    for (value, expected, case) in cases {
+        assert_eq!(js_number(value), expected, "{case}");
     }
 }

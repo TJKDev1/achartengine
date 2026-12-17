@@ -191,8 +191,13 @@ impl Runs {
     }
 
     fn extend(&mut self, extremes: Option<Extremes>, place: impl Fn(usize) -> Option<LinePoint>) {
-        let rows = extremes.into_iter().flat_map(|kept| kept.rows());
-        self.current.extend(rows.filter_map(place));
+        if let Some(kept) = extremes {
+            for row in kept.rows() {
+                if let Some(point) = place(row) {
+                    self.current.push(point);
+                }
+            }
+        }
     }
 
     fn break_run(&mut self) {
@@ -210,27 +215,33 @@ impl Runs {
 /// The segments between neighbouring points of `runs`, each naming the row of its later point:
 /// the last row its stretch of line shows (ADR 0065).
 pub(crate) fn segment_shapes(runs: &[Vec<LinePoint>]) -> Vec<RowShape> {
-    runs.iter()
-        .flat_map(|run| run.windows(2))
-        .filter_map(|pair| match pair {
-            [from, to] => Some(RowShape {
-                row: to.row,
-                shape: Shape::Segment([from.point, to.point]),
-            }),
-            _ => None,
-        })
-        .collect()
+    let mut shapes = Vec::new();
+    for run in runs {
+        for pair in run.windows(2) {
+            if let [from, to] = pair {
+                shapes.push(RowShape {
+                    row: to.row,
+                    shape: Shape::Segment([from.point, to.point]),
+                });
+            }
+        }
+    }
+    shapes
 }
 
 /// One polyline per run of `runs` that has at least two points.
 pub(crate) fn polylines(runs: &[Vec<LinePoint>], stroke: Stroke) -> Vec<Command> {
-    runs.iter()
-        .filter(|run| run.len() >= 2)
-        .map(|run| Command::Polyline {
-            stroke,
-            points: run.iter().map(|point| point.point).collect(),
-        })
-        .collect()
+    let mut commands = Vec::new();
+    for run in runs {
+        if run.len() >= 2 {
+            let mut points = Vec::with_capacity(run.len());
+            for point in run {
+                points.push(point.point);
+            }
+            commands.push(Command::Polyline { stroke, points });
+        }
+    }
+    commands
 }
 
 #[cfg(test)]

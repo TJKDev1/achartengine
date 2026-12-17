@@ -78,8 +78,12 @@ impl Inbox {
     /// The changes are drained even when resets replace them, so stale changes can't reach a
     /// later update.
     pub(super) fn take(&mut self) -> Taken {
+        let mut queued = Vec::with_capacity(self.changes.len());
+        for changes in &mut self.changes {
+            queued.push(mem::take(changes));
+        }
         let taken = Taken {
-            queued: self.changes.iter_mut().map(mem::take).collect(),
+            queued,
             starting_over: self.needs_reset,
             from_history: self.needs_reset || self.inputs_carry_history,
             load_older: self.load_older.take(),
@@ -203,20 +207,19 @@ pub(super) fn input_datasets<'a>(
     node: NodeId,
     outputs: &'a [Vec<Option<Dataset>>],
 ) -> Option<Vec<&'a Dataset>> {
-    ports
-        .get(node.0)?
-        .sources
-        .iter()
-        .map(|source| {
-            let source = (*source)?;
-            let from = source.from;
-            let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
-            match source.edge {
-                Edge::Forward => dataset,
-                Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from)),
-            }
-        })
-        .collect()
+    let sources = &ports.get(node.0)?.sources;
+    let mut datasets = Vec::with_capacity(sources.len());
+    for source in sources {
+        let source = (*source)?;
+        let from = source.from;
+        let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
+        let resolved = match source.edge {
+            Edge::Forward => dataset?,
+            Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from))?,
+        };
+        datasets.push(resolved);
+    }
+    Some(datasets)
 }
 
 /// Whether `change`, which has been applied to make `output`, keeps the output's live rows,
@@ -373,8 +376,9 @@ pub(super) fn only_new_rows(changes: &[Change], rows: usize) -> bool {
 
 /// A reset of each of `datasets`, for a node starting over.
 pub(super) fn resets(datasets: &[&Dataset]) -> Vec<Vec<Change>> {
-    datasets
-        .iter()
-        .map(|&dataset| vec![Change::Reset(dataset.clone())])
-        .collect()
+    let mut out = Vec::with_capacity(datasets.len());
+    for &dataset in datasets {
+        out.push(vec![Change::Reset(dataset.clone())]);
+    }
+    out
 }

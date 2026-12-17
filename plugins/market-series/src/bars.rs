@@ -43,16 +43,15 @@ impl<'a> Ohlc<'a> {
 /// high and low and the legend shows as `O`, `H`, `L` and `C`.
 pub(crate) fn bind_bars() -> Bound {
     let prices = ["open", "high", "low", "close"];
-    let legend = prices
-        .iter()
-        .zip(["O", "H", "L", "C"])
-        .map(|(&column, label)| LegendValue {
+    let mut legend = Vec::with_capacity(4);
+    for (column, label) in [("open", "O"), ("high", "H"), ("low", "L"), ("close", "C")] {
+        legend.push(LegendValue {
             input: 0,
             column: column.into(),
             label: label.into(),
             paint: ColorToken::Neutral.into(),
-        })
-        .collect();
+        });
+    }
     Bound {
         inputs: vec![time_keyed(&prices)],
         fit: fit(0, &["high", "low"], &[]),
@@ -100,11 +99,13 @@ pub(crate) fn merged_bars(
     x: &XScale,
     y: &impl ValueScale,
 ) -> Vec<PlacedBar> {
-    columns
-        .rows()
-        .iter()
-        .filter_map(|column| merge_column(ohlc, column.clone(), x, y))
-        .collect()
+    let mut bars = Vec::with_capacity(columns.rows().len());
+    for column in columns.rows() {
+        if let Some(bar) = merge_column(ohlc, column.clone(), x, y) {
+            bars.push(bar);
+        }
+    }
+    bars
 }
 
 /// The bar [`merged_bars`] draws for the bars of `ohlc` in `column`, one pixel column.

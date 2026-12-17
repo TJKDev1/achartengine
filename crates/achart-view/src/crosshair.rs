@@ -193,17 +193,17 @@ impl Crosshair {
 
 /// The value of each of `columns` in `dataset` at `row`, as described on [`Crosshair::values`].
 fn values_at(dataset: &Dataset, row: Option<usize>, columns: &[&str]) -> Vec<Option<f64>> {
-    columns
-        .iter()
-        .map(|&name| {
+    let mut out = Vec::with_capacity(columns.len());
+    for &name in columns {
+        let value = row.and_then(|row| {
             let column = dataset.column(name)?;
-            let row = row?;
-            if !column.is_valid(row) {
-                return None;
-            }
-            number_at(&column.values, row)
-        })
-        .collect()
+            column
+                .is_valid(row)
+                .then(|| number_at(&column.values, row))?
+        });
+        out.push(value);
+    }
+    out
 }
 
 /// `values` of `columns` in `dataset` as text, as described on [`Crosshair::labels`].
@@ -213,18 +213,16 @@ fn labels_of(
     values: &[Option<f64>],
     locale: &Locale,
 ) -> Vec<String> {
-    columns
-        .iter()
-        .zip(values)
-        .map(|(&name, &value)| {
-            let format = dataset
-                .column(name)
-                .map_or_else(NumberFormat::default, |column| {
-                    NumberFormat::of(&column.meta)
-                });
-            locale.number(value, &format)
-        })
-        .collect()
+    let mut out = Vec::with_capacity(columns.len());
+    for (&name, &value) in columns.iter().zip(values) {
+        let format = dataset
+            .column(name)
+            .map_or_else(NumberFormat::default, |column| {
+                NumberFormat::of(&column.meta)
+            });
+        out.push(locale.number(value, &format));
+    }
+    out
 }
 
 /// The last row of `dataset` whose timestamp key is at or before `time`, the rule `Align`'s
@@ -258,12 +256,15 @@ fn nearest_row(times: &[Timestamp], rows: Range<usize>, time: Timestamp) -> Opti
     let visible = times.get(rows.clone())?;
     // The first row after `time`; the row before it is the last one at or before `time`.
     let after = visible.partition_point(|&key| key <= time);
-    // `min_by_key` keeps the first of equal distances, so a tie goes to the earlier key.
-    let nearest_key = [after.checked_sub(1), Some(after)]
-        .into_iter()
-        .flatten()
-        .filter_map(|row| visible.get(row))
-        .min_by_key(|key| (i128::from(key.0) - i128::from(time.0)).abs())?;
+    let before_key = after.checked_sub(1).and_then(|row| visible.get(row));
+    let after_key = visible.get(after);
+    let dist = |key: &Timestamp| (i128::from(key.0) - i128::from(time.0)).abs();
+    let nearest_key = match (before_key, after_key) {
+        (Some(before), Some(next)) if dist(next) < dist(before) => next,
+        (Some(before), _) => before,
+        (None, Some(next)) => next,
+        (None, None) => return None,
+    };
     let last_with_key = visible
         .partition_point(|key| key <= nearest_key)
         .checked_sub(1)?;

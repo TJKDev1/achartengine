@@ -132,11 +132,21 @@ fn baseline_commands(
     style: BaselineStyle,
 ) -> Vec<Command> {
     let [above, below] = fill_between(runs, style.base, y);
-    let fills = [(above, style.above), (below, style.below)]
-        .into_iter()
-        .filter(|(triangles, _)| !triangles.is_empty())
-        .map(|(triangles, color)| Command::FillTriangles { color, triangles });
-    fills.chain(polylines(runs, style.line)).collect()
+    let mut commands = Vec::new();
+    if !above.is_empty() {
+        commands.push(Command::FillTriangles {
+            color: style.above,
+            triangles: above,
+        });
+    }
+    if !below.is_empty() {
+        commands.push(Command::FillTriangles {
+            color: style.below,
+            triangles: below,
+        });
+    }
+    commands.extend(polylines(runs, style.line));
+    commands
 }
 
 #[cfg(test)]
