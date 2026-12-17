@@ -15,6 +15,8 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
+# Wasmtime integration tests live in `achart-host-wasmtime`'s `plugins` test target.
+test = false
 
 [lints]
 workspace = true
@@ -22,9 +24,3 @@ workspace = true
 [dependencies]
 achart-sdk = { path = "../../crates/achart-sdk", version = "0.0.0" }
 achart-tools = { path = "../../crates/achart-tools", version = "0.0.0" }
-
-[dev-dependencies]
-# Runs the plugin's wasm build beside the native trendline.
-achart-host-wasmtime = { path = "../../crates/achart-host-wasmtime", version = "0.0.0", features = [
-  "testing",
-] }

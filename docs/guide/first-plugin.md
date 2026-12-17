@@ -468,7 +468,10 @@ If you change the plugin, build the module again before you run the program.
 - `achart_sdk::ComputePlugin` answers the host's requests natively, so you can test the plugin
   without WebAssembly. The `testing` feature of `achart-host-wasmtime` builds the plugin for
   wasm32 in a test and checks that its outputs match the native node's to the bit.
-  [`plugins/sma`](https://github.com/TJKDev1/achartengine/blob/main/plugins/sma) uses both.
+  [`plugins/sma`](https://github.com/TJKDev1/achartengine/blob/main/plugins/sma) tests its node
+  natively, and
+  [`crates/achart-host-wasmtime/tests/plugins/sma.rs`](https://github.com/TJKDev1/achartengine/blob/main/crates/achart-host-wasmtime/tests/plugins/sma.rs)
+  runs its wasm build beside the native node.
 - A plugin that fetches prices asks for network access to its hosts, by adding
   `permissions = [achart_sdk::Permission::Net(&["api.example.com"])]` to `compute_plugin!`.
 - A plugin that needs the time or random numbers takes them from the `Context` that `recompute`

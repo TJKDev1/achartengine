@@ -90,7 +90,7 @@ fn settings() -> [Settings; 3] {
 }
 
 fn plugin() -> TestSeries {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-candles").unwrap();
     plugin_series(&wasm, FUEL).unwrap()
 }
 
@@ -126,7 +126,7 @@ fn the_plugin_is_a_series_named_by_its_id() {
 
 #[test]
 fn the_plugin_isnt_a_node() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-candles").unwrap();
     let settings = Candles.settings().defaults().encode().unwrap();
     let error = plugin_node(&wasm, &settings, FUEL).unwrap_err();
     assert_eq!(
@@ -137,7 +137,7 @@ fn the_plugin_isnt_a_node() {
 
 #[test]
 fn the_plugin_declares_the_native_candles_settings() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-candles").unwrap();
     assert_eq!(
         read_settings_schema(&wasm),
         Ok(Some(Candles::SETTINGS.to_schema()))

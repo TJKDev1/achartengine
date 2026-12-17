@@ -86,7 +86,7 @@ fn settings() -> [Settings; 2] {
 }
 
 fn plugin() -> TestSeries {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-line").unwrap();
     plugin_series(&wasm, FUEL).unwrap()
 }
 
@@ -122,7 +122,7 @@ fn the_plugin_is_a_series_named_by_its_id() {
 
 #[test]
 fn the_plugin_isnt_a_node() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-line").unwrap();
     let settings = Line.settings().defaults().encode().unwrap();
     let error = plugin_node(&wasm, &settings, FUEL).unwrap_err();
     assert_eq!(
@@ -133,7 +133,7 @@ fn the_plugin_isnt_a_node() {
 
 #[test]
 fn the_plugin_declares_the_native_line_settings() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-line").unwrap();
     assert_eq!(
         read_settings_schema(&wasm),
         Ok(Some(Line::SETTINGS.to_schema()))

@@ -1,64 +1,47 @@
-use achart_host_wasmtime::testing::{compare, plugin_node};
 use achart_sdk::Settings;
-use achart_sdk::SettingsCodec;
+use achart_sdk::core::{
+    Change, ColumnValues, Context, Dataset, Graph, Node, NodeDescription, NodeError, Rng, Timestamp,
+};
 use achart_sdk::settings_schema::ToSchema;
-
-use achart_sdk::core::{Context, Node, NodeError, Rng, Timestamp};
 
 use crate::{SETTINGS, Walk, random_walk};
 
-#[test]
-fn the_wasm_build_draws_the_native_ones_numbers() {
-    let settings = Settings::new()
+fn walk_settings(bars: i64) -> Settings {
+    Settings::new()
         .with("start", 100.0)
         .with("volatility", 0.05)
-        .with("bars", 1_i64);
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let plugin = plugin_node(&wasm, &settings.encode().unwrap(), 10_000_000).unwrap();
-    let native = random_walk(&settings).unwrap();
-    // A source has no inputs, so each step has no changes to send.
-    let steps = vec![Vec::new(); 5];
-    let outputs = compare(Box::new(native), plugin, &steps).unwrap();
-    let [Some(bars)] = &outputs[..] else {
-        panic!("the walk reset its output: {outputs:?}");
-    };
-    assert_eq!(bars.row_count(), 5, "a bar per step");
+        .with("bars", bars)
+}
+
+fn run_walk(walk: Walk, steps: i64) -> Dataset {
+    let mut graph = Graph::with_seed(7);
+    let id = graph.add_node(
+        Box::new(walk),
+        NodeDescription {
+            kind: "test.random-walk".into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        },
+    );
+    for step in 0..steps {
+        graph.wake(id);
+        graph.step(Timestamp(step)).unwrap();
+    }
+    graph.output(id.output(0)).unwrap().clone()
 }
 
 #[test]
-fn the_default_settings_build_a_walk_and_the_host_checks_the_range() {
+fn the_default_settings_build_a_walk() {
     assert!(
         random_walk(&SETTINGS.to_schema().defaults()).is_ok(),
         "the defaults build a walk"
-    );
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let too_volatile = Settings::new()
-        .with("start", 100.0)
-        .with("volatility", 1.0)
-        .with("bars", 1_i64);
-    let Err(refusal) = plugin_node(&wasm, &too_volatile.encode().unwrap(), 10_000_000) else {
-        panic!("a volatility of 1 was accepted");
-    };
-    assert_eq!(
-        refusal.message,
-        "the setting `volatility` must be from 0 to 0.99"
     );
 }
 
 #[test]
 fn each_update_appends_its_bars_as_one_change() {
-    let settings = Settings::new()
-        .with("start", 100.0)
-        .with("volatility", 0.05)
-        .with("bars", 3_i64);
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let plugin = plugin_node(&wasm, &settings.encode().unwrap(), 10_000_000).unwrap();
-    let native = random_walk(&settings).unwrap();
-    let outputs = compare(Box::new(native), plugin, &vec![Vec::new(); 2]).unwrap();
-    let [Some(bars)] = &outputs[..] else {
-        panic!("the walk sent nothing: {outputs:?}");
-    };
-    let achart_sdk::core::ColumnValues::Timestamp(times) = &bars.key().unwrap().values else {
+    let bars = run_walk(random_walk(&walk_settings(3)).unwrap(), 2);
+    let ColumnValues::Timestamp(times) = &bars.key().unwrap().values else {
         panic!("the key isn't a time");
     };
     let times: Vec<i64> = times.iter().map(|time| time.0).collect();
@@ -68,12 +51,8 @@ fn each_update_appends_its_bars_as_one_change() {
 
 #[test]
 fn a_walk_needs_a_bar_an_update() {
-    let none = Settings::new()
-        .with("start", 100.0)
-        .with("volatility", 0.05)
-        .with("bars", 0_i64);
     assert_eq!(
-        random_walk(&none).unwrap_err(),
+        random_walk(&walk_settings(0)).unwrap_err(),
         "bars must be from 1 to u32::MAX",
         "0 bars"
     );
@@ -92,30 +71,8 @@ fn the_walk_sends_bars() {
 
 #[test]
 fn a_batch_draws_the_numbers_one_bar_updates_draw() {
-    let walk = |bars: i64| {
-        Settings::new()
-            .with("start", 100.0)
-            .with("volatility", 0.05)
-            .with("bars", bars)
-    };
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let batch = plugin_node(&wasm, &walk(3).encode().unwrap(), 10_000_000).unwrap();
-    let batched = compare(
-        Box::new(random_walk(&walk(3)).unwrap()),
-        batch,
-        &vec![Vec::new(); 2],
-    )
-    .unwrap();
-    let one = plugin_node(&wasm, &walk(1).encode().unwrap(), 10_000_000).unwrap();
-    let singles = compare(
-        Box::new(random_walk(&walk(1)).unwrap()),
-        one,
-        &vec![Vec::new(); 6],
-    )
-    .unwrap();
-    let ([Some(batched)], [Some(singles)]) = (&batched[..], &singles[..]) else {
-        panic!("a walk sent nothing");
-    };
+    let batched = run_walk(random_walk(&walk_settings(3)).unwrap(), 2);
+    let singles = run_walk(random_walk(&walk_settings(1)).unwrap(), 6);
     for column in ["open", "high", "low", "close", "volume"] {
         assert_eq!(
             batched.column(column).unwrap().values,
@@ -138,11 +95,7 @@ fn settings_without_bars_make_one_bar_an_update() {
 
 #[test]
 fn a_batch_needs_a_time_after_its_last_bar() {
-    let settings = Settings::new()
-        .with("start", 100.0)
-        .with("volatility", 0.05)
-        .with("bars", 3_i64);
-    let mut walk = random_walk(&settings).unwrap();
+    let mut walk = random_walk(&walk_settings(3)).unwrap();
     let mut rng = Rng::new(7);
     let mut step = |now: i64| walk.update(&mut Context::new(Timestamp(now), &mut rng, false), &[]);
     // A step at 1 makes the bars at 3, 4 and 5, so a step at 1 again starts at 3.
@@ -155,4 +108,24 @@ fn a_batch_needs_a_time_after_its_last_bar() {
         "a step at the same time"
     );
     assert!(step(2).is_ok(), "a later step");
+}
+
+#[test]
+fn a_batch_resets_with_its_full_history_when_starting_over() {
+    let mut walk = random_walk(&walk_settings(3)).unwrap();
+    let mut rng = Rng::new(7);
+    let first = walk
+        .update(&mut Context::new(Timestamp(0), &mut rng, false), &[])
+        .unwrap();
+    assert!(
+        matches!(&first[0][..], [Change::Append(bars)] if bars.row_count() == 3),
+        "normal step appends three bars: {first:?}"
+    );
+    let second = walk
+        .update(&mut Context::new(Timestamp(1), &mut rng, true), &[])
+        .unwrap();
+    assert!(
+        matches!(&second[0][..], [Change::Reset(bars)] if bars.row_count() == 6),
+        "starting over resets with all six bars: {second:?}"
+    );
 }

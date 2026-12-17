@@ -1,9 +1,5 @@
 use achart_abi::settings_schema::ToSchema;
-use std::ops::Range;
-
 use achart_abi::{Response, SettingsCodec, encode_init, encode_update};
-use achart_host_wasmtime::testing::{compare, plugin_node, read_settings_schema};
-use achart_indicators::Ema;
 use achart_sdk::core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Timestamp};
 use achart_sdk::{ComputePlugin, Settings};
 
@@ -125,46 +121,6 @@ fn a_new_bar_costs_one_value() {
     );
 }
 
-/// Bars at `times` with closes that don't add up exactly in binary, so a difference in the
-/// order of operations would show in the last bits.
-fn uneven_bars(times: Range<i64>) -> Dataset {
-    let closes: Vec<f64> = times
-        .clone()
-        .map(|t| 100.0 + f64::from(i32::try_from(t).unwrap()) / 7.0)
-        .collect();
-    bars(times.start, &closes)
-}
-
-#[test]
-fn the_wasm_build_matches_the_native_one_to_the_bit() {
-    const PERIOD: u32 = 5;
-    // Every kind of change: a reset, appends, a forming bar, a late correction and a new reset.
-    let steps = [
-        Change::Reset(uneven_bars(0..30)),
-        Change::Append(uneven_bars(30..41)),
-        Change::UpdateLast(bars(40, &[123.456])),
-        Change::Revise {
-            rows: 10..12,
-            with: uneven_bars(10..13),
-        },
-        Change::Reset(uneven_bars(5..12)),
-        Change::Append(uneven_bars(12..20)),
-    ]
-    .map(|change| vec![vec![change]]);
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let plugin = plugin_node(&wasm, &settings(PERIOD.into(), "close"), 10_000_000).unwrap();
-    let native = Ema::new("close", PERIOD).unwrap();
-    let outputs = compare(Box::new(native), plugin, &steps).unwrap();
-    let [Some(values)] = &outputs[..] else {
-        panic!("the EMA reset its output: {outputs:?}");
-    };
-    assert_eq!(
-        values.row_count(),
-        15,
-        "the last reset and append leave a value for each bar in 5..20"
-    );
-}
-
 #[test]
 fn the_default_settings_build_the_ema() {
     let defaults = SETTINGS.to_schema().defaults();
@@ -174,14 +130,4 @@ fn the_default_settings_build_the_ema() {
         "close",
         "the default column"
     );
-}
-
-#[test]
-fn the_host_reads_the_schema_and_refuses_settings_outside_it() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    assert_eq!(read_settings_schema(&wasm), Ok(Some(SETTINGS.to_schema())));
-    let Err(refusal) = plugin_node(&wasm, &settings(3, ""), 10_000_000) else {
-        panic!("an empty column was accepted");
-    };
-    assert_eq!(refusal.message, "the setting `column` must name a column");
 }

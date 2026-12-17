@@ -88,7 +88,7 @@ fn lines() -> [TrendlineState; 2] {
 }
 
 fn plugin() -> impl Tool {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-trendline").unwrap();
     plugin_tool(&wasm, FUEL).unwrap()
 }
 
@@ -104,7 +104,7 @@ fn the_plugin_is_a_tool_named_by_its_id() {
 
 #[test]
 fn the_plugin_isnt_a_node() {
-    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let wasm = achart_host_wasmtime::build_plugin!("achart-plugin-trendline").unwrap();
     let error = plugin_node(&wasm, &[], FUEL).unwrap_err();
     assert_eq!(
         error.message,
