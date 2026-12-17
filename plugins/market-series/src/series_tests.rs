@@ -442,6 +442,83 @@ fn candles_on_a_session_time_frame_leave_out_closed_time() {
     );
 }
 
+/// Above-bar events at `times`, with no text column.
+fn above_events(times: &[i64]) -> Dataset {
+    let positions = StrValues::from_strs(times.iter().map(|_| "above")).unwrap();
+    let times = times.iter().copied().map(Timestamp).collect();
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("position", ColumnValues::Str(positions)),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn markers_on_a_session_time_frame_measure_the_last_bar_in_session_time() {
+    // Open 0..10, 30..40, and 100..110: bars at 10 and 40 are 10 open ns apart, so the last bar
+    // runs across the closed gap 40..100 up to 110.
+    let sessions = Sessions::new(
+        [(0, 10), (30, 40), (100, 110)]
+            .map(|(open, close)| Session {
+                open: Timestamp(open),
+                close: Timestamp(close),
+            })
+            .to_vec(),
+    )
+    .unwrap();
+    let x = SessionScale::new(
+        sessions,
+        Timestamp(0),
+        Timestamp(110),
+        Span::new(0.0, 300.0),
+    );
+    let session_frame = Frame {
+        x: XScale::Session(x.unwrap()),
+        y: YScale::Linear(price_scale()),
+    };
+    let data = bars(&[
+        (10, [20.0, 40.0, 10.0, 30.0]),
+        (40, [30.0, 50.0, 20.0, 45.0]),
+    ]);
+    let evs = above_events(&[40, 105, 110]);
+    let settings = Markers.settings().defaults();
+    let drawn = Markers
+        .draw(&settings, &[&evs, &data], &session_frame)
+        .unwrap();
+    assert_eq!(
+        Ok(drawn.commands),
+        markers(
+            &evs,
+            &data,
+            &session_frame.x,
+            &session_frame.y,
+            MarkerStyle::default()
+        ),
+        "matches markers() on the frame"
+    );
+    let rows = |shapes: &[RowShape]| -> Vec<usize> { shapes.iter().map(|s| s.row).collect() };
+    assert_eq!(
+        rows(&drawn.shapes),
+        [0, 1],
+        "event 105 falls inside the last bar's 10 open ns; event 110 is at its end"
+    );
+    let wall_frame = Frame {
+        x: time_scale(0, 110, 0.0, 300.0),
+        y: YScale::Linear(price_scale()),
+    };
+    let wall = Markers
+        .draw(&settings, &[&evs, &data], &wall_frame)
+        .unwrap();
+    assert_eq!(
+        rows(&wall.shapes),
+        [0],
+        "on a wall-time frame bar 40 ends at 70, so event 105 is excluded"
+    );
+}
+
 /// `dataset` with only its key and the columns `schema` names, as the host feeds a series
 /// plugin only what its Bind declared (ADR 0065).
 fn bound_only(dataset: &Dataset, schema: &Schema) -> Dataset {
