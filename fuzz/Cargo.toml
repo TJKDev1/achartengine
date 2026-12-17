@@ -51,6 +51,20 @@ doc = false
 bench = false
 
 [[bin]]
+name = "palette_search_answer"
+path = "fuzz_targets/palette_search_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "palette_ask_answer"
+path = "fuzz_targets/palette_ask_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "settings_schema"
 path = "fuzz_targets/settings_schema.rs"
 test = false
