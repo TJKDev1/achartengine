@@ -198,10 +198,18 @@ pub(crate) type Queue = Rc<RefCell<Vec<Change>>>;
 /// Its rows come from the page, which knows which of them are live, so the node counts every row
 /// as live ([`Node::live_window`]). Its answers come from outside the graph, so it is journaled,
 /// though [`Session`](crate::Session) drops the journal after each step.
-#[derive(Debug)]
 pub(crate) struct FeedNode {
     schema: FeedSchema,
     queue: Queue,
+}
+
+// `Node: Debug` keeps this method in the `dyn Node` vtable even when nothing formats it.
+// Deriving `Debug` over `queue`'s `Dataset`s would pull `str`, `i128` and `f64` `Debug`
+// formatting and Unicode tables into the lite `.wasm` (#527).
+impl fmt::Debug for FeedNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("FeedNode")
+    }
 }
 
 impl FeedNode {
