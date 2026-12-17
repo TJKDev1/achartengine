@@ -35,10 +35,12 @@
 //! a plugin may do and take their answer, drawn with `achart-ui` and the theme's tokens, with
 //! the user's [`TrustMark`] pinned at the heading when set (ADR 0059, ADR 0063, ADR 0064). A
 //! [`SettingsScreen`] draws a node's settings form from the stack the host resolves it from,
-//! and turns the user's input into edits of it (ADR 0062).
+//! and turns the user's input into edits of it (ADR 0062). [`Dialogs`] shows the app's
+//! messages and confirms over its windows (#277, ADR 0059, ADR 0063).
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod dialog;
 mod folder_dialog;
 mod form;
 mod grants_file;
@@ -64,6 +66,10 @@ pub use achart_view::Beside;
 pub use achart_workspace::{
     MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN, ThemeScope,
     ViewportProblem, WindowsError, check_windows,
+};
+pub use dialog::{
+    Answer, Answered, Confirm, ConfirmId, ConfirmStyle, DialogError, DialogPart, DialogResponse,
+    Dialogs,
 };
 pub use folder_dialog::{
     DialogBusy, DialogId, FolderAnswer, FolderDialog, FolderPurpose, FolderRequest,

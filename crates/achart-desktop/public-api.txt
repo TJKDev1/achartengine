@@ -16,6 +16,27 @@ pub use achart_desktop::ViewportProblem
 pub use achart_desktop::WasmtimeRuntime
 pub use achart_desktop::WindowsError
 pub use achart_desktop::check_windows
+pub enum achart_desktop::Answer
+pub achart_desktop::Answer::Cancelled
+pub achart_desktop::Answer::Confirmed
+impl core::clone::Clone for achart_desktop::Answer
+pub fn achart_desktop::Answer::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Answer
+impl core::cmp::PartialEq for achart_desktop::Answer
+pub fn achart_desktop::Answer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Answer
+pub fn achart_desktop::Answer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::Answer
+impl core::marker::StructuralPartialEq for achart_desktop::Answer
+impl core::marker::Forget for achart_desktop::Answer
+impl core::marker::Freeze for achart_desktop::Answer
+impl core::marker::Move for achart_desktop::Answer
+impl core::marker::Send for achart_desktop::Answer
+impl core::marker::Sync for achart_desktop::Answer
+impl core::marker::Unpin for achart_desktop::Answer
+impl core::marker::UnsafeUnpin for achart_desktop::Answer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Answer
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Answer
 pub enum achart_desktop::BoundBy
 pub achart_desktop::BoundBy::Declared
 pub achart_desktop::BoundBy::User
@@ -59,6 +80,27 @@ impl core::marker::Unpin for achart_desktop::Choice
 impl core::marker::UnsafeUnpin for achart_desktop::Choice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Choice
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Choice
+pub enum achart_desktop::ConfirmStyle
+pub achart_desktop::ConfirmStyle::Destructive
+pub achart_desktop::ConfirmStyle::Normal
+impl core::clone::Clone for achart_desktop::ConfirmStyle
+pub fn achart_desktop::ConfirmStyle::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ConfirmStyle
+impl core::cmp::PartialEq for achart_desktop::ConfirmStyle
+pub fn achart_desktop::ConfirmStyle::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ConfirmStyle
+pub fn achart_desktop::ConfirmStyle::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::ConfirmStyle
+impl core::marker::StructuralPartialEq for achart_desktop::ConfirmStyle
+impl core::marker::Forget for achart_desktop::ConfirmStyle
+impl core::marker::Freeze for achart_desktop::ConfirmStyle
+impl core::marker::Move for achart_desktop::ConfirmStyle
+impl core::marker::Send for achart_desktop::ConfirmStyle
+impl core::marker::Sync for achart_desktop::ConfirmStyle
+impl core::marker::Unpin for achart_desktop::ConfirmStyle
+impl core::marker::UnsafeUnpin for achart_desktop::ConfirmStyle
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ConfirmStyle
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ConfirmStyle
 pub enum achart_desktop::Decision
 pub achart_desktop::Decision::Approved(achart_desktop::Approval)
 pub achart_desktop::Decision::Refused
@@ -133,6 +175,60 @@ impl core::marker::Unpin for achart_desktop::DesktopError
 impl core::marker::UnsafeUnpin for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DesktopError
+pub enum achart_desktop::DialogError
+pub achart_desktop::DialogError::Control(achart_desktop::DialogPart)
+pub achart_desktop::DialogError::Empty(achart_desktop::DialogPart)
+pub achart_desktop::DialogError::Full
+pub achart_desktop::DialogError::TooLong
+pub achart_desktop::DialogError::TooLong::max: usize
+pub achart_desktop::DialogError::TooLong::part: achart_desktop::DialogPart
+impl core::clone::Clone for achart_desktop::DialogError
+pub fn achart_desktop::DialogError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::DialogError
+impl core::cmp::PartialEq for achart_desktop::DialogError
+pub fn achart_desktop::DialogError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::DialogError
+impl core::fmt::Debug for achart_desktop::DialogError
+pub fn achart_desktop::DialogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::DialogError
+pub fn achart_desktop::DialogError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::DialogError
+impl core::marker::StructuralPartialEq for achart_desktop::DialogError
+impl core::marker::Forget for achart_desktop::DialogError
+impl core::marker::Freeze for achart_desktop::DialogError
+impl core::marker::Move for achart_desktop::DialogError
+impl core::marker::Send for achart_desktop::DialogError
+impl core::marker::Sync for achart_desktop::DialogError
+impl core::marker::Unpin for achart_desktop::DialogError
+impl core::marker::UnsafeUnpin for achart_desktop::DialogError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogError
+pub enum achart_desktop::DialogPart
+pub achart_desktop::DialogPart::Action
+pub achart_desktop::DialogPart::Cancel
+pub achart_desktop::DialogPart::Detail
+pub achart_desktop::DialogPart::Message
+pub achart_desktop::DialogPart::Title
+impl core::clone::Clone for achart_desktop::DialogPart
+pub fn achart_desktop::DialogPart::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::DialogPart
+impl core::cmp::PartialEq for achart_desktop::DialogPart
+pub fn achart_desktop::DialogPart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::DialogPart
+pub fn achart_desktop::DialogPart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::DialogPart
+pub fn achart_desktop::DialogPart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::DialogPart
+impl core::marker::StructuralPartialEq for achart_desktop::DialogPart
+impl core::marker::Forget for achart_desktop::DialogPart
+impl core::marker::Freeze for achart_desktop::DialogPart
+impl core::marker::Move for achart_desktop::DialogPart
+impl core::marker::Send for achart_desktop::DialogPart
+impl core::marker::Sync for achart_desktop::DialogPart
+impl core::marker::Unpin for achart_desktop::DialogPart
+impl core::marker::UnsafeUnpin for achart_desktop::DialogPart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogPart
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogPart
 pub enum achart_desktop::EntryError
 pub achart_desktop::EntryError::Invalid(achart_host::plugin_catalog::InvalidEntry)
 pub achart_desktop::EntryError::NoCatalog(alloc::string::String)
@@ -842,6 +938,27 @@ impl core::marker::Unpin for achart_desktop::WorkspaceError
 impl core::marker::UnsafeUnpin for achart_desktop::WorkspaceError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WorkspaceError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::WorkspaceError
+pub struct achart_desktop::Answered
+pub achart_desktop::Answered::answer: achart_desktop::Answer
+pub achart_desktop::Answered::id: achart_desktop::ConfirmId
+impl core::clone::Clone for achart_desktop::Answered
+pub fn achart_desktop::Answered::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Answered
+impl core::cmp::PartialEq for achart_desktop::Answered
+pub fn achart_desktop::Answered::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Answered
+pub fn achart_desktop::Answered::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::Answered
+impl core::marker::StructuralPartialEq for achart_desktop::Answered
+impl core::marker::Forget for achart_desktop::Answered
+impl core::marker::Freeze for achart_desktop::Answered
+impl core::marker::Move for achart_desktop::Answered
+impl core::marker::Send for achart_desktop::Answered
+impl core::marker::Sync for achart_desktop::Answered
+impl core::marker::Unpin for achart_desktop::Answered
+impl core::marker::UnsafeUnpin for achart_desktop::Answered
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Answered
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Answered
 pub struct achart_desktop::Appearance
 pub achart_desktop::Appearance::mode: achart_desktop::ModeSetting
 pub achart_desktop::Appearance::overlays: alloc::vec::Vec<alloc::string::String>
@@ -1006,6 +1123,57 @@ impl core::marker::Unpin for achart_desktop::CommandRef
 impl core::marker::UnsafeUnpin for achart_desktop::CommandRef
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::CommandRef
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::CommandRef
+pub struct achart_desktop::Confirm
+pub achart_desktop::Confirm::action: alloc::string::String
+pub achart_desktop::Confirm::cancel: alloc::string::String
+pub achart_desktop::Confirm::detail: alloc::string::String
+pub achart_desktop::Confirm::style: achart_desktop::ConfirmStyle
+pub achart_desktop::Confirm::title: alloc::string::String
+impl achart_desktop::Confirm
+pub const achart_desktop::Confirm::MAX_LABEL: usize
+pub const achart_desktop::Confirm::MAX_TITLE: usize
+impl core::clone::Clone for achart_desktop::Confirm
+pub fn achart_desktop::Confirm::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Confirm
+impl core::cmp::PartialEq for achart_desktop::Confirm
+pub fn achart_desktop::Confirm::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Confirm
+pub fn achart_desktop::Confirm::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Confirm
+impl core::marker::Forget for achart_desktop::Confirm
+impl core::marker::Freeze for achart_desktop::Confirm
+impl core::marker::Move for achart_desktop::Confirm
+impl core::marker::Send for achart_desktop::Confirm
+impl core::marker::Sync for achart_desktop::Confirm
+impl core::marker::Unpin for achart_desktop::Confirm
+impl core::marker::UnsafeUnpin for achart_desktop::Confirm
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Confirm
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Confirm
+pub struct achart_desktop::ConfirmId(pub u64)
+impl core::clone::Clone for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ConfirmId
+impl core::cmp::Ord for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::ConfirmId
+pub fn achart_desktop::ConfirmId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_desktop::ConfirmId
+impl core::marker::StructuralPartialEq for achart_desktop::ConfirmId
+impl core::marker::Forget for achart_desktop::ConfirmId
+impl core::marker::Freeze for achart_desktop::ConfirmId
+impl core::marker::Move for achart_desktop::ConfirmId
+impl core::marker::Send for achart_desktop::ConfirmId
+impl core::marker::Sync for achart_desktop::ConfirmId
+impl core::marker::Unpin for achart_desktop::ConfirmId
+impl core::marker::UnsafeUnpin for achart_desktop::ConfirmId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ConfirmId
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ConfirmId
 pub struct achart_desktop::DamagedGrants
 pub achart_desktop::DamagedGrants::line: usize
 pub achart_desktop::DamagedGrants::reason: &'static str
@@ -1098,6 +1266,59 @@ impl core::marker::Unpin for achart_desktop::DialogId
 impl core::marker::UnsafeUnpin for achart_desktop::DialogId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogId
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogId
+pub struct achart_desktop::DialogResponse
+pub achart_desktop::DialogResponse::answered: core::option::Option<achart_desktop::Answered>
+pub achart_desktop::DialogResponse::redraw: bool
+impl core::clone::Clone for achart_desktop::DialogResponse
+pub fn achart_desktop::DialogResponse::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::DialogResponse
+impl core::cmp::PartialEq for achart_desktop::DialogResponse
+pub fn achart_desktop::DialogResponse::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::DialogResponse
+pub fn achart_desktop::DialogResponse::default() -> Self
+impl core::fmt::Debug for achart_desktop::DialogResponse
+pub fn achart_desktop::DialogResponse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::DialogResponse
+impl core::marker::StructuralPartialEq for achart_desktop::DialogResponse
+impl core::marker::Forget for achart_desktop::DialogResponse
+impl core::marker::Freeze for achart_desktop::DialogResponse
+impl core::marker::Move for achart_desktop::DialogResponse
+impl core::marker::Send for achart_desktop::DialogResponse
+impl core::marker::Sync for achart_desktop::DialogResponse
+impl core::marker::Unpin for achart_desktop::DialogResponse
+impl core::marker::UnsafeUnpin for achart_desktop::DialogResponse
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogResponse
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogResponse
+pub struct achart_desktop::Dialogs
+impl achart_desktop::Dialogs
+pub const achart_desktop::Dialogs::MAX_QUEUED: usize
+pub const achart_desktop::Dialogs::MAX_SHOWN: usize
+pub const achart_desktop::Dialogs::MAX_TEXT: usize
+pub fn achart_desktop::Dialogs::confirm(&mut self, achart_desktop::Confirm) -> core::result::Result<achart_desktop::ConfirmId, achart_desktop::DialogError>
+pub fn achart_desktop::Dialogs::draw(&self, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
+pub fn achart_desktop::Dialogs::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::DialogResponse
+pub fn achart_desktop::Dialogs::is_open(&self) -> bool
+pub fn achart_desktop::Dialogs::message(&mut self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<(), achart_desktop::DialogError>
+pub fn achart_desktop::Dialogs::new() -> Self
+impl core::clone::Clone for achart_desktop::Dialogs
+pub fn achart_desktop::Dialogs::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Dialogs
+impl core::cmp::PartialEq for achart_desktop::Dialogs
+pub fn achart_desktop::Dialogs::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::Dialogs
+pub fn achart_desktop::Dialogs::default() -> Self
+impl core::fmt::Debug for achart_desktop::Dialogs
+pub fn achart_desktop::Dialogs::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Dialogs
+impl core::marker::Forget for achart_desktop::Dialogs
+impl core::marker::Freeze for achart_desktop::Dialogs
+impl core::marker::Move for achart_desktop::Dialogs
+impl core::marker::Send for achart_desktop::Dialogs
+impl core::marker::Sync for achart_desktop::Dialogs
+impl core::marker::Unpin for achart_desktop::Dialogs
+impl core::marker::UnsafeUnpin for achart_desktop::Dialogs
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Dialogs
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Dialogs
 pub struct achart_desktop::FileStorage
 impl achart_desktop::FileStorage
 pub fn achart_desktop::FileStorage::folder(&self) -> &std::path::Path
@@ -2240,6 +2461,7 @@ pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::
 pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::App::is_open(&self) -> bool
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
 pub fn achart_desktop::App::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>

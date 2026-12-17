@@ -23,7 +23,7 @@ pub(crate) fn measure() -> &'static TextMeasurer {
 
 /// Measures every character as half its size wide, a line as tall as its size, with the
 /// ascent three quarters of it, so a test can work out a layout by hand.
-struct Halves;
+pub(crate) struct Halves;
 
 impl Measure for Halves {
     fn measure(&self, run: &Run<'_>) -> Metrics {

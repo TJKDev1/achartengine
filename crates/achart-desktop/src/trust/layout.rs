@@ -33,7 +33,7 @@ const ONE_LINE: f32 = 1.0e6;
 /// layout's sums.
 const SLACK: f32 = 0.01;
 
-/// A trust screen as drawn: its draw commands and the controls a click can hit.
+/// A trust screen or a dialog as drawn: its draw commands and the controls a click can hit.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Screen {
     /// What to draw, over whatever the app drew before.
@@ -686,7 +686,7 @@ fn shifted(laid: Laid, indent: f32) -> Laid {
 }
 
 /// Calls `each` on `node` and every node inside it.
-fn visit(node: &Node, each: &mut impl FnMut(&Node)) {
+pub(crate) fn visit(node: &Node, each: &mut impl FnMut(&Node)) {
     each(node);
     for child in &node.children {
         visit(child, each);
