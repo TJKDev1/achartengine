@@ -12,13 +12,13 @@
 //! The repair is the history's floor for those: the first such step to undo and every older
 //! one are dropped, and so are the first such step to redo and every one after it.
 
-use alloc::collections::BTreeSet;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use super::Graph;
 use super::saved::{Named, SavedEdit, SavedHistory};
+use super::table::SortedSet;
 use crate::journal::HostEdit;
 
 impl Graph {
@@ -164,11 +164,11 @@ pub(super) struct Repair {
 struct Clashes {
     /// Everything the repair's edits named: what they added, changed or removed, and what
     /// taking them back would name, such as each connection a remove or a replace dropped.
-    named: BTreeSet<Named>,
+    named: SortedSet<Named>,
     /// What the repair's edits need to stay in the graph: the window of each chart they added
     /// or changed, the owner of each node and series and the chart of each placement they set,
     /// and the scope of each layer they set.
-    needed: BTreeSet<Named>,
+    needed: SortedSet<Named>,
     /// Whether the repair removed or moved a series, which shifts the positions a saved add or
     /// move of a series puts it at.
     reordered: bool,

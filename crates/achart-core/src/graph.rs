@@ -16,7 +16,7 @@
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use alloc::collections::BinaryHeap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -47,6 +47,7 @@ mod repair;
 mod run;
 mod saved;
 mod series;
+mod table;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
@@ -62,6 +63,7 @@ pub use saved::{
     SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;
+use table::{SortedMap, SortedSet};
 use wiring::{Built, Ports, Signature};
 pub use wiring::{Connection, Edge};
 
@@ -390,20 +392,20 @@ pub struct Graph {
     /// Each node's random number generator.
     rngs: Vec<Rng>,
     /// The drawings on the chart, in the order they are drawn (ADR 0038).
-    drawings: BTreeMap<DrawingId, Drawing>,
+    drawings: SortedMap<DrawingId, Drawing>,
     /// The id the next drawing gets: one above every id handed out so far.
     next_drawing: u64,
     /// The windows the host added (ADR 0062).
-    windows: BTreeSet<WindowId>,
+    windows: SortedSet<WindowId>,
     /// The charts, each in one of `windows`.
-    charts: BTreeMap<ChartId, ChartState>,
+    charts: SortedMap<ChartId, ChartState>,
     /// The id the next chart gets: one above every id handed out so far or named by the
     /// history.
     next_chart: u64,
     /// The owner of each node that has one, a chart in `charts` or a window in `windows`.
-    owners: BTreeMap<NodeId, Owner>,
+    owners: SortedMap<NodeId, Owner>,
     /// The settings layers, by the key the host gave each (ADR 0062).
-    layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    layers: SortedMap<Vec<u8>, SettingsLayer>,
     /// The series, in the order the panes draw them (ADR 0065), each with what is queued for
     /// it. Each owner is in `charts` or `windows`, and so is each placement's chart.
     series: Vec<KeptSeries>,
