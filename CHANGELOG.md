@@ -972,6 +972,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **chart:** `ChartView::draw_measured` and `draw_in_measured` measure each legend value and emit
+  it as its own `Command::Text` in its declared `LegendValue::paint`, advancing across the line by
+  each piece's measured advance plus the separator's width. Unmeasured draws (`draw`, `draw_in`),
+  single-value legends and non-positive or non-finite measurements fall back to a single text
+  command (#441).
 - **transforms:** `VolumeProfile` updates incrementally: an append adds only the new bars' shares
   to their rows, and an update of the last bar restores the exact row volumes saved before that
   bar was added and adds its new shares, so a new or forming bar no longer rescans the series or
