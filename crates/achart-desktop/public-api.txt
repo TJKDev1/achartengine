@@ -630,6 +630,37 @@ impl core::marker::Unpin for achart_desktop::TargetScope
 impl core::marker::UnsafeUnpin for achart_desktop::TargetScope
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TargetScope
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TargetScope
+pub enum achart_desktop::ThemeOrigin
+pub achart_desktop::ThemeOrigin::Bundled
+pub achart_desktop::ThemeOrigin::Plugin(alloc::string::String)
+pub achart_desktop::ThemeOrigin::User
+impl achart_desktop::ThemeOrigin
+pub const fn achart_desktop::ThemeOrigin::is_trusted(&self) -> bool
+impl core::clone::Clone for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ThemeOrigin
+impl core::cmp::Ord for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::ThemeOrigin
+pub fn achart_desktop::ThemeOrigin::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for achart_desktop::ThemeOrigin
+impl core::marker::Forget for achart_desktop::ThemeOrigin
+impl core::marker::Freeze for achart_desktop::ThemeOrigin
+impl core::marker::Move for achart_desktop::ThemeOrigin
+impl core::marker::Send for achart_desktop::ThemeOrigin
+impl core::marker::Sync for achart_desktop::ThemeOrigin
+impl core::marker::Unpin for achart_desktop::ThemeOrigin
+impl core::marker::UnsafeUnpin for achart_desktop::ThemeOrigin
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeOrigin
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeOrigin
 pub enum achart_desktop::ThemeSource
 pub achart_desktop::ThemeSource::Overlay(alloc::string::String)
 pub achart_desktop::ThemeSource::Theme(alloc::string::String)
@@ -738,6 +769,7 @@ pub achart_desktop::Appearance::overlays: alloc::vec::Vec<alloc::string::String>
 pub achart_desktop::Appearance::theme: alloc::string::String
 impl achart_desktop::Appearance
 pub fn achart_desktop::Appearance::from_settings(&achart_core::settings::Settings) -> Self
+pub fn achart_desktop::Appearance::reset(&mut achart_desktop::Preferences) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Appearance::write(&self, achart_core::settings::Settings) -> achart_core::settings::Settings
 impl core::clone::Clone for achart_desktop::Appearance
 pub fn achart_desktop::Appearance::clone(&self) -> Self
@@ -804,6 +836,29 @@ impl core::marker::Unpin for achart_desktop::Binding
 impl core::marker::UnsafeUnpin for achart_desktop::Binding
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Binding
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Binding
+pub struct achart_desktop::BundledThemes
+pub achart_desktop::BundledThemes::default: core::option::Option<alloc::string::String>
+pub achart_desktop::BundledThemes::folder: std::path::PathBuf
+impl achart_desktop::BundledThemes
+pub fn achart_desktop::BundledThemes::new(impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn achart_desktop::BundledThemes::with_default(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for achart_desktop::BundledThemes
+pub fn achart_desktop::BundledThemes::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::BundledThemes
+impl core::cmp::PartialEq for achart_desktop::BundledThemes
+pub fn achart_desktop::BundledThemes::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::BundledThemes
+pub fn achart_desktop::BundledThemes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::BundledThemes
+impl core::marker::Forget for achart_desktop::BundledThemes
+impl core::marker::Freeze for achart_desktop::BundledThemes
+impl core::marker::Move for achart_desktop::BundledThemes
+impl core::marker::Send for achart_desktop::BundledThemes
+impl core::marker::Sync for achart_desktop::BundledThemes
+impl core::marker::Unpin for achart_desktop::BundledThemes
+impl core::marker::UnsafeUnpin for achart_desktop::BundledThemes
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BundledThemes
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BundledThemes
 pub struct achart_desktop::CatalogFailed
 pub achart_desktop::CatalogFailed::error: achart_core::graph::NodeError
 pub achart_desktop::CatalogFailed::plugin: alloc::string::String
@@ -933,6 +988,29 @@ impl core::marker::Unpin for achart_desktop::FileStorage
 impl core::marker::UnsafeUnpin for achart_desktop::FileStorage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FileStorage
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FileStorage
+pub struct achart_desktop::FolderProblem
+pub achart_desktop::FolderProblem::error: core::io::error::ErrorKind
+pub achart_desktop::FolderProblem::origin: achart_desktop::ThemeOrigin
+pub achart_desktop::FolderProblem::path: std::path::PathBuf
+impl core::clone::Clone for achart_desktop::FolderProblem
+pub fn achart_desktop::FolderProblem::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::FolderProblem
+impl core::cmp::PartialEq for achart_desktop::FolderProblem
+pub fn achart_desktop::FolderProblem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::FolderProblem
+pub fn achart_desktop::FolderProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::FolderProblem
+pub fn achart_desktop::FolderProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::FolderProblem
+impl core::marker::Forget for achart_desktop::FolderProblem
+impl core::marker::Freeze for achart_desktop::FolderProblem
+impl core::marker::Move for achart_desktop::FolderProblem
+impl core::marker::Send for achart_desktop::FolderProblem
+impl core::marker::Sync for achart_desktop::FolderProblem
+impl core::marker::Unpin for achart_desktop::FolderProblem
+impl core::marker::UnsafeUnpin for achart_desktop::FolderProblem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderProblem
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderProblem
 pub struct achart_desktop::FormContext<'a>
 pub achart_desktop::FormContext::form: &'a achart_host::settings_form::SettingsForm<'a>
 pub achart_desktop::FormContext::target: usize
@@ -1204,6 +1282,26 @@ impl core::marker::Unpin for achart_desktop::Listed
 impl core::marker::UnsafeUnpin for achart_desktop::Listed
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Listed
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::Listed
+pub struct achart_desktop::ListedTheme
+pub achart_desktop::ListedTheme::file: core::result::Result<achart_draw::theme::file::ThemeFile, achart_desktop::FileProblem>
+pub achart_desktop::ListedTheme::name: alloc::string::String
+pub achart_desktop::ListedTheme::origin: achart_desktop::ThemeOrigin
+impl core::clone::Clone for achart_desktop::ListedTheme
+pub fn achart_desktop::ListedTheme::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ListedTheme
+pub fn achart_desktop::ListedTheme::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ListedTheme
+pub fn achart_desktop::ListedTheme::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ListedTheme
+impl core::marker::Forget for achart_desktop::ListedTheme
+impl core::marker::Freeze for achart_desktop::ListedTheme
+impl core::marker::Move for achart_desktop::ListedTheme
+impl core::marker::Send for achart_desktop::ListedTheme
+impl core::marker::Sync for achart_desktop::ListedTheme
+impl core::marker::Unpin for achart_desktop::ListedTheme
+impl core::marker::UnsafeUnpin for achart_desktop::ListedTheme
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ListedTheme
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ListedTheme
 pub struct achart_desktop::ManagerResponse
 pub achart_desktop::ManagerResponse::redraw: bool
 pub achart_desktop::ManagerResponse::request: core::option::Option<achart_desktop::ManagerRequest>
@@ -1664,11 +1762,19 @@ impl core::marker::UnsafeUnpin for achart_desktop::SymbolChanged
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SymbolChanged
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SymbolChanged
 pub struct achart_desktop::ThemeFiles
+pub achart_desktop::ThemeFiles::bundled: core::option::Option<achart_desktop::BundledThemes>
 pub achart_desktop::ThemeFiles::themes: std::path::PathBuf
 pub achart_desktop::ThemeFiles::user: std::path::PathBuf
 pub achart_desktop::ThemeFiles::workspace: core::option::Option<std::path::PathBuf>
 impl achart_desktop::ThemeFiles
+pub fn achart_desktop::ThemeFiles::appearance(&self, &achart_core::settings::Settings) -> achart_desktop::Appearance
 pub fn achart_desktop::ThemeFiles::beside(&std::path::Path, core::option::Option<&std::path::Path>) -> Self
+pub fn achart_desktop::ThemeFiles::clear_user_changes(&self) -> core::io::error::Result<()>
+pub fn achart_desktop::ThemeFiles::default_appearance(&self) -> achart_desktop::Appearance
+pub fn achart_desktop::ThemeFiles::default_theme(&self) -> &str
+pub fn achart_desktop::ThemeFiles::with_bundled(self, achart_desktop::BundledThemes) -> Self
+impl achart_desktop::ThemeFiles
+pub fn achart_desktop::ThemeFiles::list(&self) -> achart_desktop::ThemeList
 impl core::clone::Clone for achart_desktop::ThemeFiles
 pub fn achart_desktop::ThemeFiles::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::ThemeFiles
@@ -1686,6 +1792,28 @@ impl core::marker::Unpin for achart_desktop::ThemeFiles
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeFiles
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeFiles
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeFiles
+pub struct achart_desktop::ThemeList
+pub achart_desktop::ThemeList::problems: alloc::vec::Vec<achart_desktop::FolderProblem>
+pub achart_desktop::ThemeList::shadowed: alloc::vec::Vec<achart_desktop::ListedTheme>
+pub achart_desktop::ThemeList::themes: alloc::vec::Vec<achart_desktop::ListedTheme>
+impl core::clone::Clone for achart_desktop::ThemeList
+pub fn achart_desktop::ThemeList::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ThemeList
+pub fn achart_desktop::ThemeList::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::ThemeList
+pub fn achart_desktop::ThemeList::default() -> Self
+impl core::fmt::Debug for achart_desktop::ThemeList
+pub fn achart_desktop::ThemeList::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ThemeList
+impl core::marker::Forget for achart_desktop::ThemeList
+impl core::marker::Freeze for achart_desktop::ThemeList
+impl core::marker::Move for achart_desktop::ThemeList
+impl core::marker::Send for achart_desktop::ThemeList
+impl core::marker::Sync for achart_desktop::ThemeList
+impl core::marker::Unpin for achart_desktop::ThemeList
+impl core::marker::UnsafeUnpin for achart_desktop::ThemeList
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeList
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeList
 pub struct achart_desktop::ThemeOptions
 pub achart_desktop::ThemeOptions::reduced_motion: bool
 pub achart_desktop::ThemeOptions::safe_mode: bool
@@ -1921,6 +2049,7 @@ pub fn achart_desktop::MultiWindowApp::theme(&self) -> core::option::Option<&ach
 pub fn achart_desktop::MultiWindowApp::window_failed(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::window_theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::MultiWindowApp::windows(&self) -> alloc::vec::Vec<(achart_desktop::WindowKey, alloc::string::String)>
+pub const fn achart_desktop::appearance_fields(&'static str) -> [achart_core::settings::schema::StaticField; 3]
 pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi::commands::chord::Chord>
 pub fn achart_desktop::chord_label(&achart_abi::commands::chord::Chord, achart_desktop::Platform) -> alloc::string::String
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String

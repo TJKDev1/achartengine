@@ -244,10 +244,23 @@ impl Preferences {
     ///
     /// [`PreferencesError::Io`] if the file can't be written. Nothing changes then.
     pub fn reset_app_value(&mut self, name: &str) -> Result<(), PreferencesError> {
-        if self.values.app.get(name).is_none() {
+        self.reset_app_values(&[name])
+    }
+
+    /// Takes every app setting in `names` out of the file in one save, writing nothing if none
+    /// was saved.
+    pub(crate) fn reset_app_values(&mut self, names: &[&str]) -> Result<(), PreferencesError> {
+        if names.iter().all(|name| self.values.app.get(name).is_none()) {
             return Ok(());
         }
-        let app = without(&self.values.app, name);
+        let app = self
+            .values
+            .app
+            .iter()
+            .filter(|&(saved, _)| !names.contains(&saved))
+            .fold(Settings::new(), |kept, (saved, value)| {
+                kept.with(saved, value.clone())
+            });
         let mut values = self.values.clone();
         values.app = app;
         self.save(values)
@@ -361,16 +374,6 @@ fn check_id(id: &str) -> Result<(), PreferencesError> {
     } else {
         Err(PreferencesError::InvalidId(id.into()))
     }
-}
-
-/// `settings` without the setting `name`.
-fn without(settings: &Settings, name: &str) -> Settings {
-    settings
-        .iter()
-        .filter(|&(saved, _)| saved != name)
-        .fold(Settings::new(), |kept, (saved, value)| {
-            kept.with(saved, value.clone())
-        })
 }
 
 /// The error for the app's setting `name`, which has `problem`.

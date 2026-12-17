@@ -335,6 +335,17 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Plot`, the pane they edit, and a gesture stays on the pane it started on
   (`Editor::captured`).
 
+- **desktop:** `ThemeFiles` gains a `bundled: Option<BundledThemes>` field for an app's folder of
+  bundled themes and its default theme name (#272). Code building `ThemeFiles` as a struct literal
+  must set `bundled`; `ThemeFiles::beside` sets it to `None`, and `ThemeFiles::with_bundled`
+  attaches one. Bundled themes stay apart from the user's `themes/` folder, take precedence over
+  user files of the same name, and are trusted to set `color.live` and `color.paper` (ADR 0061).
+  `ThemeFiles::list` lists themes as `ThemeList` (`ListedTheme`, `ThemeOrigin::Bundled`, `User`,
+  `Plugin`, and `FolderProblem`), `ThemeFiles::default_theme`, `default_appearance`, `appearance`
+  and `clear_user_changes` handle the bundled default and clearing `theme.toml` without touching
+  user themes, `Appearance::reset` clears the saved appearance settings in one save, and
+  `appearance_fields` builds the appearance group for a custom default theme.
+
 ### Added
 
 - **web:** `achart-web-package`, the lite `.wasm` with the `Engine` export, and

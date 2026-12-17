@@ -7,6 +7,7 @@
 //! [`MultiWindowApp::theme`](crate::MultiWindowApp::theme), which every window draws with from its
 //! next frame on. Draw commands carry tokens, so switching redraws without running a node.
 
+mod list;
 pub(crate) mod saved;
 mod stack;
 
@@ -14,9 +15,12 @@ use achart_abi::Settings;
 use achart_draw::theme::{BuiltIn, Mode};
 use achart_host::settings_schema::{StaticChoice, StaticField, StaticGroup};
 
+use crate::{Preferences, PreferencesError};
+
+pub use self::list::{FolderProblem, ListedTheme, ThemeList, ThemeOrigin};
 pub use self::stack::{
-    FileProblem, MAX_BASES, MAX_OVERLAYS, THEME_FILE, THEMES_FOLDER, ThemeFiles, ThemeOptions,
-    ThemeProblem, ThemeSource, ThemeStack,
+    BundledThemes, FileProblem, MAX_BASES, MAX_OVERLAYS, THEME_FILE, THEMES_FOLDER, ThemeFiles,
+    ThemeOptions, ThemeProblem, ThemeSource, ThemeStack,
 };
 
 /// The name of the app setting that holds the theme's name: `default`, or the name of a theme
@@ -30,36 +34,46 @@ pub const OVERLAYS_SETTING: &str = "overlays";
 /// The name of the app setting that holds the mode: `light`, `dark` or `system`.
 pub const MODE_SETTING: &str = "mode";
 
+/// The choices for [`MODE_SETTING`].
+const MODE_CHOICES: [StaticChoice; 3] = [
+    StaticChoice {
+        value: "system",
+        label: "System",
+    },
+    StaticChoice {
+        value: "light",
+        label: "Light",
+    },
+    StaticChoice {
+        value: "dark",
+        label: "Dark",
+    },
+];
+
+/// The three appearance fields (theme, overlays and mode) with `default_theme` as the theme
+/// field's default, for an app that puts its own bundled default theme in its settings schema
+/// instead of [`APPEARANCE`]'s `default`.
+#[must_use]
+pub const fn appearance_fields(default_theme: &'static str) -> [StaticField; 3] {
+    [
+        StaticField::text(THEME_SETTING, "Theme", default_theme),
+        StaticField::text(OVERLAYS_SETTING, "Overlays", ""),
+        StaticField::choice(MODE_SETTING, "Mode", "system", &MODE_CHOICES),
+    ]
+}
+
+const DEFAULT_APPEARANCE_FIELDS: [StaticField; 3] = appearance_fields(DEFAULT_THEME);
+
 /// A settings group with the theme, the overlays and the mode, for the app's settings schema. The
 /// default is the built-in theme in the system's mode, with no overlay.
 ///
 /// The theme and the overlays are text, since they name theme files the user adds; an app shows
-/// its own picker for them.
+/// its own picker for them. An app with a bundled default theme can build its own [`StaticGroup`]
+/// from [`appearance_fields`], or keep this group and let [`ThemeFiles::appearance`] and
+/// [`ThemeStack::build`] resolve `default` to its bundled default.
 pub const APPEARANCE: StaticGroup = StaticGroup {
     label: "Appearance",
-    fields: &[
-        StaticField::text(THEME_SETTING, "Theme", DEFAULT_THEME),
-        StaticField::text(OVERLAYS_SETTING, "Overlays", ""),
-        StaticField::choice(
-            MODE_SETTING,
-            "Mode",
-            "system",
-            &[
-                StaticChoice {
-                    value: "system",
-                    label: "System",
-                },
-                StaticChoice {
-                    value: "light",
-                    label: "Light",
-                },
-                StaticChoice {
-                    value: "dark",
-                    label: "Dark",
-                },
-            ],
-        ),
-    ],
+    fields: &DEFAULT_APPEARANCE_FIELDS,
 };
 
 /// The name of the engine's built-in theme.
@@ -145,6 +159,17 @@ impl Appearance {
             .with(THEME_SETTING, self.theme.as_str())
             .with(OVERLAYS_SETTING, self.overlays.join(" "))
             .with(MODE_SETTING, self.mode.name())
+    }
+
+    /// Takes the saved theme, overlays and mode out of `preferences` in one save, so the app's
+    /// defaults apply again while every other preference and every user theme file stay as they
+    /// are. Nothing is written if none of the three was saved.
+    ///
+    /// # Errors
+    ///
+    /// [`PreferencesError::Io`] if the preferences file can't be written. Nothing changes then.
+    pub fn reset(preferences: &mut Preferences) -> Result<(), PreferencesError> {
+        preferences.reset_app_values(&[THEME_SETTING, OVERLAYS_SETTING, MODE_SETTING])
     }
 }
 

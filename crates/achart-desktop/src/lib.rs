@@ -77,9 +77,10 @@ pub use keymap::{
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
 pub use storage::FileStorage;
 pub use theme::{
-    APPEARANCE, Appearance, FileProblem, MAX_BASES, MAX_OVERLAYS, MODE_SETTING, ModeSetting,
-    OVERLAYS_SETTING, THEME_FILE, THEME_SETTING, THEMES_FOLDER, ThemeFiles, ThemeOptions,
-    ThemeProblem, ThemeSource, ThemeStack,
+    APPEARANCE, Appearance, BundledThemes, FileProblem, FolderProblem, ListedTheme, MAX_BASES,
+    MAX_OVERLAYS, MODE_SETTING, ModeSetting, OVERLAYS_SETTING, THEME_FILE, THEME_SETTING,
+    THEMES_FOLDER, ThemeFiles, ThemeList, ThemeOptions, ThemeOrigin, ThemeProblem, ThemeSource,
+    ThemeStack, appearance_fields,
 };
 pub use trust::{
     Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
