@@ -54,7 +54,10 @@ impl Graph {
     /// its sources' final schemas. Dropping a connection only removes an edge, so the order
     /// computed at the start stays valid.
     pub(super) fn rederive(&mut self, starts: impl IntoIterator<Item = NodeId>) -> Vec<Connection> {
-        let mut pending: BTreeSet<NodeId> = starts.into_iter().collect();
+        // Inserted one by one: collecting into a set sorts the ids first, and the sort's code for
+        // NodeId would come to 4 KB of the web build (#527).
+        let mut pending = BTreeSet::new();
+        pending.extend(starts);
         // Most edits change no schema, because most nodes keep `outputs_for`'s default. Checking
         // the starts first skips sorting the whole graph for them, which would make loading a
         // workspace of n nodes cost O(n²).

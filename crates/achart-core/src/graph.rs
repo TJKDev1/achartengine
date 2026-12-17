@@ -1003,10 +1003,13 @@ impl Graph {
             }
         }
         // A BTreeSet hands out the lowest ready id first, which is what makes the order stable.
-        let mut ready: BTreeSet<NodeId> = (0..self.nodes.len())
-            .filter(|&node| waiting_on.get(node) == Some(&0))
-            .map(NodeId)
-            .collect();
+        // Inserted one by one, as in `rederive`, so the set needs no sort.
+        let mut ready = BTreeSet::new();
+        ready.extend(
+            (0..self.nodes.len())
+                .filter(|&node| waiting_on.get(node) == Some(&0))
+                .map(NodeId),
+        );
         let mut order = Vec::with_capacity(self.nodes.len());
         while let Some(node) = ready.pop_first() {
             order.push(node);

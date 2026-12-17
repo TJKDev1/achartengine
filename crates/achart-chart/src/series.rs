@@ -7,7 +7,7 @@ use achart_core::{
 use achart_series::{Bound, Drawn, Series, Unfit};
 use achart_view::Frame;
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -275,8 +275,7 @@ impl SeriesInstances {
         charts: &[ChartId],
     ) {
         let ids: Vec<SeriesId> = graph.series_in_order().map(|(id, _)| id).collect();
-        let held: BTreeSet<SeriesId> = ids.iter().copied().collect();
-        self.running.retain(|id, _| held.contains(id));
+        self.running.retain(|id, _| ids.contains(id));
         for &id in &ids {
             self.sync(graph, kinds, id);
             self.feed(graph, charts, id);
