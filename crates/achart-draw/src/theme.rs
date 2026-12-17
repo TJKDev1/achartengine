@@ -471,11 +471,9 @@ impl Layer {
     #[must_use]
     pub fn reduced_motion() -> Self {
         let mut layer = Self::new("Reduced motion");
-        // 0 is finite, so it is always a value.
-        if let Ok(zero) = Value::try_from(0.0) {
-            for token in MotionToken::ALL {
-                layer.set(token, zero.clone());
-            }
+        let zero = Value::zero();
+        for token in MotionToken::ALL {
+            layer.set(token, zero.clone());
         }
         layer
     }

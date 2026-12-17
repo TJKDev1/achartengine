@@ -19,6 +19,7 @@
 extern crate alloc;
 
 mod crosshair;
+mod decimal;
 mod detail;
 mod fit;
 mod format;

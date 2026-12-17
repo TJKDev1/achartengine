@@ -508,11 +508,7 @@ impl<'a> Parser<'a> {
 
 /// A finite number written as `f64` parses one, other than `inf` and `NaN`, which it takes too.
 pub(super) fn read_number(text: &str) -> Option<f64> {
-    let numeric = text
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E'));
-    let number: f64 = text.parse().ok()?;
-    (numeric && number.is_finite()).then_some(number)
+    float::parse_finite_f64(text)
 }
 
 /// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
@@ -582,7 +578,7 @@ fn read_hue(text: &str) -> Option<f64> {
 
 /// A finite number. `f64` parsing takes `inf` and `NaN` too.
 fn read_finite(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|number: &f64| number.is_finite())
+    float::parse_finite_f64(text)
 }
 
 /// The byte two hex digits stand for.
@@ -841,6 +837,8 @@ fn number<E>(operand: &Operand) -> Result<f64, Failure<E>> {
         | Operand::Dash(_) => Err(Failure::WrongKind),
     }
 }
+
+mod float;
 
 #[cfg(test)]
 mod tests;
