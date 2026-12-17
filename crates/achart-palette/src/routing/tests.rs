@@ -509,26 +509,268 @@ fn build_ask_request_drops_trailing_nodes_when_nodes_exceed_56_kib() {
     );
 }
 
+fn padded_nodes(count: usize, note_len: usize) -> Vec<ChartNodeSnapshot> {
+    let contained = manifest_with("achart.ind", vec![]);
+    (0..count)
+        .map(|i| ChartNodeSnapshot {
+            node: u64::try_from(i).unwrap_or(0),
+            plugin: String::from("achart.ind"),
+            name: format!("Ind {i}"),
+            manifest: contained.clone(),
+            inputs: Settings::new().with("note", Setting::Str("z".repeat(note_len))),
+        })
+        .collect()
+}
+
+#[test]
+fn build_ask_request_reports_trimmed_when_dropping_zero_row_dataset_makes_request_fit() {
+    let nodes = padded_nodes(93, 580);
+    let open = achart_core::ColumnMeta {
+        licence: open_licence(),
+        ..achart_core::ColumnMeta::default()
+    };
+    let wide_zero_cols: Vec<achart_core::Column> = (0..120)
+        .map(|i| {
+            achart_core::Column::new(
+                format!("col_{i:03}_padding_name"),
+                achart_core::ColumnValues::F64(vec![]),
+            )
+            .with_meta(open.clone())
+        })
+        .collect();
+    let zero_rows = Dataset::new(wide_zero_cols, None).expect("zero-row dataset");
+    assert_eq!(zero_rows.row_count(), 0, "dataset has zero rows");
+
+    let snap_without_rows = ChartSnapshot {
+        symbol: String::from("BTC"),
+        timeframe: String::from("1h"),
+        visible: None,
+        nodes: nodes.clone(),
+        rows: None,
+    };
+    let without = build_ask_request("q", AskSharing::Chart, Some(&snap_without_rows), 1)
+        .expect("nodes alone fit 56 KiB");
+    assert!(!without.trimmed, "nodes alone fit without trimming");
+
+    let snap_with_zero_rows = ChartSnapshot {
+        rows: Some(zero_rows),
+        ..snap_without_rows
+    };
+    let fitted = build_ask_request(
+        "q",
+        AskSharing::ChartAndPrices,
+        Some(&snap_with_zero_rows),
+        1,
+    )
+    .expect("fits after dropping 0-row dataset");
+    assert!(
+        fitted.trimmed,
+        "dropping a 0-row Dataset to fit 56 KiB must report trimmed=true"
+    );
+    let fitted_ctx = fitted.request.context.as_ref().expect("context kept");
+    assert!(fitted_ctx.rows.is_none(), "zero-row Dataset was dropped");
+    assert_eq!(
+        fitted_ctx.nodes.len(),
+        nodes.len(),
+        "no nodes dropped once the 0-row Dataset was removed"
+    );
+}
+
 #[test]
 fn ask_disclosure_formats_every_combination() {
     assert_eq!(
-        ask_disclosure("LocalAI", AskSharing::QuestionOnly, false, false, false),
+        ask_disclosure(AskDisclosure {
+            provider_name: "LocalAI",
+            sharing: AskSharing::QuestionOnly,
+            online: false,
+            rows_blocked_by_licence: false,
+            trimmed: false,
+        }),
         "Question → LocalAI",
-        "local q"
+        "local question-only disclosure"
     );
     assert_eq!(
-        ask_disclosure("Analysis", AskSharing::Chart, true, false, false),
+        ask_disclosure(AskDisclosure {
+            provider_name: "Analysis",
+            sharing: AskSharing::Chart,
+            online: true,
+            rows_blocked_by_licence: false,
+            trimmed: false,
+        }),
         "Question + chart → Analysis · online",
-        "online chart"
+        "online chart disclosure"
     );
     assert_eq!(
-        ask_disclosure("Analysis", AskSharing::ChartAndPrices, true, false, true),
+        ask_disclosure(AskDisclosure {
+            provider_name: "Analysis",
+            sharing: AskSharing::ChartAndPrices,
+            online: true,
+            rows_blocked_by_licence: false,
+            trimmed: true,
+        }),
         "Question + chart + prices → Analysis · online · trimmed",
-        "trimmed prices"
+        "trimmed prices disclosure"
     );
     assert_eq!(
-        ask_disclosure("Analysis", AskSharing::ChartAndPrices, true, true, false),
+        ask_disclosure(AskDisclosure {
+            provider_name: "Analysis",
+            sharing: AskSharing::ChartAndPrices,
+            online: true,
+            rows_blocked_by_licence: true,
+            trimmed: false,
+        }),
         "Question + chart → Analysis · online · prices blocked by licence",
-        "blocked licence notice"
+        "blocked licence disclosure"
+    );
+}
+
+#[test]
+fn preview_ask_disclosure_handles_missing_chart_and_small_charts() {
+    let online = manifest_with("ai.net", vec![Permission::UserHosts]);
+    let local = manifest_with("ai.local", vec![]);
+    let no_chart = preview_ask_disclosure("NetAI", &online, AskSharing::ChartAndPrices, "hi", None);
+    assert_eq!(
+        no_chart,
+        AskDisclosure {
+            provider_name: "NetAI",
+            sharing: AskSharing::QuestionOnly,
+            online: true,
+            rows_blocked_by_licence: false,
+            trimmed: false,
+        },
+        "missing chart snapshot falls back to QuestionOnly"
+    );
+    assert_eq!(
+        ask_disclosure(no_chart),
+        "Question → NetAI · online",
+        "missing chart disclosure omits chart and prices"
+    );
+
+    let small = ChartSnapshot {
+        symbol: String::from("BTC/USDT"),
+        timeframe: String::from("1h"),
+        visible: None,
+        nodes: vec![],
+        rows: Some(price_dataset(10, open_licence())),
+    };
+    assert!(
+        !preview_ask_disclosure(
+            "LocalAI",
+            &local,
+            AskSharing::ChartAndPrices,
+            "",
+            Some(&small)
+        )
+        .trimmed,
+        "empty question with small chart is not trimmed"
+    );
+    assert!(
+        !preview_ask_disclosure(
+            "LocalAI",
+            &local,
+            AskSharing::QuestionOnly,
+            "hi",
+            Some(&small)
+        )
+        .trimmed,
+        "QuestionOnly is never trimmed"
+    );
+    assert!(
+        !preview_ask_disclosure("LocalAI", &local, AskSharing::Chart, "hi", Some(&small)).trimmed,
+        "small Chart context is not trimmed"
+    );
+}
+
+#[test]
+fn preview_ask_disclosure_detects_1000_row_cap_in_o1() {
+    let local = manifest_with("ai.local", vec![]);
+    let base = ChartSnapshot {
+        symbol: String::from("BTC/USDT"),
+        timeframe: String::from("1h"),
+        visible: None,
+        nodes: vec![],
+        rows: Some(price_dataset(MAX_CONTEXT_ROWS, open_licence())),
+    };
+    assert!(
+        !preview_ask_disclosure(
+            "LocalAI",
+            &local,
+            AskSharing::ChartAndPrices,
+            "ok",
+            Some(&base)
+        )
+        .trimmed,
+        "exact 1,000 rows is not trimmed"
+    );
+    let over = ChartSnapshot {
+        rows: Some(price_dataset(MAX_CONTEXT_ROWS + 1, open_licence())),
+        ..base
+    };
+    assert!(
+        preview_ask_disclosure(
+            "LocalAI",
+            &local,
+            AskSharing::ChartAndPrices,
+            "ok",
+            Some(&over)
+        )
+        .trimmed,
+        "over 1,000 rows reports trimmed=true"
+    );
+}
+
+#[test]
+fn preview_ask_disclosure_detects_56_kib_context_and_question_overflow() {
+    let online = manifest_with("ai.net", vec![Permission::UserHosts]);
+    let huge_chart = ChartSnapshot {
+        symbol: String::from("BTC"),
+        timeframe: String::from("1h"),
+        visible: None,
+        nodes: padded_nodes(120, 600),
+        rows: None,
+    };
+    assert!(
+        preview_ask_disclosure(
+            "NetAI",
+            &online,
+            AskSharing::Chart,
+            "why",
+            Some(&huge_chart)
+        )
+        .trimmed,
+        "chart context over 56 KiB reports trimmed=true"
+    );
+    assert!(
+        preview_ask_disclosure(
+            "NetAI",
+            &online,
+            AskSharing::ChartAndPrices,
+            "why",
+            Some(&huge_chart),
+        )
+        .trimmed,
+        "ChartAndPrices with no rows and >56 KiB nodes reports trimmed=true"
+    );
+
+    let near_chart = ChartSnapshot {
+        nodes: padded_nodes(94, 580),
+        ..huge_chart
+    };
+    assert!(
+        !preview_ask_disclosure("NetAI", &online, AskSharing::Chart, "?", Some(&near_chart))
+            .trimmed,
+        "near-56-KiB chart fits with short question"
+    );
+    let long_q = "q".repeat(MAX_QUESTION_BYTES);
+    assert!(
+        preview_ask_disclosure(
+            "NetAI",
+            &online,
+            AskSharing::Chart,
+            &long_q,
+            Some(&near_chart),
+        )
+        .trimmed,
+        "2 KiB question pushes near-56-KiB chart over 56 KiB"
     );
 }

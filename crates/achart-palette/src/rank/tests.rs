@@ -173,6 +173,54 @@ fn sensitive_commands_match_exact_or_prefix_only() {
 }
 
 #[test]
+fn sensitive_commands_skip_demoted_aliases() {
+    let mut ctx = AliasContext::new();
+    ctx.register_symbol("btc");
+    ctx.register_entry_name("Reset Chart");
+
+    let aliases = vec![
+        String::from("btc"),
+        String::from("Reset Chart"),
+        String::from("flat"),
+    ];
+    let broker = MatchCandidate {
+        title: "Place Order",
+        id: "broker.order",
+        aliases: &aliases,
+        keywords: &[],
+        is_app: false,
+        sensitive: true,
+    };
+
+    assert_eq!(
+        match_candidate("btc", &broker, &ctx),
+        None,
+        "sensitive plugin alias colliding with symbol must not match"
+    );
+    assert_eq!(
+        match_candidate("reset chart", &broker, &ctx),
+        None,
+        "sensitive plugin alias colliding with another title must not match"
+    );
+    assert_eq!(
+        match_candidate("flat", &broker, &ctx),
+        Some(MatchScore {
+            tier: MatchTier::Exact,
+            sub_rank: 0,
+        }),
+        "non-demoted sensitive alias still matches"
+    );
+    assert_eq!(
+        match_candidate("place", &broker, &ctx),
+        Some(MatchScore {
+            tier: MatchTier::Prefix,
+            sub_rank: 0,
+        }),
+        "sensitive title prefix still matches"
+    );
+}
+
+#[test]
 fn rank_key_orders_by_match_then_frecency() {
     let exact = MatchScore {
         tier: MatchTier::Exact,

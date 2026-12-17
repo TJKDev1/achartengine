@@ -173,6 +173,15 @@ impl fmt::Display for RowId {
     }
 }
 
+/// Whether a picked row is sensitive and therefore excluded from palette history (ADR 0075).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sensitivity {
+    /// Ordinary row eligible for history if [`RowId::is_storable`] is `true`.
+    Normal,
+    /// Sensitive command that must never be recorded in history.
+    Sensitive,
+}
+
 /// One recorded row in the palette history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
@@ -328,11 +337,11 @@ impl History {
 
     /// Records a pick of `id` at `now`, returning whether history changed.
     ///
-    /// Does nothing when history is disabled, when `sensitive` is `true`, or when
-    /// [`RowId::is_storable`] is `false`. Evicts the oldest entry when exceeding
+    /// Does nothing when history is disabled, when `sensitivity` is [`Sensitivity::Sensitive`], or
+    /// when [`RowId::is_storable`] is `false`. Evicts the oldest entry when exceeding
     /// [`MAX_HISTORY_ENTRIES`].
-    pub fn record(&mut self, id: &RowId, sensitive: bool, now: Timestamp) -> bool {
-        if !self.enabled || sensitive || !id.is_storable() {
+    pub fn record(&mut self, id: &RowId, sensitivity: Sensitivity, now: Timestamp) -> bool {
+        if !self.enabled || sensitivity == Sensitivity::Sensitive || !id.is_storable() {
             return false;
         }
         let next_count = self
@@ -428,22 +437,20 @@ impl History {
     /// Evicts oldest entries (smallest `(last_used, id)`) until at most [`MAX_HISTORY_ENTRIES`]
     /// remain, returning how many were dropped.
     fn evict_overflow(&mut self) -> usize {
-        let mut dropped = 0;
-        while self.entries.len() > MAX_HISTORY_ENTRIES {
-            let oldest = self
-                .entries
-                .iter()
-                .min_by(|(id_a, (_, time_a)), (id_b, (_, time_b))| {
-                    time_a.cmp(time_b).then_with(|| id_a.cmp(id_b))
-                })
-                .map(|(id, _)| id.clone());
-            let Some(oldest) = oldest else {
-                break;
-            };
-            self.entries.remove(&oldest);
-            dropped += 1;
+        let excess = self.entries.len().saturating_sub(MAX_HISTORY_ENTRIES);
+        if excess == 0 {
+            return 0;
         }
-        dropped
+        let mut by_age: Vec<(Timestamp, RowId)> = self
+            .entries
+            .iter()
+            .map(|(id, &(_, last_used))| (last_used, id.clone()))
+            .collect();
+        by_age.sort_unstable();
+        for (_, id) in by_age.into_iter().take(excess) {
+            self.entries.remove(&id);
+        }
+        excess
     }
 }
 

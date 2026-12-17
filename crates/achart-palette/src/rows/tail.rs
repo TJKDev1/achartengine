@@ -9,16 +9,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_abi::catalog::Problem;
-use achart_abi::palette::{MAX_QUERY_BYTES, Row as ProviderRow, RowAction, Scope};
-
-use crate::history::RowId;
-use crate::policy::{has_network, is_sensitive_command};
-use crate::rank::is_sensitive_match;
-use crate::routing::{
-    SearchRoute, ask_disclosure, route_search_provider, rows_blocked_by_licence, truncate_utf8,
+use achart_abi::palette::{
+    MAX_QUERY_BYTES, MAX_SEARCH_ROWS, MAX_SYMBOL_BYTES, Row as ProviderRow, RowAction, Scope,
 };
 
-use super::build::validate_command_args;
+use crate::history::RowId;
+use crate::policy::is_sensitive_command;
+use crate::rank::is_sensitive_match;
+use crate::routing::{
+    SearchRoute, ask_disclosure, preview_ask_disclosure, route_search_provider, truncate_utf8,
+};
+
+use super::build::{ArgumentStringCap, validate_command_args};
 use super::{
     AskProvider, PaletteAction, PaletteRow, ProviderStatus, RowGroup, RowIcon, RowKind, RowOrigin,
     SearchProvider, Sources, TrustNotice,
@@ -75,7 +77,8 @@ fn append_one_provider(
     let route = route_search_provider(&provider.manifest, scope, body, provider.search_as_you_type);
     match &provider.status {
         ProviderStatus::Ready(rows) => {
-            for row in rows {
+            let cap = usize::try_from(MAX_SEARCH_ROWS).unwrap_or(usize::MAX);
+            for row in rows.iter().take(cap) {
                 if let Some(built) = build_provider_row(provider, row, scope, body) {
                     out.push(built);
                 }
@@ -128,7 +131,9 @@ fn build_provider_row(
             {
                 return None;
             }
-            let validated = validate_command_args(declared, arguments.clone()).ok()?;
+            let validated =
+                validate_command_args(declared, arguments.clone(), ArgumentStringCap::Max64)
+                    .ok()?;
             (
                 PaletteAction::RunPluginCommand {
                     plugin: provider.plugin_id.clone(),
@@ -138,12 +143,17 @@ fn build_provider_row(
                 sensitive,
             )
         }
-        RowAction::Symbol(symbol) => (
-            PaletteAction::OpenSymbol {
-                symbol: symbol.clone(),
-            },
-            false,
-        ),
+        RowAction::Symbol(symbol) => {
+            if symbol.is_empty() || symbol.len() > MAX_SYMBOL_BYTES {
+                return None;
+            }
+            (
+                PaletteAction::OpenSymbol {
+                    symbol: symbol.clone(),
+                },
+                false,
+            )
+        }
     };
     Some(PaletteRow {
         id: RowId::provider(&provider.plugin_id, &row.id),
@@ -251,14 +261,13 @@ fn append_ask_providers(body: &str, sources: &Sources<'_>, out: &mut Vec<Palette
             .then_with(|| a.plugin_id.cmp(&b.plugin_id))
     });
     for provider in ordered {
-        let blocked = rows_blocked_by_licence(provider.sharing, sources.chart_snapshot);
-        let disclosure = ask_disclosure(
+        let disclosure = ask_disclosure(preview_ask_disclosure(
             &provider.name,
+            &provider.manifest,
             provider.sharing,
-            has_network(&provider.manifest),
-            blocked,
-            false,
-        );
+            body,
+            sources.chart_snapshot,
+        ));
         let title = if body.is_empty() {
             format!("Ask {}", provider.name)
         } else {

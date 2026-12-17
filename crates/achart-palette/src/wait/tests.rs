@@ -18,7 +18,7 @@ fn enter_runs_immediately_when_empty_query_moved_selection_or_no_pending() {
     assert_eq!(wait.wait(), None, "no wait struct initially");
 
     assert_eq!(
-        wait.on_enter(t0, false, true),
+        wait.on_enter(t0, SelectionState::Default, QueryState::NonEmpty),
         EnterDecision::RunNow,
         "no pending catalogs runs immediately"
     );
@@ -26,12 +26,12 @@ fn enter_runs_immediately_when_empty_query_moved_selection_or_no_pending() {
     wait.start_query(vec![String::from("cat.a")]);
     assert_eq!(wait.pending_count(), 1, "one pending catalog tracked");
     assert_eq!(
-        wait.on_enter(t0, false, false),
+        wait.on_enter(t0, SelectionState::Default, QueryState::Empty),
         EnterDecision::RunNow,
         "empty query never waits"
     );
     assert_eq!(
-        wait.on_enter(t0, true, true),
+        wait.on_enter(t0, SelectionState::UserMoved, QueryState::NonEmpty),
         EnterDecision::RunNow,
         "moved selection never waits"
     );
@@ -46,7 +46,7 @@ fn enter_waits_for_all_pending_catalogs_then_runs_first() {
 
     let expected_deadline = Timestamp(t0.0 + CATALOG_WAIT_TIMEOUT_NANOS);
     assert_eq!(
-        wait.on_enter(t0, false, true),
+        wait.on_enter(t0, SelectionState::Default, QueryState::NonEmpty),
         EnterDecision::Waiting {
             deadline: expected_deadline,
         },
@@ -60,6 +60,22 @@ fn enter_waits_for_all_pending_catalogs_then_runs_first() {
             deadline: expected_deadline,
         }),
         "wait exposes started_at and deadline"
+    );
+    let later = Timestamp(t0.0 + 500_000_000);
+    assert_eq!(
+        wait.on_enter(later, SelectionState::Default, QueryState::NonEmpty),
+        EnterDecision::Waiting {
+            deadline: expected_deadline,
+        },
+        "repeated Enter keeps the original deadline instead of extending it"
+    );
+    assert_eq!(
+        wait.wait(),
+        Some(EnterWait {
+            started_at: t0,
+            deadline: expected_deadline,
+        }),
+        "repeated Enter preserves original started_at"
     );
 
     assert_eq!(
@@ -93,7 +109,7 @@ fn tick_resolves_at_exact_deadline_and_cancel_stops_wait() {
     );
 
     let deadline = Timestamp(t0.0 + CATALOG_WAIT_TIMEOUT_NANOS);
-    let _decision = wait.on_enter(t0, false, true);
+    let _decision = wait.on_enter(t0, SelectionState::Default, QueryState::NonEmpty);
     assert_eq!(
         wait.on_tick(Timestamp(deadline.0 - 1)),
         WaitResolution::StillWaiting,
@@ -109,7 +125,7 @@ fn tick_resolves_at_exact_deadline_and_cancel_stops_wait() {
     // Cancel path and reset path.
     wait.start_query(vec![String::from("cat.slow")]);
     assert!(!wait.cancel(), "cancel when not waiting returns false");
-    let _decision = wait.on_enter(t0, false, true);
+    let _decision = wait.on_enter(t0, SelectionState::Default, QueryState::NonEmpty);
     assert!(wait.cancel(), "cancel when waiting returns true");
     assert!(!wait.is_waiting(), "cancel clears wait");
     assert_eq!(

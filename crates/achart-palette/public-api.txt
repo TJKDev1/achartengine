@@ -35,6 +35,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::form::FormTarge
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::form::FormTarget
 pub struct achart_palette::form::FormState
 pub achart_palette::form::FormState::drafts: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub achart_palette::form::FormState::error: core::option::Option<alloc::string::String>
 pub achart_palette::form::FormState::preview_active: bool
 pub achart_palette::form::FormState::refused: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_abi::settings_schema::Problem>
 pub achart_palette::form::FormState::schema: achart_abi::settings_schema::SettingsSchema
@@ -92,6 +93,27 @@ impl core::marker::Unpin for achart_palette::history::HistoryError
 impl core::marker::UnsafeUnpin for achart_palette::history::HistoryError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::history::HistoryError
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::HistoryError
+pub enum achart_palette::history::Sensitivity
+pub achart_palette::history::Sensitivity::Normal
+pub achart_palette::history::Sensitivity::Sensitive
+impl core::clone::Clone for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::history::Sensitivity
+impl core::cmp::PartialEq for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::history::Sensitivity
+impl core::marker::StructuralPartialEq for achart_palette::history::Sensitivity
+impl core::marker::Forget for achart_palette::history::Sensitivity
+impl core::marker::Freeze for achart_palette::history::Sensitivity
+impl core::marker::Move for achart_palette::history::Sensitivity
+impl core::marker::Send for achart_palette::history::Sensitivity
+impl core::marker::Sync for achart_palette::history::Sensitivity
+impl core::marker::Unpin for achart_palette::history::Sensitivity
+impl core::marker::UnsafeUnpin for achart_palette::history::Sensitivity
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::history::Sensitivity
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::Sensitivity
 pub struct achart_palette::history::DecodedHistory
 pub achart_palette::history::DecodedHistory::history: achart_palette::history::History
 pub achart_palette::history::DecodedHistory::warnings: alloc::vec::Vec<achart_palette::history::HistoryWarning>
@@ -127,7 +149,7 @@ pub fn achart_palette::history::History::is_empty(&self) -> bool
 pub const fn achart_palette::history::History::is_enabled(&self) -> bool
 pub fn achart_palette::history::History::len(&self) -> usize
 pub const fn achart_palette::history::History::new() -> Self
-pub fn achart_palette::history::History::record(&mut self, &achart_palette::history::RowId, bool, achart_core::column::Timestamp) -> bool
+pub fn achart_palette::history::History::record(&mut self, &achart_palette::history::RowId, achart_palette::history::Sensitivity, achart_core::column::Timestamp) -> bool
 pub fn achart_palette::history::History::remove(&mut self, &achart_palette::history::RowId) -> bool
 pub fn achart_palette::history::History::remove_plugin(&mut self, &str)
 pub fn achart_palette::history::History::set_enabled(&mut self, bool)
@@ -452,6 +474,27 @@ pub fn achart_palette::policy::is_contained(&achart_abi::manifest::Manifest) -> 
 pub fn achart_palette::policy::is_sensitive_command(&achart_abi::commands::Command, core::option::Option<&achart_abi::manifest::Manifest>) -> bool
 pub fn achart_palette::policy::is_sensitive_plugin(&achart_abi::manifest::Manifest) -> bool
 pub mod achart_palette::query
+pub enum achart_palette::query::FieldScope
+pub achart_palette::query::FieldScope::All
+pub achart_palette::query::FieldScope::InputsOnly
+impl core::clone::Clone for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::query::FieldScope
+impl core::cmp::PartialEq for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::query::FieldScope
+impl core::marker::StructuralPartialEq for achart_palette::query::FieldScope
+impl core::marker::Forget for achart_palette::query::FieldScope
+impl core::marker::Freeze for achart_palette::query::FieldScope
+impl core::marker::Move for achart_palette::query::FieldScope
+impl core::marker::Send for achart_palette::query::FieldScope
+impl core::marker::Sync for achart_palette::query::FieldScope
+impl core::marker::Unpin for achart_palette::query::FieldScope
+impl core::marker::UnsafeUnpin for achart_palette::query::FieldScope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::FieldScope
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::FieldScope
 pub struct achart_palette::query::IntentContext<'a>
 pub achart_palette::query::IntentContext::chart_symbol: core::option::Option<&'a str>
 pub achart_palette::query::IntentContext::chart_timeframe: core::option::Option<&'a str>
@@ -548,7 +591,7 @@ pub fn achart_palette::query::find_timeframe_index(&[achart_abi::catalog::Timefr
 pub fn achart_palette::query::format_setting_value(&achart_core::settings::Setting) -> alloc::string::String
 pub fn achart_palette::query::parse_add_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace) -> core::option::Option<achart_palette::query::ParsedAdd>
 pub fn achart_palette::query::parse_command_arguments(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String]) -> core::option::Option<achart_core::settings::Settings>
-pub fn achart_palette::query::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], bool) -> core::option::Option<achart_core::settings::Settings>
+pub fn achart_palette::query::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::query::parse_setting_query(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::query::parse_setting_value(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::query::parse_symbol_timeframe(&achart_abi::catalog::Entry, &str) -> core::option::Option<(alloc::string::String, core::option::Option<usize>)>
@@ -775,6 +818,30 @@ impl core::marker::Unpin for achart_palette::routing::SearchRoute
 impl core::marker::UnsafeUnpin for achart_palette::routing::SearchRoute
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::routing::SearchRoute
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::routing::SearchRoute
+pub struct achart_palette::routing::AskDisclosure<'a>
+pub achart_palette::routing::AskDisclosure::online: bool
+pub achart_palette::routing::AskDisclosure::provider_name: &'a str
+pub achart_palette::routing::AskDisclosure::rows_blocked_by_licence: bool
+pub achart_palette::routing::AskDisclosure::sharing: achart_palette::routing::AskSharing
+pub achart_palette::routing::AskDisclosure::trimmed: bool
+impl<'a> core::clone::Clone for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::cmp::PartialEq for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Forget for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Freeze for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Move for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Send for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Sync for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Unpin for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::routing::AskDisclosure<'a>
 pub struct achart_palette::routing::BuiltAskRequest
 pub achart_palette::routing::BuiltAskRequest::request: achart_abi::palette::ask::AskRequest
 pub achart_palette::routing::BuiltAskRequest::rows_blocked_by_licence: bool
@@ -843,9 +910,10 @@ pub const achart_palette::routing::ASK_BUDGET_NANOS: i64
 pub const achart_palette::routing::CATALOG_WAIT_TIMEOUT_NANOS: i64
 pub const achart_palette::routing::MAX_LOCAL_SYMBOL_WORD_BYTES: usize
 pub const achart_palette::routing::SEARCH_BUDGET_NANOS: i64
-pub fn achart_palette::routing::ask_disclosure(&str, achart_palette::routing::AskSharing, bool, bool, bool) -> alloc::string::String
+pub fn achart_palette::routing::ask_disclosure(achart_palette::routing::AskDisclosure<'_>) -> alloc::string::String
 pub fn achart_palette::routing::build_ask_request(&str, achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>, u64) -> core::option::Option<achart_palette::routing::BuiltAskRequest>
 pub fn achart_palette::routing::extract_symbol_word(&str) -> core::option::Option<&str>
+pub fn achart_palette::routing::preview_ask_disclosure<'a>(&'a str, &achart_abi::manifest::Manifest, achart_palette::routing::AskSharing, &str, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> achart_palette::routing::AskDisclosure<'a>
 pub fn achart_palette::routing::route_catalog(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str) -> achart_palette::routing::CatalogRoute
 pub fn achart_palette::routing::route_search_provider(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str, bool) -> achart_palette::routing::SearchRoute
 pub fn achart_palette::routing::rows_blocked_by_licence(achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> bool
@@ -1706,6 +1774,48 @@ impl core::marker::Unpin for achart_palette::wait::EnterDecision
 impl core::marker::UnsafeUnpin for achart_palette::wait::EnterDecision
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::EnterDecision
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::EnterDecision
+pub enum achart_palette::wait::QueryState
+pub achart_palette::wait::QueryState::Empty
+pub achart_palette::wait::QueryState::NonEmpty
+impl core::clone::Clone for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::wait::QueryState
+impl core::cmp::PartialEq for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::wait::QueryState
+impl core::marker::StructuralPartialEq for achart_palette::wait::QueryState
+impl core::marker::Forget for achart_palette::wait::QueryState
+impl core::marker::Freeze for achart_palette::wait::QueryState
+impl core::marker::Move for achart_palette::wait::QueryState
+impl core::marker::Send for achart_palette::wait::QueryState
+impl core::marker::Sync for achart_palette::wait::QueryState
+impl core::marker::Unpin for achart_palette::wait::QueryState
+impl core::marker::UnsafeUnpin for achart_palette::wait::QueryState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::QueryState
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::QueryState
+pub enum achart_palette::wait::SelectionState
+pub achart_palette::wait::SelectionState::Default
+pub achart_palette::wait::SelectionState::UserMoved
+impl core::clone::Clone for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::wait::SelectionState
+impl core::cmp::PartialEq for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::wait::SelectionState
+impl core::marker::StructuralPartialEq for achart_palette::wait::SelectionState
+impl core::marker::Forget for achart_palette::wait::SelectionState
+impl core::marker::Freeze for achart_palette::wait::SelectionState
+impl core::marker::Move for achart_palette::wait::SelectionState
+impl core::marker::Send for achart_palette::wait::SelectionState
+impl core::marker::Sync for achart_palette::wait::SelectionState
+impl core::marker::Unpin for achart_palette::wait::SelectionState
+impl core::marker::UnsafeUnpin for achart_palette::wait::SelectionState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::SelectionState
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::SelectionState
 pub enum achart_palette::wait::WaitResolution
 pub achart_palette::wait::WaitResolution::Idle
 pub achart_palette::wait::WaitResolution::RunFirst
@@ -1734,7 +1844,7 @@ pub fn achart_palette::wait::CatalogWait::cancel(&mut self) -> bool
 pub const fn achart_palette::wait::CatalogWait::is_waiting(&self) -> bool
 pub const fn achart_palette::wait::CatalogWait::new() -> Self
 pub fn achart_palette::wait::CatalogWait::on_catalog_answered(&mut self, &str) -> achart_palette::wait::WaitResolution
-pub fn achart_palette::wait::CatalogWait::on_enter(&mut self, achart_core::column::Timestamp, bool, bool) -> achart_palette::wait::EnterDecision
+pub fn achart_palette::wait::CatalogWait::on_enter(&mut self, achart_core::column::Timestamp, achart_palette::wait::SelectionState, achart_palette::wait::QueryState) -> achart_palette::wait::EnterDecision
 pub fn achart_palette::wait::CatalogWait::on_tick(&mut self, achart_core::column::Timestamp) -> achart_palette::wait::WaitResolution
 pub fn achart_palette::wait::CatalogWait::pending_count(&self) -> usize
 pub fn achart_palette::wait::CatalogWait::reset(&mut self)
@@ -1896,6 +2006,27 @@ impl core::marker::Unpin for achart_palette::wait::EnterDecision
 impl core::marker::UnsafeUnpin for achart_palette::wait::EnterDecision
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::EnterDecision
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::EnterDecision
+pub enum achart_palette::FieldScope
+pub achart_palette::FieldScope::All
+pub achart_palette::FieldScope::InputsOnly
+impl core::clone::Clone for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::query::FieldScope
+impl core::cmp::PartialEq for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::query::FieldScope
+pub fn achart_palette::query::FieldScope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::query::FieldScope
+impl core::marker::StructuralPartialEq for achart_palette::query::FieldScope
+impl core::marker::Forget for achart_palette::query::FieldScope
+impl core::marker::Freeze for achart_palette::query::FieldScope
+impl core::marker::Move for achart_palette::query::FieldScope
+impl core::marker::Send for achart_palette::query::FieldScope
+impl core::marker::Sync for achart_palette::query::FieldScope
+impl core::marker::Unpin for achart_palette::query::FieldScope
+impl core::marker::UnsafeUnpin for achart_palette::query::FieldScope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::FieldScope
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::FieldScope
 pub enum achart_palette::FormTarget
 pub achart_palette::FormTarget::AddPlugin
 pub achart_palette::FormTarget::AddPlugin::contained: bool
@@ -2155,6 +2286,27 @@ impl core::marker::Unpin for achart_palette::rows::ProviderStatus
 impl core::marker::UnsafeUnpin for achart_palette::rows::ProviderStatus
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::ProviderStatus
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::ProviderStatus
+pub enum achart_palette::QueryState
+pub achart_palette::QueryState::Empty
+pub achart_palette::QueryState::NonEmpty
+impl core::clone::Clone for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::wait::QueryState
+impl core::cmp::PartialEq for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::wait::QueryState
+pub fn achart_palette::wait::QueryState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::wait::QueryState
+impl core::marker::StructuralPartialEq for achart_palette::wait::QueryState
+impl core::marker::Forget for achart_palette::wait::QueryState
+impl core::marker::Freeze for achart_palette::wait::QueryState
+impl core::marker::Move for achart_palette::wait::QueryState
+impl core::marker::Send for achart_palette::wait::QueryState
+impl core::marker::Sync for achart_palette::wait::QueryState
+impl core::marker::Unpin for achart_palette::wait::QueryState
+impl core::marker::UnsafeUnpin for achart_palette::wait::QueryState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::QueryState
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::QueryState
 pub enum achart_palette::RowGroup
 pub achart_palette::RowGroup::Add
 pub achart_palette::RowGroup::Ask
@@ -2294,6 +2446,48 @@ impl core::marker::Unpin for achart_palette::routing::SearchRoute
 impl core::marker::UnsafeUnpin for achart_palette::routing::SearchRoute
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::routing::SearchRoute
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::routing::SearchRoute
+pub enum achart_palette::SelectionState
+pub achart_palette::SelectionState::Default
+pub achart_palette::SelectionState::UserMoved
+impl core::clone::Clone for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::wait::SelectionState
+impl core::cmp::PartialEq for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::wait::SelectionState
+pub fn achart_palette::wait::SelectionState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::wait::SelectionState
+impl core::marker::StructuralPartialEq for achart_palette::wait::SelectionState
+impl core::marker::Forget for achart_palette::wait::SelectionState
+impl core::marker::Freeze for achart_palette::wait::SelectionState
+impl core::marker::Move for achart_palette::wait::SelectionState
+impl core::marker::Send for achart_palette::wait::SelectionState
+impl core::marker::Sync for achart_palette::wait::SelectionState
+impl core::marker::Unpin for achart_palette::wait::SelectionState
+impl core::marker::UnsafeUnpin for achart_palette::wait::SelectionState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::SelectionState
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::SelectionState
+pub enum achart_palette::Sensitivity
+pub achart_palette::Sensitivity::Normal
+pub achart_palette::Sensitivity::Sensitive
+impl core::clone::Clone for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::history::Sensitivity
+impl core::cmp::PartialEq for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::history::Sensitivity
+pub fn achart_palette::history::Sensitivity::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::history::Sensitivity
+impl core::marker::StructuralPartialEq for achart_palette::history::Sensitivity
+impl core::marker::Forget for achart_palette::history::Sensitivity
+impl core::marker::Freeze for achart_palette::history::Sensitivity
+impl core::marker::Move for achart_palette::history::Sensitivity
+impl core::marker::Send for achart_palette::history::Sensitivity
+impl core::marker::Sync for achart_palette::history::Sensitivity
+impl core::marker::Unpin for achart_palette::history::Sensitivity
+impl core::marker::UnsafeUnpin for achart_palette::history::Sensitivity
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::history::Sensitivity
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::Sensitivity
 pub enum achart_palette::SettingTarget
 pub achart_palette::SettingTarget::App
 pub achart_palette::SettingTarget::Node
@@ -2469,6 +2663,30 @@ impl core::marker::Unpin for achart_palette::rows::AppCommand
 impl core::marker::UnsafeUnpin for achart_palette::rows::AppCommand
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::AppCommand
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::AppCommand
+pub struct achart_palette::AskDisclosure<'a>
+pub achart_palette::AskDisclosure::online: bool
+pub achart_palette::AskDisclosure::provider_name: &'a str
+pub achart_palette::AskDisclosure::rows_blocked_by_licence: bool
+pub achart_palette::AskDisclosure::sharing: achart_palette::routing::AskSharing
+pub achart_palette::AskDisclosure::trimmed: bool
+impl<'a> core::clone::Clone for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::cmp::PartialEq for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_palette::routing::AskDisclosure<'a>
+pub fn achart_palette::routing::AskDisclosure<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Forget for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Freeze for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Move for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Send for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Sync for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::Unpin for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::routing::AskDisclosure<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::routing::AskDisclosure<'a>
 pub struct achart_palette::AskProvider
 pub achart_palette::AskProvider::bundled: bool
 pub achart_palette::AskProvider::installed_at: achart_core::column::Timestamp
@@ -2596,7 +2814,7 @@ pub fn achart_palette::wait::CatalogWait::cancel(&mut self) -> bool
 pub const fn achart_palette::wait::CatalogWait::is_waiting(&self) -> bool
 pub const fn achart_palette::wait::CatalogWait::new() -> Self
 pub fn achart_palette::wait::CatalogWait::on_catalog_answered(&mut self, &str) -> achart_palette::wait::WaitResolution
-pub fn achart_palette::wait::CatalogWait::on_enter(&mut self, achart_core::column::Timestamp, bool, bool) -> achart_palette::wait::EnterDecision
+pub fn achart_palette::wait::CatalogWait::on_enter(&mut self, achart_core::column::Timestamp, achart_palette::wait::SelectionState, achart_palette::wait::QueryState) -> achart_palette::wait::EnterDecision
 pub fn achart_palette::wait::CatalogWait::on_tick(&mut self, achart_core::column::Timestamp) -> achart_palette::wait::WaitResolution
 pub fn achart_palette::wait::CatalogWait::pending_count(&self) -> usize
 pub fn achart_palette::wait::CatalogWait::reset(&mut self)
@@ -2776,6 +2994,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::EnterWait
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::EnterWait
 pub struct achart_palette::FormState
 pub achart_palette::FormState::drafts: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub achart_palette::FormState::error: core::option::Option<alloc::string::String>
 pub achart_palette::FormState::preview_active: bool
 pub achart_palette::FormState::refused: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_abi::settings_schema::Problem>
 pub achart_palette::FormState::schema: achart_abi::settings_schema::SettingsSchema
@@ -2822,7 +3041,7 @@ pub fn achart_palette::history::History::is_empty(&self) -> bool
 pub const fn achart_palette::history::History::is_enabled(&self) -> bool
 pub fn achart_palette::history::History::len(&self) -> usize
 pub const fn achart_palette::history::History::new() -> Self
-pub fn achart_palette::history::History::record(&mut self, &achart_palette::history::RowId, bool, achart_core::column::Timestamp) -> bool
+pub fn achart_palette::history::History::record(&mut self, &achart_palette::history::RowId, achart_palette::history::Sensitivity, achart_core::column::Timestamp) -> bool
 pub fn achart_palette::history::History::remove(&mut self, &achart_palette::history::RowId) -> bool
 pub fn achart_palette::history::History::remove_plugin(&mut self, &str)
 pub fn achart_palette::history::History::set_enabled(&mut self, bool)
@@ -3515,7 +3734,7 @@ pub trait achart_palette::Intents: core::fmt::Debug
 pub fn achart_palette::Intents::parse(&self, achart_palette::query::IntentContext<'_>) -> alloc::vec::Vec<achart_palette::query::IntentRow>
 impl achart_palette::query::Intents for achart_palette::query::NoIntents
 pub fn achart_palette::query::NoIntents::parse(&self, achart_palette::query::IntentContext<'_>) -> alloc::vec::Vec<achart_palette::query::IntentRow>
-pub fn achart_palette::ask_disclosure(&str, achart_palette::routing::AskSharing, bool, bool, bool) -> alloc::string::String
+pub fn achart_palette::ask_disclosure(achart_palette::routing::AskDisclosure<'_>) -> alloc::string::String
 pub fn achart_palette::build_ask_request(&str, achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>, u64) -> core::option::Option<achart_palette::routing::BuiltAskRequest>
 pub fn achart_palette::build_rows(core::option::Option<achart_abi::palette::Scope>, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
 pub fn achart_palette::catalog_queries<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a achart_abi::manifest::Manifest)>, core::option::Option<achart_abi::palette::Scope>, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
@@ -3536,11 +3755,12 @@ pub fn achart_palette::match_text(&str, &str) -> core::option::Option<achart_pal
 pub fn achart_palette::palette_rect(achart_palette::view::Placement, f32, f32, f32) -> achart_draw::Rect
 pub fn achart_palette::parse_add_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace) -> core::option::Option<achart_palette::query::ParsedAdd>
 pub fn achart_palette::parse_command_arguments(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String]) -> core::option::Option<achart_core::settings::Settings>
-pub fn achart_palette::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], bool) -> core::option::Option<achart_core::settings::Settings>
+pub fn achart_palette::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::parse_scope(&str, core::option::Option<achart_abi::palette::Scope>) -> achart_palette::scope::ParsedQuery<'_>
 pub fn achart_palette::parse_setting_query(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::parse_setting_value(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::parse_symbol_timeframe(&achart_abi::catalog::Entry, &str) -> core::option::Option<(alloc::string::String, core::option::Option<usize>)>
+pub fn achart_palette::preview_ask_disclosure<'a>(&'a str, &achart_abi::manifest::Manifest, achart_palette::routing::AskSharing, &str, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> achart_palette::routing::AskDisclosure<'a>
 pub fn achart_palette::route_catalog(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str) -> achart_palette::routing::CatalogRoute
 pub fn achart_palette::route_search_provider(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str, bool) -> achart_palette::routing::SearchRoute
 pub fn achart_palette::rows_blocked_by_licence(achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> bool

@@ -12,7 +12,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_abi::palette::PanePlace;
+use achart_abi::SettingsCodec as _;
+use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace};
 use achart_abi::settings_schema::{
     Field, FieldKind, GroupRole, LineStyle, Problem, SettingsSchema, colour_rgba,
 };
@@ -24,6 +25,7 @@ use achart_ui::{
     Scroll, Stack, Swatch, TextField, TextStyle, Widget,
 };
 
+use crate::query::FieldScope;
 use crate::rows::CommandOwner;
 
 #[cfg(test)]
@@ -32,7 +34,7 @@ mod tests;
 const FORM_SCROLL: Key = Key::named("palette.form.scroll");
 const FORM_PLACE: Key = Key::named("palette.form.place");
 const FORM_BACK: Key = Key::named("palette.form.back");
-const FORM_SUBMIT: Key = Key::named("palette.form.submit");
+pub(crate) const FORM_SUBMIT: Key = Key::named("palette.form.submit");
 
 /// What the palette's form level is editing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +86,8 @@ pub struct FormState {
     pub drafts: BTreeMap<String, String>,
     /// Validation errors for fields whose draft or value failed [`Field::check`].
     pub refused: BTreeMap<String, Problem>,
+    /// Form-level validation error (such as exceeding the 1 KiB encoded arguments cap).
+    pub error: Option<String>,
     /// Whether the host currently holds an active preview for this form.
     pub preview_active: bool,
 }
@@ -103,9 +107,9 @@ impl FormState {
     /// Creates a new form state for `target`, filling missing fields from `schema`'s defaults.
     #[must_use]
     pub fn new(target: FormTarget, schema: SettingsSchema, initial: &Settings) -> Self {
-        let inputs_only = !matches!(target, FormTarget::Command { .. });
+        let scope = target_field_scope(&target);
         let mut values = Settings::new();
-        for field in schema_fields(&schema, inputs_only) {
+        for field in schema_fields(&schema, scope) {
             let value = initial
                 .get(&field.name)
                 .filter(|val| field.check(Some(val)).is_ok())
@@ -119,6 +123,7 @@ impl FormState {
             values,
             drafts: BTreeMap::new(),
             refused: BTreeMap::new(),
+            error: None,
             preview_active: false,
         }
     }
@@ -174,6 +179,7 @@ impl FormState {
                     return false;
                 }
                 *place = next;
+                self.error = None;
                 true
             }
             FormTarget::Command { .. } => false,
@@ -188,12 +194,13 @@ impl FormState {
             };
             field.check(Some(&value))
         };
-        self.drafts.remove(field_name);
         if let Err(problem) = check_result {
             self.refused.insert(String::from(field_name), problem);
             return false;
         }
+        self.drafts.remove(field_name);
         self.refused.remove(field_name);
+        self.error = None;
         if self.values.get(field_name) == Some(&value) {
             return false;
         }
@@ -204,6 +211,7 @@ impl FormState {
     /// Records an in-progress text draft for `field_name`.
     pub fn set_draft(&mut self, field_name: &str, text: String) {
         self.refused.remove(field_name);
+        self.error = None;
         self.drafts.insert(String::from(field_name), text);
     }
 
@@ -216,7 +224,8 @@ impl FormState {
         self.set_value(field_name, value)
     }
 
-    /// Commits every open text draft and checks that all eligible fields pass validation.
+    /// Commits every open text draft and checks that all eligible fields pass validation and fit
+    /// within the 1 KiB encoded arguments cap.
     pub fn validate_all(&mut self) -> bool {
         let names: Vec<String> = self.drafts.keys().cloned().collect();
         for name in names {
@@ -225,16 +234,54 @@ impl FormState {
         if !self.refused.is_empty() {
             return false;
         }
-        self.fields()
+        let fields_ok = self
+            .fields()
             .into_iter()
-            .all(|field| field.check(self.values.get(&field.name)).is_ok())
+            .all(|field| field.check(self.values.get(&field.name)).is_ok());
+        if !fields_ok {
+            return false;
+        }
+        let fits_cap = self
+            .values
+            .encode()
+            .is_ok_and(|bytes| bytes.len() <= MAX_ARGUMENTS_BYTES);
+        if !fits_cap {
+            self.error = Some(String::from("Values exceed the 1 KiB size limit."));
+            return false;
+        }
+        self.error = None;
+        true
     }
 
     /// Returns the fields edited by this form in schema order.
     #[must_use]
     pub fn fields(&self) -> Vec<&Field> {
-        let inputs_only = !matches!(self.target, FormTarget::Command { .. });
-        schema_fields(&self.schema, inputs_only)
+        schema_fields(&self.schema, target_field_scope(&self.target))
+    }
+
+    /// Key to focus when the form opens: the first field, or the submit button when there are none.
+    pub(crate) fn initial_focus_key(&self) -> Key {
+        self.fields()
+            .first()
+            .map_or(FORM_SUBMIT, |field| field_key(field))
+    }
+
+    /// Whether `key` is one of this form's text or number input fields.
+    pub(crate) fn is_text_or_number_focus(&self, key: Option<Key>) -> bool {
+        let Some(key) = key else {
+            return false;
+        };
+        self.fields().into_iter().any(|field| {
+            field_key(field) == key
+                && matches!(
+                    field.kind,
+                    FieldKind::Int { .. }
+                        | FieldKind::F64 { .. }
+                        | FieldKind::Text { .. }
+                        | FieldKind::Colour { .. }
+                        | FieldKind::Column { .. }
+                )
+        })
     }
 
     fn find_field(&self, name: &str) -> Option<&Field> {
@@ -248,21 +295,7 @@ pub(crate) fn form_tree<M: Clone + 'static>(
     scroll_height: f32,
     wrap: fn(FormMessage) -> M,
 ) -> Widget<'_, M> {
-    let mut top = vec![Widget::Stack(Stack {
-        axis: Axis::Row,
-        gap: Gap::Small,
-        padding: Gap::None,
-        children: vec![
-            Widget::styled(form.title(), TextStyle::Heading),
-            Widget::Fill,
-            Widget::Button(Button {
-                key: FORM_BACK,
-                label: Cow::Borrowed("Back"),
-                kind: ButtonKind::Quiet,
-                on_press: Some(wrap(FormMessage::Back)),
-            }),
-        ],
-    })];
+    let mut top = vec![form_header(form, wrap)];
     let mut cells = Vec::new();
     if let Some(place) = form.place() {
         cells.push(Widget::text("Pane"));
@@ -285,7 +318,38 @@ pub(crate) fn form_tree<M: Clone + 'static>(
             children: cells,
         })),
     }));
-    top.push(Widget::Stack(Stack {
+    if let Some(error) = &form.error {
+        top.push(Widget::styled(error.as_str(), TextStyle::Warning));
+    }
+    top.push(form_footer(form, wrap));
+    Widget::Stack(Stack {
+        axis: Axis::Column,
+        gap: Gap::Medium,
+        padding: Gap::None,
+        children: top,
+    })
+}
+
+fn form_header<M: Clone + 'static>(form: &FormState, wrap: fn(FormMessage) -> M) -> Widget<'_, M> {
+    Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: vec![
+            Widget::styled(form.title(), TextStyle::Heading),
+            Widget::Fill,
+            Widget::Button(Button {
+                key: FORM_BACK,
+                label: Cow::Borrowed("Back"),
+                kind: ButtonKind::Quiet,
+                on_press: Some(wrap(FormMessage::Back)),
+            }),
+        ],
+    })
+}
+
+fn form_footer<M: Clone + 'static>(form: &FormState, wrap: fn(FormMessage) -> M) -> Widget<'_, M> {
+    Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Small,
         padding: Gap::None,
@@ -298,12 +362,6 @@ pub(crate) fn form_tree<M: Clone + 'static>(
                 on_press: Some(wrap(FormMessage::Confirm)),
             }),
         ],
-    }));
-    Widget::Stack(Stack {
-        axis: Axis::Column,
-        gap: Gap::Medium,
-        padding: Gap::None,
-        children: top,
     })
 }
 
@@ -338,7 +396,7 @@ fn field_control<'a, M: 'static>(
         .get(&field.name)
         .cloned()
         .unwrap_or_else(|| field.default_value());
-    let key = Key::named(&field.name).child(1);
+    let key = field_key(field);
     match &field.kind {
         FieldKind::Int {
             min,
@@ -549,11 +607,25 @@ fn text_widget<'a, M: 'static>(
     })
 }
 
-fn schema_fields(schema: &SettingsSchema, inputs_only: bool) -> Vec<&Field> {
+fn field_key(field: &Field) -> Key {
+    Key::named(&field.name).child(1)
+}
+
+const fn target_field_scope(target: &FormTarget) -> FieldScope {
+    match target {
+        FormTarget::AddPlugin { .. } | FormTarget::PlanAddStep { .. } => FieldScope::InputsOnly,
+        FormTarget::Command { .. } => FieldScope::All,
+    }
+}
+
+fn schema_fields(schema: &SettingsSchema, scope: FieldScope) -> Vec<&Field> {
     schema
         .groups
         .iter()
-        .filter(|group| !inputs_only || group.role == GroupRole::Inputs)
+        .filter(|group| match scope {
+            FieldScope::InputsOnly => group.role == GroupRole::Inputs,
+            FieldScope::All => true,
+        })
         .flat_map(|group| &group.fields)
         .collect()
 }

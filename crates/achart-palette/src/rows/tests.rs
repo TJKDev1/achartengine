@@ -5,17 +5,20 @@ use alloc::vec::Vec;
 use achart_abi::catalog::{Entry, EntryKind, Problem, TimeUnit, Timeframe};
 use achart_abi::commands::{Command, CommandFlags};
 use achart_abi::manifest::{Orders, Permission};
-use achart_abi::palette::{PanePlace, Row as ProviderRow, RowAction, Scope};
+use achart_abi::palette::{
+    MAX_ARGUMENT_STR_BYTES, MAX_CONTEXT_ROWS, MAX_SEARCH_ROWS, MAX_SYMBOL_BYTES, PanePlace,
+    Row as ProviderRow, RowAction, Scope,
+};
 use achart_abi::settings_schema::{FieldKind, Group, GroupRole};
 use achart_core::{Licence, LicenceRule, NodeId, Setting, Settings, Timestamp};
 
 use super::*;
-use crate::history::{History, RowId};
+use crate::history::{History, RowId, Sensitivity};
 use crate::query::{IntentContext, IntentRow, Intents, NoIntents};
-use crate::routing::{AskSharing, ChartSnapshot};
+use crate::routing::{AskSharing, ChartNodeSnapshot, ChartSnapshot};
 use crate::test_support::{
     add_plugin, app_cmd, ask_provider, command_with, field, indicator_schema, manifest_with,
-    price_dataset,
+    note_schema, open_licence, price_dataset,
 };
 
 #[derive(Debug)]
@@ -212,16 +215,21 @@ fn empty_query_lists_recent_excluding_sensitive_and_never_sets_default_enter() {
     }];
     let mut history = History::new();
     let t = 1_000_000_000;
-    let ids = [
-        (RowId::app_command("view.reset"), false, t),
-        (RowId::workspace("/home/swing"), false, t + 10),
-        (RowId::app_setting("crosshair"), false, t + 20),
-    ];
-    for (id, sens_flag, ts) in ids {
-        assert!(history.record(&id, sens_flag, Timestamp(ts)), "rec");
+    for (id, ts) in [
+        (RowId::app_command("view.reset"), t),
+        (RowId::workspace("/home/swing"), t + 10),
+        (RowId::app_setting("crosshair"), t + 20),
+    ] {
+        assert!(
+            history.record(&id, Sensitivity::Normal, Timestamp(ts)),
+            "non-sensitive row records in history"
+        );
     }
     let flat = RowId::app_command("broker.flatten");
-    assert!(!history.record(&flat, true, Timestamp(t + 30)), "sens");
+    assert!(
+        !history.record(&flat, Sensitivity::Sensitive, Timestamp(t + 30)),
+        "sensitive command is never recorded in history"
+    );
 
     let sources = Sources {
         app_commands: &app_cmds,
@@ -345,11 +353,14 @@ fn fixed_tail_orders_providers_ask_and_trust_and_checks_actions() {
     };
     let history = History::new();
     let built = build_rows(None, "btc", &qctx(&sources, &history, 100));
-    assert_eq!(built.default_enter, None, "tail never default Enter");
     let expected_sent = vec![(String::from("net.denied"), String::from("DeniedNet"))];
-    assert_eq!(built.sent_to, expected_sent, "sent_to");
+    assert_eq!(
+        (built.default_enter, built.sent_to),
+        (None, expected_sent),
+        "tail rows have no default Enter and sent_to lists networked search-as-you-type providers"
+    );
     let kinds: Vec<RowKind> = built.rows.iter().map(|r| r.kind).collect();
-    let expected = vec![
+    let expected_kinds = [
         RowKind::Provider,
         RowKind::Provider,
         RowKind::ProviderSearch,
@@ -358,25 +369,24 @@ fn fixed_tail_orders_providers_ask_and_trust_and_checks_actions() {
         RowKind::Trust,
         RowKind::Trust,
     ];
-    assert_eq!(kinds, expected, "fixed tail order");
+    assert_eq!(kinds, expected_kinds, "fixed tail order");
     assert!(
         built
             .rows
             .iter()
-            .all(|r| r.group.is_tail() && !r.can_be_default),
-        "tail"
+            .all(|r| r.group.is_tail() && !r.can_be_default)
+            && built.rows[4].hint.contains("prices blocked by licence"),
+        "tail rows stay non-default and Ask discloses licence blocking"
     );
-    assert!(
-        built.rows[4].hint.contains("prices blocked by licence"),
-        "lic"
-    );
-    let review = PaletteAction::ReviewPlugin {
-        plugin: String::from("net.denied"),
-    };
     assert_eq!(
         (&built.rows[5].action, &built.rows[6].action),
-        (&PaletteAction::NoOp, &review),
-        "trust"
+        (
+            &PaletteAction::NoOp,
+            &PaletteAction::ReviewPlugin {
+                plugin: String::from("net.denied"),
+            },
+        ),
+        "bundled trust row is NoOp and non-bundled trust row opens review"
     );
 }
 
@@ -565,16 +575,19 @@ fn recent_resolves_all_sources_with_exact_id_matches() {
         style_only_plugin(),
     ];
     let mut history = History::new();
-    let ids = [
+    for (i, id) in [
         RowId::app_command("a.two"),
         RowId::plugin_command("p.a", "c1"),
         RowId::catalog_entry("ex.bin", "ETH"),
         RowId::add_plugin("p.style_only"),
-    ];
-    for (i, id) in ids.iter().enumerate() {
+    ]
+    .iter()
+    .enumerate()
+    {
+        let ts = Timestamp(100 + i64::try_from(i).unwrap_or(0));
         assert!(
-            history.record(id, false, Timestamp(100 + i64::try_from(i).unwrap_or(0))),
-            "rec"
+            history.record(id, Sensitivity::Normal, ts),
+            "history records each source row id"
         );
     }
     let sources = Sources {
@@ -585,20 +598,23 @@ fn recent_resolves_all_sources_with_exact_id_matches() {
         ..Sources::default()
     };
     let recent = build_rows(None, "", &qctx(&sources, &history, 200));
-    assert_eq!(recent.rows.len(), 4, "recent resolves 4 sources");
     let pc = RowId::plugin_command("p.a", "c1");
-    assert_eq!(recent.index_of(&pc), Some(2), "exact plugin cmd");
+    assert_eq!(
+        (recent.rows.len(), recent.index_of(&pc)),
+        (4, Some(2)),
+        "recent resolves all 4 sources and finds exact plugin command"
+    );
     let eth = RowId::catalog_entry("ex.bin", "ETH");
     let btc = RowId::catalog_entry("ex.bin", "BTC");
     assert!(
         recent.index_of(&eth).is_some() && recent.index_of(&btc).is_none(),
-        "ETH only"
+        "only the recorded ETH catalog entry appears in recent"
     );
     let st = RowId::add_plugin("p.style_only");
     let ind = RowId::add_plugin("p.ind1");
     assert!(
         recent.index_of(&st).is_some() && recent.index_of(&ind).is_none(),
-        "style_only"
+        "only the recorded style-only plugin appears in recent"
     );
 }
 
@@ -638,20 +654,26 @@ fn scoped_empty_queries_and_style_only_add_and_plugin_sensitivity() {
     let history = History::new();
     let ctx = qctx(&sources, &history, 200);
     let count = |s, q| build_rows(Some(s), q, &ctx).rows.len();
-    assert_eq!(count(Scope::Symbols, ""), 2, "empty @");
-    assert_eq!(count(Scope::Add, ""), 2, "empty +");
-    assert_eq!(count(Scope::Settings, ""), 1, "empty #");
-    assert_eq!(count(Scope::Workspaces, "alpha"), 1, "ws match");
+    assert_eq!(
+        (
+            count(Scope::Symbols, ""),
+            count(Scope::Add, ""),
+            count(Scope::Settings, ""),
+            count(Scope::Workspaces, "alpha"),
+        ),
+        (2, 2, 1, 1),
+        "scoped empty queries list entries and workspace search matches AlphaWS"
+    );
     let direct = build_rows(Some(Scope::Add), "styleonly", &ctx);
     assert!(
         matches!(direct.rows[0].action, PaletteAction::AddPlugin { .. }),
-        "direct add"
+        "style-only plugin adds directly without opening a form"
     );
     let ok = build_rows(Some(Scope::Commands), "plug one", &ctx).default_enter;
     let sens = build_rows(Some(Scope::Commands), "plug live", &ctx).default_enter;
     assert!(
         ok.is_some() && sens.is_none(),
-        "sensitive plugin cmd never default"
+        "sensitive plugin command is never the default Enter target"
     );
 }
 
@@ -667,8 +689,12 @@ fn alias_demotion_frecency_and_catalog_detail_matching() {
     let entries = vec![sample_entry("BTCUSDT", "BTC/USDT")];
     let mut history = History::new();
     assert!(
-        history.record(&RowId::app_command("cmd.alpine"), false, Timestamp(100)),
-        "boost"
+        history.record(
+            &RowId::app_command("cmd.alpine"),
+            Sensitivity::Normal,
+            Timestamp(100),
+        ),
+        "history records cmd.alpine to boost its frecency"
     );
     let sources = Sources {
         app_commands: &app_cmds,
@@ -735,24 +761,726 @@ fn local_idle_sensitive_provider_and_ask_scope_tail_rules() {
     let r1 = RowId::provider("local.sens", "r1");
     assert!(
         btc.rows.iter().all(|r| r.kind != RowKind::ProviderSearch),
-        "no manual"
+        "local idle provider does not show a manual Search trigger"
     );
-    assert!(btc.rows.iter().all(|r| r.id != r1), "sens filtered");
+    assert!(
+        btc.rows.iter().all(|r| r.id != r1),
+        "sensitive provider row is filtered when query is not a prefix"
+    );
     let danger = build_rows(Some(Scope::Commands), "danger", &ctx);
-    assert!(danger.rows.iter().any(|r| r.id == r1), "sens kept");
+    assert!(
+        danger.rows.iter().any(|r| r.id == r1),
+        "sensitive provider row is kept when query prefixes its command title"
+    );
     let empty = build_rows(None, "", &ctx);
     assert!(
         empty.rows.iter().all(|r| r.kind != RowKind::Ask),
-        "empty no Ask"
+        "empty unscoped query shows no Ask rows"
     );
     assert_eq!(
-        build_rows(Some(Scope::Ask), "", &ctx).rows.len(),
+        (
+            build_rows(Some(Scope::Ask), "", &ctx).rows.len(),
+            build_rows(Some(Scope::Ask), "danger", &ctx).rows.len(),
+        ),
+        (1, 1),
+        "Ask scope shows Ask provider row for both empty and non-empty queries"
+    );
+}
+
+#[test]
+fn sensitive_plugin_with_symbol_alias_does_not_outrank_symbol() {
+    let mut broker = plug_cmd(
+        "broker.trade",
+        "broker.buy",
+        "Buy Order",
+        vec![Permission::Orders(Orders::Live)],
+    );
+    broker.command = broker.command.with_aliases(vec![String::from("btc")]);
+    let plug_cmds = vec![broker];
+    let entries = vec![sample_entry("BTCUSDT", "BTC/USDT")];
+    let sources = Sources {
+        plugin_commands: &plug_cmds,
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = build_rows(None, "btc", &qctx(&sources, &history, 100));
+    assert_eq!(
+        built.rows.len(),
         1,
-        "empty `!`"
+        "demoted symbol alias on sensitive broker command is skipped"
     );
     assert_eq!(
-        build_rows(Some(Scope::Ask), "danger", &ctx).rows.len(),
-        1,
-        "`!`"
+        built.rows[0].id,
+        RowId::catalog_entry("ex.bin", "BTCUSDT"),
+        "symbol BTC/USDT stays first ahead of sensitive plugin"
+    );
+    assert_eq!(
+        built.default_enter,
+        Some(0),
+        "BTC/USDT remains the default Enter target"
+    );
+}
+
+#[test]
+fn ask_rows_disclose_missing_chart_and_row_trimming() {
+    let asks = vec![ask_provider(
+        "ai.helper",
+        "Analysis",
+        vec![Permission::UserHosts],
+        AskSharing::ChartAndPrices,
+    )];
+    let history = History::new();
+    let no_chart_sources = Sources {
+        ask_providers: &asks,
+        chart_snapshot: None,
+        ..Sources::default()
+    };
+    let no_chart = build_rows(
+        Some(Scope::Ask),
+        "why?",
+        &qctx(&no_chart_sources, &history, 10),
+    );
+    assert_eq!(
+        no_chart.rows[0].hint, "Question → Analysis · online",
+        "Ask row with no chart snapshot discloses Question only"
+    );
+
+    let many_rows = ChartSnapshot {
+        symbol: String::from("BTC/USDT"),
+        timeframe: String::from("1m"),
+        visible: None,
+        nodes: vec![],
+        rows: Some(price_dataset(MAX_CONTEXT_ROWS + 5, open_licence())),
+    };
+    let over_sources = Sources {
+        ask_providers: &asks,
+        chart_snapshot: Some(&many_rows),
+        ..Sources::default()
+    };
+    let over = build_rows(
+        Some(Scope::Ask),
+        "trend?",
+        &qctx(&over_sources, &history, 10),
+    );
+    assert_eq!(
+        over.rows[0].hint, "Question + chart + prices → Analysis · online · trimmed",
+        "Ask row discloses trimming when visible rows exceed 1,000"
+    );
+}
+
+#[test]
+fn ask_rows_disclose_56_kib_context_trimming() {
+    let asks = vec![ask_provider(
+        "ai.helper",
+        "Analysis",
+        vec![Permission::UserHosts],
+        AskSharing::Chart,
+    )];
+    let contained = manifest_with("achart.ind", vec![]);
+    let big_nodes: Vec<ChartNodeSnapshot> = (0..120)
+        .map(|i| ChartNodeSnapshot {
+            node: u64::try_from(i).unwrap_or(0),
+            plugin: String::from("achart.ind"),
+            name: alloc::format!("Indicator {i}"),
+            manifest: contained.clone(),
+            inputs: Settings::new().with("note", Setting::Str("z".repeat(600))),
+        })
+        .collect();
+    let huge_chart = ChartSnapshot {
+        symbol: String::from("BTC/USDT"),
+        timeframe: String::from("1h"),
+        visible: None,
+        nodes: big_nodes,
+        rows: None,
+    };
+    let sources = Sources {
+        ask_providers: &asks,
+        chart_snapshot: Some(&huge_chart),
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = build_rows(Some(Scope::Ask), "summary", &qctx(&sources, &history, 10));
+    assert!(
+        built.rows[0].hint.contains("trimmed"),
+        "Ask row discloses trimming when chart context exceeds 56 KiB"
+    );
+}
+
+#[test]
+fn provider_ready_rows_are_capped_at_max_search_rows() {
+    let max_rows = usize::try_from(MAX_SEARCH_ROWS).unwrap_or(20);
+    let many_rows: Vec<ProviderRow> = (0..(max_rows + 5))
+        .map(|i| ProviderRow {
+            id: alloc::format!("row-{i:02}"),
+            title: alloc::format!("Sym {i}"),
+            hint: String::new(),
+            action: RowAction::Symbol(alloc::format!("SYM{i}")),
+        })
+        .collect();
+    let provider = search_provider(
+        "local.many",
+        "Many",
+        vec![],
+        10,
+        ProviderStatus::Ready(many_rows),
+    );
+    let sources = Sources {
+        search_providers: &[provider],
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = build_rows(Some(Scope::Symbols), "sym", &qctx(&sources, &history, 10));
+    assert_eq!(
+        built.rows.len(),
+        max_rows,
+        "provider Ready rows are defensively capped at MAX_SEARCH_ROWS"
+    );
+}
+
+fn key_int_schema(key: &str) -> SettingsSchema {
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields: vec![field(
+                key,
+                "Key",
+                FieldKind::Int {
+                    default: 1,
+                    min: 0,
+                    max: 10,
+                    step: 1,
+                    slider: None,
+                    unit: String::new(),
+                },
+            )],
+        }],
+        presets: vec![],
+        steps: vec![],
+    }
+}
+
+fn multi_text_schema() -> SettingsSchema {
+    let fields: Vec<Field> = (0..20)
+        .map(|i| {
+            field(
+                &alloc::format!("f{i:02}"),
+                "F",
+                FieldKind::Text {
+                    default: String::new(),
+                },
+            )
+        })
+        .collect();
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields,
+        }],
+        presets: vec![],
+        steps: vec![],
+    }
+}
+
+fn cap_row(id: &str, title: &str, action: RowAction) -> ProviderRow {
+    ProviderRow {
+        id: String::from(id),
+        title: String::from(title),
+        hint: String::new(),
+        action,
+    }
+}
+
+fn cap_cmd_row(id: &str, command: &str, arguments: Settings) -> ProviderRow {
+    cap_row(
+        id,
+        id,
+        RowAction::Command {
+            command: String::from(command),
+            arguments: Some(arguments),
+        },
+    )
+}
+
+fn cap_test_provider(exact_key: &str, long_key: &str) -> SearchProvider {
+    let mut over_1024 = Settings::new();
+    for i in 0..20 {
+        over_1024 = over_1024.with(
+            alloc::format!("f{i:02}"),
+            Setting::Str("a".repeat(MAX_ARGUMENT_STR_BYTES)),
+        );
+    }
+    let s64 = "x".repeat(MAX_ARGUMENT_STR_BYTES);
+    let s65 = "x".repeat(MAX_ARGUMENT_STR_BYTES + 1);
+    let rows = vec![
+        cap_row("sym-empty", "Empty", RowAction::Symbol(String::new())),
+        cap_row(
+            "sym-ok",
+            "Exact64",
+            RowAction::Symbol("S".repeat(MAX_SYMBOL_BYTES)),
+        ),
+        cap_row(
+            "sym-over",
+            "Over65",
+            RowAction::Symbol("S".repeat(MAX_SYMBOL_BYTES + 1)),
+        ),
+        cap_cmd_row(
+            "arg-str-ok",
+            "p.note",
+            Settings::new().with("note", Setting::Str(s64)),
+        ),
+        cap_cmd_row(
+            "arg-str-over",
+            "p.note",
+            Settings::new().with("note", Setting::Str(s65)),
+        ),
+        cap_cmd_row(
+            "arg-key-ok",
+            "p.exactkey",
+            Settings::new().with(exact_key, Setting::Int(2)),
+        ),
+        cap_cmd_row(
+            "arg-key-over",
+            "p.longkey",
+            Settings::new().with(long_key, Setting::Int(2)),
+        ),
+        cap_cmd_row("arg-bytes-over", "p.multi", over_1024),
+    ];
+    let mut provider = search_provider(
+        "local.caps",
+        "Caps",
+        vec![],
+        20,
+        ProviderStatus::Ready(rows),
+    );
+    provider.commands = vec![
+        Command::new("p.note", "Note").with_parameters(note_schema()),
+        Command::new("p.exactkey", "ExactKey").with_parameters(key_int_schema(exact_key)),
+        Command::new("p.longkey", "LongKey").with_parameters(key_int_schema(long_key)),
+        Command::new("p.multi", "Multi").with_parameters(multi_text_schema()),
+    ];
+    provider
+}
+
+#[test]
+fn provider_and_intent_caps_enforce_symbol_length_and_argument_limits() {
+    let exact_key = "k".repeat(MAX_ARGUMENT_STR_BYTES);
+    let long_key = "k".repeat(MAX_ARGUMENT_STR_BYTES + 1);
+    let provider = cap_test_provider(&exact_key, &long_key);
+    let app_cmds = vec![AppCommand {
+        command: command_with("app.note", "Set Note", CommandFlags::default())
+            .with_parameters(note_schema()),
+        shortcut: None,
+        toggled_on: None,
+    }];
+    let intent_ok = Settings::new().with("note", Setting::Str("n".repeat(1015)));
+    let intent_over = Settings::new().with("note", Setting::Str("n".repeat(1016)));
+    let intents = TestIntents(vec![
+        IntentRow {
+            id: String::from("ok-1024"),
+            title: String::from("Valid 1024B"),
+            hint: String::new(),
+            command: String::from("app.note"),
+            arguments: Some(intent_ok),
+        },
+        IntentRow {
+            id: String::from("over-1025"),
+            title: String::from("Oversized 1025B"),
+            hint: String::new(),
+            command: String::from("app.note"),
+            arguments: Some(intent_over),
+        },
+    ]);
+    let sources = Sources {
+        app_commands: &app_cmds,
+        search_providers: &[provider],
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = QueryContext {
+        intents: &intents,
+        ..qctx(&sources, &history, 10)
+    };
+    let ids: Vec<String> = build_rows(None, "test", &ctx)
+        .rows
+        .into_iter()
+        .map(|r| String::from(r.id.as_str()))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "intent:ok-1024",
+            "provider:local.caps:sym-ok",
+            "provider:local.caps:arg-str-ok",
+            "provider:local.caps:arg-key-ok",
+        ],
+        "empty/overlong symbols, overlong arg strings/keys, and >1024B args are all dropped"
+    );
+}
+
+fn bool_only_schema() -> SettingsSchema {
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields: vec![field(
+                "smooth",
+                "Smooth",
+                FieldKind::Bool { default: false },
+            )],
+        }],
+        presets: vec![],
+        steps: vec![],
+    }
+}
+
+#[test]
+fn parsed_add_inputs_beat_bare_fuzzy_match_while_exact_bare_title_wins() {
+    let mut ribbon = add_plugin(
+        "achart.ma_ribbon",
+        "Moving Average Ribbon",
+        vec![],
+        PanePlace::Price,
+    );
+    ribbon.aliases = vec![String::from("ma")];
+    ribbon.schema = bool_only_schema();
+    let mut rsi_two = add_plugin("achart.rsi2", "RSI 2", vec![], PanePlace::New);
+    rsi_two.aliases = vec![String::from("rsi")];
+    let adds = vec![ribbon, rsi_two];
+    let sources = Sources {
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    assert_eq!(
+        build_rows(Some(Scope::Add), "ma on", &ctx).rows[0].action,
+        PaletteAction::AddPlugin {
+            plugin: String::from("achart.ma_ribbon"),
+            inputs: Settings::new().with("smooth", Setting::Bool(true)),
+            place: PanePlace::Price,
+        },
+        "alias plus parsed bool input beats bare fuzzy match on Moving Average Ribbon"
+    );
+    assert!(
+        matches!(
+            build_rows(Some(Scope::Add), "rsi 2", &ctx).rows[0].action,
+            PaletteAction::OpenAddForm { .. }
+        ),
+        "exact bare title RSI 2 wins over prefix-plus-arg parse"
+    );
+}
+
+#[test]
+fn parsed_command_args_beat_bare_fuzzy_match_while_exact_bare_title_wins_tie() {
+    let app_cmds = vec![
+        AppCommand {
+            command: command_with("export.options", "Export Options", CommandFlags::default())
+                .with_parameters(bool_only_schema()),
+            shortcut: None,
+            toggled_on: None,
+        },
+        AppCommand {
+            command: command_with("foo.on", "Foo On", CommandFlags::default())
+                .with_aliases(vec![String::from("foo")])
+                .with_parameters(bool_only_schema()),
+            shortcut: None,
+            toggled_on: None,
+        },
+    ];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    assert_eq!(
+        build_rows(Some(Scope::Commands), "export on", &ctx).rows[0].action,
+        PaletteAction::RunAppCommand {
+            command: String::from("export.options"),
+            arguments: Some(Settings::new().with("smooth", Setting::Bool(true))),
+        },
+        "prefix command with parsed bool argument beats bare fuzzy match on Export Options"
+    );
+    assert!(
+        matches!(
+            build_rows(Some(Scope::Commands), "foo on", &ctx).rows[0].action,
+            PaletteAction::OpenCommandForm { .. }
+        ),
+        "exact bare title wins a tie against exact alias plus parsed argument"
+    );
+}
+
+fn text_bool_schema() -> SettingsSchema {
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields: vec![
+                field(
+                    "mode",
+                    "Mode",
+                    FieldKind::Text {
+                        default: String::from("std"),
+                    },
+                ),
+                field("smooth", "Smooth", FieldKind::Bool { default: false }),
+            ],
+        }],
+        presets: vec![],
+        steps: vec![],
+    }
+}
+
+#[test]
+fn multi_split_arg_parsing_picks_strictly_better_match_score() {
+    let app_cmds = vec![AppCommand {
+        command: command_with(
+            "export.all_opts",
+            "Export All Options",
+            CommandFlags::default(),
+        )
+        .with_aliases(vec![String::from("export")])
+        .with_parameters(text_bool_schema()),
+        shortcut: None,
+        toggled_on: None,
+    }];
+    let mut ind = add_plugin(
+        "achart.exp_all",
+        "Export All Options",
+        vec![],
+        PanePlace::Price,
+    );
+    ind.aliases = vec![String::from("export")];
+    ind.schema = text_bool_schema();
+    let adds = vec![ind];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let expected = Settings::new()
+        .with("mode", Setting::Str(String::from("all")))
+        .with("smooth", Setting::Bool(true));
+
+    assert_eq!(
+        build_rows(Some(Scope::Commands), "export all on", &ctx).rows[0].action,
+        PaletteAction::RunAppCommand {
+            command: String::from("export.all_opts"),
+            arguments: Some(expected.clone()),
+        },
+        "command split parser picks Exact alias split over earlier Prefix split"
+    );
+    assert_eq!(
+        build_rows(Some(Scope::Add), "export all on", &ctx).rows[0].action,
+        PaletteAction::AddPlugin {
+            plugin: String::from("achart.exp_all"),
+            inputs: expected,
+            place: PanePlace::Price,
+        },
+        "add split parser picks Exact alias split over earlier Prefix split"
+    );
+}
+
+#[test]
+fn setting_with_value_ranks_by_name_match_tier_not_always_exact() {
+    let app_cmds = vec![app_cmd("chart.reset", "Chart Reset")];
+    let int_kind = FieldKind::Int {
+        default: 14,
+        min: 1,
+        max: 500,
+        step: 1,
+        slider: None,
+        unit: String::new(),
+    };
+    let settings = vec![
+        PaletteSetting {
+            target: SettingTarget::App,
+            group_label: String::from("Indicators"),
+            field: field("sma_period", "SMA Period", int_kind.clone()),
+            current: Setting::Int(14),
+        },
+        PaletteSetting {
+            target: SettingTarget::App,
+            group_label: String::from("Indicators"),
+            field: field("period", "Period", int_kind),
+            current: Setting::Int(14),
+        },
+        PaletteSetting {
+            target: SettingTarget::App,
+            group_label: String::from("Chart"),
+            field: field(
+                "chart_title",
+                "Chart Title",
+                FieldKind::Text {
+                    default: String::new(),
+                },
+            ),
+            current: Setting::Str(String::new()),
+        },
+    ];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    let period = build_rows(Some(Scope::Settings), "period 20", &ctx);
+    assert_eq!(
+        (period.rows[0].id.as_str(), period.rows[1].id.as_str()),
+        ("set:app:period", "set:app:sma_period"),
+        "exact setting name Period outranks word-start SMA Period"
+    );
+    let chart_reset = build_rows(None, "chart reset", &ctx);
+    assert_eq!(
+        chart_reset.rows[0].id,
+        RowId::app_command("chart.reset"),
+        "exact command Chart Reset outranks prefix-matched text setting Chart Title"
+    );
+    assert_eq!(
+        chart_reset.default_enter,
+        Some(0),
+        "exact command Chart Reset is the default Enter target"
+    );
+}
+
+#[test]
+fn unscoped_matched_rows_group_contiguously_keeping_global_best_first() {
+    let app_cmds = vec![
+        app_cmd("cmd.alpha", "Alpha"),
+        app_cmd("cmd.zeta", "Beta Alpha"),
+    ];
+    let adds = vec![add_plugin(
+        "achart.alpha_band",
+        "Alpha Band",
+        vec![],
+        PanePlace::Price,
+    )];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = build_rows(None, "alpha", &qctx(&sources, &history, 100));
+    let ids: Vec<&str> = built.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "cmd:app:cmd.alpha",
+            "cmd:app:cmd.zeta",
+            "add:achart.alpha_band",
+        ],
+        "Commands group stays contiguous with global #1 at index 0, followed by Add group"
+    );
+    assert_eq!(
+        built.default_enter,
+        Some(0),
+        "global #1 row stays at index 0 for default Enter"
+    );
+}
+
+fn node_bool_setting(node_index: usize, node_name: &str, plugin_id: &str) -> PaletteSetting {
+    PaletteSetting {
+        target: SettingTarget::Node {
+            node: NodeId::from_index(node_index),
+            node_name: String::from(node_name),
+            plugin_id: String::from(plugin_id),
+        },
+        group_label: String::from("Inputs"),
+        field: field("enabled", "Enabled", FieldKind::Bool { default: true }),
+        current: Setting::Bool(true),
+    }
+}
+
+fn sample_node_settings() -> Vec<PaletteSetting> {
+    vec![
+        node_bool_setting(1, "Newer", "a.newer"),
+        node_bool_setting(2, "Older", "z.older"),
+        node_bool_setting(3, "BinNode", "ex.bin"),
+        node_bool_setting(4, "CmdNode", "m.cmdplug"),
+        node_bool_setting(5, "UnknownNode", "x.unknown"),
+        PaletteSetting {
+            target: SettingTarget::App,
+            group_label: String::from("General"),
+            field: field("enabled", "Enabled", FieldKind::Bool { default: true }),
+            current: Setting::Bool(true),
+        },
+    ]
+}
+
+#[test]
+fn node_settings_preserve_plugin_origin_and_install_order_on_ties() {
+    let mut newer_ind = add_plugin("a.newer", "NewerInd", vec![], PanePlace::New);
+    newer_ind.installed_at = Timestamp(200);
+    let mut older_ind = add_plugin("z.older", "OlderInd", vec![], PanePlace::New);
+    older_ind.installed_at = Timestamp(50);
+    older_ind.bundled = true;
+    let adds = vec![newer_ind, older_ind];
+    let entries = vec![sample_entry("BTC", "BTC/USDT")];
+    let mut cmd_plug = plug_cmd("m.cmdplug", "run", "Run", vec![]);
+    cmd_plug.installed_at = Timestamp(150);
+    let plug_cmds = vec![cmd_plug];
+    let settings = sample_node_settings();
+    let sources = Sources {
+        plugin_commands: &plug_cmds,
+        catalog_entries: &entries,
+        add_plugins: &adds,
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 300);
+    let built = build_rows(Some(Scope::Settings), "enabled", &ctx);
+    let ids: Vec<&str> = built.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec![
+            "set:app:enabled",
+            "set:node:2:enabled",
+            "set:node:3:enabled",
+            "set:node:4:enabled",
+            "set:node:1:enabled",
+            "set:node:5:enabled",
+        ],
+        "App setting beats plugin node settings ordered by install_at across all source tables"
+    );
+    assert_eq!(
+        built.rows[1].origin,
+        RowOrigin::Plugin {
+            id: String::from("z.older"),
+            name: String::from("OlderInd"),
+            bundled: true,
+            installed_at: Timestamp(50),
+        },
+        "node setting preserves owning plugin origin metadata"
+    );
+    assert_eq!(
+        built.rows[5].origin,
+        RowOrigin::Plugin {
+            id: String::from("x.unknown"),
+            name: String::from("UnknownNode"),
+            bundled: false,
+            installed_at: Timestamp(i64::MAX),
+        },
+        "unlisted plugin node setting falls back to node_name and max timestamp"
+    );
+    let empty = build_rows(Some(Scope::Settings), "", &ctx);
+    assert_eq!(
+        (empty.rows[0].id.as_str(), empty.rows[1].id.as_str()),
+        ("set:app:enabled", "set:node:2:enabled"),
+        "empty settings scope orders App setting before oldest plugin node setting"
     );
 }

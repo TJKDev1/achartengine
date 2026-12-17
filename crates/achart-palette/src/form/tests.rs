@@ -182,23 +182,144 @@ fn form_drafts_and_widget_tree_render_all_field_kinds() {
         form.refused.contains_key("colour"),
         "colour failure recorded"
     );
+    assert_eq!(
+        form.drafts.get("colour").map(String::as_str),
+        Some("not-a-colour"),
+        "rejected draft stays visible in text box until fixed"
+    );
 
     let theme = dark_theme();
     let lengths = Lengths::from_theme(&theme);
     let mut ui = Ui::new();
     ui.set_semantic_tree(true);
-    let widget = form_tree(&form, 260.0, |m| m);
     let area = Area {
         width: 520.0,
         height: 360.0,
         focused: true,
     };
-    let draw = ui.view(&widget, area, &lengths, &HalfEm);
+    let draw = {
+        let widget = form_tree(&form, 260.0, |m| m);
+        ui.view(&widget, area, &lengths, &HalfEm)
+    };
     assert!(
         !draw.commands.is_empty(),
         "form_tree draws widgets for all 8 FieldKinds"
     );
     assert!(draw.semantic.is_some(), "form_tree produces semantic tree");
+
+    form.set_draft("colour", String::from("#224466"));
+    assert!(form.commit_draft("colour"), "valid colour draft commits");
+    assert!(
+        !form.drafts.contains_key("colour"),
+        "committed draft is cleared once accepted"
+    );
+}
+
+#[test]
+fn form_validate_all_enforces_1_kib_cap_and_renders_error() {
+    let mut form = FormState::new(
+        FormTarget::PlanAddStep {
+            step_id: 0,
+            plugin_id: String::from("achart.note"),
+            plugin_name: String::from("Note"),
+            place: PanePlace::New,
+        },
+        crate::test_support::note_schema(),
+        &Settings::new(),
+    );
+    assert!(
+        form.set_value("note", Setting::Str("x".repeat(1015))),
+        "1024-byte value stores"
+    );
+    assert!(form.validate_all(), "exact 1024-byte encoded form passes");
+    assert!(form.error.is_none(), "valid form clears error");
+
+    assert!(
+        form.set_value("note", Setting::Str("x".repeat(1016))),
+        "1025-byte value stores before form-level cap check"
+    );
+    assert!(
+        !form.validate_all(),
+        "form exceeding 1 KiB encoded arguments cap fails validate_all"
+    );
+    assert!(form.error.is_some(), "oversized form records error message");
+
+    let theme = dark_theme();
+    let lengths = Lengths::from_theme(&theme);
+    let mut ui = Ui::new();
+    ui.set_semantic_tree(true);
+    let draw = {
+        let widget = form_tree(&form, 260.0, |m| m);
+        let area = Area {
+            width: 520.0,
+            height: 360.0,
+            focused: true,
+        };
+        ui.view(&widget, area, &lengths, &HalfEm)
+    };
+    let sem = draw.semantic.expect("semantic tree present");
+    let has_error = sem
+        .children
+        .iter()
+        .any(|c| c.name.contains("1 KiB") || c.children.iter().any(|g| g.name.contains("1 KiB")));
+    assert!(has_error, "form error is rendered in widget tree");
+    assert!(
+        form.set_place(PanePlace::Price) && form.error.is_none(),
+        "changing place clears form error"
+    );
+}
+
+#[test]
+fn form_focus_helpers_handle_populated_and_empty_forms() {
+    let populated = FormState::new(
+        FormTarget::PlanAddStep {
+            step_id: 0,
+            plugin_id: String::from("achart.note"),
+            plugin_name: String::from("Note"),
+            place: PanePlace::New,
+        },
+        crate::test_support::note_schema(),
+        &Settings::new(),
+    );
+    let first = populated.initial_focus_key();
+    assert_eq!(
+        first,
+        Key::named("note").child(1),
+        "first field key focused"
+    );
+    assert!(
+        populated.is_text_or_number_focus(Some(first)),
+        "text field recognized as text/number focus"
+    );
+    assert!(
+        !populated.is_text_or_number_focus(None),
+        "None is not text/number focus"
+    );
+    assert!(
+        !populated.is_text_or_number_focus(Some(FORM_SUBMIT)),
+        "submit button is not text/number focus"
+    );
+
+    let empty_schema = SettingsSchema {
+        version: 1,
+        groups: Vec::new(),
+        presets: Vec::new(),
+        steps: Vec::new(),
+    };
+    let empty_form = FormState::new(
+        FormTarget::Command {
+            owner: CommandOwner::App,
+            command_id: String::from("cmd.empty"),
+            command_title: String::from("Empty"),
+        },
+        empty_schema,
+        &Settings::new(),
+    );
+    assert_eq!(
+        empty_form.initial_focus_key(),
+        FORM_SUBMIT,
+        "empty form focuses submit button"
+    );
 }
 
 #[test]

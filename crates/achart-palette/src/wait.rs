@@ -18,6 +18,24 @@ use crate::routing::{CATALOG_WAIT_TIMEOUT_NANOS, CatalogRoute, route_catalog};
 #[cfg(test)]
 mod tests;
 
+/// Whether the user has manually moved selection away from the default Enter row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionState {
+    /// Selection still tracks the default Enter target.
+    Default,
+    /// The user explicitly moved selection to a row.
+    UserMoved,
+}
+
+/// Whether the palette search box currently holds a non-empty query.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryState {
+    /// Query text is empty or whitespace-only.
+    Empty,
+    /// Query text contains at least one non-whitespace character.
+    NonEmpty,
+}
+
 /// Active Enter-wait window with explicit start and deadline timestamps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnterWait {
@@ -100,17 +118,26 @@ impl CatalogWait {
 
     /// Decides whether pressing Enter at `now` runs immediately or enters the 1.5 s catalog wait.
     ///
-    /// Waits only when `has_query` is `true`, `user_moved_selection` is `false`, and at least one
-    /// catalog that received the query has not yet answered.
+    /// Waits only when `query` is [`QueryState::NonEmpty`], `selection` is
+    /// [`SelectionState::Default`], and at least one catalog that received the query has not yet
+    /// answered. Repeated Enter presses while already waiting keep the original deadline.
     pub fn on_enter(
         &mut self,
         now: Timestamp,
-        user_moved_selection: bool,
-        has_query: bool,
+        selection: SelectionState,
+        query: QueryState,
     ) -> EnterDecision {
-        if !has_query || user_moved_selection || self.pending.is_empty() {
+        if query == QueryState::Empty
+            || selection == SelectionState::UserMoved
+            || self.pending.is_empty()
+        {
             self.waiting = None;
             return EnterDecision::RunNow;
+        }
+        if let Some(existing) = self.waiting {
+            return EnterDecision::Waiting {
+                deadline: existing.deadline,
+            };
         }
         let deadline = Timestamp(now.0.saturating_add(CATALOG_WAIT_TIMEOUT_NANOS));
         self.waiting = Some(EnterWait {

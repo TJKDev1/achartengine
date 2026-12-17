@@ -21,8 +21,19 @@ use achart_abi::settings_schema::{
 };
 use achart_abi::{Setting, Settings, SettingsCodec};
 
+use crate::rank::{MatchScore, MatchTier, better_score, match_text};
+
 #[cfg(test)]
 mod tests;
+
+/// Which schema field groups [`parse_schema_inputs`] accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldScope {
+    /// Only fields in [`GroupRole::Inputs`] groups (used for Add plugin inputs).
+    InputsOnly,
+    /// Fields from every group in the schema (used for command parameters).
+    All,
+}
 
 /// Context passed to an app's [`Intents`] parser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,16 +176,16 @@ pub fn parse_setting_value(
 
 /// Parses `arg_tokens` (both `name=value` and positional values) against `schema`'s fields.
 ///
-/// When `inputs_only` is `true`, only fields in [`GroupRole::Inputs`] groups are accepted and
-/// filled with defaults. Returns `None` if any token fails validation, sets a field twice, or
-/// exceeds the number of eligible fields.
+/// When `scope` is [`FieldScope::InputsOnly`], only fields in [`GroupRole::Inputs`] groups are
+/// accepted and filled with defaults. Returns `None` if any token fails validation, sets a field
+/// twice, or exceeds the number of eligible fields.
 #[must_use]
 pub fn parse_schema_inputs(
     schema: &SettingsSchema,
     arg_tokens: &[String],
-    inputs_only: bool,
+    scope: FieldScope,
 ) -> Option<Settings> {
-    let fields = eligible_fields(schema, inputs_only);
+    let fields = eligible_fields(schema, scope);
     let mut values = Settings::new();
     let mut assigned = BTreeSet::new();
     let mut positional = Vec::new();
@@ -222,7 +233,7 @@ pub fn parse_add_inputs(
     default_place: PanePlace,
 ) -> Option<ParsedAdd> {
     let (rest, place, place_explicit) = strip_pane_suffix(arg_tokens, default_place);
-    let inputs = parse_schema_inputs(schema, rest, true)?;
+    let inputs = parse_schema_inputs(schema, rest, FieldScope::InputsOnly)?;
     let encoded = inputs.encode().ok()?;
     if encoded.len() > MAX_ARGUMENTS_BYTES {
         return None;
@@ -237,7 +248,7 @@ pub fn parse_add_inputs(
 /// Parses command arguments against a command's `parameters` schema and checks the 1 KiB cap.
 #[must_use]
 pub fn parse_command_arguments(schema: &SettingsSchema, arg_tokens: &[String]) -> Option<Settings> {
-    let settings = parse_schema_inputs(schema, arg_tokens, false)?;
+    let settings = parse_schema_inputs(schema, arg_tokens, FieldScope::All)?;
     schema.check(&settings).ok()?;
     let encoded = settings.encode().ok()?;
     if encoded.len() > MAX_ARGUMENTS_BYTES {
@@ -294,26 +305,37 @@ pub fn parse_setting_query(
     candidates: &[&str],
     current: Option<&Setting>,
 ) -> Option<Setting> {
+    parse_setting_query_scored(field, query, candidates, current).map(|(_, value)| value)
+}
+
+/// Parses a setting query `<setting name> <value>` and returns the best name-match [`MatchScore`]
+/// (`Exact`, `Prefix`, or `WordStart`) alongside the parsed [`Setting`].
+pub(crate) fn parse_setting_query_scored(
+    field: &Field,
+    query: &str,
+    candidates: &[&str],
+    current: Option<&Setting>,
+) -> Option<(MatchScore, Setting)> {
     let words = split_words(query);
     if words.len() < 2 {
         return None;
     }
     let (value_word, name_words) = words.split_last()?;
-    let name_query = name_words.join(" ").to_lowercase();
-    if name_query.is_empty() {
+    let name_query = name_words.join(" ");
+    if name_query.trim().is_empty() {
         return None;
     }
-    let matches_name = candidates.iter().any(|candidate| {
-        let lower = candidate.to_lowercase();
-        lower.starts_with(&name_query)
-            || lower
-                .split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '_' | '-' | '.'))
-                .any(|part| part.starts_with(&name_query))
-    });
-    if !matches_name {
-        return None;
+    let mut best: Option<MatchScore> = None;
+    for candidate in candidates {
+        if let Some(score) = match_text(&name_query, candidate)
+            && score.tier <= MatchTier::WordStart
+        {
+            best = better_score(best, Some(score));
+        }
     }
-    parse_setting_value(field, value_word, current)
+    let score = best?;
+    let value = parse_setting_value(field, value_word, current)?;
+    Some((score, value))
 }
 
 /// Formats a [`Setting`] value concisely for row hints and plan step titles.
@@ -328,11 +350,14 @@ pub fn format_setting_value(value: &Setting) -> String {
     }
 }
 
-fn eligible_fields(schema: &SettingsSchema, inputs_only: bool) -> Vec<&Field> {
+fn eligible_fields(schema: &SettingsSchema, scope: FieldScope) -> Vec<&Field> {
     schema
         .groups
         .iter()
-        .filter(|group| !inputs_only || group.role == GroupRole::Inputs)
+        .filter(|group| match scope {
+            FieldScope::InputsOnly => group.role == GroupRole::Inputs,
+            FieldScope::All => true,
+        })
         .flat_map(|group| &group.fields)
         .collect()
 }

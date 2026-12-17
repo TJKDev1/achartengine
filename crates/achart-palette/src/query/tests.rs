@@ -234,7 +234,7 @@ fn parse_schema_inputs_and_command_arguments_enforce_validation() {
         parse_schema_inputs(
             &schema,
             &[String::from("period=10"), String::from("Period=20")],
-            true,
+            FieldScope::InputsOnly,
         )
         .is_none(),
         "duplicate named assignment rejected"
@@ -247,7 +247,7 @@ fn parse_schema_inputs_and_command_arguments_enforce_validation() {
                 String::from("on"),
                 String::from("extra")
             ],
-            true,
+            FieldScope::InputsOnly,
         )
         .is_none(),
         "too many positional tokens rejected"
@@ -385,7 +385,6 @@ fn parse_setting_query_and_format_setting_value_and_intents() {
         None,
         "wrong name"
     );
-
     assert_eq!(
         format_setting_value(&Setting::Bool(true)),
         "on",
@@ -402,6 +401,38 @@ fn parse_setting_query_and_format_setting_value_and_intents() {
         format_setting_value(&Setting::Str(String::from("ema"))),
         "ema",
         "str"
+    );
+}
+
+#[test]
+fn parse_setting_query_scored_returns_match_tier_and_rejects_substrings() {
+    let schema = all_kinds_schema();
+    let active = schema
+        .fields()
+        .find(|f| f.name == "active")
+        .expect("active");
+    assert_eq!(
+        parse_setting_query(active, "hair off", &["crosshair"], None),
+        None,
+        "mid-word substring does not trigger setting-with-value parse"
+    );
+    assert_eq!(
+        parse_setting_query(active, "\"\" off", &["crosshair"], None),
+        None,
+        "empty quoted setting name returns None"
+    );
+    let exact = parse_setting_query_scored(active, "crosshair off", &["Crosshair"], None)
+        .expect("exact setting parse");
+    let prefix = parse_setting_query_scored(active, "cross off", &["Crosshair"], None)
+        .expect("prefix setting parse");
+    let word = parse_setting_query_scored(active, "crosshair off", &["Show crosshair"], None)
+        .expect("word-start setting parse");
+    assert_eq!(exact.0.tier, MatchTier::Exact, "exact setting name tier");
+    assert_eq!(prefix.0.tier, MatchTier::Prefix, "prefix setting name tier");
+    assert_eq!(
+        word.0.tier,
+        MatchTier::WordStart,
+        "word-start setting name tier"
     );
 }
 

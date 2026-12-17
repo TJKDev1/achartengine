@@ -18,7 +18,7 @@ use achart_draw::{Command, Point, Rect};
 use achart_ui::Rows as _;
 
 use super::*;
-use crate::history::{History, RowId};
+use crate::history::{History, RowId, Sensitivity};
 use crate::plan::{PlanEnvironment, PlanPlugin};
 use crate::query::NoIntents;
 use crate::routing::AskSharing;
@@ -122,7 +122,11 @@ fn click_label(
     label: &str,
 ) -> PaletteResponse {
     let frame = palette.draw(area, draw);
-    let node = find_label(frame.semantic.as_ref().expect("sem"), label).expect("label present");
+    let node = find_label(
+        frame.semantic.as_ref().expect("semantic tree present"),
+        label,
+    )
+    .expect("label present");
     let (x, y) = (
         node.rect.x + node.rect.width * 0.5,
         node.rect.y + node.rect.height * 0.5,
@@ -182,7 +186,7 @@ fn palette_rect_positions_centred_and_anchored() {
     );
     assert!(
         (c.width - 560.0).abs() < 0.01 && (c.height - 440.0).abs() < 0.01,
-        "size"
+        "centred box uses preferred width and height"
     );
 
     let anchor = Some(Rect {
@@ -220,7 +224,7 @@ fn palette_rect_clamps_small_and_tiny_windows() {
     let clamped = palette_rect(p_small, style.width, style.max_height, 16.0);
     assert!(
         (clamped.width - 368.0).abs() < 0.01 && (clamped.height - 268.0).abs() < 0.01,
-        "margin"
+        "small window shrinks box by double margin"
     );
     assert!(
         clamped.x >= 0.0 && clamped.x + clamped.width <= 400.0,
@@ -256,41 +260,38 @@ fn search_prefix_and_backspace_scope_transitions() {
     let history = History::new();
     let ctx = qctx(&sources, &history, 1_000);
     let theme = dark_theme();
-    let draw = DrawContext {
-        theme: &theme,
-        measure: &HalfEm,
-    };
+    let draw = draw_ctx(&theme);
 
     let mut palette = Palette::new();
     assert!(
         !palette.is_open() && palette.draw(placement(), &draw).commands.is_empty(),
-        "closed"
+        "closed palette draws no commands"
     );
     palette.open(None, &ctx);
     let frame = palette.draw(placement(), &draw);
     assert!(
         !frame.commands.is_empty() && frame.text_area.is_some(),
-        "open draws"
+        "open palette draws surface and focused text area"
     );
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
     assert!(
-        find_role(frame.semantic.as_ref().expect("sem"), Role::TextField).is_some(),
-        "TextField"
+        find_role(sem, Role::TextField).is_some(),
+        "open palette exposes a TextField semantic node"
     );
     assert!(
         palette
             .input(&named_key(NamedKey::Enter), &ctx, &draw)
             .effects
             .is_empty(),
-        "empty Enter"
+        "empty Enter runs nothing"
     );
 
     let prefix = commit(&mut palette, ">", &ctx, &draw);
     assert_eq!(
-        palette.scope(),
-        Some(Scope::Commands),
-        "`>` selects Commands"
+        (palette.scope(), palette.query()),
+        (Some(Scope::Commands), ""),
+        "`>` selects Commands and strips prefix"
     );
-    assert_eq!(palette.query(), "", "prefix stripped");
     let changed = PaletteEffect::QueryChanged {
         scope: Some(Scope::Commands),
         query: String::new(),
@@ -374,7 +375,11 @@ fn pointer_click_guard_turn_off_banner_and_row_activation() {
     drop(palette.draw(placement(), &draw));
     drop(commit(&mut palette, "reset", &ctx, &draw));
     let frame = palette.draw(placement(), &draw);
-    let row = find_label(frame.semantic.as_ref().expect("sem"), "Reset View").expect("row");
+    let row = find_label(
+        frame.semantic.as_ref().expect("semantic tree present"),
+        "Reset View",
+    )
+    .expect("Reset View row present");
     let (rx, ry) = (
         row.rect.x + row.rect.width * 0.5,
         row.rect.y + row.rect.height * 0.5,
@@ -402,7 +407,7 @@ fn pointer_click_guard_turn_off_banner_and_row_activation() {
     };
     assert!(
         clicked.effects.contains(&PaletteEffect::Activate(act)) && !palette.is_open(),
-        "activates"
+        "clicking row activates command and closes palette"
     );
 }
 
@@ -476,14 +481,14 @@ fn enter_wait_resolves_on_catalog_answer_escape_or_deadline() {
             .input(&named_key(NamedKey::Enter), &ctx0, &draw)
             .effects
             .is_empty(),
-        "waits"
+        "Enter waits while catalog is pending"
     );
     assert!(palette.is_waiting_for_catalogs(), "waiting active");
     assert!(
         palette
             .catalog_answered("cat.slow", &ctx0)
             .contains(&PaletteEffect::Close),
-        "answer"
+        "last pending catalog answering fires top row and closes palette"
     );
 
     palette.open(None, &ctx0);
@@ -503,7 +508,7 @@ fn enter_wait_resolves_on_catalog_answer_escape_or_deadline() {
     let esc = palette.input(&named_key(NamedKey::Escape), &ctx0, &draw);
     assert!(
         esc.used && esc.redraw && palette.is_open() && !palette.is_waiting_for_catalogs(),
-        "cancels"
+        "pressed Escape cancels catalog wait while keeping palette open"
     );
 
     drop(palette.input(&named_key(NamedKey::Enter), &ctx0, &draw));
@@ -632,7 +637,7 @@ fn non_contained_add_form_skips_preview_and_escape_returns_to_search() {
     let back = palette.input(&named_key(NamedKey::Escape), &ctx, &draw);
     assert!(
         matches!(palette.level(), PaletteLevel::Search) && back.effects.is_empty(),
-        "Escape"
+        "Escape leaves non-contained form and returns to search"
     );
 }
 
@@ -667,7 +672,7 @@ fn ask_session_problem_follow_up_and_reopen_thread() {
             submit.effects.as_slice(),
             [PaletteEffect::SubmitAsk { thread: 1, .. }]
         ),
-        "t1"
+        "first Ask submission starts conversation thread 1"
     );
 
     let prob = AskAnswer::Problem {
@@ -688,7 +693,7 @@ fn ask_session_problem_follow_up_and_reopen_thread() {
             follow.effects.as_slice(),
             [PaletteEffect::SubmitAsk { thread: 1, .. }]
         ),
-        "same"
+        "follow-up reuses conversation thread 1 while palette stays open"
     );
 
     palette.open(Some(Scope::Ask), &ctx);
@@ -822,7 +827,7 @@ fn frame_geometry_and_clip_inset_match_theme_padding() {
     let ta = frame.text_area.expect("text_area present");
     assert!(
         ta.field.x >= frame.rect.x + pad && ta.field.x < frame.rect.x + frame.rect.width,
-        "x"
+        "focused text field horizontal position stays inside padded palette bounds"
     );
     assert!(
         (ta.field.y - (frame.rect.y + pad)).abs() < 8.0,
@@ -886,7 +891,7 @@ fn close_and_external_edit_abandon_active_preview_only_when_active() {
     assert_eq!(
         palette.before_external_edit(),
         vec![PaletteEffect::AbandonPreview],
-        "abandons"
+        "external edit abandons active form preview"
     );
     assert_eq!(
         palette.close(),
@@ -917,10 +922,10 @@ fn arrow_and_page_navigation_wrap_and_clamp_selection() {
         assert!(
             history.record(
                 &RowId::app_command(&format!("c.{i}")),
-                false,
+                Sensitivity::Normal,
                 Timestamp(100 + i)
             ),
-            "rec"
+            "history records sample command for navigation test"
         );
     }
     let sources = Sources {
@@ -940,7 +945,7 @@ fn arrow_and_page_navigation_wrap_and_clamp_selection() {
     let up = palette.input(&named_key(NamedKey::ArrowUp), &ctx, &draw);
     assert!(
         up.used && up.redraw && palette.selected_index() == Some(3),
-        "Up"
+        "ArrowUp from unselected wraps to last row"
     );
     let dn = palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw);
     assert!(
@@ -1015,8 +1020,12 @@ fn backspace_scope_guard_and_sensitive_footer() {
     drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
     let sens_f = palette.draw(placement(), &draw);
     assert!(
-        find_label(sens_f.semantic.as_ref().expect("sem"), "Sensitive command").is_some(),
-        "footer"
+        find_label(
+            sens_f.semantic.as_ref().expect("semantic tree present"),
+            "Sensitive command"
+        )
+        .is_some(),
+        "sensitive command footer warning is shown when selected"
     );
 }
 
@@ -1043,12 +1052,16 @@ fn wait_footer_and_wait_cancelling_key_distinction() {
     let w_enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
     assert!(
         w_enter.used && w_enter.redraw && palette.is_waiting_for_catalogs(),
-        "wait"
+        "Enter enters catalog wait when pending catalogs exist"
     );
     let wf = palette.draw(placement(), &draw);
     assert!(
-        find_label(wf.semantic.as_ref().expect("sem"), "Waiting for sources").is_some(),
-        "footer"
+        find_label(
+            wf.semantic.as_ref().expect("semantic tree present"),
+            "Waiting for sources"
+        )
+        .is_some(),
+        "waiting footer notice is displayed while catalogs load"
     );
     drop(palette.input(&key_press(KeyName::Other), &ctx, &draw));
     assert!(
@@ -1098,7 +1111,7 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
     drop(palette.draw(placement(), &draw));
     drop(commit(&mut palette, "grid", &ctx, &draw));
     let frame = palette.draw(placement(), &draw);
-    let sem = frame.semantic.as_ref().expect("sem");
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
     let has_toggle = find_label(sem, "✓ Grid Toggle [G]").is_some();
     let has_hint = find_label(sem, "Grid Ind — Configure inputs").is_some();
     assert!(has_toggle && has_hint, "formatted toggle, shortcut, hint");
@@ -1119,7 +1132,7 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
     );
     assert!(
         palette.input(&sec, &ctx, &draw).used && palette.is_open(),
-        "sec"
+        "secondary click inside palette is consumed without closing"
     );
     let btn = click_label(&mut palette, placement(), &ctx, &draw, "Grid Toggle");
     let act = PaletteAction::RunAppCommand {
@@ -1128,7 +1141,7 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
     };
     assert!(
         btn.effects.contains(&PaletteEffect::Activate(act)),
-        "activates"
+        "clicking multi-group row button activates command"
     );
 }
 
@@ -1188,12 +1201,12 @@ fn far_anchor_single_group_list_and_touch_translate_coords() {
     drop(palette.draw(far, &draw));
     drop(commit(&mut palette, "grid", &ctx, &draw));
     let f2 = palette.draw(far, &draw);
-    let sem2 = f2.semantic.as_ref().expect("sem");
+    let sem2 = f2.semantic.as_ref().expect("semantic tree present");
     assert!(
         find_role(sem2, Role::List).is_some(),
         "single group renders List"
     );
-    let r2 = find_label(sem2, "Grid Toggle").expect("row");
+    let r2 = find_label(sem2, "Grid Toggle").expect("Grid Toggle row present");
     let pt = Point::new(
         r2.rect.x + r2.rect.width * 0.5,
         r2.rect.y + r2.rect.height * 0.5,
@@ -1217,7 +1230,7 @@ fn far_anchor_single_group_list_and_touch_translate_coords() {
     let tap = palette.input(&ended, &ctx, &draw);
     assert!(
         tap.used && tap.effects.contains(&PaletteEffect::Close),
-        "touch"
+        "touch press and release on row activates and closes palette"
     );
 }
 
@@ -1264,7 +1277,11 @@ fn far_anchor_wheel_scrolls_overflowing_scroll_area() {
     drop(small.draw(far, &draw));
     drop(commit(&mut small, "grid", &ctx, &draw));
     let f3 = small.draw(far, &draw);
-    let sc = find_role(f3.semantic.as_ref().expect("sem"), Role::ScrollArea).expect("scroll");
+    let sc = find_role(
+        f3.semantic.as_ref().expect("semantic tree present"),
+        Role::ScrollArea,
+    )
+    .expect("ScrollArea present");
     let wpt = Point::new(
         sc.rect.x + sc.rect.width * 0.5,
         sc.rect.y + sc.rect.height * 0.5,
@@ -1313,10 +1330,14 @@ fn app_command_form_validates_and_submits_arguments() {
     assert!(enter.used && enter.redraw, "enters app form");
     assert!(
         matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Second App"),
-        "title"
+        "app command form displays command title"
     );
     let ff = palette.draw(placement(), &draw);
-    let sc = find_role(ff.semantic.as_ref().expect("sem"), Role::ScrollArea).expect("scroll");
+    let sc = find_role(
+        ff.semantic.as_ref().expect("semantic tree present"),
+        Role::ScrollArea,
+    )
+    .expect("form ScrollArea present");
     assert!(sc.rect.height > 200.0, "form scroll height");
     drop(palette.input(&key_press(KeyName::Other), &ctx, &draw));
     assert!(
@@ -1365,7 +1386,7 @@ fn plugin_command_form_matches_owner_and_submits_arguments() {
     drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
     assert!(
         matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Plug Execute"),
-        "title"
+        "plugin command form displays command title"
     );
     let run = click_label(&mut palette, placement(), &ctx, &draw, "Run");
     let matched = run.effects.iter().any(|e| {
@@ -1425,6 +1446,636 @@ fn ask_second_provider_timeout_and_plan_place_edit() {
     for btn in ["Edit", "Price pane", "Update step"] {
         drop(click_label(&mut palette, placement(), &ctx, &draw, btn));
     }
-    let updated = matches!(palette.level(), PaletteLevel::Ask(s) if s.plan.as_ref().expect("p").steps[0].title.contains("price pane"));
+    let updated = matches!(palette.level(), PaletteLevel::Ask(s) if s.plan.as_ref().expect("checked plan present").steps[0].title.contains("price pane"));
     assert!(updated, "edited Add step updates title");
+}
+
+#[test]
+fn ask_enter_matches_sorted_displayed_top_provider_not_unsorted_first() {
+    let mut online_newer = ask_provider(
+        "ai.online",
+        "OnlineAI",
+        vec![Permission::UserHosts],
+        AskSharing::Chart,
+    );
+    online_newer.installed_at = Timestamp(50);
+    let mut local_older = ask_provider("ai.local", "LocalAI", vec![], AskSharing::Chart);
+    local_older.installed_at = Timestamp(10);
+    // Online provider is listed first in the unsorted input slice, yet older local provider sorts first.
+    let asks = vec![online_newer, local_older];
+    let sources = Sources {
+        ask_providers: &asks,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Ask), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "explain volume", &ctx, &draw));
+    assert_eq!(
+        palette.rows()[0].id,
+        RowId::ask("ai.local"),
+        "older local Ask provider is displayed at row 0"
+    );
+    let submit = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        matches!(
+            submit.effects.as_slice(),
+            [PaletteEffect::SubmitAsk { plugin, .. }] if plugin == "ai.local"
+        ),
+        "pressing Enter submits to the displayed top Ask provider instead of unsorted ask_providers[0]"
+    );
+}
+
+fn label_center(frame: &PaletteFrame, label: &str) -> (f32, f32) {
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    let node = find_label(sem, label).expect("label present");
+    (
+        node.rect.x + node.rect.width * 0.5,
+        node.rect.y + node.rect.height * 0.5,
+    )
+}
+
+#[test]
+fn single_group_list_drag_off_cancels_activation() {
+    let cmds = vec![
+        app_cmd("cmd.grid_a", "Grid Alpha"),
+        app_cmd("cmd.grid_b", "Grid Beta"),
+    ];
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let pt_a = label_center(&frame, "Grid Alpha");
+    let pt_b = label_center(&frame, "Grid Beta");
+
+    drop(palette.input(
+        &pointer(PointerAction::Pressed(MouseButton::Primary), pt_a.0, pt_a.1),
+        &ctx,
+        &draw,
+    ));
+    let dragged = palette.input(
+        &pointer(
+            PointerAction::Released(MouseButton::Primary),
+            pt_b.0,
+            pt_b.1,
+        ),
+        &ctx,
+        &draw,
+    );
+    assert!(
+        dragged.effects.is_empty() && palette.is_open(),
+        "releasing after dragging onto another row cancels activation"
+    );
+
+    // Pressing and releasing row 1 (Grid Beta) activates Grid Beta, verifying exact row lookup.
+    drop(palette.input(
+        &pointer(PointerAction::Pressed(MouseButton::Primary), pt_b.0, pt_b.1),
+        &ctx,
+        &draw,
+    ));
+    let activated_b = palette.input(
+        &pointer(
+            PointerAction::Released(MouseButton::Primary),
+            pt_b.0,
+            pt_b.1,
+        ),
+        &ctx,
+        &draw,
+    );
+    let expected_b = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.grid_b"),
+        arguments: None,
+    });
+    assert!(
+        activated_b.effects.contains(&expected_b) && !palette.is_open(),
+        "pressing and releasing second list row activates that specific row"
+    );
+}
+
+#[test]
+fn single_group_list_refresh_while_pressed_resolves_by_row_id() {
+    let initial_cmds = vec![
+        app_cmd("cmd.grid_a", "Grid Alpha"),
+        app_cmd("cmd.grid_b", "Grid Beta"),
+    ];
+    let initial_sources = Sources {
+        app_commands: &initial_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let initial_ctx = qctx(&initial_sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &initial_ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &initial_ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let pt_a = label_center(&frame, "Grid Alpha");
+
+    drop(palette.input(
+        &pointer(PointerAction::Pressed(MouseButton::Primary), pt_a.0, pt_a.1),
+        &initial_ctx,
+        &draw,
+    ));
+    let shifted_cmds = vec![
+        app_cmd("cmd.grid_exact", "grid"),
+        app_cmd("cmd.grid_a", "Grid Alpha"),
+        app_cmd("cmd.grid_b", "Grid Beta"),
+    ];
+    let shifted_sources = Sources {
+        app_commands: &shifted_cmds,
+        ..Sources::default()
+    };
+    let shifted_ctx = qctx(&shifted_sources, &history, 100);
+    palette.refresh(&shifted_ctx);
+    assert_eq!(
+        (palette.rows()[0].id.as_str(), palette.rows()[1].id.as_str()),
+        ("cmd:app:cmd.grid_exact", "cmd:app:cmd.grid_a"),
+        "refresh prepended exact match and shifted pressed row to index 1"
+    );
+    let released = palette.input(
+        &pointer(
+            PointerAction::Released(MouseButton::Primary),
+            pt_a.0,
+            pt_a.1,
+        ),
+        &shifted_ctx,
+        &draw,
+    );
+    let expected = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.grid_a"),
+        arguments: None,
+    });
+    assert!(
+        released.effects.contains(&expected),
+        "release after refresh activates the originally pressed RowId rather than index 0"
+    );
+}
+
+#[test]
+fn non_contained_add_form_confirms_immediately_on_enter() {
+    let adds = vec![add_plugin(
+        "net.sig",
+        "NetSignal",
+        vec![Permission::UserHosts],
+        PanePlace::Price,
+    )];
+    let sources = Sources {
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Add), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "netsignal", &ctx, &draw));
+    let opened = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        opened.effects.is_empty() && matches!(palette.level(), PaletteLevel::Form { .. }),
+        "first Enter opens non-contained Add form without preview"
+    );
+    let confirmed = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    let added = confirmed.effects.iter().any(|e| {
+        matches!(
+            e,
+            PaletteEffect::Activate(PaletteAction::AddPlugin { plugin, .. }) if plugin == "net.sig"
+        )
+    });
+    assert!(
+        added && !palette.is_open(),
+        "pressing Enter immediately in Form confirms non-contained Add and closes palette"
+    );
+}
+
+fn choice_only_schema() -> achart_abi::settings_schema::SettingsSchema {
+    achart_abi::settings_schema::SettingsSchema {
+        version: 1,
+        groups: vec![achart_abi::settings_schema::Group {
+            label: String::from("Inputs"),
+            role: achart_abi::settings_schema::GroupRole::Inputs,
+            fields: vec![crate::test_support::field(
+                "mode",
+                "Mode",
+                achart_abi::settings_schema::FieldKind::Choice {
+                    default: String::from("sma"),
+                    options: vec![
+                        achart_abi::settings_schema::Choice {
+                            value: String::from("sma"),
+                            label: String::from("Simple"),
+                        },
+                        achart_abi::settings_schema::Choice {
+                            value: String::from("ema"),
+                            label: String::from("Exponential"),
+                        },
+                    ],
+                },
+            )],
+        }],
+        presets: Vec::new(),
+        steps: Vec::new(),
+    }
+}
+
+#[test]
+fn form_enter_respects_ime_preedit_and_dropdown_focus() {
+    let app_cmds = vec![
+        AppCommand {
+            command: command_with("cmd.note", "Set Note", CommandFlags::default())
+                .with_parameters(crate::test_support::note_schema()),
+            shortcut: None,
+            toggled_on: None,
+        },
+        AppCommand {
+            command: command_with("cmd.choice", "Pick Mode", CommandFlags::default())
+                .with_parameters(choice_only_schema()),
+            shortcut: None,
+            toggled_on: None,
+        },
+    ];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "set note", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    drop(palette.draw(placement(), &draw));
+    let pre = TextEvent::Preedit {
+        text: String::from("あ"),
+        cursor: Some((3, 3)),
+    };
+    drop(palette.text(&pre, &ctx, &draw));
+    let during_ime = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        during_ime.effects.is_empty() && matches!(palette.level(), PaletteLevel::Form { .. }),
+        "Enter during IME preedit keeps Form open without submitting"
+    );
+
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "pick mode", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    drop(palette.draw(placement(), &draw));
+    let dropdown_enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        dropdown_enter.effects.is_empty() && matches!(palette.level(), PaletteLevel::Form { .. }),
+        "Enter on focused Dropdown opens options rather than confirming the Form"
+    );
+}
+
+fn empty_and_bool_param_commands() -> Vec<AppCommand> {
+    let empty_schema = achart_abi::settings_schema::SettingsSchema {
+        version: 1,
+        groups: Vec::new(),
+        presets: Vec::new(),
+        steps: Vec::new(),
+    };
+    let bool_schema = achart_abi::settings_schema::SettingsSchema {
+        version: 1,
+        groups: vec![achart_abi::settings_schema::Group {
+            label: String::from("Inputs"),
+            role: achart_abi::settings_schema::GroupRole::Inputs,
+            fields: vec![crate::test_support::field(
+                "smooth",
+                "Smooth",
+                achart_abi::settings_schema::FieldKind::Bool { default: true },
+            )],
+        }],
+        presets: Vec::new(),
+        steps: Vec::new(),
+    };
+    vec![
+        AppCommand {
+            command: command_with("cmd.empty", "Empty Params", CommandFlags::default())
+                .with_parameters(empty_schema),
+            shortcut: None,
+            toggled_on: None,
+        },
+        AppCommand {
+            command: command_with("cmd.toggle", "Bool Params", CommandFlags::default())
+                .with_parameters(bool_schema),
+            shortcut: None,
+            toggled_on: None,
+        },
+    ]
+}
+
+#[test]
+fn empty_and_checkbox_command_forms_confirm_immediately_on_enter() {
+    let app_cmds = empty_and_bool_param_commands();
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    for (query, cmd_id, msg) in [
+        (
+            "empty params",
+            "cmd.empty",
+            "Enter on zero-field Form activates focused submit button",
+        ),
+        (
+            "bool params",
+            "cmd.toggle",
+            "Enter on Checkbox-focused Form confirms when widget leaves Enter unused",
+        ),
+    ] {
+        palette.open(Some(Scope::Commands), &ctx);
+        drop(palette.draw(placement(), &draw));
+        drop(commit(&mut palette, query, &ctx, &draw));
+        drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+        let run = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+        assert!(
+            run.effects.iter().any(|e| matches!(
+                e,
+                PaletteEffect::Activate(PaletteAction::RunAppCommand { command, .. }) if command == cmd_id
+            )),
+            "{msg}"
+        );
+    }
+}
+
+fn open_note_plan_step_editor(ctx: &QueryContext<'_>, draw: &DrawContext<'_>) -> Palette {
+    let plan_plugins = vec![PlanPlugin {
+        id: String::from("achart.note"),
+        name: String::from("Note"),
+        manifest: manifest_with("achart.note", vec![]),
+        schema: crate::test_support::note_schema(),
+    }];
+    let env = PlanEnvironment {
+        app_commands: &[],
+        plugins: &plan_plugins,
+        chart_nodes: &[],
+    };
+    let answer = AskAnswer::Answer {
+        text: String::from("Adding note."),
+        plan: Some(vec![PlanStep::Add {
+            plugin: String::from("achart.note"),
+            inputs: Settings::new().with("note", Setting::Str(String::from("ok"))),
+            place: PanePlace::New,
+        }]),
+    };
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Ask), ctx);
+    drop(palette.draw(placement(), draw));
+    drop(commit(&mut palette, "add note", ctx, draw));
+    drop(palette.input(&named_key(NamedKey::Enter), ctx, draw));
+    palette.receive_ask_answer(answer, &env);
+    drop(click_label(&mut palette, placement(), ctx, draw, "Edit"));
+    palette
+}
+
+#[test]
+fn editing_plan_add_step_surfaces_size_and_rejection_errors_instead_of_dropping_edit() {
+    let mut note_plugin = add_plugin("achart.note", "Note", vec![], PanePlace::New);
+    note_plugin.schema = crate::test_support::note_schema();
+    let adds = vec![note_plugin];
+    let asks = vec![ask_provider("ai.a", "Analyst", vec![], AskSharing::Chart)];
+    let sources = Sources {
+        add_plugins: &adds,
+        ask_providers: &asks,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = open_note_plan_step_editor(&ctx, &draw);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, &"z".repeat(1020), &ctx, &draw));
+    drop(click_label(
+        &mut palette,
+        placement(),
+        &ctx,
+        &draw,
+        "Update step",
+    ));
+    assert!(
+        matches!(palette.level(), PaletteLevel::Form { state, .. } if state.error.is_some()),
+        "oversized PlanAddStep edit stays in Form with a size error instead of silently dropping"
+    );
+
+    let empty_sources = Sources {
+        ask_providers: &asks,
+        ..Sources::default()
+    };
+    let empty_ctx = qctx(&empty_sources, &history, 100);
+    let mut palette2 = open_note_plan_step_editor(&ctx, &draw);
+    drop(click_label(
+        &mut palette2,
+        placement(),
+        &empty_ctx,
+        &draw,
+        "Update step",
+    ));
+    assert!(
+        matches!(
+            palette2.level(),
+            PaletteLevel::Form { state, .. } if state.error.as_deref() == Some("Not installed")
+        ),
+        "rejected PlanAddStep update stays in Form with the rejection reason"
+    );
+}
+
+fn focus_test_providers() -> Vec<SearchProvider> {
+    let mk = |id, name, ts, sayt, status| SearchProvider {
+        plugin_id: String::from(id),
+        name: String::from(name),
+        manifest: manifest_with(id, vec![Permission::UserHosts]),
+        bundled: false,
+        installed_at: Timestamp(ts),
+        commands: vec![],
+        search_as_you_type: sayt,
+        status,
+    };
+    vec![
+        mk("net.sayt", "LiveWeb", 10, true, ProviderStatus::Idle),
+        mk("net.manual", "ManualWeb", 20, false, ProviderStatus::Idle),
+        mk(
+            "net.retry",
+            "FlakyWeb",
+            30,
+            false,
+            ProviderStatus::Problem {
+                problem: Problem::Unavailable,
+                message: String::from("Offline"),
+            },
+        ),
+    ]
+}
+
+#[test]
+fn clicking_controls_restores_search_box_focus_for_typing() {
+    let app_cmds = vec![app_cmd("cmd.alpha", "Alpha")];
+    let providers = focus_test_providers();
+    let sources = Sources {
+        app_commands: &app_cmds,
+        search_providers: &providers,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+    let area = placement();
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(area, &draw));
+    drop(click_label(&mut palette, area, &ctx, &draw, "Commands"));
+    assert_eq!(palette.scope(), None, "clicking scope badge clears scope");
+    drop(commit(&mut palette, "a", &ctx, &draw));
+    assert_eq!(palette.query(), "a", "typing after ClearScope works");
+
+    drop(click_label(&mut palette, area, &ctx, &draw, "Turn off"));
+    drop(commit(&mut palette, "l", &ctx, &draw));
+    assert_eq!(palette.query(), "al", "typing after Turn off works");
+
+    let manual = click_label(&mut palette, area, &ctx, &draw, "Search ManualWeb");
+    assert!(
+        manual.effects.iter().any(|e| matches!(
+            e,
+            PaletteEffect::Activate(PaletteAction::SearchProviderOnce { .. })
+        )),
+        "clicking Search ManualWeb emits SearchProviderOnce"
+    );
+    drop(commit(&mut palette, "p", &ctx, &draw));
+    assert_eq!(palette.query(), "alp", "typing after Search works");
+
+    let retry = click_label(&mut palette, area, &ctx, &draw, "FlakyWeb unavailable");
+    assert!(
+        retry.effects.iter().any(|e| matches!(
+            e,
+            PaletteEffect::Activate(PaletteAction::RetryProvider { .. })
+        )),
+        "clicking unavailable provider row emits RetryProvider"
+    );
+    drop(commit(&mut palette, "ha", &ctx, &draw));
+    assert_eq!(palette.query(), "alpha", "typing after Retry works");
+}
+
+#[test]
+fn palette_rect_treats_non_finite_anchor_fields_as_unanchored() {
+    let style = PaletteStyle::default();
+    let centred = palette_rect(
+        Placement {
+            window_width: 1000.0,
+            window_height: 800.0,
+            anchor: None,
+        },
+        style.width,
+        style.max_height,
+        16.0,
+    );
+    let bad_anchors = [
+        Rect {
+            x: f32::NAN,
+            y: 40.0,
+            width: 80.0,
+            height: 20.0,
+        },
+        Rect {
+            x: 40.0,
+            y: f32::INFINITY,
+            width: 80.0,
+            height: 20.0,
+        },
+        Rect {
+            x: 40.0,
+            y: 40.0,
+            width: f32::NEG_INFINITY,
+            height: 20.0,
+        },
+        Rect {
+            x: 40.0,
+            y: 40.0,
+            width: 80.0,
+            height: f32::NAN,
+        },
+    ];
+    for anchor in bad_anchors {
+        let actual = palette_rect(
+            Placement {
+                window_width: 1000.0,
+                window_height: 800.0,
+                anchor: Some(anchor),
+            },
+            style.width,
+            style.max_height,
+            16.0,
+        );
+        assert_eq!(
+            actual, centred,
+            "non-finite anchor field falls back to centred placement"
+        );
+    }
+}
+
+#[test]
+fn interleaved_unscoped_matches_render_each_group_heading_once() {
+    let app_cmds = vec![
+        app_cmd("cmd.alpha", "Alpha"),
+        app_cmd("cmd.beta_alpha", "Beta Alpha"),
+    ];
+    let adds = vec![add_plugin(
+        "achart.alpha_band",
+        "Alpha Band",
+        vec![],
+        PanePlace::Price,
+    )];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "alpha", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    assert_eq!(
+        (count_label(sem, "Commands"), count_label(sem, "Add")),
+        (1, 1),
+        "each group heading renders exactly once even when match tiers interleave"
+    );
 }

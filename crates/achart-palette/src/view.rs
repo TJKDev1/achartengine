@@ -206,15 +206,20 @@ pub enum PaletteLevel {
 }
 
 /// Post-open pointer/touch press tracking for ADR 0075's click guard.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) enum PressState {
     /// No active press started inside the palette after it opened.
     #[default]
     Idle,
     /// A press went down inside the palette box (not on a list row).
     Inside,
-    /// A press went down on list row `index` inside the palette box.
-    Row(usize),
+    /// A press went down on a single-group list row, keeping its row id and window rectangle.
+    Row {
+        /// Stable row identifier resolved on release so refreshes never fire a shifted row.
+        id: RowId,
+        /// Pressed row rectangle in window pixels; release must remain inside it to activate.
+        rect: Rect,
+    },
 }
 
 /// Whether an input method is actively composing preedit text in a palette field.
@@ -570,7 +575,13 @@ pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margi
     let height = box_height
         .max(0.0)
         .min(if usable_h > 0.0 { usable_h } else { win_h });
-    let (raw_x, raw_y) = match placement.anchor {
+    let finite_anchor = placement.anchor.filter(|anchor| {
+        anchor.x.is_finite()
+            && anchor.y.is_finite()
+            && anchor.width.is_finite()
+            && anchor.height.is_finite()
+    });
+    let (raw_x, raw_y) = match finite_anchor {
         Some(anchor) => (anchor.x, anchor.y + anchor.height + (margin / 2.0).min(8.0)),
         None => ((win_w - width) / 2.0, margin),
     };

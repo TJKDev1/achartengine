@@ -38,7 +38,7 @@ pub(crate) mod test_support;
 pub use form::{FormState, FormTarget};
 pub use history::{
     DecodedHistory, HISTORY_FORMAT_VERSION, History, HistoryEntry, HistoryError, HistoryWarning,
-    MAX_HISTORY_ENTRIES, RowId, frecency_score,
+    MAX_HISTORY_ENTRIES, RowId, Sensitivity, frecency_score,
 };
 pub use plan::{
     CheckedPlan, CheckedStep, PlanEnvironment, PlanNode, PlanPlugin, StepRejection, StepStatus,
@@ -49,7 +49,7 @@ pub use policy::{
     is_sensitive_plugin,
 };
 pub use query::{
-    IntentContext, IntentRow, Intents, NoIntents, ParsedAdd, find_timeframe_index,
+    FieldScope, IntentContext, IntentRow, Intents, NoIntents, ParsedAdd, find_timeframe_index,
     format_setting_value, parse_add_inputs, parse_command_arguments, parse_schema_inputs,
     parse_setting_query, parse_setting_value, parse_symbol_timeframe, split_words,
 };
@@ -58,10 +58,11 @@ pub use rank::{
     match_candidate, match_text,
 };
 pub use routing::{
-    ASK_BUDGET_NANOS, AskSharing, BuiltAskRequest, CATALOG_WAIT_TIMEOUT_NANOS, CatalogRoute,
-    ChartNodeSnapshot, ChartSnapshot, MAX_LOCAL_SYMBOL_WORD_BYTES, SEARCH_BUDGET_NANOS,
-    SearchRoute, ask_disclosure, build_ask_request, extract_symbol_word, route_catalog,
-    route_search_provider, rows_blocked_by_licence, shows_sent_to_banner, truncate_utf8,
+    ASK_BUDGET_NANOS, AskDisclosure, AskSharing, BuiltAskRequest, CATALOG_WAIT_TIMEOUT_NANOS,
+    CatalogRoute, ChartNodeSnapshot, ChartSnapshot, MAX_LOCAL_SYMBOL_WORD_BYTES,
+    SEARCH_BUDGET_NANOS, SearchRoute, ask_disclosure, build_ask_request, extract_symbol_word,
+    preview_ask_disclosure, route_catalog, route_search_provider, rows_blocked_by_licence,
+    shows_sent_to_banner, truncate_utf8,
 };
 pub use rows::{
     AddPlugin, AppCommand, AskProvider, BuiltRows, CatalogEntry, CommandOwner, PaletteAction,
@@ -75,4 +76,7 @@ pub use view::{
     AskSession, DrawContext, Palette, PaletteEffect, PaletteFrame, PaletteLevel, PaletteResponse,
     PaletteStyle, Placement, palette_rect,
 };
-pub use wait::{CatalogWait, EnterDecision, EnterWait, WaitResolution, catalog_queries};
+pub use wait::{
+    CatalogWait, EnterDecision, EnterWait, QueryState, SelectionState, WaitResolution,
+    catalog_queries,
+};

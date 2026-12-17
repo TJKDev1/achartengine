@@ -10,21 +10,31 @@ use achart_draw::input::{
     Button as MouseButton, Input, Key as KeyName, KeyEvent, KeyState, NamedKey, PointerAction,
     PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelEvent,
 };
+use achart_draw::semantic::{Node as SemanticNode, Role as SemanticRole};
 use achart_draw::theme::Lengths;
 use achart_draw::{Point, Rect};
+use achart_ui::{Area, Key};
 
 use crate::form::{FormMessage, FormState, FormTarget};
+use crate::history::RowId;
 use crate::plan::{PlanEnvironment, PlanPlugin};
 use crate::policy::is_contained;
 use crate::rows::{CommandOwner, PaletteAction, QueryContext};
 use crate::scope::parse_scope;
-use crate::wait::EnterDecision;
+use crate::wait::{EnterDecision, QueryState, SelectionState};
 
 use super::tree::{UiMessage, build_tree};
 use super::{
     AskSession, DrawContext, FOLLOWUP_FIELD, ImeState, PALETTE_LIST, Palette, PaletteEffect,
     PaletteLevel, PaletteResponse, PressState, QUERY_FIELD,
 };
+
+/// Whether a UI dispatch is handling a primary press/touch-start event.
+#[derive(Clone, Copy)]
+enum DispatchKind<'a> {
+    Normal,
+    Press(&'a DrawContext<'a>),
+}
 
 impl Palette {
     /// Handles a pointer, wheel, keyboard or touch event in window pixels while the palette is
@@ -45,7 +55,9 @@ impl Palette {
         match event {
             Input::Pointer(pointer) => self.handle_pointer(*pointer, ctx, draw),
             Input::Touch(touch) => self.handle_touch(*touch, ctx, draw),
-            Input::Wheel(wheel) => self.dispatch_ui(&self.local_wheel(*wheel), ctx, draw),
+            Input::Wheel(wheel) => {
+                self.dispatch_ui(&self.local_wheel(*wheel), ctx, draw, DispatchKind::Normal)
+            }
             Input::Key(key) => self.handle_key(key, ctx, draw),
         }
     }
@@ -83,7 +95,7 @@ impl Palette {
             let widget_tree = build_tree(&self.state, self.state.inner.height);
             self.ui.text(&widget_tree, event, &lengths, draw.measure)
         };
-        self.apply_ui_response(ui_response, ctx, false)
+        self.apply_ui_response(ui_response, ctx, DispatchKind::Normal)
     }
 
     /// Runs the first eligible row after an Enter wait resolves.
@@ -108,7 +120,7 @@ impl Palette {
                 }
                 self.state.press = PressState::Inside;
                 let local = self.local_pointer(pointer);
-                self.dispatch_ui_press(&local, ctx, draw)
+                self.dispatch_ui(&local, ctx, draw, DispatchKind::Press(draw))
             }
             PointerAction::Pressed(_) => {
                 if !rect_contains(self.state.rect, pointer.point) {
@@ -120,32 +132,24 @@ impl Palette {
                 }
             }
             PointerAction::Released(MouseButton::Primary) => {
-                let previous = core::mem::replace(&mut self.state.press, PressState::Idle);
-                if previous == PressState::Idle {
-                    // Ignore releases whose mouse-down happened before the palette opened.
-                    return PaletteResponse {
-                        used: true,
-                        ..PaletteResponse::default()
-                    };
-                }
                 let local = self.local_pointer(pointer);
-                let mut out = self.dispatch_ui(&local, ctx, draw);
-                if let PressState::Row(index) = previous
-                    && rect_contains(self.state.rect, pointer.point)
-                {
-                    out.effects.extend(self.activate_row_index(index, ctx));
-                    out.redraw = true;
-                }
-                out.used = true;
-                out
+                self.finish_press(pointer.point, &local, ctx, draw)
             }
             PointerAction::Left => {
                 self.state.press = PressState::Idle;
-                self.dispatch_ui(&self.local_pointer(pointer), ctx, draw)
+                self.dispatch_ui(
+                    &self.local_pointer(pointer),
+                    ctx,
+                    draw,
+                    DispatchKind::Normal,
+                )
             }
-            PointerAction::Moved | PointerAction::Released(_) => {
-                self.dispatch_ui(&self.local_pointer(pointer), ctx, draw)
-            }
+            PointerAction::Moved | PointerAction::Released(_) => self.dispatch_ui(
+                &self.local_pointer(pointer),
+                ctx,
+                draw,
+                DispatchKind::Normal,
+            ),
         }
     }
 
@@ -162,33 +166,47 @@ impl Palette {
                 }
                 self.state.press = PressState::Inside;
                 let local = self.local_touch(touch);
-                self.dispatch_ui_press(&local, ctx, draw)
+                self.dispatch_ui(&local, ctx, draw, DispatchKind::Press(draw))
             }
             TouchPhase::Ended => {
-                let previous = core::mem::replace(&mut self.state.press, PressState::Idle);
-                if previous == PressState::Idle {
-                    return PaletteResponse {
-                        used: true,
-                        ..PaletteResponse::default()
-                    };
-                }
                 let local = self.local_touch(touch);
-                let mut out = self.dispatch_ui(&local, ctx, draw);
-                if let PressState::Row(index) = previous
-                    && rect_contains(self.state.rect, touch.point)
-                {
-                    out.effects.extend(self.activate_row_index(index, ctx));
-                    out.redraw = true;
-                }
-                out.used = true;
-                out
+                self.finish_press(touch.point, &local, ctx, draw)
             }
             TouchPhase::Cancelled => {
                 self.state.press = PressState::Idle;
-                self.dispatch_ui(&self.local_touch(touch), ctx, draw)
+                self.dispatch_ui(&self.local_touch(touch), ctx, draw, DispatchKind::Normal)
             }
-            TouchPhase::Moved => self.dispatch_ui(&self.local_touch(touch), ctx, draw),
+            TouchPhase::Moved => {
+                self.dispatch_ui(&self.local_touch(touch), ctx, draw, DispatchKind::Normal)
+            }
         }
+    }
+
+    fn finish_press(
+        &mut self,
+        point: Point,
+        local: &Input,
+        ctx: &QueryContext<'_>,
+        draw: &DrawContext<'_>,
+    ) -> PaletteResponse {
+        let previous = core::mem::replace(&mut self.state.press, PressState::Idle);
+        if previous == PressState::Idle {
+            // Ignore releases whose press happened before the palette opened.
+            return PaletteResponse {
+                used: true,
+                ..PaletteResponse::default()
+            };
+        }
+        let mut out = self.dispatch_ui(local, ctx, draw, DispatchKind::Normal);
+        if let PressState::Row { id, rect } = previous
+            && rect_contains(rect, point)
+            && let Some(index) = self.state.rows.index_of(&id)
+        {
+            out.effects.extend(self.activate_row_index(index, ctx));
+            out.redraw = true;
+        }
+        out.used = true;
+        out
     }
 
     fn handle_key(
@@ -198,7 +216,8 @@ impl Palette {
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
         if event.state == KeyState::Released {
-            let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw);
+            let mut out =
+                self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
             out.used = true;
             return out;
         }
@@ -217,7 +236,8 @@ impl Palette {
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
         if self.state.ime == ImeState::Composing {
-            let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw);
+            let mut out =
+                self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
             out.used = true;
             return out;
         }
@@ -261,7 +281,7 @@ impl Palette {
         if self.state.wait.is_waiting() && is_wait_cancelling_key(event) {
             let _cancelled = self.state.wait.cancel();
         }
-        let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw);
+        let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
         out.used = true;
         out
     }
@@ -282,12 +302,17 @@ impl Palette {
                 ..PaletteResponse::default()
             };
         }
-        let has_query = !self.state.query.trim().is_empty();
-        match self
-            .state
-            .wait
-            .on_enter(ctx.now, self.state.user_moved_selection, has_query)
-        {
+        let selection = if self.state.user_moved_selection {
+            SelectionState::UserMoved
+        } else {
+            SelectionState::Default
+        };
+        let query = if self.state.query.trim().is_empty() {
+            QueryState::Empty
+        } else {
+            QueryState::NonEmpty
+        };
+        match self.state.wait.on_enter(ctx.now, selection, query) {
             EnterDecision::Waiting { .. } => PaletteResponse {
                 used: true,
                 redraw: true,
@@ -316,13 +341,28 @@ impl Palette {
         ctx: &QueryContext<'_>,
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
-        let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw);
-        let escape = matches!(
-            (&event.key, event.state),
-            (KeyName::Named(NamedKey::Escape), KeyState::Pressed)
-        );
-        if escape && !out.used {
+        let pressed_named = if event.state == KeyState::Pressed {
+            match &event.key {
+                KeyName::Named(named) => Some(*named),
+                KeyName::Character(_) | KeyName::Other => None,
+            }
+        } else {
+            None
+        };
+        let form_input_ready = self.state.ime != ImeState::Composing
+            && matches!(
+                &self.state.level,
+                PaletteLevel::Form { state, .. } if state.is_text_or_number_focus(self.ui.focus())
+            );
+        let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
+        if pressed_named == Some(NamedKey::Escape) && !out.used {
             out.effects.extend(self.leave_sublevel());
+            out.redraw = true;
+        } else if pressed_named == Some(NamedKey::Enter)
+            && matches!(self.state.level, PaletteLevel::Form { .. })
+            && (!out.used || form_input_ready)
+        {
+            self.confirm_form(ctx, &mut out.effects);
             out.redraw = true;
         }
         out.used = true;
@@ -358,6 +398,7 @@ impl Palette {
         self.state.user_moved_selection = false;
         self.state.press = PressState::Idle;
         let _cancelled = self.state.wait.cancel();
+        self.ui.set_focus(Some(QUERY_FIELD));
         self.refresh(ctx);
         PaletteResponse {
             effects: vec![PaletteEffect::QueryChanged {
@@ -375,6 +416,7 @@ impl Palette {
         local_event: &Input,
         ctx: &QueryContext<'_>,
         draw: &DrawContext<'_>,
+        kind: DispatchKind<'_>,
     ) -> PaletteResponse {
         let lengths = Lengths::from_theme(draw.theme);
         let ui_response = {
@@ -382,33 +424,18 @@ impl Palette {
             self.ui
                 .input(&widget_tree, local_event, &lengths, draw.measure)
         };
-        self.apply_ui_response(ui_response, ctx, false)
-    }
-
-    fn dispatch_ui_press(
-        &mut self,
-        local_event: &Input,
-        ctx: &QueryContext<'_>,
-        draw: &DrawContext<'_>,
-    ) -> PaletteResponse {
-        let lengths = Lengths::from_theme(draw.theme);
-        let ui_response = {
-            let widget_tree = build_tree(&self.state, self.state.inner.height);
-            self.ui
-                .input(&widget_tree, local_event, &lengths, draw.measure)
-        };
-        self.apply_ui_response(ui_response, ctx, true)
+        self.apply_ui_response(ui_response, ctx, kind)
     }
 
     fn apply_ui_response(
         &mut self,
         response: achart_ui::Response<UiMessage>,
         ctx: &QueryContext<'_>,
-        is_press: bool,
+        kind: DispatchKind<'_>,
     ) -> PaletteResponse {
         let mut effects = Vec::new();
         for message in response.messages {
-            self.apply_message(message, ctx, is_press, &mut effects);
+            self.apply_message(message, ctx, kind, &mut effects);
         }
         PaletteResponse {
             effects,
@@ -423,7 +450,7 @@ impl Palette {
         &mut self,
         message: UiMessage,
         ctx: &QueryContext<'_>,
-        is_press: bool,
+        kind: DispatchKind<'_>,
         effects: &mut Vec<PaletteEffect>,
     ) {
         match message {
@@ -436,11 +463,12 @@ impl Palette {
                 let cleared = self.clear_scope(ctx);
                 effects.extend(cleared.effects);
             }
-            UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, is_press),
+            UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, kind),
             UiMessage::RowButtonActivated(index) => {
                 self.on_row_button_activated(index, ctx, effects);
             }
             UiMessage::DisableSearchAsYouType(plugin) => {
+                self.ui.set_focus(Some(QUERY_FIELD));
                 effects.push(PaletteEffect::DisableSearchAsYouType { plugin });
             }
             UiMessage::Form(form_msg) => self.on_form_message(form_msg, ctx, effects),
@@ -490,15 +518,40 @@ impl Palette {
         });
     }
 
-    fn on_list_row_selected(&mut self, index: usize, is_press: bool) {
+    fn on_list_row_selected(&mut self, index: usize, kind: DispatchKind<'_>) {
         let _cancelled = self.state.wait.cancel();
-        if let Some(row) = self.state.rows.get(index) {
-            self.state.selected_id = Some(row.id.clone());
-            self.state.user_moved_selection = true;
-            if is_press {
-                self.state.press = PressState::Row(index);
-            }
+        let Some(row_id) = self.state.rows.get(index).map(|row| row.id.clone()) else {
+            return;
+        };
+        self.state.selected_id = Some(row_id.clone());
+        self.state.user_moved_selection = true;
+        if let DispatchKind::Press(draw) = kind
+            && let Some(rect) = self.list_row_rect(&row_id, draw)
+        {
+            self.state.press = PressState::Row { id: row_id, rect };
         }
+    }
+
+    fn list_row_rect(&mut self, row_id: &RowId, draw: &DrawContext<'_>) -> Option<Rect> {
+        let lengths = Lengths::from_theme(draw.theme);
+        let area = Area {
+            width: self.state.inner.width,
+            height: self.state.inner.height,
+            focused: true,
+        };
+        let frame = {
+            let widget_tree = build_tree(&self.state, self.state.inner.height);
+            self.ui.view(&widget_tree, area, &lengths, draw.measure)
+        };
+        let root = frame.semantic.as_ref()?;
+        let target_id = Key::named(row_id.as_str()).0;
+        let local = find_list_row_rect(root, target_id)?;
+        Some(Rect {
+            x: local.x + self.state.inner.x,
+            y: local.y + self.state.inner.y,
+            width: local.width,
+            height: local.height,
+        })
     }
 
     fn on_row_button_activated(
@@ -598,15 +651,38 @@ impl Palette {
                 effects.extend(self.close());
             }
             FormTarget::PlanAddStep { step_id, place, .. } => {
-                if let Some(mut session) = return_to_ask {
-                    if let Some(plan) = &mut session.plan {
-                        let env = plan_env_from_sources(ctx);
-                        let _updated =
-                            plan.update_add_step(step_id, state.values, place, &env.as_env());
-                    }
-                    self.state.level = PaletteLevel::Ask(session);
-                    self.ui.set_focus(Some(FOLLOWUP_FIELD));
-                }
+                self.confirm_plan_add_step((step_id, place), state, return_to_ask, ctx);
+            }
+        }
+    }
+
+    fn confirm_plan_add_step(
+        &mut self,
+        (step_id, place): (u32, achart_abi::palette::PanePlace),
+        mut state: Box<FormState>,
+        return_to_ask: Option<Box<AskSession>>,
+        ctx: &QueryContext<'_>,
+    ) {
+        let Some(mut session) = return_to_ask else {
+            return;
+        };
+        let update_result = if let Some(plan) = &mut session.plan {
+            let env = plan_env_from_sources(ctx);
+            plan.update_add_step(step_id, state.values.clone(), place, &env.as_env())
+        } else {
+            Ok(())
+        };
+        match update_result {
+            Ok(()) => {
+                self.state.level = PaletteLevel::Ask(session);
+                self.ui.set_focus(Some(FOLLOWUP_FIELD));
+            }
+            Err(rejection) => {
+                state.error = Some(String::from(rejection.reason()));
+                self.state.level = PaletteLevel::Form {
+                    state,
+                    return_to_ask: Some(session),
+                };
             }
         }
     }
@@ -678,10 +754,12 @@ impl Palette {
             plugin.schema.clone(),
             &inputs,
         );
+        let focus = state.initial_focus_key();
         self.state.level = PaletteLevel::Form {
             state: Box::new(state),
             return_to_ask: Some(session),
         };
+        self.ui.set_focus(Some(focus));
     }
 
     fn on_ask_followup(&mut self, effects: &mut Vec<PaletteEffect>) {
@@ -726,30 +804,15 @@ impl Palette {
         }
         let target_provider = self
             .selected_row()
-            .and_then(|row| match &row.action {
-                PaletteAction::SubmitAsk { plugin, .. } => Some(plugin.clone()),
-                PaletteAction::RunAppCommand { .. }
-                | PaletteAction::RunPluginCommand { .. }
-                | PaletteAction::OpenCommandForm { .. }
-                | PaletteAction::OpenCatalogEntry { .. }
-                | PaletteAction::OpenSymbol { .. }
-                | PaletteAction::AddPlugin { .. }
-                | PaletteAction::OpenAddForm { .. }
-                | PaletteAction::SetAppSetting { .. }
-                | PaletteAction::SetNodeSetting { .. }
-                | PaletteAction::OpenSettingInForm { .. }
-                | PaletteAction::OpenWorkspace { .. }
-                | PaletteAction::SearchProviderOnce { .. }
-                | PaletteAction::RetryProvider { .. }
-                | PaletteAction::ReviewPlugin { .. }
-                | PaletteAction::NoOp => None,
-            })
+            .and_then(|row| ask_plugin_of(&row.action))
             .or_else(|| {
-                ctx.sources
-                    .ask_providers
-                    .first()
-                    .map(|provider| provider.plugin_id.clone())
-            });
+                self.state
+                    .rows
+                    .rows
+                    .iter()
+                    .find_map(|row| ask_plugin_of(&row.action))
+            })
+            .map(String::from);
         let Some(plugin_id) = target_provider else {
             return Vec::new();
         };
@@ -799,6 +862,7 @@ impl Palette {
         match action {
             PaletteAction::NoOp => Vec::new(),
             PaletteAction::SearchProviderOnce { .. } | PaletteAction::RetryProvider { .. } => {
+                self.ui.set_focus(Some(QUERY_FIELD));
                 vec![PaletteEffect::Activate(action)]
             }
             PaletteAction::SubmitAsk { plugin, question } => {
@@ -863,10 +927,12 @@ impl Palette {
         );
         let mut effects = Vec::new();
         maybe_emit_preview(&mut state, &mut effects);
+        let focus = state.initial_focus_key();
         self.state.level = PaletteLevel::Form {
             state: Box::new(state),
             return_to_ask: None,
         };
+        self.ui.set_focus(Some(focus));
         effects
     }
 
@@ -917,10 +983,12 @@ impl Palette {
             schema,
             &arguments,
         );
+        let focus = state.initial_focus_key();
         self.state.level = PaletteLevel::Form {
             state: Box::new(state),
             return_to_ask: None,
         };
+        self.ui.set_focus(Some(focus));
         Vec::new()
     }
 
@@ -1026,6 +1094,40 @@ fn is_wait_cancelling_key(event: &KeyEvent) -> bool {
         }
         KeyName::Other => false,
     }
+}
+
+fn ask_plugin_of(action: &PaletteAction) -> Option<&str> {
+    match action {
+        PaletteAction::SubmitAsk { plugin, .. } => Some(plugin.as_str()),
+        PaletteAction::RunAppCommand { .. }
+        | PaletteAction::RunPluginCommand { .. }
+        | PaletteAction::OpenCommandForm { .. }
+        | PaletteAction::OpenCatalogEntry { .. }
+        | PaletteAction::OpenSymbol { .. }
+        | PaletteAction::AddPlugin { .. }
+        | PaletteAction::OpenAddForm { .. }
+        | PaletteAction::SetAppSetting { .. }
+        | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::OpenSettingInForm { .. }
+        | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchProviderOnce { .. }
+        | PaletteAction::RetryProvider { .. }
+        | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::NoOp => None,
+    }
+}
+
+fn find_list_row_rect(node: &SemanticNode, target_id: u64) -> Option<Rect> {
+    if node.role == SemanticRole::List {
+        return node
+            .children
+            .iter()
+            .find(|child| child.id == target_id)
+            .map(|row| row.rect);
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_list_row_rect(child, target_id))
 }
 
 fn rect_contains(rect: Rect, point: Point) -> bool {

@@ -49,13 +49,20 @@ fn history_record_skips_sensitive_provider_and_disabled() {
     let t1 = Timestamp(10_000_000_000);
     let t2 = Timestamp(20_000_000_000);
 
-    assert!(history.record(&cmd, false, t1), "normal row records");
     assert!(
-        !history.record(&RowId::app_command("broker.flatten"), true, t1),
+        history.record(&cmd, Sensitivity::Normal, t1),
+        "normal row records"
+    );
+    assert!(
+        !history.record(
+            &RowId::app_command("broker.flatten"),
+            Sensitivity::Sensitive,
+            t1
+        ),
         "sensitive skipped"
     );
     assert!(
-        !history.record(&RowId::provider("p.s", "row1"), false, t1),
+        !history.record(&RowId::provider("p.s", "row1"), Sensitivity::Normal, t1),
         "provider skipped"
     );
     assert_eq!(
@@ -77,7 +84,10 @@ fn history_record_skips_sensitive_provider_and_disabled() {
         "first pick has count 1"
     );
 
-    assert!(history.record(&cmd, false, t2), "second pick updates entry");
+    assert!(
+        history.record(&cmd, Sensitivity::Normal, t2),
+        "second pick updates entry"
+    );
     assert_eq!(
         history.get(&cmd).expect("present").count,
         2,
@@ -95,12 +105,15 @@ fn disabled_history_blocks_recording_and_zeroes_frecency() {
     let mut history = History::new();
     let cmd = RowId::app_command("view.reset");
     let t = Timestamp(20_000_000_000);
-    assert!(history.record(&cmd, false, t), "records while enabled");
+    assert!(
+        history.record(&cmd, Sensitivity::Normal, t),
+        "records while enabled"
+    );
     history.set_enabled(false);
     assert!(!history.is_enabled(), "disabled flag applied");
     assert_eq!(history.frecency(&cmd, t), 0, "disabled gives zero frecency");
     assert!(
-        !history.record(&RowId::app_command("other"), false, t),
+        !history.record(&RowId::app_command("other"), Sensitivity::Normal, t),
         "disabled skips record"
     );
     history.set_enabled(true);
@@ -122,11 +135,20 @@ fn history_remove_remove_plugin_and_clear() {
     let plug_sym = RowId::catalog_entry("acme.tools", "BTC");
     let plug_add = RowId::add_plugin("acme.tools");
     let other_plug = RowId::add_plugin("acme.tools.extra");
-    assert!(history.record(&plug_cmd, false, t), "records plugin cmd");
-    assert!(history.record(&plug_sym, false, t), "records plugin sym");
-    assert!(history.record(&plug_add, false, t), "records plugin add");
     assert!(
-        history.record(&other_plug, false, t),
+        history.record(&plug_cmd, Sensitivity::Normal, t),
+        "records plugin cmd"
+    );
+    assert!(
+        history.record(&plug_sym, Sensitivity::Normal, t),
+        "records plugin sym"
+    );
+    assert!(
+        history.record(&plug_add, Sensitivity::Normal, t),
+        "records plugin add"
+    );
+    assert!(
+        history.record(&other_plug, Sensitivity::Normal, t),
         "records sibling plugin"
     );
 
@@ -150,7 +172,10 @@ fn history_remove_remove_plugin_and_clear() {
         "remove returns false when absent"
     );
 
-    assert!(history.record(&other_plug, false, t), "re-records entry");
+    assert!(
+        history.record(&other_plug, Sensitivity::Normal, t),
+        "re-records entry"
+    );
     history.clear();
     assert!(history.is_empty(), "clear removes every entry");
 }
@@ -165,7 +190,10 @@ fn history_evicts_oldest_past_200_with_deterministic_tie_break() {
         } else {
             Timestamp(1_000 + i64::try_from(i).unwrap_or(0))
         };
-        assert!(history.record(&id, false, ts), "entry records");
+        assert!(
+            history.record(&id, Sensitivity::Normal, ts),
+            "entry records"
+        );
     }
     assert_eq!(
         history.len(),
@@ -175,7 +203,7 @@ fn history_evicts_oldest_past_200_with_deterministic_tie_break() {
 
     let extra = RowId::app_command("newest");
     assert!(
-        history.record(&extra, false, Timestamp(999_999)),
+        history.record(&extra, Sensitivity::Normal, Timestamp(999_999)),
         "201st records"
     );
     assert_eq!(
@@ -224,12 +252,18 @@ fn encode_and_decode_round_trip_including_escaped_characters() {
     let mut history = History::new();
     let ws = RowId::workspace("/path/with\ttab\\slash\nnewline\rcr");
     let cmd = RowId::app_command("view.reset");
-    assert!(history.record(&cmd, false, Timestamp(1000)), "records cmd");
     assert!(
-        history.record(&cmd, false, Timestamp(2000)),
+        history.record(&cmd, Sensitivity::Normal, Timestamp(1000)),
+        "records cmd"
+    );
+    assert!(
+        history.record(&cmd, Sensitivity::Normal, Timestamp(2000)),
         "increments cmd"
     );
-    assert!(history.record(&ws, false, Timestamp(3000)), "records ws");
+    assert!(
+        history.record(&ws, Sensitivity::Normal, Timestamp(3000)),
+        "records ws"
+    );
 
     let encoded = history.encode();
     assert!(
@@ -314,11 +348,17 @@ bad\t500\tcmd:app:bad_count
     );
 
     let mut big = String::from("achart-palette-history 1\n");
-    for i in 0..=MAX_HISTORY_ENTRIES {
+    for i in 0..(MAX_HISTORY_ENTRIES + 25) {
         writeln!(big, "1\t{}\tcmd:app:c{i:03}", 100 + i).expect("write to String");
     }
     let capped = History::decode(&big).expect("overflow decodes with warning");
     assert_eq!(capped.history.len(), MAX_HISTORY_ENTRIES, "capped at 200");
+    assert!(
+        capped.history.get(&RowId::app_command("c000")).is_none()
+            && capped.history.get(&RowId::app_command("c024")).is_none()
+            && capped.history.get(&RowId::app_command("c025")).is_some(),
+        "batch eviction drops the 25 oldest entries and keeps the 200 newest"
+    );
     assert_eq!(capped.warnings.len(), 1, "one overflow warning");
     assert_eq!(capped.warnings[0].line, 0, "overflow warning has line 0");
     assert!(

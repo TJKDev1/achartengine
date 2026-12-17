@@ -180,7 +180,7 @@ pub fn match_candidate(
         return None;
     }
     if candidate.sensitive {
-        return match_sensitive(&query_lower, candidate);
+        return match_sensitive(&query_lower, candidate, aliases);
     }
     let mut best = match_lower(&query_lower, &candidate.title.to_lowercase());
     best = better_score(
@@ -218,7 +218,7 @@ pub fn is_sensitive_match(query: &str, title: &str, aliases: &[String], id: &str
         is_app: false,
         sensitive: true,
     };
-    match_sensitive(&query_lower, &candidate).is_some()
+    match_sensitive(&query_lower, &candidate, &AliasContext::new()).is_some()
 }
 
 /// Matches `query` against a single `text` string across exact, prefix, word-start, substring and
@@ -232,13 +232,20 @@ pub fn match_text(query: &str, text: &str) -> Option<MatchScore> {
     match_lower(&query_lower, &text.to_lowercase())
 }
 
-fn match_sensitive(query_lower: &str, candidate: &MatchCandidate<'_>) -> Option<MatchScore> {
+fn match_sensitive(
+    query_lower: &str,
+    candidate: &MatchCandidate<'_>,
+    aliases: &AliasContext,
+) -> Option<MatchScore> {
     let mut best = prefix_or_exact(query_lower, &candidate.title.to_lowercase());
     best = better_score(
         best,
         prefix_or_exact(query_lower, &candidate.id.to_lowercase()),
     );
     for alias in candidate.aliases {
+        if aliases.is_demoted(alias, candidate.is_app, candidate.title, candidate.id) {
+            continue;
+        }
         best = better_score(best, prefix_or_exact(query_lower, &alias.to_lowercase()));
     }
     best
@@ -354,7 +361,7 @@ const fn is_separator(ch: char) -> bool {
     ch.is_ascii_whitespace() || matches!(ch, '-' | '_' | '.' | '/' | ':')
 }
 
-fn better_score(a: Option<MatchScore>, b: Option<MatchScore>) -> Option<MatchScore> {
+pub(crate) fn better_score(a: Option<MatchScore>, b: Option<MatchScore>) -> Option<MatchScore> {
     match (a, b) {
         (Some(left), Some(right)) => Some(left.min(right)),
         (Some(score), None) | (None, Some(score)) => Some(score),

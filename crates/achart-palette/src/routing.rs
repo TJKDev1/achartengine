@@ -96,6 +96,21 @@ pub struct ChartSnapshot {
     pub rows: Option<Dataset>,
 }
 
+/// Inputs describing what an Ask request will send, formatted by [`ask_disclosure`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskDisclosure<'a> {
+    /// Display name of the Ask provider.
+    pub provider_name: &'a str,
+    /// Effective sharing mode (use [`AskSharing::QuestionOnly`] when no chart is open).
+    pub sharing: AskSharing,
+    /// Whether the provider's manifest asks for network access (`net` or `user-hosts`).
+    pub online: bool,
+    /// Whether series rows are withheld because their licence forbids export or redistribution.
+    pub rows_blocked_by_licence: bool,
+    /// Whether rows or nodes must be dropped to fit the 1,000-row or 56 KiB cap.
+    pub trimmed: bool,
+}
+
 /// The result of building an [`AskRequest`] under ADR 0075's privacy and size limits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BuiltAskRequest {
@@ -259,30 +274,96 @@ pub fn build_ask_request(
 /// Examples: `"Question + chart → Analysis · online"`,
 /// `"Question + chart → Analysis · online · prices blocked by licence"`.
 #[must_use]
-pub fn ask_disclosure(
-    provider_name: &str,
-    sharing: AskSharing,
-    has_net: bool,
-    rows_blocked_by_licence: bool,
-    trimmed: bool,
-) -> String {
-    let payload = match sharing {
+pub fn ask_disclosure(info: AskDisclosure<'_>) -> String {
+    let payload = match info.sharing {
         AskSharing::QuestionOnly => "Question",
         AskSharing::Chart => "Question + chart",
-        AskSharing::ChartAndPrices if rows_blocked_by_licence => "Question + chart",
+        AskSharing::ChartAndPrices if info.rows_blocked_by_licence => "Question + chart",
         AskSharing::ChartAndPrices => "Question + chart + prices",
     };
-    let mut line = format!("{payload} → {provider_name}");
-    if has_net {
+    let mut line = format!("{payload} → {}", info.provider_name);
+    if info.online {
         line.push_str(" · online");
     }
-    if rows_blocked_by_licence && sharing == AskSharing::ChartAndPrices {
+    if info.rows_blocked_by_licence && info.sharing == AskSharing::ChartAndPrices {
         line.push_str(" · prices blocked by licence");
     }
-    if trimmed {
+    if info.trimmed {
         line.push_str(" · trimmed");
     }
     line
+}
+
+/// Computes the [`AskDisclosure`] for a provider, question and chart snapshot without running the
+/// full trimming search (ADR 0075).
+///
+/// When `chart` is `None`, effective sharing falls back to [`AskSharing::QuestionOnly`]. Trimming
+/// is detected in O(1) when visible rows exceed [`MAX_CONTEXT_ROWS`], and otherwise by a single
+/// [`AskRequest::encode`] check against [`achart_abi::palette::MAX_ASK_REQUEST_BYTES`].
+#[must_use]
+pub fn preview_ask_disclosure<'a>(
+    provider_name: &'a str,
+    manifest: &Manifest,
+    sharing: AskSharing,
+    question: &str,
+    chart: Option<&ChartSnapshot>,
+) -> AskDisclosure<'a> {
+    let online = has_network(manifest);
+    let Some(snapshot) = chart else {
+        return AskDisclosure {
+            provider_name,
+            sharing: AskSharing::QuestionOnly,
+            online,
+            rows_blocked_by_licence: false,
+            trimmed: false,
+        };
+    };
+    let blocked = rows_blocked_by_licence(sharing, Some(snapshot));
+    let trimmed = needs_ask_trim(sharing, blocked, question, snapshot);
+    AskDisclosure {
+        provider_name,
+        sharing,
+        online,
+        rows_blocked_by_licence: blocked,
+        trimmed,
+    }
+}
+
+fn needs_ask_trim(
+    sharing: AskSharing,
+    blocked: bool,
+    question: &str,
+    snapshot: &ChartSnapshot,
+) -> bool {
+    let context = match sharing {
+        AskSharing::QuestionOnly => return false,
+        AskSharing::Chart => context_from_snapshot(snapshot, None),
+        AskSharing::ChartAndPrices => {
+            if blocked {
+                context_from_snapshot(snapshot, None)
+            } else if let Some(rows) = snapshot.rows.as_ref() {
+                if rows.row_count() > MAX_CONTEXT_ROWS {
+                    return true;
+                }
+                context_from_snapshot(snapshot, Some(rows.clone()))
+            } else {
+                context_from_snapshot(snapshot, None)
+            }
+        }
+    };
+    let trimmed_question = question.trim();
+    let probe_question = if trimmed_question.is_empty() {
+        String::from("?")
+    } else {
+        String::from(truncate_utf8(trimmed_question, MAX_QUESTION_BYTES))
+    };
+    AskRequest {
+        question: probe_question,
+        context: Some(context),
+        thread: 0,
+    }
+    .encode()
+    .is_err()
 }
 
 /// Summarises licence blocking for `chart` under `sharing`, without encoding a full request.
@@ -376,9 +457,6 @@ fn trim_rows_to_fit(request: &mut AskRequest) -> bool {
         return false;
     };
     let count = original.row_count();
-    if count == 0 {
-        return false;
-    }
     // Check whether keeping zero rows fits; if not, leave `rows: None` so nodes get trimmed next.
     if matches!(request.encode(), Err(PaletteError::RequestTooLarge)) {
         return true;

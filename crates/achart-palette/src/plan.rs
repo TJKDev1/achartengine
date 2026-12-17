@@ -11,10 +11,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_abi::commands::Command;
-use achart_abi::manifest::Manifest;
-use achart_abi::palette::{
-    AskAnswer, MAX_ARGUMENTS_BYTES, MAX_PLAN_STEPS, PaletteError, PanePlace, PlanStep,
-};
+use achart_abi::manifest::{Manifest, Role};
+use achart_abi::palette::{AskAnswer, MAX_ARGUMENTS_BYTES, MAX_PLAN_STEPS, PanePlace, PlanStep};
 use achart_abi::settings_schema::{Field, GroupRole, SettingsSchema};
 use achart_abi::{Setting, Settings, SettingsCodec};
 
@@ -407,6 +405,14 @@ fn check_add_step(
             from_containment(reason),
         );
     }
+    if plugin.manifest.roles.contains(&Role::Shell) {
+        return rejected(
+            id,
+            original,
+            format!("Add {}", plugin.name),
+            StepRejection::NotContained,
+        );
+    }
     let validated = match validate_add_inputs(&plugin.schema, inputs) {
         Ok(filled) => filled,
         Err(rejection) => return rejected(id, original, format!("Add {}", plugin.name), rejection),
@@ -530,7 +536,7 @@ fn set_value_fits_cap(step: &PlanStep) -> bool {
         text: String::new(),
         plan: Some(vec![step.clone()]),
     };
-    !matches!(probe.encode(), Err(PaletteError::ValueTooLarge))
+    probe.encode().is_ok()
 }
 
 fn find_field_with_role<'a>(

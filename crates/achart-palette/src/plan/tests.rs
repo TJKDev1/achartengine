@@ -484,3 +484,38 @@ fn format_partial_stop_lists_failed_and_still_applied_steps() {
         "partial stop lists completed titles in order"
     );
 }
+
+#[test]
+fn check_plan_rejects_shell_role_in_add_and_any_encode_error_in_set() {
+    let shell_plugin = PlanPlugin {
+        id: String::from("shell.default"),
+        name: String::from("Default Shell"),
+        manifest: Manifest {
+            id: String::from("shell.default"),
+            version: String::from("0.1.0"),
+            roles: vec![Role::Shell],
+            permissions: Vec::new(),
+        },
+        schema: indicator_schema(),
+    };
+    let plugins = vec![shell_plugin];
+    let env = PlanEnvironment {
+        app_commands: &[],
+        plugins: &plugins,
+        chart_nodes: &[],
+    };
+    assert_rejected(
+        &env,
+        vec![(
+            add_step("shell.default", Settings::new(), PanePlace::New),
+            StepRejection::NotContained,
+            "Not contained",
+        )],
+    );
+
+    let invalid_field_set = set_step(1, "INVALID FIELD!", Setting::Int(1));
+    assert!(
+        !set_value_fits_cap(&invalid_field_set),
+        "set_value_fits_cap rejects non-ValueTooLarge encode errors such as invalid field names"
+    );
+}
