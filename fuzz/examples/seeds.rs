@@ -22,8 +22,9 @@ use achart_abi::shell::{
     ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
 };
 use achart_abi::{
-    CallResult, ErrorKind, HostError, HostRequest, Request, Response, Setting, Settings,
-    SettingsCodec,
+    CallResult, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel, MacAlgorithm,
+    MessagePart, Request, Response, SecretPlace, SecretUse, Setting, Settings, SettingsCodec,
+    Signature, SignatureEncoding, SocketMessage,
 };
 use achart_core::{
     Change, ChartId, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
@@ -33,8 +34,9 @@ use achart_core::{
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TextEvent,
 };
+use achart_draw::text::Run;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
-use achart_draw::{Color, Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
 use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
 use achart_view::{
@@ -47,9 +49,10 @@ type Seeds = Vec<(&'static str, Vec<u8>)>;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let manifests = manifests();
-    let targets: [(&str, Seeds); 10] = [
+    let targets: [(&str, Seeds); 11] = [
         ("request", requests()?),
         ("response", responses()?),
+        ("host_call", host_calls()?),
         ("settings", settings()?),
         ("catalog_answer", catalog_answers()?),
         ("palette_search_answer", palette_search_answers()?),
@@ -253,9 +256,17 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     Ok(seeds)
 }
 
-/// Each of the shell's host calls, 17 to 32, which the `request` target also decodes.
+/// Each of the shell's host calls, 17 to 32, encoded for the `request` target.
 fn shell_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
-    let calls = [
+    shell_call_requests()
+        .into_iter()
+        .map(|(name, call)| Ok((name, HostRequest::Shell(call).encode()?)))
+        .collect()
+}
+
+/// One call for each shell host call tag, 17 to 32.
+fn shell_call_requests() -> [(&'static str, ShellCall<'static>); 16] {
+    [
         ("call_open_window", ShellCall::OpenWindow),
         ("call_close_window", ShellCall::CloseWindow(WindowId(1))),
         (
@@ -339,11 +350,7 @@ fn shell_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
         ),
         ("call_plugin_manager", ShellCall::PluginManager),
         ("call_install", ShellCall::Install),
-    ];
-    calls
-        .into_iter()
-        .map(|(name, call)| Ok((name, HostRequest::Shell(call).encode()?)))
-        .collect()
+    ]
 }
 
 /// A window with a chart, a panel and a title-bar area, the shell's keyboard target.
@@ -591,6 +598,371 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
         ),
         ("shell_saved", ShellResponse::Saved(vec![0x90]).encode()?),
     ])
+}
+
+/// Every host call tag (0 to 32) and its sub-variants, verified to round-trip byte-for-byte.
+fn host_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
+    let mut calls = log_and_storage_host_calls();
+    calls.extend(network_host_calls());
+    calls.extend(bus_service_and_text_host_calls());
+    calls.extend(
+        shell_call_requests()
+            .into_iter()
+            .map(|(name, call)| (name, HostRequest::Shell(call))),
+    );
+    calls.extend(extra_shell_host_calls());
+    let mut seeds = Vec::with_capacity(calls.len());
+    for (name, call) in calls {
+        let bytes = call.encode()?;
+        let decoded = HostRequest::decode(&bytes)?;
+        assert_eq!(
+            decoded.encode()?,
+            bytes,
+            "host_call seed {name} round-trips"
+        );
+        seeds.push((name, bytes));
+    }
+    Ok(seeds)
+}
+
+fn log_and_storage_host_calls() -> Vec<(&'static str, HostRequest<'static>)> {
+    vec![
+        (
+            "log_error",
+            HostRequest::Log {
+                level: LogLevel::Error,
+                message: "",
+            },
+        ),
+        (
+            "log_info",
+            HostRequest::Log {
+                level: LogLevel::Info,
+                message: "warming up",
+            },
+        ),
+        (
+            "log_trace",
+            HostRequest::Log {
+                level: LogLevel::Trace,
+                message: "tick",
+            },
+        ),
+        ("storage_get", HostRequest::StorageGet { key: "cache" }),
+        (
+            "storage_set",
+            HostRequest::StorageSet {
+                key: "cache",
+                value: &[1, 2, 3],
+            },
+        ),
+        (
+            "storage_set_empty",
+            HostRequest::StorageSet {
+                key: "",
+                value: &[],
+            },
+        ),
+        (
+            "storage_delete",
+            HostRequest::StorageDelete { key: "cache" },
+        ),
+        ("storage_keys", HostRequest::StorageKeys),
+        ("forget_zero", HostRequest::Forget { id: 0 }),
+        ("forget_max", HostRequest::Forget { id: u64::MAX }),
+    ]
+}
+
+fn network_host_calls() -> Vec<(&'static str, HostRequest<'static>)> {
+    vec![
+        (
+            "http_get",
+            HostRequest::Http {
+                method: HttpMethod::Get,
+                url: "https://api.example.com/bars",
+                headers: Vec::new(),
+                body: &[],
+                secrets: Vec::new(),
+            },
+        ),
+        (
+            "http_post_secrets",
+            HostRequest::Http {
+                method: HttpMethod::Post,
+                url: "https://api.example.com/orders?limit=5",
+                headers: vec![("accept", "application/json"), ("x-empty", "")],
+                body: b"{}",
+                secrets: all_secret_uses(),
+            },
+        ),
+        (
+            "http_delete",
+            HostRequest::Http {
+                method: HttpMethod::Delete,
+                url: "",
+                headers: Vec::new(),
+                body: &[],
+                secrets: Vec::new(),
+            },
+        ),
+        (
+            "connect",
+            HostRequest::Connect {
+                url: "wss://stream.example.com/trades",
+                protocols: vec!["v2", "v1"],
+                secrets: vec![SecretUse::Insert {
+                    secret: "listen-key",
+                    place: SecretPlace::Query("key"),
+                }],
+            },
+        ),
+        (
+            "connect_empty",
+            HostRequest::Connect {
+                url: "",
+                protocols: Vec::new(),
+                secrets: Vec::new(),
+            },
+        ),
+        (
+            "send_text",
+            HostRequest::Send {
+                id: 3,
+                message: SocketMessage::Text("subscribe $KEY"),
+                secrets: vec![SecretUse::Insert {
+                    secret: "api-key",
+                    place: SecretPlace::Marker("$KEY"),
+                }],
+            },
+        ),
+        (
+            "send_binary",
+            HostRequest::Send {
+                id: u64::MAX,
+                message: SocketMessage::Binary(&[0, 255]),
+                secrets: Vec::new(),
+            },
+        ),
+        (
+            "send_text_empty",
+            HostRequest::Send {
+                id: 0,
+                message: SocketMessage::Text(""),
+                secrets: Vec::new(),
+            },
+        ),
+        (
+            "event_stream",
+            HostRequest::EventStream {
+                url: "https://stream.example.com/events",
+                headers: vec![("authorization", "Bearer t"), ("last-event-id", "41")],
+                secrets: vec![SecretUse::Insert {
+                    secret: "api-key",
+                    place: SecretPlace::Header("x-api-key"),
+                }],
+            },
+        ),
+        (
+            "event_stream_empty",
+            HostRequest::EventStream {
+                url: "",
+                headers: Vec::new(),
+                secrets: Vec::new(),
+            },
+        ),
+    ]
+}
+
+/// Covers every `SecretUse`, `SecretPlace`, `KeyForm`, `MacAlgorithm`, `MessagePart` and
+/// `SignatureEncoding` variant.
+fn all_secret_uses() -> Vec<SecretUse<'static>> {
+    vec![
+        SecretUse::Insert {
+            secret: "api-key",
+            place: SecretPlace::Header("x-api-key"),
+        },
+        SecretUse::Insert {
+            secret: "listen-key",
+            place: SecretPlace::Query("apikey"),
+        },
+        SecretUse::Insert {
+            secret: "body-key",
+            place: SecretPlace::Marker("$KEY"),
+        },
+        SecretUse::Sign(Signature {
+            key: "api-secret",
+            key_form: KeyForm::Utf8,
+            algorithm: MacAlgorithm::HmacSha256,
+            message: vec![
+                MessagePart::Bytes(b"POST/orders"),
+                MessagePart::Token("api-key"),
+            ],
+            encoding: SignatureEncoding::LowerHex,
+            place: SecretPlace::Header("x-sign"),
+        }),
+        SecretUse::Sign(Signature {
+            key: "kraken-secret",
+            key_form: KeyForm::Base64,
+            algorithm: MacAlgorithm::HmacSha512,
+            message: Vec::new(),
+            encoding: SignatureEncoding::UpperHex,
+            place: SecretPlace::Query("sig"),
+        }),
+        SecretUse::Sign(Signature {
+            key: "b64-secret",
+            key_form: KeyForm::Base64,
+            algorithm: MacAlgorithm::HmacSha256,
+            message: vec![MessagePart::Token("api-key")],
+            encoding: SignatureEncoding::Base64,
+            place: SecretPlace::Marker("$SIG"),
+        }),
+    ]
+}
+
+fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)> {
+    vec![
+        (
+            "publish",
+            HostRequest::Publish {
+                topic: "alert",
+                message: &[0x92, 1, 0xa0],
+            },
+        ),
+        (
+            "publish_empty",
+            HostRequest::Publish {
+                topic: "",
+                message: &[],
+            },
+        ),
+        ("subscribe", HostRequest::Subscribe { topic: "alert" }),
+        (
+            "call_service",
+            HostRequest::CallService {
+                service: "symbols.search",
+                request: &[0xa3, b'B', b'T', b'C'],
+            },
+        ),
+        (
+            "call_service_empty",
+            HostRequest::CallService {
+                service: "",
+                request: &[],
+            },
+        ),
+        (
+            "serve",
+            HostRequest::Serve {
+                service: "symbols.search",
+            },
+        ),
+        (
+            "respond",
+            HostRequest::Respond {
+                request: 0,
+                response: &[0x90],
+            },
+        ),
+        (
+            "respond_empty",
+            HostRequest::Respond {
+                request: u64::MAX,
+                response: &[],
+            },
+        ),
+        ("handle_commands", HostRequest::HandleCommands),
+        (
+            "measure_text_mono",
+            HostRequest::MeasureText(Run {
+                content: "Buy 100 →",
+                size: 13.0,
+                font: Font::Token(FontToken::Mono),
+                weight: Weight::Token(WeightToken::Strong),
+            }),
+        ),
+        (
+            "measure_text_ui",
+            HostRequest::MeasureText(Run {
+                content: "Close",
+                size: 12.0,
+                font: Font::Token(FontToken::Ui),
+                weight: Weight::Token(WeightToken::Text),
+            }),
+        ),
+        (
+            "measure_text_axis",
+            HostRequest::MeasureText(Run {
+                content: "97 512.40",
+                size: 11.5,
+                font: Font::Token(FontToken::Axis),
+                weight: Weight::Token(WeightToken::Selected),
+            }),
+        ),
+        (
+            "measure_text_number_nan",
+            HostRequest::MeasureText(Run {
+                content: "",
+                size: f32::NAN,
+                font: Font::Token(FontToken::Ui),
+                weight: Weight::Number(650),
+            }),
+        ),
+    ]
+}
+
+/// Additional shell call variants covering nil fields and alternate enum values.
+fn extra_shell_host_calls() -> Vec<(&'static str, HostRequest<'static>)> {
+    vec![
+        (
+            "call_keyboard_target_shell",
+            HostRequest::Shell(ShellCall::KeyboardTarget {
+                window: WindowId(1),
+                target: KeyboardTarget::Shell,
+            }),
+        ),
+        (
+            "call_keyboard_target_chart",
+            HostRequest::Shell(ShellCall::KeyboardTarget {
+                window: WindowId(1),
+                target: KeyboardTarget::Chart(ChartId(2)),
+            }),
+        ),
+        (
+            "call_split_chart_after",
+            HostRequest::Shell(ShellCall::SplitChart {
+                chart: ChartId(2),
+                direction: Direction::LeftToRight,
+                place: Place::After,
+            }),
+        ),
+        (
+            "call_set_link_group_none",
+            HostRequest::Shell(ShellCall::SetLinkGroup {
+                chart: ChartId(2),
+                group: None,
+            }),
+        ),
+        (
+            "call_run_command_app",
+            HostRequest::Shell(ShellCall::RunCommand {
+                window: WindowId(1),
+                command: CommandName {
+                    plugin: None,
+                    id: "save",
+                },
+                node: None,
+            }),
+        ),
+        (
+            "call_open_settings_preset",
+            HostRequest::Shell(ShellCall::OpenSettings {
+                node: 7,
+                target: SettingsTarget::Preset,
+                variant: SettingsVariant::SymbolAndTimeframe,
+                view: FormView::Primary,
+            }),
+        ),
+    ]
 }
 
 /// What a volume profile binds: bars keyed by time and a profile keyed by price, with values
