@@ -21,6 +21,7 @@ impl core::marker::UnsafeUnpin for achart_ui::Axis
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Axis
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Axis
 pub enum achart_ui::ButtonKind
+pub achart_ui::ButtonKind::Destructive
 pub achart_ui::ButtonKind::Primary
 pub achart_ui::ButtonKind::Quiet
 pub achart_ui::ButtonKind::Secondary

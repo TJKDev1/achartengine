@@ -507,6 +507,7 @@ fn a_window_closes_by_default() {
     )
     .unwrap();
     assert!(Defaults.close_requested(&mut host).unwrap());
+    assert!(Defaults.is_open(), "an app stays open by default");
     assert!(
         !Defaults.system_mode_changed(Mode::Dark),
         "the system's mode changes nothing by default"
@@ -1389,5 +1390,155 @@ fn deliver_folder_answers_keeps_another_dialogs_parent_and_releases_on_error() {
         "parent released even when folder_chosen fails"
     );
     assert_eq!(Arc::strong_count(&token), 1, "parent dropped on error");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+/// An app that blocks closing with a destructive confirm dialog and closes once confirmed.
+struct ConfirmCloseApp {
+    dialogs: crate::Dialogs,
+    closing: Option<crate::ConfirmId>,
+    theme: Theme,
+    open: bool,
+    /// Events that leaked past the dialog to the window underneath.
+    leaked_inputs: usize,
+}
+
+impl App for ConfirmCloseApp {
+    fn before_step(&mut self, _: &mut Host, _: Timestamp) -> Result<(), DesktopError> {
+        Ok(())
+    }
+
+    fn input(
+        &mut self,
+        host: &mut Host,
+        input: &Input,
+        size: PhysicalSize<u32>,
+    ) -> Result<bool, DesktopError> {
+        if self.dialogs.is_open() {
+            let response = self
+                .dialogs
+                .input(input, &self.theme, size, host.measurer());
+            if let Some(answered) = response.answered
+                && self.closing == Some(answered.id)
+            {
+                self.closing = None;
+                if answered.answer == crate::Answer::Confirmed {
+                    self.open = false;
+                }
+            }
+            return Ok(response.redraw);
+        }
+        self.leaked_inputs += 1;
+        Ok(false)
+    }
+
+    fn draw(
+        &mut self,
+        host: &mut Host,
+        size: PhysicalSize<u32>,
+    ) -> Result<Vec<Command>, DesktopError> {
+        let mut commands = vec![DRAWN];
+        if self.dialogs.is_open() {
+            commands.extend(
+                self.dialogs
+                    .draw(&self.theme, size, host.measurer())
+                    .commands,
+            );
+        }
+        Ok(commands)
+    }
+
+    fn close_requested(&mut self, _: &mut Host) -> Result<bool, DesktopError> {
+        if self.closing.is_none() {
+            let id = self
+                .dialogs
+                .confirm(crate::Confirm {
+                    title: "Couldn't save the workspace".into(),
+                    detail: "Disk is full".into(),
+                    action: "Quit without saving".into(),
+                    cancel: "Keep open".into(),
+                    style: crate::ConfirmStyle::Destructive,
+                })
+                .expect("queue room");
+            self.closing = Some(id);
+        }
+        Ok(false)
+    }
+
+    fn is_open(&self) -> bool {
+        self.open
+    }
+}
+
+#[test]
+fn a_confirm_dialog_blocks_closing_an_app_until_confirmed() {
+    let folder = empty_folder("confirm-close");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: ConfirmCloseApp {
+            dialogs: crate::Dialogs::new(),
+            closing: None,
+            theme: Theme::default(),
+            open: true,
+            leaked_inputs: 0,
+        },
+        open: true,
+    };
+    let size = PhysicalSize::new(800, 600);
+    let key = |named: NamedKey| {
+        Input::Key(KeyEvent {
+            key: Key::Named(named),
+            unmodified: Key::Named(named),
+            state: KeyState::Pressed,
+            modifiers: Modifiers::default(),
+        })
+    };
+
+    // Closing opens the destructive confirm and keeps the window listed.
+    one.close_requested(&mut host, ONLY).unwrap();
+    assert_eq!(one.windows().len(), 1, "confirm blocks close");
+    assert!(one.app.dialogs.is_open(), "dialog is shown");
+    assert!(
+        one.draw(&mut host, ONLY, size).unwrap().len() > 1,
+        "dialog draws over the window"
+    );
+
+    // Keys reach the dialog only, and Enter alone cancels a destructive confirm.
+    assert!(
+        !one.input(&mut host, ONLY, &key(NamedKey::Home), size)
+            .unwrap()
+    );
+    assert_eq!(one.app.leaked_inputs, 0, "no input leaks while open");
+    assert!(
+        one.input(&mut host, ONLY, &key(NamedKey::Enter), size)
+            .unwrap()
+    );
+    assert!(!one.app.dialogs.is_open(), "Enter cancelled the confirm");
+    assert_eq!(one.windows().len(), 1, "window stays open after cancel");
+
+    // Asking to close again, moving focus to the destructive button and pressing Enter closes it.
+    one.close_requested(&mut host, ONLY).unwrap();
+    assert!(
+        one.input(&mut host, ONLY, &key(NamedKey::Tab), size)
+            .unwrap()
+    );
+    assert!(
+        one.input(&mut host, ONLY, &key(NamedKey::Enter), size)
+            .unwrap()
+    );
+    assert!(one.windows().is_empty(), "confirmed close drops the window");
+    assert_eq!(one.app.leaked_inputs, 0, "still no leaked inputs");
+
+    // Once closed, exiting doesn't run a last call.
+    let mut failure = None;
+    last_call(&mut one, &mut host, &mut failure);
+    assert!(failure.is_none(), "clean close");
+
     let _cleanup = fs::remove_dir_all(&folder);
 }

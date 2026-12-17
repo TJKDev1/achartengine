@@ -74,14 +74,25 @@ pub trait App {
     }
 
     /// Runs when the user asks to close the window, and returns whether it closes. An app
-    /// saves its work here with `host`. If the save fails, it keeps the window open, so the
-    /// user can see why and try again. The default closes it.
+    /// saves its work here with `host`. If the save fails, it keeps the window open, for
+    /// example to show a confirm in [`Dialogs`](crate::Dialogs), and closes once
+    /// [`is_open`](Self::is_open) returns `false` or a later close request returns `true`.
+    /// The default closes it.
     ///
     /// # Errors
     ///
     /// Whatever stops the app; [`run`] returns it.
     fn close_requested(&mut self, _host: &mut Host) -> Result<bool, DesktopError> {
         Ok(true)
+    }
+
+    /// Whether the window stays open. The loop checks this after each event and step, and
+    /// closes the window and ends once it returns `false`, such as after the user confirms
+    /// closing in a [`Dialogs`](crate::Dialogs) opened from
+    /// [`close_requested`](Self::close_requested). The default stays open until
+    /// [`close_requested`](Self::close_requested) returns `true`.
+    fn is_open(&self) -> bool {
+        true
     }
 
     /// Files are dragged over the window, leave it, or are dropped on it, as `drop` says. An
@@ -866,7 +877,7 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
     }
 
     fn windows(&self) -> Vec<(WindowKey, String)> {
-        if self.open {
+        if self.open && self.app.is_open() {
             vec![(ONLY, self.title.clone())]
         } else {
             Vec::new()

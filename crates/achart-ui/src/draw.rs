@@ -238,6 +238,7 @@ impl Painter<'_, '_> {
             (_, false) => ColorToken::TextFaint,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
             (ButtonKind::Secondary | ButtonKind::Quiet, true) => ColorToken::Text,
+            (ButtonKind::Destructive, true) => ColorToken::DownText,
         };
         match (button.kind, enabled) {
             (ButtonKind::Primary, true) => {
@@ -248,7 +249,7 @@ impl Painter<'_, '_> {
                 };
                 self.push(fill(color, rect));
             }
-            (ButtonKind::Primary | ButtonKind::Secondary, false) => {
+            (ButtonKind::Primary | ButtonKind::Secondary | ButtonKind::Destructive, false) => {
                 self.push(outline(
                     ColorToken::TextFaint,
                     LengthToken::ThinLineWidth,
@@ -262,6 +263,10 @@ impl Painter<'_, '_> {
                     LengthToken::ThinLineWidth,
                     rect,
                 ));
+            }
+            (ButtonKind::Destructive, true) => {
+                self.hover_fill(hovered, rect);
+                self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
             }
             (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
         }

@@ -377,8 +377,19 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **trading:** `MaCross` is a `Node` and no longer implements `Recompute`, so add it to a graph
   as it is, without `Recomputed::new` (#446).
 
+- **ui:** `ButtonKind` gains `Destructive`, outlined in `color.down` and labelled in
+  `color.down-text` rather than solid-filled; exhaustive matches on `ButtonKind` need a new
+  arm (#277).
+
 ### Added
 
+- **desktop:** `Dialogs` draws app-modal message and confirm dialogs with `achart-ui` over
+  `color.scrim` on `color.surface-3`, styled with theme tokens and narrower than the trust
+  screens, which take priority above them. Adjacent messages batch up to `Dialogs::MAX_SHOWN`
+  with OK, confirms return a `ConfirmId`, answer with `Answered` and start focus on Cancel when
+  `ConfirmStyle::Destructive` so Enter alone never confirms a destructive action, and
+  `App::is_open` lets a single-window `App` block closing in `close_requested` and close once
+  the user confirms (#277, ADR 0059, ADR 0063).
 - **desktop:** a native folder dialog for opening and saving workspaces (#478, ADR 0055).
   `Host::choose_folder` takes an optional parent `WindowKey` and a `FolderRequest` (purpose
   `FolderPurpose::Open` or `FolderPurpose::SaveInto`, title and optional starting folder),
