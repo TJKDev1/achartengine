@@ -2,6 +2,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::DEFAULT_SERIES_MEMORY_BYTES;
+
 /// A WASM engine that can load and run plugins.
 ///
 /// The trait works at the level of exports and memory, so the ABI stays in `achart-host` and each
@@ -121,6 +123,22 @@ pub struct Limits {
     /// Wall-clock deadline for each call in live use, in backend ticks. The host's clock, not
     /// the backend, decides how long a tick is. `None` for replays and backtests.
     pub deadline_ticks: Option<u64>,
+}
+
+impl Limits {
+    /// Limits for a series plugin instance: `fuel` for its start function and
+    /// [`DEFAULT_SERIES_MEMORY_BYTES`] (256 MiB) of linear memory, with no wall-clock deadline
+    /// (ADR 0065).
+    ///
+    /// Set [`memory_bytes`](Self::memory_bytes) to another limit when the app configures one.
+    #[must_use]
+    pub const fn for_series(fuel: u64) -> Self {
+        Self {
+            fuel,
+            memory_bytes: DEFAULT_SERIES_MEMORY_BYTES,
+            deadline_ticks: None,
+        }
+    }
 }
 
 /// Why a plugin couldn't be loaded or a call into it failed.
@@ -260,6 +278,18 @@ mod tests {
             Err(PluginError::NoSuchExport("missing".into())),
             "the error names the export"
         );
+    }
+
+    #[test]
+    fn series_limits_default_to_256_mib() {
+        let limits = Limits::for_series(42);
+        assert_eq!(limits.fuel, 42, "start fuel");
+        assert_eq!(
+            limits.memory_bytes,
+            256 * 1024 * 1024,
+            "default 256 MiB memory cap"
+        );
+        assert_eq!(limits.deadline_ticks, None, "no wall-clock deadline");
     }
 
     #[test]

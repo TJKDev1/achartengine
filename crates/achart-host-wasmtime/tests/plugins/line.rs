@@ -189,3 +189,47 @@ fn the_plugin_draws_the_rows_each_feed_leaves() {
     }
     draws_as_the_native_line(&mut plugin, &settings, &rows);
 }
+
+#[test]
+fn a_reset_over_one_mib_chunks_and_draws_as_the_native_line() {
+    // 140,000 rows × (8 bytes time + 8 bytes close) ≈ 2.24 MiB -> crosses in 3 chunked Feeds.
+    let count: usize = 140_000;
+    let times: Vec<Timestamp> = (0..count)
+        .map(|row| Timestamp(i64::try_from(row).unwrap() * 60_000_000_000))
+        .collect();
+    let closes: Vec<f64> = (0..count)
+        .map(|row| 100.0 + f64::from(u32::try_from((row * 7) % 19).unwrap()))
+        .collect();
+    let rows = Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes)),
+        ],
+        Some("time"),
+    )
+    .unwrap();
+    let [settings, ..] = settings();
+    let encoded_settings = settings.encode().unwrap();
+
+    let mut plugin = plugin();
+    let binding = plugin.bind(&encoded_settings, &[rows.schema()]).unwrap();
+    assert_eq!(binding.outputs_fit, Ok(()));
+    plugin.feed(&[vec![Change::Reset(rows.clone())]]).unwrap();
+
+    let end_time = Timestamp(i64::try_from(count - 1).unwrap() * 60_000_000_000);
+    let frame = Frame {
+        x: achart_sdk::view::XScale::Time(
+            achart_sdk::view::TimeScale::new(Timestamp(0), end_time, Span::new(0.0, 800.0))
+                .unwrap(),
+        ),
+        y: YScale::Linear(LinearScale::new(Span::new(90.0, 125.0), Span::new(400.0, 0.0)).unwrap()),
+    };
+    let native = Line.draw(&settings, &[&rows], &frame).unwrap();
+    let drawn = plugin.draw(&encoded_settings, &frame).unwrap();
+    assert!(!native.shapes.is_empty(), "line drew");
+    assert_eq!(
+        exact_text(&drawn),
+        exact_text(&native),
+        "chunked reset draws identically to native line"
+    );
+}

@@ -29,8 +29,10 @@ impl Runtime for TestRuntime {
         limits: Limits,
         host: H,
     ) -> Result<TestPlugin<H>, PluginError> {
+        let initial = limits.memory_bytes.min(MEMORY_BYTES as usize);
         Ok(TestPlugin {
-            memory: vec![0; MEMORY_BYTES as usize],
+            memory: vec![0; initial],
+            memory_limit: limits.memory_bytes,
             next_free: 8,
             freed: Vec::new(),
             memory_full: false,
@@ -53,6 +55,8 @@ impl Runtime for TestRuntime {
 #[derive(Debug)]
 pub(crate) struct TestPlugin<H> {
     memory: Vec<u8>,
+    /// Maximum bytes `alloc` may grow `memory` to, taken from [`Limits::memory_bytes`].
+    pub(crate) memory_limit: usize,
     /// Bump allocator: `alloc` hands out memory from here, and `free` only records the region.
     next_free: u32,
     pub(crate) freed: Vec<Region>,
@@ -96,14 +100,19 @@ impl<H: HostCall> TestPlugin<H> {
     }
 
     fn alloc(&mut self, len: u32) -> u32 {
-        match self.next_free.checked_add(len) {
-            Some(end) if !self.memory_full && end <= MEMORY_BYTES => {
-                let ptr = self.next_free;
-                self.next_free = end;
-                ptr
-            }
-            Some(_) | None => 0,
+        let Some(end) = self.next_free.checked_add(len) else {
+            return 0;
+        };
+        let end_usize = end as usize;
+        if self.memory_full || end_usize > self.memory_limit {
+            return 0;
         }
+        if end_usize > self.memory.len() {
+            self.memory.resize(end_usize, 0);
+        }
+        let ptr = self.next_free;
+        self.next_free = end;
+        ptr
     }
 
     fn ask_host(&mut self, ptr: u32, len: u32) -> Result<u64, PluginError> {

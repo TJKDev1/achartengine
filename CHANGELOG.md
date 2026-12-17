@@ -12,6 +12,15 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **host:** `PluginSeries::start` defaults to `DEFAULT_SERIES_MEMORY_BYTES` (256 MiB, via
+  `Limits::for_series`) instead of taking a `Limits` argument; pass custom limits to
+  `PluginSeries::start_with_limits`, which reloads keep. Resets cross in `Feed` messages of at
+  most `MAX_RESET_FEED_BYTES` (1 MiB) each (a reset followed by revises of no rows at the end,
+  each on a fresh tank of fuel). `PluginSeries::feed_series` takes queued changes from a `Graph`
+  and calls `Graph::reset_series` on any failed Feed. `PluginSeries::reload` reloads a series up
+  to `MAX_SERIES_RELOADS` (3) times per session before stopping until
+  `PluginSeries::user_reload` runs. `SeriesCallError` gains `ResetTooLarge(usize)`, `ReloadLimit`
+  and `NoSuchSeries(SeriesId)`, so exhaustive matches on it need new arms (#318, ADR 0065).
 - **transforms:** `VolumeProfile` is a `Node` and no longer implements `Recompute`, so add it to
   a graph as it is, without `Recomputed::new` (#449).
 - **ABI, host and sdk:** a command in `achart.commands` may carry a third field,

@@ -4,7 +4,7 @@ use achart_abi::{
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, SchemaMismatch,
-    Timestamp,
+    SeriesId, Timestamp,
 };
 use achart_draw::Rect;
 use achart_series::{Bound, Drawn, RowShape, Unfit};
@@ -14,7 +14,7 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
+use super::{Binding, MAX_RESET_FEED_BYTES, NoHostCalls, PluginSeries, SeriesCallError};
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{Limits, NodeLink, Plugin, PluginError, PluginNode, Region, copy_in, copy_out};
 
@@ -106,7 +106,8 @@ fn series_answering(responses: &[Response], fuel: u64) -> TestSeries {
         memory_bytes: 1 << 17,
         deadline_ticks: None,
     };
-    let mut series = PluginSeries::start(&TestRuntime, &(), limits, "example.line", fuel).unwrap();
+    let mut series =
+        PluginSeries::start_with_limits(&TestRuntime, &(), limits, "example.line", fuel).unwrap();
     series.plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
     series
 }
@@ -264,7 +265,7 @@ fn a_failed_bind_leaves_nothing_bound() {
 
 #[test]
 fn a_feed_carries_the_key_and_the_columns_bind_declared() {
-    let mut series = bound_series(&[Response::Fed]);
+    let mut series = bound_series(&[Response::Fed, Response::Fed]);
     let changes = vec![
         Change::Reset(bars(0, &[1.0, 2.0])),
         Change::Append(bars(2, &[3.0])),
@@ -274,8 +275,8 @@ fn a_feed_carries_the_key_and_the_columns_bind_declared() {
             with: bars(0, &[5.0]),
         },
     ];
-    let projected = vec![
-        Change::Reset(closes(0, &[1.0, 2.0])),
+    let reset = vec![Change::Reset(closes(0, &[1.0, 2.0]))];
+    let trailing = vec![
         Change::Append(closes(2, &[3.0])),
         Change::UpdateLast(closes(2, &[4.0])),
         Change::Revise {
@@ -285,8 +286,11 @@ fn a_feed_carries_the_key_and_the_columns_bind_declared() {
     ];
     assert_eq!(series.feed(&[changes]), Ok(()));
     assert_eq!(
-        requests(&series).last(),
-        Some(&encode_feed(&[projected]).unwrap()),
+        &requests(&series)[1..],
+        [
+            encode_feed(&[reset]).unwrap(),
+            encode_feed(&[trailing]).unwrap(),
+        ],
         "only time and close cross"
     );
 }
@@ -489,6 +493,18 @@ fn errors_read_as_sentences() {
         (
             SeriesCallError::TooLarge,
             "the request is too large for the ABI",
+        ),
+        (
+            SeriesCallError::ResetTooLarge(MAX_RESET_FEED_BYTES + 1),
+            "a reset chunk takes 1048577 bytes, more than the 1048576 a Feed may carry",
+        ),
+        (
+            SeriesCallError::ReloadLimit,
+            "the series failed again after 3 reloads; reload it to try again",
+        ),
+        (
+            SeriesCallError::NoSuchSeries(SeriesId(7)),
+            "the graph has no series 7",
         ),
         (SeriesCallError::Unbound, "the series isn't bound"),
         (

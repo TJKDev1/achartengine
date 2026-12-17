@@ -127,7 +127,13 @@ impl SeriesKinds for HostKinds<'_> {
                     memory_bytes: MEMORY_BYTES,
                     deadline_ticks: None,
                 };
-                match PluginSeries::start(self.runtime, module, limits, kind, FUEL_PER_REQUEST) {
+                match PluginSeries::start_with_limits(
+                    self.runtime,
+                    module,
+                    limits,
+                    kind,
+                    FUEL_PER_REQUEST,
+                ) {
                     Ok(series) => Ok(Box::new(PluginInstance(series))),
                     Err(error) => Err(error.to_string()),
                 }

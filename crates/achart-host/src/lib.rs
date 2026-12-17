@@ -153,7 +153,10 @@ pub use plugin_palette::PluginPalette;
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
-pub use series::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
+pub use series::{
+    Binding, DEFAULT_SERIES_MEMORY_BYTES, MAX_RESET_FEED_BYTES, MAX_SERIES_RELOADS, NoHostCalls,
+    PluginSeries, SeriesCallError,
+};
 pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,

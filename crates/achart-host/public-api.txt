@@ -333,7 +333,10 @@ pub achart_host::SeriesCallError::Failed(achart_host::PluginError)
 pub achart_host::SeriesCallError::Lists
 pub achart_host::SeriesCallError::Lists::fed: usize
 pub achart_host::SeriesCallError::Lists::reads: usize
+pub achart_host::SeriesCallError::NoSuchSeries(achart_core::series::SeriesId)
 pub achart_host::SeriesCallError::Plugin(alloc::string::String)
+pub achart_host::SeriesCallError::ReloadLimit
+pub achart_host::SeriesCallError::ResetTooLarge(usize)
 pub achart_host::SeriesCallError::TooLarge
 pub achart_host::SeriesCallError::Unbound
 pub achart_host::SeriesCallError::Unfit(achart_series::series::Unfit)
@@ -961,6 +964,8 @@ pub struct achart_host::Limits
 pub achart_host::Limits::deadline_ticks: core::option::Option<u64>
 pub achart_host::Limits::fuel: u64
 pub achart_host::Limits::memory_bytes: usize
+impl achart_host::Limits
+pub const fn achart_host::Limits::for_series(u64) -> Self
 impl core::clone::Clone for achart_host::Limits
 pub fn achart_host::Limits::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::Limits
@@ -1347,9 +1352,17 @@ pub fn achart_host::PluginSeries<P>::bind(&mut self, &[u8], &[achart_core::schem
 pub fn achart_host::PluginSeries<P>::bound(&self) -> core::option::Option<&achart_series::series::Bound>
 pub fn achart_host::PluginSeries<P>::check(&mut self, &[achart_core::schema::Schema]) -> core::result::Result<(), achart_series::series::Unfit>
 pub fn achart_host::PluginSeries<P>::draw(&mut self, &[u8], &achart_view::frame::Frame) -> core::result::Result<achart_series::series::Drawn, achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::failed(&self) -> core::option::Option<&achart_host::PluginError>
 pub fn achart_host::PluginSeries<P>::feed(&mut self, &[alloc::vec::Vec<achart_core::change::Change>]) -> core::result::Result<(), achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::feed_series(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<(), achart_host::SeriesCallError>
+pub fn achart_host::PluginSeries<P>::is_stopped(&self) -> bool
 pub fn achart_host::PluginSeries<P>::kind(&self) -> &str
-pub fn achart_host::PluginSeries<P>::start<R>(&R, &<R as achart_host::Runtime>::Module, achart_host::Limits, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+pub fn achart_host::PluginSeries<P>::limits(&self) -> achart_host::Limits
+pub fn achart_host::PluginSeries<P>::reload<R>(&mut self, &R, &<R as achart_host::Runtime>::Module, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+pub fn achart_host::PluginSeries<P>::reloads(&self) -> u32
+pub fn achart_host::PluginSeries<P>::start<R>(&R, &<R as achart_host::Runtime>::Module, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+pub fn achart_host::PluginSeries<P>::start_with_limits<R>(&R, &<R as achart_host::Runtime>::Module, achart_host::Limits, impl core::convert::Into<alloc::string::String>, u64) -> core::result::Result<Self, achart_host::PluginError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
+pub fn achart_host::PluginSeries<P>::user_reload<R>(&mut self, &R, &<R as achart_host::Runtime>::Module, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<achart_host::Binding, achart_host::SeriesCallError> where R: achart_host::Runtime<Plugin<achart_host::NoHostCalls> = P>
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginSeries<P>
 pub fn achart_host::PluginSeries<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<P> core::marker::Forget for achart_host::PluginSeries<P>
@@ -1783,6 +1796,7 @@ impl core::marker::Unpin for achart_host::Warning
 impl core::marker::UnsafeUnpin for achart_host::Warning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Warning
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Warning
+pub const achart_host::DEFAULT_SERIES_MEMORY_BYTES: usize
 pub const achart_host::EVENT_STREAM_TYPE: &str
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
 pub const achart_host::MAX_LAYER_BYTES: usize
@@ -1791,6 +1805,8 @@ pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
+pub const achart_host::MAX_RESET_FEED_BYTES: usize
+pub const achart_host::MAX_SERIES_RELOADS: u32
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
 pub const achart_host::MAX_STORAGE_KEY_BYTES: usize
 pub const achart_host::MAX_SUBSCRIPTIONS_PER_NODE: usize
