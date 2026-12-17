@@ -135,6 +135,10 @@ impl CatalogWait {
             return EnterDecision::RunNow;
         }
         if let Some(existing) = self.waiting {
+            if now >= existing.deadline {
+                self.waiting = None;
+                return EnterDecision::RunNow;
+            }
             return EnterDecision::Waiting {
                 deadline: existing.deadline,
             };

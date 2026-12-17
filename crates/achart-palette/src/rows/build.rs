@@ -18,7 +18,7 @@ use crate::query::{
 };
 use crate::rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
-    is_sensitive_match, match_candidate, match_text,
+    match_candidate, match_text,
 };
 use crate::routing::shows_sent_to_banner;
 
@@ -35,15 +35,20 @@ use super::{
 pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> BuiltRows {
     let body = query.trim();
     let sent_to = collect_sent_to(ctx.sources, scope);
+    let aliases = if body.is_empty() {
+        AliasContext::new()
+    } else {
+        build_alias_context(ctx.sources)
+    };
     let mut rows = Vec::new();
     let mut default_enter = None;
     if body.is_empty() {
         append_empty_query_rows(scope, ctx, &mut rows);
     } else if scope != Some(Scope::Ask) {
-        append_matched_rows(scope, body, ctx, &mut rows);
-        default_enter = rows.iter().position(|row| row.can_be_default);
+        let default_id = append_matched_rows(scope, body, ctx, &aliases, &mut rows);
+        default_enter = default_id.and_then(|id| rows.iter().position(|row| row.id == id));
     }
-    append_tail(scope, body, ctx.sources, &mut rows);
+    append_tail(scope, body, ctx.sources, &aliases, &mut rows);
     BuiltRows {
         rows,
         default_enter,
@@ -276,20 +281,24 @@ fn append_matched_rows(
     scope: Option<Scope>,
     body: &str,
     ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
     out: &mut Vec<PaletteRow>,
-) {
-    append_intents(scope, body, ctx, out);
-    let aliases = build_alias_context(ctx.sources);
+) -> Option<RowId> {
+    append_intents(scope, body, ctx, aliases, out);
+    let top_intent = out
+        .iter()
+        .find(|row| row.can_be_default)
+        .map(|row| row.id.clone());
     let mut scored: Vec<(RankKey, PaletteRow)> = Vec::new();
     let include = |target: Scope| scope.is_none() || scope == Some(target);
     if include(Scope::Commands) {
-        match_commands(body, ctx, &aliases, &mut scored);
+        match_commands(body, ctx, aliases, &mut scored);
     }
     if include(Scope::Symbols) {
         match_symbols(body, ctx, &mut scored);
     }
     if include(Scope::Add) {
-        match_add_plugins(body, ctx, &aliases, &mut scored);
+        match_add_plugins(body, ctx, aliases, &mut scored);
     }
     if include(Scope::Settings) {
         match_settings(body, ctx, &mut scored);
@@ -298,7 +307,14 @@ fn append_matched_rows(
         match_workspaces(body, ctx, &mut scored);
     }
     scored.sort_by(|a, b| a.0.cmp(&b.0));
+    let default_id = top_intent.or_else(|| {
+        scored
+            .iter()
+            .find(|(_, row)| row.can_be_default)
+            .map(|(_, row)| row.id.clone())
+    });
     push_grouped_rows(scored, out);
+    default_id
 }
 
 /// Groups already-sorted rows by [`RowGroup`], ordering groups by each group's best [`RankKey`]
@@ -322,6 +338,7 @@ fn append_intents(
     scope: Option<Scope>,
     body: &str,
     ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
     out: &mut Vec<PaletteRow>,
 ) {
     let intent_ctx = IntentContext {
@@ -331,7 +348,7 @@ fn append_intents(
         chart_timeframe: ctx.sources.chart_timeframe,
     };
     for intent in ctx.intents.parse(intent_ctx) {
-        if let Some(row) = validate_intent(intent, body, ctx.sources.app_commands) {
+        if let Some(row) = validate_intent(intent, body, ctx.sources.app_commands, aliases) {
             out.push(row);
         }
     }
@@ -341,6 +358,7 @@ fn validate_intent(
     intent: IntentRow,
     body: &str,
     app_commands: &[AppCommand],
+    aliases: &AliasContext,
 ) -> Option<PaletteRow> {
     if intent.id.is_empty() || intent.title.is_empty() {
         return None;
@@ -349,8 +367,16 @@ fn validate_intent(
         .iter()
         .find(|entry| entry.command.id == intent.command)?;
     let cmd = &target.command;
-    if cmd.flags.sensitive && !is_sensitive_match(body, &cmd.title, &cmd.aliases, &cmd.id) {
-        return None;
+    if cmd.flags.sensitive {
+        let candidate = MatchCandidate {
+            title: &cmd.title,
+            id: &cmd.id,
+            aliases: &cmd.aliases,
+            keywords: &[],
+            is_app: true,
+            sensitive: true,
+        };
+        match_candidate(body, &candidate, aliases)?;
     }
     let arguments =
         validate_command_args(cmd, intent.arguments, ArgumentStringCap::Unbounded).ok()?;

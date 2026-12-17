@@ -164,3 +164,28 @@ fn catalog_queries_excludes_networked_catalogs_outside_symbol_scope() {
         "inside `@`, both local and networked catalogs get the full query"
     );
 }
+
+#[test]
+fn on_enter_at_or_past_deadline_runs_now_and_clears_wait() {
+    let mut wait = CatalogWait::new();
+    wait.start_query([String::from("local.files")]);
+    let t0 = Timestamp(10_000);
+    let expected_deadline = Timestamp(t0.0 + CATALOG_WAIT_TIMEOUT_NANOS);
+    assert_eq!(
+        wait.on_enter(t0, SelectionState::Default, QueryState::NonEmpty),
+        EnterDecision::Waiting {
+            deadline: expected_deadline,
+        },
+        "first Enter starts waiting until deadline"
+    );
+    assert_eq!(
+        wait.on_enter(
+            expected_deadline,
+            SelectionState::Default,
+            QueryState::NonEmpty,
+        ),
+        EnterDecision::RunNow,
+        "Enter at exact deadline runs immediately without waiting on on_tick"
+    );
+    assert!(!wait.is_waiting(), "wait clears when Enter expires it");
+}

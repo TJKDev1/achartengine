@@ -165,6 +165,7 @@ impl Palette {
                     return self.close_consuming();
                 }
                 self.state.press = PressState::Inside;
+                self.state.ime = ImeState::Idle;
                 let local = self.local_touch(touch);
                 self.dispatch_ui(&local, ctx, draw, DispatchKind::Press(draw))
             }
@@ -293,7 +294,7 @@ impl Palette {
                 ..PaletteResponse::default()
             };
         }
-        if self.state.scope == Some(Scope::Ask) {
+        if self.state.scope == Some(Scope::Ask) && !self.state.user_moved_selection {
             let effects = self.submit_ask_from_search(ctx);
             return PaletteResponse {
                 effects,
@@ -803,15 +804,11 @@ impl Palette {
             return Vec::new();
         }
         let target_provider = self
-            .selected_row()
-            .and_then(|row| ask_plugin_of(&row.action))
-            .or_else(|| {
-                self.state
-                    .rows
-                    .rows
-                    .iter()
-                    .find_map(|row| ask_plugin_of(&row.action))
-            })
+            .state
+            .rows
+            .rows
+            .iter()
+            .find_map(|row| ask_plugin_of(&row.action))
             .map(String::from);
         let Some(plugin_id) = target_provider else {
             return Vec::new();

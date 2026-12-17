@@ -1484,3 +1484,92 @@ fn node_settings_preserve_plugin_origin_and_install_order_on_ties() {
         "empty settings scope orders App setting before oldest plugin node setting"
     );
 }
+
+#[test]
+fn sensitive_command_does_not_promote_fuzzy_command_over_exact_symbol_default_enter() {
+    let app_cmds = vec![
+        AppCommand {
+            command: command_with("order.buy", "Buy", CommandFlags::SENSITIVE),
+            shortcut: None,
+            toggled_on: None,
+        },
+        app_cmd("util.buy", "Background Utility Yield"),
+    ];
+    let entries = vec![sample_entry("BUY", "BUY")];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let built = build_rows(None, "buy", &ctx);
+    let default_index = built.default_enter.expect("exact symbol is default Enter");
+    assert_eq!(
+        built.rows[default_index].id,
+        RowId::catalog_entry("ex.bin", "BUY"),
+        "sensitive command in Commands must not promote a fuzzy command ahead of exact symbol BUY"
+    );
+}
+
+#[test]
+fn sensitive_provider_row_and_intent_respect_alias_demotion() {
+    let mut broker = search_provider(
+        "broker.trade",
+        "Broker",
+        vec![Permission::Orders(Orders::Live)],
+        10,
+        ProviderStatus::Ready(vec![ProviderRow {
+            id: String::from("r1"),
+            title: String::from("Place BTC Order"),
+            hint: String::new(),
+            action: RowAction::Command {
+                command: String::from("trade.exec"),
+                arguments: None,
+            },
+        }]),
+    );
+    broker.commands =
+        vec![Command::new("trade.exec", "Execute Order").with_aliases(vec![String::from("btc")])];
+    let app_cmds = vec![
+        app_cmd("app.save", "Save"),
+        AppCommand {
+            command: command_with("app.wire", "Wire Funds", CommandFlags::SENSITIVE)
+                .with_aliases(vec![String::from("Save")]),
+            shortcut: None,
+            toggled_on: None,
+        },
+    ];
+    let entries = vec![sample_entry("BTC", "BTC/USDT")];
+    let intents = TestIntents(vec![IntentRow {
+        id: String::from("wire-intent"),
+        title: String::from("Wire Funds"),
+        hint: String::new(),
+        command: String::from("app.wire"),
+        arguments: None,
+    }]);
+    let sources = Sources {
+        app_commands: &app_cmds,
+        catalog_entries: &entries,
+        search_providers: &[broker],
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = QueryContext {
+        intents: &intents,
+        ..qctx(&sources, &history, 100)
+    };
+
+    let btc_built = build_rows(None, "btc", &ctx);
+    let btc_ids: Vec<&str> = btc_built.rows.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        !btc_ids.contains(&"provider:broker.trade:r1"),
+        "sensitive provider command with symbol-colliding alias is dropped: {btc_ids:?}"
+    );
+    let save_built = build_rows(None, "save", &ctx);
+    let save_ids: Vec<&str> = save_built.rows.iter().map(|r| r.id.as_str()).collect();
+    assert!(
+        !save_ids.contains(&"intent:wire-intent"),
+        "sensitive intent whose alias collides with another command title is dropped: {save_ids:?}"
+    );
+}

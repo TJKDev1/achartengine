@@ -1483,6 +1483,10 @@ fn ask_enter_matches_sorted_displayed_top_provider_not_unsorted_first() {
     );
     let submit = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
     assert!(
+        submit.used && submit.redraw,
+        "pressing Enter in Ask scope consumes the key and requests a redraw"
+    );
+    assert!(
         matches!(
             submit.effects.as_slice(),
             [PaletteEffect::SubmitAsk { plugin, .. }] if plugin == "ai.local"
@@ -2077,5 +2081,129 @@ fn interleaved_unscoped_matches_render_each_group_heading_once() {
         (count_label(sem, "Commands"), count_label(sem, "Add")),
         (1, 1),
         "each group heading renders exactly once even when match tiers interleave"
+    );
+}
+
+fn ask_enter_after_arrows(
+    query: &str,
+    arrows: usize,
+    ctx: &QueryContext<'_>,
+    draw: &DrawContext<'_>,
+) -> Vec<PaletteEffect> {
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Ask), ctx);
+    drop(palette.draw(placement(), draw));
+    if !query.is_empty() {
+        drop(commit(&mut palette, query, ctx, draw));
+    }
+    for _ in 0..arrows {
+        drop(palette.input(&named_key(NamedKey::ArrowDown), ctx, draw));
+    }
+    palette
+        .input(&named_key(NamedKey::Enter), ctx, draw)
+        .effects
+}
+
+#[test]
+fn ask_scope_enter_on_selected_trust_row_activates_trust_not_ask() {
+    let asks = vec![ask_provider(
+        "ai.local",
+        "Local AI",
+        vec![],
+        AskSharing::QuestionOnly,
+    )];
+    let notices = vec![
+        crate::rows::TrustNotice {
+            plugin_id: String::from("third.party"),
+            plugin_name: String::from("Third Party"),
+            bundled: false,
+            installed_at: Timestamp(20),
+            reason: String::from("Network denied"),
+        },
+        crate::rows::TrustNotice {
+            plugin_id: String::from("bundled.tool"),
+            plugin_name: String::from("Bundled"),
+            bundled: true,
+            installed_at: Timestamp(30),
+            reason: String::from("Bundled info"),
+        },
+    ];
+    let sources = Sources {
+        ask_providers: &asks,
+        trust_notices: &notices,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+    let expected_review = PaletteEffect::Activate(PaletteAction::ReviewPlugin {
+        plugin: String::from("third.party"),
+    });
+
+    // Rows: [0] Ask(ai.local), [1] Trust(third.party), [2] Trust(bundled.tool).
+    let review = ask_enter_after_arrows("why?", 2, &ctx, &draw);
+    assert!(
+        review.contains(&expected_review),
+        "Enter on selected third-party trust row opens ReviewPlugin instead of SubmitAsk: {review:?}"
+    );
+    assert!(
+        !review
+            .iter()
+            .any(|e| matches!(e, PaletteEffect::SubmitAsk { .. })),
+        "Enter on selected trust row never submits to Ask"
+    );
+    let bundled = ask_enter_after_arrows("why?", 3, &ctx, &draw);
+    assert!(
+        bundled.is_empty(),
+        "Enter on selected bundled trust row does nothing instead of submitting to Ask: {bundled:?}"
+    );
+    let empty_review = ask_enter_after_arrows("", 2, &ctx, &draw);
+    assert!(
+        empty_review.contains(&expected_review),
+        "Enter on selected trust row with empty Ask query still opens ReviewPlugin"
+    );
+}
+
+#[test]
+fn touch_started_inside_palette_clears_ime_composing_state() {
+    let cmds = vec![app_cmd("cmd.grid", "Toggle Grid")];
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    let frame = palette.draw(placement(), &draw);
+    drop(palette.text(
+        &TextEvent::Preedit {
+            text: String::from("gr"),
+            cursor: Some((0, 2)),
+        },
+        &ctx,
+        &draw,
+    ));
+    let inside = Point {
+        x: frame.rect.x + 12.0,
+        y: frame.rect.y + 12.0,
+    };
+    drop(palette.input(
+        &Input::Touch(TouchEvent {
+            finger: 1,
+            phase: TouchPhase::Started,
+            point: inside,
+        }),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert!(
+        !palette.is_open(),
+        "Escape closes palette because TouchPhase::Started cleared stale IME composing state"
     );
 }

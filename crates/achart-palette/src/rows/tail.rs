@@ -15,7 +15,7 @@ use achart_abi::palette::{
 
 use crate::history::RowId;
 use crate::policy::is_sensitive_command;
-use crate::rank::is_sensitive_match;
+use crate::rank::{AliasContext, MatchCandidate, match_candidate};
 use crate::routing::{
     SearchRoute, ask_disclosure, preview_ask_disclosure, route_search_provider, truncate_utf8,
 };
@@ -26,22 +26,28 @@ use super::{
     SearchProvider, Sources, TrustNotice,
 };
 
+struct TailQuery<'a> {
+    scope: Option<Scope>,
+    body: &'a str,
+    aliases: &'a AliasContext,
+}
+
 /// Appends the fixed tail in deterministic order: search providers, Ask rows, then trust rows.
 pub(super) fn append_tail(
     scope: Option<Scope>,
     body: &str,
     sources: &Sources<'_>,
+    aliases: &AliasContext,
     out: &mut Vec<PaletteRow>,
 ) {
+    let query = TailQuery {
+        scope,
+        body,
+        aliases,
+    };
     let mut denied_trust: Vec<TrustNotice> = Vec::new();
     if scope != Some(Scope::Ask) && !body.is_empty() {
-        append_search_providers(
-            scope,
-            body,
-            sources.search_providers,
-            out,
-            &mut denied_trust,
-        );
+        append_search_providers(&query, sources.search_providers, out, &mut denied_trust);
     }
     if scope == Some(Scope::Ask) || (scope.is_none() && !body.is_empty()) {
         append_ask_providers(body, sources, out);
@@ -50,8 +56,7 @@ pub(super) fn append_tail(
 }
 
 fn append_search_providers(
-    scope: Option<Scope>,
-    body: &str,
+    query: &TailQuery<'_>,
     providers: &[SearchProvider],
     out: &mut Vec<PaletteRow>,
     denied_trust: &mut Vec<TrustNotice>,
@@ -63,23 +68,27 @@ fn append_search_providers(
             .then_with(|| a.plugin_id.cmp(&b.plugin_id))
     });
     for provider in ordered {
-        append_one_provider(scope, body, provider, out, denied_trust);
+        append_one_provider(query, provider, out, denied_trust);
     }
 }
 
 fn append_one_provider(
-    scope: Option<Scope>,
-    body: &str,
+    query: &TailQuery<'_>,
     provider: &SearchProvider,
     out: &mut Vec<PaletteRow>,
     denied_trust: &mut Vec<TrustNotice>,
 ) {
-    let route = route_search_provider(&provider.manifest, scope, body, provider.search_as_you_type);
+    let route = route_search_provider(
+        &provider.manifest,
+        query.scope,
+        query.body,
+        provider.search_as_you_type,
+    );
     match &provider.status {
         ProviderStatus::Ready(rows) => {
             let cap = usize::try_from(MAX_SEARCH_ROWS).unwrap_or(usize::MAX);
             for row in rows.iter().take(cap) {
-                if let Some(built) = build_provider_row(provider, row, scope, body) {
+                if let Some(built) = build_provider_row(provider, row, query) {
                     out.push(built);
                 }
             }
@@ -107,7 +116,7 @@ fn append_one_provider(
             out.push(provider_retry_row(provider, message));
         }
         ProviderStatus::Idle if route == SearchRoute::ManualOnly => {
-            out.push(manual_search_row(provider, scope, body));
+            out.push(manual_search_row(provider, query.scope, query.body));
         }
         ProviderStatus::Idle | ProviderStatus::Loading => {}
     }
@@ -116,45 +125,12 @@ fn append_one_provider(
 fn build_provider_row(
     provider: &SearchProvider,
     row: &ProviderRow,
-    scope: Option<Scope>,
-    body: &str,
+    query: &TailQuery<'_>,
 ) -> Option<PaletteRow> {
-    if !action_fits_scope(&row.action, scope) {
+    if !action_fits_scope(&row.action, query.scope) {
         return None;
     }
-    let (action, sensitive) = match &row.action {
-        RowAction::Command { command, arguments } => {
-            let declared = provider.commands.iter().find(|c| c.id == *command)?;
-            let sensitive = is_sensitive_command(declared, Some(&provider.manifest));
-            if sensitive
-                && !is_sensitive_match(body, &declared.title, &declared.aliases, &declared.id)
-            {
-                return None;
-            }
-            let validated =
-                validate_command_args(declared, arguments.clone(), ArgumentStringCap::Max64)
-                    .ok()?;
-            (
-                PaletteAction::RunPluginCommand {
-                    plugin: provider.plugin_id.clone(),
-                    command: command.clone(),
-                    arguments: validated,
-                },
-                sensitive,
-            )
-        }
-        RowAction::Symbol(symbol) => {
-            if symbol.is_empty() || symbol.len() > MAX_SYMBOL_BYTES {
-                return None;
-            }
-            (
-                PaletteAction::OpenSymbol {
-                    symbol: symbol.clone(),
-                },
-                false,
-            )
-        }
-    };
+    let (action, sensitive) = provider_row_action(provider, &row.action, query)?;
     Some(PaletteRow {
         id: RowId::provider(&provider.plugin_id, &row.id),
         kind: RowKind::Provider,
@@ -172,6 +148,52 @@ fn build_provider_row(
         can_be_default: false,
         action,
     })
+}
+
+fn provider_row_action(
+    provider: &SearchProvider,
+    action: &RowAction,
+    query: &TailQuery<'_>,
+) -> Option<(PaletteAction, bool)> {
+    match action {
+        RowAction::Command { command, arguments } => {
+            let declared = provider.commands.iter().find(|c| c.id == *command)?;
+            let sensitive = is_sensitive_command(declared, Some(&provider.manifest));
+            if sensitive {
+                let candidate = MatchCandidate {
+                    title: &declared.title,
+                    id: &declared.id,
+                    aliases: &declared.aliases,
+                    keywords: &[],
+                    is_app: false,
+                    sensitive: true,
+                };
+                match_candidate(query.body, &candidate, query.aliases)?;
+            }
+            let validated =
+                validate_command_args(declared, arguments.clone(), ArgumentStringCap::Max64)
+                    .ok()?;
+            Some((
+                PaletteAction::RunPluginCommand {
+                    plugin: provider.plugin_id.clone(),
+                    command: command.clone(),
+                    arguments: validated,
+                },
+                sensitive,
+            ))
+        }
+        RowAction::Symbol(symbol) => {
+            if symbol.is_empty() || symbol.len() > MAX_SYMBOL_BYTES {
+                return None;
+            }
+            Some((
+                PaletteAction::OpenSymbol {
+                    symbol: symbol.clone(),
+                },
+                false,
+            ))
+        }
+    }
 }
 
 /// Enforces ADR 0075's scope filter for `palette.search` rows: symbol rows in `@`, command rows in
