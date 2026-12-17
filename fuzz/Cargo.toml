@@ -37,6 +37,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "host_call"
+path = "fuzz_targets/host_call.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "settings"
 path = "fuzz_targets/settings.rs"
 test = false

@@ -25,6 +25,7 @@ jobs:
         target:
           - request
           - response
+          - host_call
           - settings
           - catalog_answer
           - palette_search_answer
