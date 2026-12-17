@@ -99,7 +99,9 @@ pub use declare::{
     LineStyle, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema,
     ToSchema, check_static, encode_static, static_len,
 };
+pub(crate) use declare::{field_count, write_static_into};
 pub use decode::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
+pub(crate) use decode::{SchemaLimits, read_schema};
 pub use migration::{OutOfRange, Rename, Step, Transform, ValuePair, same_setting};
 
 /// The name of the custom section that holds the settings schema.

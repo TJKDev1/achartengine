@@ -344,6 +344,7 @@ fn the_app_takes_the_commands_the_deliveries_took_to_no_node() {
     let refresh = Invocation {
         command: "refresh".into(),
         point: None,
+        arguments: None,
     };
     let unreached = Unreached {
         plugin: "test.marker".into(),

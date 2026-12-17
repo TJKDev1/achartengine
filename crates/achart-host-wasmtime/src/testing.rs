@@ -53,7 +53,8 @@ pub use achart_host::{
 /// Reads the commands a plugin offers, and what the app sends when it runs one, and the
 /// messages of the engine's topics (ADR 0052).
 pub use achart_host::{
-    ChartPoint, Commands, Invocation, InvokeError, PluginCommands, read_commands, topics,
+    ChartPoint, CommandFlags, Commands, Invocation, InvokeError, PluginCommands, read_commands,
+    topics,
 };
 /// Reads the services a plugin provides and needs, and what the bus reports about them
 /// (ADR 0046).

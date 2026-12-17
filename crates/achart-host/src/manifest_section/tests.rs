@@ -1,4 +1,4 @@
-use achart_abi::commands::{StaticCommand, StaticCommands};
+use achart_abi::commands::{CommandFlags, StaticCommand, StaticCommands};
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
 use achart_abi::settings_schema::ToSchema;
@@ -498,10 +498,24 @@ fn services_that_dont_decode_say_why() {
 }
 
 const MARKER: StaticCommands = StaticCommands {
-    commands: &[StaticCommand {
-        id: "mark",
-        title: "Mark",
+    commands: &[StaticCommand::new("mark", "Mark")],
+    keybindings: &[],
+    menu: &[],
+};
+
+const RICH_PARAMS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Mark",
+        fields: &[StaticField::int("period", "Period", 20, 1..=500, 1)],
     }],
+};
+
+const RICH_MARKER: StaticCommands = StaticCommands {
+    commands: &[StaticCommand::new("mark", "Mark")
+        .with_aliases(&["m"])
+        .with_keywords(&["pin"])
+        .with_flags(CommandFlags::SENSITIVE)
+        .with_parameters(RICH_PARAMS)],
     keybindings: &[],
     menu: &[],
 };
@@ -548,6 +562,31 @@ fn commands_need_a_manifest_and_one_section_that_decodes() {
     let broken = module(&[manifest, custom("achart.commands", &[0x90])]);
     assert_eq!(
         invalid_commands(&broken),
-        "invalid commands: expected commands: an array of 3 at byte 0"
+        "invalid commands: expected commands: an array of 3 at byte 0",
+        "broken section refused"
+    );
+}
+
+#[test]
+fn read_commands_decodes_metadata_and_refuses_plugin_disallowed_flags() {
+    let manifest = custom("achart.manifest", &sma_bytes());
+    let rich_bytes = RICH_MARKER
+        .encode::<{ RICH_MARKER.encoded_len() }>()
+        .unwrap()
+        .to_vec();
+    let wasm = module(&[manifest.clone(), custom("achart.commands", &rich_bytes)]);
+    assert_eq!(
+        read_commands(&wasm),
+        Ok(RICH_MARKER.to_commands().unwrap()),
+        "metadata and parameters read back from the module"
+    );
+    // Plugin section carrying undoable flag (1) is refused.
+    let undoable = [
+        0x93, 0x91, 0x93, 0xa1, b'a', 0xa1, b'A', 0x94, 0x90, 0x90, 1, 0xc0, 0x90, 0x90,
+    ];
+    let bad = module(&[manifest, custom("achart.commands", &undoable)]);
+    assert!(
+        invalid_commands(&bad).contains("a command's flags"),
+        "undoable flag in a plugin section is refused"
     );
 }

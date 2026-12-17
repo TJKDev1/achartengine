@@ -52,30 +52,12 @@ use achart_sdk::view::{Direction, Place};
 /// The shell's own commands.
 const COMMANDS: Commands = Commands {
     commands: &[
-        Declared {
-            id: "new-window",
-            title: "New window",
-        },
-        Declared {
-            id: "split",
-            title: "Split chart",
-        },
-        Declared {
-            id: "break",
-            title: "Break the shell",
-        },
-        Declared {
-            id: "fail-save",
-            title: "Fail every Save",
-        },
-        Declared {
-            id: "bloat",
-            title: "Save too much",
-        },
-        Declared {
-            id: "call-on-move",
-            title: "Call on every pointer move",
-        },
+        Declared::new("new-window", "New window"),
+        Declared::new("split", "Split chart"),
+        Declared::new("break", "Break the shell"),
+        Declared::new("fail-save", "Fail every Save"),
+        Declared::new("bloat", "Save too much"),
+        Declared::new("call-on-move", "Call on every pointer move"),
     ],
     keybindings: &[Keybinding {
         chord: Chord {

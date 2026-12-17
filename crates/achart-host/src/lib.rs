@@ -99,7 +99,8 @@ pub use achart_abi::bus as topics;
 /// The `source.catalog` contract a source's catalog serves (ADR 0067).
 pub use achart_abi::catalog;
 pub use achart_abi::commands::{
-    ChartPoint, Chord, ChordKey, Command, Invocation, Keybinding, MenuContext, MenuEntry,
+    ChartPoint, Chord, ChordKey, Command, CommandFlags, Invocation, Keybinding, MenuContext,
+    MenuEntry,
 };
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;

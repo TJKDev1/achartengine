@@ -49,6 +49,31 @@ pub enum StyleGroups {
     Refused,
 }
 
+/// Limits a caller of [`read_schema`] imposes beyond the base schema rules.
+#[derive(Clone, Copy)]
+pub(crate) struct SchemaLimits {
+    /// Whether style groups are allowed.
+    pub(crate) style_groups: StyleGroups,
+    /// Error message when a style group is refused.
+    pub(crate) refused_style: &'static str,
+    /// How many fields the schema may hold across all groups.
+    pub(crate) max_fields: usize,
+    /// Error message when a schema has more than `max_fields` fields.
+    pub(crate) too_many_fields: &'static str,
+}
+
+impl SchemaLimits {
+    /// The limits of a plugin's `achart.settings` section.
+    const fn settings(style_groups: StyleGroups) -> Self {
+        Self {
+            style_groups,
+            refused_style: "a panel's group: inputs, since a panel's looks come from its plugin tokens",
+            max_fields: MAX_FIELDS,
+            too_many_fields: concat!("a settings schema: at most ", max_fields!(), " fields"),
+        }
+    }
+}
+
 // The tags of `Transform`'s variants.
 const VALUE_MAP: u64 = 0;
 const LINEAR_MAP: u64 = 1;
@@ -97,18 +122,28 @@ impl SettingsSchema {
     /// rules.
     pub fn decode(bytes: &[u8], style_groups: StyleGroups) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
-        reader.fields(4, "a settings schema: an array of 4")?;
-        let version = read_version(&mut reader, 1, "a settings version: an integer from 1")?;
-        let mut schema = Self {
-            version,
-            ..Self::default()
-        };
-        read_groups(&mut reader, &mut schema, style_groups)?;
-        schema.presets = read_presets(&mut reader, &schema)?;
-        schema.steps = read_steps(&mut reader, version)?;
+        let schema = read_schema(&mut reader, SchemaLimits::settings(style_groups))?;
         reader.end()?;
         Ok(schema)
     }
+}
+
+/// Reads one settings schema from `reader` under `limits`, without checking for trailing bytes,
+/// so a command's parameters schema can share the decoder (ADR 0075).
+pub(crate) fn read_schema(
+    reader: &mut Reader<'_>,
+    limits: SchemaLimits,
+) -> Result<SettingsSchema, DecodeError> {
+    reader.fields(4, "a settings schema: an array of 4")?;
+    let version = read_version(reader, 1, "a settings version: an integer from 1")?;
+    let mut schema = SettingsSchema {
+        version,
+        ..SettingsSchema::default()
+    };
+    read_groups(reader, &mut schema, limits)?;
+    schema.presets = read_presets(reader, &schema)?;
+    schema.steps = read_steps(reader, version)?;
+    Ok(schema)
 }
 
 /// A settings version, from `min`.
@@ -129,12 +164,12 @@ fn read_version(
 fn read_groups(
     reader: &mut Reader<'_>,
     schema: &mut SettingsSchema,
-    style_groups: StyleGroups,
+    limits: SchemaLimits,
 ) -> Result<(), DecodeError> {
     let len = reader.array("a settings schema's groups: an array")?;
     schema.groups = reader.vec_for(len);
     for _ in 0..len {
-        let group = read_group(reader, schema, style_groups)?;
+        let group = read_group(reader, schema, limits)?;
         schema.groups.push(group);
     }
     Ok(())
@@ -143,15 +178,14 @@ fn read_groups(
 fn read_group(
     reader: &mut Reader<'_>,
     schema: &SettingsSchema,
-    style_groups: StyleGroups,
+    limits: SchemaLimits,
 ) -> Result<Group, DecodeError> {
-    const EXPECTED_AT_MOST: &str = concat!("a settings schema: at most ", max_fields!(), " fields");
     reader.fields(3, "a group: an array of 3")?;
     let label = read_label(
         reader,
         concat!("a group's label: a str of 1 to ", max_label!(), " bytes"),
     )?;
-    let role = read_role(reader, style_groups)?;
+    let role = read_role(reader, limits)?;
     let at = reader.at();
     let len = reader.array(EXPECTED_FIELDS)?;
     if len == 0 {
@@ -164,8 +198,8 @@ fn read_group(
     };
     for _ in 0..len {
         let at = reader.at();
-        if schema.fields().count() + group.fields.len() >= MAX_FIELDS {
-            return Err(malformed(EXPECTED_AT_MOST, at));
+        if schema.fields().count() + group.fields.len() >= limits.max_fields {
+            return Err(malformed(limits.too_many_fields, at));
         }
         let field = read_field(reader, schema, &group.fields)?;
         if name_taken(schema, &group.fields, &field.name) {
@@ -176,7 +210,7 @@ fn read_group(
     Ok(group)
 }
 
-fn read_role(reader: &mut Reader<'_>, style_groups: StyleGroups) -> Result<GroupRole, DecodeError> {
+fn read_role(reader: &mut Reader<'_>, limits: SchemaLimits) -> Result<GroupRole, DecodeError> {
     const EXPECTED: &str = "a group's role: 0 for inputs or 1 for style";
     let at = reader.at();
     let role = match reader.uint(EXPECTED)? {
@@ -184,11 +218,8 @@ fn read_role(reader: &mut Reader<'_>, style_groups: StyleGroups) -> Result<Group
         STYLE => GroupRole::Style,
         _ => return Err(malformed(EXPECTED, at)),
     };
-    match (role, style_groups) {
-        (GroupRole::Style, StyleGroups::Refused) => Err(malformed(
-            "a panel's group: inputs, since a panel's looks come from its plugin tokens",
-            at,
-        )),
+    match (role, limits.style_groups) {
+        (GroupRole::Style, StyleGroups::Refused) => Err(malformed(limits.refused_style, at)),
         (GroupRole::Inputs, StyleGroups::Allowed | StyleGroups::Refused)
         | (GroupRole::Style, StyleGroups::Allowed) => Ok(role),
     }

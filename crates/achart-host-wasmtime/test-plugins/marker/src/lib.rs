@@ -1,17 +1,20 @@
 //! A compute plugin for `achart-host-wasmtime`'s tests, which marks the crosshair when the app
-//! runs its command (ADR 0052).
+//! runs its command (ADR 0052, ADR 0075).
 //!
-//! It offers two commands: `mark`, bound to Control+M and in a chart's context menu, and
-//! `clear`, bound to Escape and in its node's menu. It follows the crosshair on `crosshair.1`.
+//! It offers three commands: `mark` (with an alias and keyword, bound to Control+M and in a
+//! chart's context menu), `clear` (plain, bound to Escape and in its node's menu), and
+//! `mark-at` (with parameters `time` and `price`). It follows the crosshair on `crosshair.1`.
 //! `mark` adds a row at the point the menu gives, or else where the crosshair is, and
 //! publishes that row's time as the selection on `selection.1`; with neither it does nothing.
-//! `clear` removes the marks. Each change resets its one output, `price` keyed by time. It has
-//! no settings and no inputs, so it updates only when it's woken, as the app does when a
-//! message or a command arrives.
+//! `mark-at` marks the time and price from its arguments, or the schema's defaults when run
+//! without arguments. `clear` removes the marks. Each change resets its one output, `price`
+//! keyed by time. It has no settings and no inputs, so it updates only when it's woken, as the
+//! app does when a message or a command arrives.
 
 use achart_sdk::Settings;
 use achart_sdk::commands::{
-    Chord, Command, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers, NamedKey,
+    Chord, Command, CommandFlags, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers,
+    NamedKey,
 };
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -20,20 +23,30 @@ use achart_sdk::core::{
 use achart_sdk::host::HostError;
 use achart_sdk::host::bus::{self, Crosshair, Messages, Selected, Selection};
 use achart_sdk::host::command::{self, Handling, Invocation};
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 
 /// The plugin's id, which it publishes its selections as.
 const ID: &str = "test.marker";
 
+const MARK_AT_PARAMS: SettingsSchema = SettingsSchema {
+    groups: &[Group {
+        label: "Mark",
+        fields: &[
+            Field::int("time", "Time", 0, 0..=1_000_000, 1),
+            Field::f64("price", "Price", 0.0, 0.0..=1_000_000.0, 0.5),
+        ],
+    }],
+};
+
 const COMMANDS: Commands = Commands {
     commands: &[
-        Command {
-            id: "mark",
-            title: "Mark the crosshair",
-        },
-        Command {
-            id: "clear",
-            title: "Clear the marks",
-        },
+        Command::new("mark", "Mark the crosshair")
+            .with_aliases(&["m"])
+            .with_keywords(&["crosshair"]),
+        Command::new("clear", "Clear the marks"),
+        Command::new("mark-at", "Mark at a point")
+            .with_flags(CommandFlags::SENSITIVE)
+            .with_parameters(MARK_AT_PARAMS),
     ],
     keybindings: &[
         Keybinding {
@@ -90,6 +103,7 @@ impl Marker {
     fn run(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
         match invocation.command.as_str() {
             "mark" => self.mark(invocation),
+            "mark-at" => self.mark_at(invocation),
             "clear" => {
                 let had_marks = !self.marks.is_empty();
                 self.marks.clear();
@@ -99,6 +113,22 @@ impl Marker {
                 message: format!("no command `{other}`"),
             }),
         }
+    }
+
+    /// Marks the point given in `invocation.arguments`, or the schema's defaults when none
+    /// arrived.
+    fn mark_at(&mut self, invocation: &Invocation) -> Result<bool, NodeError> {
+        let arguments = invocation
+            .arguments
+            .clone()
+            .unwrap_or_else(|| MARK_AT_PARAMS.defaults());
+        let time = Timestamp(arguments.int("time").map_err(|error| NodeError {
+            message: error.to_string(),
+        })?);
+        let price = arguments.f64("price").map_err(|error| NodeError {
+            message: error.to_string(),
+        })?;
+        self.record_mark(time, price)
     }
 
     /// Marks the point a chart's menu gives, or else the crosshair, and selects the mark's
@@ -111,6 +141,10 @@ impl Marker {
         let Some((time, price)) = point else {
             return Ok(false);
         };
+        self.record_mark(time, price)
+    }
+
+    fn record_mark(&mut self, time: Timestamp, price: f64) -> Result<bool, NodeError> {
         match self
             .marks
             .binary_search_by(|&(marked, _)| marked.cmp(&time))

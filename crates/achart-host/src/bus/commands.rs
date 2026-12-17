@@ -1,7 +1,8 @@
 //! The commands the installed plugins offer, and the nodes that take the invocations
 //! (ADR 0052).
 
-use achart_abi::Commands;
+use achart_abi::commands::Command;
+use achart_abi::{Commands, InvalidSettings};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -10,7 +11,7 @@ use core::fmt;
 use crate::link::{Inbox, WeakInbox};
 
 /// The commands one installed plugin offers, from [`Bus::commands`](super::Bus::commands).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PluginCommands {
     /// The plugin's id.
     pub plugin: String,
@@ -19,24 +20,39 @@ pub struct PluginCommands {
 }
 
 /// Why the bus refused to queue an invocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum InvokeError {
     /// The plugin isn't installed, or its commands don't include the one invoked.
     UnknownCommand,
+    /// The invocation carried arguments, but the command declares no parameters (ADR 0075).
+    UnexpectedArguments,
+    /// The invocation's arguments don't fit the command's parameters (ADR 0075).
+    InvalidArguments(InvalidSettings),
     /// The bus holds as many messages as it may until the next delivery.
     Full,
 }
 
 impl fmt::Display for InvokeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::UnknownCommand => "the plugin offers no such command",
-            Self::Full => "the bus holds as many messages as it may until the next delivery",
-        })
+        match self {
+            Self::UnknownCommand => f.write_str("the plugin offers no such command"),
+            Self::UnexpectedArguments => f.write_str("the command takes no arguments"),
+            Self::InvalidArguments(invalid) => write!(f, "invalid command arguments: {invalid}"),
+            Self::Full => {
+                f.write_str("the bus holds as many messages as it may until the next delivery")
+            }
+        }
     }
 }
 
-impl core::error::Error for InvokeError {}
+impl core::error::Error for InvokeError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::InvalidArguments(invalid) => Some(invalid),
+            Self::UnknownCommand | Self::UnexpectedArguments | Self::Full => None,
+        }
+    }
+}
 
 /// The commands of the installed plugins, by plugin id.
 #[derive(Debug, Default)]
@@ -57,11 +73,9 @@ impl CommandRegistry {
         self.0.remove(plugin);
     }
 
-    /// Whether `plugin` offers the command `command`.
-    pub(super) fn offers(&self, plugin: &str, command: &str) -> bool {
-        self.0
-            .get(plugin)
-            .is_some_and(|commands| commands.command(command).is_some())
+    /// The command `command` that `plugin` offers, if it is installed and declares it.
+    pub(super) fn command(&self, plugin: &str, command: &str) -> Option<&Command> {
+        self.0.get(plugin)?.command(command)
     }
 
     /// Every installed plugin's commands, by plugin id.

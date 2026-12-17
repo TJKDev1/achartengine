@@ -1,9 +1,12 @@
-//! The commands the app runs, of those the plugin offers (ADR 0052).
+//! The commands the app runs, of those the plugin offers (ADR 0052, ADR 0075).
 //!
 //! The plugin declares its commands in `compute_plugin!` with `commands = COMMANDS`, and the
 //! app lists them, binds them to keys and puts them in menus. When the user runs one, it
 //! reaches every node of the plugin that called [`handle`], or one node from that node's own
-//! menu, as an [`Invocation`] after the step. The host wakes the node then.
+//! menu, as an [`Invocation`] after the step. A command that declares parameters may also
+//! receive [`Invocation::arguments`]; when invoked without them, such as from a keybinding,
+//! `arguments` is `None` and the plugin uses the schema's defaults. The host wakes the node
+//! then.
 //!
 //! A node calls [`handle`] once, when it's built, keeps the [`Handling`], and acts on the
 //! invocations it brings in each update:

@@ -107,10 +107,7 @@ pub(crate) const NEEDS: StaticServices = StaticServices {
 };
 
 pub(crate) const COMMANDS: StaticCommands = StaticCommands {
-    commands: &[StaticCommand {
-        id: "refresh",
-        title: "Refresh",
-    }],
+    commands: &[StaticCommand::new("refresh", "Refresh")],
     keybindings: &[],
     menu: &[],
 };

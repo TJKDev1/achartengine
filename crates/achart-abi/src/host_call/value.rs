@@ -20,7 +20,7 @@ use crate::{DecodeError, TooLarge};
 /// | `Vec<String>` | `[str, ...]` | storage keys |
 /// | `Vec<u8>` | the bytes as a `bin` | subscribe, once per message, and a service call |
 /// | [`ServiceRequest`] | `[id, request: bin]` | serve, once per request |
-/// | [`Invocation`] | `[command: str, point: [time, price: f64] or nil]` | handle commands, once per invocation |
+/// | [`Invocation`] | `[command: str, point: [time, price: f64] or nil]`, or `[command: str, point, arguments: bin]` with arguments | handle commands, once per invocation |
 /// | [`HttpResponse`] | `[status, headers: [[name: str, value: str], ...], body: bin]` | HTTP |
 /// | [`SocketEvent`] | `[0, protocol: str]` opened, `[1, text: str]`, `[2, bytes: bin]`, or `[3, code, reason: str]` closed, or `[4, event: str, data: str, id: str]` a server event | connect and event stream, once per event |
 /// | `u64` | an integer | the shell's open window, open panel and split chart, in a [`HostResponse::Value`] |

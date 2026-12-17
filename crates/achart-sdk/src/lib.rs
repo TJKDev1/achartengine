@@ -322,11 +322,23 @@ pub use achart_abi::catalog;
 ///
 /// ```
 /// use achart_sdk::commands::{
-///     Chord, Command, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers,
+///     Chord, Command, CommandFlags, Commands, Key, Keybinding, MenuContext, MenuEntry, Modifiers,
+/// };
+/// use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+///
+/// const MARK_PARAMS: SettingsSchema = SettingsSchema {
+///     groups: &[Group {
+///         label: "Mark",
+///         fields: &[Field::text("label", "Label", "")],
+///     }],
 /// };
 ///
 /// const COMMANDS: Commands = Commands {
-///     commands: &[Command { id: "mark", title: "Mark the crosshair" }],
+///     commands: &[Command::new("mark", "Mark the crosshair")
+///         .with_aliases(&["m"])
+///         .with_keywords(&["crosshair", "pin"])
+///         .with_flags(CommandFlags::NONE)
+///         .with_parameters(MARK_PARAMS)],
 ///     keybindings: &[Keybinding {
 ///         chord: Chord { modifiers: Modifiers::NONE, primary: true, key: Key::Character("m") },
 ///         command: "mark",
@@ -336,11 +348,13 @@ pub use achart_abi::catalog;
 /// assert_eq!(COMMANDS.check(), Ok(()));
 /// ```
 pub mod commands {
+    /// Flags on a [`Command`], such as whether it is sensitive (ADR 0075).
+    pub use achart_abi::commands::CommandFlags;
     /// Which context menu an entry goes in.
     pub use achart_abi::commands::MenuContext;
     /// The keys of a keybinding: a key, with the modifiers held.
     pub use achart_abi::commands::StaticChord as Chord;
-    /// A command: an id the plugin picks and a title the app shows.
+    /// A command: an id, a title, and optional aliases, keywords, flags and parameters.
     pub use achart_abi::commands::StaticCommand as Command;
     /// The commands a plugin offers, with their keybindings and menu entries. The SDK writes
     /// them into the module at compile time, where the host reads them as
@@ -547,7 +561,7 @@ macro_rules! __given {
 /// #     Ok(Recomputed::new(Marker))
 /// # }
 /// const COMMANDS: Commands = Commands {
-///     commands: &[Command { id: "mark", title: "Mark" }],
+///     commands: &[Command::new("mark", "Mark")],
 ///     keybindings: &[Keybinding {
 ///         chord: Chord { modifiers: Modifiers::CONTROL, primary: false, key: Key::Character("m") },
 ///         command: "clear",
@@ -576,11 +590,104 @@ macro_rules! __given {
 /// #     Ok(Recomputed::new(Marker))
 /// # }
 /// const COMMANDS: Commands = Commands {
-///     commands: &[Command { id: "mark", title: "Mark" }],
+///     commands: &[Command::new("mark", "Mark")],
 ///     keybindings: &[Keybinding {
 ///         chord: Chord { modifiers: Modifiers::CONTROL, primary: true, key: Key::Character("m") },
 ///         command: "mark",
 ///     }],
+///     menu: &[],
+/// };
+/// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
+/// ```
+///
+/// Nor does a plugin command marked undoable or plannable (ADR 0075):
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::commands::{Command, CommandFlags, Commands};
+/// # #[derive(Debug)]
+/// # struct Marker;
+/// # impl Recompute for Marker {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
+/// #     Ok(Recomputed::new(Marker))
+/// # }
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command::new("mark", "Mark").with_flags(CommandFlags::UNDOABLE)],
+///     keybindings: &[],
+///     menu: &[],
+/// };
+/// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
+/// ```
+///
+/// Nor does a command with more than 4 aliases or more than 8 parameter fields:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::commands::{Command, Commands};
+/// # #[derive(Debug)]
+/// # struct Marker;
+/// # impl Recompute for Marker {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
+/// #     Ok(Recomputed::new(Marker))
+/// # }
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command::new("mark", "Mark").with_aliases(&["a", "b", "c", "d", "e"])],
+///     keybindings: &[],
+///     menu: &[],
+/// };
+/// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::commands::{Command, Commands};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Marker;
+/// # impl Recompute for Marker {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
+/// #     Ok(Recomputed::new(Marker))
+/// # }
+/// const PARAMS: SettingsSchema = SettingsSchema {
+///     groups: &[Group {
+///         label: "Too many",
+///         fields: &[
+///             Field::bool("f1", "F1", false),
+///             Field::bool("f2", "F2", false),
+///             Field::bool("f3", "F3", false),
+///             Field::bool("f4", "F4", false),
+///             Field::bool("f5", "F5", false),
+///             Field::bool("f6", "F6", false),
+///             Field::bool("f7", "F7", false),
+///             Field::bool("f8", "F8", false),
+///             Field::bool("f9", "F9", false),
+///         ],
+///     }],
+/// };
+/// const COMMANDS: Commands = Commands {
+///     commands: &[Command::new("mark", "Mark").with_parameters(PARAMS)],
+///     keybindings: &[],
 ///     menu: &[],
 /// };
 /// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);

@@ -12,6 +12,21 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **ABI, host and sdk:** a command in `achart.commands` may carry a third field,
+  `[aliases, keywords, flags, parameters or nil]`: up to 4 aliases and 8 keywords of 1 to 32 bytes,
+  `CommandFlags` (`1` undoable, `2` plannable, `4` sensitive; `plannable` needs `undoable` and
+  excludes `sensitive`, and a plugin's section may carry neither `undoable` nor `plannable`), and a
+  parameters `SettingsSchema` of at most 8 input fields and 4 KiB encoded with no style groups
+  (#493, ADR 0075). Two-field `[id, title]` commands still decode with default metadata. `Command`
+  and `StaticCommand` gain `aliases`, `keywords`, `flags` and `parameters` fields with `new` and
+  `with_*` builders, and `Command`, `Commands`, `StaticCommand`, `StaticCommands` and
+  `PluginCommands` are no longer `Eq` because a parameters schema may hold `f64` fields.
+  `Invocation` gains `arguments: Option<Settings>`, encoding as `[command, point]` without
+  arguments and `[command, point, arguments: bin]` with them. `Bus::invoke` and `Bus::invoke_node`
+  refuse arguments on commands without parameters (`InvokeError::UnexpectedArguments`) and check
+  arguments against the command's parameters (`InvokeError::InvalidArguments`), so `InvokeError`
+  is no longer `Copy` or `Eq` and exhaustive matches on it need new arms.
+
 - **Crate names:** the crates are `achart-*` instead of `ace-*` (#92, ADR 0011).
 - **Market crates:** `achart-indicators`, `achart-sources`, `achart-transforms` and
   `achart-trading` moved into `plugins/` under the same names. Candles, OHLC bars, markers and
