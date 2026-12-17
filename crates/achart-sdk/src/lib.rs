@@ -1088,6 +1088,7 @@ macro_rules! compute_plugin {
 /// // A sink can't have a catalog.
 /// achart_sdk::sink_plugin!(bars, id = "example.sink", settings = SETTINGS, services = CATALOG);
 /// ```
+///
 /// Nor does a sink that declares `palette.search` or `palette.ask` (it takes no palette builder):
 ///
 /// ```compile_fail

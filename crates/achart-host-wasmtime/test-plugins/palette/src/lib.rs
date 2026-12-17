@@ -22,8 +22,9 @@ use achart_sdk::core::{
 use achart_sdk::host::service::{ServiceRequest, Serving};
 use achart_sdk::host::{ErrorKind, HostError, HttpResponse, Token, net, storage};
 use achart_sdk::palette::{
-    self, ASK_SERVICE, ASK_VERSION, AskAnswer, AskRequest, ChartContext, PanePlace, PlanStep,
-    Problem, Row, RowAction, SEARCH_SERVICE, SEARCH_VERSION, Scope, SearchAnswer, SearchRequest,
+    self, ASK_SERVICE, ASK_VERSION, AskAnswer, AskRequest, ChartContext, MAX_MESSAGE_BYTES,
+    PanePlace, PlanStep, Problem, Row, RowAction, SEARCH_SERVICE, SEARCH_VERSION, Scope,
+    SearchAnswer, SearchRequest,
 };
 use achart_sdk::services::{Provided, Services};
 use achart_sdk::settings_schema::{Choice, Field, Group, SettingsSchema};
@@ -170,7 +171,7 @@ impl PaletteProvider {
             Err(error) => {
                 let answer = SearchAnswer::Problem {
                     problem: Problem::Failed,
-                    message: format!("couldn't decode the request: {error}"),
+                    message: cap_message(format!("couldn't decode the request: {error}")),
                 };
                 return palette::respond_search(request.id, &answer).map_err(answer_error);
             }
@@ -202,7 +203,7 @@ impl PaletteProvider {
             Err(error) => {
                 let answer = AskAnswer::Problem {
                     problem: Problem::Failed,
-                    message: format!("couldn't decode the request: {error}"),
+                    message: cap_message(format!("couldn't decode the request: {error}")),
                 };
                 return palette::respond_ask(request.id, &answer).map_err(answer_error);
             }
@@ -400,19 +401,14 @@ impl Node for PaletteProvider {
 
 fn matches_scope(action: &RowAction, scope: Option<Scope>) -> bool {
     match (scope, action) {
-        (None, _)
+        (None, RowAction::Symbol(_) | RowAction::Command { .. })
         | (Some(Scope::Symbols), RowAction::Symbol(_))
         | (Some(Scope::Commands), RowAction::Command { .. }) => true,
-        (
-            Some(
-                Scope::Symbols
-                | Scope::Commands
-                | Scope::Add
-                | Scope::Settings
-                | Scope::Workspaces
-                | Scope::Ask,
-            ),
-            _,
+        (Some(Scope::Symbols), RowAction::Command { .. })
+        | (Some(Scope::Commands), RowAction::Symbol(_))
+        | (
+            Some(Scope::Add | Scope::Settings | Scope::Workspaces | Scope::Ask),
+            RowAction::Symbol(_) | RowAction::Command { .. },
         ) => false,
     }
 }
@@ -500,15 +496,20 @@ fn problem_for(error: &HostError) -> Problem {
 fn search_refused(error: &HostError) -> SearchAnswer {
     SearchAnswer::Problem {
         problem: problem_for(error),
-        message: error.message.clone(),
+        message: cap_message(error.message.clone()),
     }
 }
 
 fn ask_refused(error: &HostError) -> AskAnswer {
     AskAnswer::Problem {
         problem: problem_for(error),
-        message: error.message.clone(),
+        message: cap_message(error.message.clone()),
     }
+}
+
+fn cap_message(mut message: String) -> String {
+    message.truncate(message.floor_char_boundary(MAX_MESSAGE_BYTES));
+    message
 }
 
 fn answer_error(error: palette::AnswerError) -> NodeError {

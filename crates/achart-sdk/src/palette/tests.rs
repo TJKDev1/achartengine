@@ -9,9 +9,10 @@ use achart_core::{
 
 use super::harness::{decode_init_response, decode_update_response};
 use super::{
-    ASK_SERVICE, AnswerError, AskAnswer, AskRequest, PaletteError, PaletteHarness, PanePlace,
-    PlanStep, Problem, Row, RowAction, SEARCH_SERVICE, Scope, SearchAnswer, SearchRequest,
-    answer_ask, answer_search, respond_ask, respond_search, serve_ask, serve_search,
+    ASK_SERVICE, AnswerError, AskAnswer, AskRequest, MAX_MESSAGE_BYTES, PaletteError,
+    PaletteHarness, PanePlace, PlanStep, Problem, Row, RowAction, SEARCH_SERVICE, Scope,
+    SearchAnswer, SearchRequest, answer_ask, answer_search, respond_ask, respond_search, serve_ask,
+    serve_search,
 };
 use crate::host::service::{self, Serving};
 use crate::host::{Token, bus, command, log, measure_text, net, results, shell, storage};
@@ -71,6 +72,14 @@ impl EchoProvider {
                 })
                 .map_err(|error| as_node_error(&error)),
             ),
+            "raw-too-many" => Some(
+                respond_search(
+                    request.id,
+                    &SearchAnswer::Rows(vec![row("r1", "One"), row("r2", "Two")]),
+                )
+                .map_err(|error| as_node_error(&error)),
+            ),
+            "panic" => panic!("provider exploded"),
             "extra-output" => {
                 self.return_extra_output = true;
                 Some(Ok(()))
@@ -211,12 +220,16 @@ fn probe_refusals(request_id: u64) -> Result<(), NodeError> {
     if matches!(service::serve("source.catalog"), Err(e) if e.kind == ErrorKind::Denied) {
         denied += 1;
     }
-    if matches!(net::connect("wss://api.example.com/", &[]), Err(e) if e.kind == ErrorKind::Denied)
-    {
+    if matches!(
+        net::connect("wss://api.example.com/", &[]),
+        Err(e) if e.kind == ErrorKind::Denied && e.message.contains("doesn't simulate")
+    ) {
         denied += 1;
     }
-    if matches!(net::event_stream("https://api.example.com/", &[]), Err(e) if e.kind == ErrorKind::Denied)
-    {
+    if matches!(
+        net::event_stream("https://api.example.com/", &[]),
+        Err(e) if e.kind == ErrorKind::Denied && e.message.contains("doesn't simulate")
+    ) {
         denied += 1;
     }
     let run = achart_draw::text::Run {
@@ -590,6 +603,50 @@ fn malformed_raw_requests_are_answered_with_problem_failed() {
     );
 }
 
+fn malformed_ask_with_long_key(key: &str) -> Vec<u8> {
+    let key_bytes = key.as_bytes();
+    let len = u16::try_from(key_bytes.len()).unwrap();
+    let mut bytes = vec![
+        0x93, // AskRequest: [question, context, thread]
+        0xa1, b'q', // question: "q"
+        0x95, // ChartContext: [symbol, timeframe, visible, nodes, rows]
+        0xa0, // symbol: ""
+        0xa0, // timeframe: ""
+        0xc0, // visible: nil
+        0x90, // nodes: []
+        0x92, // Dataset: [columns, key]
+        0x90, // columns: []
+        0xda, // key: str16
+    ];
+    bytes.extend_from_slice(&len.to_be_bytes());
+    bytes.extend_from_slice(key_bytes);
+    bytes.push(0x00); // thread: 0
+    bytes
+}
+
+#[test]
+fn oversized_ask_decode_error_is_truncated_to_problem_failed() {
+    let mut harness = PaletteHarness::open(make_echo, &Settings::new()).unwrap();
+    // Multi-byte UTF-8 key exceeding MAX_MESSAGE_BYTES so truncation must land on a char boundary.
+    let key = "€".repeat(400);
+    let raw = harness
+        .send_raw(ASK_SERVICE, malformed_ask_with_long_key(&key))
+        .unwrap();
+    let decoded = AskAnswer::decode(&raw).unwrap();
+    assert!(
+        matches!(
+            decoded,
+            AskAnswer::Problem {
+                problem: Problem::Failed,
+                ref message,
+            } if message.starts_with("couldn't decode the request:")
+                && message.len() <= MAX_MESSAGE_BYTES
+                && message.len() >= MAX_MESSAGE_BYTES - 3
+        ),
+        "oversized decode error is truncated to a valid Problem::Failed: {decoded:?}"
+    );
+}
+
 #[test]
 fn harness_validates_request_and_answer_limits_and_update_failures() {
     let mut harness = PaletteHarness::open(make_echo, &Settings::new()).unwrap();
@@ -612,6 +669,21 @@ fn harness_validates_request_and_answer_limits_and_update_failures() {
     assert!(
         over_limit.contains("limit"),
         "answer_search rejects answers past request.limit: {over_limit}"
+    );
+    let raw_over = harness
+        .send_raw(
+            SEARCH_SERVICE,
+            search_req("raw-too-many", 1).encode().unwrap(),
+        )
+        .unwrap();
+    assert!(
+        matches!(SearchAnswer::decode(&raw_over).unwrap(), SearchAnswer::Rows(rows) if rows.len() == 2),
+        "respond_search sends both rows without checking request.limit"
+    );
+    assert_eq!(
+        harness.search(&search_req("raw-too-many", 1)),
+        Err(PaletteError::PastTheLimit.to_string()),
+        "PaletteHarness::search rejects answers past request.limit via check_limit"
     );
     assert_eq!(
         harness.search(&search_req("silent", 1)),
@@ -661,6 +733,53 @@ fn harness_ticks_time_and_advances_seeded_rng() {
             &format!("t=101 start=false rng={second_draw}")
         )]),
         "second update ticks timestamp, sets starting_over=false and advances rng"
+    );
+}
+
+#[test]
+fn harness_saturates_timestamp_at_i64_max() {
+    let mut harness = PaletteHarness::open(make_echo, &Settings::new())
+        .unwrap()
+        .with_seed(7);
+    harness.set_now(Timestamp(i64::MAX));
+    let mut expected_rng = Rng::new(7);
+    let first_draw = expected_rng.next_u64();
+    let second_draw = expected_rng.next_u64();
+
+    assert_eq!(
+        harness.search(&search_req("probe-context", 1)).unwrap(),
+        SearchAnswer::Rows(vec![row(
+            "ctx",
+            &format!("t={} start=true rng={first_draw}", i64::MAX)
+        )]),
+        "first update at i64::MAX doesn't overflow"
+    );
+    assert_eq!(
+        harness.search(&search_req("probe-context", 1)).unwrap(),
+        SearchAnswer::Rows(vec![row(
+            "ctx",
+            &format!("t={} start=false rng={second_draw}", i64::MAX)
+        )]),
+        "second update stays saturated at i64::MAX"
+    );
+}
+
+#[test]
+fn native_host_is_restored_after_provider_panics() {
+    let mut harness = PaletteHarness::open(make_echo, &Settings::new()).unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        harness.search(&search_req("panic", 1))
+    }));
+    assert!(caught.is_err(), "panicking provider unwinds through search");
+    assert_eq!(
+        serve_search().unwrap_err().message,
+        "there's no host when a plugin runs natively",
+        "native host hook is cleared after a provider panics"
+    );
+    let mut fresh = PaletteHarness::open(make_echo, &Settings::new()).unwrap();
+    assert!(
+        fresh.search(&search_req("ok", 1)).is_ok(),
+        "a subsequent harness works cleanly after a panic"
     );
 }
 

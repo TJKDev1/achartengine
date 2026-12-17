@@ -18,20 +18,6 @@ use crate::host::with_native_host;
 /// The most consecutive updates one request may take while waiting on storage or HTTP results.
 const MAX_UPDATE_ROUNDS: usize = 16;
 
-thread_local! {
-    /// Shared call-id counter so multiple harnesses alive on one thread never collide in the
-    /// SDK's thread-local pending-call table.
-    static NEXT_CALL_ID: Cell<u64> = const { Cell::new(0) };
-}
-
-fn next_call_id() -> u64 {
-    NEXT_CALL_ID.with(|next| {
-        let id = next.get();
-        next.set(id + 1);
-        id
-    })
-}
-
 /// Drives a plugin's palette provider natively, without compiling WASM (ADR 0075).
 ///
 /// [`open`](Self::open) sends `InitPalette` with `settings`, checks that the provider declares no
@@ -41,10 +27,10 @@ fn next_call_id() -> u64 {
 /// decode the replies the same way the host does.
 ///
 /// Host calls forbidden on a palette instance (`bus`, `service::call`, `command::handle`,
-/// `measure_text`, `shell`, sockets and event streams) are refused with [`ErrorKind::Denied`].
-/// Storage calls run against an in-memory store local to the harness, and HTTP calls return
-/// responses registered with [`respond_http`](Self::respond_http) or [`ErrorKind::Denied`]
-/// otherwise.
+/// `measure_text`, `shell`) are refused with [`ErrorKind::Denied`]. Storage calls run against an
+/// in-memory store local to the harness, HTTP calls return responses registered with
+/// [`respond_http`](Self::respond_http) or [`ErrorKind::Denied`] otherwise, and sockets and event
+/// streams aren't simulated by `PaletteHarness` and are refused with [`ErrorKind::Denied`].
 pub struct PaletteHarness {
     plugin: Option<ComputePlugin>,
     host: Rc<RefCell<NativeHost>>,
@@ -212,7 +198,7 @@ impl PaletteHarness {
     fn step_update(&mut self) -> Result<(), String> {
         let results = core::mem::take(&mut self.host.borrow_mut().pending_results);
         let step_now = self.now;
-        self.now = Timestamp(self.now.0 + 1);
+        self.now = Timestamp(self.now.0.saturating_add(1));
         let mut rng = self.rng.clone();
         let mut context = Context::new(step_now, &mut rng, !self.updated);
         let request =
@@ -306,10 +292,7 @@ struct NativeHost {
 
 impl NativeHost {
     fn answer(&mut self, raw: &[u8]) -> Result<Vec<u8>, HostError> {
-        let request = HostRequest::decode(raw).map_err(|error| HostError {
-            kind: ErrorKind::Malformed,
-            message: error.to_string(),
-        })?;
+        let request = HostRequest::decode(raw)?;
         let response = self.dispatch(&request);
         response.encode().map_err(|_too_large| HostError {
             kind: ErrorKind::TooLarge,
@@ -351,12 +334,15 @@ impl NativeHost {
             | HostRequest::CallService { .. }
             | HostRequest::HandleCommands
             | HostRequest::MeasureText(_)
-            | HostRequest::Shell(_)
-            | HostRequest::Connect { .. }
+            | HostRequest::Shell(_) => HostResponse::Error(HostError {
+                kind: ErrorKind::Denied,
+                message: "this host call isn't allowed in a palette provider".into(),
+            }),
+            HostRequest::Connect { .. }
             | HostRequest::Send { .. }
             | HostRequest::EventStream { .. } => HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,
-                message: "this host call isn't allowed in a palette provider".into(),
+                message: "PaletteHarness doesn't simulate sockets or event streams".into(),
             }),
         }
     }
@@ -432,4 +418,18 @@ impl NativeHost {
         self.responses.insert(request, response.to_vec());
         HostResponse::Done
     }
+}
+
+thread_local! {
+    /// Shared call-id counter so multiple harnesses alive on one thread never collide in the
+    /// SDK's thread-local pending-call table.
+    static NEXT_CALL_ID: Cell<u64> = const { Cell::new(0) };
+}
+
+fn next_call_id() -> u64 {
+    NEXT_CALL_ID.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
 }

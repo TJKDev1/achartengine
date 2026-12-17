@@ -107,7 +107,9 @@
 //! assert_eq!(ask, AskAnswer::Answer { text: "Heard: hello".into(), plan: None });
 //! ```
 
+#[cfg(not(target_arch = "wasm32"))]
 mod harness;
+#[cfg(not(target_arch = "wasm32"))]
 #[cfg(test)]
 mod tests;
 
@@ -123,6 +125,7 @@ pub use achart_abi::palette::{
     RowAction, SEARCH_SERVICE, SEARCH_VERSION, Scope, SearchAnswer, SearchRequest, TimeRange,
     check_declaration,
 };
+#[cfg(not(target_arch = "wasm32"))]
 pub use harness::PaletteHarness;
 
 use crate::host::HostError;
@@ -266,5 +269,7 @@ pub fn answer_ask(
 }
 
 fn decode_problem_message(error: &DecodeError) -> String {
-    format!("couldn't decode the request: {error}")
+    let mut message = format!("couldn't decode the request: {error}");
+    message.truncate(message.floor_char_boundary(MAX_MESSAGE_BYTES));
+    message
 }

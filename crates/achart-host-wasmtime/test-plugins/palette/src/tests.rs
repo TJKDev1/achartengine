@@ -8,9 +8,9 @@ use achart_sdk::core::{
 };
 use achart_sdk::host::{ErrorKind, HostError, HttpResponse};
 use achart_sdk::palette::{
-    ASK_SERVICE, ASK_VERSION, AskAnswer, AskRequest, ChartContext, ContextNode, PaletteHarness,
-    PanePlace, PlanStep, Problem, Row, RowAction, SEARCH_SERVICE, SEARCH_VERSION, Scope,
-    SearchAnswer, SearchRequest, TimeRange,
+    ASK_SERVICE, ASK_VERSION, AskAnswer, AskRequest, ChartContext, ContextNode, MAX_MESSAGE_BYTES,
+    PaletteHarness, PanePlace, PlanStep, Problem, Row, RowAction, SEARCH_SERVICE, SEARCH_VERSION,
+    Scope, SearchAnswer, SearchRequest, TimeRange,
 };
 use achart_sdk::{Setting, Settings, SettingsCodec as _};
 
@@ -783,4 +783,59 @@ fn trapping_in_search_or_ask_fails_pending_requests_on_wasmtime() {
 fn invalid_mode_setting_fails_palette_open() {
     let err = PaletteHarness::open(palette_provider, &settings("bogus", "Note")).unwrap_err();
     assert_eq!(err, "unknown mode `bogus`");
+}
+
+#[test]
+fn online_mode_caps_oversized_decode_and_host_error_messages_bit_for_bit() {
+    let long_error = HostError {
+        kind: ErrorKind::Failed,
+        message: "€".repeat(400),
+    };
+    let host = TestHost::default();
+    host.net
+        .borrow_mut()
+        .respond(ENDPOINT, Err(long_error.clone()));
+    let mut both = Both::open(host, "online", "Cloud");
+    both.native.respond_http(ENDPOINT, Err(long_error));
+
+    let search = both.search(&SearchRequest {
+        query: "x".into(),
+        scope: None,
+        limit: 5,
+    });
+    assert!(
+        matches!(
+            search,
+            SearchAnswer::Problem {
+                problem: Problem::Unavailable,
+                ref message,
+            } if message.len() <= MAX_MESSAGE_BYTES && message.len() >= MAX_MESSAGE_BYTES - 3
+        ),
+        "long host error capped in search: {search:?}"
+    );
+
+    let key = "€".repeat(400);
+    let key_bytes = key.as_bytes();
+    let len = u16::try_from(key_bytes.len()).unwrap();
+    let mut bad_ask = vec![
+        0x93, 0xa1, b'q', 0x95, 0xa0, 0xa0, 0xc0, 0x90, 0x92, 0x90, 0xda,
+    ];
+    bad_ask.extend_from_slice(&len.to_be_bytes());
+    bad_ask.extend_from_slice(key_bytes);
+    bad_ask.push(0x00);
+
+    let raw_ask = both.raw(ASK_SERVICE, &bad_ask);
+    let ask = AskAnswer::decode(&raw_ask).unwrap();
+    assert!(
+        matches!(
+            ask,
+            AskAnswer::Problem {
+                problem: Problem::Failed,
+                ref message,
+            } if message.starts_with("couldn't decode the request:")
+                && message.len() <= MAX_MESSAGE_BYTES
+                && message.len() >= MAX_MESSAGE_BYTES - 3
+        ),
+        "long decode error capped in online ask: {ask:?}"
+    );
 }
