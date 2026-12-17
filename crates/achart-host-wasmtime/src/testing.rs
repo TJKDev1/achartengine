@@ -653,8 +653,7 @@ pub fn plugin_series(
     }
     let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
     let module = runtime.load(wasm).map_err(|error| error.to_string())?;
-    PluginSeries::start(&runtime, &module, start_limits(), manifest.id, fuel)
-        .map_err(|error| error.to_string())
+    PluginSeries::start(&runtime, &module, manifest.id, fuel).map_err(|error| error.to_string())
 }
 
 /// The limits a plugin starts with: [`START_FUEL`] for its start function, and 64 MiB of memory.

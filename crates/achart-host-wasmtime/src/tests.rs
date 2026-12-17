@@ -3,7 +3,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use achart_host::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_in, copy_out};
+use achart_host::{
+    DEFAULT_SERIES_MEMORY_BYTES, HostCall, Limits, Plugin, PluginError, PluginSeries, Region,
+    Runtime, SeriesCallError, copy_in, copy_out,
+};
 
 use crate::{TABLE_ELEMENTS, WasmtimePlugin, WasmtimeRuntime, no_memory};
 
@@ -410,6 +413,91 @@ fn modules_outside_the_abi_are_rejected() {
             Err(PluginError::InvalidModule(_))
         ),
         "relaxed SIMD, whose results differ between machines"
+    );
+}
+
+/// Minimal series module whose `call` reads a little-endian `u32` page count from a 4-byte Bind
+/// settings payload (`[0x92, 0x06, 0xc4, 0x04, b0, b1, b2, b3]`), attempts `memory.grow(pages)`,
+/// and answers with `Response::Error("grew")` or `Response::Error("no")`.
+///
+/// - `Response::Error("grew")` = `[0x92, 0x02, 0xa4, 'g', 'r', 'e', 'w']` (7 bytes at offset 16).
+/// - `Response::Error("no")`   = `[0x92, 0x02, 0xa2, 'n', 'o']`           (5 bytes at offset 32).
+const GROW_SERIES: &str = r#"
+(module
+  (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
+  (memory (export "memory") 1)
+  (data (i32.const 16) "\92\02\a4grew")
+  (data (i32.const 32) "\92\02\a2no")
+  (global $next (mut i32) (i32.const 64))
+  (func (export "alloc") (param $len i32) (result i32)
+    (local $ptr i32)
+    (local.set $ptr (global.get $next))
+    (global.set $next (i32.add (global.get $next) (local.get $len)))
+    (local.get $ptr))
+  (func (export "free") (param i32 i32))
+  (func (export "call") (param $ptr i32) (param $len i32) (result i64)
+    (local $pages i32)
+    (local.set $pages (i32.load (i32.add (local.get $ptr) (i32.const 4))))
+    (if (result i64) (i32.eq (memory.grow (local.get $pages)) (i32.const -1))
+      (then (i64.or (i64.shl (i64.const 32) (i64.const 32)) (i64.const 5)))
+      (else (i64.or (i64.shl (i64.const 16) (i64.const 32)) (i64.const 7))))))
+"#;
+
+#[test]
+fn series_default_memory_limit_is_256_mib() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(GROW_SERIES.as_bytes()).unwrap();
+    let mut series = PluginSeries::start(&runtime, &module, "test.grow", 1_000_000).unwrap();
+    assert_eq!(
+        series.limits().memory_bytes,
+        DEFAULT_SERIES_MEMORY_BYTES,
+        "default series memory cap is 256 MiB"
+    );
+    let grow = |series: &mut PluginSeries<WasmtimePlugin<achart_host::NoHostCalls>>, pages: u32| {
+        series.bind(&pages.to_le_bytes(), &[])
+    };
+    assert_eq!(
+        grow(&mut series, 1024),
+        Err(SeriesCallError::Plugin("grew".into())),
+        "growing by 64 MiB succeeds under the 256 MiB default"
+    );
+    assert_eq!(
+        grow(&mut series, 3072),
+        Err(SeriesCallError::Plugin("no".into())),
+        "growing past 256 MiB (to 4097 pages) is refused"
+    );
+    assert_eq!(
+        grow(&mut series, 3071),
+        Err(SeriesCallError::Plugin("grew".into())),
+        "growing to exactly 256 MiB (4096 pages) succeeds"
+    );
+    assert_eq!(
+        grow(&mut series, 1),
+        Err(SeriesCallError::Plugin("no".into())),
+        "one page past 256 MiB is refused"
+    );
+}
+
+#[test]
+fn series_custom_memory_limit_is_enforced() {
+    let runtime = WasmtimeRuntime::new().unwrap();
+    let module = runtime.load(GROW_SERIES.as_bytes()).unwrap();
+    let custom = Limits {
+        memory_bytes: 2 * PAGE,
+        ..Limits::for_series(1_000_000)
+    };
+    let mut tight =
+        PluginSeries::start_with_limits(&runtime, &module, custom, "test.grow", 1_000_000).unwrap();
+    assert_eq!(tight.limits().memory_bytes, 2 * PAGE);
+    assert_eq!(
+        tight.bind(&1_u32.to_le_bytes(), &[]),
+        Err(SeriesCallError::Plugin("grew".into())),
+        "second page fits under custom 2-page cap"
+    );
+    assert_eq!(
+        tight.bind(&1_u32.to_le_bytes(), &[]),
+        Err(SeriesCallError::Plugin("no".into())),
+        "third page is refused under custom 2-page cap"
     );
 }
 

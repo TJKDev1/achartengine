@@ -233,7 +233,7 @@ impl Compiled {
         if !manifest.roles.contains(&Role::Series) {
             return Err(Error::new(format!("`{}` isn't a series", manifest.id)));
         }
-        PluginSeries::start(self, &self.module, limits(), manifest.id.clone(), FUEL)
+        PluginSeries::start_with_limits(self, &self.module, limits(), manifest.id.clone(), FUEL)
             .map_err(|error| Error::context("starting a series", error))
     }
 
