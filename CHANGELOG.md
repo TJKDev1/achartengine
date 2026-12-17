@@ -927,7 +927,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   keeping the crossover state before it. The orders are the same to the bit (#446).
 - **trading:** `LimitDip` updates incrementally: each update reads the changes on bars and fills
   and replays only from the earliest bar either input's changes can reach, keeping the position,
-  resting order and rest count before it. The orders are the same to the bit (#447).
+  resting order and cancel state before it. The orders are the same to the bit (#447).
 
 ### Fixed
 

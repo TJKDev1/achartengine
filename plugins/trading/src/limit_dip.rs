@@ -66,10 +66,11 @@ pub struct LimitDipSettings {
 /// once the broker has answered the last (ADR 0042).
 ///
 /// Each update reads the changes on both inputs and replays from the earliest bar that either
-/// input's changes can reach, keeping the position, resting order and rest count before it. A
+/// input's changes can reach, keeping the position, resting order and cancel state before it. A
 /// new or forming bar replays only from that bar on, and a new fill replays only bars dated
-/// after it. A revise replays from the earliest bar or fill it touches, and a reset of either
-/// input starts over.
+/// after it. A revise replays from the earliest bar or fill it touches. A reset on bars starts
+/// over, while a reset on fills replays from the earliest fill time and emits only the orders
+/// that changed.
 #[derive(Clone, Debug)]
 pub struct LimitDip {
     settings: LimitDipSettings,
@@ -102,7 +103,8 @@ impl LimitDip {
     }
 
     /// The earliest bar row that either input's changes can reach and the first changed fill
-    /// row, or `None` after a reset of either input.
+    /// row, or `None` after a reset on bars. A reset on fills is treated as changing from fill
+    /// row 0 without resetting the output, since schema and price metadata depend only on bars.
     fn first_changed(
         &self,
         bars_input: &Input<'_>,
@@ -111,7 +113,7 @@ impl LimitDip {
         fills: &Fills<'_>,
     ) -> Option<FirstChanged> {
         let first_bar = first_changed_row(self.states.len(), bars_input.changes)?;
-        let first_fill = first_changed_row(self.fill_times.len(), fills_input.changes)?;
+        let first_fill = first_changed_row(self.fill_times.len(), fills_input.changes).unwrap_or(0);
         // A fill removed or moved later affects bars after its old time; one inserted or moved
         // earlier affects bars after its new time. Earlier bars see the same fills as before.
         let first_fill_time = match (
@@ -136,12 +138,12 @@ impl LimitDip {
         bars: &Bars<'_>,
         fills: &Fills<'_>,
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let placed = self.orders_from(0, bars, fills);
-        let price_meta = bars.close.meta().derived();
-        let dataset = self.orders_dataset(&placed, &price_meta)?;
         self.fill_times.clear();
         self.fill_times.extend_from_slice(fills.times);
+        let placed = self.orders_from(0, bars, fills);
         self.orders.replace_from(0, &placed);
+        let price_meta = bars.close.meta().derived();
+        let dataset = self.orders_dataset(&placed, &price_meta)?;
         Ok(vec![vec![Change::Reset(dataset)]])
     }
 

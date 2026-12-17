@@ -1,4 +1,4 @@
-use super::{Bars, Fills, FirstChanged, LimitDip, LimitDipSettings};
+use super::{Bars, Fills, FirstChanged, LimitDip, LimitDipSettings, Purpose};
 use crate::order_rows::{NewOrder, OrderRows, SOLE_ID};
 use crate::test_support::{
     Bar, bars_with_range, describe, integers, line, times, timestamps, values,
@@ -496,15 +496,26 @@ fn untagged_orders() -> Schema {
     }
 }
 
-/// Calls `LimitDip::update` directly with `starting_over` and returns port 0's changes.
+/// Whether a direct `LimitDip::update` call starts over or continues incrementally.
+#[derive(Clone, Copy)]
+enum UpdateMode {
+    StartOver,
+    Incremental,
+}
+
+/// Calls `LimitDip::update` directly and returns port 0's changes.
 fn update_direct(
     strategy: &mut LimitDip,
-    starting_over: bool,
+    mode: UpdateMode,
     bars: Input<'_>,
     fills: Input<'_>,
 ) -> Vec<Change> {
     let mut rng = Rng::new(0);
-    let mut context = Context::new(Timestamp(0), &mut rng, starting_over);
+    let mut context = Context::new(
+        Timestamp(0),
+        &mut rng,
+        matches!(mode, UpdateMode::StartOver),
+    );
     let [changes] = strategy
         .update(&mut context, &[bars, fills])
         .unwrap()
@@ -513,14 +524,53 @@ fn update_direct(
     changes
 }
 
+/// Calls `LimitDip::update` starting over and returns port 0's changes.
+fn reset_direct(strategy: &mut LimitDip, bars: Input<'_>, fills: Input<'_>) -> Vec<Change> {
+    update_direct(strategy, UpdateMode::StartOver, bars, fills)
+}
+
+/// Calls `LimitDip::update` incrementally and returns port 0's changes.
+fn step_direct(strategy: &mut LimitDip, bars: Input<'_>, fills: Input<'_>) -> Vec<Change> {
+    update_direct(strategy, UpdateMode::Incremental, bars, fills)
+}
+
+/// Whether `changes` contains a [`Change::Reset`].
+fn has_reset(changes: &[Change]) -> bool {
+    changes
+        .iter()
+        .any(|change| matches!(change, Change::Reset(_)))
+}
+
 fn input<'a>(dataset: &'a Dataset, changes: &'a [Change]) -> Input<'a> {
     Input { dataset, changes }
+}
+
+/// An open order tracked by [`ReferenceBook`].
+#[derive(Clone, Copy)]
+struct ReferenceOrder {
+    time: Timestamp,
+    row: usize,
+    purpose: Purpose,
+    rests: bool,
+    cancelled_at: Option<usize>,
+}
+
+impl ReferenceOrder {
+    fn new(time: Timestamp, row: usize, purpose: Purpose) -> Self {
+        Self {
+            time,
+            row,
+            purpose,
+            rests: false,
+            cancelled_at: None,
+        }
+    }
 }
 
 /// Reference book state for [`reference_orders`].
 #[derive(Default)]
 struct ReferenceBook {
-    order_out: Option<(Timestamp, usize, u8, bool, Option<usize>)>,
+    order_out: Option<ReferenceOrder>,
     held: f64,
     paid: Option<f64>,
 }
@@ -530,12 +580,12 @@ impl ReferenceBook {
         let Some(out) = self.order_out.as_mut() else {
             return;
         };
-        if fills.order_times[fill] != out.0 || fills.ids.get(fill) != Some(SOLE_ID) {
+        if fills.order_times[fill] != out.time || fills.ids.get(fill) != Some(SOLE_ID) {
             return;
         }
         match fills.remaining.get(fill) {
             Some(0.0) => self.order_out = None,
-            Some(_) => out.3 = true,
+            Some(_) => out.rests = true,
             None => {}
         }
         let Some(quantity) = fills.quantity.get(fill) else {
@@ -565,32 +615,33 @@ fn reference_orders(settings: LimitDipSettings, bars: &Dataset, fills: &Dataset)
             continue;
         };
         let target_price = book.paid.unwrap_or(close) * (1.0 + settings.target);
-        if let Some((out_time, out_row, kind, rests, cancelled_at)) = book.order_out {
-            let resend_due =
-                cancelled_at.is_none_or(|c| row.saturating_sub(c) >= settings.patience);
-            let stale = match kind {
-                0 => rests && row.saturating_sub(out_row) >= settings.patience,
-                1 => close >= target_price,
-                _ => false,
+        if let Some(out) = book.order_out {
+            let resend_due = out
+                .cancelled_at
+                .is_none_or(|c| row.saturating_sub(c) >= settings.patience);
+            let stale = match out.purpose {
+                Purpose::Entry => out.rests && row.saturating_sub(out.row) >= settings.patience,
+                Purpose::StopLoss => close >= target_price,
+                Purpose::TakeProfit => false,
             };
             if resend_due && stale {
-                placed.cancel(time, out_time);
-                book.order_out = Some((out_time, out_row, kind, rests, Some(row)));
+                placed.cancel(time, out.time);
+                book.order_out = Some(ReferenceOrder {
+                    cancelled_at: Some(row),
+                    ..out
+                });
             }
         } else if book.held <= 0.0 {
-            placed.place(NewOrder::resting_limit(
-                time,
-                settings.quantity,
-                close * (1.0 - settings.dip),
-            ));
-            book.order_out = Some((time, row, 0, false, None));
+            let limit = close * (1.0 - settings.dip);
+            placed.place(NewOrder::resting_limit(time, settings.quantity, limit));
+            book.order_out = Some(ReferenceOrder::new(time, row, Purpose::Entry));
         } else if close >= target_price {
             placed.place(NewOrder::limit_for_one_bar(time, -book.held, target_price));
-            book.order_out = Some((time, row, 2, false, None));
+            book.order_out = Some(ReferenceOrder::new(time, row, Purpose::TakeProfit));
         } else {
             let stop = book.paid.unwrap_or(close) * (1.0 - settings.stop_loss);
             placed.place(NewOrder::resting_stop(time, -book.held, stop));
-            book.order_out = Some((time, row, 1, false, None));
+            book.order_out = Some(ReferenceOrder::new(time, row, Purpose::StopLoss));
         }
     }
     placed.dataset(&bars.close.meta().derived()).unwrap()
@@ -932,7 +983,7 @@ fn a_failed_update_leaves_state_uncorrupted() {
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut b = bars(&[100.0, 90.0]);
     let mut f = fills(&[]);
-    let init = update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    let init = reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     assert_eq!(
         init,
         vec![Change::Reset(orders_from_actions(&[buy(10, 90.0)]))]
@@ -958,9 +1009,8 @@ fn a_failed_update_leaves_state_uncorrupted() {
     let bar_append = Change::Append(line("close", &[(30, Some(80.0))]));
     fill_append.apply(&mut f).unwrap();
     bar_append.apply(&mut b).unwrap();
-    let sent = update_direct(
+    let sent = step_direct(
         &mut strategy,
-        false,
         input(&b, &[bar_append]),
         input(&f, &[fill_append]),
     );
@@ -988,7 +1038,7 @@ fn a_fill_only_replays_bars_strictly_after_its_timestamp() {
         ],
     );
     let mut f = fills(&[]);
-    update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     let parsed_bars = Bars::read(&b).unwrap();
 
     let steps = [
@@ -1021,7 +1071,7 @@ fn a_fill_only_replays_bars_strictly_after_its_timestamp() {
             &parsed_fills,
         );
         assert_eq!(got, Some(expected), "{case}");
-        update_direct(&mut strategy, false, input(&b, &[]), input(&f, &[change]));
+        step_direct(&mut strategy, input(&b, &[]), input(&f, &[change]));
     }
 }
 
@@ -1030,7 +1080,7 @@ fn signed_zero_limit_change_is_emitted_to_the_bit() {
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut b = line("close", &[(10, Some(-0.0))]);
     let f = fills(&[]);
-    let init = update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    let init = reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     let Change::Reset(mut current) = init.into_iter().next().unwrap() else {
         panic!("expected reset");
     };
@@ -1041,12 +1091,7 @@ fn signed_zero_limit_change_is_emitted_to_the_bit() {
     );
     let to_pos_zero = Change::UpdateLast(line("close", &[(10, Some(0.0))]));
     to_pos_zero.apply(&mut b).unwrap();
-    let sent = update_direct(
-        &mut strategy,
-        false,
-        input(&b, &[to_pos_zero]),
-        input(&f, &[]),
-    );
+    let sent = step_direct(&mut strategy, input(&b, &[to_pos_zero]), input(&f, &[]));
     assert_eq!(sent.len(), 1, "-0.0 to +0.0 must emit an update");
     assert!(matches!(sent[0], Change::UpdateLast(_)));
     sent[0].apply(&mut current).unwrap();
@@ -1176,15 +1221,14 @@ fn appending_after_a_partial_fill_does_not_reapply_earlier_fills() {
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut b = line("close", &[(10, Some(100.0)), (20, Some(90.0))]);
     let mut f = fills(&[(15, 10, 0.5, Some(95.0), Some(1.5))]);
-    update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
 
     let bar_append = Change::Append(line("close", &[(30, Some(80.0))]));
     let fill_append = Change::Append(fills(&[(25, 10, 0.0, None, Some(0.0))]));
     bar_append.apply(&mut b).unwrap();
     fill_append.apply(&mut f).unwrap();
-    let sent = update_direct(
+    let sent = step_direct(
         &mut strategy,
-        false,
         input(&b, &[bar_append]),
         input(&f, &[fill_append]),
     );
@@ -1221,7 +1265,7 @@ fn appended_and_updated_orders_preserve_close_price_metadata() {
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut b = with_price_meta(&[(10, Some(100.0))]);
     let mut f = fills(&[]);
-    let init = update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    let init = reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     assert_eq!(
         init,
         vec![Change::Reset(orders_from_actions_with_meta(
@@ -1232,7 +1276,7 @@ fn appended_and_updated_orders_preserve_close_price_metadata() {
 
     let update = Change::UpdateLast(with_price_meta(&[(10, Some(120.0))]));
     update.apply(&mut b).unwrap();
-    let sent = update_direct(&mut strategy, false, input(&b, &[update]), input(&f, &[]));
+    let sent = step_direct(&mut strategy, input(&b, &[update]), input(&f, &[]));
     assert_eq!(
         sent,
         vec![Change::UpdateLast(orders_from_actions_with_meta(
@@ -1245,9 +1289,8 @@ fn appended_and_updated_orders_preserve_close_price_metadata() {
     let bar_append = Change::Append(with_price_meta(&[(20, Some(95.0))]));
     fill_append.apply(&mut f).unwrap();
     bar_append.apply(&mut b).unwrap();
-    let sent = update_direct(
+    let sent = step_direct(
         &mut strategy,
-        false,
         input(&b, &[bar_append]),
         input(&f, &[fill_append]),
     );
@@ -1267,7 +1310,7 @@ fn revising_middle_rows_keeps_matching_prefix_and_appends_new_orders() {
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut b = bars(&[100.0, 90.0, 80.0]);
     let f = fills(&[(20, 10, 2.0, Some(95.0), Some(0.0))]);
-    let init = update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    let init = reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     assert_eq!(
         init,
         vec![Change::Reset(orders_from_actions(&[
@@ -1280,7 +1323,7 @@ fn revising_middle_rows_keeps_matching_prefix_and_appends_new_orders() {
         with: line("close", &[(30, Some(85.0)), (40, Some(120.0))]),
     };
     revise.apply(&mut b).unwrap();
-    let sent = update_direct(&mut strategy, false, input(&b, &[revise]), input(&f, &[]));
+    let sent = step_direct(&mut strategy, input(&b, &[revise]), input(&f, &[]));
     assert_eq!(
         sent,
         vec![Change::Append(orders_from_actions(&[Action::Cancel(
@@ -1303,9 +1346,8 @@ fn revising_middle_rows_keeps_matching_prefix_and_appends_new_orders() {
         ),
     };
     revise_from_zero.apply(&mut b).unwrap();
-    let sent = update_direct(
+    let sent = step_direct(
         &mut strategy,
-        false,
         input(&b, &[revise_from_zero]),
         input(&f, &[]),
     );
@@ -1319,33 +1361,170 @@ fn revising_middle_rows_keeps_matching_prefix_and_appends_new_orders() {
     );
 }
 
+/// One reset scenario tested both directly on `LimitDip` and end-to-end through `LimitDipGraph`.
+struct ResetCase {
+    label: &'static str,
+    start_bars: Dataset,
+    start_fills: Dataset,
+    bar_batch: Vec<Change>,
+    fill_batch: Vec<Change>,
+    expected_direct: Vec<Change>,
+    expected_in_graph: Vec<Change>,
+}
+
+fn check_reset_case(case: ResetCase) {
+    let mut whole_bars = case.start_bars.clone();
+    let mut whole_fills = case.start_fills.clone();
+    apply_batch(&mut whole_bars, &case.bar_batch);
+    apply_batch(&mut whole_fills, &case.fill_batch);
+    let expected_orders = reference_orders(SETTINGS, &whole_bars, &whole_fills);
+
+    // Direct node call checks the exact Change variants LimitDip returns.
+    let mut strategy = LimitDip::new(SETTINGS).unwrap();
+    let init = reset_direct(
+        &mut strategy,
+        input(&case.start_bars, &[]),
+        input(&case.start_fills, &[]),
+    );
+    let Change::Reset(mut current) = init.into_iter().next().unwrap() else {
+        panic!("expected initial reset");
+    };
+    let direct = step_direct(
+        &mut strategy,
+        input(&whole_bars, &case.bar_batch),
+        input(&whole_fills, &case.fill_batch),
+    );
+    assert_eq!(direct, case.expected_direct, "{} (direct)", case.label);
+    apply_batch(&mut current, &direct);
+    assert_orders_bit_identical(&current, &expected_orders, case.label);
+
+    // Graph run checks end-to-end delivery through the graph.
+    let mut graph = LimitDipGraph::new(
+        [vec![Change::Reset(case.start_bars)], case.bar_batch],
+        [vec![Change::Reset(case.start_fills)], case.fill_batch],
+    );
+    graph.step(Wake::Both);
+    graph.step(Wake::Both);
+    assert_eq!(
+        graph.sent_in_update(1),
+        case.expected_in_graph,
+        "{} (graph)",
+        case.label
+    );
+    assert_orders_bit_identical(graph.output().unwrap(), &expected_orders, case.label);
+}
+
 #[test]
-fn a_reset_on_either_input_starts_over() {
+fn a_reset_on_bars_starts_over() {
     let init_b = bars(&[100.0, 90.0, 80.0]);
-    let init_f = fills(&[(20, 10, 2.0, Some(95.0), Some(0.0))]);
-    let cases = [
-        (
-            "a reset on bars",
-            vec![Change::Reset(bars(&[50.0]))],
-            vec![],
-            vec![Change::Reset(orders_from_actions(&[buy(10, 45.0)]))],
-        ),
-        (
-            "a reset on fills",
-            vec![],
-            vec![Change::Reset(fills(&[]))],
-            vec![Change::Reset(orders_from_actions(&[buy(10, 90.0)]))],
-        ),
-    ];
-    for (case, bar_batch, fill_batch, expected) in cases {
-        let mut graph = LimitDipGraph::new(
-            [vec![Change::Reset(init_b.clone())], bar_batch],
-            [vec![Change::Reset(init_f.clone())], fill_batch],
-        );
-        graph.step(Wake::Both);
-        graph.step(Wake::Both);
-        assert_eq!(graph.sent_in_update(1), expected, "{case}");
+    let bought = (20, 10, 2.0, Some(95.0), Some(0.0));
+    let reset_to_45 = || vec![Change::Reset(orders_from_actions(&[buy(10, 45.0)]))];
+    for case in [
+        ResetCase {
+            label: "a reset on bars emits Change::Reset",
+            start_bars: init_b.clone(),
+            start_fills: fills(&[bought]),
+            bar_batch: vec![Change::Reset(bars(&[50.0]))],
+            fill_batch: vec![],
+            expected_direct: reset_to_45(),
+            expected_in_graph: reset_to_45(),
+        },
+        ResetCase {
+            label: "a reset on both inputs emits Change::Reset",
+            start_bars: init_b,
+            start_fills: fills(&[bought]),
+            bar_batch: vec![Change::Reset(bars(&[50.0]))],
+            fill_batch: vec![Change::Reset(fills(&[]))],
+            expected_direct: reset_to_45(),
+            expected_in_graph: reset_to_45(),
+        },
+    ] {
+        check_reset_case(case);
     }
+}
+
+#[test]
+fn a_reset_on_fills_updates_incrementally() {
+    let init_b = bars(&[100.0, 90.0, 80.0]);
+    let bought = (20, 10, 2.0, Some(95.0), Some(0.0));
+    let stopped = (40, 30, -2.0, Some(95.0 * 0.9), Some(0.0));
+    let stop_at_30 = || orders_from_actions(&[stop_loss(30, 2.0, 95.0 * 0.9)]);
+    let buy_at_50 = || orders_from_actions(&[buy(50, 60.0 * 0.9)]);
+    for case in [
+        ResetCase {
+            label: "clearing all fills revises away the stop-loss without resetting",
+            start_bars: init_b.clone(),
+            start_fills: fills(&[bought]),
+            bar_batch: vec![],
+            fill_batch: vec![Change::Reset(fills(&[]))],
+            expected_direct: vec![Change::Revise {
+                rows: 1..2,
+                with: orders_from_actions(&[]),
+            }],
+            expected_in_graph: vec![Change::Revise {
+                rows: 1..2,
+                with: orders_from_actions(&[]),
+            }],
+        },
+        ResetCase {
+            label: "adding a fill appends the stop-loss without resetting",
+            start_bars: init_b.clone(),
+            start_fills: fills(&[]),
+            bar_batch: vec![],
+            fill_batch: vec![Change::Reset(fills(&[bought]))],
+            expected_direct: vec![Change::Append(stop_at_30())],
+            // The graph turns an append caused by a reset (history) into an end-of-dataset
+            // revise, never a reset.
+            expected_in_graph: vec![Change::Revise {
+                rows: 1..1,
+                with: stop_at_30(),
+            }],
+        },
+        ResetCase {
+            label: "empty fills to empty fills sends nothing",
+            start_bars: init_b,
+            start_fills: fills(&[]),
+            bar_batch: vec![],
+            fill_batch: vec![Change::Reset(fills(&[]))],
+            expected_direct: vec![],
+            expected_in_graph: vec![],
+        },
+        ResetCase {
+            label: "extending existing fills appends only the new order",
+            start_bars: bars(&[100.0, 90.0, 80.0, 70.0, 60.0]),
+            start_fills: fills(&[bought]),
+            bar_batch: vec![],
+            fill_batch: vec![Change::Reset(fills(&[bought, stopped]))],
+            expected_direct: vec![Change::Append(buy_at_50())],
+            expected_in_graph: vec![Change::Revise {
+                rows: 2..2,
+                with: buy_at_50(),
+            }],
+        },
+    ] {
+        check_reset_case(case);
+    }
+}
+
+#[test]
+fn an_empty_fills_reset_replays_no_bars() {
+    let b = bars(&[100.0, 90.0, 80.0]);
+    let f = fills(&[]);
+    let mut strategy = LimitDip::new(SETTINGS).unwrap();
+    reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
+    let parsed_bars = Bars::read(&b).unwrap();
+    let parsed_fills = Fills::read(&f).unwrap();
+    let reset_empty = Change::Reset(fills(&[]));
+    assert_eq!(
+        strategy.first_changed(
+            &input(&b, &[]),
+            &input(&f, &[reset_empty]),
+            &parsed_bars,
+            &parsed_fills,
+        ),
+        Some(FirstChanged { bar: 3, fill: 0 }),
+        "empty-to-empty fills reset replays 0 bars"
+    );
 }
 
 #[test]
@@ -1384,18 +1563,12 @@ fn deleting_or_moving_fills_later_reaches_their_old_times() {
         let mut whole_fills = init_f.clone();
         apply_batch(&mut whole_fills, &fill_batch);
         let mut strategy = LimitDip::new(SETTINGS).unwrap();
-        let init = update_direct(
-            &mut strategy,
-            true,
-            input(&init_b, &[]),
-            input(&init_f, &[]),
-        );
+        let init = reset_direct(&mut strategy, input(&init_b, &[]), input(&init_f, &[]));
         let Change::Reset(mut current) = init.into_iter().next().unwrap() else {
             panic!("expected reset");
         };
-        let sent = update_direct(
+        let sent = step_direct(
             &mut strategy,
-            false,
             input(&init_b, &[]),
             input(&whole_fills, &fill_batch),
         );
@@ -1414,15 +1587,10 @@ fn moving_a_fill_earlier_reaches_the_newly_affected_bar() {
     let init_b = bars(&[100.0, 90.0, 80.0, 70.0]);
     let mut strategy = LimitDip::new(SETTINGS).unwrap();
     let mut f = fills(&[(25, 10, 2.0, Some(95.0), Some(0.0))]);
-    update_direct(&mut strategy, true, input(&init_b, &[]), input(&f, &[]));
+    reset_direct(&mut strategy, input(&init_b, &[]), input(&f, &[]));
     let earlier = Change::UpdateLast(fills(&[(15, 10, 2.0, Some(95.0), Some(0.0))]));
     earlier.apply(&mut f).unwrap();
-    let sent = update_direct(
-        &mut strategy,
-        false,
-        input(&init_b, &[]),
-        input(&f, &[earlier]),
-    );
+    let sent = step_direct(&mut strategy, input(&init_b, &[]), input(&f, &[earlier]));
     assert_eq!(
         sent,
         vec![Change::UpdateLast(orders_from_actions(&[stop_loss(
@@ -1482,7 +1650,7 @@ fn repeated_last_order_timestamp_splits_replaced_and_new_rows() {
         &[(10, Some(100.0)), (20, Some(90.0)), (20, Some(80.0))],
     );
     let f = fills(&[(12, 10, 0.0, None, Some(2.0))]);
-    let init = update_direct(&mut strategy, true, input(&b, &[]), input(&f, &[]));
+    let init = reset_direct(&mut strategy, input(&b, &[]), input(&f, &[]));
     assert_eq!(
         init,
         vec![Change::Reset(orders_from_actions(&[
@@ -1504,7 +1672,7 @@ fn repeated_last_order_timestamp_splits_replaced_and_new_rows() {
         ),
     };
     revise.apply(&mut b).unwrap();
-    let sent = update_direct(&mut strategy, false, input(&b, &[revise]), input(&f, &[]));
+    let sent = step_direct(&mut strategy, input(&b, &[revise]), input(&f, &[]));
     assert_eq!(
         sent,
         vec![
@@ -1735,12 +1903,37 @@ fn apply_batch(dataset: &mut Dataset, batch: &[Change]) {
     }
 }
 
+/// Counts of emitted change kinds across a randomized streaming test.
+#[derive(Default)]
+struct ChangeCounts {
+    appends: usize,
+    updates: usize,
+    revises: usize,
+    resets: usize,
+    fill_only_resets: usize,
+}
+
+impl ChangeCounts {
+    fn apply(&mut self, output: &mut Option<Dataset>, sent: Vec<Change>, label: &str) {
+        for change in sent {
+            match &change {
+                Change::Append(_) => self.appends += 1,
+                Change::UpdateLast(_) => self.updates += 1,
+                Change::Revise { .. } => self.revises += 1,
+                Change::Reset(_) => self.resets += 1,
+            }
+            match (&mut *output, change) {
+                (_, Change::Reset(dataset)) => *output = Some(dataset),
+                (Some(current), change) => change.apply(current).unwrap(),
+                (None, change) => panic!("{label}: {change:?} before a reset"),
+            }
+        }
+    }
+}
+
 #[test]
 fn streaming_random_changes_match_full_recompute_to_the_bit() {
-    let mut appends = 0usize;
-    let mut updates = 0usize;
-    let mut revises = 0usize;
-    let mut resets = 0usize;
+    let mut counts = ChangeCounts::default();
     for seed in 0..50 {
         let mut rng = Rng::new(seed);
         let settings = LimitDipSettings {
@@ -1766,36 +1959,37 @@ fn streaming_random_changes_match_full_recompute_to_the_bit() {
             } else {
                 Vec::new()
             };
-            let sent = update_direct(
-                &mut strategy,
-                step == 0,
-                input(&bar_data, &bar_changes),
-                input(&fill_data, &fill_changes),
-            );
-            for change in sent {
-                match &change {
-                    Change::Append(_) => appends += 1,
-                    Change::UpdateLast(_) => updates += 1,
-                    Change::Revise { .. } => revises += 1,
-                    Change::Reset(_) => resets += 1,
-                }
-                match (&mut output, change) {
-                    (_, Change::Reset(dataset)) => output = Some(dataset),
-                    (Some(current), change) => change.apply(current).unwrap(),
-                    (None, change) => {
-                        panic!("seed {seed}, step {step}: {change:?} before a reset")
-                    }
-                }
+            let bars_in = input(&bar_data, &bar_changes);
+            let fills_in = input(&fill_data, &fill_changes);
+            let sent = if step == 0 {
+                reset_direct(&mut strategy, bars_in, fills_in)
+            } else {
+                step_direct(&mut strategy, bars_in, fills_in)
+            };
+            let bars_reset = step == 0 || has_reset(&bar_changes);
+            if !bars_reset && has_reset(&fill_changes) {
+                counts.fill_only_resets += 1;
             }
-            let expected = reference_orders(settings, &bar_data, &fill_data);
             let label = alloc::format!("seed {seed}, step {step}");
+            assert_eq!(
+                has_reset(&sent),
+                bars_reset,
+                "{label}: resets iff starting over or bars reset"
+            );
+            counts.apply(&mut output, sent, &label);
+            let expected = reference_orders(settings, &bar_data, &fill_data);
             assert_orders_bit_identical(output.as_ref().unwrap(), &expected, &label);
         }
     }
-    assert!(appends > 100, "expected many appends, got {appends}");
-    assert!(updates > 0, "expected last-row updates, got {updates}");
-    assert!(revises > 100, "expected many revises, got {revises}");
-    assert!(resets > 50, "expected many resets, got {resets}");
+    assert!(counts.appends > 100, "appends: {}", counts.appends);
+    assert!(counts.updates > 0, "updates: {}", counts.updates);
+    assert!(counts.revises > 100, "revises: {}", counts.revises);
+    assert!(counts.resets > 50, "resets: {}", counts.resets);
+    assert!(
+        counts.fill_only_resets > 100,
+        "fills-only resets: {}",
+        counts.fill_only_resets
+    );
 }
 
 /// Builds OHLC bars at `timestamps` with wide ranges so limit, stop and target orders fill often.
@@ -1901,6 +2095,14 @@ impl FeedbackHarness {
         }
         self.graph.step(Timestamp(0)).unwrap();
     }
+
+    fn step_tracking_reset(&mut self, wake_bars: WakeBars) -> bool {
+        let before = self.seen.borrow().len();
+        self.step(wake_bars);
+        self.seen.borrow()[before..]
+            .iter()
+            .any(|batch| has_reset(batch))
+    }
 }
 
 /// Whether to wake the bar source before stepping a [`FeedbackHarness`].
@@ -1911,35 +2113,99 @@ enum WakeBars {
 }
 
 #[test]
+fn broker_reset_on_feedback_edge_does_not_reset_limit_dip() {
+    // Bar 0 (10): close 100 -> LimitDip places buy@10 limit 90.
+    // Bar 1 (20): low 85 <= 90 -> BacktestBroker fills buy@10 at 90 and queues Change::Reset on
+    // the feedback edge in Step 1.
+    // Bar 2 (30): close 95 -> after seeing fill@20 on Step 2, LimitDip appends stop_loss@30
+    // incrementally without emitting a second Change::Reset.
+    // Bar 3 (40): stop_loss@30 rests; broker feeds that back and Step 3 settles cleanly.
+    let bar = |time, open, high, low, close| Bar {
+        time,
+        open: Some(open),
+        high: Some(high),
+        low: Some(low),
+        close: Some(close),
+    };
+    let ohlc = bars_with_range(&[
+        bar(10, 100.0, 105.0, 95.0, 100.0),
+        bar(20, 95.0, 96.0, 85.0, 92.0),
+        bar(30, 92.0, 96.0, 91.0, 95.0),
+        bar(40, 95.0, 96.0, 94.0, 95.0),
+    ]);
+    let mut harness = FeedbackHarness::new(
+        vec![vec![Change::Reset(ohlc)]],
+        Box::new(LimitDip::new(SETTINGS).unwrap()),
+    );
+
+    // Step 1: initial reset places buy@10; broker fills it and queues Change::Reset on feedback.
+    harness.step(WakeBars::Yes);
+    assert_eq!(
+        *harness.seen.borrow(),
+        vec![vec![Change::Reset(orders_from_actions(&[buy(10, 90.0)]))]],
+        "Step 1 emits the initial reset"
+    );
+    assert!(harness.graph.feedback_waiting(), "broker reset queued");
+
+    // Step 2: broker's Change::Reset reaches LimitDip; it updates incrementally and must NOT
+    // emit a second Change::Reset. The graph delivers the append as an end-of-dataset revise
+    // because the broker's Step 1 reset carries history (ADR 0044, ADR 0047).
+    harness.step(WakeBars::No);
+    assert_eq!(harness.seen.borrow().len(), 2, "Step 2 wakes probe");
+    assert_eq!(
+        harness.seen.borrow()[1],
+        vec![Change::Revise {
+            rows: 1..1,
+            with: orders_from_actions(&[stop_loss(30, 2.0, 90.0 * 0.9)]),
+        }],
+        "Step 2 broker reset on feedback edge must emit an incremental change, never Change::Reset"
+    );
+    assert!(harness.graph.feedback_waiting(), "resting stop queued");
+
+    // Step 3: resting stop arrives; no orders change, no reset is emitted, and loop settles.
+    harness.step(WakeBars::No);
+    assert_eq!(harness.seen.borrow().len(), 2, "Step 3 emits nothing");
+    assert!(!harness.graph.feedback_waiting(), "feedback loop settled");
+}
+
+#[test]
 fn streaming_through_a_graph_with_feedback_matches_full_recompute_to_the_bit() {
     let mut incremental = 0usize;
     let mut feedback_steps = 0usize;
     for seed in 0..25 {
         let mut rng = Rng::new(seed + 2000);
         let mut bars = random_ohlc_bars(&mut rng, &[]);
-        let mut batches = Vec::new();
         let mut next_time = 1_i64;
-        for step in 0..60 {
-            batches.push(next_ohlc_step(&mut rng, step, &mut bars, &mut next_time));
-        }
+        let batches: Vec<Vec<Change>> = (0..60)
+            .map(|step| next_ohlc_step(&mut rng, step, &mut bars, &mut next_time))
+            .collect();
         let mut inc =
             FeedbackHarness::new(batches.clone(), Box::new(LimitDip::new(SETTINGS).unwrap()));
         let mut ref_g = FeedbackHarness::new(
-            batches,
+            batches.clone(),
             Box::new(Recomputed::new(StatelessLimitDip { settings: SETTINGS })),
         );
-        for step in 0..60 {
-            inc.step(WakeBars::Yes);
+        for (step, bar_batch) in batches.iter().enumerate() {
+            let bars_reset = step == 0 || has_reset(bar_batch);
+            let sent_reset = inc.step_tracking_reset(WakeBars::Yes);
             ref_g.step(WakeBars::Yes);
+            assert_eq!(
+                sent_reset, bars_reset,
+                "feedback seed {seed}, step {step}: LimitDip resets iff bars reset"
+            );
             assert_feedback_graphs_equal(&inc, &ref_g, seed, step, 0);
-            // Settle up to a few feedback steps, matching live and history catch-up.
             for settle in 1..=3 {
                 if !inc.graph.feedback_waiting() && !ref_g.graph.feedback_waiting() {
                     break;
                 }
                 feedback_steps += 1;
-                inc.step(WakeBars::No);
+                let sent_reset = inc.step_tracking_reset(WakeBars::No);
                 ref_g.step(WakeBars::No);
+                assert!(
+                    !sent_reset,
+                    "feedback seed {seed}, step {step}, settle {settle}: broker feedback must \
+                     never trigger Change::Reset"
+                );
                 assert_feedback_graphs_equal(&inc, &ref_g, seed, step, settle);
             }
         }
@@ -1951,14 +2217,8 @@ fn streaming_through_a_graph_with_feedback_matches_full_recompute_to_the_bit() {
             .filter(|change| matches!(change, Change::Append(_) | Change::UpdateLast(_)))
             .count();
     }
-    assert!(
-        incremental > 100,
-        "expected many incremental order changes in feedback graph runs, got {incremental}"
-    );
-    assert!(
-        feedback_steps > 100,
-        "expected many feedback catch-up steps, got {feedback_steps}"
-    );
+    assert!(incremental > 100, "incremental updates: {incremental}");
+    assert!(feedback_steps > 100, "feedback steps: {feedback_steps}");
 }
 
 /// Checks that two feedback harnesses agree to the bit on orders, fills, positions and waiting
@@ -2006,7 +2266,7 @@ fn streaming_two_scripts_through_a_graph_matches_full_recompute_to_the_bit() {
         let mut fill_batches = Vec::new();
         let mut snapshots = Vec::new();
         for step in 0..60 {
-            let bb = if step == 0 {
+            let bar_batch = if step == 0 {
                 let init = vec![Change::Reset(random_bars(&mut rng, &[1, 2, 3, 4]))];
                 apply_batch(&mut bar_data, &init);
                 init
@@ -2014,7 +2274,7 @@ fn streaming_two_scripts_through_a_graph_matches_full_recompute_to_the_bit() {
                 random_batch(&mut rng, &mut bar_data, random_bars)
             };
             let bar_keys = times(&bar_data);
-            let fb = if step == 0 {
+            let fill_batch = if step == 0 {
                 let init = vec![Change::Reset(random_fills(&mut rng, &[2], &bar_keys))];
                 apply_batch(&mut fill_data, &init);
                 init
@@ -2023,14 +2283,14 @@ fn streaming_two_scripts_through_a_graph_matches_full_recompute_to_the_bit() {
                     random_fills(r, ts, &bar_keys)
                 })
             };
-            bar_batches.push(bb);
-            fill_batches.push(fb);
+            bar_batches.push(bar_batch);
+            fill_batches.push(fill_batch);
             snapshots.push((bar_data.clone(), fill_data.clone()));
         }
         let mut graph = LimitDipGraph::new(bar_batches, fill_batches);
-        for (step, (b_snap, f_snap)) in snapshots.iter().enumerate() {
+        for (step, (bars, fills)) in snapshots.iter().enumerate() {
             graph.step(Wake::Both);
-            let expected = reference_orders(SETTINGS, b_snap, f_snap);
+            let expected = reference_orders(SETTINGS, bars, fills);
             let label = alloc::format!("two-script graph seed {seed}, step {step}");
             assert_orders_bit_identical(graph.output().unwrap(), &expected, &label);
         }
