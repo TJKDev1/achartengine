@@ -1,6 +1,6 @@
 use achart_draw::Command;
 use achart_draw::theme::{ColorToken, MotionToken};
-use achart_frontend_canvas::{Call, Recorder};
+use achart_frontend_canvas::{Call, Recorder, TextSize};
 use achart_web::input::Modifiers;
 use achart_web::{Mode, Point};
 
@@ -648,19 +648,119 @@ fn draw_paints_the_canvas_at_its_ratio() {
         Value::List(Vec::new()),
         "no events"
     );
-    assert_eq!(
-        canvas.calls.first(),
-        Some(&Call::SetTransform {
-            scale: 2.0,
-            x: 0.0,
-            y: 0.0,
-        }),
-        "the frame at a ratio of 2"
+    let transform_at = canvas
+        .calls
+        .iter()
+        .position(|call| {
+            *call
+                == Call::SetTransform {
+                    scale: 2.0,
+                    x: 0.0,
+                    y: 0.0,
+                }
+        })
+        .expect("sets the transform at ratio 2");
+    assert!(
+        canvas.calls[..transform_at]
+            .iter()
+            .any(|call| matches!(call, Call::MeasureText(_))),
+        "first draw measures labels before painting"
     );
     assert!(
         canvas.calls.len() > 30,
         "the candles and the line: {}",
         canvas.calls.len()
+    );
+
+    let mut cached = Recorder::default();
+    assert_eq!(
+        chart.draw(&mut cached, 2.0),
+        Value::List(Vec::new()),
+        "no events on second draw"
+    );
+    assert_eq!(
+        cached.calls.first(),
+        Some(&Call::SetTransform {
+            scale: 2.0,
+            x: 0.0,
+            y: 0.0,
+        }),
+        "cached second draw skips measuring and starts with SetTransform"
+    );
+}
+
+/// A recorder with characters of `width` pixels, `ascent` above and `descent` below the baseline.
+fn recorder_of(width: f64, ascent: f64, descent: f64) -> Recorder {
+    Recorder {
+        char_size: TextSize {
+            width,
+            ascent,
+            descent,
+        },
+        ..Recorder::default()
+    }
+}
+
+/// The `x` of the first `FillText` call for `label` in `recorder`.
+fn fill_text_x(recorder: &Recorder, label: &str) -> f64 {
+    recorder
+        .calls
+        .iter()
+        .find_map(|call| {
+            if let Call::FillText(text, x, _) = call
+                && text == label
+            {
+                Some(*x)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| panic!("expected FillText({label:?})"))
+}
+
+/// How many `MeasureText` calls `recorder` recorded.
+fn measure_calls(recorder: &Recorder) -> usize {
+    recorder
+        .calls
+        .iter()
+        .filter(|call| matches!(call, Call::MeasureText(_)))
+        .count()
+}
+
+#[test]
+fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
+    let mut chart = candles_and_sma();
+
+    let mut narrow = recorder_of(8.0, 9.0, 3.0);
+    chart.draw(&mut narrow, 1.0);
+    assert!(measure_calls(&narrow) > 0, "first draw measures labels");
+    // "40" at 8px/char = 16px -> gutter max(24, 28) = 28 -> plot.x.max = 372 -> x = 378.
+    let narrow_x = fill_text_x(&narrow, "40");
+    assert!(
+        (narrow_x - 378.0).abs() < 1e-3,
+        "label x reflects narrow canvas font: {narrow_x}"
+    );
+
+    let mut cached_wide = recorder_of(25.0, 14.0, 4.0);
+    chart.draw(&mut cached_wide, 1.0);
+    assert_eq!(measure_calls(&cached_wide), 0, "cache avoids repeat calls");
+    assert!(
+        (fill_text_x(&cached_wide, "40") - narrow_x).abs() < 1e-3,
+        "layout stays cached until cleared"
+    );
+
+    chart.clear_measure_cache();
+    let mut wide = recorder_of(25.0, 14.0, 4.0);
+    chart.draw(&mut wide, 1.0);
+    assert!(
+        measure_calls(&wide) > 0,
+        "clearing cache forces fresh measurement"
+    );
+    // "40" at 25px/char = 50px -> gutter 62 -> plot.x.max = 338 -> x = 344.
+    let wide_x = fill_text_x(&wide, "40");
+    assert!(
+        (wide_x - 344.0).abs() < 1e-3,
+        "label shifts left for wider loaded font: {wide_x}"
     );
 }
 

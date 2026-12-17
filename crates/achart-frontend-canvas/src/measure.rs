@@ -1,7 +1,6 @@
 //! Measuring text with Canvas2D's `measureText`, for layout to know a label's size before it is
 //! drawn (ADR 0068).
 
-use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
@@ -11,6 +10,130 @@ use achart_draw::theme::Theme;
 
 use crate::Canvas2d;
 use crate::font::css_font;
+
+/// The most results a [`MeasureCache`] keeps, a few times the labels one frame measures.
+const MAX_KEPT: usize = 4096;
+
+/// Keeps measured text metrics across frames, keyed by the CSS font and the text (ADR 0068).
+///
+/// A host that borrows its [`Canvas2d`] for each frame keeps one cache and calls
+/// [`measurer`](Self::measurer) during the frame. When a web font finishes loading, the same font
+/// and text measure differently, so the host calls [`clear`](Self::clear) and redraws.
+///
+/// Results are forgotten each time 4096 are kept, so labels that change as the pointer moves,
+/// such as the crosshair's price, don't grow the cache without bound.
+#[derive(Clone, Debug, Default)]
+pub struct MeasureCache {
+    /// Sorted by `(font, text)` for binary-search lookup without allocating `text` on cache hits
+    /// or pulling a `BTreeMap` monomorphization into the `.wasm` build.
+    entries: Vec<Entry>,
+    /// Moves on when [`clear`](Self::clear) drops kept results.
+    generation: u64,
+}
+
+impl MeasureCache {
+    /// An empty cache at generation 0.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            generation: 0,
+        }
+    }
+
+    /// Forgets every result kept and advances [`generation`](Self::generation), so the next frame
+    /// measures each text again.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// How many font-and-text results are kept.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no results are kept.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The cache's generation, which advances on every [`clear`](Self::clear).
+    #[must_use]
+    pub const fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// A [`Measure`] that measures on `canvas` in the fonts of `theme`, reading from and filling
+    /// this cache. Measuring sets the canvas's font on a cache miss.
+    #[must_use]
+    pub fn measurer<'a, C: Canvas2d>(
+        &'a mut self,
+        canvas: &'a mut C,
+        theme: &'a Theme,
+    ) -> CachedMeasure<'a, C> {
+        CachedMeasure {
+            canvas: RefCell::new(canvas),
+            theme,
+            cache: RefCell::new(self),
+        }
+    }
+
+    /// Moves the generation on without forgetting entries, as when a [`CanvasMeasure`]'s theme
+    /// changes while kept entries stay valid under their own CSS font keys.
+    fn next_generation(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Where `(font, text)` sits in `entries`, or where to insert it.
+    fn find(&self, font: &str, text: &str) -> Result<usize, usize> {
+        self.entries.binary_search_by(|entry| {
+            entry
+                .font
+                .as_str()
+                .cmp(font)
+                .then_with(|| entry.text.as_str().cmp(text))
+        })
+    }
+}
+
+/// Measures text on a borrowed [`Canvas2d`] in a borrowed [`Theme`], keeping results in a
+/// [`MeasureCache`] across frames (ADR 0068).
+///
+/// Built with [`MeasureCache::measurer`]. A caret may stand at every `char` boundary, as on
+/// [`CanvasMeasure`].
+#[derive(Debug)]
+pub struct CachedMeasure<'a, C> {
+    /// `measure` takes `&self`, as a [`Measure`] is shared by layout code, while the canvas and
+    /// cache need `&mut`.
+    canvas: RefCell<&'a mut C>,
+    theme: &'a Theme,
+    cache: RefCell<&'a mut MeasureCache>,
+}
+
+impl<C: Canvas2d> Measure for CachedMeasure<'_, C> {
+    /// The run's size from `measure_text`, or from the cache when already measured in the same
+    /// CSS font. A size that isn't a finite number above 0 measures as `Metrics::default()`.
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        // The borrows fail only if `measure_text` measured through this again, which a canvas
+        // doesn't do.
+        let Ok(mut canvas) = self.canvas.try_borrow_mut() else {
+            return Metrics::default();
+        };
+        let Ok(mut cache) = self.cache.try_borrow_mut() else {
+            return Metrics::default();
+        };
+        measure_with_cache(&mut **canvas, self.theme, &mut cache, run)
+    }
+
+    fn generation(&self) -> u64 {
+        self.cache
+            .try_borrow()
+            .map_or(0, |cache| cache.generation())
+    }
+}
 
 /// Measures text on a [`Canvas2d`] in the fonts a [`Theme`] gives, as [`draw`](crate::draw)
 /// draws it.
@@ -30,11 +153,8 @@ pub struct CanvasMeasure<C> {
     /// canvas needs `&mut` to set the font.
     canvas: RefCell<C>,
     theme: Theme,
-    cache: RefCell<BTreeMap<(String, String), Metrics>>,
+    cache: RefCell<MeasureCache>,
 }
-
-/// The most results a [`CanvasMeasure`] keeps, a few times the labels one frame measures.
-const MAX_KEPT: usize = 4096;
 
 impl<C: Canvas2d> CanvasMeasure<C> {
     /// Measures on `canvas` in the fonts of `theme`. Measuring sets the canvas's font.
@@ -42,17 +162,19 @@ impl<C: Canvas2d> CanvasMeasure<C> {
         Self {
             canvas: RefCell::new(canvas),
             theme,
-            cache: RefCell::new(BTreeMap::new()),
+            cache: RefCell::new(MeasureCache::new()),
         }
     }
 
-    /// Measures in the fonts of `theme` from now on. The results kept stay, as they are keyed by
-    /// the font itself.
+    /// Measures in the fonts of `theme` from now on, and advances [`Measure::generation`]. The
+    /// results kept stay, as they are keyed by the font itself.
     pub fn set_theme(&mut self, theme: Theme) {
         self.theme = theme;
+        self.cache.get_mut().next_generation();
     }
 
-    /// Forgets every result kept, so each text is measured again.
+    /// Forgets every result kept and advances [`Measure::generation`], so each text is measured
+    /// again.
     pub fn clear(&mut self) {
         self.cache.get_mut().clear();
     }
@@ -68,34 +190,69 @@ impl<C: Canvas2d> Measure for CanvasMeasure<C> {
     /// and descent are the ascent and descent. A size that isn't a finite number above 0
     /// measures as `Metrics::default()`.
     fn measure(&self, run: &Run<'_>) -> Metrics {
-        if !(run.size > 0.0 && run.size.is_finite()) {
-            return Metrics::default();
-        }
-        let weight = self.theme.weight(run.weight);
-        let font = css_font(weight, run.size, self.theme.families(run.font));
-        let key = (font, String::from(run.content));
         // The borrows fail only if `measure_text` measured through this again, which a canvas
         // doesn't do.
-        let kept = self
-            .cache
-            .try_borrow()
-            .ok()
-            .and_then(|cache| cache.get(&key).cloned());
-        if let Some(metrics) = kept {
-            return metrics;
-        }
         let Ok(mut canvas) = self.canvas.try_borrow_mut() else {
             return Metrics::default();
         };
-        let metrics = measure_text(&mut *canvas, &key.0, run.content);
-        if let Ok(mut cache) = self.cache.try_borrow_mut() {
-            if cache.len() >= MAX_KEPT {
-                cache.clear();
-            }
-            cache.insert(key, metrics.clone());
-        }
-        metrics
+        let Ok(mut cache) = self.cache.try_borrow_mut() else {
+            return Metrics::default();
+        };
+        measure_with_cache(&mut *canvas, &self.theme, &mut cache, run)
     }
+
+    fn generation(&self) -> u64 {
+        self.cache
+            .try_borrow()
+            .map_or(0, |cache| cache.generation())
+    }
+}
+
+/// One cached measurement in a [`MeasureCache`].
+#[derive(Clone, Debug)]
+struct Entry {
+    font: String,
+    text: String,
+    metrics: Metrics,
+}
+
+/// Measures `run` in `theme`'s fonts on `canvas`, using and updating `cache`.
+fn measure_with_cache(
+    canvas: &mut impl Canvas2d,
+    theme: &Theme,
+    cache: &mut MeasureCache,
+    run: &Run<'_>,
+) -> Metrics {
+    if !(run.size > 0.0 && run.size.is_finite()) {
+        return Metrics::default();
+    }
+    let weight = theme.weight(run.weight);
+    let font = css_font(weight, run.size, theme.families(run.font));
+    let slot = match cache.find(&font, run.content) {
+        Ok(index) => {
+            if let Some(entry) = cache.entries.get(index) {
+                return entry.metrics.clone();
+            }
+            0
+        }
+        Err(index) => index,
+    };
+    let metrics = measure_text(canvas, &font, run.content);
+    let index = if cache.entries.len() >= MAX_KEPT {
+        cache.entries.clear();
+        0
+    } else {
+        slot
+    };
+    cache.entries.insert(
+        index,
+        Entry {
+            font,
+            text: String::from(run.content),
+            metrics: metrics.clone(),
+        },
+    );
+    metrics
 }
 
 /// Measures `text` in `font` on `canvas`, with a caret boundary at every `char`, whose x is

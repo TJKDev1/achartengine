@@ -310,6 +310,12 @@ impl Chart {
         Ok(self.input(&input::key(state, key, unmodified, modifiers)?))
     }
 
+    /// Forgets the text measurements kept from earlier frames, so the next [`draw`](Self::draw)
+    /// measures labels on the canvas again.
+    pub(crate) fn clear_measure_cache(&mut self) {
+        self.session.clear_measure_cache();
+    }
+
     /// Draws the chart onto `canvas` at `ratio` device pixels per CSS pixel, and returns the
     /// events drawing it caused.
     pub(crate) fn draw(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Value {

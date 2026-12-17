@@ -6,14 +6,15 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
 };
-use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, WeightToken};
+use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn};
 use achart_view::{
     Area, AxisId, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, Locale, NumberFormat, Pane,
-    PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Viewport,
-    XScale, YScale, ZoneOffsets, hit_test,
+    PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Tick,
+    Viewport, XScale, YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -114,6 +115,9 @@ pub struct ChartView {
     kept: Vec<Kept>,
     /// What the pointer is over, from the shapes of the last draw.
     hovered: Option<Hit>,
+    /// The y-axis widths measured on the last measured draw, so input and hit-testing line up
+    /// with the plot that was drawn.
+    axis_widths: AxisWidths,
 }
 
 /// What lies under a point of a chart's plot, from [`ChartView::point_at`].
@@ -148,6 +152,64 @@ struct Kept {
     drawn: Option<Drawn>,
 }
 
+/// The y-axis widths measured on a measured draw; `None` on a side falls back to [`AXIS_WIDTH`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AxisWidths {
+    left: Option<f64>,
+    right: Option<f64>,
+}
+
+/// How a measured draw measures axis labels: `theme` resolves the label size and `measure` gives
+/// each label's width and line metrics.
+#[derive(Clone, Copy)]
+struct LabelMeasure<'a> {
+    theme: &'a Theme,
+    measure: &'a dyn Measure,
+}
+
+impl LabelMeasure<'_> {
+    /// Measures an axis label in the chart's label font, weight and resolved pixel size.
+    fn measure(self, content: &str) -> Metrics {
+        self.measure.measure(&Run {
+            content,
+            size: self.theme.pixels(LABEL_SIZE),
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        })
+    }
+}
+
+/// What [`ChartView::draw_plot`] produced inside the plot.
+struct DrawnPlot {
+    commands: Vec<Command>,
+    kept: Vec<Kept>,
+    crosshair: Option<Crosshair>,
+}
+
+/// What [`ChartView::draw_plot`] needs inside the plot: its geometry, any precomputed pane
+/// scales and measured ticks, and the label measurer.
+struct PlotDraw<'a> {
+    plot: &'a Plot,
+    prepared: Option<Vec<PreparedPane<'a>>>,
+    labels: Option<LabelMeasure<'a>>,
+}
+
+/// One visible y-axis's scale and formatted ticks, with measured metrics on a measured draw.
+struct AxisTicks {
+    side: AxisSide,
+    scale: YScale,
+    ticks: Vec<(Tick<f64>, Option<Metrics>)>,
+}
+
+/// One pane's y scales and value-axis ticks, computed before `plot.x` is chosen so measured label
+/// widths can size the y-axes.
+struct PreparedPane<'a> {
+    pane: &'a Pane,
+    span: Span,
+    scales: Vec<(AxisId, YScale)>,
+    axis_ticks: Vec<AxisTicks>,
+}
+
 /// A pane being drawn: the pane, its pixels down the plot, the plot, and the y scale of each
 /// of its axes that fits something.
 struct PaneScales<'a> {
@@ -161,39 +223,11 @@ impl<'a> PaneScales<'a> {
     /// `pane` of the chart `reading` reads, drawn in `span` of `plot`, with the y scale of each
     /// of its axes that fits something.
     fn new(reading: Reading<'_>, pane: &'a Pane, span: Span, plot: &'a Plot) -> Self {
-        let Reading {
-            graph,
-            series,
-            chart,
-        } = reading;
-        let scales = pane
-            .axes
-            .iter()
-            .filter_map(|axis| {
-                let placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = graph
-                    .series_in_pane(chart, pane.id)
-                    .filter(|&(_, on, _)| on == axis.id)
-                    .filter_map(|(id, _, placed)| Some((series.bound(id)?, inputs(graph, placed))))
-                    .collect();
-                let fits: Vec<SeriesFit<'_>> = placed
-                    .iter()
-                    .map(|(bound, inputs)| SeriesFit {
-                        fit: &bound.fit,
-                        inputs,
-                    })
-                    .collect();
-                // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken
-                // plugin makes values whose distance overflows.
-                let pixels = Span::new(span.end, span.start);
-                let scale = axis.y_scale(&plot.viewport, &fits, pixels)?;
-                Some((axis.id, scale))
-            })
-            .collect();
         Self {
             pane,
             span,
             plot,
-            scales,
+            scales: pane_y_scales(reading, pane, span, &plot.viewport),
         }
     }
 }
@@ -270,6 +304,7 @@ impl ChartView {
             followed: None,
             kept: Vec::new(),
             hovered: None,
+            axis_widths: AxisWidths::default(),
         }
     }
 
@@ -395,7 +430,7 @@ impl ChartView {
         input: &Input,
         area: Area,
     ) -> Result<bool, ChartError> {
-        let plot = plot_pixels(area, chart.panes.panes());
+        let plot = self.plot_pixels(area, chart.panes.panes());
         let graph_chart = GraphChart { graph, chart: id };
         let viewport = &mut chart.viewport;
         match input {
@@ -444,44 +479,87 @@ impl ChartView {
         &mut self,
         graph: &Graph,
         series: &mut SeriesInstances,
+        chart: (ChartId, &Chart),
+        area: Area,
+    ) -> Result<Vec<Command>, ChartError> {
+        self.draw_frame((graph, series), chart, area, None)
+    }
+
+    /// As [`draw`](Self::draw), measuring axis labels through `measure` in `theme`'s label size
+    /// so y-axis widths and label positions follow the frontend's fonts (ADR 0068).
+    ///
+    /// The view remembers the measured axis widths so subsequent [`input`](Self::input),
+    /// [`crosshair_time`](Self::crosshair_time) and [`point_at`](Self::point_at) calls line up
+    /// with the plot that was drawn.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn draw_measured(
+        &mut self,
+        (graph, series): (&Graph, &mut SeriesInstances),
+        chart: (ChartId, &Chart),
+        size: Size,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) -> Result<Vec<Command>, ChartError> {
+        self.draw_in_measured((graph, series), chart, size.area(), (theme, measure))
+    }
+
+    /// As [`draw_measured`](Self::draw_measured), drawing in `area` of a window instead of filling
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn draw_in_measured(
+        &mut self,
+        (graph, series): (&Graph, &mut SeriesInstances),
+        chart: (ChartId, &Chart),
+        area: Area,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) -> Result<Vec<Command>, ChartError> {
+        let labels = LabelMeasure { theme, measure };
+        self.draw_frame((graph, series), chart, area, Some(labels))
+    }
+
+    /// Builds the draw list for `chart` in `area`, optionally measuring axis labels through
+    /// `labels`.
+    fn draw_frame(
+        &mut self,
+        (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
         area: Area,
+        labels: Option<LabelMeasure<'_>>,
     ) -> Result<Vec<Command>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
-        let pixels = plot_pixels(area, panes);
+        let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
+        let prepared = self.prepare_measured(
+            Reading {
+                graph,
+                series,
+                chart: id,
+            },
+            chart,
+            plot_y,
+            labels,
+        );
+        let pixels = self.plot_pixels(area, panes);
         let mut commands = vec![background(area)];
-        let mut kept = Vec::new();
-        // What each placement drew last moves into this draw's lists instead of being copied.
-        // The commands of each list are copied into the draw list all the same (#439).
         let mut last = mem::take(&mut self.kept);
         let plot = self.plot(graph_chart, chart.viewport, pixels)?;
-        let mut crosshair = None;
-        if let Some(plot) = &plot {
-            for (pane, span) in panes.iter().zip(chart.panes.pane_spans(plot.y)) {
-                let reading = Reading {
-                    graph,
-                    series,
-                    chart: id,
-                };
-                let shown = PaneScales::new(reading, pane, span, plot);
-                let (drawn, drawn_kept) = self.draw_pane(graph_chart, series, &mut last, &shown)?;
-                commands.extend(drawn);
-                kept.extend(drawn_kept);
-                let reading = Reading {
-                    graph,
-                    series,
-                    chart: id,
-                };
-                commands.extend(self.value_labels(reading, &shown));
-            }
-            commands.extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
-            commands.extend(self.time_labels(plot));
-            crosshair = self.crosshair(graph_chart, chart, plot);
-            if let Some(crosshair) = crosshair {
-                commands.push(crosshair_lines(plot, crosshair.time, self.pointer));
-            }
-        }
+        let (kept, crosshair) = if let Some(plot) = &plot {
+            let plot_draw = PlotDraw {
+                plot,
+                prepared,
+                labels,
+            };
+            let drawn = self.draw_plot((graph, series), (id, chart), plot_draw, &mut last)?;
+            commands.extend(drawn.commands);
+            (drawn.kept, drawn.crosshair)
+        } else {
+            (Vec::new(), None)
+        };
         self.kept = kept;
         let row = LegendRow { crosshair };
         let reading = Reading {
@@ -491,10 +569,179 @@ impl ChartView {
         };
         let spans = chart.panes.pane_spans(pixels.1);
         for (pane, span) in panes.iter().zip(spans) {
-            let corner = point(pixels.0.min(), span.min());
+            let corner = point(pixels.0.start, span.min());
             commands.extend(self.legend(reading, pane.id, corner, row));
         }
         Ok(commands)
+    }
+
+    /// Computes pane y-scales and measures y-axis tick labels before `plot.x` is laid out,
+    /// updating `self.axis_widths` from the widest labels or resetting them when unmeasured or
+    /// without a viewport or vertical room.
+    fn prepare_measured<'a>(
+        &mut self,
+        reading: Reading<'_>,
+        chart: &'a Chart,
+        plot_y: Span,
+        labels: Option<LabelMeasure<'_>>,
+    ) -> Option<Vec<PreparedPane<'a>>> {
+        let graph_chart = GraphChart {
+            graph: reading.graph,
+            chart: reading.chart,
+        };
+        let (Some(labels), Some(viewport)) =
+            (labels, Self::current_viewport(graph_chart, chart.viewport))
+        else {
+            self.axis_widths = AxisWidths::default();
+            return None;
+        };
+        if plot_y.end <= plot_y.start {
+            self.axis_widths = AxisWidths::default();
+            return None;
+        }
+        let prepared = self.prepare_panes(reading, chart, (plot_y, &viewport), Some(labels));
+        self.axis_widths = widths_of(&prepared);
+        Some(prepared)
+    }
+
+    /// Draws the panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
+    fn draw_plot(
+        &self,
+        (graph, series): (&Graph, &mut SeriesInstances),
+        (id, chart): (ChartId, &Chart),
+        draw: PlotDraw<'_>,
+        last: &mut Vec<Kept>,
+    ) -> Result<DrawnPlot, ChartError> {
+        let PlotDraw {
+            plot,
+            prepared,
+            labels,
+        } = draw;
+        let graph_chart = GraphChart { graph, chart: id };
+        let panes = chart.panes.panes();
+        let prepared = prepared.unwrap_or_else(|| {
+            let reading = Reading {
+                graph,
+                series,
+                chart: id,
+            };
+            self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
+        });
+        let left_width = self.axis_side_width(panes, AxisSide::Left);
+        let mut commands = Vec::new();
+        let mut kept = Vec::new();
+        for pane in prepared {
+            let shown = PaneScales {
+                pane: pane.pane,
+                span: pane.span,
+                plot,
+                scales: pane.scales,
+            };
+            let (drawn, drawn_kept) = self.draw_pane(graph_chart, series, last, &shown)?;
+            commands.extend(drawn);
+            kept.extend(drawn_kept);
+            commands.extend(value_labels_of(pane.axis_ticks, plot, left_width));
+        }
+        commands.extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
+        commands.extend(self.time_labels(plot, labels));
+        let crosshair = self.crosshair(graph_chart, chart, plot);
+        if let Some(crosshair) = crosshair {
+            commands.push(crosshair_lines(plot, crosshair.time, self.pointer));
+        }
+        Ok(DrawnPlot {
+            commands,
+            kept,
+            crosshair,
+        })
+    }
+
+    /// Computes each pane's y scales and formatted value-axis ticks, measuring each label when
+    /// `labels` is given.
+    fn prepare_panes<'a>(
+        &self,
+        reading: Reading<'_>,
+        chart: &'a Chart,
+        (plot_y, viewport): (Span, &Viewport),
+        labels: Option<LabelMeasure<'_>>,
+    ) -> Vec<PreparedPane<'a>> {
+        let panes = chart.panes.panes();
+        let spans = chart.panes.pane_spans(plot_y);
+        panes
+            .iter()
+            .zip(spans)
+            .map(|(pane, span)| {
+                let scales = pane_y_scales(reading, pane, span, viewport);
+                let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+                PreparedPane {
+                    pane,
+                    span,
+                    scales,
+                    axis_ticks,
+                }
+            })
+            .collect()
+    }
+
+    /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
+    /// given.
+    fn pane_axis_ticks(
+        &self,
+        reading: Reading<'_>,
+        (pane, span): (&Pane, Span),
+        scales: &[(AxisId, YScale)],
+        labels: Option<LabelMeasure<'_>>,
+    ) -> Vec<AxisTicks> {
+        let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
+        pane.axes
+            .iter()
+            .filter_map(|axis| {
+                if axis.side == AxisSide::Hidden {
+                    return None;
+                }
+                let scale = scale_of(scales, axis.id)?;
+                let format = Self::axis_format(reading, pane.id, axis.id);
+                let ticks = scale
+                    .ticks(target, &self.locale, &format)
+                    .into_iter()
+                    .map(|tick| measure_tick(tick, labels))
+                    .collect();
+                Some(AxisTicks {
+                    side: axis.side,
+                    scale,
+                    ticks,
+                })
+            })
+            .collect()
+    }
+
+    /// The width reserved on `wanted` side of the plot: [`MARGIN`] without a visible axis on that
+    /// side, or the last measured width (falling back to [`AXIS_WIDTH`]) with one.
+    fn axis_side_width(&self, panes: &[Pane], wanted: AxisSide) -> f64 {
+        let labelled = panes
+            .iter()
+            .flat_map(|pane| &pane.axes)
+            .any(|axis| axis.side == wanted);
+        if !labelled {
+            return MARGIN;
+        }
+        let measured = match wanted {
+            AxisSide::Left => self.axis_widths.left,
+            AxisSide::Right => self.axis_widths.right,
+            AxisSide::Hidden => None,
+        };
+        measured.unwrap_or(AXIS_WIDTH)
+    }
+
+    /// The plot's pixels across and down in `area`: inside the margins, and the room for the
+    /// labels of the axes on each side.
+    fn plot_pixels(&self, area: Area, panes: &[Pane]) -> (Span, Span) {
+        (
+            Span::new(
+                area.x.min() + self.axis_side_width(panes, AxisSide::Left),
+                area.x.max() - self.axis_side_width(panes, AxisSide::Right),
+            ),
+            Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN),
+        )
     }
 
     /// The time of the crosshair under the pointer, when `chart`, the graph's chart's id with its
@@ -514,7 +761,7 @@ impl ChartView {
             return Ok(None);
         }
         let graph_chart = GraphChart { graph, chart: id };
-        let pixels = plot_pixels(area, chart.panes.panes());
+        let pixels = self.plot_pixels(area, chart.panes.panes());
         let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
             return Ok(None);
         };
@@ -542,7 +789,7 @@ impl ChartView {
         point: Point,
     ) -> Result<Option<PlotPoint>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
-        let pixels = plot_pixels(area, chart.panes.panes());
+        let pixels = self.plot_pixels(area, chart.panes.panes());
         let Some(plot) = self.plot(graph_chart, chart.viewport, pixels)? else {
             return Ok(None);
         };
@@ -669,38 +916,6 @@ impl ChartView {
         Ok(x.map(|x| Frame { x, y }))
     }
 
-    /// The labels of each y-axis of `pane` that shows them, beside the plot.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "pixel positions fit an f32 to well under a pixel"
-    )]
-    fn value_labels(&self, reading: Reading<'_>, shown: &PaneScales<'_>) -> Vec<Command> {
-        let PaneScales {
-            pane,
-            span,
-            plot,
-            scales,
-        } = shown;
-        let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
-        let mut labels = Vec::new();
-        for axis in &pane.axes {
-            let x = match axis.side {
-                AxisSide::Left => plot.x.min() as f32 - AXIS_WIDTH as f32 + LABEL_GAP,
-                AxisSide::Right => plot.x.max() as f32 + LABEL_GAP,
-                AxisSide::Hidden => continue,
-            };
-            let Some(scale) = scale_of(scales, axis.id) else {
-                continue;
-            };
-            let format = Self::axis_format(reading, pane.id, axis.id);
-            for tick in scale.ticks(target, &self.locale, &format) {
-                let y = scale.pixel_of(tick.value) as f32 + LABEL_DROP;
-                labels.push(label(Point::new(x, y), tick.label));
-            }
-        }
-        labels
-    }
-
     /// The format of the first column the first series on `axis` fits, so a price axis shows
     /// the price's tick size.
     fn axis_format(reading: Reading<'_>, pane: PaneId, axis: AxisId) -> NumberFormat {
@@ -721,24 +936,49 @@ impl ChartView {
     }
 
     /// The labels of the time axis, under the plot.
+    ///
+    /// On a measured draw each label is centred on its tick, spaced down by its ascent, and
+    /// skipped if it would overlap the previous label.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "pixel positions fit an f32 to well under a pixel"
     )]
-    fn time_labels(&self, plot: &Plot) -> Vec<Command> {
+    fn time_labels(&self, plot: &Plot, measure: Option<LabelMeasure<'_>>) -> Vec<Command> {
         let target = ticks_for(plot.x.max() - plot.x.min(), TIME_TICK_SPACING);
         let ticks = match &plot.scale {
             XScale::Time(scale) => scale.ticks(target, &self.zone, &self.locale),
             XScale::Session(scale) => scale.ticks(target, &self.zone, &self.locale),
         };
-        let y = plot.y.max() as f32 + TIME_LABEL_DROP;
-        ticks
-            .into_iter()
-            .map(|tick| {
-                let x = plot.scale.pixel_of(tick.value) as f32;
-                label(Point::new(x, y), tick.label)
-            })
-            .collect()
+        let Some(measure) = measure else {
+            let y = plot.y.max() as f32 + TIME_LABEL_DROP;
+            return ticks
+                .into_iter()
+                .map(|tick| {
+                    let x = plot.scale.pixel_of(tick.value) as f32;
+                    label(Point::new(x, y), tick.label)
+                })
+                .collect();
+        };
+        let mut labels = Vec::new();
+        let mut last_right: Option<f32> = None;
+        for tick in ticks {
+            let metrics = measure.measure(&tick.label);
+            let tick_x = plot.scale.pixel_of(tick.value) as f32;
+            let y = plot.y.max() as f32 + time_label_drop(&metrics);
+            let Some(width) = positive_finite(metrics.advance) else {
+                labels.push(label(Point::new(tick_x, y), tick.label));
+                continue;
+            };
+            let x = tick_x - width / 2.0;
+            if let Some(previous) = last_right
+                && x < previous + LABEL_GAP
+            {
+                continue;
+            }
+            last_right = Some(x + width);
+            labels.push(label(Point::new(x, y), tick.label));
+        }
+        labels
     }
 
     /// One line of legend for each series in the pane whose top-left corner is `corner`: the
@@ -1369,23 +1609,141 @@ fn pan_delta(span: i128, direction: Pan) -> i64 {
     }
 }
 
-/// The plot's pixels across and down in `area`: inside the margins, and the room for the
-/// labels of the axes on each side.
-fn plot_pixels(area: Area, panes: &[Pane]) -> (Span, Span) {
-    let side = |wanted: AxisSide| {
-        let labelled = panes
-            .iter()
-            .flat_map(|pane| &pane.axes)
-            .any(|axis| axis.side == wanted);
-        if labelled { AXIS_WIDTH } else { MARGIN }
-    };
-    (
-        Span::new(
-            area.x.min() + side(AxisSide::Left),
-            area.x.max() - side(AxisSide::Right),
-        ),
-        Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN),
-    )
+/// The y scale of each axis of `pane` that fits something in `viewport`, across vertical pixel
+/// span `span`.
+fn pane_y_scales(
+    reading: Reading<'_>,
+    pane: &Pane,
+    span: Span,
+    viewport: &Viewport,
+) -> Vec<(AxisId, YScale)> {
+    let Reading {
+        graph,
+        series,
+        chart,
+    } = reading;
+    pane.axes
+        .iter()
+        .filter_map(|axis| {
+            let placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = graph
+                .series_in_pane(chart, pane.id)
+                .filter(|&(_, on, _)| on == axis.id)
+                .filter_map(|(id, _, placed)| Some((series.bound(id)?, inputs(graph, placed))))
+                .collect();
+            let fits: Vec<SeriesFit<'_>> = placed
+                .iter()
+                .map(|(bound, inputs)| SeriesFit {
+                    fit: &bound.fit,
+                    inputs,
+                })
+                .collect();
+            // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken plugin makes
+            // values whose distance overflows.
+            let pixels = Span::new(span.end, span.start);
+            let scale = axis.y_scale(viewport, &fits, pixels)?;
+            Some((axis.id, scale))
+        })
+        .collect()
+}
+
+/// Measures `tick`'s label when `labels` is given.
+fn measure_tick(tick: Tick<f64>, labels: Option<LabelMeasure<'_>>) -> (Tick<f64>, Option<Metrics>) {
+    let metrics = labels.map(|measure| measure.measure(&tick.label));
+    (tick, metrics)
+}
+
+/// The left and right y-axis widths needed for the widest measured label on each side across all
+/// panes, or `None` on a side with no positive measured width.
+fn widths_of(prepared: &[PreparedPane<'_>]) -> AxisWidths {
+    let mut max_left = 0.0_f64;
+    let mut max_right = 0.0_f64;
+    for pane in prepared {
+        for axis in &pane.axis_ticks {
+            let widest = axis
+                .ticks
+                .iter()
+                .filter_map(|(_, metrics)| {
+                    positive_finite(metrics.as_ref()?.advance).map(f64::from)
+                })
+                .fold(0.0_f64, f64::max);
+            match axis.side {
+                AxisSide::Left => max_left = max_left.max(widest),
+                AxisSide::Right => max_right = max_right.max(widest),
+                AxisSide::Hidden => {}
+            }
+        }
+    }
+    AxisWidths {
+        left: axis_width(max_left),
+        right: axis_width(max_right),
+    }
+}
+
+/// The axis gutter width for a widest measured label of `widest` pixels, at least [`MARGIN`], or
+/// `None` if nothing measured positively.
+fn axis_width(widest: f64) -> Option<f64> {
+    (widest > 0.0).then(|| MARGIN.max(widest + 2.0 * f64::from(LABEL_GAP)))
+}
+
+/// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured
+/// metrics when present.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn value_labels_of(axis_ticks: Vec<AxisTicks>, plot: &Plot, left_width: f64) -> Vec<Command> {
+    let mut labels = Vec::new();
+    for axis in axis_ticks {
+        for (tick, metrics) in axis.ticks {
+            let x = value_label_x(axis.side, plot.x, left_width, metrics.as_ref());
+            let y = axis.scale.pixel_of(tick.value) as f32 + label_drop(metrics.as_ref());
+            labels.push(label(Point::new(x, y), tick.label));
+        }
+    }
+    labels
+}
+
+/// Where a value-axis label's left end sits: right-aligned against the plot on the left axis when
+/// measured, or `LABEL_GAP` outside the plot on the right axis.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "pixel positions fit an f32 to well under a pixel"
+)]
+fn value_label_x(side: AxisSide, plot_x: Span, left_width: f64, metrics: Option<&Metrics>) -> f32 {
+    match side {
+        AxisSide::Left => {
+            if let Some(width) = metrics.and_then(|metrics| positive_finite(metrics.advance)) {
+                plot_x.min() as f32 - LABEL_GAP - width
+            } else {
+                plot_x.min() as f32 - left_width as f32 + LABEL_GAP
+            }
+        }
+        AxisSide::Right | AxisSide::Hidden => plot_x.max() as f32 + LABEL_GAP,
+    }
+}
+
+/// How far below a tick's y a value-axis label's baseline sits to centre the line on the tick.
+fn label_drop(metrics: Option<&Metrics>) -> f32 {
+    match metrics {
+        Some(metrics)
+            if metrics.ascent.is_finite()
+                && metrics.descent.is_finite()
+                && metrics.height() > 0.0 =>
+        {
+            (metrics.ascent - metrics.descent) / 2.0
+        }
+        Some(_) | None => LABEL_DROP,
+    }
+}
+
+/// How far below the plot's bottom edge a time-axis label's baseline sits.
+fn time_label_drop(metrics: &Metrics) -> f32 {
+    positive_finite(metrics.ascent).map_or(TIME_LABEL_DROP, |ascent| LABEL_GAP + ascent)
+}
+
+/// `value` if it is a finite number above 0.
+fn positive_finite(value: f32) -> Option<f32> {
+    (value.is_finite() && value > 0.0).then_some(value)
 }
 
 /// `commands` in a clip to the pane across `x` and down `y`, so a series can't draw over the

@@ -3,9 +3,10 @@ use achart_core::{
     Change, Context, Input as NodeInput, Node, NodeDescription, NodeError, NodeFactory, NodeId,
     PaneId, Schema, Settings, Timestamp,
 };
+use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, Mode, MotionToken};
 use achart_draw::{Color, Command, Paint};
-use achart_frontend_canvas::{Recorder, Surface};
+use achart_frontend_canvas::{Call, Recorder, Surface, TextSize};
 use achart_indicators::Sma;
 use achart_market_series::Candles;
 use achart_series::{Line, Series};
@@ -301,6 +302,18 @@ fn paint_draws_the_frame_on_a_canvas_and_returns_its_events() {
         matches!(events.as_slice(), [Event::Error(message)] if message.contains("it never starts")),
         "a series that doesn't start: {events:?}"
     );
+    let first_transform = canvas
+        .calls
+        .iter()
+        .position(|call| matches!(call, Call::SetTransform { .. }))
+        .expect("paint sets the transform");
+    let before_paint = &canvas.calls[..first_transform];
+    assert!(
+        before_paint
+            .iter()
+            .any(|call| matches!(call, Call::MeasureText(_))),
+        "first paint measures axis labels on the canvas: {before_paint:?}"
+    );
     let mut expected = Recorder::default();
     let surface = Surface {
         width: 400.0,
@@ -315,8 +328,142 @@ fn paint_draws_the_frame_on_a_canvas_and_returns_its_events() {
         expected.calls
     );
     assert_eq!(
-        canvas.calls, expected.calls,
+        &canvas.calls[first_transform..],
+        expected.calls.as_slice(),
         "the session's list on a canvas of its size, at the ratio given"
+    );
+
+    let mut cached = Recorder::default();
+    let second_events = session.paint(&mut cached, 2.0);
+    assert_eq!(second_events, [], "broken series reported once");
+    assert_eq!(
+        cached.calls, expected.calls,
+        "second paint reuses cached measurements with zero measure_text calls"
+    );
+}
+
+/// A recorder whose characters are `width` pixels wide on a line of `ascent` and `descent`.
+fn recorder_of(width: f64, ascent: f64, descent: f64) -> Recorder {
+    Recorder {
+        char_size: TextSize {
+            width,
+            ascent,
+            descent,
+        },
+        ..Recorder::default()
+    }
+}
+
+/// The `(x, y)` of the first `FillText` call for `wanted` in `recorder`.
+fn fill_text_pos(recorder: &Recorder, wanted: &str) -> (f64, f64) {
+    recorder
+        .calls
+        .iter()
+        .find_map(|call| {
+            if let Call::FillText(text, x, y) = call
+                && text == wanted
+            {
+                Some((*x, *y))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| panic!("expected FillText({wanted:?})"))
+}
+
+/// How many `MeasureText` calls `recorder` received.
+fn measure_count(recorder: &Recorder) -> usize {
+    recorder
+        .calls
+        .iter()
+        .filter(|call| matches!(call, Call::MeasureText(_)))
+        .count()
+}
+
+#[test]
+fn paint_measures_labels_on_the_canvas_caches_them_and_remeasures_after_clear() {
+    let (mut session, _, _) = candles_and_sma();
+
+    // Frame 1: 10px/char. Right axis widest label "40" = 20px -> gutter max(24, 32) = 32 ->
+    // plot.x.max = 368 -> label x = 374, baseline drop = (9 - 3) / 2 = 3.
+    let mut narrow = recorder_of(10.0, 9.0, 3.0);
+    assert_eq!(session.paint(&mut narrow, 1.0), [], "first paint ok");
+    assert!(measure_count(&narrow) > 0, "first paint calls measure_text");
+    let (narrow_x, narrow_y) = fill_text_pos(&narrow, "40");
+    assert!(
+        (narrow_x - 374.0).abs() < 1e-3 && (narrow_y - 27.0).abs() < 1e-3,
+        "label position comes from canvas measure_text: ({narrow_x}, {narrow_y})"
+    );
+
+    // Frame 2: wider font WITHOUT clearing -> zero measure_text calls, layout stays cached.
+    let mut cached_wide = recorder_of(25.0, 14.0, 4.0);
+    assert_eq!(session.paint(&mut cached_wide, 1.0), [], "second paint ok");
+    assert_eq!(
+        measure_count(&cached_wide),
+        0,
+        "cached measurements avoid repeat measure_text calls"
+    );
+    assert_eq!(
+        fill_text_pos(&cached_wide, "40"),
+        (narrow_x, narrow_y),
+        "cached layout is unchanged before clear_measure_cache"
+    );
+
+    // Frame 3: clear cache (font loaded) -> remeasures and updates axis width and baseline.
+    // "40" at 25px/char = 50px -> gutter 62 -> plot.x.max = 338 -> label x = 344, drop = 5.
+    session.clear_measure_cache();
+    let mut loaded_wide = recorder_of(25.0, 14.0, 4.0);
+    assert_eq!(session.paint(&mut loaded_wide, 1.0), [], "third paint ok");
+    assert!(
+        measure_count(&loaded_wide) > 0,
+        "clear_measure_cache forces fresh measure_text calls"
+    );
+    let (wide_x, wide_y) = fill_text_pos(&loaded_wide, "40");
+    assert!(
+        (wide_x - 344.0).abs() < 1e-3 && (wide_y - 29.0).abs() < 1e-3,
+        "label moves to match loaded font after clear: ({wide_x}, {wide_y})"
+    );
+}
+
+#[test]
+fn draw_measured_uses_the_given_measure() {
+    struct Wide;
+    impl Measure for Wide {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "test labels are short and fit an f32 exactly"
+        )]
+        fn measure(&self, run: &Run<'_>) -> Metrics {
+            Metrics {
+                advance: run.content.chars().count() as f32 * 30.0,
+                ascent: 10.0,
+                descent: 2.0,
+                boundaries: Vec::new(),
+            }
+        }
+    }
+    let (mut session, _, _) = candles_and_sma();
+    let redraw = session.draw_measured(&Wide);
+    assert_eq!(redraw.events, [], "no errors");
+    // "40" is 2 chars * 30 = 60px -> gutter 72 -> plot.x.max = 328 -> label x = 334.
+    let origin = redraw
+        .commands
+        .iter()
+        .find_map(|command| {
+            if let Command::Text {
+                content, origin, ..
+            } = command
+                && content == "40"
+            {
+                Some(*origin)
+            } else {
+                None
+            }
+        })
+        .expect("label 40");
+    assert!(
+        (origin.x - 334.0).abs() < 1e-3,
+        "draw_measured places label using the given Measure: {origin:?}"
     );
 }
 

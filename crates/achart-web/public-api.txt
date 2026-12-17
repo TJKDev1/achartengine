@@ -285,7 +285,9 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_web::Rows<'a>
 pub struct achart_web::Session
 impl achart_web::Session
 pub const achart_web::Session::TOP_PANE: achart_core::series::PaneId
+pub fn achart_web::Session::clear_measure_cache(&mut self)
 pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
+pub fn achart_web::Session::draw_measured(&mut self, &dyn achart_draw::text::Measure) -> achart_web::Redraw
 pub fn achart_web::Session::feed_schema(&self, achart_core::graph::NodeId) -> core::option::Option<achart_web::FeedSchema>
 pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>, alloc::boxed::Box<dyn achart_web::SettingsSchemas>) -> core::result::Result<Self, achart_web::WebError>
 pub fn achart_web::Session::paint(&mut self, &mut impl achart_frontend_canvas::Canvas2d, f64) -> alloc::vec::Vec<achart_web::Event>

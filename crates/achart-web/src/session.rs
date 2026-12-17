@@ -10,8 +10,9 @@ use achart_chart::{ChartView, SeriesInstances, SeriesKinds};
 use achart_core::{
     ChartId, ChartState, Graph, NodeFactory, NodeId, PaneId, Settings, Timestamp, WindowId,
 };
+use achart_draw::text::Measure;
 use achart_draw::theme::{Mode, Theme};
-use achart_frontend_canvas::{Canvas2d, Surface};
+use achart_frontend_canvas::{Canvas2d, MeasureCache, Surface};
 use achart_view::{Area, Chart, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
 
 use crate::WebError;
@@ -63,6 +64,8 @@ pub struct Session {
     reported_crosshair: Option<Timestamp>,
     /// Where a press that may become a click started, while it may.
     click_start: Option<input::ClickStart>,
+    /// Cached canvas text measurements kept across frames until web fonts load.
+    measure_cache: MeasureCache,
 }
 
 /// The settings each node and series kind a package compiles in takes (ADR 0040), which a
@@ -141,6 +144,7 @@ impl Session {
             theme,
             reported_crosshair: None,
             click_start: None,
+            measure_cache: MeasureCache::new(),
         })
     }
 
@@ -227,33 +231,73 @@ impl Session {
         &self.theme
     }
 
+    /// Forgets the text measurements kept from earlier frames, so the next [`paint`](Self::paint)
+    /// measures labels on the canvas again, as when a web font finishes loading (ADR 0068).
+    pub fn clear_measure_cache(&mut self) {
+        self.measure_cache.clear();
+    }
+
     /// Gets the series ready and draws the chart, filling the canvas. A series that failed comes
     /// back as an [`Event::Error`], once.
     pub fn draw(&mut self) -> Redraw {
+        self.draw_with(None)
+    }
+
+    /// As [`draw`](Self::draw), measuring axis labels through `measure` in the session's theme so
+    /// y-axis widths and label positions follow the frontend's fonts (ADR 0068).
+    pub fn draw_measured(&mut self, measure: &dyn Measure) -> Redraw {
+        self.draw_with(Some(measure))
+    }
+
+    fn draw_with(&mut self, measure: Option<&dyn Measure>) -> Redraw {
         let charts = [self.chart_id];
         self.series
             .before_frame(&mut self.graph, self.kinds.as_mut(), &charts);
         let mut events = Vec::new();
         let chart = (self.chart_id, &self.chart);
-        let commands = self
-            .view
-            .draw_in(&self.graph, &mut self.series, chart, self.area)
-            .unwrap_or_else(|error| {
-                events.push(Event::Error(error.to_string()));
-                Vec::new()
-            });
-        let problems = self.series.take_problems().into_iter();
-        events.extend(
-            problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
-        );
+        let drawn = match measure {
+            Some(measure) => self.view.draw_in_measured(
+                (&self.graph, &mut self.series),
+                chart,
+                self.area,
+                (&self.theme, measure),
+            ),
+            None => self
+                .view
+                .draw_in(&self.graph, &mut self.series, chart, self.area),
+        };
+        let commands = drawn.unwrap_or_else(|error| {
+            events.push(Event::Error(error.to_string()));
+            Vec::new()
+        });
+        self.collect_series_errors(&mut events);
         Redraw { commands, events }
     }
 
-    /// Draws the frame [`draw`](Self::draw) builds onto `canvas` in the session's theme, at
-    /// `ratio` device pixels per CSS pixel, and returns the events drawing caused. A ratio that
-    /// isn't a finite number above 0 draws nothing.
+    /// Measures axis labels on `canvas` through the session's cache, builds the frame, draws it
+    /// onto `canvas` in the session's theme at `ratio` device pixels per CSS pixel, and returns
+    /// the events drawing caused. A ratio that isn't a finite number above 0 draws nothing.
     pub fn paint(&mut self, canvas: &mut impl Canvas2d, ratio: f64) -> Vec<Event> {
-        let Redraw { commands, events } = self.draw();
+        let charts = [self.chart_id];
+        self.series
+            .before_frame(&mut self.graph, self.kinds.as_mut(), &charts);
+        let mut events = Vec::new();
+        let chart = (self.chart_id, &self.chart);
+        let commands = {
+            let measure = self.measure_cache.measurer(canvas, &self.theme);
+            self.view
+                .draw_in_measured(
+                    (&self.graph, &mut self.series),
+                    chart,
+                    self.area,
+                    (&self.theme, &measure),
+                )
+                .unwrap_or_else(|error| {
+                    events.push(Event::Error(error.to_string()));
+                    Vec::new()
+                })
+        };
+        self.collect_series_errors(&mut events);
         let surface = Surface {
             width: self.area.x.end,
             height: self.area.y.end,
@@ -261,6 +305,14 @@ impl Session {
         };
         achart_frontend_canvas::draw(&commands, &self.theme, surface, canvas);
         events
+    }
+
+    /// Appends any new series problems from the frame to `events`.
+    fn collect_series_errors(&mut self, events: &mut Vec<Event>) {
+        let problems = self.series.take_problems().into_iter();
+        events.extend(
+            problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
+        );
     }
 
     /// Steps the graph at the page's time `now`, or a nanosecond after the last step if that

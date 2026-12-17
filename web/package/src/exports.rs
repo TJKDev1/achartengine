@@ -426,6 +426,13 @@ impl Engine {
         thrown(self.chart.key(state, key, unmodified, modifiers)).map(to_js)
     }
 
+    /// Forgets the text measurements kept from earlier frames, so the next `draw` measures labels
+    /// on the canvas again, as when a web font finishes loading.
+    #[wasm_bindgen(js_name = clearMeasureCache)]
+    pub fn clear_measure_cache(&mut self) {
+        self.chart.clear_measure_cache();
+    }
+
     /// Draws a frame on `context`, the canvas's 2D context, at `ratio` device pixels per CSS
     /// pixel, and returns the events drawing it caused.
     ///

@@ -822,6 +822,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **json:** `write_compact` formats a `Json` value on one line with no trailing newline, keeping
   object members in insertion order and escaping line breaks and control characters in strings and
   member names, for line-delimited messages on the developer control channel (#514, ADR 0074).
+- **frontend-canvas, chart and web:** `MeasureCache` and `CachedMeasure` keep canvas text
+  measurements across frames, keyed by CSS font and text, with `clear` advancing
+  `Measure::generation`. `ChartView::draw_measured` and `draw_in_measured` size the y-axes, align
+  value labels and centre time labels from a `Measure` and keep the measured widths for input and
+  hit-testing. `Session::paint` measures labels on the canvas through a cache cleared by
+  `Session::clear_measure_cache`, `Session::draw_measured` draws with a caller's `Measure`,
+  `Engine.clearMeasureCache` exports it to JavaScript, and the wrapper clears the cache before
+  redrawing when `document.fonts` fires `loadingdone` (#528, ADR 0068).
 
 ### Changed
 

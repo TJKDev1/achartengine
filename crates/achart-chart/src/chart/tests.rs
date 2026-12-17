@@ -6,7 +6,8 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, TouchEvent,
     TouchPhase, WheelDelta,
 };
-use achart_draw::theme::ColorToken;
+use achart_draw::text::{Measure, Metrics, Run};
+use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_view::{
     Area, AxisScale, AxisSide, Chart, Hit, Locale, LogScale, Pane, PaneLayout, Session, Span,
@@ -81,6 +82,23 @@ impl ShownChart {
         self.series.before_frame(graph, &mut self.kinds, &charts);
         self.view
             .draw_in(graph, &mut self.series, (self.id, &self.chart), area)
+    }
+
+    fn draw_measured(
+        &mut self,
+        graph: &mut Graph,
+        size: Size,
+        theme: &Theme,
+        measure: &dyn Measure,
+    ) -> Result<Vec<Command>, ChartError> {
+        let charts = [self.id];
+        self.series.before_frame(graph, &mut self.kinds, &charts);
+        self.view.draw_measured(
+            (graph, &mut self.series),
+            (self.id, &self.chart),
+            size,
+            (theme, measure),
+        )
     }
 
     /// How many Draws the series made.
@@ -2070,5 +2088,409 @@ fn keys_pan_and_zoom_in_open_time_on_sessions() {
         range(asymmetric.viewport()),
         Some((0, 1070)),
         "back to 80 ns of open time"
+    );
+}
+
+/// Measures each character as `char_width` pixels wide, with the given line ascent and descent.
+struct FixedMeasure {
+    char_width: f32,
+    ascent: f32,
+    descent: f32,
+}
+
+impl Measure for FixedMeasure {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test label lengths are tiny and fit an f32 exactly"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: run.content.chars().count() as f32 * self.char_width,
+            ascent: self.ascent,
+            descent: self.descent,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+/// Measures each character as `run.size` pixels wide, so tests can see the size resolved from the
+/// theme.
+struct EmSquare;
+
+impl Measure for EmSquare {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test label lengths are tiny and fit an f32 exactly"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: run.content.chars().count() as f32 * run.size,
+            ascent: run.size * 0.75,
+            descent: run.size * 0.25,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+/// A chart with `close` (`1.00..10.00`) on the right axis and `half` (`0.5..5`) on the left axis.
+fn both_axes_chart() -> (Graph, ShownChart) {
+    let mut graph = Graph::new();
+    let description = NodeDescription {
+        kind: "priced".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let priced = graph.add_node(Box::new(Priced), description);
+    let halves = rows(&mut graph, (0..10).map(|row| row * 10).collect()).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let mut panes = PaneLayout::default();
+    let left = panes.add_axis(PANE, AxisSide::Left).unwrap();
+    let (chart_id, _) = chart(&mut graph, priced, &["close"]).unwrap();
+    let mut half = line(halves, "half", chart_id);
+    half.placements[0].axis = left;
+    graph.add_series(half).unwrap();
+    (graph, ShownChart::with_panes(chart_id, panes))
+}
+
+/// The width of `text` at `char_width` pixels per character.
+fn text_width(text: &str, char_width: f32) -> f32 {
+    let count = u16::try_from(text.chars().count()).expect("short label");
+    f32::from(count) * char_width
+}
+
+/// The origin of the first axis label with text `wanted` in `commands`.
+fn label_origin(commands: &[Command], wanted: &str) -> Point {
+    placed_labels(commands)
+        .into_iter()
+        .find(|&(text, _)| text == wanted)
+        .expect("axis label")
+        .1
+}
+
+#[test]
+fn a_measured_draw_sizes_axes_and_aligns_labels_to_the_measure() {
+    let (mut graph, mut chart) = both_axes_chart();
+    let theme = Theme::default();
+
+    // Right labels are "5.00" and "10.00" (5 chars); left label is "5" (1 char).
+    // At 15px/char: right gutter = 75 + 12 = 87, left gutter = 15 + 12 = 27. Plot: 27..193.
+    let narrow = FixedMeasure {
+        char_width: 15.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let commands = chart
+        .draw_measured(&mut graph, SIZE, &theme, &narrow)
+        .unwrap();
+    let clip_rect = clips(&commands).first().expect("a series clip").0;
+    assert!(
+        (clip_rect.x - 27.0).abs() < 1e-3 && (clip_rect.width - 166.0).abs() < 1e-3,
+        "plot x follows measured left and right axes: {clip_rect:?}"
+    );
+    let right_ten = label_origin(&commands, "10.00");
+    assert!(
+        (right_ten.x - 199.0).abs() < 1e-3 && (right_ten.y - 27.0).abs() < 1e-3,
+        "right label sits LABEL_GAP past plot edge, centred by ascent/descent: {right_ten:?}"
+    );
+    let left_five = label_origin(&commands, "5");
+    assert!(
+        (left_five.x - 6.0).abs() < 1e-3,
+        "left label right-aligns to plot edge: {left_five:?}"
+    );
+    let first_time = placed_labels(&commands)
+        .into_iter()
+        .find(|&(_, origin)| (origin.y - 139.0).abs() < 1e-3)
+        .expect("first time label");
+    let expected_time_x = 27.0 - text_width(first_time.0, 15.0) / 2.0;
+    assert!(
+        (first_time.1.x - expected_time_x).abs() < 1e-3,
+        "time label centres on its tick: {first_time:?}"
+    );
+
+    // Wider font (20px/char): right gutter = 112, left gutter = 32. Plot: 32..168 (width 136).
+    let wide = FixedMeasure {
+        char_width: 20.0,
+        ascent: 12.0,
+        descent: 4.0,
+    };
+    let wider = chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+    let wider_clip = clips(&wider).first().expect("a series clip").0;
+    assert!(
+        (wider_clip.x - 32.0).abs() < 1e-3 && (wider_clip.width - 136.0).abs() < 1e-3,
+        "wider font widens both axes and narrows the plot: {wider_clip:?}"
+    );
+    let wider_ten = label_origin(&wider, "10.00");
+    assert!(
+        (wider_ten.x - 174.0).abs() < 1e-3 && (wider_ten.y - 28.0).abs() < 1e-3,
+        "right label shifts left and adjusts baseline: {wider_ten:?}"
+    );
+}
+
+#[test]
+fn overlapping_time_labels_are_skipped_when_measured() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let area = Area {
+        x: Span::new(0.0, 1080.0),
+        y: Span::new(0.0, 448.0),
+    };
+    let unmeasured = chart.draw_in(&mut graph, area).unwrap();
+    let unmeasured_times: Vec<_> = placed_labels(&unmeasured)
+        .into_iter()
+        .filter(|&(_, origin)| origin.y > 430.0)
+        .collect();
+    assert_eq!(unmeasured_times.len(), 10, "ten ticks unmeasured");
+
+    let theme = Theme::default();
+    // 25px per char makes 8-char time labels 200px wide on ~100px tick spacing.
+    let wide = FixedMeasure {
+        char_width: 25.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let charts = [chart.id];
+    chart
+        .series
+        .before_frame(&mut graph, &mut chart.kinds, &charts);
+    let measured = chart
+        .view
+        .draw_in_measured(
+            (&graph, &mut chart.series),
+            (chart.id, &chart.chart),
+            area,
+            (&theme, &wide),
+        )
+        .unwrap();
+    let measured_times: Vec<_> = placed_labels(&measured)
+        .into_iter()
+        .filter(|&(_, origin)| origin.y > 430.0)
+        .collect();
+    assert!(
+        measured_times.len() < unmeasured_times.len() && measured_times.len() >= 2,
+        "overlapping time labels are dropped: {measured_times:?}"
+    );
+    for pair in measured_times.windows(2) {
+        let (prev_text, prev_origin) = pair[0];
+        let (_, next_origin) = pair[1];
+        let prev_right = prev_origin.x + text_width(prev_text, 25.0);
+        assert!(
+            next_origin.x >= prev_right + super::LABEL_GAP - 1e-3,
+            "kept time labels never overlap: {pair:?}"
+        );
+    }
+}
+
+#[test]
+fn time_label_overlap_checks_exact_label_gap() {
+    struct ConstWidth(f32);
+    impl Measure for ConstWidth {
+        fn measure(&self, run: &Run<'_>) -> Metrics {
+            let advance = if run.content.len() <= 2 { 6.0 } else { self.0 };
+            Metrics {
+                advance,
+                ascent: 9.0,
+                descent: 3.0,
+                boundaries: Vec::new(),
+            }
+        }
+    }
+
+    // 10 ticks across plot width 900px (100px tick spacing) with right gutter clamped to
+    // MARGIN = 24px (area 0..948 -> plot 24..924).
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let theme = Theme::default();
+    let charts = [chart.id];
+    chart
+        .series
+        .before_frame(&mut graph, &mut chart.kinds, &charts);
+    let exact_area = Area {
+        x: Span::new(0.0, 948.0),
+        y: Span::new(0.0, 448.0),
+    };
+
+    for (label, width, expected) in [("at gap", 94.0, 10), ("under gap", 96.0, 5)] {
+        let measure = ConstWidth(width);
+        let drawn = chart
+            .view
+            .draw_in_measured(
+                (&graph, &mut chart.series),
+                (chart.id, &chart.chart),
+                exact_area,
+                (&theme, &measure),
+            )
+            .unwrap();
+        let times: Vec<_> = placed_labels(&drawn)
+            .into_iter()
+            .filter(|&(_, origin)| origin.y > 430.0)
+            .collect();
+        assert_eq!(times.len(), expected, "{label}: {times:?}");
+    }
+}
+
+#[test]
+fn measured_axis_widths_apply_to_input_crosshair_and_point_at() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let theme = Theme::default();
+    // Right labels are "5" and "10" (2 chars). At 35px/char -> 70px -> right gutter 82px, so the
+    // plot spans 24..198 (instead of unmeasured 24..224).
+    let wide = FixedMeasure {
+        char_width: 35.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+
+    // x = 210 is inside unmeasured 24..224, but over the widened right axis 198..280.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 210.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        chart
+            .view
+            .crosshair_time(&graph, (chart.id, &chart.chart), SIZE.area())
+            .unwrap(),
+        None,
+        "pointer over widened right axis has no crosshair"
+    );
+    assert_eq!(
+        point_at(&graph, &chart, 210.0, 60.0),
+        None,
+        "point over widened right axis is outside the plot"
+    );
+
+    // x = 198 is the right edge of the measured plot -> last row at 90 ns.
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 198.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        chart
+            .view
+            .crosshair_time(&graph, (chart.id, &chart.chart), SIZE.area())
+            .unwrap(),
+        Some(Timestamp(90)),
+        "right edge of measured plot snaps to last row"
+    );
+    assert_eq!(
+        point_at(&graph, &chart, 198.0, 60.0).map(|found| found.time),
+        Some(Timestamp(90)),
+        "point_at at measured right edge reads last row"
+    );
+
+    // Switching back to unmeasured draw restores the default 56px axis width.
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert!(
+        point_at(&graph, &chart, 210.0, 60.0).is_some(),
+        "unmeasured draw resets axis widths"
+    );
+}
+
+#[test]
+fn non_positive_or_non_finite_measurements_fall_back_to_defaults() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let expected = chart.draw(&mut graph, SIZE).unwrap();
+    let theme = Theme::default();
+    let cases = [
+        ("zero", 0.0, 0.0, 0.0),
+        ("negative", -5.0, -2.0, -1.0),
+        ("nan", f32::NAN, f32::NAN, f32::NAN),
+        ("infinity", f32::INFINITY, f32::INFINITY, f32::INFINITY),
+        ("infinite ascent", 0.0, f32::INFINITY, 3.0),
+    ];
+    for (case, char_width, ascent, descent) in cases {
+        let bad = FixedMeasure {
+            char_width,
+            ascent,
+            descent,
+        };
+        let commands = chart.draw_measured(&mut graph, SIZE, &theme, &bad).unwrap();
+        assert_eq!(
+            commands, expected,
+            "{case}: falls back to unmeasured layout"
+        );
+    }
+
+    let inf_descent = FixedMeasure {
+        char_width: 0.0,
+        ascent: 9.0,
+        descent: f32::INFINITY,
+    };
+    let cmds = chart
+        .draw_measured(&mut graph, SIZE, &theme, &inf_descent)
+        .unwrap();
+    let ten = label_origin(&cmds, "10");
+    assert!(
+        (ten.y - (24.0 + super::LABEL_DROP)).abs() < 1e-3,
+        "infinite descent falls back to LABEL_DROP: {ten:?}"
+    );
+
+    // A narrow positive width below MARGIN - 2 * LABEL_GAP (12px) still reserves MARGIN (24px).
+    // "10" (2 chars) at 3px/char = 6px -> 6 + 12 = 18px -> clamped to 24px -> plot width 232px.
+    let tiny = FixedMeasure {
+        char_width: 3.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let commands = chart
+        .draw_measured(&mut graph, SIZE, &theme, &tiny)
+        .unwrap();
+    let clip_rect = clips(&commands).first().expect("tiny clip").0;
+    assert!(
+        (clip_rect.width - 232.0).abs() < 1e-3,
+        "measured axis width never shrinks below MARGIN: {clip_rect:?}"
+    );
+}
+
+#[test]
+fn a_measured_draw_with_no_room_draws_the_legend_inside_the_area() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let theme = Theme::default();
+    // Labels 300px wide leave no horizontal room on a 280px chart.
+    let huge = FixedMeasure {
+        char_width: 150.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let narrow = chart
+        .draw_measured(&mut graph, SIZE, &theme, &huge)
+        .unwrap();
+    assert_eq!(narrow.len(), 2, "only background and legend: {narrow:?}");
+    let Some(Command::Text { origin, .. }) = narrow.last() else {
+        panic!("expected legend text: {narrow:?}");
+    };
+    assert!(
+        origin.x >= 24.0,
+        "legend stays inside left margin even when right axis exceeds width: {origin:?}"
+    );
+
+    let short = chart
+        .draw_measured(&mut graph, Size::new(280, 48), &theme, &huge)
+        .unwrap();
+    assert_eq!(short.len(), 2, "too short gets legend alone: {short:?}");
+}
+
+#[test]
+fn measured_labels_use_the_themes_resolved_label_size() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let default_theme = Theme::default();
+    let mut layer = Layer::new("large");
+    layer.set(LengthToken::TextXs, Value::parse("20").unwrap());
+    let large_theme = Theme::default().with(layer);
+
+    // "10" (2 chars): at TextXs = 10 -> 20px -> right gutter 32px -> plot width 280 - 24 - 32 = 224.
+    let default_cmds = chart
+        .draw_measured(&mut graph, SIZE, &default_theme, &EmSquare)
+        .unwrap();
+    // "10" (2 chars): at TextXs = 20 -> 40px -> right gutter 52px -> plot width 280 - 24 - 52 = 204.
+    let large_cmds = chart
+        .draw_measured(&mut graph, SIZE, &large_theme, &EmSquare)
+        .unwrap();
+    let default_clip = clips(&default_cmds).first().expect("default clip").0;
+    let large_clip = clips(&large_cmds).first().expect("large clip").0;
+    assert!(
+        (default_clip.width - 224.0).abs() < 1e-3 && (large_clip.width - 204.0).abs() < 1e-3,
+        "axis width scales with theme TextXs: default={default_clip:?}, large={large_clip:?}"
     );
 }
