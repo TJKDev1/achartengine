@@ -958,6 +958,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Fixed
 
+- **market-series:** `markers` and `Markers` measure the last bar's length and each event's
+  distance past it in session time on a session-time frame, using the frame's sessions, so closed
+  periods such as nights and weekends don't end the last bar early (#433).
 - **host:** a panel's message that runs out of fuel counts its whole tank in the node's meter,
   rather than no fuel (#455).
 - **core:** a strategy behind a source that starts over and then appends the bars it fetched no

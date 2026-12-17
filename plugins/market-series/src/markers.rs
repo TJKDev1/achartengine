@@ -62,9 +62,12 @@ impl Default for MarkerStyle {
 /// event between two bars happened during the earlier one. Among bars that share a time it takes
 /// the last, as the crosshair does. The last bar has no next bar to end it, so it is taken to
 /// run as long as the gap between its time and the time of the bar before it; an event at or
-/// after that end has no bar. With a single bar there is no gap to measure, and every event
-/// from its time on belongs to it. An event without a bar is left out, and so is one whose bar
-/// is outside the time scale's domain, or whose column has no bar to place it at.
+/// after that end has no bar. On a session-time scale, that gap and the event's distance past
+/// the last bar are measured in session time from the scale's sessions, so closed periods don't
+/// count. With a single bar, or when every bar shares the last bar's time (or session time on a
+/// session-time scale), there is no gap to measure and the last bar never ends. An event without
+/// a bar is left out, and so is one whose bar is outside the time scale's domain, or whose column
+/// has no bar to place it at.
 ///
 /// Zoomed out, those series merge the bars in each pixel column of [`pixel_columns`] into one,
 /// so a marker goes past the highest high or the lowest low among the bars in its bar's column,
@@ -294,7 +297,7 @@ impl<'a> Bars<'a> {
         x: &XScale,
         y: &impl ValueScale,
     ) -> Option<Marker> {
-        if self.last_bar_ends_by(time) {
+        if self.last_bar_ends_by(time, x) {
             return None;
         }
         // The first bar after `time`; the one before it is the last at or before `time`.
@@ -345,23 +348,34 @@ impl<'a> Bars<'a> {
     }
 
     /// Whether the last bar has ended by `time`. With no next bar to end it, the last bar runs
-    /// for as long as the gap since the bar before it, so an event long after the data isn't
-    /// pinned to it. A single bar never ends.
-    fn last_bar_ends_by(&self, time: Timestamp) -> bool {
+    /// for as long as the gap since the bar before it, measured in session time on a session-time
+    /// scale, so an event long after the data isn't pinned to it. A single bar, or bars that all
+    /// share the last bar's counted time, never end.
+    fn last_bar_ends_by(&self, time: Timestamp, x: &XScale) -> bool {
         let Some(&last) = self.times.last() else {
             return false;
         };
+        let last = counted(x, last);
         let Some(&previous) = self
             .times
-            .partition_point(|&bar| bar < last)
+            .partition_point(|&bar| counted(x, bar) < last)
             .checked_sub(1)
             .and_then(|row| self.times.get(row))
         else {
             return false;
         };
-        let interval = last.0.saturating_sub(previous.0);
-        time.0 >= last.0.saturating_add(interval)
+        let interval = last - counted(x, previous);
+        counted(x, time) - last >= interval
     }
+}
+
+/// The time counted for `time`: wall time on a time scale, or session time on a session-time
+/// scale's sessions, widened to `i128` so differences can't overflow.
+fn counted(x: &XScale, time: Timestamp) -> i128 {
+    i128::from(match x {
+        XScale::Time(_) => time.0,
+        XScale::Session(scale) => scale.sessions().session_time(time),
+    })
 }
 
 /// The highest or lowest price among some bars, and the first and last of those bars.
@@ -500,7 +514,7 @@ mod tests {
     use achart_draw::theme::{FontToken, WeightToken};
     use achart_draw::{Color, Command, Length, Paint, Point};
     use achart_series::SeriesError;
-    use achart_view::{LinearScale, Span};
+    use achart_view::{LinearScale, Session, SessionScale, Sessions, Span, XScale};
     use alloc::string::String;
     use alloc::vec;
     use alloc::vec::Vec;
@@ -972,6 +986,355 @@ mod tests {
             ),
             Err(SeriesError::MissingColumn(String::from("low"))),
             "bars without a low"
+        );
+    }
+
+    const HOUR: i64 = 3_600_000_000_000;
+
+    /// Three 6-hour trading sessions separated by a night and a weekend:
+    /// Thu 10..16h (session 0..6h), Fri 34..40h (session 6..12h), Mon 106..112h (session 12..18h).
+    fn week_sessions() -> Sessions {
+        Sessions::with_origin(
+            vec![
+                Session {
+                    open: Timestamp(10 * HOUR),
+                    close: Timestamp(16 * HOUR),
+                },
+                Session {
+                    open: Timestamp(34 * HOUR),
+                    close: Timestamp(40 * HOUR),
+                },
+                Session {
+                    open: Timestamp(106 * HOUR),
+                    close: Timestamp(112 * HOUR),
+                },
+            ],
+            0,
+        )
+        .unwrap()
+    }
+
+    /// A session-time scale over [`week_sessions`], 10 pixels per open hour.
+    fn week_session_scale() -> XScale {
+        XScale::Session(
+            SessionScale::new(
+                week_sessions(),
+                Timestamp(10 * HOUR),
+                Timestamp(112 * HOUR),
+                Span::new(0.0, 180.0),
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Bars with uniform high 60 and low 40 at each timestamp in `times`.
+    fn bars_at(times: &[i64]) -> Dataset {
+        let rows: Vec<(i64, [f64; 4])> = times
+            .iter()
+            .map(|&t| (t, [50.0, 60.0, 40.0, 50.0]))
+            .collect();
+        bars(&rows)
+    }
+
+    /// Above-bar events from `(time, label)` pairs.
+    fn labeled_events(rows: &[(i64, &str)]) -> Dataset {
+        let positioned: Vec<(i64, &str)> = rows.iter().map(|&(t, _)| (t, "above")).collect();
+        let texts: Vec<&str> = rows.iter().map(|&(_, text)| text).collect();
+        events(&positioned, Some(&texts))
+    }
+
+    /// The text of each label drawn, in order.
+    fn labels(drawn: &[Command]) -> Vec<&str> {
+        drawn
+            .iter()
+            .filter_map(|command| match command {
+                Command::Text { content, .. } => Some(content.as_str()),
+                Command::FillRects { .. }
+                | Command::FillTriangles { .. }
+                | Command::Segments { .. }
+                | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
+                | Command::Clip { .. } => None,
+            })
+            .collect()
+    }
+
+    /// `(tip x, label)` for each drawn marker, when every event is on one side with a label.
+    fn placed_labels(drawn: &[Command]) -> Vec<(f32, &str)> {
+        tips(drawn).into_iter().zip(labels(drawn)).collect()
+    }
+
+    #[test]
+    fn last_bar_on_a_session_time_frame_measures_its_end_in_session_time() {
+        // Bars on Thursday and Friday close: 24h apart in wall time, 6h apart in open time.
+        let data = bars_at(&[16 * HOUR, 40 * HOUR]);
+        let evs = labeled_events(&[
+            (12 * HOUR, "before-first"),
+            (16 * HOUR, "thu-close"),
+            (35 * HOUR, "fri-morning"),
+            (40 * HOUR, "fri-close"),
+            (64 * HOUR - 1, "sat-before-wall-end"),
+            (64 * HOUR, "sat-wall-end"),
+            (70 * HOUR, "weekend"),
+            (106 * HOUR, "mon-open"),
+            (108 * HOUR, "mon-early"),
+            (112 * HOUR - 1, "mon-before-end"),
+            (112 * HOUR, "mon-at-end"),
+            (113 * HOUR, "mon-past-end"),
+        ]);
+        let session_drawn =
+            markers(&evs, &data, &week_session_scale(), &price_scale(), STYLE).unwrap();
+        assert_eq!(
+            placed_labels(&session_drawn),
+            [
+                (60.0, "thu-close"),
+                (60.0, "fri-morning"),
+                (120.0, "fri-close"),
+                (120.0, "sat-before-wall-end"),
+                (120.0, "sat-wall-end"),
+                (120.0, "weekend"),
+                (120.0, "mon-open"),
+                (120.0, "mon-early"),
+                (120.0, "mon-before-end"),
+            ],
+            "on a session-time frame the last bar runs for one 6-hour session across the weekend \
+             up to Monday close, excluding events from 112h on"
+        );
+        let wall = time_scale(10 * HOUR, 112 * HOUR, 0.0, 180.0);
+        let wall_drawn = markers(&evs, &data, &wall, &price_scale(), STYLE).unwrap();
+        assert_eq!(
+            labels(&wall_drawn),
+            [
+                "thu-close",
+                "fri-morning",
+                "fri-close",
+                "sat-before-wall-end"
+            ],
+            "on a plain wall-time frame the last bar ends 24h after Friday close at 64h"
+        );
+    }
+
+    #[test]
+    fn intraday_last_bar_carries_its_remaining_open_time_across_a_closed_gap() {
+        let x = week_session_scale();
+        // Fri 36h and 39h are 3h apart: 1h left on Friday, 2h carry into Monday (ends at 108h).
+        let spanning = bars_at(&[36 * HOUR, 39 * HOUR]);
+        let evs = labeled_events(&[
+            (39 * HOUR + HOUR / 2, "fri-tail"),
+            (70 * HOUR, "weekend"),
+            (107 * HOUR, "mon-inside"),
+            (108 * HOUR - 1, "mon-before-end"),
+            (108 * HOUR, "mon-at-end"),
+            (109 * HOUR, "mon-past-end"),
+        ]);
+        let drawn = markers(&evs, &spanning, &x, &price_scale(), STYLE).unwrap();
+        assert_eq!(
+            labels(&drawn),
+            ["fri-tail", "weekend", "mon-inside", "mon-before-end"],
+            "1h on Friday plus 2h on Monday reaches 108h"
+        );
+
+        // Fri 36h and 38h are 2h apart: the last bar finishes at Friday close (40h).
+        let ending_at_close = bars_at(&[36 * HOUR, 38 * HOUR]);
+        let evs = labeled_events(&[
+            (40 * HOUR - 1, "fri-before-close"),
+            (40 * HOUR, "fri-close"),
+            (70 * HOUR, "weekend"),
+            (106 * HOUR, "mon-open"),
+        ]);
+        let drawn = markers(&evs, &ending_at_close, &x, &price_scale(), STYLE).unwrap();
+        assert_eq!(
+            labels(&drawn),
+            ["fri-before-close"],
+            "a bar whose open-time length ends at Friday close drops closed-gap and Monday events"
+        );
+    }
+
+    /// Labels of the markers drawn for `events` against bars at `bar_times` on `x`.
+    fn marker_labels(events: &Dataset, bar_times: &[i64], x: &XScale) -> Vec<String> {
+        let drawn = markers(events, &bars_at(bar_times), x, &price_scale(), STYLE).unwrap();
+        labels(&drawn).into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn session_time_single_empty_and_duplicate_bars_keep_their_markers() {
+        let x = week_session_scale();
+        let evs = labeled_events(&[
+            (35 * HOUR, "before"),
+            (40 * HOUR, "at-bar"),
+            (70 * HOUR, "weekend"),
+            (108 * HOUR, "mon-early"),
+            (112 * HOUR, "mon-at-end"),
+            (115 * HOUR, "mon-late"),
+        ]);
+        let all_from_bar = ["at-bar", "weekend", "mon-early", "mon-at-end", "mon-late"];
+        let cases: [(&[i64], &[&str], &str); 4] = [
+            (&[], &[], "no bars draw no markers"),
+            (
+                &[40 * HOUR],
+                &all_from_bar,
+                "a single bar on a session-time frame never ends",
+            ),
+            (
+                &[16 * HOUR, 40 * HOUR, 40 * HOUR],
+                &["before", "at-bar", "weekend", "mon-early"],
+                "duplicate timestamps at the end measure from the earlier distinct bar",
+            ),
+            (
+                &[40 * HOUR, 40 * HOUR],
+                &all_from_bar,
+                "bars that all share a timestamp have no gap to measure",
+            ),
+        ];
+        for (bar_times, expected, case) in cases {
+            assert_eq!(marker_labels(&evs, bar_times, &x), expected, "{case}");
+        }
+        let empty_sessions = XScale::Session(
+            SessionScale::new(
+                Sessions::new(vec![]).unwrap(),
+                Timestamp(10 * HOUR),
+                Timestamp(112 * HOUR),
+                Span::new(0.0, 180.0),
+            )
+            .unwrap(),
+        );
+        let boundary = labeled_events(&[(64 * HOUR - 1, "before-end"), (64 * HOUR, "at-end")]);
+        assert_eq!(
+            marker_labels(&boundary, &[16 * HOUR, 40 * HOUR], &empty_sessions),
+            ["before-end"],
+            "a session-time scale with no sessions matches wall time"
+        );
+    }
+
+    #[test]
+    fn bars_inside_a_closed_gap_measure_from_the_last_earlier_session_time() {
+        let x = week_session_scale();
+        // Fri 36h (session 8h) and Sat 70h (session 12h): 4h interval -> ends at Mon 110h.
+        let one_in_gap = labeled_events(&[
+            (80 * HOUR, "sun-gap"),
+            (109 * HOUR, "mon-inside"),
+            (110 * HOUR, "mon-at-end"),
+        ]);
+        assert_eq!(
+            marker_labels(&one_in_gap, &[36 * HOUR, 70 * HOUR], &x),
+            ["sun-gap", "mon-inside"],
+            "a last bar inside a closed gap runs for the open time since the bar before it"
+        );
+
+        // Bars sharing session time 12h (Sat 50h & Sun 70h, or Fri close 40h & Mon open 106h)
+        // skip back to Fri 36h (session 8h) for a 4h interval.
+        let evs = labeled_events(&[
+            (40 * HOUR, "fri-close"),
+            (55 * HOUR, "sat-gap"),
+            (106 * HOUR, "mon-open"),
+            (109 * HOUR, "mon-inside"),
+            (110 * HOUR, "mon-at-end"),
+        ]);
+        let cases: [(&[i64], &str); 2] = [
+            (&[36 * HOUR, 50 * HOUR, 70 * HOUR], "two bars in a gap"),
+            (&[36 * HOUR, 40 * HOUR, 106 * HOUR], "close and next open"),
+        ];
+        for (times, case) in cases {
+            assert_eq!(
+                marker_labels(&evs, times, &x),
+                ["fri-close", "sat-gap", "mon-open", "mon-inside"],
+                "{case}: bars sharing the last bar's session time don't make a zero interval"
+            );
+        }
+
+        // Only bars in the same closed gap: no earlier session time, so the last bar never ends.
+        let all_in_gap = labeled_events(&[
+            (50 * HOUR, "first-gap"),
+            (70 * HOUR, "second-gap"),
+            (115 * HOUR, "mon-late"),
+        ]);
+        assert_eq!(
+            marker_labels(&all_in_gap, &[50 * HOUR, 70 * HOUR], &x),
+            ["first-gap", "second-gap", "mon-late"],
+            "bars that all fall in one closed gap have no open-time interval"
+        );
+    }
+
+    #[test]
+    fn last_bar_end_does_not_overflow_at_the_ends_of_time() {
+        let wall = time_scale(i64::MIN, i64::MAX, 0.0, 100.0);
+        let at_max = labeled_events(&[(i64::MAX, "at-max")]);
+        for (times, case) in [
+            (&[i64::MAX - 10, i64::MAX - 3][..], "end past i64::MAX"),
+            (&[i64::MIN, i64::MAX][..], "full i64 span"),
+            (&[i64::MIN, 0][..], "interval of 2^63 from 0"),
+        ] {
+            assert_eq!(
+                marker_labels(&at_max, times, &wall),
+                ["at-max"],
+                "wall ({case}): event within the interval isn't cut off by saturation"
+            );
+        }
+        let near_min = labeled_events(&[
+            (i64::MIN + 19, "before-end"),
+            (i64::MIN + 20, "at-end"),
+            (i64::MAX, "far-past"),
+        ]);
+        assert_eq!(
+            marker_labels(&near_min, &[i64::MIN, i64::MIN + 10], &wall),
+            ["before-end"],
+            "wall: interval near i64::MIN ends at i64::MIN + 20"
+        );
+    }
+
+    #[test]
+    fn session_time_last_bar_end_handles_saturated_and_extreme_timestamps() {
+        // Origin -100 makes timestamps below i64::MIN + 100 saturate session_time at i64::MIN.
+        let sessions = Sessions::with_origin(
+            vec![Session {
+                open: Timestamp(0),
+                close: Timestamp(10),
+            }],
+            -100,
+        )
+        .unwrap();
+        let session = XScale::Session(
+            SessionScale::new(
+                sessions,
+                Timestamp(i64::MIN),
+                Timestamp(i64::MAX),
+                Span::new(0.0, 100.0),
+            )
+            .unwrap(),
+        );
+        let at_max = labeled_events(&[(i64::MAX, "at-max")]);
+        for (times, case) in [
+            (&[i64::MAX - 10, i64::MAX - 3][..], "end past i64::MAX"),
+            (&[i64::MIN, i64::MAX][..], "full i64 span"),
+            (&[i64::MIN, i64::MIN + 50][..], "both saturated at i64::MIN"),
+        ] {
+            assert_eq!(
+                marker_labels(&at_max, times, &session),
+                ["at-max"],
+                "session ({case}): event stays included without overflow"
+            );
+        }
+        // With origin -100, session_time(i64::MIN) saturates at i64::MIN and session_time(0) is
+        // -100, so the session interval is 2^63 - 100 and ends at i64::MAX - 99.
+        let saturated_half = labeled_events(&[
+            (i64::MAX - 100, "before-end"),
+            (i64::MAX - 99, "at-end"),
+            (i64::MAX, "past-end"),
+        ]);
+        assert_eq!(
+            marker_labels(&saturated_half, &[i64::MIN, 0], &session),
+            ["before-end"],
+            "session: saturated interval from i64::MIN to 0 ends at i64::MAX - 99"
+        );
+        let past_saturated_min = labeled_events(&[
+            (i64::MIN + 119, "before-end"),
+            (i64::MIN + 120, "at-end"),
+            (i64::MAX, "far-past"),
+        ]);
+        assert_eq!(
+            marker_labels(&past_saturated_min, &[i64::MIN, i64::MIN + 110], &session),
+            ["before-end"],
+            "session: interval of 10 from i64::MIN ends at i64::MIN + 120"
         );
     }
 }
