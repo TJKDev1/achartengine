@@ -1533,11 +1533,11 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
 
 /// The datasets of `series`' inputs, `None` for an output with none.
 fn inputs<'g>(graph: &'g Graph, series: &Series) -> Vec<Option<&'g Dataset>> {
-    series
-        .inputs
-        .iter()
-        .map(|&port| graph.output(port))
-        .collect()
+    let mut datasets = Vec::with_capacity(series.inputs.len());
+    for &port in &series.inputs {
+        datasets.push(graph.output(port));
+    }
+    datasets
 }
 
 /// The time key of `series`' main input, if it has a dataset keyed by time.

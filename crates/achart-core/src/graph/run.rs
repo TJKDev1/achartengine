@@ -78,8 +78,12 @@ impl Inbox {
     /// The changes are drained even when resets replace them, so stale changes can't reach a
     /// later update.
     pub(super) fn take(&mut self) -> Taken {
+        let mut queued = Vec::with_capacity(self.changes.len());
+        for changes in &mut self.changes {
+            queued.push(mem::take(changes));
+        }
         let taken = Taken {
-            queued: self.changes.iter_mut().map(mem::take).collect(),
+            queued,
             starting_over: self.needs_reset,
             from_history: self.needs_reset || self.inputs_carry_history,
             load_older: self.load_older.take(),

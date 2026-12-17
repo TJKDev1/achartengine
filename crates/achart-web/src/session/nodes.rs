@@ -281,7 +281,11 @@ impl Session {
         self.check_input(node)?;
         let schema = self.graph.output_schema(node.output(0));
         let columns = schema.map(|schema| &schema.columns[..]).unwrap_or_default();
-        Ok(columns.iter().map(|column| column.name.clone()).collect())
+        let mut names = Vec::with_capacity(columns.len());
+        for column in columns {
+            names.push(column.name.clone());
+        }
+        Ok(names)
     }
 
     /// `settings` with the defaults of `kind`'s schema for the settings they lack, checked

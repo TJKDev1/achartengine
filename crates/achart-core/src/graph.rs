@@ -1014,14 +1014,19 @@ impl Graph {
         }
         // A min-heap hands out the lowest ready id first, which is what makes the order stable,
         // without instantiating `BTreeSet<NodeId>` in the lite `.wasm` (#527).
-        let mut ready: BinaryHeap<Reverse<NodeId>> = (0..self.nodes.len())
-            .filter(|&node| waiting_on.get(node) == Some(&0))
-            .map(|node| Reverse(NodeId(node)))
-            .collect();
+        let mut ready: BinaryHeap<Reverse<NodeId>> = BinaryHeap::new();
+        for (node, &waiting) in waiting_on.iter().enumerate() {
+            if waiting == 0 {
+                ready.push(Reverse(NodeId(node)));
+            }
+        }
         let mut order = Vec::with_capacity(self.nodes.len());
         while let Some(Reverse(node)) = ready.pop() {
             order.push(node);
-            for &next in after.get(node.0).into_iter().flatten() {
+            let Some(nexts) = after.get(node.0) else {
+                continue;
+            };
+            for &next in nexts {
                 let Some(count) = waiting_on.get_mut(next.0) else {
                     continue;
                 };

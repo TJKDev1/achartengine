@@ -127,8 +127,8 @@ impl Series for Area {
 
 /// The commands of an area along `runs`, as [`area()`] documents them.
 fn area_commands(runs: &[Vec<LinePoint>], y: &impl ValueScale, style: AreaStyle) -> Vec<Command> {
-    let [above, below] = fill_between(runs, style.base, y);
-    let triangles: Vec<_> = above.into_iter().chain(below).collect();
+    let [mut triangles, below] = fill_between(runs, style.base, y);
+    triangles.extend(below);
     let mut commands = Vec::new();
     if !triangles.is_empty() {
         commands.push(Command::FillTriangles {

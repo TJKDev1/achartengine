@@ -166,6 +166,10 @@ enum Stop {
 
 impl<'a> Resolver<'a> {
     fn new(layers: &'a [Layer], mode: Mode, base: &'a TokenMap<Value>, step: u8) -> Self {
+        let mut states = Vec::with_capacity(layers.len() + 1);
+        for _ in 0..=layers.len() {
+            states.push(TokenMap::new());
+        }
         Self {
             layers,
             mode,
@@ -174,7 +178,7 @@ impl<'a> Resolver<'a> {
             dropped: Vec::new(),
             warnings: Vec::new(),
             origins: TokenMap::new(),
-            states: (0..=layers.len()).map(|_| TokenMap::new()).collect(),
+            states,
             path: Vec::new(),
             step,
             surface_relative: TokenMap::new(),
@@ -379,14 +383,15 @@ impl<'a> Resolver<'a> {
     /// The topmost value among those on the path from `start`, or the base's value for `token`
     /// if the path is shorter.
     fn topmost_from(&self, start: usize, token: Token, reason: Reason) -> Restart {
-        let (origin, token) = self
-            .path
-            .get(start..)
-            .unwrap_or_default()
-            .iter()
-            .map(|step| (step.origin, step.token))
-            .reduce(topmost)
-            .unwrap_or((Origin::Base, token));
+        let mut best: Option<Blame> = None;
+        for step in self.path.get(start..).unwrap_or_default() {
+            let candidate = (step.origin, step.token);
+            best = Some(match best {
+                Some(current) => topmost(current, candidate),
+                None => candidate,
+            });
+        }
+        let (origin, token) = best.unwrap_or((Origin::Base, token));
         Restart(origin, token, reason)
     }
 

@@ -46,12 +46,14 @@ impl Dashes {
     /// The dashes of `pattern` on a line `width` pixels wide, or `None` if the line is solid or
     /// its repeat is shorter than [`MIN_PERIOD`].
     pub(crate) fn new(pattern: DashPattern, width: f64) -> Option<Self> {
-        let lengths: Vec<f64> = pattern
-            .lengths()
-            .iter()
-            .map(|&length| f64::from(length) * width)
-            .collect();
-        let period: f64 = lengths.iter().sum();
+        let raw = pattern.lengths();
+        let mut lengths = Vec::with_capacity(raw.len());
+        let mut period = 0.0;
+        for &length in raw {
+            let scaled = f64::from(length) * width;
+            period += scaled;
+            lengths.push(scaled);
+        }
         // Written as `!(a >= b)` so a period that isn't a number counts as too fine.
         if !(period >= MIN_PERIOD && period.is_finite()) {
             return None;
@@ -92,10 +94,11 @@ impl Dots {
         let mut lengths = Vec::new();
         let mut previous = start;
         // The last gap runs on to the first dot of the next repeat.
-        for &dot in rest.iter().chain([&(start + period)]) {
+        for &dot in rest {
             lengths.extend([0.0, dot - previous]);
             previous = dot;
         }
+        lengths.extend([0.0, start + period - previous]);
         Some(Self { lengths, start })
     }
 }
