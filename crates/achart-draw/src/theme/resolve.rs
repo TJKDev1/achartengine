@@ -14,7 +14,6 @@
 //! and starts the next round, as a cycle does, so no cycle runs through the ladder.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -40,11 +39,7 @@ pub(super) struct Resolution {
 }
 
 /// Resolves `layers` on the base for `mode`, skipping the values in `dropped` without a warning.
-pub(super) fn resolve(
-    layers: &[Layer],
-    mode: Mode,
-    dropped: BTreeSet<(Origin, Token)>,
-) -> Resolution {
+pub(super) fn resolve(layers: &[Layer], mode: Mode, dropped: Vec<(Origin, Token)>) -> Resolution {
     let base = base::values(mode);
     let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
@@ -76,7 +71,7 @@ struct Outcome {
     values: TokenMap<Operand>,
     origins: TokenMap<Origin>,
     warnings: Vec<Warning>,
-    dropped: BTreeSet<(Origin, Token)>,
+    dropped: Vec<(Origin, Token)>,
     /// The surface-relative tokens.
     surface_relative: TokenMap<()>,
 }
@@ -88,7 +83,7 @@ fn resolve_on(
     mode: Mode,
     base: &TokenMap<Value>,
     step: u8,
-    dropped: BTreeSet<(Origin, Token)>,
+    dropped: Vec<(Origin, Token)>,
 ) -> Outcome {
     // The values of the base alone, which a base value that fails on top of the layers falls
     // back to. Only a product that overflows can fail there, as every token's value has its
@@ -110,8 +105,10 @@ struct Resolver<'a> {
     fallback: Option<&'a Outcome>,
     /// The values dropped in every round so far, which later rounds skip. A value is dropped
     /// for every stack it's resolved on, the whole one and the shorter ones under `below`, since
-    /// a value that fails on one fails or lies on the same cycle on the others.
-    dropped: BTreeSet<(Origin, Token)>,
+    /// a value that fails on one fails or lies on the same cycle on the others. Kept in a list
+    /// rather than a `BTreeSet` because broken tokens are rare and the extra B-tree instantiation
+    /// adds ~3.5 KB to the lite `.wasm` (#527).
+    dropped: Vec<(Origin, Token)>,
     warnings: Vec<Warning>,
     /// Where each token's value came from, on the whole stack, in this round.
     origins: TokenMap<Origin>,
@@ -174,7 +171,7 @@ impl<'a> Resolver<'a> {
             mode,
             base,
             fallback: None,
-            dropped: BTreeSet::new(),
+            dropped: Vec::new(),
             warnings: Vec::new(),
             origins: TokenMap::new(),
             states: (0..=layers.len()).map(|_| TokenMap::new()).collect(),
@@ -206,7 +203,7 @@ impl<'a> Resolver<'a> {
                     };
                 }
                 Err(Restart(origin, token, reason)) => {
-                    self.dropped.insert((origin, token));
+                    self.dropped.push((origin, token));
                     self.warn(origin, token, None, reason);
                 }
             }
@@ -252,7 +249,7 @@ impl<'a> Resolver<'a> {
                 continue;
             }
             if is_host_only(token) && !self.trusted(origin) {
-                self.dropped.insert((origin, token));
+                self.dropped.push((origin, token));
                 self.warn(origin, token, None, Reason::Untrusted);
                 continue;
             }
@@ -292,7 +289,7 @@ impl<'a> Resolver<'a> {
                 Err(Failure::WrongKind) => Reason::WrongKind,
                 Err(Failure::BadCall(function)) => Reason::BadCall(function),
             };
-            self.dropped.insert((origin, token));
+            self.dropped.push((origin, token));
             self.warn(origin, token, read, reason);
         }
         let found = Found {

@@ -12,7 +12,7 @@
 //! knob moves every token the base writes in terms of it.
 
 use alloc::borrow::ToOwned;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
@@ -338,7 +338,7 @@ impl Theme {
     /// other colour. While they don't, the topmost layer that sets either loses its values for
     /// both, with a warning for each such layer.
     fn resolve_marks(&mut self) -> (resolve::Resolution, Vec<Warning>) {
-        let mut dropped = BTreeSet::new();
+        let mut dropped = Vec::new();
         let mut warnings = Vec::new();
         loop {
             let resolution = resolve::resolve(&self.layers, self.mode, dropped.clone());
@@ -363,7 +363,7 @@ impl Theme {
             };
             for token in [ColorToken::Live, ColorToken::Paper] {
                 for mode in [None, Some(self.mode)] {
-                    dropped.insert((Origin::Layer { index, mode }, token.into()));
+                    dropped.push((Origin::Layer { index, mode }, token.into()));
                 }
             }
         }
