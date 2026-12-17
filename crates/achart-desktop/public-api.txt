@@ -735,6 +735,35 @@ impl core::marker::Unpin for achart_desktop::ThemeSource
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeSource
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeSource
+pub enum achart_desktop::TrustMarkError
+pub achart_desktop::TrustMarkError::ControlCharacter
+pub achart_desktop::TrustMarkError::EmptySymbol
+pub achart_desktop::TrustMarkError::InvalidOklch
+pub achart_desktop::TrustMarkError::NotOpaque
+pub achart_desktop::TrustMarkError::SymbolTooLong
+pub achart_desktop::TrustMarkError::SymbolTooLong::len: usize
+pub achart_desktop::TrustMarkError::SymbolTooLong::max: usize
+pub achart_desktop::TrustMarkError::Whitespace
+impl core::clone::Clone for achart_desktop::TrustMarkError
+pub fn achart_desktop::TrustMarkError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TrustMarkError
+impl core::cmp::PartialEq for achart_desktop::TrustMarkError
+pub fn achart_desktop::TrustMarkError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::TrustMarkError
+impl core::fmt::Debug for achart_desktop::TrustMarkError
+pub fn achart_desktop::TrustMarkError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::TrustMarkError
+pub fn achart_desktop::TrustMarkError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::TrustMarkError
+impl core::marker::Forget for achart_desktop::TrustMarkError
+impl core::marker::Freeze for achart_desktop::TrustMarkError
+impl core::marker::Move for achart_desktop::TrustMarkError
+impl core::marker::Send for achart_desktop::TrustMarkError
+impl core::marker::Sync for achart_desktop::TrustMarkError
+impl core::marker::Unpin for achart_desktop::TrustMarkError
+impl core::marker::UnsafeUnpin for achart_desktop::TrustMarkError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TrustMarkError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TrustMarkError
 pub enum achart_desktop::Variant
 pub achart_desktop::Variant::All
 pub achart_desktop::Variant::Both
@@ -1236,10 +1265,12 @@ pub fn achart_desktop::Host::logs(&self) -> &achart_host::services::Logs
 pub fn achart_desktop::Host::manifest(&self, &str) -> core::option::Option<&achart_abi::manifest::Manifest>
 pub fn achart_desktop::Host::module_compiler(&self) -> achart_host_wasmtime::compiler::ModuleCompiler
 pub fn achart_desktop::Host::new(u64, achart_desktop::FileStorage, achart_desktop::FileStorage) -> core::result::Result<Self, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::Host::settings_schemas(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::settings_schema::SettingsSchema)>
 pub fn achart_desktop::Host::step(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::Host::take_journal(&mut self) -> achart_core::journal::Journal
 pub fn achart_desktop::Host::take_unreached(&mut self) -> alloc::vec::Vec<achart_host::bus::Unreached>
+pub fn achart_desktop::Host::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
 pub fn achart_desktop::Host::with_runtime(u64, achart_desktop::FileStorage, achart_desktop::FileStorage, achart_host_wasmtime::WasmtimeRuntime) -> Self
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_panel(&mut self, &str, alloc::vec::Vec<u8>, achart_core::chart::WindowId) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
@@ -1585,11 +1616,14 @@ pub fn achart_desktop::PermissionPrompt::plugin(&self) -> &str
 pub fn achart_desktop::PermissionPrompt::purpose(&self) -> &achart_desktop::Purpose
 pub fn achart_desktop::PermissionPrompt::refuse(&mut self)
 pub fn achart_desktop::PermissionPrompt::review(&achart_desktop::InstalledPlugin) -> Self
+pub fn achart_desktop::PermissionPrompt::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PermissionPrompt::set_user_hosts(&mut self, alloc::vec::Vec<alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub fn achart_desktop::PermissionPrompt::stage(&self) -> &achart_desktop::PromptStage
 pub fn achart_desktop::PermissionPrompt::toggle(&mut self, usize) -> bool
+pub fn achart_desktop::PermissionPrompt::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
 pub fn achart_desktop::PermissionPrompt::user_hosts(&self) -> &[alloc::string::String]
 pub fn achart_desktop::PermissionPrompt::version(&self) -> &str
+pub fn achart_desktop::PermissionPrompt::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
 impl core::clone::Clone for achart_desktop::PermissionPrompt
 pub fn achart_desktop::PermissionPrompt::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::PermissionPrompt
@@ -1723,7 +1757,10 @@ pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dp
 pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
 pub fn achart_desktop::PluginManager::new(&[achart_desktop::Listed]) -> Self
 pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRow]
+pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PluginManager::stage(&self) -> &achart_desktop::ManagerStage
+pub fn achart_desktop::PluginManager::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
+pub fn achart_desktop::PluginManager::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
 impl core::clone::Clone for achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::PluginManager
@@ -2028,6 +2065,34 @@ impl core::marker::Unpin for achart_desktop::ThemeStack
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeStack
+pub struct achart_desktop::TrustMark
+impl achart_desktop::TrustMark
+pub const achart_desktop::TrustMark::MAX_SYMBOL_BYTES: usize
+pub const fn achart_desktop::TrustMark::color(&self) -> achart_draw::Color
+pub fn achart_desktop::TrustMark::from_oklch(impl core::convert::Into<alloc::string::String>, achart_draw::oklch::Oklch) -> core::result::Result<Self, achart_desktop::TrustMarkError>
+pub fn achart_desktop::TrustMark::ink(&self, &achart_draw::theme::Theme) -> achart_draw::Color
+pub fn achart_desktop::TrustMark::new(impl core::convert::Into<alloc::string::String>, achart_draw::Color) -> core::result::Result<Self, achart_desktop::TrustMarkError>
+pub fn achart_desktop::TrustMark::oklch(&self) -> achart_draw::oklch::Oklch
+pub fn achart_desktop::TrustMark::symbol(&self) -> &str
+impl core::clone::Clone for achart_desktop::TrustMark
+pub fn achart_desktop::TrustMark::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TrustMark
+impl core::cmp::PartialEq for achart_desktop::TrustMark
+pub fn achart_desktop::TrustMark::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::TrustMark
+pub fn achart_desktop::TrustMark::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::TrustMark
+pub fn achart_desktop::TrustMark::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::StructuralPartialEq for achart_desktop::TrustMark
+impl core::marker::Forget for achart_desktop::TrustMark
+impl core::marker::Freeze for achart_desktop::TrustMark
+impl core::marker::Move for achart_desktop::TrustMark
+impl core::marker::Send for achart_desktop::TrustMark
+impl core::marker::Sync for achart_desktop::TrustMark
+impl core::marker::Unpin for achart_desktop::TrustMark
+impl core::marker::UnsafeUnpin for achart_desktop::TrustMark
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TrustMark
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TrustMark
 pub struct achart_desktop::WindowIcon
 impl achart_desktop::WindowIcon
 pub fn achart_desktop::WindowIcon::from_rgba(alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>

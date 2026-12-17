@@ -3,11 +3,12 @@ use std::sync::LazyLock;
 use achart_chart::testing::leaves;
 use achart_draw::input::WheelDelta;
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
-use achart_draw::theme::{FontToken, LengthToken, Theme};
-use achart_draw::{Command, Length, Paint, Point, Rect};
+use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme};
+use achart_draw::{Color, Command, Length, Paint, Point, Rect};
 use achart_frontend_wgpu::TextMeasurer;
 use achart_view::{ControlId, HitShape, Shape, Target};
 
+use super::super::mark::{TrustMark, contrast_ratio};
 use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, scroll_by};
 use crate::PhysicalSize;
 
@@ -275,7 +276,7 @@ fn scrolling_stays_between_the_top_and_the_end() {
 /// A row of `height` pixels that draws one rectangle, so a test sees whether it was drawn.
 fn block(panel: &mut Panel<'_>, height: f32) {
     let commands = vec![Command::FillRects {
-        color: Paint::Token(achart_draw::theme::ColorToken::Text),
+        color: Paint::Token(ColorToken::Text),
         rects: vec![Rect {
             x: 0.0,
             y: 0.0,
@@ -311,23 +312,110 @@ fn blocks(screen: &Screen) -> usize {
         .iter()
         .filter(|command| {
             matches!(command, Command::FillRects { color, .. }
-                if *color == Paint::Token(achart_draw::theme::ColorToken::Text))
+                if *color == Paint::Token(ColorToken::Text))
         })
         .count()
+}
+
+/// The badge fill rectangle matching `color` in `commands`, if any.
+fn find_badge_rect(commands: &[&Command], color: Color) -> Option<Rect> {
+    commands.iter().find_map(|command| match command {
+        Command::FillRects {
+            color: paint,
+            rects,
+        } if *paint == Paint::Color(color) => rects.first().copied(),
+        Command::FillRects { .. }
+        | Command::FillTriangles { .. }
+        | Command::Segments { .. }
+        | Command::Polyline { .. }
+        | Command::StrokeRects { .. }
+        | Command::Text { .. }
+        | Command::Clip { .. } => None,
+    })
+}
+
+/// The symbol text's origin and ink colour in `commands`, if any.
+fn find_symbol_text(commands: &[&Command], symbol: &str) -> Option<(Point, Color)> {
+    commands.iter().find_map(|command| match command {
+        Command::Text {
+            origin,
+            content,
+            color: Paint::Color(color),
+            ..
+        } if content == symbol => Some((*origin, *color)),
+        Command::FillRects { .. }
+        | Command::FillTriangles { .. }
+        | Command::Segments { .. }
+        | Command::Polyline { .. }
+        | Command::StrokeRects { .. }
+        | Command::Text { .. }
+        | Command::Clip { .. } => None,
+    })
+}
+
+/// Checks that `screen` draws `mark`'s badge with its fill colour, border stroke, and symbol
+/// text in an ink that meets WCAG AA (4.5:1) against the badge fill, while `color.border`
+/// meets WCAG 3:1 against `color.surface-1` in `theme`.
+pub(crate) fn assert_draws_trust_mark(
+    screen: &Screen,
+    mark: &TrustMark,
+    theme: &Theme,
+    case: &str,
+) {
+    let leaves = leaves(&screen.commands);
+    let badge_rect = find_badge_rect(&leaves, mark.color())
+        .unwrap_or_else(|| panic!("{case}: missing trust mark fill in {:?}", mark.color()));
+    assert!(
+        badge_rect.width > 0.0 && badge_rect.height > 0.0,
+        "{case}: badge has non-empty area: {badge_rect:?}"
+    );
+    let has_border = leaves.iter().any(|command| {
+        matches!(
+            command,
+            Command::StrokeRects { stroke, rects }
+                if stroke.color == Paint::Token(ColorToken::Border)
+                    && stroke.width == Length::Token(LengthToken::ThinLineWidth)
+                    && rects.contains(&badge_rect)
+        )
+    });
+    assert!(has_border, "{case}: missing border outline around badge");
+    let (origin, ink) = find_symbol_text(&leaves, mark.symbol())
+        .unwrap_or_else(|| panic!("{case}: missing symbol `{}` text command", mark.symbol()));
+    assert!(
+        origin.x >= badge_rect.x - 0.01
+            && origin.x <= badge_rect.x + badge_rect.width + 0.01
+            && origin.y >= badge_rect.y - 0.01
+            && origin.y <= badge_rect.y + badge_rect.height + 0.01,
+        "{case}: symbol origin {origin:?} lies inside {badge_rect:?}"
+    );
+    assert_eq!(ink, mark.ink(theme), "{case}: ink matches TrustMark::ink");
+    let text_contrast = contrast_ratio(ink, mark.color());
+    assert!(
+        text_contrast >= 4.5,
+        "{case}: symbol contrast {text_contrast} < 4.5"
+    );
+    let border_contrast = contrast_ratio(
+        theme.color(ColorToken::Border),
+        theme.color(ColorToken::Surface1),
+    );
+    assert!(
+        border_contrast >= 3.0,
+        "{case}: badge border contrast against surface-1 {border_contrast} < 3.0"
+    );
 }
 
 #[test]
 fn a_row_that_crosses_the_bottom_is_left_out() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    let mut panel = Panel::new(&theme, measure(), size(400, 200), 0.0);
+    let mut panel = Panel::new(&theme, measure(), size(400, 200), 0.0, None);
     let row = column_of(&mut panel, &close) * 0.4;
     for _ in 0..3 {
         block(&mut panel, row);
     }
     let screen = panel.finish(&close);
     assert_eq!(blocks(&screen), 2, "the third row crosses the bottom");
-    let mut scrolled = Panel::new(&theme, measure(), size(400, 200), 1.0);
+    let mut scrolled = Panel::new(&theme, measure(), size(400, 200), 1.0, None);
     for _ in 0..3 {
         block(&mut scrolled, row);
     }
@@ -342,7 +430,7 @@ fn a_row_that_crosses_the_bottom_is_left_out() {
 fn rows_outside_the_column_are_left_out_and_a_note_says_so() {
     let theme = Theme::default();
     let draw = |scroll: f32| {
-        let mut panel = Panel::new(&theme, measure(), size(400, 200), scroll);
+        let mut panel = Panel::new(&theme, measure(), size(400, 200), scroll, None);
         for line in 0..20 {
             panel.text(&format!("line {line}"), Tone::Normal);
         }
@@ -377,7 +465,7 @@ fn rows_outside_the_column_are_left_out_and_a_note_says_so() {
 #[test]
 fn a_short_column_doesnt_scroll_and_buttons_sit_left_to_right() {
     let theme = Theme::default();
-    let mut panel = Panel::new(&theme, measure(), size(800, 600), 0.0);
+    let mut panel = Panel::new(&theme, measure(), size(800, 600), 0.0, None);
     panel.heading("Title");
     panel.toggle(ControlId(5), true, "A choice", "allowed");
     panel.detail("Under it");
@@ -433,7 +521,7 @@ fn asks_for_a_larger_window(screen: &Screen) -> bool {
 fn a_window_too_small_for_a_row_or_the_buttons_has_nothing_to_click() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    let mut tiny = Panel::new(&theme, measure(), size(10, 10), 0.0);
+    let mut tiny = Panel::new(&theme, measure(), size(10, 10), 0.0, None);
     tiny.text("hidden", Tone::Warning);
     assert!(
         asks_for_a_larger_window(&tiny.finish(&close)),
@@ -442,7 +530,7 @@ fn a_window_too_small_for_a_row_or_the_buttons_has_nothing_to_click() {
 
     // A toggle whose label wraps to more lines than the column holds, at any scroll.
     let label = "word ".repeat(200);
-    let mut short = Panel::new(&theme, measure(), size(400, 300), 0.0);
+    let mut short = Panel::new(&theme, measure(), size(400, 300), 0.0, None);
     short.toggle(ControlId(2), true, &label, "allowed");
     assert!(
         asks_for_a_larger_window(&short.finish(&close)),
@@ -454,18 +542,18 @@ fn a_window_too_small_for_a_row_or_the_buttons_has_nothing_to_click() {
         (ControlId(2), "Back", ButtonKind::Secondary),
         (ControlId(3), "Paper orders only", ButtonKind::Primary),
     ];
-    let narrow = Panel::new(&theme, measure(), size(300, 600), 0.0);
+    let narrow = Panel::new(&theme, measure(), size(300, 600), 0.0, None);
     assert!(
         asks_for_a_larger_window(&narrow.finish(&wide)),
         "buttons wider than the panel"
     );
-    let mut narrow = Panel::new(&theme, measure(), size(300, 600), 0.0);
+    let mut narrow = Panel::new(&theme, measure(), size(300, 600), 0.0, None);
     narrow.buttons(&wide);
     assert!(
         asks_for_a_larger_window(&narrow.finish(&close)),
         "a row of buttons wider than the column"
     );
-    let roomy = Panel::new(&theme, measure(), size(800, 600), 0.0);
+    let roomy = Panel::new(&theme, measure(), size(800, 600), 0.0, None);
     assert_eq!(
         roomy.finish(&wide).controls.len(),
         3,
@@ -477,7 +565,7 @@ fn a_window_too_small_for_a_row_or_the_buttons_has_nothing_to_click() {
 fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    let mut exact = Panel::new(&theme, measure(), size(600, 400), 0.0);
+    let mut exact = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
     let column = column_of(&mut exact, &close);
     block(&mut exact, column);
     let exact = exact.finish_unscrolled(&close);
@@ -486,14 +574,14 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
         (1, 1),
         "a row as tall as the column fills it without passing it"
     );
-    let mut scrolled = Panel::new(&theme, measure(), size(600, 400), 0.0);
+    let mut scrolled = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
     block(&mut scrolled, column);
     assert_eq!(
         blocks(&scrolled.finish(&close)),
         1,
         "a row as tall as the column of a list"
     );
-    let mut taller = Panel::new(&theme, measure(), size(600, 400), 0.0);
+    let mut taller = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
     block(&mut taller, column + 1.0);
     assert!(
         asks_for_a_larger_window(&taller.finish(&close)),
@@ -501,7 +589,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
     );
 
     // A window whose column is as wide as the Close button.
-    let mut probe = Panel::new(&theme, measure(), size(600, 400), 0.0);
+    let mut probe = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
     let button = probe.lay(&super::button_row(&close).0, 600.0, &[ControlId(1)]);
     let width = button.controls.first().map_or(0.0, |(_, rect)| rect.width);
     let margins = 4.0 * theme.length(LengthToken::LargeSpace);
@@ -512,7 +600,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
             reason = "a window width of a few hundred pixels"
         )]
         let window = (width + margins + extra).ceil() as u32;
-        Panel::new(&theme, measure(), size(window, 400), 0.0)
+        Panel::new(&theme, measure(), size(window, 400), 0.0, None)
             .finish(&close)
             .controls
             .len()
@@ -531,7 +619,7 @@ fn a_control_overflows_only_past_the_slack() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
     let tree = super::button_row(&close).0;
-    let mut panel = Panel::new(&theme, &Halves, size(600, 400), 0.0);
+    let mut panel = Panel::new(&theme, &Halves, size(600, 400), 0.0, None);
     // The fake measurer gives whole pixels, so the button's right edge is exact.
     let wide = panel.lay(&tree, 600.0, &[ControlId(1)]);
     let button = wide
@@ -573,19 +661,19 @@ fn a_screen_that_doesnt_scroll_must_fit_whole() {
             panel.text("a line", Tone::Normal);
         }
     };
-    let mut scrolled = Panel::new(&theme, measure(), size(600, 300), 0.0);
+    let mut scrolled = Panel::new(&theme, measure(), size(600, 300), 0.0, None);
     fill(&mut scrolled);
     let scrolled = scrolled.finish(&close);
     assert!(scrolled.max_scroll > 0.0, "the list scrolls");
     assert_eq!(scrolled.controls.len(), 1, "and keeps its button");
 
-    let mut unscrolled = Panel::new(&theme, measure(), size(600, 300), 0.0);
+    let mut unscrolled = Panel::new(&theme, measure(), size(600, 300), 0.0, None);
     fill(&mut unscrolled);
     assert!(
         asks_for_a_larger_window(&unscrolled.finish_unscrolled(&close)),
         "a confirmation can't leave a line out"
     );
-    let mut fits = Panel::new(&theme, measure(), size(600, 900), 0.0);
+    let mut fits = Panel::new(&theme, measure(), size(600, 900), 0.0, None);
     fill(&mut fits);
     assert_eq!(
         fits.finish_unscrolled(&close).controls.len(),
@@ -660,7 +748,7 @@ fn a_panel_lays_out_rows_and_buttons_by_the_themes_lengths() {
 }
 
 fn lays_out_by_the_lengths(theme: &Theme) {
-    let mut panel = Panel::new(theme, &Halves, size(400, 300), 0.0);
+    let mut panel = Panel::new(theme, &Halves, size(400, 300), 0.0, None);
     panel.toggle(
         ControlId(5),
         true,
@@ -729,12 +817,12 @@ fn the_column_ends_a_padding_above_the_footer() {
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
     // In a window 300 px tall the panel runs from 16 to 284, its column from 32, and its
     // buttons, 20 px tall, from 248, a padding of 16 above the bottom.
-    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0);
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
     assert!((column_of(&mut panel, &close) - 200.0).abs() < 1e-4);
     // Buttons that start where the column would leave it no room, and a window a pixel
     // shorter, whose buttons start above it.
     let only_buttons = |height| {
-        Panel::new(&theme, &Halves, size(400, height), 0.0)
+        Panel::new(&theme, &Halves, size(400, height), 0.0, None)
             .finish(&close)
             .controls
             .len()
@@ -749,7 +837,7 @@ fn the_note_sits_beside_the_buttons_or_above_them() {
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
     // The note is 23 characters, 138 px, and the button 46 px with 8 px before it.
     let footer = |column: u32| {
-        let mut panel = Panel::new(&theme, &Halves, size(column + 64, 400), 0.0);
+        let mut panel = Panel::new(&theme, &Halves, size(column + 64, 400), 0.0, None);
         panel.footer(&close).height
     };
     assert!((footer(192) - 20.0).abs() < 1e-4, "beside, on one line");
@@ -762,7 +850,7 @@ fn the_note_sits_beside_the_buttons_or_above_them() {
 #[test]
 fn a_toggle_that_is_off_has_an_empty_box() {
     let theme = Theme::default();
-    let mut panel = Panel::new(&theme, measure(), size(400, 300), 0.0);
+    let mut panel = Panel::new(&theme, measure(), size(400, 300), 0.0, None);
     panel.toggle(ControlId(5), false, "Off", "refused");
     let lines = layout(&panel.finish(&[]));
     assert!(
@@ -778,7 +866,7 @@ fn long_words_and_other_scripts_stay_inside_the_column() {
     let theme = Theme::default();
     let host = format!("{}.example.com:8443", "feed-".repeat(40));
     let id = "com.example.a-plugin-with-a-name-as-long-as-any-id-may-be-xyz";
-    let mut panel = Panel::new(&theme, measure(), size(500, 900), 0.0);
+    let mut panel = Panel::new(&theme, measure(), size(500, 900), 0.0, None);
     panel.heading(&format!("Install {id} 10.20.30-rc.1+build.5?"));
     panel.toggle(
         ControlId(5),
@@ -823,9 +911,313 @@ fn long_words_and_other_scripts_stay_inside_the_column() {
 fn the_estimate_wraps_too_when_the_font_doesnt_load() {
     let theme = Theme::default();
     let estimate = crate::host::Estimate;
-    let mut panel = Panel::new(&theme, &estimate, size(400, 600), 0.0);
+    let mut panel = Panel::new(&theme, &estimate, size(400, 600), 0.0, None);
     panel.detail(&"abcdefghij".repeat(20));
     let screen = panel.finish(&[(ControlId(1), "Close", ButtonKind::Primary)]);
     assert_eq!(outside_the_column(&screen, &theme, &estimate), []);
     assert!(texts(&screen).len() > 3, "{:?}", texts(&screen));
+}
+
+#[test]
+fn trust_mark_stands_at_the_start_of_the_heading_and_aligns_baselines() {
+    let theme = Theme::new(Mode::Light);
+    let mark = TrustMark::new("◆", Color::rgb(0x0d, 0x94, 0x88)).unwrap();
+    // With Halves and base lengths: TextLg = 14 (7 px/char, ascent 10.5, height 14),
+    // SmallSpace = 4 (pad_x = 4, pad_y = 2), MediumSpace = 8, LargeSpace = 16.
+    // Badge is 18 x 18 at (32, 32), symbol centred at x = 32 + (18 - 7)/2 = 37.5,
+    // baseline y = 32 + 2 + 10.5 = 44.5. Heading starts at x = 32 + 18 + 8 = 58.0,
+    // with the exact same baseline y = 44.5.
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, Some(&mark));
+    panel.heading("Confirm");
+    panel.text("Body", Tone::Normal);
+    let screen = panel.finish(&[(ControlId(1), "OK", ButtonKind::Primary)]);
+    assert_draws_trust_mark(&screen, &mark, &theme, "square badge");
+    let lines = layout(&screen);
+    assert!(
+        lines.contains(&format!(
+            "fill Color({:?}) 32.0 32.0 18.0 18.0",
+            mark.color()
+        )),
+        "badge fill rect: {lines:?}"
+    );
+    assert!(
+        lines.contains(&"stroke Token(Border) 32.0 32.0 18.0 18.0".to_owned()),
+        "badge border rect: {lines:?}"
+    );
+    assert!(
+        lines.contains(&format!(
+            "text Color({:?}) Pixels(14.0) 37.5,44.5 ◆",
+            mark.ink(&theme)
+        )),
+        "badge symbol centred with matching baseline: {lines:?}"
+    );
+    assert!(
+        lines.contains(&"text Token(Text) Pixels(14.0) 58.0,44.5 Confirm".to_owned()),
+        "heading shifted right with matching baseline: {lines:?}"
+    );
+    // Body sits `SmallSpace` (4 px) below the 18 px badge: top = 32 + 18 + 4 = 54,
+    // TextMd = 12 (ascent 9) -> baseline = 63.0.
+    assert!(
+        lines.contains(&"text Token(Text) Pixels(12.0) 32.0,63.0 Body".to_owned()),
+        "body starts below header plus small space: {lines:?}"
+    );
+
+    // Without a mark, the heading sits flush at x = 32.0 with no empty gap.
+    let mut plain = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
+    plain.heading("Confirm");
+    let plain_lines = layout(&plain.finish(&[(ControlId(1), "OK", ButtonKind::Primary)]));
+    assert!(
+        plain_lines.contains(&"text Token(Text) Pixels(14.0) 32.0,42.5 Confirm".to_owned()),
+        "no gap when trust mark is None: {plain_lines:?}"
+    );
+
+    // A wider symbol ("ACE" = 21 px advance + 8 px padding = 29 px > 18 px) widens the badge.
+    let wide_mark = TrustMark::new("ACE", Color::rgb(0xff, 0xd0, 0x00)).unwrap();
+    let mut wide = Panel::new(&theme, &Halves, size(400, 300), 0.0, Some(&wide_mark));
+    wide.heading("Title");
+    let wide_lines = layout(&wide.finish(&[(ControlId(1), "OK", ButtonKind::Primary)]));
+    assert!(
+        wide_lines.contains(&format!(
+            "fill Color({:?}) 32.0 32.0 29.0 18.0",
+            wide_mark.color()
+        )),
+        "wide badge stretches horizontally: {wide_lines:?}"
+    );
+    assert!(
+        wide_lines.contains(&"text Token(Text) Pixels(14.0) 69.0,44.5 Title".to_owned()),
+        "heading shifts past wide badge + gap: {wide_lines:?}"
+    );
+}
+
+#[test]
+fn trust_mark_stays_pinned_when_the_column_scrolls_and_only_appears_once() {
+    let theme = Theme::new(Mode::Dark);
+    let mark = TrustMark::new("★", Color::rgb(0xe8, 0x9b, 0x2d)).unwrap();
+    let build = |scroll: f32| {
+        let mut panel = Panel::new(&theme, measure(), size(400, 220), scroll, Some(&mark));
+        panel.heading("Top heading");
+        panel.heading("Subheading");
+        for line in 0..20 {
+            panel.text(&format!("row {line}"), Tone::Normal);
+        }
+        panel.finish(&[(ControlId(1), "Close", ButtonKind::Primary)])
+    };
+    let top = build(0.0);
+    assert!(top.max_scroll > 0.0, "the body scrolls");
+    assert_draws_trust_mark(&top, &mark, &theme, "at top");
+    assert_eq!(
+        texts(&top).iter().filter(|&&t| t == "★").count(),
+        1,
+        "second heading doesn't repeat the trust mark"
+    );
+
+    let bottom = build(top.max_scroll);
+    assert_draws_trust_mark(&bottom, &mark, &theme, "scrolled to bottom");
+    let shown = texts(&bottom);
+    assert_eq!(
+        shown.first(),
+        Some(&"★"),
+        "mark stays at the top: {shown:?}"
+    );
+    assert_eq!(
+        shown.get(1),
+        Some(&"Top heading"),
+        "heading stays pinned: {shown:?}"
+    );
+    assert!(shown.contains(&"row 19"), "last row reached: {shown:?}");
+    assert!(
+        !shown.contains(&"row 0"),
+        "first row scrolled past: {shown:?}"
+    );
+    assert_eq!(
+        outside_the_column(&bottom, &theme, measure()),
+        [],
+        "nothing leaves the column"
+    );
+}
+
+#[test]
+fn trust_mark_handles_standalone_panel_and_narrow_or_short_windows() {
+    let theme = Theme::new(Mode::Light);
+    let mark = TrustMark::new("◆", Color::rgb(0x20, 0x60, 0xc0)).unwrap();
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+
+    // Even a panel with no `heading()` still draws its trust mark.
+    let mut standalone = Panel::new(&theme, measure(), size(400, 300), 0.0, Some(&mark));
+    standalone.text("Only body", Tone::Normal);
+    let screen = standalone.finish(&close);
+    assert_draws_trust_mark(&screen, &mark, &theme, "standalone mark");
+    assert_eq!(
+        texts(&screen),
+        ["◆", "Only body", "Close"],
+        "mark drawn before body"
+    );
+
+    // Narrow window where the badge + gap leaves no room for the heading.
+    let wide_mark = TrustMark::new("1234567890123456", Color::rgb(0x20, 0x60, 0xc0)).unwrap();
+    let mut narrow = Panel::new(&theme, &Halves, size(150, 300), 0.0, Some(&wide_mark));
+    narrow.heading("Heading");
+    assert!(
+        asks_for_a_larger_window(&narrow.finish(&close)),
+        "badge wider than column asks for a larger window"
+    );
+
+    // Short window where the pinned header fits with exact padding above the footer, and one
+    // pixel shorter where it doesn't.
+    // With Halves: margins 32 + padding 32 + badge 18 + footer gap 16 + button 20 = 118 px.
+    let mut exact_header = Panel::new(&theme, &Halves, size(400, 118), 0.0, Some(&mark));
+    exact_header.heading("Heading");
+    assert_eq!(
+        exact_header.finish(&close).controls.len(),
+        1,
+        "header fitting exactly above footer keeps its button"
+    );
+    let mut short = Panel::new(&theme, &Halves, size(400, 117), 0.0, Some(&mark));
+    short.heading("Heading");
+    assert!(
+        asks_for_a_larger_window(&short.finish(&close)),
+        "header a pixel past space above footer asks for a larger window"
+    );
+
+    // Short window where header fits alone, but header + small space leaves no room for a row.
+    let mut no_body_room = Panel::new(&theme, &Halves, size(400, 125), 0.0, Some(&mark));
+    no_body_room.heading("Heading");
+    no_body_room.text("Body", Tone::Normal);
+    assert!(
+        asks_for_a_larger_window(&no_body_room.finish(&close)),
+        "no room for header + gap + body asks for a larger window"
+    );
+
+    // Standalone mark too wide for a narrow window also asks for a larger window.
+    let narrow_standalone = Panel::new(&theme, &Halves, size(150, 300), 0.0, Some(&wide_mark));
+    assert!(
+        asks_for_a_larger_window(&narrow_standalone.finish(&close)),
+        "standalone badge wider than column asks for a larger window"
+    );
+}
+
+#[test]
+fn standalone_mark_badge_overflows_only_past_slack() {
+    let theme = Theme::new(Mode::Light);
+    let wide_mark = TrustMark::new("1234567890123456", Color::rgb(0x20, 0x60, 0xc0)).unwrap();
+    let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, Some(&wide_mark));
+    let badge_width = panel.mark_badge(&wide_mark).width;
+    let mut edge = badge_width - super::SLACK;
+    while edge + super::SLACK > badge_width {
+        edge = edge.next_down();
+    }
+    while edge + super::SLACK < badge_width {
+        edge = edge.next_up();
+    }
+    panel.width = edge;
+    assert!(
+        !panel.mark_badge(&wide_mark).laid.overflows,
+        "badge exactly SLACK past column fits"
+    );
+    panel.width = edge.next_down();
+    assert!(
+        panel.mark_badge(&wide_mark).laid.overflows,
+        "badge one ulp past SLACK overflows"
+    );
+}
+
+#[test]
+fn heading_glyph_wider_than_remaining_slot_asks_for_a_larger_window() {
+    let theme = Theme::new(Mode::Light);
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+    // With Halves, a 16-byte mark's badge is 120 px + 8 px gap = 128 px, and margins + padding
+    // are 64 px. Width 194 leaves 2 px and width 198 leaves 6 px (< 7 px TextLg glyph width)
+    // while Close (46 px) still fits.
+    let wide_mark = TrustMark::new("1234567890123456", Color::rgb(0x20, 0x60, 0xc0)).unwrap();
+    for (width, case) in [
+        (194, "2 px heading slot"),
+        (198, "6 px heading slot, one pixel under a glyph"),
+    ] {
+        let mut sliver = Panel::new(&theme, &Halves, size(width, 400), 0.0, Some(&wide_mark));
+        sliver.heading("Heading");
+        assert!(
+            asks_for_a_larger_window(&sliver.finish(&close)),
+            "{case} falls back to too-small screen"
+        );
+    }
+    // Width 199 leaves exactly 7 px (one TextLg glyph), so the heading wraps cleanly inside the
+    // column instead of overflowing.
+    let mut exact_glyph = Panel::new(&theme, &Halves, size(199, 400), 0.0, Some(&wide_mark));
+    exact_glyph.heading("Heading");
+    // Exactly `SLACK` past the slot still fits; one ulp narrower overflows.
+    let single_glyph = [Command::Text {
+        origin: Point::new(0.0, 10.5),
+        content: "H".into(),
+        size: Length::Pixels(14.0),
+        color: Paint::Token(ColorToken::Text),
+        font: FontToken::Ui.into(),
+        weight: achart_draw::theme::WeightToken::Strong.into(),
+    }];
+    let advance = 7.0_f32;
+    let mut edge = advance - super::SLACK;
+    while edge + super::SLACK > advance {
+        edge = edge.next_down();
+    }
+    while edge + super::SLACK < advance {
+        edge = edge.next_up();
+    }
+    assert!(
+        !exact_glyph.text_overflows(&single_glyph, edge),
+        "glyph exactly SLACK past the slot fits"
+    );
+    assert!(
+        exact_glyph.text_overflows(&single_glyph, edge.next_down()),
+        "glyph one ulp past SLACK overflows"
+    );
+    let screen = exact_glyph.finish(&close);
+    assert_eq!(screen.controls.len(), 1, "7 px heading slot fits a glyph");
+    assert_eq!(
+        outside_the_column(&screen, &theme, &Halves),
+        [],
+        "exact-glyph heading stays inside the column"
+    );
+}
+
+#[test]
+fn wrapped_heading_with_trust_mark_keeps_body_below_all_heading_lines() {
+    let theme = Theme::new(Mode::Light);
+    let mark = TrustMark::new("◆", Color::rgb(0x20, 0x60, 0xc0)).unwrap();
+    let close = [(ControlId(1), "Close", ButtonKind::Primary)];
+    let mut wrapped = Panel::new(&theme, &Halves, size(260, 400), 0.0, Some(&mark));
+    wrapped.heading("A long heading that wraps across two lines");
+    wrapped.text("Below", Tone::Normal);
+    let screen = wrapped.finish(&close);
+    assert_draws_trust_mark(&screen, &mark, &theme, "wrapped heading");
+    assert_eq!(
+        outside_the_column(&screen, &theme, &Halves),
+        [],
+        "wrapped heading stays inside column"
+    );
+    let y_of = |pred: &dyn Fn(&str) -> bool| {
+        screen
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Text {
+                    origin, content, ..
+                } if pred(content) => Some(origin.y),
+                Command::FillRects { .. }
+                | Command::FillTriangles { .. }
+                | Command::Segments { .. }
+                | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
+                | Command::Text { .. }
+                | Command::Clip { .. } => None,
+            })
+            .fold(0.0_f32, f32::max)
+    };
+    let heading_y_max = y_of(&|s| s != "◆" && s != "Below" && s != "Close");
+    let below_y = y_of(&|s| s == "Below");
+    // Heading bottom is baseline + descent (0.25 * 14 = 3.5), followed by SmallSpace (4.0), then
+    // Below's ascent (0.75 * 12 = 9.0).
+    let expected_below_y = heading_y_max + 3.5 + theme.length(LengthToken::SmallSpace) + 9.0;
+    assert!(
+        (below_y - expected_below_y).abs() < 1e-4,
+        "body ({below_y}) sits SmallSpace below the wrapped heading ({expected_below_y})"
+    );
 }

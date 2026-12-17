@@ -22,6 +22,7 @@ use crate::DesktopError;
 use crate::folder_dialog::FolderDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
+use crate::trust::TrustMark;
 use crate::workspace::LeftOut;
 use factory::Linked;
 #[cfg(test)]
@@ -96,6 +97,9 @@ pub struct Host {
     view_watch: Option<ViewWatch>,
     /// The folder dialog the app asked for, until it has the answer (#478).
     pub(crate) folder_dialogs: FolderDialogs,
+    /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
+    /// screen the app draws (ADR 0064).
+    trust_mark: Option<TrustMark>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -169,6 +173,7 @@ impl Host {
             measurer: TextMeasurer::new().ok().map(Rc::new),
             view_watch: None,
             folder_dialogs: FolderDialogs::default(),
+            trust_mark: None,
         }
     }
 
@@ -360,6 +365,22 @@ impl Host {
         self.plugins
             .iter()
             .filter_map(|(id, loaded)| loaded.schema.as_ref().map(|schema| (id.as_str(), schema)))
+    }
+
+    /// Sets the user's [`TrustMark`], or clears it with `None`.
+    ///
+    /// The app hands [`trust_mark`](Self::trust_mark) to every trust screen it opens, such as
+    /// [`PermissionPrompt::with_trust_mark`](crate::PermissionPrompt::with_trust_mark) and
+    /// [`PluginManager::with_trust_mark`](crate::PluginManager::with_trust_mark). The host
+    /// never exposes the mark to any plugin or writes it into a workspace (ADR 0064).
+    pub fn set_trust_mark(&mut self, mark: Option<TrustMark>) {
+        self.trust_mark = mark;
+    }
+
+    /// The user's [`TrustMark`], if set.
+    #[must_use]
+    pub fn trust_mark(&self) -> Option<&TrustMark> {
+        self.trust_mark.as_ref()
     }
 }
 

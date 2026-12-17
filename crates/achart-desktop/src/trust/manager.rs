@@ -10,6 +10,7 @@ use achart_view::ControlId;
 
 use super::describe::{PermissionText, describe};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
+use super::mark::TrustMark;
 use crate::PhysicalSize;
 use crate::install::Listed;
 
@@ -22,12 +23,18 @@ use crate::install::Listed;
 /// plugins need the one being removed, the app calls
 /// [`confirm_removal`](Self::confirm_removal), and the manager asks the user whether to remove
 /// it anyway.
+///
+/// When a [`TrustMark`] is set with [`with_trust_mark`](Self::with_trust_mark) (for example
+/// from [`Host::trust_mark`](crate::Host::trust_mark)), it is drawn on both the plugin list and
+/// the removal confirmation headings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginManager {
     rows: Vec<ManagerRow>,
     stage: ManagerStage,
     /// How far the list has scrolled, in pixels.
     scroll: f32,
+    /// The user's trust mark, shown on both the list and removal confirmation headings.
+    trust_mark: Option<TrustMark>,
 }
 
 /// An installed plugin as the manager lists it.
@@ -114,7 +121,27 @@ impl PluginManager {
             rows: listed.iter().map(row).collect(),
             stage: ManagerStage::List,
             scroll: 0.0,
+            trust_mark: None,
         }
+    }
+
+    /// Sets the user's [`TrustMark`] on this manager, such as from
+    /// [`Host::trust_mark`](crate::Host::trust_mark).
+    #[must_use]
+    pub fn with_trust_mark(mut self, mark: Option<TrustMark>) -> Self {
+        self.trust_mark = mark;
+        self
+    }
+
+    /// Replaces or clears the [`TrustMark`] shown on this manager.
+    pub fn set_trust_mark(&mut self, mark: Option<TrustMark>) {
+        self.trust_mark = mark;
+    }
+
+    /// The [`TrustMark`] shown on this manager, if set.
+    #[must_use]
+    pub fn trust_mark(&self) -> Option<&TrustMark> {
+        self.trust_mark.as_ref()
     }
 
     /// The installed plugins, by id.
@@ -205,13 +232,14 @@ impl PluginManager {
         match &self.stage {
             ManagerStage::List => self.draw_list(theme, size, measure),
             ManagerStage::ConfirmRemove { id, left_without } => {
-                draw_confirm_remove(theme, size, measure, id, left_without)
+                let panel = Panel::new(theme, measure, size, 0.0, self.trust_mark.as_ref());
+                draw_confirm_remove(panel, id, left_without)
             }
         }
     }
 
     fn draw_list(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
-        let mut panel = Panel::new(theme, measure, size, self.scroll);
+        let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         panel.heading("Plugins");
         if self.rows.is_empty() {
             panel.text("No plugins are installed.", Tone::Muted);
@@ -345,14 +373,7 @@ fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
     }
 }
 
-fn draw_confirm_remove(
-    theme: &Theme,
-    size: PhysicalSize<u32>,
-    measure: &dyn Measure,
-    id: &str,
-    left_without: &[String],
-) -> Screen {
-    let mut panel = Panel::new(theme, measure, size, 0.0);
+fn draw_confirm_remove(mut panel: Panel<'_>, id: &str, left_without: &[String]) -> Screen {
     panel.heading(&format!("Remove {id}?"));
     panel.gap();
     panel.text(

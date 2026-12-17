@@ -9,6 +9,7 @@ use achart_view::ControlId;
 
 use super::describe::{PermissionText, describe, describe_host};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
+use super::mark::TrustMark;
 use crate::PhysicalSize;
 use crate::grants_file::{Approval, beyond, valid_host};
 use crate::install::{InstalledPlugin, PluginFile, Replaces};
@@ -23,7 +24,10 @@ use crate::install::{InstalledPlugin, PluginFile, Replaces};
 /// act on, such as [`PluginFolder::install`](crate::PluginFolder::install) with its approval.
 ///
 /// The model is plain state, which an app may draw with its own widgets; [`draw`](Self::draw)
-/// draws it with the theme's tokens, and [`input`](Self::input) acts on a click on what it drew.
+/// draws it with the theme's tokens and any [`TrustMark`] set with
+/// [`with_trust_mark`](Self::with_trust_mark) (for example from
+/// [`Host::trust_mark`](crate::Host::trust_mark)), and [`input`](Self::input) acts on a click
+/// on what it drew.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PermissionPrompt {
     plugin: String,
@@ -34,6 +38,8 @@ pub struct PermissionPrompt {
     stage: PromptStage,
     /// How far the list has scrolled, in pixels.
     scroll: f32,
+    /// The user's trust mark, shown on both the review and live-order confirmation headings.
+    trust_mark: Option<TrustMark>,
 }
 
 /// A permission the plugin asks for, with the user's choice.
@@ -149,7 +155,27 @@ impl PermissionPrompt {
             user_hosts: previous.map(previous_user_hosts).unwrap_or_default(),
             stage: PromptStage::Review,
             scroll: 0.0,
+            trust_mark: None,
         }
+    }
+
+    /// Sets the user's [`TrustMark`] on this prompt, such as from
+    /// [`Host::trust_mark`](crate::Host::trust_mark).
+    #[must_use]
+    pub fn with_trust_mark(mut self, mark: Option<TrustMark>) -> Self {
+        self.trust_mark = mark;
+        self
+    }
+
+    /// Replaces or clears the [`TrustMark`] shown on this prompt.
+    pub fn set_trust_mark(&mut self, mark: Option<TrustMark>) {
+        self.trust_mark = mark;
+    }
+
+    /// The [`TrustMark`] shown on this prompt, if set.
+    #[must_use]
+    pub fn trust_mark(&self) -> Option<&TrustMark> {
+        self.trust_mark.as_ref()
     }
 
     /// The plugin's id.
@@ -410,7 +436,7 @@ impl PermissionPrompt {
     }
 
     fn draw_review(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
-        let mut panel = Panel::new(theme, measure, size, self.scroll);
+        let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         let (heading, (refuse, approve)) = match &self.purpose {
             Purpose::Install(_) => (
                 format!("Install {} {}?", self.plugin, self.version),
@@ -497,7 +523,7 @@ impl PermissionPrompt {
         size: PhysicalSize<u32>,
         measure: &dyn Measure,
     ) -> Screen {
-        let mut panel = Panel::new(theme, measure, size, 0.0);
+        let mut panel = Panel::new(theme, measure, size, 0.0, self.trust_mark.as_ref());
         panel.heading(&format!("Allow {} to trade with real money?", self.plugin));
         panel.gap();
         panel.text(
