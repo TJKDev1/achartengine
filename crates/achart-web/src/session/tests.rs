@@ -468,6 +468,65 @@ fn draw_measured_uses_the_given_measure() {
 }
 
 #[test]
+fn draw_measured_places_each_candle_legend_value_separately() {
+    struct TenPx;
+    impl Measure for TenPx {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "test labels are short and fit an f32 exactly"
+        )]
+        fn measure(&self, run: &Run<'_>) -> Metrics {
+            Metrics {
+                advance: run.content.chars().count() as f32 * 10.0,
+                ascent: 9.0,
+                descent: 3.0,
+                boundaries: Vec::new(),
+            }
+        }
+    }
+    let (mut session, _, _) = candles_and_sma();
+    let redraw = session.draw_measured(&TenPx);
+    assert_eq!(redraw.events, [], "no errors");
+    let legend: Vec<_> = redraw
+        .commands
+        .iter()
+        .filter_map(|command| {
+            let Command::Text {
+                origin,
+                content,
+                color,
+                ..
+            } = command
+            else {
+                return None;
+            };
+            (*color != ColorToken::AxisText.into()).then_some((
+                content.as_str(),
+                *color,
+                origin.x,
+                origin.y,
+            ))
+        })
+        .collect();
+    let neutral: Paint = ColorToken::Neutral.into();
+    assert_eq!(
+        &legend[..4],
+        [
+            ("O 39", neutral, 28.0, 37.0),
+            ("H 40", neutral, 78.0, 37.0),
+            ("L 37.5", neutral, 128.0, 37.0),
+            ("C 38.5", neutral, 198.0, 37.0),
+        ],
+        "candle legend values are emitted separately on one baseline: {legend:?}"
+    );
+    assert_eq!(
+        legend.get(4).map(|&(_, color, x, y)| (color, x, y)),
+        Some((ColorToken::Line.into(), 28.0, 51.0)),
+        "SMA legend stacks on the next line: {legend:?}"
+    );
+}
+
+#[test]
 fn each_feed_call_changes_the_rows_and_the_indicator_follows() {
     let mut session = session();
     let feed = add_bars(&mut session, &bars(0, 6), 1.0);

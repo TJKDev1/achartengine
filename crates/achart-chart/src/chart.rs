@@ -10,7 +10,7 @@ use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::rows::time_key;
-use achart_series::{Bound, Drawn};
+use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
     Area, AxisId, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, Locale, NumberFormat, Pane,
     PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Tick,
@@ -49,6 +49,8 @@ const HIT_TOLERANCE: f64 = 4.0;
 /// the lines are.
 const LEGEND_ORIGIN: Point = Point::new(4.0, 13.0);
 const LEGEND_LINE: f32 = 14.0;
+/// What separates neighbouring values on one legend line.
+const LEGEND_SEPARATOR: &str = " ";
 const LABEL_SIZE: Length = Length::Token(LengthToken::TextXs);
 const LABEL_COLOR: Paint = Paint::Token(ColorToken::AxisText);
 /// How far a y-axis label sits from the plot's edge, and below its tick, in pixels.
@@ -159,7 +161,7 @@ struct AxisWidths {
     right: Option<f64>,
 }
 
-/// How a measured draw measures axis labels: `theme` resolves the label size and `measure` gives
+/// How a measured draw measures chart labels: `theme` resolves the label size and `measure` gives
 /// each label's width and line metrics.
 #[derive(Clone, Copy)]
 struct LabelMeasure<'a> {
@@ -168,7 +170,7 @@ struct LabelMeasure<'a> {
 }
 
 impl LabelMeasure<'_> {
-    /// Measures an axis label in the chart's label font, weight and resolved pixel size.
+    /// Measures a label in the chart's label font, weight and resolved pixel size.
     fn measure(self, content: &str) -> Metrics {
         self.measure.measure(&Run {
             content,
@@ -249,10 +251,12 @@ struct GraphChart<'a> {
     chart: ChartId,
 }
 
-/// The row the legends read, at the crosshair, or each dataset's last row without one.
+/// What [`ChartView::legend`] needs for each pane: the crosshair row to read, and the label
+/// measurer when placing each legend value in its own paint.
 #[derive(Clone, Copy)]
-struct LegendRow {
+struct LegendDraw<'a> {
     crosshair: Option<Crosshair>,
+    labels: Option<LabelMeasure<'a>>,
 }
 
 /// The geometry of a chart in an area: its plot's pixels, and the time scale of the range it
@@ -485,8 +489,9 @@ impl ChartView {
         self.draw_frame((graph, series), chart, area, None)
     }
 
-    /// As [`draw`](Self::draw), measuring axis labels through `measure` in `theme`'s label size
-    /// so y-axis widths and label positions follow the frontend's fonts (ADR 0068).
+    /// As [`draw`](Self::draw), measuring axis and legend text through `measure` in `theme`'s
+    /// label size so y-axis widths, label positions and per-value legend paints follow the
+    /// frontend's fonts (ADR 0068).
     ///
     /// The view remembers the measured axis widths so subsequent [`input`](Self::input),
     /// [`crosshair_time`](Self::crosshair_time) and [`point_at`](Self::point_at) calls line up
@@ -561,7 +566,7 @@ impl ChartView {
             (Vec::new(), None)
         };
         self.kept = kept;
-        let row = LegendRow { crosshair };
+        let legend = LegendDraw { crosshair, labels };
         let reading = Reading {
             graph,
             series,
@@ -570,7 +575,7 @@ impl ChartView {
         let spans = chart.panes.pane_spans(pixels.1);
         for (pane, span) in panes.iter().zip(spans) {
             let corner = point(pixels.0.start, span.min());
-            commands.extend(self.legend(reading, pane.id, corner, row));
+            commands.extend(self.legend(reading, pane.id, corner, legend));
         }
         Ok(commands)
     }
@@ -859,14 +864,7 @@ impl ChartView {
         let Some((value, placed)) = first else {
             return Ok(None);
         };
-        let text = placed
-            .inputs
-            .get(value.input)
-            .and_then(|&port| graph.output(port))
-            .map_or_else(
-                || self.locale.number(None, &NumberFormat::default()),
-                |dataset| self.value_text(dataset, &value.column, crosshair),
-            );
+        let text = self.legend_value_text(graph, placed, &value, crosshair);
         Ok(Some(text))
     }
 
@@ -1035,14 +1033,17 @@ impl ChartView {
     }
 
     /// One line of legend for each series in the pane whose top-left corner is `corner`: the
-    /// values its Bind declared, at the crosshair, or their last values without one. Each line
-    /// is in the paint of its first value.
+    /// values its Bind declared, at the crosshair, or their last values without one.
+    ///
+    /// On a measured draw, each value is emitted in its own paint, spaced by the measured width of
+    /// [`LEGEND_SEPARATOR`]. Without a measurer, or when the measurer gives no positive finite
+    /// width, the line falls back to one text in the paint of its first value.
     fn legend(
         &self,
         reading: Reading<'_>,
         pane: PaneId,
         corner: Point,
-        row: LegendRow,
+        draw: LegendDraw<'_>,
     ) -> Vec<Command> {
         let Reading {
             graph,
@@ -1058,37 +1059,53 @@ impl ChartView {
                 continue;
             };
             shown.push(id);
-            let Some(paint) = bound.legend.first().map(|value| value.paint) else {
+            let pieces = self.legend_pieces(graph, placed, &bound.legend, draw.crosshair);
+            if pieces.is_empty() {
                 continue;
-            };
-            let mut content = String::new();
-            for value in &bound.legend {
-                if !content.is_empty() {
-                    content.push(' ');
-                }
-                let text = placed
-                    .inputs
-                    .get(value.input)
-                    .and_then(|&port| graph.output(port))
-                    .map_or_else(
-                        || self.locale.number(None, &NumberFormat::default()),
-                        |dataset| self.value_text(dataset, &value.column, row.crosshair),
-                    );
-                content.push_str(&value.label);
-                content.push(' ');
-                content.push_str(&text);
             }
-            lines.push(Command::Text {
-                origin,
-                content,
-                size: LABEL_SIZE,
-                color: paint,
-                font: FontToken::Ui.into(),
-                weight: WeightToken::Text.into(),
-            });
+            push_legend_line(&mut lines, origin, pieces, draw.labels);
             origin.y += LEGEND_LINE;
         }
         lines
+    }
+
+    /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
+    /// formatted value are both empty.
+    fn legend_pieces(
+        &self,
+        graph: &Graph,
+        placed: &Series,
+        legend: &[LegendValue],
+        crosshair: Option<Crosshair>,
+    ) -> Vec<(String, Paint)> {
+        let mut pieces = Vec::with_capacity(legend.len());
+        for value in legend {
+            let formatted = self.legend_value_text(graph, placed, value, crosshair);
+            let content = format_legend_piece(&value.label, &formatted);
+            if !content.is_empty() {
+                pieces.push((content, value.paint));
+            }
+        }
+        pieces
+    }
+
+    /// Formats `value`'s column of `placed` at `crosshair` (or at the last row without one), or
+    /// the locale's missing-value text when the input has no dataset yet.
+    fn legend_value_text(
+        &self,
+        graph: &Graph,
+        placed: &Series,
+        value: &LegendValue,
+        crosshair: Option<Crosshair>,
+    ) -> String {
+        placed
+            .inputs
+            .get(value.input)
+            .and_then(|&port| graph.output(port))
+            .map_or_else(
+                || self.locale.number(None, &NumberFormat::default()),
+                |dataset| self.value_text(dataset, &value.column, crosshair),
+            )
     }
 
     /// `column` of `dataset` as of the crosshair's row, written in the locale: the input it
@@ -1867,14 +1884,91 @@ fn point(x: f64, y: f64) -> Point {
 
 /// An axis label at `origin`.
 fn label(origin: Point, content: String) -> Command {
+    chart_text(origin, content, LABEL_COLOR)
+}
+
+/// Text at `origin` in the chart's label font, weight and size.
+fn chart_text(origin: Point, content: String, color: Paint) -> Command {
     Command::Text {
         origin,
         content,
         size: LABEL_SIZE,
-        color: LABEL_COLOR,
+        color,
         font: FontToken::Ui.into(),
         weight: WeightToken::Text.into(),
     }
+}
+
+/// Joins a legend entry's `label` and formatted `value` with a space, or keeps whichever is
+/// non-empty when the other is empty.
+fn format_legend_piece(label: &str, value: &str) -> String {
+    if label.is_empty() {
+        return String::from(value);
+    }
+    if value.is_empty() {
+        return String::from(label);
+    }
+    let mut piece = String::new();
+    piece.push_str(label);
+    piece.push(' ');
+    piece.push_str(value);
+    piece
+}
+
+/// Appends the text commands for one series' legend `pieces` at `origin`.
+///
+/// With `labels` and more than one piece, each piece is emitted in its own paint, spaced by the
+/// measured width of [`LEGEND_SEPARATOR`]. Without `labels`, or when the measurer gives no
+/// positive finite width for the separator or any piece before the last, all pieces join into one
+/// command in the first piece's paint.
+fn push_legend_line(
+    commands: &mut Vec<Command>,
+    origin: Point,
+    pieces: Vec<(String, Paint)>,
+    labels: Option<LabelMeasure<'_>>,
+) {
+    let multiple = pieces
+        .split_first()
+        .is_some_and(|(_, rest)| !rest.is_empty());
+    if multiple
+        && let Some(labels) = labels
+        && let Some(placed) = place_legend_pieces(origin, &pieces, labels)
+    {
+        for ((content, paint), at) in pieces.into_iter().zip(placed) {
+            commands.push(chart_text(at, content, paint));
+        }
+        return;
+    }
+    let mut iter = pieces.into_iter();
+    let Some((mut content, color)) = iter.next() else {
+        return;
+    };
+    for (piece, _) in iter {
+        content.push_str(LEGEND_SEPARATOR);
+        content.push_str(&piece);
+    }
+    commands.push(chart_text(origin, content, color));
+}
+
+/// The origin of each piece in `pieces` along one legend line starting at `origin`, measured with
+/// `labels`. Returns `None` if the separator or any piece before the last has no positive finite
+/// advance, so the caller falls back to a single unmeasured text.
+fn place_legend_pieces(
+    origin: Point,
+    pieces: &[(String, Paint)],
+    labels: LabelMeasure<'_>,
+) -> Option<Vec<Point>> {
+    let (_, before) = pieces.split_last()?;
+    let gap = positive_finite(labels.measure(LEGEND_SEPARATOR).advance)?;
+    let mut origins = Vec::with_capacity(pieces.len());
+    let mut x = origin.x;
+    for (content, _) in before {
+        origins.push(Point::new(x, origin.y));
+        let width = positive_finite(labels.measure(content).advance)?;
+        x += width + gap;
+    }
+    origins.push(Point::new(x, origin.y));
+    Some(origins)
 }
 
 /// The horizontal distance between two fingers.

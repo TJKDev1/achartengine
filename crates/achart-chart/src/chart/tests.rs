@@ -1,29 +1,32 @@
 use achart_core::{
-    Change, ChartId, Column, ColumnMeta, ColumnValues, Context, Dataset, Graph, Input as NodeInput,
-    Node, NodeDescription, NodeError, Placement, Precision, Schema, SeriesId, Timestamp,
+    Change, ChartId, ChartState, Column, ColumnMeta, ColumnValues, Context, Dataset, Graph,
+    Input as NodeInput, Node, NodeDescription, NodeError, Placement, Precision, Schema, Series,
+    SeriesId, Timestamp, Validity, WindowId,
 };
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, TouchEvent,
     TouchPhase, WheelDelta,
 };
 use achart_draw::text::{Measure, Metrics, Run};
-use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme, Value};
+use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value, WeightToken};
 use achart_draw::{Command, Paint, Point, Rect};
+use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisScale, AxisSide, Chart, Hit, Locale, LogScale, Pane, PaneLayout, Session, Span,
-    Target, Viewport, YAxis, YRange, ZoneOffsets,
+    Area, AxisFit, AxisScale, AxisSide, Chart, FitColumn, Frame, Hit, Locale, LogScale, Pane,
+    PaneLayout, Session, Span, Target, Viewport, YAxis, YRange, ZoneOffsets,
 };
 use alloc::boxed::Box;
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 use super::{ChartView, MARGIN};
 use crate::series::tests::CountingKinds;
 use crate::testing::{
     AXIS, PANE, chart, graph, key, leaves, line, pointer, range, rows, touch, wheel, wheel_by,
 };
-use crate::{ChartError, SeriesInstances, Size};
+use crate::{ChartError, SeriesInstance, SeriesInstances, SeriesKinds, Size};
 
 /// A window 280 pixels wide, so the plot spans pixels 24 to 224, with the right axis' labels
 /// beside it: 200 pixels for the 90 ns from the first row to the last. It is 148 pixels tall,
@@ -541,7 +544,7 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
 
 impl ShownChart {
     /// The corner readout of the chart, drawn in a window of `size`.
-    fn readout(&self, graph: &Graph, size: Size) -> Option<alloc::string::String> {
+    fn readout(&self, graph: &Graph, size: Size) -> Option<String> {
         self.view
             .readout((graph, &self.series), (self.id, &self.chart), size.area())
             .unwrap()
@@ -2530,5 +2533,596 @@ fn measured_labels_use_the_themes_resolved_label_size() {
     assert!(
         (default_clip.width - 224.0).abs() < 1e-3 && (large_clip.width - 204.0).abs() < 1e-3,
         "axis width scales with theme TextXs: default={default_clip:?}, large={large_clip:?}"
+    );
+}
+
+/// A source node that emits a fixed `Dataset` once.
+#[derive(Debug)]
+struct FixedDataset(Dataset);
+
+impl Node for FixedDataset {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![self.0.schema()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        Ok(vec![vec![Change::Reset(self.0.clone())]])
+    }
+}
+
+/// A series instance that binds a fixed `Bound` and draws no plot shapes, for legend tests.
+struct FixedSeries(Bound);
+
+impl SeriesInstance for FixedSeries {
+    fn bind(&mut self, _settings: &[u8], _outputs: &[Schema]) -> Result<Bound, String> {
+        Ok(self.0.clone())
+    }
+
+    fn keeps_rows(&self) -> bool {
+        false
+    }
+
+    fn feed(&mut self, _changes: &[Vec<Change>]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn draw(
+        &mut self,
+        _settings: &[u8],
+        _inputs: &[&Dataset],
+        _frame: &Frame,
+    ) -> Result<Drawn, String> {
+        Ok(Drawn::default())
+    }
+}
+
+/// Starts a [`FixedSeries`] by kind name, delegating `"line"` to [`crate::testing::Kinds`].
+struct NamedKinds(Vec<(&'static str, Bound)>);
+
+impl SeriesKinds for NamedKinds {
+    fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
+        if let Some((_, bound)) = self.0.iter().find(|(name, _)| *name == kind) {
+            return Some(Ok(Box::new(FixedSeries(bound.clone()))));
+        }
+        crate::testing::Kinds.start(kind)
+    }
+}
+
+/// Every legend text command (not an axis label), asserting standard legend font, weight and size.
+fn legend_items(commands: &[Command]) -> Vec<(&str, Paint, Point)> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let Command::Text {
+                origin,
+                content,
+                size,
+                color,
+                font,
+                weight,
+            } = command
+            else {
+                return None;
+            };
+            if *color == super::LABEL_COLOR {
+                return None;
+            }
+            assert_eq!(*size, super::LABEL_SIZE, "legend size for {content:?}");
+            assert_eq!(*font, FontToken::Ui.into(), "legend font for {content:?}");
+            assert_eq!(
+                *weight,
+                WeightToken::Text.into(),
+                "legend weight for {content:?}"
+            );
+            Some((content.as_str(), *color, *origin))
+        })
+        .collect()
+}
+
+/// An OHLC dataset with `rows` as `(time_ns, [open, high, low, close])` and optional `low` validity.
+fn ohlc_dataset(rows: &[(i64, [f64; 4])], low_valid: Option<&[bool]>) -> Dataset {
+    let times = rows.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let col = |i: usize| rows.iter().map(|&(_, v)| v[i]).collect();
+    let low = match low_valid {
+        Some(valid) => Column::with_validity(
+            "low",
+            ColumnValues::F64(col(2)),
+            Validity::from_bools(valid.iter().copied()),
+        ),
+        None => Column::new("low", ColumnValues::F64(col(2))),
+    };
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("open", ColumnValues::F64(col(0))),
+            Column::new("high", ColumnValues::F64(col(1))),
+            low,
+            Column::new("close", ColumnValues::F64(col(3))),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+/// A `Bound` over `schema` fitting `high` and `low` with the given `(column, label, paint)` legend.
+fn legend_bound(schema: Schema, entries: &[(&str, &str, Paint)]) -> Bound {
+    Bound {
+        inputs: vec![schema],
+        fit: AxisFit {
+            columns: vec![
+                FitColumn {
+                    input: 0,
+                    column: "high".into(),
+                },
+                FitColumn {
+                    input: 0,
+                    column: "low".into(),
+                },
+            ],
+            include: Vec::new(),
+        },
+        legend: entries
+            .iter()
+            .map(|&(column, label, paint)| LegendValue {
+                input: 0,
+                column: column.into(),
+                label: label.into(),
+                paint,
+            })
+            .collect(),
+    }
+}
+
+/// A harness holding a graph, a chart and custom `NamedKinds` for legend tests.
+struct LegendHarness {
+    graph: Graph,
+    view: ChartView,
+    id: ChartId,
+    chart: Chart,
+    series: SeriesInstances,
+    kinds: NamedKinds,
+}
+
+impl LegendHarness {
+    fn new(
+        dataset: Dataset,
+        kind_bounds: Vec<(&'static str, Bound)>,
+        placed_kinds: &[(&str, &[u8])],
+    ) -> Self {
+        let mut graph = Graph::new();
+        let desc = NodeDescription {
+            kind: "fixed".into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        };
+        let node = graph.add_node(Box::new(FixedDataset(dataset)), desc);
+        graph.step(Timestamp(0)).unwrap();
+        let window = WindowId(1);
+        graph.add_window(window);
+        let id = graph
+            .add_chart(ChartState {
+                symbol: String::new(),
+                timeframe: String::new(),
+                window,
+            })
+            .unwrap();
+        for &(kind, settings) in placed_kinds {
+            graph
+                .add_series(Series {
+                    kind: kind.into(),
+                    settings: settings.to_vec(),
+                    inputs: vec![node.output(0)],
+                    owner: None,
+                    placements: vec![Placement {
+                        chart: id,
+                        pane: PANE,
+                        axis: AXIS,
+                    }],
+                })
+                .unwrap();
+        }
+        Self {
+            graph,
+            view: ChartView::new(),
+            id,
+            chart: Chart {
+                viewport: None,
+                panes: PaneLayout::default(),
+                link: None,
+            },
+            series: SeriesInstances::new(),
+            kinds: NamedKinds(kind_bounds),
+        }
+    }
+
+    fn draw(&mut self, size: Size) -> Vec<Command> {
+        let charts = [self.id];
+        self.series
+            .before_frame(&mut self.graph, &mut self.kinds, &charts);
+        self.view
+            .draw(&self.graph, &mut self.series, (self.id, &self.chart), size)
+            .unwrap()
+    }
+
+    fn draw_measured(&mut self, size: Size, theme: &Theme, measure: &dyn Measure) -> Vec<Command> {
+        let charts = [self.id];
+        self.series
+            .before_frame(&mut self.graph, &mut self.kinds, &charts);
+        self.view
+            .draw_measured(
+                (&self.graph, &mut self.series),
+                (self.id, &self.chart),
+                size,
+                (theme, measure),
+            )
+            .unwrap()
+    }
+}
+
+const OHLC_PAINTS: [Paint; 4] = [
+    Paint::Token(ColorToken::Up),
+    Paint::Token(ColorToken::Series1),
+    Paint::Token(ColorToken::Down),
+    Paint::Token(ColorToken::Series2),
+];
+
+/// Two-row OHLC chart with four distinct legend paints: row 0 = 10/12/9/11, row 1 = 100/105/98/103.
+fn ohlc_harness() -> LegendHarness {
+    let dataset = ohlc_dataset(
+        &[
+            (0, [10.0, 12.0, 9.0, 11.0]),
+            (10, [100.0, 105.0, 98.0, 103.0]),
+        ],
+        None,
+    );
+    let bound = legend_bound(
+        dataset.schema(),
+        &[
+            ("open", "O", OHLC_PAINTS[0]),
+            ("high", "H", OHLC_PAINTS[1]),
+            ("low", "L", OHLC_PAINTS[2]),
+            ("close", "C", OHLC_PAINTS[3]),
+        ],
+    );
+    LegendHarness::new(dataset, vec![("ohlc", bound)], &[("ohlc", b"")])
+}
+
+#[test]
+fn measured_legend_draws_each_value_in_its_own_paint_side_by_side() {
+    let mut harness = ohlc_harness();
+    let theme = Theme::default();
+    let measure = FixedMeasure {
+        char_width: 10.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let commands = harness.draw_measured(SIZE, &theme, &measure);
+    // "O 100" (50px) + " " (10px) -> 88; "H 105" (50px) + 10px -> 148; "L 98" (40px) + 10px -> 198.
+    assert_eq!(
+        legend_items(&commands),
+        [
+            ("O 100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H 105", OHLC_PAINTS[1], Point::new(88.0, 37.0)),
+            ("L 98", OHLC_PAINTS[2], Point::new(148.0, 37.0)),
+            ("C 103", OHLC_PAINTS[3], Point::new(198.0, 37.0)),
+        ],
+        "each legend value gets its own paint and advances by piece + space width"
+    );
+}
+
+#[test]
+fn measured_legend_follows_crosshair_row_and_theme_label_size() {
+    let mut harness = ohlc_harness();
+    let measure = FixedMeasure {
+        char_width: 10.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let default_theme = Theme::default();
+    let mut layer = Layer::new("large");
+    layer.set(LengthToken::TextXs, Value::parse("20").unwrap());
+    let large_theme = Theme::default().with(layer);
+
+    let large = harness.draw_measured(SIZE, &large_theme, &EmSquare);
+    // At TextXs = 20px: "O 100" = 100px, " " = 20px -> "H 105" at 148, "L 98" at 268, "C 103" at 368.
+    assert_eq!(
+        legend_items(&large),
+        [
+            ("O 100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H 105", OHLC_PAINTS[1], Point::new(148.0, 37.0)),
+            ("L 98", OHLC_PAINTS[2], Point::new(268.0, 37.0)),
+            ("C 103", OHLC_PAINTS[3], Point::new(368.0, 37.0)),
+        ],
+        "legend advances scale with the theme's resolved TextXs size"
+    );
+
+    // Move pointer to the left edge of the plot (row 0: 10/12/9/11).
+    harness
+        .view
+        .input(
+            &harness.graph,
+            (harness.id, &mut harness.chart),
+            &pointer(PointerAction::Moved, 24.0, 60.0),
+            SIZE,
+        )
+        .unwrap();
+    let at_row_0 = harness.draw_measured(SIZE, &default_theme, &measure);
+    assert_eq!(
+        legend_items(&at_row_0),
+        [
+            ("O 10", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H 12", OHLC_PAINTS[1], Point::new(78.0, 37.0)),
+            ("L 9", OHLC_PAINTS[2], Point::new(128.0, 37.0)),
+            ("C 11", OHLC_PAINTS[3], Point::new(168.0, 37.0)),
+        ],
+        "shorter values at row 0 tighten x positions without overlap"
+    );
+}
+
+#[test]
+fn unmeasured_legend_emits_one_text_in_first_paint() {
+    let mut harness = ohlc_harness();
+    let unmeasured = harness.draw(SIZE);
+    assert_eq!(
+        legend_items(&unmeasured),
+        [(
+            "O 100 H 105 L 98 C 103",
+            OHLC_PAINTS[0],
+            Point::new(28.0, 37.0),
+        )],
+        "unmeasured draw keeps single text in the first value's paint"
+    );
+    let area = Area {
+        x: Span::new(100.0, 380.0),
+        y: Span::new(50.0, 198.0),
+    };
+    let in_area = harness
+        .view
+        .draw_in(
+            &harness.graph,
+            &mut harness.series,
+            (harness.id, &harness.chart),
+            area,
+        )
+        .unwrap();
+    assert_eq!(
+        legend_items(&in_area),
+        [(
+            "O 100 H 105 L 98 C 103",
+            OHLC_PAINTS[0],
+            Point::new(128.0, 87.0),
+        )],
+        "unmeasured draw_in shifts single text to the area's pane corner"
+    );
+}
+
+#[test]
+fn single_value_measured_legend_emits_one_text_without_measuring_separator() {
+    struct RecordingMeasure(RefCell<Vec<String>>);
+    impl Measure for RecordingMeasure {
+        fn measure(&self, run: &Run<'_>) -> Metrics {
+            self.0.borrow_mut().push(String::from(run.content));
+            Metrics {
+                advance: 10.0,
+                ascent: 9.0,
+                descent: 3.0,
+                boundaries: Vec::new(),
+            }
+        }
+    }
+    let (mut graph, mut single, _) = shown(10, &["close"]);
+    let recorded = RecordingMeasure(RefCell::new(Vec::new()));
+    let measured = single
+        .draw_measured(&mut graph, SIZE, &Theme::default(), &recorded)
+        .unwrap();
+    assert_eq!(
+        legend_items(&measured),
+        [(
+            "close 10",
+            Paint::Token(ColorToken::Line),
+            Point::new(28.0, 37.0),
+        )],
+        "single-value legend keeps its own paint"
+    );
+    assert!(
+        !recorded.0.borrow().iter().any(|text| text == " "),
+        "single-value legend does not measure the separator: {:?}",
+        recorded.0.borrow()
+    );
+}
+
+/// A 10px/char measure for legend tests.
+const TEN_PX: FixedMeasure = FixedMeasure {
+    char_width: 10.0,
+    ascent: 9.0,
+    descent: 3.0,
+};
+
+#[test]
+fn measured_legend_handles_missing_values_in_their_own_paints() {
+    let dataset = ohlc_dataset(&[(0, [100.0, f64::NAN, 98.0, 103.0])], Some(&[false]));
+    let bound = legend_bound(
+        dataset.schema(),
+        &[
+            ("open", "O", OHLC_PAINTS[0]),
+            ("high", "H", OHLC_PAINTS[1]),
+            ("low", "L", OHLC_PAINTS[2]),
+            ("close", "C", OHLC_PAINTS[3]),
+        ],
+    );
+    let mut harness = LegendHarness::new(dataset, vec![("ohlc", bound)], &[("ohlc", b"")]);
+    let commands = harness.draw_measured(SIZE, &Theme::default(), &TEN_PX);
+    // "O 100" (50) + 10 -> 88; "H —" (30) + 10 -> 128; "L —" (30) + 10 -> 168.
+    assert_eq!(
+        legend_items(&commands),
+        [
+            ("O 100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H —", OHLC_PAINTS[1], Point::new(88.0, 37.0)),
+            ("L —", OHLC_PAINTS[2], Point::new(128.0, 37.0)),
+            ("C 103", OHLC_PAINTS[3], Point::new(168.0, 37.0)),
+        ],
+        "NaN and invalid values render with the locale's missing marker in their own paints"
+    );
+}
+
+#[test]
+fn measured_legend_skips_blank_entries_without_stray_spaces() {
+    let dataset = ohlc_dataset(&[(0, [100.0, f64::NAN, 98.0, 103.0])], Some(&[false]));
+    let sparse = legend_bound(
+        dataset.schema(),
+        &[
+            ("open", "", OHLC_PAINTS[0]),
+            ("high", "H", OHLC_PAINTS[1]),
+            ("low", "", OHLC_PAINTS[2]),
+            ("close", "C", OHLC_PAINTS[3]),
+        ],
+    );
+    let mut harness = LegendHarness::new(dataset, vec![("sparse", sparse)], &[("sparse", b"")]);
+    harness.view.set_locale(Locale {
+        missing: String::new(),
+        ..Locale::default()
+    });
+    let measured = harness.draw_measured(SIZE, &Theme::default(), &TEN_PX);
+    // "100" (30) + 10 -> 68; "H" (10) + 10 -> 88; empty `low` skipped -> "C 103" at 88.
+    assert_eq!(
+        legend_items(&measured),
+        [
+            ("100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H", OHLC_PAINTS[1], Point::new(68.0, 37.0)),
+            ("C 103", OHLC_PAINTS[3], Point::new(88.0, 37.0)),
+        ],
+        "empty label/value combinations emit no blank commands or double spaces"
+    );
+    assert_eq!(
+        legend_items(&harness.draw(SIZE)),
+        [("100 H C 103", OHLC_PAINTS[0], Point::new(28.0, 37.0))],
+        "unmeasured draw joins non-empty pieces without stray spaces"
+    );
+}
+
+#[test]
+fn measured_legend_stacks_multiple_series_and_skips_empty_ones() {
+    let dataset = ohlc_dataset(&[(0, [10.0, 12.0, 9.0, 11.0])], None);
+    let schema = dataset.schema();
+    let ohlc = legend_bound(
+        schema.clone(),
+        &[
+            ("open", "O", OHLC_PAINTS[0]),
+            ("close", "C", OHLC_PAINTS[3]),
+        ],
+    );
+    let empty = legend_bound(schema.clone(), &[]);
+    let pair = legend_bound(
+        schema,
+        &[("high", "H", OHLC_PAINTS[1]), ("low", "L", OHLC_PAINTS[2])],
+    );
+    let mut harness = LegendHarness::new(
+        dataset,
+        vec![("ohlc", ohlc), ("empty", empty), ("pair", pair)],
+        &[
+            ("ohlc", b""),
+            ("empty", b""),
+            ("line", b"close"),
+            ("pair", b""),
+        ],
+    );
+    let measure = FixedMeasure {
+        char_width: 10.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let commands = harness.draw_measured(SIZE, &Theme::default(), &measure);
+    assert_eq!(
+        legend_items(&commands),
+        [
+            ("O 10", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("C 11", OHLC_PAINTS[3], Point::new(78.0, 37.0)),
+            (
+                "close 11",
+                Paint::Token(ColorToken::Line),
+                Point::new(28.0, 51.0)
+            ),
+            ("H 12", OHLC_PAINTS[1], Point::new(28.0, 65.0)),
+            ("L 9", OHLC_PAINTS[2], Point::new(78.0, 65.0)),
+        ],
+        "consecutive series stack on LEGEND_LINE steps and an empty legend takes no line"
+    );
+}
+
+/// Returns `override_advance` for `needle` and 10px/char for every other run.
+struct OverrideMeasure(&'static str, f32);
+
+impl Measure for OverrideMeasure {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test label lengths are short and fit an f32 exactly"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        let advance = if run.content == self.0 {
+            self.1
+        } else {
+            run.content.chars().count() as f32 * 10.0
+        };
+        Metrics {
+            advance,
+            ascent: 9.0,
+            descent: 3.0,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+#[test]
+fn measured_legend_falls_back_on_non_positive_or_non_finite_measure() {
+    let mut harness = ohlc_harness();
+    let theme = Theme::default();
+    let expected = [(
+        "O 100 H 105 L 98 C 103",
+        OHLC_PAINTS[0],
+        Point::new(28.0, 37.0),
+    )];
+    for (case, char_width) in [
+        ("zero", 0.0),
+        ("negative", -4.0),
+        ("nan", f32::NAN),
+        ("infinity", f32::INFINITY),
+    ] {
+        let bad = FixedMeasure {
+            char_width,
+            ascent: 9.0,
+            descent: 3.0,
+        };
+        let commands = harness.draw_measured(SIZE, &theme, &bad);
+        assert_eq!(
+            legend_items(&commands),
+            expected,
+            "{case}: falls back to single text instead of overlapping"
+        );
+    }
+
+    let bad_middle = harness.draw_measured(SIZE, &theme, &OverrideMeasure("H 105", 0.0));
+    assert_eq!(
+        legend_items(&bad_middle),
+        expected,
+        "non-positive interior piece falls back to single text"
+    );
+    let bad_last = harness.draw_measured(SIZE, &theme, &OverrideMeasure("C 103", 0.0));
+    assert_eq!(
+        legend_items(&bad_last),
+        [
+            ("O 100", OHLC_PAINTS[0], Point::new(28.0, 37.0)),
+            ("H 105", OHLC_PAINTS[1], Point::new(88.0, 37.0)),
+            ("L 98", OHLC_PAINTS[2], Point::new(148.0, 37.0)),
+            ("C 103", OHLC_PAINTS[3], Point::new(198.0, 37.0)),
+        ],
+        "last piece width is not required to place earlier pieces"
     );
 }
