@@ -996,6 +996,410 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManife
 pub const achart_abi::manifest::MAX_ID_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub mod achart_abi::palette
+pub enum achart_abi::palette::AskAnswer
+pub achart_abi::palette::AskAnswer::Answer
+pub achart_abi::palette::AskAnswer::Answer::plan: core::option::Option<alloc::vec::Vec<achart_abi::palette::PlanStep>>
+pub achart_abi::palette::AskAnswer::Answer::text: alloc::string::String
+pub achart_abi::palette::AskAnswer::Problem
+pub achart_abi::palette::AskAnswer::Problem::message: alloc::string::String
+pub achart_abi::palette::AskAnswer::Problem::problem: achart_abi::catalog::Problem
+impl achart_abi::palette::AskAnswer
+pub fn achart_abi::palette::AskAnswer::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::palette::AskAnswer::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::palette::PaletteError>
+impl core::clone::Clone for achart_abi::palette::AskAnswer
+pub fn achart_abi::palette::AskAnswer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::AskAnswer
+pub fn achart_abi::palette::AskAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::AskAnswer
+pub fn achart_abi::palette::AskAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::AskAnswer
+impl core::marker::Forget for achart_abi::palette::AskAnswer
+impl core::marker::Freeze for achart_abi::palette::AskAnswer
+impl core::marker::Move for achart_abi::palette::AskAnswer
+impl core::marker::Send for achart_abi::palette::AskAnswer
+impl core::marker::Sync for achart_abi::palette::AskAnswer
+impl core::marker::Unpin for achart_abi::palette::AskAnswer
+impl core::marker::UnsafeUnpin for achart_abi::palette::AskAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::AskAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::AskAnswer
+pub enum achart_abi::palette::PaletteError
+pub achart_abi::palette::PaletteError::AnswerTooLong
+pub achart_abi::palette::PaletteError::ArgumentStringTooLong
+pub achart_abi::palette::PaletteError::ArgumentsTooLarge
+pub achart_abi::palette::PaletteError::ContextSymbolTooLong
+pub achart_abi::palette::PaletteError::ContextTimeframeTooLong
+pub achart_abi::palette::PaletteError::ForbiddenLicence
+pub achart_abi::palette::PaletteError::HintTooLong
+pub achart_abi::palette::PaletteError::InputsTooLarge
+pub achart_abi::palette::PaletteError::InvalidCommandId
+pub achart_abi::palette::PaletteError::InvalidFieldName
+pub achart_abi::palette::PaletteError::InvalidPluginId
+pub achart_abi::palette::PaletteError::InvertedTimeRange
+pub achart_abi::palette::PaletteError::LimitOutOfRange
+pub achart_abi::palette::PaletteError::MessageTooLong
+pub achart_abi::palette::PaletteError::PastTheLimit
+pub achart_abi::palette::PaletteError::QueryTooLong
+pub achart_abi::palette::PaletteError::QuestionOutOfRange
+pub achart_abi::palette::PaletteError::RepeatedNode
+pub achart_abi::palette::PaletteError::RepeatedRowId
+pub achart_abi::palette::PaletteError::RequestTooLarge
+pub achart_abi::palette::PaletteError::RowIdOutOfRange
+pub achart_abi::palette::PaletteError::SymbolOutOfRange
+pub achart_abi::palette::PaletteError::TitleOutOfRange
+pub achart_abi::palette::PaletteError::TooLarge
+pub achart_abi::palette::PaletteError::TooManyContextRows
+pub achart_abi::palette::PaletteError::TooManyPlanSteps
+pub achart_abi::palette::PaletteError::TooManyRows
+pub achart_abi::palette::PaletteError::ValueTooLarge
+impl core::clone::Clone for achart_abi::palette::PaletteError
+pub fn achart_abi::palette::PaletteError::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::PaletteError
+impl core::cmp::PartialEq for achart_abi::palette::PaletteError
+pub fn achart_abi::palette::PaletteError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_abi::palette::PaletteError
+impl core::fmt::Debug for achart_abi::palette::PaletteError
+pub fn achart_abi::palette::PaletteError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::palette::PaletteError
+pub fn achart_abi::palette::PaletteError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::palette::PaletteError
+impl core::marker::StructuralPartialEq for achart_abi::palette::PaletteError
+impl core::marker::Forget for achart_abi::palette::PaletteError
+impl core::marker::Freeze for achart_abi::palette::PaletteError
+impl core::marker::Move for achart_abi::palette::PaletteError
+impl core::marker::Send for achart_abi::palette::PaletteError
+impl core::marker::Sync for achart_abi::palette::PaletteError
+impl core::marker::Unpin for achart_abi::palette::PaletteError
+impl core::marker::UnsafeUnpin for achart_abi::palette::PaletteError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::PaletteError
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::PaletteError
+pub enum achart_abi::palette::PanePlace
+pub achart_abi::palette::PanePlace::New
+pub achart_abi::palette::PanePlace::Price
+impl core::clone::Clone for achart_abi::palette::PanePlace
+pub fn achart_abi::palette::PanePlace::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::PanePlace
+impl core::cmp::PartialEq for achart_abi::palette::PanePlace
+pub fn achart_abi::palette::PanePlace::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::PanePlace
+pub fn achart_abi::palette::PanePlace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::palette::PanePlace
+pub fn achart_abi::palette::PanePlace::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::palette::PanePlace
+impl core::marker::StructuralPartialEq for achart_abi::palette::PanePlace
+impl core::marker::Forget for achart_abi::palette::PanePlace
+impl core::marker::Freeze for achart_abi::palette::PanePlace
+impl core::marker::Move for achart_abi::palette::PanePlace
+impl core::marker::Send for achart_abi::palette::PanePlace
+impl core::marker::Sync for achart_abi::palette::PanePlace
+impl core::marker::Unpin for achart_abi::palette::PanePlace
+impl core::marker::UnsafeUnpin for achart_abi::palette::PanePlace
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::PanePlace
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::PanePlace
+pub enum achart_abi::palette::PlanStep
+pub achart_abi::palette::PlanStep::Add
+pub achart_abi::palette::PlanStep::Add::inputs: achart_core::settings::Settings
+pub achart_abi::palette::PlanStep::Add::place: achart_abi::palette::PanePlace
+pub achart_abi::palette::PlanStep::Add::plugin: alloc::string::String
+pub achart_abi::palette::PlanStep::Command
+pub achart_abi::palette::PlanStep::Command::arguments: core::option::Option<achart_core::settings::Settings>
+pub achart_abi::palette::PlanStep::Command::command: alloc::string::String
+pub achart_abi::palette::PlanStep::Set
+pub achart_abi::palette::PlanStep::Set::field: alloc::string::String
+pub achart_abi::palette::PlanStep::Set::node: u64
+pub achart_abi::palette::PlanStep::Set::value: achart_core::settings::Setting
+impl core::clone::Clone for achart_abi::palette::PlanStep
+pub fn achart_abi::palette::PlanStep::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::PlanStep
+pub fn achart_abi::palette::PlanStep::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::PlanStep
+pub fn achart_abi::palette::PlanStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::PlanStep
+impl core::marker::Forget for achart_abi::palette::PlanStep
+impl core::marker::Freeze for achart_abi::palette::PlanStep
+impl core::marker::Move for achart_abi::palette::PlanStep
+impl core::marker::Send for achart_abi::palette::PlanStep
+impl core::marker::Sync for achart_abi::palette::PlanStep
+impl core::marker::Unpin for achart_abi::palette::PlanStep
+impl core::marker::UnsafeUnpin for achart_abi::palette::PlanStep
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::PlanStep
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::PlanStep
+pub enum achart_abi::palette::Problem
+pub achart_abi::palette::Problem::Denied
+pub achart_abi::palette::Problem::Failed
+pub achart_abi::palette::Problem::Unavailable
+impl core::clone::Clone for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::catalog::Problem
+impl core::cmp::PartialEq for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::catalog::Problem
+pub fn achart_abi::catalog::Problem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::catalog::Problem
+impl core::marker::StructuralPartialEq for achart_abi::catalog::Problem
+impl core::marker::Forget for achart_abi::catalog::Problem
+impl core::marker::Freeze for achart_abi::catalog::Problem
+impl core::marker::Move for achart_abi::catalog::Problem
+impl core::marker::Send for achart_abi::catalog::Problem
+impl core::marker::Sync for achart_abi::catalog::Problem
+impl core::marker::Unpin for achart_abi::catalog::Problem
+impl core::marker::UnsafeUnpin for achart_abi::catalog::Problem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::catalog::Problem
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::catalog::Problem
+pub enum achart_abi::palette::RowAction
+pub achart_abi::palette::RowAction::Command
+pub achart_abi::palette::RowAction::Command::arguments: core::option::Option<achart_core::settings::Settings>
+pub achart_abi::palette::RowAction::Command::command: alloc::string::String
+pub achart_abi::palette::RowAction::Symbol(alloc::string::String)
+impl core::clone::Clone for achart_abi::palette::RowAction
+pub fn achart_abi::palette::RowAction::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::RowAction
+pub fn achart_abi::palette::RowAction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::RowAction
+pub fn achart_abi::palette::RowAction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::RowAction
+impl core::marker::Forget for achart_abi::palette::RowAction
+impl core::marker::Freeze for achart_abi::palette::RowAction
+impl core::marker::Move for achart_abi::palette::RowAction
+impl core::marker::Send for achart_abi::palette::RowAction
+impl core::marker::Sync for achart_abi::palette::RowAction
+impl core::marker::Unpin for achart_abi::palette::RowAction
+impl core::marker::UnsafeUnpin for achart_abi::palette::RowAction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::RowAction
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::RowAction
+pub enum achart_abi::palette::Scope
+pub achart_abi::palette::Scope::Add
+pub achart_abi::palette::Scope::Ask
+pub achart_abi::palette::Scope::Commands
+pub achart_abi::palette::Scope::Settings
+pub achart_abi::palette::Scope::Symbols
+pub achart_abi::palette::Scope::Workspaces
+impl achart_abi::palette::Scope
+pub const achart_abi::palette::Scope::ALL: [Self; 6]
+pub const fn achart_abi::palette::Scope::code(self) -> u8
+pub const fn achart_abi::palette::Scope::from_code(u64) -> core::option::Option<Self>
+pub const fn achart_abi::palette::Scope::from_prefix(char) -> core::option::Option<Self>
+pub const fn achart_abi::palette::Scope::prefix(self) -> char
+impl core::clone::Clone for achart_abi::palette::Scope
+pub fn achart_abi::palette::Scope::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::Scope
+impl core::cmp::PartialEq for achart_abi::palette::Scope
+pub fn achart_abi::palette::Scope::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::Scope
+pub fn achart_abi::palette::Scope::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_abi::palette::Scope
+pub fn achart_abi::palette::Scope::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_abi::palette::Scope
+impl core::marker::StructuralPartialEq for achart_abi::palette::Scope
+impl core::marker::Forget for achart_abi::palette::Scope
+impl core::marker::Freeze for achart_abi::palette::Scope
+impl core::marker::Move for achart_abi::palette::Scope
+impl core::marker::Send for achart_abi::palette::Scope
+impl core::marker::Sync for achart_abi::palette::Scope
+impl core::marker::Unpin for achart_abi::palette::Scope
+impl core::marker::UnsafeUnpin for achart_abi::palette::Scope
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::Scope
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::Scope
+pub enum achart_abi::palette::SearchAnswer
+pub achart_abi::palette::SearchAnswer::Problem
+pub achart_abi::palette::SearchAnswer::Problem::message: alloc::string::String
+pub achart_abi::palette::SearchAnswer::Problem::problem: achart_abi::catalog::Problem
+pub achart_abi::palette::SearchAnswer::Rows(alloc::vec::Vec<achart_abi::palette::Row>)
+impl achart_abi::palette::SearchAnswer
+pub fn achart_abi::palette::SearchAnswer::check_limit(&self, &achart_abi::palette::SearchRequest) -> core::result::Result<(), achart_abi::palette::PaletteError>
+pub fn achart_abi::palette::SearchAnswer::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::palette::SearchAnswer::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::palette::PaletteError>
+impl core::clone::Clone for achart_abi::palette::SearchAnswer
+pub fn achart_abi::palette::SearchAnswer::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::SearchAnswer
+pub fn achart_abi::palette::SearchAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::SearchAnswer
+pub fn achart_abi::palette::SearchAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::SearchAnswer
+impl core::marker::Forget for achart_abi::palette::SearchAnswer
+impl core::marker::Freeze for achart_abi::palette::SearchAnswer
+impl core::marker::Move for achart_abi::palette::SearchAnswer
+impl core::marker::Send for achart_abi::palette::SearchAnswer
+impl core::marker::Sync for achart_abi::palette::SearchAnswer
+impl core::marker::Unpin for achart_abi::palette::SearchAnswer
+impl core::marker::UnsafeUnpin for achart_abi::palette::SearchAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::SearchAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::SearchAnswer
+pub struct achart_abi::palette::AskRequest
+pub achart_abi::palette::AskRequest::context: core::option::Option<achart_abi::palette::ChartContext>
+pub achart_abi::palette::AskRequest::question: alloc::string::String
+pub achart_abi::palette::AskRequest::thread: u64
+impl achart_abi::palette::AskRequest
+pub fn achart_abi::palette::AskRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::palette::AskRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::palette::PaletteError>
+impl core::clone::Clone for achart_abi::palette::AskRequest
+pub fn achart_abi::palette::AskRequest::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::AskRequest
+pub fn achart_abi::palette::AskRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::AskRequest
+pub fn achart_abi::palette::AskRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::AskRequest
+impl core::marker::Forget for achart_abi::palette::AskRequest
+impl core::marker::Freeze for achart_abi::palette::AskRequest
+impl core::marker::Move for achart_abi::palette::AskRequest
+impl core::marker::Send for achart_abi::palette::AskRequest
+impl core::marker::Sync for achart_abi::palette::AskRequest
+impl core::marker::Unpin for achart_abi::palette::AskRequest
+impl core::marker::UnsafeUnpin for achart_abi::palette::AskRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::AskRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::AskRequest
+pub struct achart_abi::palette::ChartContext
+pub achart_abi::palette::ChartContext::nodes: alloc::vec::Vec<achart_abi::palette::ContextNode>
+pub achart_abi::palette::ChartContext::rows: core::option::Option<achart_core::dataset::Dataset>
+pub achart_abi::palette::ChartContext::symbol: alloc::string::String
+pub achart_abi::palette::ChartContext::timeframe: alloc::string::String
+pub achart_abi::palette::ChartContext::visible: core::option::Option<achart_abi::palette::TimeRange>
+impl core::clone::Clone for achart_abi::palette::ChartContext
+pub fn achart_abi::palette::ChartContext::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::ChartContext
+pub fn achart_abi::palette::ChartContext::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::ChartContext
+pub fn achart_abi::palette::ChartContext::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::ChartContext
+impl core::marker::Forget for achart_abi::palette::ChartContext
+impl core::marker::Freeze for achart_abi::palette::ChartContext
+impl core::marker::Move for achart_abi::palette::ChartContext
+impl core::marker::Send for achart_abi::palette::ChartContext
+impl core::marker::Sync for achart_abi::palette::ChartContext
+impl core::marker::Unpin for achart_abi::palette::ChartContext
+impl core::marker::UnsafeUnpin for achart_abi::palette::ChartContext
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::ChartContext
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::ChartContext
+pub struct achart_abi::palette::ContextNode
+pub achart_abi::palette::ContextNode::inputs: core::option::Option<achart_core::settings::Settings>
+pub achart_abi::palette::ContextNode::name: alloc::string::String
+pub achart_abi::palette::ContextNode::node: u64
+pub achart_abi::palette::ContextNode::plugin: alloc::string::String
+impl core::clone::Clone for achart_abi::palette::ContextNode
+pub fn achart_abi::palette::ContextNode::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::ContextNode
+pub fn achart_abi::palette::ContextNode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::ContextNode
+pub fn achart_abi::palette::ContextNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::ContextNode
+impl core::marker::Forget for achart_abi::palette::ContextNode
+impl core::marker::Freeze for achart_abi::palette::ContextNode
+impl core::marker::Move for achart_abi::palette::ContextNode
+impl core::marker::Send for achart_abi::palette::ContextNode
+impl core::marker::Sync for achart_abi::palette::ContextNode
+impl core::marker::Unpin for achart_abi::palette::ContextNode
+impl core::marker::UnsafeUnpin for achart_abi::palette::ContextNode
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::ContextNode
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::ContextNode
+pub struct achart_abi::palette::Declaration
+pub achart_abi::palette::Declaration::ask: core::option::Option<&'static str>
+pub achart_abi::palette::Declaration::palette: bool
+pub achart_abi::palette::Declaration::search: core::option::Option<&'static str>
+impl core::clone::Clone for achart_abi::palette::Declaration
+pub fn achart_abi::palette::Declaration::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::Declaration
+impl core::cmp::PartialEq for achart_abi::palette::Declaration
+pub fn achart_abi::palette::Declaration::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::Declaration
+pub fn achart_abi::palette::Declaration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::palette::Declaration
+impl core::marker::StructuralPartialEq for achart_abi::palette::Declaration
+impl core::marker::Forget for achart_abi::palette::Declaration
+impl core::marker::Freeze for achart_abi::palette::Declaration
+impl core::marker::Move for achart_abi::palette::Declaration
+impl core::marker::Send for achart_abi::palette::Declaration
+impl core::marker::Sync for achart_abi::palette::Declaration
+impl core::marker::Unpin for achart_abi::palette::Declaration
+impl core::marker::UnsafeUnpin for achart_abi::palette::Declaration
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::Declaration
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::Declaration
+pub struct achart_abi::palette::Row
+pub achart_abi::palette::Row::action: achart_abi::palette::RowAction
+pub achart_abi::palette::Row::hint: alloc::string::String
+pub achart_abi::palette::Row::id: alloc::string::String
+pub achart_abi::palette::Row::title: alloc::string::String
+impl core::clone::Clone for achart_abi::palette::Row
+pub fn achart_abi::palette::Row::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_abi::palette::Row
+pub fn achart_abi::palette::Row::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::Row
+pub fn achart_abi::palette::Row::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::Row
+impl core::marker::Forget for achart_abi::palette::Row
+impl core::marker::Freeze for achart_abi::palette::Row
+impl core::marker::Move for achart_abi::palette::Row
+impl core::marker::Send for achart_abi::palette::Row
+impl core::marker::Sync for achart_abi::palette::Row
+impl core::marker::Unpin for achart_abi::palette::Row
+impl core::marker::UnsafeUnpin for achart_abi::palette::Row
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::Row
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::Row
+pub struct achart_abi::palette::SearchRequest
+pub achart_abi::palette::SearchRequest::limit: u32
+pub achart_abi::palette::SearchRequest::query: alloc::string::String
+pub achart_abi::palette::SearchRequest::scope: core::option::Option<achart_abi::palette::Scope>
+impl achart_abi::palette::SearchRequest
+pub fn achart_abi::palette::SearchRequest::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::palette::SearchRequest::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::palette::PaletteError>
+impl core::clone::Clone for achart_abi::palette::SearchRequest
+pub fn achart_abi::palette::SearchRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::SearchRequest
+impl core::cmp::PartialEq for achart_abi::palette::SearchRequest
+pub fn achart_abi::palette::SearchRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::SearchRequest
+pub fn achart_abi::palette::SearchRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::palette::SearchRequest
+impl core::marker::Forget for achart_abi::palette::SearchRequest
+impl core::marker::Freeze for achart_abi::palette::SearchRequest
+impl core::marker::Move for achart_abi::palette::SearchRequest
+impl core::marker::Send for achart_abi::palette::SearchRequest
+impl core::marker::Sync for achart_abi::palette::SearchRequest
+impl core::marker::Unpin for achart_abi::palette::SearchRequest
+impl core::marker::UnsafeUnpin for achart_abi::palette::SearchRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::SearchRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::SearchRequest
+pub struct achart_abi::palette::TimeRange
+pub achart_abi::palette::TimeRange::end: achart_core::column::Timestamp
+pub achart_abi::palette::TimeRange::start: achart_core::column::Timestamp
+impl core::clone::Clone for achart_abi::palette::TimeRange
+pub fn achart_abi::palette::TimeRange::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::palette::TimeRange
+impl core::cmp::PartialEq for achart_abi::palette::TimeRange
+pub fn achart_abi::palette::TimeRange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::palette::TimeRange
+pub fn achart_abi::palette::TimeRange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::palette::TimeRange
+impl core::marker::StructuralPartialEq for achart_abi::palette::TimeRange
+impl core::marker::Forget for achart_abi::palette::TimeRange
+impl core::marker::Freeze for achart_abi::palette::TimeRange
+impl core::marker::Move for achart_abi::palette::TimeRange
+impl core::marker::Send for achart_abi::palette::TimeRange
+impl core::marker::Sync for achart_abi::palette::TimeRange
+impl core::marker::Unpin for achart_abi::palette::TimeRange
+impl core::marker::UnsafeUnpin for achart_abi::palette::TimeRange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::palette::TimeRange
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::palette::TimeRange
+pub const achart_abi::palette::ASK_SERVICE: &str
+pub const achart_abi::palette::ASK_VERSION: &str
+pub const achart_abi::palette::MAX_ANSWER_BYTES: usize
+pub const achart_abi::palette::MAX_ARGUMENTS_BYTES: usize
+pub const achart_abi::palette::MAX_ARGUMENT_STR_BYTES: usize
+pub const achart_abi::palette::MAX_ASK_REQUEST_BYTES: usize
+pub const achart_abi::palette::MAX_CONTEXT_ROWS: usize
+pub const achart_abi::palette::MAX_HINT_BYTES: usize
+pub const achart_abi::palette::MAX_MESSAGE_BYTES: usize
+pub const achart_abi::palette::MAX_PLAN_STEPS: usize
+pub const achart_abi::palette::MAX_QUERY_BYTES: usize
+pub const achart_abi::palette::MAX_QUESTION_BYTES: usize
+pub const achart_abi::palette::MAX_ROW_ID_BYTES: usize
+pub const achart_abi::palette::MAX_SEARCH_ROWS: u32
+pub const achart_abi::palette::MAX_SET_VALUE_BYTES: usize
+pub const achart_abi::palette::MAX_SYMBOL_BYTES: usize
+pub const achart_abi::palette::MAX_TIMEFRAME_BYTES: usize
+pub const achart_abi::palette::MAX_TITLE_BYTES: usize
+pub const achart_abi::palette::SEARCH_SERVICE: &str
+pub const achart_abi::palette::SEARCH_VERSION: &str
+pub const fn achart_abi::palette::check_declaration(achart_abi::palette::Declaration) -> core::result::Result<(), &'static str>
 pub mod achart_abi::panel
 pub enum achart_abi::panel::Cursor
 pub achart_abi::panel::Cursor::Arrow
@@ -2702,6 +3106,9 @@ pub achart_abi::Request::Init::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::InitCatalog
 pub achart_abi::Request::InitCatalog::abi_version: u32
 pub achart_abi::Request::InitCatalog::settings: alloc::vec::Vec<u8>
+pub achart_abi::Request::InitPalette
+pub achart_abi::Request::InitPalette::abi_version: u32
+pub achart_abi::Request::InitPalette::settings: alloc::vec::Vec<u8>
 pub achart_abi::Request::OutputsFor
 pub achart_abi::Request::OutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
 pub achart_abi::Request::Update
@@ -3206,5 +3613,6 @@ pub fn achart_abi::encode_draw_series(&[u8], &achart_view::frame::Frame) -> core
 pub fn achart_abi::encode_feed<C: core::convert::AsRef<[achart_core::change::Change]>>(&[C]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init(&[u8], core::option::Option<achart_abi::manifest::Orders>) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_init_catalog(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
+pub fn achart_abi::encode_init_palette(&[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_outputs_for(&[achart_core::schema::Schema]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>
 pub fn achart_abi::encode_update(&mut achart_core::graph::Context<'_>, &[&[achart_core::change::Change]], &[achart_abi::CallResult]) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

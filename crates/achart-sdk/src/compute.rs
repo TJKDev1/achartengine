@@ -128,6 +128,7 @@ impl<N: ?Sized + Node> NodeState<N> {
                 abi_version,
                 settings,
             } => self.init_catalog(abi_version, &settings),
+            Request::InitPalette { .. } => Err("the plugin has no palette provider".into()),
             Request::Create { .. } | Request::Drag { .. } | Request::Draw { .. } => {
                 Err("a compute plugin doesn't answer the tool messages".into())
             }

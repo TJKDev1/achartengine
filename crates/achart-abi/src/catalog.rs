@@ -69,7 +69,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::read::{self, Reader};
-use crate::services::Version;
+use crate::services::compatible;
 use crate::settings::{Settings, read_settings, write_settings};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -132,15 +132,6 @@ pub const fn check_declaration(declaration: Declaration) -> Result<(), &'static 
         }
         (None, false) => Ok(()),
     }
-}
-
-/// Whether a caret range on `ours`, the SDK's [`VERSION`], takes `version`, and the other way
-/// round: the same major version, and below 1.0 the same minor.
-const fn compatible(version: &str, ours: &str) -> bool {
-    let (Some(provided), Some(ours)) = (Version::parse(version), Version::parse(ours)) else {
-        return false;
-    };
-    provided.major == ours.major && (ours.major > 0 || provided.minor == ours.minor)
 }
 
 /// Defines a limit and the rules that name it, from one literal, so a rule's text can't drift
@@ -342,13 +333,14 @@ pub enum TimeUnit {
     Months,
 }
 
-/// Why a catalog couldn't list its entries, which says what the app can offer the user.
+/// Why a catalog or palette provider couldn't answer, which says what the app can offer the user
+/// (ADR 0067, ADR 0075).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Problem {
-    /// The host refused a call the listing needs, such as a `net` host or a secret the user
+    /// The host refused a call the answer needs, such as a `net` host or a secret the user
     /// didn't grant or enter. The app offers to review the plugin's grants.
     Denied,
-    /// The server the source lists from can't be reached or turned the request away for now.
+    /// The server the provider talks to can't be reached or turned the request away for now.
     /// The app offers to try again.
     Unavailable,
     /// Anything else.
@@ -778,7 +770,7 @@ impl TimeUnit {
 }
 
 impl Problem {
-    const fn code(self) -> u64 {
+    pub(crate) const fn code(self) -> u64 {
         match self {
             Self::Denied => 0,
             Self::Unavailable => 1,
@@ -786,7 +778,7 @@ impl Problem {
         }
     }
 
-    fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         const EXPECTED: &str = "a problem: 0 to 2";
         let at = reader.at();
         let code = reader.uint(EXPECTED)?;

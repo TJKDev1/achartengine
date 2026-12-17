@@ -104,6 +104,8 @@ pub use achart_abi::commands::{
 };
 /// The types of a plugin's manifest, which [`read_manifest`] returns (ADR 0012).
 pub use achart_abi::manifest;
+/// The `palette.search` and `palette.ask` contracts a palette provider serves (ADR 0075).
+pub use achart_abi::palette;
 /// The panel messages and their values (ADR 0063), by the name the SDK gives them too.
 pub use achart_abi::panel;
 /// The services a plugin provides and needs, which [`read_services`] returns (ADR 0046).

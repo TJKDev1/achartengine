@@ -3,7 +3,10 @@
 use achart_abi::panel::{
     Cursor, Event, Handled, PanelRequest, PanelResponse, ThemeValues, View, Viewed,
 };
-use achart_abi::{Request, Response, Settings, SettingsCodec, encode_init, encode_init_catalog};
+use achart_abi::{
+    Request, Response, Settings, SettingsCodec, encode_init, encode_init_catalog,
+    encode_init_palette,
+};
 use achart_core::{Change, Context, Input, Node, NodeError, Rng, Schema, Timestamp};
 use achart_draw::input::TextEvent;
 use achart_draw::text::{Measure, Metrics, Run};
@@ -258,6 +261,12 @@ fn a_panel_answers_no_other_role_and_has_no_catalog() {
     assert_eq!(
         Response::decode(&plugin.answer(&catalog)).unwrap(),
         Response::Error("the plugin has no catalog".into())
+    );
+    let palette = encode_init_palette(&[0x80]).unwrap();
+    assert_eq!(
+        Response::decode(&plugin.answer(&palette)).unwrap(),
+        Response::Error("the plugin has no palette provider".into()),
+        "no palette provider"
     );
     let bind = Request::Bind {
         settings: Vec::new(),

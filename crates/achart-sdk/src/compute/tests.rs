@@ -1,7 +1,7 @@
 use achart_abi::manifest::Orders;
 use achart_abi::{
     ABI_VERSION, CallResult, Request, Response, Settings, SettingsCodec, encode_init,
-    encode_init_catalog, encode_outputs_for, encode_update,
+    encode_init_catalog, encode_init_palette, encode_outputs_for, encode_update,
 };
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -614,6 +614,16 @@ fn a_catalog_has_no_orders_grant() {
     let spot = init_catalog(&Settings::new().with("market", "spot"));
     answer(&mut plugin, &spot);
     assert_eq!(crate::host::orders(), None, "after InitCatalog");
+}
+
+#[test]
+fn a_compute_plugin_without_a_palette_provider_refuses_init_palette() {
+    let mut plugin = ComputePlugin::new(make);
+    assert_eq!(
+        answer(&mut plugin, &encode_init_palette(&[0x80]).unwrap()),
+        error("the plugin has no palette provider"),
+        "InitPalette without a palette provider"
+    );
 }
 
 #[test]

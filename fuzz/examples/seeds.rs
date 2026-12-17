@@ -122,6 +122,10 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
             achart_abi::encode_init_catalog(&sma_settings().encode()?)?,
         ),
         (
+            "init_palette",
+            achart_abi::encode_init_palette(&sma_settings().encode()?)?,
+        ),
+        (
             "create",
             achart_abi::encode_create(Point::new(12.5, 40.0), &linear_frame()?)?,
         ),

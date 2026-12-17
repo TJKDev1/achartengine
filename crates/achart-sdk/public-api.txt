@@ -8,6 +8,7 @@ pub use achart_sdk::SettingsCodec
 pub use achart_sdk::catalog
 pub use achart_sdk::core
 pub use achart_sdk::draw
+pub use achart_sdk::palette
 pub use achart_sdk::panel
 pub use achart_sdk::series
 pub use achart_sdk::shell

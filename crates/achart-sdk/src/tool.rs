@@ -43,6 +43,7 @@ fn answer(tool: &dyn Tool, request: Request) -> Result<Response, String> {
         | Request::Update { .. }
         | Request::OutputsFor { .. }
         | Request::InitCatalog { .. }
+        | Request::InitPalette { .. }
         | Request::Bind { .. }
         | Request::Feed { .. }
         | Request::DrawSeries { .. } => {

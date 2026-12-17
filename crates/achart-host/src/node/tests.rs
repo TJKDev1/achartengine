@@ -420,7 +420,8 @@ fn an_update_carries_the_results_that_arrived_once() {
             | Request::Bind { .. }
             | Request::Feed { .. }
             | Request::DrawSeries { .. }
-            | Request::InitCatalog { .. } => None,
+            | Request::InitCatalog { .. }
+            | Request::InitPalette { .. } => None,
         })
         .collect();
     assert_eq!(
@@ -621,21 +622,7 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
         }
         update_at_time_7(&mut node, &mut rng, &orders(&[1, 2, 3]), &[change]).unwrap();
     }
-    let sent: Vec<Vec<Change>> = requests(&node)
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. }
-            | Request::OutputsFor { .. }
-            | Request::Create { .. }
-            | Request::Drag { .. }
-            | Request::Draw { .. }
-            | Request::Bind { .. }
-            | Request::Feed { .. }
-            | Request::DrawSeries { .. }
-            | Request::InitCatalog { .. } => None,
-        })
-        .collect();
+    let sent = sent_inputs(requests(&node));
     assert_eq!(
         sent,
         [
@@ -798,7 +785,11 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
         graph.step(Timestamp(step)).unwrap();
     }
     assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
-    requests(&broker.borrow())
+    sent_inputs(requests(&broker.borrow()))
+}
+
+fn sent_inputs(requests: Vec<Request>) -> Vec<Vec<Change>> {
+    requests
         .into_iter()
         .filter_map(|request| match request {
             Request::Update { mut inputs, .. } => inputs.pop(),
@@ -810,7 +801,8 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
             | Request::Bind { .. }
             | Request::Feed { .. }
             | Request::DrawSeries { .. }
-            | Request::InitCatalog { .. } => None,
+            | Request::InitCatalog { .. }
+            | Request::InitPalette { .. } => None,
         })
         .collect()
 }
@@ -1342,21 +1334,7 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
     graph.step(Timestamp(1)).unwrap();
     graph.wake(source);
     graph.step(Timestamp(2)).unwrap();
-    let sent: Vec<Vec<Change>> = requests(&broker.borrow())
-        .into_iter()
-        .filter_map(|request| match request {
-            Request::Update { mut inputs, .. } => inputs.pop(),
-            Request::Init { .. }
-            | Request::OutputsFor { .. }
-            | Request::Create { .. }
-            | Request::Drag { .. }
-            | Request::Draw { .. }
-            | Request::Bind { .. }
-            | Request::Feed { .. }
-            | Request::DrawSeries { .. }
-            | Request::InitCatalog { .. } => None,
-        })
-        .collect();
+    let sent = sent_inputs(requests(&broker.borrow()));
     assert_eq!(
         sent,
         [
