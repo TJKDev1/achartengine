@@ -377,10 +377,7 @@ fn app_commands() -> Result<Commands, String> {
     Ok(Commands {
         commands: commands
             .iter()
-            .map(|&(id, title, _)| achart_host::Command {
-                id: id.into(),
-                title: title.into(),
-            })
+            .map(|&(id, title, _)| achart_host::Command::new(id, title))
             .collect(),
         keybindings,
         menu: Vec::new(),

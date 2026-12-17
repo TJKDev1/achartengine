@@ -2,13 +2,17 @@ use achart_abi::commands::{
     ChartPoint, Invocation, MenuContext, StaticCommand, StaticCommands, StaticMenuEntry,
 };
 use achart_abi::manifest::{Manifest, Permission, Role};
+use achart_abi::settings_schema::{
+    InvalidSetting, InvalidSettings, Problem, StaticField, StaticGroup, StaticSettingsSchema,
+};
 use achart_abi::{
-    CallResult, CallValue, Commands, ErrorKind, HostError, HostRequest, HostResponse,
+    CallResult, CallValue, Commands, ErrorKind, HostError, HostRequest, HostResponse, Settings,
 };
 use achart_core::{Licence, Timestamp};
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::error::Error as _;
 
 use super::{HostServices, Logs};
 use crate::bus::deliver_all;
@@ -22,27 +26,32 @@ use crate::{
 const MARKER: &str = "test.marker";
 const OTHER: &str = "test.other";
 
-/// What a marker offers: `mark`, in a chart's menu, and `clear`.
+const MARK_AT_PARAMS: StaticSettingsSchema = StaticSettingsSchema {
+    groups: &[StaticGroup {
+        label: "Mark",
+        fields: &[
+            StaticField::int("period", "Period", 20, 1..=500, 1),
+            StaticField::text("label", "Label", "default"),
+        ],
+    }],
+};
+
+/// What a marker offers: `mark` (in a chart's menu, no parameters), `clear` (no parameters),
+/// and `mark-at` (with parameters).
 fn marker_commands() -> Commands {
-    StaticCommands {
+    const MARKER_COMMANDS: StaticCommands = StaticCommands {
         commands: &[
-            StaticCommand {
-                id: "mark",
-                title: "Mark",
-            },
-            StaticCommand {
-                id: "clear",
-                title: "Clear",
-            },
+            StaticCommand::new("mark", "Mark"),
+            StaticCommand::new("clear", "Clear"),
+            StaticCommand::new("mark-at", "Mark at").with_parameters(MARK_AT_PARAMS),
         ],
         keybindings: &[],
         menu: &[StaticMenuEntry {
             context: MenuContext::Chart,
             command: "mark",
         }],
-    }
-    .to_commands()
-    .unwrap()
+    };
+    MARKER_COMMANDS.to_commands().unwrap()
 }
 
 /// A node of `plugin` offering `commands`, granted `permissions`, on `bus` if there is one,
@@ -108,6 +117,18 @@ fn invocation(command: &str, point: Option<(i64, f64)>) -> Invocation {
             time: Timestamp(time),
             price,
         }),
+        arguments: None,
+    }
+}
+
+fn invocation_with_arguments(
+    command: &str,
+    point: Option<(i64, f64)>,
+    arguments: Settings,
+) -> Invocation {
+    Invocation {
+        arguments: Some(arguments),
+        ..invocation(command, point)
     }
 }
 
@@ -469,11 +490,187 @@ fn a_plugin_that_offers_commands_is_journaled() {
 fn invoke_errors_say_why() {
     assert_eq!(
         InvokeError::UnknownCommand.to_string(),
-        "the plugin offers no such command"
+        "the plugin offers no such command",
+        "unknown command message"
+    );
+    assert!(
+        InvokeError::UnknownCommand.source().is_none(),
+        "unknown command has no source"
     );
     assert_eq!(
+        InvokeError::UnexpectedArguments.to_string(),
+        "the command takes no arguments",
+        "unexpected arguments message"
+    );
+    assert!(
+        InvokeError::UnexpectedArguments.source().is_none(),
+        "unexpected arguments has no source"
+    );
+    let invalid = InvalidSettings {
+        invalid: vec![InvalidSetting {
+            name: "period".into(),
+            problem: Problem::Missing,
+        }],
+    };
+    let error = InvokeError::InvalidArguments(invalid.clone());
+    assert_eq!(
+        error.to_string(),
+        alloc::format!("invalid command arguments: {invalid}"),
+        "invalid arguments message"
+    );
+    assert!(error.source().is_some(), "invalid arguments exposes source");
+    assert_eq!(
         InvokeError::Full.to_string(),
-        "the bus holds as many messages as it may until the next delivery"
+        "the bus holds as many messages as it may until the next delivery",
+        "full message"
+    );
+    assert!(InvokeError::Full.source().is_none(), "full has no source");
+}
+
+#[test]
+fn invocations_carry_arguments_only_when_command_declares_parameters() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_node, link) = handling_marker(&bus);
+
+    let valid_args = Settings::new()
+        .with("period", 50_i64)
+        .with("label", "pivot");
+    let with_args = invocation_with_arguments("mark-at", Some((10, 42.5)), valid_args.clone());
+    let without_args = invocation("mark-at", None);
+    bus.invoke(MARKER, &with_args).unwrap();
+    bus.invoke(MARKER, &without_args).unwrap();
+    deliver_all(&bus);
+    let results = link.take_results();
+    assert_eq!(
+        results,
+        [invoked(0, &with_args), invoked(0, &without_args)],
+        "parameterized command receives both 3-field arguments and 2-field chord invocations"
+    );
+    let first_bytes = results[0].outcome.as_ref().unwrap();
+    let second_bytes = results[1].outcome.as_ref().unwrap();
+    assert_eq!(
+        first_bytes.first(),
+        Some(&0x93),
+        "with arguments encodes as 3-element array"
+    );
+    assert_eq!(
+        second_bytes.first(),
+        Some(&0x92),
+        "without arguments encodes as 2-element array"
+    );
+    assert_eq!(
+        Invocation::decode(first_bytes),
+        Ok(with_args),
+        "arguments round-trip across the bus"
+    );
+    assert_eq!(
+        Invocation::decode(second_bytes),
+        Ok(without_args),
+        "no arguments round-trip across the bus"
+    );
+}
+
+#[test]
+fn the_bus_refuses_arguments_for_a_command_without_parameters() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_node, link) = handling_marker(&bus);
+
+    for args in [Settings::new(), Settings::new().with("period", 20_i64)] {
+        assert_eq!(
+            bus.invoke(
+                MARKER,
+                &invocation_with_arguments("mark", None, args.clone())
+            ),
+            Err(InvokeError::UnexpectedArguments),
+            "invoke refuses arguments on command without parameters"
+        );
+        assert_eq!(
+            bus.invoke_node(
+                MARKER,
+                &link,
+                &invocation_with_arguments("mark", None, args)
+            ),
+            Err(InvokeError::UnexpectedArguments),
+            "invoke_node refuses arguments on command without parameters"
+        );
+    }
+    assert_eq!(
+        bus.invoke(
+            MARKER,
+            &invocation_with_arguments("delete", None, Settings::new())
+        ),
+        Err(InvokeError::UnknownCommand),
+        "unknown command fails before argument check"
+    );
+    deliver_all(&bus);
+    assert!(
+        !link.has_results(),
+        "no refused invocation reaches the node"
+    );
+}
+
+#[test]
+fn the_bus_refuses_invalid_command_arguments() {
+    let bus = Bus::new();
+    bus.install_commands(MARKER, marker_commands());
+    let (_node, link) = handling_marker(&bus);
+
+    let bad_cases = [
+        ("missing all", Settings::new(), "period", Problem::Missing),
+        (
+            "missing one",
+            Settings::new().with("period", 20_i64),
+            "label",
+            Problem::Missing,
+        ),
+        (
+            "unknown field",
+            Settings::new()
+                .with("period", 20_i64)
+                .with("label", "ok")
+                .with("extra", true),
+            "extra",
+            Problem::Unknown,
+        ),
+        (
+            "wrong type",
+            Settings::new().with("period", "20").with("label", "ok"),
+            "period",
+            Problem::WrongType {
+                expected: "an integer",
+            },
+        ),
+        (
+            "out of range",
+            Settings::new().with("period", 501_i64).with("label", "ok"),
+            "period",
+            Problem::IntOutOfRange { min: 1, max: 500 },
+        ),
+    ];
+    for (label, args, field, problem) in bad_cases {
+        let inv = invocation_with_arguments("mark-at", None, args);
+        assert!(
+            matches!(
+                bus.invoke(MARKER, &inv),
+                Err(InvokeError::InvalidArguments(ref invalid))
+                    if invalid.invalid.iter().any(|item| item.name == field && item.problem == problem)
+            ),
+            "{label}: invoke refuses invalid arguments"
+        );
+        assert!(
+            matches!(
+                bus.invoke_node(MARKER, &link, &inv),
+                Err(InvokeError::InvalidArguments(_))
+            ),
+            "{label}: invoke_node refuses invalid arguments"
+        );
+    }
+    deliver_all(&bus);
+    assert!(
+        !link.has_results(),
+        "no refused invocation reaches the node"
     );
 }
 

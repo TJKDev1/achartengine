@@ -12,13 +12,7 @@ fn chord(text: &str) -> Chord {
 /// Commands with the ids in `ids`, each bound to the chord beside it, if any.
 fn commands(ids: &[(&str, Option<&str>)]) -> Commands {
     Commands {
-        commands: ids
-            .iter()
-            .map(|&(id, _)| Command {
-                id: id.into(),
-                title: id.into(),
-            })
-            .collect(),
+        commands: ids.iter().map(|&(id, _)| Command::new(id, id)).collect(),
         keybindings: ids
             .iter()
             .filter_map(|&(id, text)| {

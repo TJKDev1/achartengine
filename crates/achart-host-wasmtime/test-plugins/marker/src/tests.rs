@@ -2,8 +2,8 @@ use achart_host_wasmtime::testing::topics::{
     CROSSHAIR, Crosshair, CrosshairAt, SELECTION, Selected, Selection, TopicMessage,
 };
 use achart_host_wasmtime::testing::{
-    ChartPoint, Invocation, InvokeError, NodeLink, PluginCommands, TestHost, plugin_node_in,
-    read_commands,
+    ChartPoint, CommandFlags, Invocation, InvokeError, NodeLink, PluginCommands, TestHost,
+    plugin_node_in, read_commands,
 };
 use achart_sdk::Settings;
 use achart_sdk::SettingsCodec;
@@ -108,6 +108,15 @@ fn invocation(command: &str, point: Option<(i64, f64)>) -> Invocation {
             time: Timestamp(time),
             price,
         }),
+        arguments: None,
+    }
+}
+
+fn invocation_with_arguments(command: &str, arguments: Settings) -> Invocation {
+    Invocation {
+        command: command.into(),
+        point: None,
+        arguments: Some(arguments),
     }
 }
 
@@ -123,9 +132,21 @@ fn the_app_lists_the_markers_commands() {
     let run = Run::new();
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
     let commands = read_commands(&wasm).unwrap();
-    assert_eq!(commands.commands.len(), 2, "mark and clear");
-    assert_eq!(commands.keybindings.len(), 2);
-    assert_eq!(commands.menu.len(), 2);
+    assert_eq!(commands.commands.len(), 3, "mark, clear and mark-at");
+    assert_eq!(commands.keybindings.len(), 2, "two default bindings");
+    assert_eq!(commands.menu.len(), 2, "two context-menu entries");
+    let mark = commands.command("mark").unwrap();
+    assert_eq!(mark.aliases, ["m"], "mark alias");
+    assert_eq!(mark.keywords, ["crosshair"], "mark keyword");
+    assert_eq!(mark.flags, CommandFlags::NONE, "mark flags");
+    assert!(mark.parameters.is_none(), "mark has no parameters");
+    let mark_at = commands.command("mark-at").unwrap();
+    assert_eq!(mark_at.flags, CommandFlags::SENSITIVE, "mark-at sensitive");
+    assert_eq!(
+        mark_at.parameters.as_ref().unwrap().fields().count(),
+        2,
+        "mark-at has time and price parameters"
+    );
     assert_eq!(
         run.host.bus.commands(),
         [PluginCommands {
@@ -133,6 +154,46 @@ fn the_app_lists_the_markers_commands() {
             commands,
         }],
         "installed when the node was built, as an app does at load"
+    );
+}
+
+#[test]
+fn a_parameterized_command_takes_arguments_or_falls_back_to_defaults() {
+    let mut run = Run::new();
+    let args = Settings::new().with("time", 25_i64).with("price", 99.5_f64);
+    run.host
+        .bus
+        .invoke(ID, &invocation_with_arguments("mark-at", args))
+        .unwrap();
+    run.step();
+    assert_eq!(run.marks(), [(25, 99.5)], "explicit arguments reach plugin");
+
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark-at", None))
+        .unwrap();
+    run.step();
+    assert_eq!(
+        run.marks(),
+        [(0, 0.0), (25, 99.5)],
+        "no arguments falls back to parameter defaults"
+    );
+
+    assert_eq!(
+        run.host
+            .bus
+            .invoke(ID, &invocation_with_arguments("clear", Settings::new())),
+        Err(InvokeError::UnexpectedArguments),
+        "command without parameters refuses arguments"
+    );
+    assert!(
+        matches!(
+            run.host
+                .bus
+                .invoke(ID, &invocation_with_arguments("mark-at", Settings::new())),
+            Err(InvokeError::InvalidArguments(_))
+        ),
+        "missing parameter arguments are refused"
     );
 }
 

@@ -105,7 +105,7 @@
 //! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel, `5` shell; a shell lists no permissions |
 //! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
-//! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
+//! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str] or [id: str, title: str, meta], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
 //! | Init request | `[0, abi_version, settings: bin, orders: bool or nil]` |
 //! | Granted orders, in Init | nil without the `orders` permission, `false` for paper, `true` for live, as the manifest writes them |
 //! | Settings, inside Init's `bin` | `{name: value, ...}`, written with the names in byte order; a value is a bool, integer, f64 or str |

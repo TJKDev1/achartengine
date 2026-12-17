@@ -135,6 +135,16 @@ impl ToSchema for StaticSettingsSchema {
 /// Writes `[1, groups, [], []]`: settings version 1, with no presets or steps.
 pub(super) const fn write_static<const N: usize>(schema: &StaticSettingsSchema) -> ConstWriter<N> {
     let mut writer = ConstWriter::new();
+    write_static_into(&mut writer, schema);
+    writer
+}
+
+/// Writes `[1, groups, [], []]` into `writer`, so a command's parameters schema can be embedded
+/// directly in `achart.commands` (ADR 0075).
+pub(crate) const fn write_static_into<const N: usize>(
+    writer: &mut ConstWriter<N>,
+    schema: &StaticSettingsSchema,
+) {
     writer.array(4);
     writer.uint(1);
     writer.array(schema.groups.len());
@@ -146,14 +156,13 @@ pub(super) const fn write_static<const N: usize>(schema: &StaticSettingsSchema) 
         writer.array(group.fields.len());
         let mut fields = group.fields;
         while let [field, tail @ ..] = fields {
-            write_field(&mut writer, field);
+            write_field(writer, field);
             fields = tail;
         }
         groups = rest;
     }
     writer.array(0);
     writer.array(0);
-    writer
 }
 
 fn to_group(group: StaticGroup) -> Group {
@@ -308,7 +317,7 @@ const fn check_choice(default: &str, options: &[StaticChoice]) -> Result<(), &'s
 }
 
 /// How many fields `groups` have together.
-const fn field_count(groups: &[StaticGroup]) -> usize {
+pub(crate) const fn field_count(groups: &[StaticGroup]) -> usize {
     let mut count: usize = 0;
     let mut rest = groups;
     while let [group, tail @ ..] = rest {

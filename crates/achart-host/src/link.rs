@@ -609,8 +609,8 @@ impl Inbox {
     /// opened (ADR 0052). Invocations come from the app, so they add no licence. They count
     /// against [`MAX_UNREAD_INVOCATIONS`], past which the call fails.
     ///
-    /// The invocation is a declared command's id and a point, so its bytes aren't limited apart
-    /// from that count.
+    /// The invocation is a declared command's id, an optional point and any validated arguments,
+    /// so its bytes aren't limited apart from that count.
     ///
     /// # Errors
     ///

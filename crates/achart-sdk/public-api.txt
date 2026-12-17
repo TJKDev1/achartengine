@@ -16,6 +16,7 @@ pub use achart_sdk::view
 pub mod achart_sdk::commands
 pub use achart_sdk::commands::Chord
 pub use achart_sdk::commands::Command
+pub use achart_sdk::commands::CommandFlags
 pub use achart_sdk::commands::Commands
 pub use achart_sdk::commands::Key
 pub use achart_sdk::commands::Keybinding

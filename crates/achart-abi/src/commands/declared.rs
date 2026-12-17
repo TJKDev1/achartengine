@@ -7,11 +7,15 @@ use achart_draw::input::{Modifiers, NamedKey};
 
 use super::chord::{chord_bits, named_key_tag, primary_fits, valid_character};
 use super::{
-    Chord, ChordKey, Command, Commands, Keybinding, MAX_COMMANDS, MenuContext, MenuEntry,
-    valid_title,
+    Chord, ChordKey, Command, CommandFlags, Commands, Keybinding, MAX_ALIAS_BYTES, MAX_ALIASES,
+    MAX_COMMANDS, MAX_KEYWORD_BYTES, MAX_KEYWORDS, MAX_PARAMETER_FIELDS, MAX_PARAMETERS_BYTES,
+    MenuContext, MenuEntry, valid_len, valid_title,
 };
 use crate::const_write::{ConstWriter, same_str};
 use crate::manifest::valid_id;
+use crate::settings_schema::{
+    StaticSettingsSchema, ToSchema, check_static, field_count, static_len, write_static_into,
+};
 
 /// [`Commands`] as a plugin declares them, which [`StaticCommands::encode`] turns into the
 /// bytes of the plugin's [`SECTION`](super::SECTION) at compile time.
@@ -24,7 +28,7 @@ use crate::manifest::valid_id;
 /// use achart_draw::input::Modifiers;
 ///
 /// const COMMANDS: StaticCommands = StaticCommands {
-///     commands: &[StaticCommand { id: "mark", title: "Mark the crosshair" }],
+///     commands: &[StaticCommand::new("mark", "Mark the crosshair").with_aliases(&["m"])],
 ///     keybindings: &[StaticKeybinding {
 ///         chord: StaticChord {
 ///             modifiers: Modifiers::NONE,
@@ -37,7 +41,7 @@ use crate::manifest::valid_id;
 /// };
 /// assert_eq!(COMMANDS.check(), Ok(()));
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticCommands {
     /// [`Commands::commands`].
     pub commands: &'static [StaticCommand],
@@ -48,12 +52,74 @@ pub struct StaticCommands {
 }
 
 /// A [`Command`] as a plugin declares it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Build one with [`StaticCommand::new`] and its `with_*` methods, or write its fields out.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StaticCommand {
     /// [`Command::id`].
     pub id: &'static str,
     /// [`Command::title`].
     pub title: &'static str,
+    /// [`Command::aliases`].
+    pub aliases: &'static [&'static str],
+    /// [`Command::keywords`].
+    pub keywords: &'static [&'static str],
+    /// [`Command::flags`].
+    pub flags: CommandFlags,
+    /// [`Command::parameters`].
+    pub parameters: Option<StaticSettingsSchema>,
+}
+
+impl StaticCommand {
+    /// A command with no aliases, keywords, flags or parameters.
+    #[must_use]
+    pub const fn new(id: &'static str, title: &'static str) -> Self {
+        Self {
+            id,
+            title,
+            aliases: &[],
+            keywords: &[],
+            flags: CommandFlags::NONE,
+            parameters: None,
+        }
+    }
+
+    /// This command with `aliases`.
+    #[must_use]
+    pub const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// This command with `keywords`.
+    #[must_use]
+    pub const fn with_keywords(mut self, keywords: &'static [&'static str]) -> Self {
+        self.keywords = keywords;
+        self
+    }
+
+    /// This command with `flags`.
+    #[must_use]
+    pub const fn with_flags(mut self, flags: CommandFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+
+    /// This command with `parameters`.
+    #[must_use]
+    pub const fn with_parameters(mut self, parameters: StaticSettingsSchema) -> Self {
+        self.parameters = Some(parameters);
+        self
+    }
+
+    /// Whether the command carries any metadata, so the encoder writes the 3-field form
+    /// `[id, title, meta]` instead of `[id, title]`.
+    const fn has_metadata(&self) -> bool {
+        !self.aliases.is_empty()
+            || !self.keywords.is_empty()
+            || !self.flags.is_empty()
+            || self.parameters.is_some()
+    }
 }
 
 /// A [`Keybinding`] as a plugin declares it.
@@ -107,7 +173,7 @@ impl StaticCommands {
         {
             return Err(
                 "a plugin may declare at most 64 commands, 64 keybindings and 64 menu \
-                        entries",
+                 entries",
             );
         }
         if let Err(message) = self.check_commands() {
@@ -130,6 +196,9 @@ impl StaticCommands {
             }
             if declares(rest, command.id) {
                 return Err("each command may be declared once");
+            }
+            if let Err(message) = check_meta(command) {
+                return Err(message);
             }
             commands = rest;
         }
@@ -197,7 +266,8 @@ impl StaticCommands {
             return Err(message);
         }
         let writer = self.write::<N>();
-        // `check` bounds every str and list far below `u32::MAX`, so `too_large` stays false.
+        // `check` bounds every str, list and parameters schema far below `u32::MAX`, so
+        // `too_large` stays false.
         if writer.len != N {
             return Err("N isn't the commands' encoded length");
         }
@@ -216,6 +286,14 @@ impl StaticCommands {
                 .map(|command| Command {
                     id: command.id.into(),
                     title: command.title.into(),
+                    aliases: command.aliases.iter().map(|&alias| alias.into()).collect(),
+                    keywords: command
+                        .keywords
+                        .iter()
+                        .map(|&keyword| keyword.into())
+                        .collect(),
+                    flags: command.flags,
+                    parameters: command.parameters.map(ToSchema::to_schema),
                 })
                 .collect(),
             keybindings: self
@@ -252,9 +330,16 @@ impl StaticCommands {
         writer.array(self.commands.len());
         let mut commands = self.commands;
         while let [command, rest @ ..] = commands {
-            writer.array(2);
-            writer.str(command.id);
-            writer.str(command.title);
+            if command.has_metadata() {
+                writer.array(3);
+                writer.str(command.id);
+                writer.str(command.title);
+                write_meta(&mut writer, command);
+            } else {
+                writer.array(2);
+                writer.str(command.id);
+                writer.str(command.title);
+            }
             commands = rest;
         }
         writer.array(self.keybindings.len());
@@ -274,6 +359,88 @@ impl StaticCommands {
             menu = rest;
         }
         writer
+    }
+}
+
+const fn check_meta(command: &StaticCommand) -> Result<(), &'static str> {
+    if let Err(message) = check_aliases(command.aliases) {
+        return Err(message);
+    }
+    if let Err(message) = check_keywords(command.keywords) {
+        return Err(message);
+    }
+    if !command.flags.fits() {
+        return Err("a plannable command must be undoable and not sensitive");
+    }
+    if !command.flags.fits_plugin() {
+        return Err("a plugin's command may be neither undoable nor plannable");
+    }
+    if let Some(parameters) = &command.parameters
+        && let Err(message) = check_parameters(parameters)
+    {
+        return Err(message);
+    }
+    Ok(())
+}
+
+const fn check_aliases(aliases: &[&str]) -> Result<(), &'static str> {
+    if aliases.len() > MAX_ALIASES {
+        return Err("a command may have at most 4 aliases");
+    }
+    let mut rest = aliases;
+    while let [alias, tail @ ..] = rest {
+        if !valid_len(alias, MAX_ALIAS_BYTES) {
+            return Err("a command's alias must be 1 to 32 bytes");
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+const fn check_keywords(keywords: &[&str]) -> Result<(), &'static str> {
+    if keywords.len() > MAX_KEYWORDS {
+        return Err("a command may have at most 8 keywords");
+    }
+    let mut rest = keywords;
+    while let [keyword, tail @ ..] = rest {
+        if !valid_len(keyword, MAX_KEYWORD_BYTES) {
+            return Err("a command's keyword must be 1 to 32 bytes");
+        }
+        rest = tail;
+    }
+    Ok(())
+}
+
+const fn check_parameters(parameters: &StaticSettingsSchema) -> Result<(), &'static str> {
+    if field_count(parameters.groups) > MAX_PARAMETER_FIELDS {
+        return Err("a command's parameters may have at most 8 fields");
+    }
+    if let Err(message) = check_static(parameters) {
+        return Err(message);
+    }
+    if static_len(parameters) > MAX_PARAMETERS_BYTES {
+        return Err("a command's parameters may encode to at most 4096 bytes");
+    }
+    Ok(())
+}
+
+const fn write_meta<const N: usize>(writer: &mut ConstWriter<N>, command: &StaticCommand) {
+    writer.array(4);
+    write_strs(writer, command.aliases);
+    write_strs(writer, command.keywords);
+    writer.uint(command.flags.bits());
+    match &command.parameters {
+        Some(parameters) => write_static_into(writer, parameters),
+        None => writer.nil(),
+    }
+}
+
+const fn write_strs<const N: usize>(writer: &mut ConstWriter<N>, values: &[&str]) {
+    writer.array(values.len());
+    let mut rest = values;
+    while let [value, tail @ ..] = rest {
+        writer.str(value);
+        rest = tail;
     }
 }
 

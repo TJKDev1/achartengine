@@ -472,10 +472,25 @@ fn handling_reads_invocations_until_a_failure() {
             time: achart_core::Timestamp(2),
             price: 10.0,
         }),
+        arguments: None,
     };
-    results::arrive(vec![ok(40, &mark)]).unwrap();
-    assert_eq!(commands.next_invocation(), Some(Ok(mark)));
-    assert!(!commands.has_ended());
+    let parameterized = command::Invocation {
+        command: "mark-at".into(),
+        point: None,
+        arguments: Some(achart_abi::Settings::new().with("period", 21_i64)),
+    };
+    results::arrive(vec![ok(40, &mark), ok(40, &parameterized)]).unwrap();
+    assert_eq!(
+        commands.next_invocation(),
+        Some(Ok(mark)),
+        "without arguments"
+    );
+    assert_eq!(
+        commands.next_invocation(),
+        Some(Ok(parameterized)),
+        "with arguments"
+    );
+    assert!(!commands.has_ended(), "handling stays open");
     results::arrive(vec![ok(40, &())]).unwrap();
     assert_eq!(
         commands
@@ -484,8 +499,8 @@ fn handling_reads_invocations_until_a_failure() {
         Some(Err(ErrorKind::Malformed)),
         "one that doesn't decode came from a broken host"
     );
-    assert!(commands.has_ended());
-    assert_eq!(commands.next_invocation(), None);
+    assert!(commands.has_ended(), "malformed invocation ends handling");
+    assert_eq!(commands.next_invocation(), None, "none after end");
 }
 
 #[test]

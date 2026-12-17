@@ -329,6 +329,7 @@ impl Keymap {
                 let invocation = Invocation {
                     command: command.command.clone(),
                     point: None,
+                    arguments: None,
                 };
                 bus.invoke(plugin, &invocation)?;
             }

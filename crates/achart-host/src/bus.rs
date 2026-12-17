@@ -345,8 +345,12 @@ impl Bus {
     ///
     /// # Errors
     ///
-    /// [`InvokeError::UnknownCommand`] if the installed commands of `plugin` don't include the
-    /// invocation's command, and [`InvokeError::Full`] if the bus is full.
+    /// - [`InvokeError::UnknownCommand`] if the installed commands of `plugin` don't include the
+    ///   invocation's command.
+    /// - [`InvokeError::UnexpectedArguments`] if the invocation carries arguments for a command
+    ///   that declares no parameters (ADR 0075).
+    /// - [`InvokeError::InvalidArguments`] if the arguments don't fit the command's parameters.
+    /// - [`InvokeError::Full`] if the bus is full.
     pub fn invoke(&self, plugin: &str, invocation: &Invocation) -> Result<(), InvokeError> {
         self.queue_invocation(plugin, None, invocation)
     }
@@ -373,11 +377,20 @@ impl Bus {
         invocation: &Invocation,
     ) -> Result<(), InvokeError> {
         let mut topics = self.0.borrow_mut();
-        if !topics.commands.offers(plugin, &invocation.command) {
-            return Err(InvokeError::UnknownCommand);
+        let command = topics
+            .commands
+            .command(plugin, &invocation.command)
+            .ok_or(InvokeError::UnknownCommand)?;
+        if let Some(arguments) = &invocation.arguments {
+            let Some(parameters) = &command.parameters else {
+                return Err(InvokeError::UnexpectedArguments);
+            };
+            parameters
+                .check(arguments)
+                .map_err(InvokeError::InvalidArguments)?;
         }
-        // An id is at most 64 bytes, so the invocation is far below `u32::MAX` and this error
-        // can't happen. `Full` stands in for it rather than a variant no caller would see.
+        // An invocation past `u32::MAX` would also exceed `MAX_QUEUED_BUS_BYTES`, so `Full`
+        // covers it rather than adding a variant no caller sees.
         let encoded = invocation
             .encode()
             .map_err(|_too_large| InvokeError::Full)?;
