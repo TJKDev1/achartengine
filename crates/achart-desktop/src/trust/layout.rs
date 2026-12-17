@@ -1,5 +1,5 @@
-//! The layout the trust screens share: a panel with a column of rows that scrolls, over a row
-//! of buttons that doesn't.
+//! The layout the trust screens share: a panel with a pinned heading (carrying the user's trust
+//! mark when set) above a column of rows that scrolls, over a row of buttons that doesn't.
 //!
 //! Each row is a tree of `achart-ui` widgets, laid out with the theme's lengths and its text
 //! measured with the host's shaper (ADR 0063), so text wraps where it really runs out of room
@@ -15,6 +15,7 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_ui::{Area, CheckLook, Checkbox, Gap, Handler, Key, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
+use super::mark::TrustMark;
 use crate::PhysicalSize;
 
 /// The widest a panel gets, in pixels.
@@ -99,13 +100,48 @@ struct Row {
     top: f32,
 }
 
-/// Builds a [`Screen`]: a panel centred in the window, a column that scrolls by `scroll`
-/// pixels, and buttons at the bottom.
+/// A trust mark badge laid out at `(0, 0)` with its geometry for placing a heading beside it.
+struct Badge {
+    laid: Laid,
+    width: f32,
+    /// Where the heading's first line starts vertically so its baseline matches the symbol's.
+    text_top: f32,
+}
+
+/// Draw commands and controls collected while placing a panel's pieces.
+struct Drawn {
+    commands: Vec<Command>,
+    controls: Vec<(ControlId, Rect)>,
+}
+
+impl Drawn {
+    /// Adds `laid`, with its top left corner at `at`.
+    fn place(&mut self, laid: &Laid, at: Point) {
+        self.commands
+            .extend(translated(laid.commands.clone(), at.x, at.y));
+        self.controls
+            .extend(laid.controls.iter().map(|&(id, rect)| {
+                (
+                    id,
+                    Rect {
+                        x: rect.x + at.x,
+                        y: rect.y + at.y,
+                        ..rect
+                    },
+                )
+            }));
+    }
+}
+
+/// Builds a [`Screen`]: a panel centred in the window, a pinned heading (with the user's trust
+/// mark when set), a column that scrolls by `scroll` pixels, and buttons at the bottom.
 pub(crate) struct Panel<'t> {
     theme: &'t Theme,
     lengths: Lengths,
     measure: &'t dyn Measure,
     ui: Ui,
+    /// The user's trust mark, drawn at the start of the pinned heading when set.
+    trust_mark: Option<&'t TrustMark>,
     /// The panel's outside edges, drawn under everything else.
     frame: Rect,
     /// The column's left edge and width.
@@ -115,19 +151,22 @@ pub(crate) struct Panel<'t> {
     top: f32,
     padding: f32,
     scroll: f32,
+    /// The pinned heading row at the top of the panel, with the trust mark if set.
+    header: Option<Laid>,
     rows: Vec<Row>,
-    /// Where the next row starts below the column's top, as if it didn't scroll.
+    /// Where the next row starts below the body's top, as if it didn't scroll.
     next: f32,
 }
 
 impl<'t> Panel<'t> {
     /// A panel in a window of `size`, whose column has scrolled `scroll` pixels down, with
-    /// its text measured by `measure`.
+    /// its text measured by `measure` and optional `trust_mark` shown on its heading.
     pub(crate) fn new(
         theme: &'t Theme,
         measure: &'t dyn Measure,
         size: PhysicalSize<u32>,
         scroll: f32,
+        trust_mark: Option<&'t TrustMark>,
     ) -> Self {
         let padding = theme.length(LengthToken::LargeSpace);
         let frame = panel_rect(theme, size);
@@ -138,12 +177,14 @@ impl<'t> Panel<'t> {
             lengths: Lengths::from_theme(theme),
             measure,
             ui,
+            trust_mark,
             frame,
             left: frame.x + padding,
             width: (frame.width - 2.0 * padding).max(0.0),
             top: frame.y + padding,
             padding,
             scroll: scroll.max(0.0),
+            header: None,
             rows: Vec::new(),
             next: 0.0,
         }
@@ -151,9 +192,22 @@ impl<'t> Panel<'t> {
 
     /// A heading.
     ///
-    /// It is a row of its own, so the trust mark of #365 can stand at its start.
+    /// The first heading is pinned at the top of the panel with the trust mark badge at its
+    /// start when one is set, so the mark stays in view while the body scrolls.
     pub(crate) fn heading(&mut self, text: &str) {
-        self.row(&Widget::styled(text.to_owned(), TextStyle::Heading), 0.0);
+        if self.header.is_some() {
+            self.row(&Widget::styled(text.to_owned(), TextStyle::Heading), 0.0);
+            return;
+        }
+        let laid = match self.trust_mark {
+            Some(mark) => self.heading_with_mark(mark, text),
+            None => self.lay(
+                &Widget::styled(text.to_owned(), TextStyle::Heading),
+                self.width,
+                &[],
+            ),
+        };
+        self.header = Some(laid);
     }
 
     /// A paragraph, wrapped to the column's width.
@@ -221,11 +275,18 @@ impl<'t> Panel<'t> {
     }
 
     fn finish_with(mut self, buttons: &[ButtonSpec<'_>], scrolls: bool) -> Screen {
+        if self.header.is_none()
+            && let Some(mark) = self.trust_mark
+        {
+            self.header = Some(self.mark_badge(mark).laid);
+        }
         let footer = self.footer(buttons);
         let (footer_top, bottom) = self.edges(&footer);
-        let column = bottom - self.top;
+        let (body_top, header_fits) = self.header_layout(bottom);
+        let column = bottom - body_top;
         let too_small = footer.buttons.overflows
             || footer_top < self.top
+            || !header_fits
             || self
                 .rows
                 .iter()
@@ -236,47 +297,176 @@ impl<'t> Panel<'t> {
         }
         let max_scroll = (self.next - column).max(0.0);
         let scroll = self.scroll.min(max_scroll);
-        let mut commands = vec![
-            fill(self.frame, ColorToken::Surface1),
-            outline(self.frame, ColorToken::Border),
-        ];
-        let mut controls = Vec::new();
+        let mut drawn = Drawn {
+            commands: vec![
+                fill(self.frame, ColorToken::Surface1),
+                outline(self.frame, ColorToken::Border),
+            ],
+            controls: Vec::new(),
+        };
+        if let Some(header) = &self.header {
+            drawn.place(header, Point::new(self.left, self.top));
+        }
         for row in &self.rows {
-            let top = self.top + row.top - scroll;
+            let top = body_top + row.top - scroll;
             // A row any of which is scrolled out of view isn't drawn.
-            if top + SLACK >= self.top && top + row.laid.height <= bottom + SLACK {
-                place(
-                    &row.laid,
-                    Point::new(self.left, top),
-                    &mut commands,
-                    &mut controls,
-                );
+            if top + SLACK >= body_top && top + row.laid.height <= bottom + SLACK {
+                drawn.place(&row.laid, Point::new(self.left, top));
             }
         }
-        let note = (scroll < max_scroll).then(|| self.note());
-        if let Some(note) = &note {
-            place(
-                note,
-                Point::new(self.left, footer_top),
-                &mut commands,
-                &mut controls,
-            );
+        if scroll < max_scroll {
+            let note = self.note();
+            drawn.place(&note, Point::new(self.left, footer_top));
         }
         let buttons_top = footer_top + footer.height - footer.buttons.height;
-        place(
-            &footer.buttons,
-            Point::new(self.left, buttons_top),
-            &mut commands,
-            &mut controls,
-        );
+        drawn.place(&footer.buttons, Point::new(self.left, buttons_top));
         Screen {
-            commands,
-            controls: controls
+            commands: drawn.commands,
+            controls: drawn
+                .controls
                 .into_iter()
                 .map(|(id, rect)| control(id, rect))
                 .collect(),
             max_scroll,
         }
+    }
+
+    /// Where the scrollable body starts below any pinned header, and whether the header fits
+    /// horizontally and above `bottom`.
+    fn header_layout(&self, bottom: f32) -> (f32, bool) {
+        let Some(header) = &self.header else {
+            return (self.top, true);
+        };
+        if header.overflows || header.height > bottom - self.top {
+            return (bottom, false);
+        }
+        let gap = if self.rows.is_empty() {
+            0.0
+        } else {
+            self.theme.length(LengthToken::SmallSpace)
+        };
+        (self.top + header.height + gap, true)
+    }
+
+    /// A trust mark badge laid out at `(0, 0)`: a rectangle filled in the mark's colour,
+    /// outlined in `color.border` so it stays distinct from `color.surface-1` in every theme,
+    /// with the symbol centred inside in a high-contrast ink.
+    fn mark_badge(&self, mark: &TrustMark) -> Badge {
+        let size = self.theme.length(LengthToken::TextLg);
+        let pad_x = self.theme.length(LengthToken::SmallSpace);
+        let metrics = self.measure.measure(&Run {
+            content: mark.symbol(),
+            size,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Strong.into(),
+        });
+        let line = metrics.height().max(size);
+        let height = line + pad_x;
+        let width = (metrics.advance + 2.0 * pad_x).max(height);
+        let rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        };
+        let text_top = (height - metrics.height()) / 2.0;
+        let text_x = (width - metrics.advance) / 2.0;
+        let commands = vec![
+            Command::FillRects {
+                color: Paint::Color(mark.color()),
+                rects: vec![rect],
+            },
+            Command::StrokeRects {
+                stroke: Stroke {
+                    color: Paint::Token(ColorToken::Border),
+                    width: Length::Token(LengthToken::ThinLineWidth),
+                    dash: Dash::SOLID,
+                },
+                rects: vec![rect],
+            },
+            Command::Text {
+                origin: Point::new(text_x, text_top + metrics.ascent),
+                content: mark.symbol().to_owned(),
+                size: Length::Pixels(size),
+                color: Paint::Color(mark.ink(self.theme)),
+                font: FontToken::Ui.into(),
+                weight: WeightToken::Strong.into(),
+            },
+        ];
+        Badge {
+            laid: Laid {
+                commands,
+                controls: Vec::new(),
+                height,
+                overflows: width > self.width + SLACK,
+            },
+            width,
+            text_top,
+        }
+    }
+
+    /// A heading with `mark`'s badge at its start, separated by `space.medium`, with the
+    /// heading text wrapping inside the remaining column width.
+    fn heading_with_mark(&mut self, mark: &TrustMark, text: &str) -> Laid {
+        let mut badge = self.mark_badge(mark);
+        let gap = self.theme.length(LengthToken::MediumSpace);
+        let heading_x = badge.width + gap;
+        let heading_width = self.width - heading_x;
+        if heading_width <= 0.0 {
+            badge.laid.overflows = true;
+            return badge.laid;
+        }
+        let heading = self.lay(
+            &Widget::styled(text.to_owned(), TextStyle::Heading),
+            heading_width,
+            &[],
+        );
+        // `badge` fits whenever `heading_width > 0`, so only the heading can overflow.
+        let overflows = heading.overflows || self.text_overflows(&heading.commands, heading_width);
+        let mut commands = badge.laid.commands;
+        commands.extend(translated(heading.commands, heading_x, badge.text_top));
+        Laid {
+            commands,
+            controls: Vec::new(),
+            height: badge.laid.height.max(badge.text_top + heading.height),
+            overflows,
+        }
+    }
+
+    /// Whether any text run in `commands` reaches past `width` (beyond [`SLACK`]), catching a
+    /// glyph wider than a narrow slot that `achart-ui`'s wrapper must still emit.
+    fn text_overflows(&self, commands: &[Command], width: f32) -> bool {
+        commands.iter().any(|command| match command {
+            Command::Text {
+                origin,
+                content,
+                size,
+                font,
+                weight,
+                ..
+            } => {
+                let pixels = match size {
+                    Length::Pixels(pixels) => *pixels,
+                    Length::Token(token) => self.theme.length(*token),
+                };
+                let advance = self
+                    .measure
+                    .measure(&Run {
+                        content,
+                        size: pixels,
+                        font: *font,
+                        weight: *weight,
+                    })
+                    .advance;
+                origin.x + advance > width + SLACK
+            }
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Clip { .. } => false,
+        })
     }
 
     /// Where `footer` starts, and where the column above it ends.
@@ -322,19 +512,16 @@ impl<'t> Panel<'t> {
     fn too_small_screen(mut self) -> Screen {
         // As wide as any window, so the note stays on one line.
         let laid = self.lay(&Widget::text(TOO_SMALL), ONE_LINE, &[]);
-        let mut commands = vec![
-            fill(self.frame, ColorToken::Surface1),
-            outline(self.frame, ColorToken::Border),
-        ];
-        let mut controls = Vec::new();
-        place(
-            &laid,
-            Point::new(self.frame.x, self.frame.y),
-            &mut commands,
-            &mut controls,
-        );
+        let mut drawn = Drawn {
+            commands: vec![
+                fill(self.frame, ColorToken::Surface1),
+                outline(self.frame, ColorToken::Border),
+            ],
+            controls: Vec::new(),
+        };
+        drawn.place(&laid, Point::new(self.frame.x, self.frame.y));
         Screen {
-            commands,
+            commands: drawn.commands,
             controls: Vec::new(),
             max_scroll: 0.0,
         }
@@ -496,26 +683,6 @@ fn shifted(laid: Laid, indent: f32) -> Laid {
             .collect(),
         ..laid
     }
-}
-
-/// Adds `laid`, with its top left corner at `at`, to the screen's commands and controls.
-fn place(
-    laid: &Laid,
-    at: Point,
-    commands: &mut Vec<Command>,
-    controls: &mut Vec<(ControlId, Rect)>,
-) {
-    commands.extend(translated(laid.commands.clone(), at.x, at.y));
-    controls.extend(laid.controls.iter().map(|&(id, rect)| {
-        (
-            id,
-            Rect {
-                x: rect.x + at.x,
-                y: rect.y + at.y,
-                ..rect
-            },
-        )
-    }));
 }
 
 /// Calls `each` on `node` and every node inside it.

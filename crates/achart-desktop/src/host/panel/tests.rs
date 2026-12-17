@@ -6,13 +6,13 @@ use achart_abi::{Settings, SettingsCodec};
 use achart_core::{NodeDescription, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{Button, Input, PointerAction, PointerEvent};
 use achart_draw::theme::{FontToken, Layer, LengthToken, Mode, Theme, Token, Value, WeightToken};
-use achart_draw::{Point, input::Modifiers};
+use achart_draw::{Color, Point, input::Modifiers};
 use achart_host::read_manifest;
 
 use super::{PanelFrame, PanelTheme, ViewCache, ViewWatch, WatchState};
 use crate::host::tests::{add, host, no_settings, wasm};
 use crate::tests::empty_folder;
-use crate::{DesktopError, Host, StackError};
+use crate::{DesktopError, Host, StackError, TrustMark};
 
 fn view(width: f32, focused: bool) -> View {
     View {
@@ -404,4 +404,37 @@ fn only_a_loaded_panel_plugin_opens_as_a_panel() {
     assert_eq!(host.panel_title(counter), None, "not a panel");
     assert!(!host.panel_failed(counter));
     assert!(host.meter(counter).is_some(), "a plugin node's meter");
+}
+
+#[test]
+fn setting_a_trust_mark_never_triggers_or_changes_panel_theme_or_view_messages() {
+    let (mut host, window) = panel_host("panel-trust-boundary");
+    let node = host.add_panel("test.panel", no_settings(), window).unwrap();
+    let theme = Theme::new(Mode::Dark);
+    let before = PanelTheme::of(&theme, host.measure_generation());
+    assert_eq!(
+        frame(&mut host, node, &theme, 300.0).unwrap(),
+        "Clicks",
+        "initial panel view succeeds"
+    );
+    assert_eq!(
+        messages(&host, node),
+        [1, 1, 0],
+        "panel received one Theme and one View"
+    );
+
+    let mark = TrustMark::new("◆", Color::rgb(0x0d, 0x94, 0x88)).unwrap();
+    host.set_trust_mark(Some(mark));
+    let after = PanelTheme::of(&theme, host.measure_generation());
+    assert_eq!(after, before, "PanelTheme carries no trust mark");
+    assert_eq!(
+        frame(&mut host, node, &theme, 300.0).unwrap(),
+        "Clicks",
+        "cached view stays valid"
+    );
+    assert_eq!(
+        messages(&host, node),
+        [0, 0, 0],
+        "changing the trust mark sends no Theme or View to panels"
+    );
 }

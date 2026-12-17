@@ -4,6 +4,7 @@ use std::path::Path;
 
 use achart_abi::Settings;
 use achart_core::{ColumnValues, Dataset, NodeDescription, NodeId, Timestamp};
+use achart_draw::Color;
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Invocation, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
@@ -14,6 +15,7 @@ use crate::DesktopError;
 use crate::install::fixtures::COMMANDS;
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
+use crate::trust::TrustMark;
 
 /// The test plugin or plugin `package`, built for wasm32.
 pub(crate) fn wasm(package: &str) -> Vec<u8> {
@@ -497,4 +499,52 @@ fn the_event_loop_hears_the_networks_wake() {
         rings.try_recv().is_ok(),
         "the wake the host hands out is the network's"
     );
+}
+
+#[test]
+fn host_keeps_trust_mark_out_of_workspaces_and_plugin_surfaces() {
+    let folder = empty_folder("host-trust-mark");
+    let workspace = folder.join("workspace");
+    let mut host = host(&folder);
+    assert_eq!(host.trust_mark(), None, "unset by default");
+
+    let mark = TrustMark::new("◆", Color::rgb(0x0d, 0x94, 0x88)).unwrap();
+    host.set_trust_mark(Some(mark.clone()));
+    assert_eq!(host.trust_mark(), Some(&mark), "stored on host");
+
+    // Trust mark must never leak into workspace.json, logs, bus, or settings schemas.
+    host.save_workspace(&workspace, &[]).unwrap();
+    let saved = fs::read_to_string(workspace.join(crate::WORKSPACE_FILE)).unwrap();
+    assert!(
+        !saved.contains(mark.symbol()),
+        "workspace.json never stores the trust mark symbol"
+    );
+    assert!(
+        !saved.contains("0d9488"),
+        "workspace.json never stores the trust mark colour"
+    );
+    assert!(
+        host.logs().take().is_empty(),
+        "setting the trust mark logs nothing"
+    );
+    assert!(
+        host.settings_schemas().next().is_none(),
+        "no settings schema exposes the trust mark"
+    );
+    assert!(
+        !format!("{host:?}").contains(mark.symbol()),
+        "Host Debug output doesn't leak the trust mark symbol"
+    );
+
+    // Reopening a workspace doesn't overwrite or clear the host's trust mark.
+    let _opened = host.open_workspace(&workspace).unwrap();
+    assert_eq!(
+        host.trust_mark(),
+        Some(&mark),
+        "opening a workspace leaves the host's trust mark intact"
+    );
+
+    host.set_trust_mark(None);
+    assert_eq!(host.trust_mark(), None, "cleared with None");
+    fs::remove_dir_all(&folder).unwrap();
 }

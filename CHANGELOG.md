@@ -869,6 +869,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `AskRequest`/`ChartContext`/`ContextNode`/`TimeRange`/`AskAnswer`/`PlanStep`/`PanePlace`,
   `Declaration`/`check_declaration`, every contract limit enforced on both encode and decode,
   and `encode_init_palette` for `Request::InitPalette` (#494, ADR 0075).
+- **desktop:** `TrustMark` (with `TrustMark::new`, `TrustMark::from_oklch`, `TrustMark::ink` and
+  `TrustMarkError`) holds the user's symbol and opaque colour, kept on `Host` via
+  `Host::set_trust_mark` and `Host::trust_mark` outside every plugin-facing API and workspace
+  file. `PermissionPrompt` and `PluginManager` accept it with `with_trust_mark` and
+  `set_trust_mark`, and their shared `trust` layout pins a framed badge at the start of every
+  trust screen's heading with WCAG AA ink contrast in both light and dark themes (#365, ADR
+  0064).
 
 ### Changed
 

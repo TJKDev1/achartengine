@@ -1,15 +1,18 @@
-use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     WheelDelta, WheelEvent,
 };
-use achart_draw::theme::Theme;
+use achart_draw::theme::{Mode, Theme};
+use achart_draw::{Color, Oklch, Point};
 use achart_host::manifest::{Orders, Permission};
 use achart_host::{Dependent, Needed, VersionRange};
 use achart_view::ControlId;
 
 use super::super::describe::describe;
-use super::super::layout::tests::{all_tokens, center_of, measure, texts};
+use super::super::layout::tests::{
+    all_tokens, assert_draws_trust_mark, center_of, measure, outside_the_column, texts,
+};
+use super::super::mark::TrustMark;
 use super::{
     CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager, REMOVE_ANYWAY,
     RowState, row_ids,
@@ -346,9 +349,14 @@ fn escape_goes_back_only_from_asking() {
 fn a_long_list_scrolls() {
     let theme = Theme::default();
     let small = PhysicalSize::new(500, 300);
-    let rows: Vec<Listed> = (0..6)
-        .map(|_| listed(&encoded!(FEED_1), Some(Vec::new()), None))
-        .collect();
+    let rows = vec![
+        listed(&encoded!(PLAIN), Some(Vec::new()), None),
+        listed(&encoded!(FEED_1), Some(Vec::new()), None),
+        listed(&encoded!(FEED_2), Some(Vec::new()), None),
+        listed(&encoded!(TRADER), Some(Vec::new()), None),
+        listed(&encoded!(FEED_1), Some(Vec::new()), None),
+        listed(&encoded!(PLAIN), Some(Vec::new()), None),
+    ];
     let mut manager = PluginManager::new(&rows);
     let wheel = Input::Wheel(WheelEvent {
         point: Point::new(10.0, 10.0),
@@ -396,4 +404,154 @@ fn another_key_while_asking_does_nothing() {
         matches!(manager.stage(), ManagerStage::ConfirmRemove { .. }),
         "still asking"
     );
+}
+
+#[test]
+fn trust_mark_draws_on_list_and_removal_confirmation_in_light_and_dark_themes() {
+    let mark = TrustMark::from_oklch(
+        "◆",
+        Oklch {
+            lightness: 0.72,
+            chroma: 0.16,
+            hue: 75.0,
+            alpha: 1.0,
+        },
+    )
+    .unwrap();
+    let mut manager = four_rows().with_trust_mark(Some(mark.clone()));
+    assert_eq!(manager.trust_mark(), Some(&mark), "getter returns the mark");
+
+    for (theme, mode) in [
+        (Theme::new(Mode::Light), "light"),
+        (Theme::new(Mode::Dark), "dark"),
+    ] {
+        let list = manager.draw(&theme, window(), measure());
+        assert_draws_trust_mark(&list, &mark, &theme, &format!("list {mode}"));
+        assert_eq!(
+            outside_the_column(&list, &theme, measure()),
+            [],
+            "list {mode} stays inside column"
+        );
+        let shown = texts(&list);
+        assert_eq!(shown.first(), Some(&"◆"), "list {mode}: mark first");
+        assert_eq!(
+            shown.get(1),
+            Some(&"Plugins"),
+            "list {mode}: heading follows"
+        );
+    }
+
+    manager.confirm_removal("test.plain", &[dependent("test.a")]);
+    for (theme, mode) in [
+        (Theme::new(Mode::Light), "light"),
+        (Theme::new(Mode::Dark), "dark"),
+    ] {
+        let confirm = manager.draw(&theme, window(), measure());
+        assert_draws_trust_mark(&confirm, &mark, &theme, &format!("confirm remove {mode}"));
+        assert_eq!(
+            outside_the_column(&confirm, &theme, measure()),
+            [],
+            "confirm remove {mode} stays inside column"
+        );
+        let shown = texts(&confirm);
+        assert_eq!(shown.first(), Some(&"◆"), "confirm {mode}: mark first");
+        assert_eq!(
+            shown.get(1),
+            Some(&"Remove test.plain?"),
+            "confirm {mode}: heading follows"
+        );
+    }
+
+    // Clearing the mark restores all-token drawing with no empty gap.
+    manager.set_trust_mark(None);
+    assert_eq!(manager.trust_mark(), None, "cleared");
+    let plain = manager.draw(&Theme::new(Mode::Dark), window(), measure());
+    assert!(all_tokens(&plain), "without mark every colour is a token");
+    assert_eq!(
+        texts(&plain).first(),
+        Some(&"Remove test.plain?"),
+        "without mark heading is first"
+    );
+}
+
+#[test]
+fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickable() {
+    let theme = Theme::new(Mode::Dark);
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let small = PhysicalSize::new(500, 300);
+    let mut rows: Vec<Listed> = (0..5)
+        .map(|_| listed(&encoded!(FEED_1), Some(Vec::new()), None))
+        .collect();
+    rows.push(listed(&encoded!(PLAIN), Some(Vec::new()), None));
+    let mut manager = PluginManager::new(&rows).with_trust_mark(Some(mark.clone()));
+    let wheel = Input::Wheel(WheelEvent {
+        point: Point::new(10.0, 10.0),
+        delta: WheelDelta::Lines { x: 0.0, y: -100.0 },
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        manager.input(&wheel, &theme, small, measure()).redraw,
+        "list scrolls with trust mark"
+    );
+    let bottom = manager.draw(&theme, small, measure());
+    assert_draws_trust_mark(&bottom, &mark, &theme, "scrolled manager");
+    assert_eq!(
+        outside_the_column(&bottom, &theme, measure()),
+        [],
+        "scrolled manager stays inside column"
+    );
+    let (last_review, last_remove) = row_ids(5);
+    let review_point = center_of(&bottom, last_review);
+    assert_eq!(
+        manager.input(&press(review_point), &theme, small, measure()),
+        request(ManagerRequest::Review("test.plain".into())),
+        "scrolled row review button hits accurately with pinned trust mark"
+    );
+    let remove_point = center_of(&bottom, last_remove);
+    assert_eq!(
+        manager.input(&press(remove_point), &theme, small, measure()),
+        request(ManagerRequest::Remove("test.plain".into())),
+        "scrolled row remove button hits accurately with pinned trust mark"
+    );
+    assert_eq!(
+        manager.input(&press(center_of(&bottom, CLOSE)), &theme, small, measure()),
+        request(ManagerRequest::Close),
+        "close clicked with mark on scrolled manager"
+    );
+}
+
+#[test]
+fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_windows() {
+    let theme = Theme::new(Mode::Dark);
+    let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
+    let mut clickable = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)])
+        .with_trust_mark(Some(mark.clone()));
+    let (review, remove) = row_ids(0);
+    assert_eq!(
+        click(&mut clickable, review),
+        request(ManagerRequest::Review("test.plain".into())),
+        "review clicked with mark"
+    );
+    assert_eq!(
+        click(&mut clickable, remove),
+        request(ManagerRequest::Remove("test.plain".into())),
+        "remove clicked with mark"
+    );
+    assert_eq!(
+        click(&mut clickable, CLOSE),
+        request(ManagerRequest::Close),
+        "close clicked with mark"
+    );
+
+    let tiny = PluginManager::new(&[]).with_trust_mark(Some(mark)).draw(
+        &theme,
+        PhysicalSize::new(100, 100),
+        measure(),
+    );
+    assert_eq!(
+        texts(&tiny),
+        ["Make the window larger to see this"],
+        "tiny window shows only resize note"
+    );
+    assert!(tiny.controls.is_empty(), "tiny window has no controls");
 }

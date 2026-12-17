@@ -3,14 +3,16 @@ use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
     WheelDelta, WheelEvent,
 };
-use achart_draw::theme::ColorToken;
-use achart_draw::theme::Theme;
-use achart_draw::{Command, Paint, Point};
+use achart_draw::theme::{ColorToken, Mode, Theme};
+use achart_draw::{Color, Command, Oklch, Paint, Point};
 use achart_host::Grants;
 use achart_host::manifest::{Orders, Permission};
 use achart_view::ControlId;
 
-use super::super::layout::tests::{all_tokens, center_of, measure, texts};
+use super::super::layout::tests::{
+    all_tokens, assert_draws_trust_mark, center_of, measure, outside_the_column, texts,
+};
+use super::super::mark::TrustMark;
 use super::{
     APPROVE, BACK, CONFIRM_LIVE, Choice, Decision, PAPER_ONLY, PermissionPrompt, PromptStage,
     Purpose, REFUSE, toggle_id,
@@ -847,7 +849,7 @@ fn a_long_name_and_many_permissions_stay_inside_the_panel_at_every_scroll() {
     loop {
         let screen = prompt.draw(&theme, small, measure());
         assert_eq!(
-            super::super::layout::tests::outside_the_column(&screen, &theme, measure()),
+            outside_the_column(&screen, &theme, measure()),
             [],
             "no line reaches past the column"
         );
@@ -883,4 +885,132 @@ fn a_long_name_and_many_permissions_stay_inside_the_panel_at_every_scroll() {
         shown.contains("paper only"),
         "the end shows live orders: {shown}"
     );
+}
+
+#[test]
+fn trust_mark_draws_on_review_and_live_confirmation_in_light_and_dark_themes() {
+    let mark = TrustMark::from_oklch(
+        "◆",
+        Oklch {
+            lightness: 0.62,
+            chroma: 0.15,
+            hue: 160.0,
+            alpha: 1.0,
+        },
+    )
+    .unwrap();
+    let check_modes = |prompt: &PermissionPrompt, heading: &str, stage: &str| {
+        for (theme, mode) in [
+            (Theme::new(Mode::Light), "light"),
+            (Theme::new(Mode::Dark), "dark"),
+        ] {
+            let screen = prompt.draw(&theme, window(), measure());
+            assert_draws_trust_mark(&screen, &mark, &theme, &format!("{stage} {mode}"));
+            assert_eq!(
+                outside_the_column(&screen, &theme, measure()),
+                [],
+                "{stage} {mode} stays inside column"
+            );
+            let shown = texts(&screen);
+            assert_eq!(shown.first(), Some(&"◆"), "{stage} {mode}: mark first");
+            assert_eq!(shown.get(1), Some(&heading), "{stage} {mode}: heading");
+        }
+    };
+    let mut prompt = fresh(&encoded!(TRADER)).with_trust_mark(Some(mark.clone()));
+    assert_eq!(prompt.trust_mark(), Some(&mark), "getter returns the mark");
+    prompt.choose(0, Choice::Allow);
+    check_modes(&prompt, "Install test.trader 2.0.0?", "review");
+
+    prompt.approve();
+    assert_eq!(
+        prompt.stage(),
+        &PromptStage::ConfirmLive,
+        "reached live confirmation"
+    );
+    check_modes(
+        &prompt,
+        "Allow test.trader to trade with real money?",
+        "confirm live",
+    );
+
+    // Clearing the mark removes the badge and restores all-token drawing.
+    prompt.set_trust_mark(None);
+    assert_eq!(prompt.trust_mark(), None, "cleared");
+    let plain = prompt.draw(&Theme::new(Mode::Light), window(), measure());
+    assert!(all_tokens(&plain), "without mark every colour is a token");
+    assert_eq!(
+        texts(&plain).first(),
+        Some(&"Allow test.trader to trade with real money?"),
+        "without mark heading is first"
+    );
+}
+
+#[test]
+fn trust_mark_on_prompt_keeps_controls_clickable_stays_pinned_and_handles_small_windows() {
+    let theme = Theme::new(Mode::Light);
+    let mark = TrustMark::new("★", Color::rgb(0xe8, 0x9b, 0x2d)).unwrap();
+    let small = PhysicalSize::new(520, 420);
+    let mut prompt = fresh(&encoded!(SPRAWLING)).with_trust_mark(Some(mark.clone()));
+
+    // Scroll all the way to the bottom and verify the mark stays visible and inside bounds.
+    let wheel = Input::Wheel(WheelEvent {
+        point: Point::new(10.0, 10.0),
+        delta: WheelDelta::Lines { x: 0.0, y: -100.0 },
+        modifiers: Modifiers::default(),
+    });
+    assert!(
+        prompt.input(&wheel, &theme, small, measure()),
+        "long list scrolls with trust mark"
+    );
+    let bottom = prompt.draw(&theme, small, measure());
+    assert_draws_trust_mark(&bottom, &mark, &theme, "scrolled sprawling prompt");
+    assert_eq!(
+        outside_the_column(&bottom, &theme, measure()),
+        [],
+        "stays inside column when scrolled"
+    );
+    let last_index = prompt.items().len() - 1;
+    let last_toggle = center_of(&bottom, toggle_id(last_index));
+    assert!(
+        prompt.input(&press(last_toggle), &theme, small, measure()),
+        "scrolled toggle hits accurately with pinned trust mark"
+    );
+    assert_eq!(
+        prompt.items().last().map(|item| item.choice),
+        Some(Choice::Refuse),
+        "clicking scrolled bottom permission toggled it from PaperOnly to Refuse"
+    );
+
+    // Click a visible toggle at the top and approve live orders cleanly.
+    let mut trader = fresh(&encoded!(TRADER)).with_trust_mark(Some(mark.clone()));
+    assert!(click(&mut trader, toggle_id(0)), "toggle clicked");
+    assert!(click(&mut trader, toggle_id(0)), "toggled to Allow");
+    assert_eq!(choices(&trader), [Choice::Allow], "live allowed");
+    let review = trader.draw(&theme, window(), measure());
+    let install_center = center_of(&review, APPROVE);
+    assert!(click(&mut trader, APPROVE), "approve opens live confirm");
+    let confirm = trader.draw(&theme, window(), measure());
+    assert_ne!(
+        confirm.control_at(install_center),
+        Some(CONFIRM_LIVE),
+        "double-click on Install never hits live confirm"
+    );
+    assert!(click(&mut trader, CONFIRM_LIVE), "confirm live clicked");
+    assert!(
+        matches!(trader.decision(), Some(Decision::Approved(_))),
+        "live orders approved"
+    );
+
+    // Tiny window degrades cleanly to the resize note with no controls.
+    let tiny = fresh(&encoded!(TRADER)).with_trust_mark(Some(mark)).draw(
+        &theme,
+        PhysicalSize::new(100, 100),
+        measure(),
+    );
+    assert_eq!(
+        texts(&tiny),
+        ["Make the window larger to see this"],
+        "tiny window shows only resize note"
+    );
+    assert!(tiny.controls.is_empty(), "tiny window has no controls");
 }

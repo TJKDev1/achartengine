@@ -32,9 +32,10 @@
 //!
 //! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
 //! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
-//! a plugin may do and take their answer, drawn with `achart-ui` and the theme's tokens
-//! (ADR 0059, ADR 0063). A [`SettingsScreen`] draws a node's settings form from the stack the
-//! host resolves it from, and turns the user's input into edits of it (ADR 0062).
+//! a plugin may do and take their answer, drawn with `achart-ui` and the theme's tokens, with
+//! the user's [`TrustMark`] pinned at the heading when set (ADR 0059, ADR 0063, ADR 0064). A
+//! [`SettingsScreen`] draws a node's settings form from the stack the host resolves it from,
+//! and turns the user's input into edits of it (ADR 0062).
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
@@ -91,8 +92,8 @@ pub use theme::{
 };
 pub use trust::{
     Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
-    PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, describe,
-    describe_host,
+    PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, TrustMark,
+    TrustMarkError, describe, describe_host,
 };
 pub use window::{
     App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run, run_windows,
