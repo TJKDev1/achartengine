@@ -469,15 +469,22 @@ fn to_js(value: Value) -> JsValue {
         Value::Bool(value) => JsValue::from_bool(value),
         Value::Number(number) => JsValue::from_f64(number),
         Value::Text(text) => JsValue::from(text),
-        Value::List(items) => JsValue::from(items.into_iter().map(to_js).collect::<Vec<_>>()),
+        Value::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(to_js(item));
+            }
+            JsValue::from(out)
+        }
     }
 }
 
 /// `values`, each a number, a string or a boolean, as [`Value`]s; anything else is
 /// [`Value::Null`].
 fn values_of(values: Vec<JsValue>) -> Vec<Value> {
-    let value_of = |value: JsValue| {
-        if let Some(number) = value.as_f64() {
+    let mut out = Vec::with_capacity(values.len());
+    for value in values {
+        let converted = if let Some(number) = value.as_f64() {
             Value::Number(number)
         } else if let Some(text) = value.as_string() {
             Value::Text(text)
@@ -485,9 +492,10 @@ fn values_of(values: Vec<JsValue>) -> Vec<Value> {
             Value::Bool(boolean)
         } else {
             Value::Null
-        }
-    };
-    values.into_iter().map(value_of).collect()
+        };
+        out.push(converted);
+    }
+    out
 }
 
 #[wasm_bindgen]

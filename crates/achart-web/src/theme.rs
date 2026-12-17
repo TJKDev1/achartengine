@@ -146,7 +146,9 @@ impl ThemeLayers {
     /// `reduced_motion`.
     pub(crate) fn theme(&self, mode: Mode, reduced_motion: bool) -> Theme {
         let mut layers = self.builtin.layers();
-        layers.extend(self.layers.iter().cloned());
+        for layer in &self.layers {
+            layers.push(layer.clone());
+        }
         if reduced_motion {
             layers.push(Layer::reduced_motion());
         }

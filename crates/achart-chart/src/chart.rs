@@ -666,20 +666,18 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
-        panes
-            .iter()
-            .zip(spans)
-            .map(|(pane, span)| {
-                let scales = pane_y_scales(reading, pane, span, viewport);
-                let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
-                PreparedPane {
-                    pane,
-                    span,
-                    scales,
-                    axis_ticks,
-                }
-            })
-            .collect()
+        let mut prepared = Vec::with_capacity(panes.len());
+        for (pane, span) in panes.iter().zip(spans) {
+            let scales = pane_y_scales(reading, pane, span, viewport);
+            let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+            prepared.push(PreparedPane {
+                pane,
+                span,
+                scales,
+                axis_ticks,
+            });
+        }
+        prepared
     }
 
     /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
@@ -692,26 +690,27 @@ impl ChartView {
         labels: Option<LabelMeasure<'_>>,
     ) -> Vec<AxisTicks> {
         let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
-        pane.axes
-            .iter()
-            .filter_map(|axis| {
-                if axis.side == AxisSide::Hidden {
-                    return None;
-                }
-                let scale = scale_of(scales, axis.id)?;
-                let format = Self::axis_format(reading, pane.id, axis.id);
-                let ticks = scale
-                    .ticks(target, &self.locale, &format)
-                    .into_iter()
-                    .map(|tick| measure_tick(tick, labels))
-                    .collect();
-                Some(AxisTicks {
-                    side: axis.side,
-                    scale,
-                    ticks,
-                })
-            })
-            .collect()
+        let mut out = Vec::new();
+        for axis in &pane.axes {
+            if axis.side == AxisSide::Hidden {
+                continue;
+            }
+            let Some(scale) = scale_of(scales, axis.id) else {
+                continue;
+            };
+            let format = Self::axis_format(reading, pane.id, axis.id);
+            let raw = scale.ticks(target, &self.locale, &format);
+            let mut ticks = Vec::with_capacity(raw.len());
+            for tick in raw {
+                ticks.push(measure_tick(tick, labels));
+            }
+            out.push(AxisTicks {
+                side: axis.side,
+                scale,
+                ticks,
+            });
+        }
+        out
     }
 
     /// The width reserved on `wanted` side of the plot: [`MARGIN`] without a visible axis on that
@@ -951,13 +950,12 @@ impl ChartView {
         };
         let Some(measure) = measure else {
             let y = plot.y.max() as f32 + TIME_LABEL_DROP;
-            return ticks
-                .into_iter()
-                .map(|tick| {
-                    let x = plot.scale.pixel_of(tick.value) as f32;
-                    label(Point::new(x, y), tick.label)
-                })
-                .collect();
+            let mut labels = Vec::with_capacity(ticks.len());
+            for tick in ticks {
+                let x = plot.scale.pixel_of(tick.value) as f32;
+                labels.push(label(Point::new(x, y), tick.label));
+            }
+            return labels;
         };
         let mut labels = Vec::new();
         let mut last_right: Option<f32> = None;

@@ -28,39 +28,36 @@ pub(crate) const LOCALE_FIELDS: usize = 27;
 /// A message for the page if there aren't [`LOCALE_FIELDS`] fields or one doesn't fit.
 pub(crate) fn locale(fields: Vec<String>, pad_day_and_month: bool) -> Result<Locale, String> {
     let found = fields.len();
-    let Ok(fields) = <[String; LOCALE_FIELDS]>::try_from(fields) else {
+    if found != LOCALE_FIELDS {
         return Err(format!("a locale has {LOCALE_FIELDS} fields, not {found}"));
-    };
-    let [
-        decimal,
-        group,
+    }
+    let mut iter = fields.into_iter();
+    let mut next = || iter.next().unwrap_or_default();
+    let decimal_separator = one_char("decimal separator", &next())?;
+    let group_separator = one_char("group separator", &next())?;
+    let grouping = grouping_of(&next())?;
+    let minus_sign = one_char("minus sign", &next())?;
+    let percent_sign = next();
+    let compact_suffixes = [next(), next(), next(), next()];
+    let missing = next();
+    let date_order = date_order_of(&next())?;
+    let date_separator = one_char("date separator", &next())?;
+    let time_separator = one_char("time separator", &next())?;
+    let am = next();
+    let pm = next();
+    let month_names = core::array::from_fn(|_| next());
+    Ok(Locale {
+        decimal_separator,
+        group_separator,
         grouping,
-        minus,
+        minus_sign,
         percent_sign,
-        thousands,
-        millions,
-        billions,
-        trillions,
+        compact_suffixes,
         missing,
         date_order,
         date_separator,
-        time_separator,
-        am,
-        pm,
-        month_names @ ..,
-    ] = fields;
-    Ok(Locale {
-        decimal_separator: one_char("decimal separator", &decimal)?,
-        group_separator: one_char("group separator", &group)?,
-        grouping: grouping_of(&grouping)?,
-        minus_sign: one_char("minus sign", &minus)?,
-        percent_sign,
-        compact_suffixes: [thousands, millions, billions, trillions],
-        missing,
-        date_order: date_order_of(&date_order)?,
-        date_separator: one_char("date separator", &date_separator)?,
         pad_day_and_month,
-        time_separator: one_char("time separator", &time_separator)?,
+        time_separator,
         clock: clock_of(am, pm),
         month_names,
     })

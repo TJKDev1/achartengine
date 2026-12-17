@@ -317,10 +317,12 @@ impl Session {
 
     /// Appends any new series problems from the frame to `events`.
     fn collect_series_errors(&mut self, events: &mut Vec<Event>) {
-        let problems = self.series.take_problems().into_iter();
-        events.extend(
-            problems.map(|problem| Event::Error(format!("{}: {}", problem.series, problem.kind))),
-        );
+        for problem in self.series.take_problems() {
+            events.push(Event::Error(format!(
+                "{}: {}",
+                problem.series, problem.kind
+            )));
+        }
     }
 
     /// Steps the graph at the page's time `now`, or a nanosecond after the last step if that
@@ -330,10 +332,11 @@ impl Session {
         self.last_step = Some(now);
         let failed = self.graph.step(now).err().unwrap_or_default();
         drop(self.graph.take_journal());
-        failed
-            .into_iter()
-            .map(|error| Event::Error(error.to_string()))
-            .collect()
+        let mut events = Vec::with_capacity(failed.len());
+        for error in failed {
+            events.push(Event::Error(error.to_string()));
+        }
+        events
     }
 
     /// Builds the theme again from the layers, mode and motion, and returns its warnings.

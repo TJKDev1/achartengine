@@ -142,8 +142,10 @@ impl Sma {
         column: F64Column<'_>,
     ) -> Result<Dataset, NodeError> {
         let rows = first..self.window_count(column.len());
-        let averages: Vec<Option<f64>> =
-            rows.clone().map(|row| self.average(column, row)).collect();
+        let mut averages = Vec::with_capacity(rows.len());
+        for row in rows.clone() {
+            averages.push(self.average(column, row));
+        }
         let times = self.window_ends(rows, times);
         output("sma", times, &averages, column.meta().derived())
     }
