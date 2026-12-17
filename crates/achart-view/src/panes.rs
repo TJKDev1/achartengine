@@ -381,7 +381,14 @@ impl PaneLayout {
         if min_height > highest {
             return Ok(None);
         }
-        let upper_pixels = (upper.height * pixels_per_height + by).clamp(min_height, highest);
+        let raw = upper.height * pixels_per_height + by;
+        let upper_pixels = if raw < min_height {
+            min_height
+        } else if raw > highest {
+            highest
+        } else {
+            raw
+        };
         let new_upper = upper_pixels / pixels_per_height;
         #[expect(
             clippy::float_cmp,

@@ -244,9 +244,11 @@ fn message(warning: &Warning) -> String {
             minimum,
             ..
         } => format!(
-            "`{}` on `{}` has a contrast of {ratio:.2}, under the {minimum} that WCAG AA asks for",
+            "`{}` on `{}` has a contrast of {}, under the {} that WCAG AA asks for",
             front.name(),
-            back.name()
+            back.name(),
+            crate::error::fixed_f64(*ratio, 2),
+            crate::error::plain_f64(*minimum),
         ),
     }
 }

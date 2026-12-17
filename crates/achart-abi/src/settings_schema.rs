@@ -604,9 +604,11 @@ impl fmt::Display for Problem {
             Self::WrongType { expected } => write!(f, "must be {expected}"),
             Self::IntOutOfRange { min, max } => write!(f, "must be from {min} to {max}"),
             Self::F64OutOfRange { min, max } => match (min.is_finite(), max.is_finite()) {
-                (true, true) => write!(f, "must be from {min} to {max}"),
-                (true, false) => write!(f, "must be at least {min}"),
-                (false, true) => write!(f, "must be at most {max}"),
+                (true, true) => {
+                    write!(f, "must be from {} to {}", plain_f64(*min), plain_f64(*max))
+                }
+                (true, false) => write!(f, "must be at least {}", plain_f64(*min)),
+                (false, true) => write!(f, "must be at most {}", plain_f64(*max)),
                 (false, false) => f.write_str("must be a number"),
             },
             Self::NotAnOption => f.write_str("must be one of its options"),
@@ -615,6 +617,16 @@ impl fmt::Display for Problem {
             Self::NoColumn => f.write_str("must name a column"),
         }
     }
+}
+
+/// Formats a finite `f64` range bound through `achart-view`'s formatter so error messages don't
+/// pull `core::num::flt2dec` into the lite `.wasm` (#527).
+fn plain_f64(value: f64) -> String {
+    let locale = achart_view::Locale {
+        grouping: achart_view::Grouping::None,
+        ..achart_view::Locale::default()
+    };
+    locale.number(Some(value), &achart_view::NumberFormat::default())
 }
 
 fn check_int(value: i64, min: i64, max: i64) -> Result<(), Problem> {

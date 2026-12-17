@@ -91,13 +91,16 @@ impl fmt::Display for WebError {
             }
             Self::BadRange { from, to } => write!(
                 f,
-                "a chart can't show {from} to {to}: the times are milliseconds since the Unix \
-                 epoch in the years 1677 to 2262, and the end comes after the start"
+                "a chart can't show {} to {}: the times are milliseconds since the Unix epoch in \
+                 the years 1677 to 2262, and the end comes after the start",
+                plain_f64(*from),
+                plain_f64(*to)
             ),
             Self::BadSize { width, height } => write!(
                 f,
-                "a chart can't be {width} by {height} pixels: a size is a finite number, at \
-                 least 0"
+                "a chart can't be {} by {} pixels: a size is a finite number, at least 0",
+                plain_f64(*width),
+                plain_f64(*height)
             ),
             Self::Theme(error) => write!(f, "{error}"),
             Self::Graph(message) => write!(f, "{message}"),
@@ -117,4 +120,51 @@ impl From<ThemeError> for WebError {
     fn from(error: ThemeError) -> Self {
         Self::Theme(error)
     }
+}
+
+/// Formats an `f64` for error and warning messages without pulling `core::num::flt2dec` into the
+/// lite `.wasm` (#527).
+pub(crate) fn plain_f64(value: f64) -> String {
+    if value.is_nan() {
+        return String::from("NaN");
+    }
+    if value.is_infinite() {
+        return String::from(if value.is_sign_negative() {
+            "-inf"
+        } else {
+            "inf"
+        });
+    }
+    let abs = value.abs();
+    if abs.fract() == 0.0 && abs < 1e19 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked finite non-negative integer below 1e19 (< u64::MAX)"
+        )]
+        let whole = abs as u64;
+        return if value.is_sign_negative() && whole > 0 {
+            format!("-{whole}")
+        } else {
+            whole.to_string()
+        };
+    }
+    let locale = achart_view::Locale {
+        grouping: achart_view::Grouping::None,
+        ..achart_view::Locale::default()
+    };
+    locale.number(Some(value), &achart_view::NumberFormat::default())
+}
+
+/// Formats a finite `f64` to a fixed number of decimal places without `core::num::flt2dec`.
+pub(crate) fn fixed_f64(value: f64, decimals: u8) -> String {
+    let locale = achart_view::Locale {
+        grouping: achart_view::Grouping::None,
+        ..achart_view::Locale::default()
+    };
+    let format = achart_view::NumberFormat {
+        precision: achart_core::Precision::Decimals(decimals),
+        ..achart_view::NumberFormat::default()
+    };
+    locale.number(Some(value), &format)
 }

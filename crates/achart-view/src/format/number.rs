@@ -6,6 +6,7 @@ use alloc::string::String;
 use achart_core::{ColumnMeta, Precision, Unit};
 
 use super::{Grouping, Locale};
+use crate::decimal::{format_scientific, round_decimal_digits};
 
 /// How to write a column's numbers: its precision and unit from [`ColumnMeta`], and whether
 /// large numbers are shortened.
@@ -293,18 +294,15 @@ fn compact_suffix(locale: &Locale, tier: usize) -> &str {
 
 /// `value` as `1.5e-12`, with the locale's decimal separator and minus sign.
 fn scientific(locale: &Locale, value: f64) -> String {
-    let mut text = String::new();
+    let body = format_scientific(value.abs(), locale.decimal_separator);
     if value.is_sign_negative() {
+        let mut text = String::with_capacity(body.len() + locale.minus_sign.len_utf8());
         text.push(locale.minus_sign);
+        text.push_str(&body);
+        text
+    } else {
+        body
     }
-    for character in format!("{:e}", value.abs()).chars() {
-        text.push(if character == '.' {
-            locale.decimal_separator
-        } else {
-            character
-        });
-    }
-    text
 }
 
 /// A number written without a sign, such as `1234.50`, in the locale's separators, with a
@@ -378,76 +376,24 @@ fn rounded(abs: f64, decimals: usize) -> String {
 /// one and rounds to 0.13. 0.115 is stored as 0.11500000000000000499, above the tie, and
 /// rounds to 0.12, and 1.005 is stored as 1.00499999999999989 and rounds to 1.00.
 fn round_digits(abs: f64, decimals: i32) -> String {
-    let text = exact_text(abs, decimals);
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    let all = format!("{whole}{fraction}");
-    let keep = i64::try_from(whole.len())
-        .unwrap_or(i64::MAX)
-        .saturating_add(i64::from(decimals));
-    // A cut before the first digit drops all of them, and the first dropped digit is then an
-    // unwritten leading zero, so the value rounds to zero.
-    let Ok(keep) = usize::try_from(keep) else {
-        return String::from("0");
-    };
-    let Some((kept, dropped)) = all.split_at_checked(keep) else {
-        return format!("{all}{}", "0".repeat(keep - all.len()));
-    };
-    if dropped.bytes().next().is_some_and(|digit| digit >= b'5') {
-        increment(kept)
-    } else {
-        String::from(kept)
-    }
-}
-
-/// `abs` written with every digit that can decide its rounding to `decimals` decimals.
-fn exact_text(abs: f64, decimals: i32) -> String {
-    // The fewest digits that read back as `abs`. When they fit in `decimals`, rounding
-    // changes nothing, and padding them with zeros leaves out the binary noise: 0.1 with 20
-    // decimals is 0.10000000000000000000, not 0.10000000000000000555.
-    let shortest = format!("{abs}");
-    if usize::try_from(decimals).is_ok_and(|decimals| fraction_digits(&shortest) <= decimals) {
-        return shortest;
-    }
-    // Otherwise every digit of the exact value, which Rust writes exactly. Rounding to a
-    // shorter length first could turn 0.12449 into 0.1245, and that into a tie.
-    format!("{abs:.*}", exact_decimals(abs))
-}
-
-/// How many decimals `abs`'s exact value has, which is how many bits its binary fraction has:
-/// 0.125 has three.
-fn exact_decimals(abs: f64) -> usize {
-    // A subnormal f64's lowest bit is 2^-1074. Scaling by a power of two is exact.
-    (0..=1074_u16)
-        .find(|&bits| libm::modf(libm::scalbn(abs, i32::from(bits))).0 == 0.0)
-        .map_or(1074, usize::from)
-}
-
-/// The whole number `digits` plus one: `129` gives `130`, `99` gives `100`, and an empty
-/// string gives `1`.
-fn increment(digits: &str) -> String {
-    let rest = digits.trim_end_matches('9');
-    let zeros = "0".repeat(digits.len() - rest.len());
-    let mut chars = rest.chars();
-    match chars.next_back().and_then(|last| last.to_digit(10)) {
-        // The digit before the nines isn't a 9, so it goes up by one without a carry.
-        Some(last) => format!("{}{}{zeros}", chars.as_str(), last + 1),
-        None => format!("1{zeros}"),
-    }
+    round_decimal_digits(abs, decimals)
 }
 
 /// The whole number `digits` divided by 10^`decimals`: `13` with one decimal is `1.3`, and
 /// `5` with two is `0.05`.
 fn with_point(digits: &str, decimals: usize) -> String {
     let digits = digits.trim_start_matches('0');
-    let padded = format!("{digits:0>width$}", width = decimals + 1);
-    let (whole, fraction) = padded
-        .split_at_checked(padded.len() - decimals)
-        .unwrap_or((&padded, ""));
-    if fraction.is_empty() {
-        String::from(whole)
-    } else {
-        format!("{whole}.{fraction}")
+    let width = decimals + 1;
+    let pad = width.saturating_sub(digits.len());
+    let mut out = String::with_capacity(digits.len() + pad + usize::from(decimals > 0));
+    for _ in 0..pad {
+        out.push('0');
     }
+    out.push_str(digits);
+    if decimals > 0 {
+        out.insert(out.len() - decimals, '.');
+    }
+    out
 }
 
 /// How many digits the whole part of `number`, written as digits and a `.`, has, leaving out
@@ -457,13 +403,6 @@ fn whole_digits(number: &str) -> usize {
         .split('.')
         .next()
         .map_or(0, |whole| whole.trim_start_matches('0').len())
-}
-
-/// How many digits follow the `.` in a number Rust wrote.
-fn fraction_digits(number: &str) -> usize {
-    number
-        .split_once('.')
-        .map_or(0, |(_, fraction)| fraction.len())
 }
 
 /// `number` without trailing zero decimals, and without the `.` if none are left.

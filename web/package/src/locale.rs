@@ -143,14 +143,74 @@ fn clock_of(am: String, pm: String) -> Clock {
 
 /// The time `millis` milliseconds after the Unix epoch.
 fn time_of(millis: f64) -> Result<Timestamp, String> {
-    from_millis(millis).ok_or_else(|| format!("{millis} isn't a time a zone can change at"))
+    from_millis(millis)
+        .ok_or_else(|| format!("{} isn't a time a zone can change at", js_number(millis)))
 }
 
 /// `seconds` as a UTC offset in whole seconds.
 fn seconds_of(seconds: f64) -> Result<i32, String> {
     whole_number(seconds)
         .and_then(|whole| i32::try_from(whole).ok())
-        .ok_or_else(|| format!("a UTC offset is a whole number of seconds, not {seconds}"))
+        .ok_or_else(|| {
+            format!(
+                "a UTC offset is a whole number of seconds, not {}",
+                js_number(seconds)
+            )
+        })
+}
+
+/// Formats a JS `f64` for error messages without pulling `core::num::flt2dec` into the lite
+/// `.wasm` (#527).
+pub(crate) fn js_number(value: f64) -> String {
+    if value.is_nan() {
+        return String::from("NaN");
+    }
+    if value.is_infinite() {
+        return String::from(if value.is_sign_negative() {
+            "-inf"
+        } else {
+            "inf"
+        });
+    }
+    let abs = value.abs();
+    let sign = if value.is_sign_negative() && abs > 0.0 {
+        "-"
+    } else {
+        ""
+    };
+    if abs.fract() == 0.0 && abs < 1e19 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked finite non-negative integer below 1e19 (< u64::MAX)"
+        )]
+        let whole = abs as u64;
+        return format!("{sign}{whole}");
+    }
+    if abs < 1e12 {
+        let scaled = (abs * 1_000_000.0).round();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "abs < 1e12 so abs * 1e6 < 1e18 < u64::MAX"
+        )]
+        let units = scaled as u64;
+        let whole = units / 1_000_000;
+        let mut frac = units % 1_000_000;
+        if frac == 0 {
+            return format!("{sign}{whole}");
+        }
+        let mut out = format!("{sign}{whole}.");
+        let mut scale = 100_000;
+        while frac != 0 && scale > 0 {
+            let digit = u8::try_from(frac / scale).unwrap_or(0);
+            out.push(char::from(b'0' + digit));
+            frac %= scale;
+            scale /= 10;
+        }
+        return out;
+    }
+    format!("{sign}1e+19+")
 }
 
 #[cfg(test)]

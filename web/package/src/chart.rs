@@ -354,12 +354,13 @@ fn node_id(number: f64) -> Result<NodeId, String> {
     let index = parse_id("node", number)?;
     usize::try_from(index)
         .map(NodeId::from_index)
-        .map_err(|_too_large| format!("the chart has no node {number}"))
+        .map_err(|_too_large| format!("the chart has no node {index}"))
 }
 
 /// The id of a `what` the page calls `number`.
 fn parse_id(what: &str, number: f64) -> Result<u64, String> {
-    id_from_js(number).ok_or_else(|| format!("`{number}` isn't the id of a {what}"))
+    id_from_js(number)
+        .ok_or_else(|| format!("`{}` isn't the id of a {what}", locale::js_number(number)))
 }
 
 #[cfg(test)]

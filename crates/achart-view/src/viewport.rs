@@ -262,7 +262,9 @@ fn session_limits(sessions: &Sessions) -> (i128, i128) {
 /// `range` moved `by`, as far as it can go without an end passing `limits`. The range must be
 /// inside `limits`.
 fn panned((start, end): (i128, i128), by: i128, (earliest, latest): (i128, i128)) -> (i128, i128) {
-    let by = by.clamp(earliest - start, latest - end);
+    // `max`/`min` instead of `i128::clamp` avoids keeping `i128::Debug` (`u128::_fmt_inner`) in
+    // the lite `.wasm` for `clamp`'s panic message (#527).
+    let by = by.max(earliest - start).min(latest - end);
     (start + by, end + by)
 }
 
@@ -277,8 +279,11 @@ fn zoomed(
     let to_start = scaled(anchor - start, factor);
     let to_end = scaled(end - anchor, factor);
     // `start` stays below the latest time, so `end` has room to be after it.
-    let start = anchor.saturating_sub(to_start).clamp(earliest, latest - 1);
-    let end = anchor.saturating_add(to_end).clamp(start + 1, latest);
+    let start = anchor
+        .saturating_sub(to_start)
+        .max(earliest)
+        .min(latest - 1);
+    let end = anchor.saturating_add(to_end).max(start + 1).min(latest);
     (start, end)
 }
 

@@ -704,7 +704,14 @@ impl Split {
         if min_size > highest {
             return Ok(false);
         }
-        let first_pixels = (first.share * pixels_per_share + by).clamp(min_size, highest);
+        let raw = first.share * pixels_per_share + by;
+        let first_pixels = if raw < min_size {
+            min_size
+        } else if raw > highest {
+            highest
+        } else {
+            raw
+        };
         let new_first = first_pixels / pixels_per_share;
         // Taken from the pair's total rather than from pixels, so the pair keeps its share of
         // the split however many times the divider is dragged.
