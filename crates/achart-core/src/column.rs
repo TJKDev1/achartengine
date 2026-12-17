@@ -406,7 +406,7 @@ impl StrValues {
         for code in removed {
             self.uncount_row(code);
         }
-        self.codes.splice(rows, edit.codes);
+        crate::dataset::splice_copy(&mut self.codes, rows, &edit.codes);
     }
 
     /// Counts one more row using `code`.

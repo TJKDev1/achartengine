@@ -73,11 +73,13 @@ impl Dataset {
     /// `None` if the schema can't describe a dataset: two columns share a name, or the key's
     /// type has no column or can't be a key.
     pub(crate) fn empty(schema: &Schema) -> Option<Self> {
-        let columns = schema
-            .columns
-            .iter()
-            .map(|spec| Column::new(spec.name.clone(), ColumnValues::empty(spec.column_type)))
-            .collect();
+        let mut columns = Vec::with_capacity(schema.columns.len());
+        for spec in &schema.columns {
+            columns.push(Column::new(
+                spec.name.clone(),
+                ColumnValues::empty(spec.column_type),
+            ));
+        }
         let key = match schema.key {
             Some(key_type) => {
                 let column = schema
@@ -132,12 +134,15 @@ impl Dataset {
     /// The names and types of the columns, and the type of the key.
     #[must_use]
     pub fn schema(&self) -> Schema {
+        let mut columns = Vec::with_capacity(self.columns.len());
+        for column in &self.columns {
+            columns.push(ColumnSpec::new(
+                column.name.clone(),
+                column.values.column_type(),
+            ));
+        }
         Schema {
-            columns: self
-                .columns
-                .iter()
-                .map(|column| ColumnSpec::new(column.name.clone(), column.values.column_type()))
-                .collect(),
+            columns,
             key: self.key().map(|column| column.values.column_type()),
             tags: Vec::new(),
         }
@@ -626,10 +631,30 @@ fn drop_full_validity(column: &mut Column) {
     }
 }
 
-fn splice_vec<T: Clone>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
-    if old.get(rows.clone()).is_some() {
-        old.splice(rows, new.iter().cloned());
+pub(crate) fn splice_copy<T: Copy>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
+    let old_len = old.len();
+    if rows.start > rows.end || rows.end > old_len {
+        return;
     }
+    let removed = rows.len();
+    let tail_len = old_len - rows.end;
+    if new.len() > removed {
+        let extra = new.len() - removed;
+        if let Some(&fill) = new.first() {
+            old.resize(old_len + extra, fill);
+        }
+        old.copy_within(rows.end..old_len, rows.start + new.len());
+    } else if new.len() < removed {
+        old.copy_within(rows.end..old_len, rows.start + new.len());
+        old.truncate(rows.start + new.len() + tail_len);
+    }
+    if let Some(dst) = old.get_mut(rows.start..rows.start + new.len()) {
+        dst.copy_from_slice(new);
+    }
+}
+
+fn splice_vec<T: Copy>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
+    splice_copy(old, rows, new);
 }
 
 fn check_unique_names(columns: &[Column]) -> Result<(), DatasetError> {

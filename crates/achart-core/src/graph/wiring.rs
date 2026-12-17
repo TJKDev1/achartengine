@@ -148,10 +148,14 @@ impl Built {
     pub(super) fn new(node: Box<dyn Node>, description: NodeDescription) -> Self {
         let inputs = node.inputs();
         let outputs = node.outputs();
+        let mut empty_outputs = Vec::with_capacity(outputs.len());
+        for schema in &outputs {
+            empty_outputs.push(Dataset::empty(schema));
+        }
         let ports = Ports {
             sources: vec![None; inputs.len()],
             consumers: vec![Vec::new(); outputs.len()],
-            empty_outputs: outputs.iter().map(Dataset::empty).collect(),
+            empty_outputs,
             inputs,
             declared_outputs: outputs.clone(),
             outputs,
