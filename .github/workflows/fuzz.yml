@@ -22,7 +22,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [request, response, settings, catalog_answer, settings_schema, manifest, module_manifest, plugin_memory]
+        target:
+          - request
+          - response
+          - settings
+          - catalog_answer
+          - palette_search_answer
+          - palette_ask_answer
+          - settings_schema
+          - manifest
+          - module_manifest
+          - plugin_memory
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

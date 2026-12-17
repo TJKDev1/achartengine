@@ -7,6 +7,7 @@ use std::path::Path;
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::commands::{Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
+use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, SearchAnswer};
 use achart_abi::panel::{
     Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
     Viewed,
@@ -21,7 +22,8 @@ use achart_abi::shell::{
     ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
 };
 use achart_abi::{
-    CallResult, ErrorKind, HostError, HostRequest, Request, Response, Settings, SettingsCodec,
+    CallResult, ErrorKind, HostError, HostRequest, Request, Response, Setting, Settings,
+    SettingsCodec,
 };
 use achart_core::{
     Change, ChartId, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
@@ -45,11 +47,13 @@ type Seeds = Vec<(&'static str, Vec<u8>)>;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("corpus");
     let manifests = manifests();
-    let targets: [(&str, Seeds); 8] = [
+    let targets: [(&str, Seeds); 10] = [
         ("request", requests()?),
         ("response", responses()?),
         ("settings", settings()?),
         ("catalog_answer", catalog_answers()?),
+        ("palette_search_answer", palette_search_answers()?),
+        ("palette_ask_answer", palette_ask_answers()?),
         ("settings_schema", settings_schemas()),
         ("module_manifest", modules(&manifests)),
         ("manifest", manifests),
@@ -750,6 +754,160 @@ fn catalog_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
         ("last_page", last.encode()?),
         ("problem", problem.encode()?),
     ])
+}
+
+fn palette_search_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
+    let command_args = Settings::new()
+        .with("symbol", "BTCUSDT")
+        .with("price", 97_500.5)
+        .with("repeat", false)
+        .with("offset", -10_i64)
+        .with("drift", f64::NAN);
+    let rows = SearchAnswer::Rows(vec![
+        Row {
+            id: "alert:btc-97500".into(),
+            title: "Alert BTCUSDT at 97,500.5".into(),
+            hint: "Alerts".into(),
+            action: RowAction::Command {
+                command: "create_alert".into(),
+                arguments: Some(command_args),
+            },
+        },
+        Row {
+            id: "alert:clear".into(),
+            title: "Clear alerts".into(),
+            hint: "Alerts".into(),
+            action: RowAction::Command {
+                command: "clear-alerts".into(),
+                arguments: None,
+            },
+        },
+        Row {
+            id: "sym:btcusdt".into(),
+            title: "BTC/USDT".into(),
+            hint: String::new(),
+            action: RowAction::Symbol("BTCUSDT".into()),
+        },
+    ]);
+    let empty = SearchAnswer::Rows(Vec::new());
+    let denied = SearchAnswer::Problem {
+        problem: Problem::Denied,
+        message: "grant net access to search headlines".into(),
+    };
+    let unavailable = SearchAnswer::Problem {
+        problem: Problem::Unavailable,
+        message: String::new(),
+    };
+    let answers = [
+        ("rows", rows),
+        ("empty", empty),
+        ("problem_denied", denied),
+        ("problem_unavailable", unavailable),
+    ];
+    let mut seeds = Vec::with_capacity(answers.len());
+    for (name, answer) in answers {
+        let bytes = answer.encode()?;
+        let decoded = SearchAnswer::decode(&bytes)?;
+        assert_eq!(
+            decoded.encode()?,
+            bytes,
+            "palette_search_answer seed {name} round-trips"
+        );
+        seeds.push((name, bytes));
+    }
+    Ok(seeds)
+}
+
+fn palette_ask_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
+    // Ask plan arguments allow strings past the 64-byte search-argument cap.
+    let long_note = "a".repeat(80);
+    let plan = AskAnswer::Answer {
+        text: "Add an RSI pane, tighten the SMA and focus the chart.".into(),
+        plan: Some(vec![
+            PlanStep::Command {
+                command: "toggle_crosshair".into(),
+                arguments: Some(Settings::new().with("note", long_note).with("locked", true)),
+            },
+            PlanStep::Command {
+                command: "reset-zoom".into(),
+                arguments: None,
+            },
+            PlanStep::Add {
+                plugin: "achart.sma".into(),
+                inputs: Settings::new()
+                    .with("period", 21_i64)
+                    .with("column", "close")
+                    .with("offset", -0.5)
+                    .with("smooth", true),
+                place: PanePlace::Price,
+            },
+            PlanStep::Add {
+                plugin: "achart.rsi".into(),
+                inputs: Settings::new(),
+                place: PanePlace::New,
+            },
+            PlanStep::Set {
+                node: 1,
+                field: "period".into(),
+                value: Setting::Int(14),
+            },
+            PlanStep::Set {
+                node: 1,
+                field: "factor".into(),
+                value: Setting::F64(2.5),
+            },
+            PlanStep::Set {
+                node: 1,
+                field: "multiplier".into(),
+                value: Setting::F64(f64::NAN),
+            },
+            PlanStep::Set {
+                node: 2,
+                field: "smooth".into(),
+                value: Setting::Bool(false),
+            },
+            PlanStep::Set {
+                node: 2,
+                field: "column".into(),
+                value: Setting::Str("close".into()),
+            },
+        ]),
+    };
+    let text_only = AskAnswer::Answer {
+        text: "RSI measures the speed of recent price moves.".into(),
+        plan: None,
+    };
+    let empty_plan = AskAnswer::Answer {
+        text: String::new(),
+        plan: Some(Vec::new()),
+    };
+    let failed = AskAnswer::Problem {
+        problem: Problem::Failed,
+        message: "the model returned no answer".into(),
+    };
+    let denied = AskAnswer::Problem {
+        problem: Problem::Denied,
+        message: String::new(),
+    };
+    let answers = [
+        ("plan", plan),
+        ("text_only", text_only),
+        ("empty_plan", empty_plan),
+        ("problem_failed", failed),
+        ("problem_denied", denied),
+    ];
+    let mut seeds = Vec::with_capacity(answers.len());
+    for (name, answer) in answers {
+        let bytes = answer.encode()?;
+        let decoded = AskAnswer::decode(&bytes)?;
+        assert_eq!(
+            decoded.encode()?,
+            bytes,
+            "palette_ask_answer seed {name} round-trips"
+        );
+        seeds.push((name, bytes));
+    }
+    Ok(seeds)
 }
 
 /// A schema with every kind of field, as the SDK writes it, with ADR 0062's other parts at
