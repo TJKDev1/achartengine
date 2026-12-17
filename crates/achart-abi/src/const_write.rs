@@ -70,8 +70,10 @@ impl<const N: usize> ConstWriter<N> {
         }
     }
 
-    /// Writes an `f64` as its 8 big-endian bytes after the "float 64" marker.
+    /// Writes an `f64` as its 8 big-endian bytes after the "float 64" marker, with every NaN
+    /// turned into the same NaN.
     pub(crate) const fn f64(&mut self, value: f64) {
+        let value = crate::data::canonical(value);
         self.byte(0xcb);
         self.raw(&value.to_bits().to_be_bytes());
     }
@@ -112,6 +114,21 @@ impl<const N: usize> ConstWriter<N> {
             self.big_endian(len, 2);
         } else if len <= 0xffff_ffff {
             self.byte(0xdd);
+            self.big_endian(len, 4);
+        } else {
+            self.too_large = true;
+        }
+    }
+
+    pub(crate) const fn map(&mut self, len: usize) {
+        let len = len as u64;
+        if len < 16 {
+            self.byte(0x80 + low_byte(len));
+        } else if len <= 0xffff {
+            self.byte(0xde);
+            self.big_endian(len, 2);
+        } else if len <= 0xffff_ffff {
+            self.byte(0xdf);
             self.big_endian(len, 4);
         } else {
             self.too_large = true;

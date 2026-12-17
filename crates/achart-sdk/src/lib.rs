@@ -118,43 +118,98 @@ pub use series_role::{SeriesInputs, answer_series};
 pub use shell_role::{Shell, ShellPlugin};
 pub use tool::answer_tool;
 
-/// The settings schema a plugin declares in [`compute_plugin!`], so the host can check a
-/// node's settings before Init and an app can show a form for them (ADR 0040).
-///
-/// It declares groups and fields, and the macro writes them in ADR 0062's layout with the rest
-/// at the defaults [`settings_schema::SettingsSchema`] lists.
+/// The settings schema a plugin declares in [`compute_plugin!`], [`sink_plugin!`],
+/// [`series_plugin!`] or [`panel_plugin!`], so the host can check a node's settings before Init,
+/// migrate older layers and show a form for them (ADR 0040, ADR 0062).
 ///
 /// ```
 /// use achart_sdk::core::ColumnType;
-/// use achart_sdk::settings_schema::{Field, Group, SettingsSchema, ToSchema};
-///
-/// const SETTINGS: SettingsSchema = SettingsSchema {
-///     groups: &[Group {
-///         label: "Inputs",
-///         fields: &[
-///             Field::column("column", "Source", "close", &[ColumnType::F64]),
-///             Field::int("period", "Period", 20, 1..=500, 1),
-///         ],
-///     }],
+/// use achart_sdk::settings_schema::{
+///     Choice, Field, Group, LineStyle, OutOfRange, Preset, Rename, SettingsSchema, Step, ToSchema,
+///     Transform, Value, ValuePair, check_static,
 /// };
-/// // The defaults are the settings "reset to defaults" gives.
+///
+/// const METHODS: &[Choice] = &[
+///     Choice { value: "sma", label: "Simple" },
+///     Choice { value: "ema", label: "Exponential" },
+/// ];
+///
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[
+///     Group::inputs(
+///         "Inputs",
+///         &[
+///             Field::column("column", "Source", "close", &[ColumnType::F64]),
+///             Field::int("period", "Period", 20, 1..=500, 1)
+///                 .primary()
+///                 .with_help("Bars in the average")
+///                 .with_int_slider(5..=200)
+///                 .with_unit("bars"),
+///             Field::choice("method", "Method", "sma", METHODS),
+///             Field::f64("smoothing", "Smoothing", 2.0, 0.5..=10.0, 0.1)
+///                 .advanced()
+///                 .with_when("method", &[Value::Str("ema")])
+///                 .with_f64_slider(1.0..=5.0)
+///                 .with_unit("x"),
+///         ],
+///     ),
+///     Group::style(
+///         "Style",
+///         &[Field::line_style("line", "Line", LineStyle::Solid)],
+///     ),
+/// ])
+/// .with_version(2)
+/// .with_presets(&[Preset::new("fast", "Fast", &[("period", Value::Int(9))])])
+/// .with_steps(&[Step::to(2)
+///     .with_renames(&[Rename::new("length", "period")])
+///     .with_transforms(&[
+///         Transform::value_map(
+///             "method",
+///             &[ValuePair::new(Value::Str("simple"), Value::Str("sma"))],
+///         ),
+///         Transform::linear_map("smoothing", 1.0, 0.0, OutOfRange::Clamp),
+///         Transform::copy("slow", "period"),
+///     ])
+///     .with_resets(&["line"])]);
+///
+/// assert_eq!(check_static(&SETTINGS), Ok(()));
 /// let defaults = SETTINGS.to_schema().defaults();
 /// assert_eq!(defaults.int("period"), Ok(20));
 /// ```
 pub mod settings_schema {
+    pub use achart_abi::settings_schema::GroupRole;
+    pub use achart_abi::settings_schema::Importance;
     pub use achart_abi::settings_schema::LineStyle;
+    pub use achart_abi::settings_schema::OutOfRange;
+    pub use achart_abi::settings_schema::Slider;
     /// An option of a choice field.
     pub use achart_abi::settings_schema::StaticChoice as Choice;
     /// One setting: its name, its label and what it holds. Its functions, such as
-    /// [`Field::int`], build each kind.
+    /// [`Field::int`], build each kind, and its modifiers attach importance, help, `when`,
+    /// `local`, slider ranges and units.
     pub use achart_abi::settings_schema::StaticField as Field;
     /// What a setting holds, with its default and limits.
     pub use achart_abi::settings_schema::StaticFieldKind as FieldKind;
     /// Settings that a form shows together, such as the inputs or the style.
     pub use achart_abi::settings_schema::StaticGroup as Group;
-    /// The settings a plugin's node takes, in groups. The SDK writes it into the module at
-    /// compile time, where the host reads it as `achart_host::settings_schema::SettingsSchema`.
+    /// A built-in preset: a named set of values for input fields.
+    pub use achart_abi::settings_schema::StaticPreset as Preset;
+    /// A setting that changed name in a migration [`Step`].
+    pub use achart_abi::settings_schema::StaticRename as Rename;
+    /// The settings a plugin's node takes, with their version, groups, presets and migration
+    /// steps. The SDK writes it into the module at compile time, where the host reads it as
+    /// `achart_host::settings_schema::SettingsSchema`.
     pub use achart_abi::settings_schema::StaticSettingsSchema as SettingsSchema;
+    pub use achart_abi::settings_schema::StaticSlider;
+    /// A migration step leading to a settings version.
+    pub use achart_abi::settings_schema::StaticStep as Step;
+    /// A value transform in a migration [`Step`].
+    pub use achart_abi::settings_schema::StaticTransform as Transform;
+    /// One setting's value in `const`, for a [`When`], [`Preset`] or [`ValuePair`].
+    pub use achart_abi::settings_schema::StaticValue as Value;
+    /// One replacement pair of a [`Transform::ValueMap`].
+    pub use achart_abi::settings_schema::StaticValuePair as ValuePair;
+    /// When a field applies: while an earlier bool or choice field holds one of `values`.
+    pub use achart_abi::settings_schema::StaticWhen as When;
     /// Turns a declared schema into the schema as the host reads it, with `to_schema`.
     pub use achart_abi::settings_schema::ToSchema;
     /// Checks a declared schema against the rules the host applies, as the SDK's macros do at
@@ -204,17 +259,15 @@ pub mod services {
 /// use achart_sdk::services::{Provided, Services};
 /// use achart_sdk::settings_schema::{Choice, Field, Group, SettingsSchema};
 ///
-/// const SETTINGS: SettingsSchema = SettingsSchema {
-///     groups: &[Group {
-///         label: "Market",
-///         fields: &[Field::choice(
-///             "symbol",
-///             "Symbol",
-///             "BTCUSDT",
-///             &[Choice { value: "BTCUSDT", label: "BTC/USDT" }],
-///         )],
-///     }],
-/// };
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Market",
+///     &[Field::choice(
+///         "symbol",
+///         "Symbol",
+///         "BTCUSDT",
+///         &[Choice { value: "BTCUSDT", label: "BTC/USDT" }],
+///     )],
+/// )]);
 ///
 /// const SERVICES: Services = Services {
 ///     provides: &[Provided { name: catalog::SERVICE, version: catalog::VERSION }],
@@ -327,12 +380,10 @@ pub use achart_abi::catalog;
 /// };
 /// use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 ///
-/// const MARK_PARAMS: SettingsSchema = SettingsSchema {
-///     groups: &[Group {
-///         label: "Mark",
-///         fields: &[Field::text("label", "Label", "")],
-///     }],
-/// };
+/// const MARK_PARAMS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Mark",
+///     &[Field::text("label", "Label", "")],
+/// )]);
 ///
 /// const COMMANDS: Commands = Commands {
 ///     commands: &[Command::new("mark", "Mark the crosshair")
@@ -396,7 +447,9 @@ pub mod __private {
     pub use achart_abi::palette::{
         Declaration as PaletteDeclaration, check_declaration as check_palette,
     };
-    pub use achart_abi::settings_schema::{encode_static, static_len};
+    pub use achart_abi::settings_schema::{
+        StyleGroups, check_plugin_settings, encode_static, static_len,
+    };
 }
 
 /// The version of `name` that the services list as provided, or `None` with no services.
@@ -503,13 +556,222 @@ macro_rules! __given {
 /// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
 /// #     Ok(Recomputed::new(Average))
 /// # }
-/// const SETTINGS: SettingsSchema = SettingsSchema {
-///     groups: &[Group {
-///         label: "Inputs",
-///         fields: &[Field::int("period", "Period", 0, 1..=500, 1)],
-///     }],
-/// };
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Inputs",
+///     &[Field::int("period", "Period", 0, 1..=500, 1)],
+/// )]);
 /// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// Every other rule of `SettingsSchema::decode` is checked at compile time too: a version of 0,
+/// migration steps that skip a version or don't end at the schema's version, a `when` that names
+/// a later field, a slider outside its field's limits, a unit on a non-number, or a preset that
+/// sets a style field all fail to compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::SettingsSchema;
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::EMPTY.with_version(0);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{SettingsSchema, Step};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::EMPTY
+///     .with_version(3)
+///     .with_steps(&[Step::to(2)]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema, Value};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Inputs",
+///     &[
+///         Field::int("width", "Width", 2, 1..=10, 1).with_when("bands", &[Value::Bool(true)]),
+///         Field::bool("bands", "Bands", false),
+///     ],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Inputs",
+///     &[Field::int("period", "Period", 20, 1..=500, 1).with_int_slider(0..=200)],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Inputs",
+///     &[Field::bool("bands", "Bands", false).with_unit("bars")],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, Preset, SettingsSchema, Value};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[Field::colour("colour", "Colour", "#ff8800")],
+/// )])
+/// .with_presets(&[Preset::new("red", "Red", &[("colour", Value::Str("#ff0000"))])]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// For a plugin that asks for `net` or `user-hosts`, every `str` field (`text`, `choice`,
+/// `colour`, `line_style` or `column`) must say whether it is `.local()` or `.not_local()`, so
+/// a webhook URL or endpoint isn't shared by mistake (ADR 0062). Leaving it unset doesn't
+/// compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Connection",
+///     &[Field::text("endpoint", "Endpoint", "https://api.example.com")],
+/// )]);
+/// achart_sdk::compute_plugin!(
+///     quotes,
+///     id = "example.quotes",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
+/// );
+/// ```
+///
+/// Marking each `str` field `.local()` or `.not_local()` (while leaving numeric or bool fields
+/// unmarked) compiles:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Connection",
+///     &[
+///         Field::text("symbol", "Symbol", "BTCUSD").not_local(),
+///         Field::text("endpoint", "Endpoint", "").local(),
+///         Field::int("limit", "Limit", 100, 1..=1000, 1),
+///     ],
+/// )]);
+/// achart_sdk::compute_plugin!(
+///     quotes,
+///     id = "example.quotes",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
+/// );
 /// ```
 ///
 /// `services = SERVICES` is optional too, and goes after `settings` and before `permissions`.
@@ -673,22 +935,20 @@ macro_rules! __given {
 /// # fn marker(_: &Settings) -> Result<Recomputed<Marker>, String> {
 /// #     Ok(Recomputed::new(Marker))
 /// # }
-/// const PARAMS: SettingsSchema = SettingsSchema {
-///     groups: &[Group {
-///         label: "Too many",
-///         fields: &[
-///             Field::bool("f1", "F1", false),
-///             Field::bool("f2", "F2", false),
-///             Field::bool("f3", "F3", false),
-///             Field::bool("f4", "F4", false),
-///             Field::bool("f5", "F5", false),
-///             Field::bool("f6", "F6", false),
-///             Field::bool("f7", "F7", false),
-///             Field::bool("f8", "F8", false),
-///             Field::bool("f9", "F9", false),
-///         ],
-///     }],
-/// };
+/// const PARAMS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Too many",
+///     &[
+///         Field::bool("f1", "F1", false),
+///         Field::bool("f2", "F2", false),
+///         Field::bool("f3", "F3", false),
+///         Field::bool("f4", "F4", false),
+///         Field::bool("f5", "F5", false),
+///         Field::bool("f6", "F6", false),
+///         Field::bool("f7", "F7", false),
+///         Field::bool("f8", "F8", false),
+///         Field::bool("f9", "F9", false),
+///     ],
+/// )]);
 /// const COMMANDS: Commands = Commands {
 ///     commands: &[Command::new("mark", "Mark").with_parameters(PARAMS)],
 ///     keybindings: &[],
@@ -723,9 +983,10 @@ macro_rules! __given {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// # const SETTINGS: SettingsSchema = SettingsSchema {
-/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
-/// # };
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
 /// # const CATALOG: Services = Services {
 /// #     provides: &[Provided { name: SERVICE, version: VERSION }],
 /// #     needs: &[],
@@ -760,9 +1021,10 @@ macro_rules! __given {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// # const SETTINGS: SettingsSchema = SettingsSchema {
-/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
-/// # };
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
 /// # const CATALOG: Services = Services {
 /// #     provides: &[Provided { name: SERVICE, version: VERSION }],
 /// #     needs: &[],
@@ -791,9 +1053,10 @@ macro_rules! __given {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// # const SETTINGS: SettingsSchema = SettingsSchema {
-/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
-/// # };
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
 /// # const CATALOG: Services = Services {
 /// #     provides: &[Provided { name: SERVICE, version: VERSION }],
 /// #     needs: &[],
@@ -822,9 +1085,10 @@ macro_rules! __given {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// # const SETTINGS: SettingsSchema = SettingsSchema {
-/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
-/// # };
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
 /// # const CATALOG: Services = Services {
 /// #     provides: &[Provided { name: SERVICE, version: VERSION }],
 /// #     needs: &[],
@@ -1058,6 +1322,68 @@ macro_rules! compute_plugin {
 /// ]);
 /// ```
 ///
+/// As with [`compute_plugin!`], a sink that asks for `net` or `user-hosts` must mark every `str`
+/// field `.local()` or `.not_local()`:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Notify;
+/// # impl Recompute for Notify {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn notify(_: &Settings) -> Result<Recomputed<Notify>, String> {
+/// #     Ok(Recomputed::new(Notify))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Alert",
+///     &[Field::text("webhook", "Webhook URL", "")],
+/// )]);
+/// achart_sdk::sink_plugin!(
+///     notify,
+///     id = "example.notify",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::UserHosts],
+/// );
+/// ```
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Notify;
+/// # impl Recompute for Notify {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn notify(_: &Settings) -> Result<Recomputed<Notify>, String> {
+/// #     Ok(Recomputed::new(Notify))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Alert",
+///     &[
+///         Field::text("text", "Message", "triggered").not_local(),
+///         Field::text("webhook", "Webhook URL", "").local(),
+///     ],
+/// )]);
+/// achart_sdk::sink_plugin!(
+///     notify,
+///     id = "example.notify",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::UserHosts],
+/// );
+/// ```
+///
 /// A sink isn't a source, so one that provides `source.catalog` doesn't compile:
 ///
 /// ```compile_fail
@@ -1078,9 +1404,10 @@ macro_rules! compute_plugin {
 /// # fn bars(_: &Settings) -> Result<Recomputed<Bars>, String> {
 /// #     Ok(Recomputed::new(Bars))
 /// # }
-/// # const SETTINGS: SettingsSchema = SettingsSchema {
-/// #     groups: &[Group { label: "Bars", fields: &[Field::bool("live", "Live", true)] }],
-/// # };
+/// # const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+/// #     "Bars",
+/// #     &[Field::bool("live", "Live", true)],
+/// # )]);
 /// # const CATALOG: Services = Services {
 /// #     provides: &[Provided { name: SERVICE, version: VERSION }],
 /// #     needs: &[],
@@ -1219,7 +1546,7 @@ macro_rules! tool_plugin {
 /// struct Nothing;
 ///
 /// impl Nothing {
-///     const SETTINGS: SettingsSchema = SettingsSchema { groups: &[] };
+///     const SETTINGS: SettingsSchema = SettingsSchema::EMPTY;
 /// }
 ///
 /// impl Series for Nothing {
@@ -1248,7 +1575,30 @@ macro_rules! tool_plugin {
 /// [`Series::settings`](achart_series::Series::settings) returns, which the macro writes into
 /// the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
 /// services or permissions, and the host refuses every host call it makes, so the rows it reads
-/// stay in the app (ADR 0065).
+/// stay in the app (ADR 0065). A schema that breaks the decoder's rules doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::core::Dataset;
+/// # use achart_sdk::core::settings::Settings;
+/// # use achart_sdk::series::{Bound, Drawn, Series, SeriesError};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::view::Frame;
+/// # struct Bad;
+/// # impl Bad {
+/// #     const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+/// #         "Style",
+/// #         &[Field::f64("width", "Width", 1.5, 0.5..=8.0, 0.5).with_f64_slider(0.0..=8.0)],
+/// #     )]);
+/// # }
+/// # impl Series for Bad {
+/// #     fn settings(&self) -> SettingsSchema { Self::SETTINGS }
+/// #     fn bind(&self, _: &Settings) -> Result<Bound, SeriesError> { Ok(Bound::default()) }
+/// #     fn draw(&self, _: &Settings, _: &[&Dataset], _: &Frame) -> Result<Drawn, SeriesError> {
+/// #         Ok(Drawn::default())
+/// #     }
+/// # }
+/// achart_sdk::series_plugin!(Bad, id = "example.bad", settings = Bad::SETTINGS);
+/// ```
 ///
 /// The SDK keeps a copy of each input the last Bind declared and applies each Feed's changes to
 /// it, so the series' `draw` gets whole datasets, as a native series does. The macro writes the
@@ -1259,7 +1609,7 @@ macro_rules! tool_plugin {
 macro_rules! series_plugin {
     ($series:expr, id = $id:literal, settings = $settings:expr $(,)?) => {
         $crate::__export_manifest!(Series, $id, []);
-        $crate::__export_settings!($settings);
+        $crate::__export_settings!([$settings], Allowed, []);
 
         // Elsewhere only the plugin's tests would use the series, so this keeps it from looking
         // unused, and checks its type. The closure never runs.
@@ -1333,7 +1683,110 @@ macro_rules! series_plugin {
 ///
 /// `id`, `settings` and `permissions` follow the rules of [`compute_plugin!`], and `settings`
 /// and `permissions` may be left out. A panel's looks come from theme tokens, never from its
-/// settings, so the host refuses a panel's schema with style groups (ADR 0062).
+/// settings, so a panel's schema with a style group doesn't compile (ADR 0062):
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::{Event, Handled, View, Viewed};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::Panel;
+/// # #[derive(Debug)]
+/// # struct Empty;
+/// # impl Node for Empty {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn update(&mut self, _: &mut Context<'_>, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # impl Panel for Empty {
+/// #     fn view(&mut self, _: &View, _: &Lengths, _: &dyn Measure) -> Result<Viewed, String> { Ok(Viewed::default()) }
+/// #     fn input(&mut self, _: &Event, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// # }
+/// # fn empty(_: &Settings) -> Result<Empty, String> { Ok(Empty) }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[Field::colour("accent", "Accent", "#ff8800")],
+/// )]);
+/// achart_sdk::panel_plugin!(empty, id = "example.empty", settings = SETTINGS);
+/// ```
+///
+/// A panel that asks for `net` or `user-hosts` must also mark every `str` field `.local()` or
+/// `.not_local()`:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::{Event, Handled, View, Viewed};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::Panel;
+/// # #[derive(Debug)]
+/// # struct Empty;
+/// # impl Node for Empty {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn update(&mut self, _: &mut Context<'_>, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # impl Panel for Empty {
+/// #     fn view(&mut self, _: &View, _: &Lengths, _: &dyn Measure) -> Result<Viewed, String> { Ok(Viewed::default()) }
+/// #     fn input(&mut self, _: &Event, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// # }
+/// # fn empty(_: &Settings) -> Result<Empty, String> { Ok(Empty) }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Feed",
+///     &[Field::text("url", "URL", "")],
+/// )]);
+/// achart_sdk::panel_plugin!(
+///     empty,
+///     id = "example.empty",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
+/// );
+/// ```
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Change, Context, Input, Node, NodeError, Schema};
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::{Event, Handled, View, Viewed};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # use achart_sdk::Panel;
+/// # #[derive(Debug)]
+/// # struct Empty;
+/// # impl Node for Empty {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn update(&mut self, _: &mut Context<'_>, _: &[Input<'_>]) -> Result<Vec<Vec<Change>>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # impl Panel for Empty {
+/// #     fn view(&mut self, _: &View, _: &Lengths, _: &dyn Measure) -> Result<Viewed, String> { Ok(Viewed::default()) }
+/// #     fn input(&mut self, _: &Event, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// # }
+/// # fn empty(_: &Settings) -> Result<Empty, String> { Ok(Empty) }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+///     "Feed",
+///     &[
+///         Field::text("symbol", "Symbol", "BTCUSD").not_local(),
+///         Field::text("url", "URL", "").local(),
+///     ],
+/// )]);
+/// achart_sdk::panel_plugin!(
+///     empty,
+///     id = "example.empty",
+///     settings = SETTINGS,
+///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
+/// );
+/// ```
 ///
 /// The macro writes the manifest with the `panel` role, and defines the ABI's `alloc`, `free`
 /// and `call` exports when the target is wasm32. `call` answers each request with a
@@ -1348,7 +1801,7 @@ macro_rules! panel_plugin {
         $(,)?
     ) => {
         $crate::__export_manifest!(Panel, $id, [$($($permission),*)?]);
-        $($crate::__export_settings!($settings);)?
+        $crate::__export_settings!([$($settings)?], Refused, [$($($permission),*)?]);
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
         // unused, and checks its type as the wasm32 build does. The closure never runs.
@@ -1569,17 +2022,22 @@ macro_rules! __export_manifest {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_settings {
-    ($settings:expr) => {
+    ([], $style_groups:ident, [$($permission:expr),*]) => {};
+    ([$settings:expr], $style_groups:ident, [$($permission:expr),*]) => {
         const _: () = {
             // A plugin usually names its own schema `SETTINGS`, and a `const SETTINGS =
             // SETTINGS` here would refer to itself, so this one has another name.
             const __ACHART_SETTINGS: $crate::settings_schema::SettingsSchema = $settings;
+            const __ACHART_PERMISSIONS: &[$crate::Permission] = &[$($permission),*];
 
             // Checked on every target, as the manifest is.
-            const _: () =
-                if let Err(message) = $crate::settings_schema::check_static(&__ACHART_SETTINGS) {
-                    panic!("{}", message)
-                };
+            const _: () = if let Err(message) = $crate::__private::check_plugin_settings(
+                &__ACHART_SETTINGS,
+                $crate::__private::StyleGroups::$style_groups,
+                __ACHART_PERMISSIONS,
+            ) {
+                panic!("{}", message)
+            };
 
             #[cfg(target_arch = "wasm32")]
             #[unsafe(link_section = "achart.settings")]
@@ -1654,7 +2112,7 @@ macro_rules! __export_plugin {
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
 
-        $($crate::__export_settings!($settings);)?
+        $crate::__export_settings!([$($settings)?], Allowed, [$($permission),*]);
 
         $(
             const _: () = {

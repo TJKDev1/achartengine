@@ -76,18 +76,16 @@ pub struct OhlcBars;
 
 impl OhlcBars {
     /// The OHLC bars' settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[StaticGroup {
-            label: "Style",
-            fields: &[StaticField::f64(
-                "tick_fraction",
-                "Tick width",
-                0.7,
-                0.0..=1.0,
-                0.05,
-            )],
-        }],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[StaticField::f64(
+            "tick_fraction",
+            "Tick width",
+            0.7,
+            0.0..=1.0,
+            0.05,
+        )],
+    )]);
 }
 
 impl Series for OhlcBars {

@@ -18,9 +18,7 @@ fn appearance(theme: &str, overlays: &[&str], mode: ModeSetting) -> Appearance {
 
 #[test]
 fn appearance_has_a_theme_overlays_and_a_mode() {
-    let schema = StaticSettingsSchema {
-        groups: &[APPEARANCE],
-    };
+    let schema = StaticSettingsSchema::new(&[APPEARANCE]);
     assert_eq!(check_static(&schema), Ok(()));
     let schema = schema.to_schema();
     let kind = |name| schema.field(name).map(|field| field.kind.clone());
@@ -177,13 +175,8 @@ fn the_mode_setting_picks_the_mode() {
 #[test]
 fn appearance_fields_let_an_app_name_its_default_theme() {
     const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
-    const CUSTOM_GROUP: StaticGroup = StaticGroup {
-        label: "Appearance",
-        fields: &CUSTOM_FIELDS,
-    };
-    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[CUSTOM_GROUP],
-    };
+    const CUSTOM_GROUP: StaticGroup = StaticGroup::inputs("Appearance", &CUSTOM_FIELDS);
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[CUSTOM_GROUP]);
     assert_eq!(check_static(&SCHEMA), Ok(()), "custom schema is valid");
     let schema = SCHEMA.to_schema();
     assert_eq!(
@@ -202,18 +195,11 @@ fn appearance_fields_let_an_app_name_its_default_theme() {
 
 #[test]
 fn appearance_reset_clears_only_appearance_settings() {
-    const OTHER: StaticGroup = StaticGroup {
-        label: "General",
-        fields: &[StaticField::bool("grid", "Grid", false)],
-    };
+    const OTHER: StaticGroup =
+        StaticGroup::inputs("General", &[StaticField::bool("grid", "Grid", false)]);
     const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
-    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup {
-        label: "Appearance",
-        fields: &CUSTOM_FIELDS,
-    };
-    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[CUSTOM_APPEARANCE, OTHER],
-    };
+    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup::inputs("Appearance", &CUSTOM_FIELDS);
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[CUSTOM_APPEARANCE, OTHER]);
     let schema = SCHEMA.to_schema();
     let folder = empty_folder("appearance-reset");
     let path = folder.join("preferences.toml");

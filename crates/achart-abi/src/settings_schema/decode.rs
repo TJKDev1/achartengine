@@ -8,10 +8,10 @@ use core::ops::RangeInclusive;
 
 use super::migration::same_setting;
 use super::{
-    ADVANCED, BOOL, CHOICE, COLOUR, COLUMN, Choice, F64, Field, FieldKind, Group, GroupRole,
-    INPUTS, INT, Importance, LINE_STYLE, LineStyle, OutOfRange, PRIMARY, Preset, Rename, SECONDARY,
-    STYLE, SettingsSchema, Slider, Step, TEXT, Transform, ValuePair, When, colour_rgba, f64_fits,
-    int_fits,
+    ADVANCED, BOOL, CHOICE, COLOUR, COLUMN, COPY, Choice, F64, Field, FieldKind, Group, GroupRole,
+    INPUTS, INT, Importance, LINE_STYLE, LINEAR_MAP, LineStyle, OutOfRange, PRIMARY, Preset,
+    Rename, SECONDARY, STYLE, SettingsSchema, Slider, Step, TEXT, Transform, VALUE_MAP, ValuePair,
+    When, colour_rgba, f64_fits, int_fits,
 };
 use crate::data::read_type;
 use crate::manifest::valid_id;
@@ -74,17 +74,12 @@ impl SchemaLimits {
     }
 }
 
-// The tags of `Transform`'s variants.
-const VALUE_MAP: u64 = 0;
-const LINEAR_MAP: u64 = 1;
-const COPY: u64 = 2;
-
 impl SettingsSchema {
     /// Decodes the contents of a plugin's [`SECTION`](super::SECTION), whose layout the
     /// [module](crate::settings_schema) gives.
     ///
-    /// A schema follows these rules. [`check_static`](super::check_static)
-    /// applies those that concern groups and fields at compile time too.
+    /// A schema follows these rules, which [`check_static`](super::check_static) applies at
+    /// compile time too.
     ///
     /// - Every group has a label and at least one field.
     /// - Every label, of a group, field, option or preset, is 1 to [`MAX_LABEL`] bytes.

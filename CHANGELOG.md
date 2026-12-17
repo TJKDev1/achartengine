@@ -12,6 +12,21 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **core, abi, sdk:** `StaticSettingsSchema` gains `version`, `presets` and `steps` fields,
+  `StaticGroup` gains `role`, and `StaticField` gains `importance`, `help`, `when`, `local`,
+  `slider` and `unit`, with `const` builders for settings versions, group roles, importance, help
+  text, `when` conditions, `.local()` / `.not_local()`, units, integer and `f64` slider ranges,
+  built-in presets and migration steps (`StaticSlider`, `StaticValue`, `StaticWhen`,
+  `StaticPreset`, `StaticStep`, `StaticRename`, `StaticTransform`, `StaticValuePair`) (#323,
+  ADR 0062). `GroupRole`, `Importance`, `Slider` and `OutOfRange` moved to `achart_core::settings`
+  and are re-exported from `achart_abi::settings_schema` and `achart_sdk::settings_schema`.
+  `check_static` and the plugin macros check every rule of `SettingsSchema::decode` at compile
+  time, `panel_plugin!` and command parameters refuse style groups at compile time, and
+  `compute_plugin!`, `sink_plugin!` and `panel_plugin!` refuse a plugin asking for
+  `Permission::Net` or `Permission::UserHosts` whose `str` setting leaves `.local()` or
+  `.not_local()` unset. Struct literals building `StaticSettingsSchema`, `StaticGroup` or
+  `StaticField` directly must switch to the constructors or set the new fields.
+
 - **core:** `Graph::abandon_group` returns `Result<Walked, AbandonError>` instead of
   `Result<(), AbandonError>`, handing back `Walked::Nothing` when no group is open or the group
   had no edits, and `Walked::Step` with the take-back bytes of the group's app edits, latest
@@ -972,6 +987,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **plugins and series:** the SMA and EMA plugins mark `period` as primary with unit `"bars"`,
+  the alert sink marks `webhook` as `.local()` and `text` as `.not_local()`, and the native
+  series (`achart-series` and `achart-market-series`) mark their `Style` groups with
+  `GroupRole::Style` (#323, ADR 0062).
 - **chart:** `ChartView::draw_measured` and `draw_in_measured` measure each legend value and emit
   it as its own `Command::Text` in its declared `LegendValue::paint`, advancing across the line by
   each piece's measured advance plus the separator's width. Unmeasured draws (`draw`, `draw_in`),

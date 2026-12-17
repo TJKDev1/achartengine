@@ -17,33 +17,31 @@ use super::{
     DropReason, Dropped, Migration, Rounded, TWO_TO_52, TWO_TO_63, floor, migrate, round_half_up,
 };
 
-const MACD: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[
-            StaticField::int("fast", "Fast", 12, 1..=500, 1),
-            StaticField::int("slow", "Slow", 26, 1..=500, 1),
-            StaticField::choice(
-                "bands",
-                "Bands",
-                "none",
-                &[
-                    StaticChoice {
-                        value: "none",
-                        label: "None",
-                    },
-                    StaticChoice {
-                        value: "bands",
-                        label: "Bands",
-                    },
-                ],
-            ),
-            StaticField::f64("width", "Width", 2.0, 0.0..=10.0, 0.5),
-            StaticField::colour("colour", "Colour", "#2962ff"),
-            StaticField::int("shift", "Shift", 0, -50..=50, 1),
-        ],
-    }],
-};
+const MACD: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[
+        StaticField::int("fast", "Fast", 12, 1..=500, 1),
+        StaticField::int("slow", "Slow", 26, 1..=500, 1),
+        StaticField::choice(
+            "bands",
+            "Bands",
+            "none",
+            &[
+                StaticChoice {
+                    value: "none",
+                    label: "None",
+                },
+                StaticChoice {
+                    value: "bands",
+                    label: "Bands",
+                },
+            ],
+        ),
+        StaticField::f64("width", "Width", 2.0, 0.0..=10.0, 0.5),
+        StaticField::colour("colour", "Colour", "#2962ff"),
+        StaticField::int("shift", "Shift", 0, -50..=50, 1),
+    ],
+)]);
 
 fn rename(old: &str, new: &str) -> Rename {
     Rename {
@@ -137,12 +135,10 @@ fn dropped(field: &str, value: impl Into<Setting>, reason: DropReason) -> Droppe
 }
 
 /// One integer setting from 1 to 10.
-const PERIOD: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[StaticGroup {
-        label: "Inputs",
-        fields: &[StaticField::int("period", "Period", 5, 1..=10, 1)],
-    }],
-};
+const PERIOD: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("period", "Period", 5, 1..=10, 1)],
+)]);
 
 const FAST_RANGE: Problem = Problem::IntOutOfRange { min: 1, max: 500 };
 

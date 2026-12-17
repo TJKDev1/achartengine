@@ -13,7 +13,9 @@ use core::fmt;
 mod schema;
 
 pub use schema::{
-    LineStyle, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticSettingsSchema,
+    GroupRole, Importance, LineStyle, OutOfRange, Slider, StaticChoice, StaticField,
+    StaticFieldKind, StaticGroup, StaticPreset, StaticRename, StaticSettingsSchema, StaticSlider,
+    StaticStep, StaticTransform, StaticValue, StaticValuePair, StaticWhen,
 };
 
 /// A node's settings, such as `{"column": "close", "period": 20}` for an SMA.

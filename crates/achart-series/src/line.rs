@@ -48,12 +48,8 @@ pub struct Line;
 
 impl Line {
     /// The line's settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[StaticGroup {
-            label: "Inputs",
-            fields: &[COLUMN],
-        }],
-    };
+    pub const SETTINGS: StaticSettingsSchema =
+        StaticSettingsSchema::new(&[StaticGroup::inputs("Inputs", &[COLUMN])]);
 
     /// How the line is drawn.
     pub const STROKE: Stroke = Stroke {

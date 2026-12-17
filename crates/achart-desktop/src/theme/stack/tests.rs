@@ -1102,23 +1102,14 @@ fn bundled_themes_and_overlays_may_set_host_only_marks() {
 
 fn custom_appearance_schema() -> achart_host::settings_schema::SettingsSchema {
     const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
-    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup {
-        label: "Appearance",
-        fields: &CUSTOM_FIELDS,
-    };
-    StaticSettingsSchema {
-        groups: &[CUSTOM_APPEARANCE],
-    }
-    .to_schema()
+    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup::inputs("Appearance", &CUSTOM_FIELDS);
+    StaticSettingsSchema::new(&[CUSTOM_APPEARANCE]).to_schema()
 }
 
 #[test]
 fn restore_defaults_never_touches_user_or_bundled_themes() {
     let custom_schema = custom_appearance_schema();
-    let default_schema = StaticSettingsSchema {
-        groups: &[APPEARANCE],
-    }
-    .to_schema();
+    let default_schema = StaticSettingsSchema::new(&[APPEARANCE]).to_schema();
 
     let (root, mut files) = folder_with_bundled(
         "theme-restore-defaults",

@@ -5,6 +5,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+pub use achart_core::settings::OutOfRange;
+
 use crate::Setting;
 
 /// What changed from the settings version before [`to`](Step::to). The renames apply first,
@@ -98,20 +100,11 @@ pub fn same_setting(a: &Setting, b: &Setting) -> bool {
 }
 
 /// The bits of `value` with `-0.0` as `0.0` and every NaN as the same NaN.
-fn number_bits(value: f64) -> u64 {
+pub(super) const fn number_bits(value: f64) -> u64 {
     if value.is_nan() {
         f64::NAN.to_bits()
     } else {
         // `-0.0 + 0.0` is `0.0`, and adding zero leaves every other value as it was.
         (value + 0.0).to_bits()
     }
-}
-
-/// What a [`Transform::LinearMap`] does with a result outside the field's limits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OutOfRange {
-    /// Moves it to the nearest limit.
-    Clamp,
-    /// Drops it, so the field takes its next value down the stack.
-    Reset,
 }

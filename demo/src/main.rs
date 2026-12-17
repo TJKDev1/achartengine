@@ -74,9 +74,7 @@ const CATALOGS_FOLDER: &str = "catalogs";
 /// How far the status line sits from the window's bottom left corner, in pixels.
 const STATUS_MARGIN: f32 = 8.0;
 /// The demo's own settings: the theme, its overlays and the mode.
-const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[APPEARANCE],
-};
+const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[APPEARANCE]);
 /// The demo's command that switches between light and dark mode.
 const TOGGLE_THEME: &str = "toggle-theme";
 /// The demo's command that saves the graph and the windows as the workspace.

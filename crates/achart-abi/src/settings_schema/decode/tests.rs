@@ -1141,8 +1141,8 @@ fn the_fuzz_seeds_decode() {
     }
 }
 
-// An encoder of the whole layout for these tests. The SDK's `const` encoder writes groups and
-// fields only, until #323.
+// A runtime encoder of the whole layout for these tests (`achart-abi` provides only the `const`
+// encoder for `StaticSettingsSchema`).
 
 fn encode_schema(schema: &SettingsSchema) -> Vec<u8> {
     let mut bytes = Vec::new();

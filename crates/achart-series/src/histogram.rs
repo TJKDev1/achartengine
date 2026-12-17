@@ -110,25 +110,23 @@ pub struct Histogram;
 
 impl Histogram {
     /// The histogram's settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[
-            StaticGroup {
-                label: "Inputs",
-                // `colors` decides which columns the series reads, so it is an input (ADR 0062).
-                fields: &[
-                    StaticField::column("column", "Source", "volume", &[ColumnType::F64]),
-                    StaticField::choice("colors", "Colours", "one", COLORS),
-                ],
-            },
-            StaticGroup {
-                label: "Style",
-                fields: &[
-                    BASE,
-                    StaticField::f64("bar_fraction", "Bar width", 0.7, 0.0..=1.0, 0.05),
-                ],
-            },
-        ],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        // `colors` decides which columns the series reads, so it is an input (ADR 0062).
+        StaticGroup::inputs(
+            "Inputs",
+            &[
+                StaticField::column("column", "Source", "volume", &[ColumnType::F64]),
+                StaticField::choice("colors", "Colours", "one", COLORS),
+            ],
+        ),
+        StaticGroup::style(
+            "Style",
+            &[
+                BASE,
+                StaticField::f64("bar_fraction", "Bar width", 0.7, 0.0..=1.0, 0.05),
+            ],
+        ),
+    ]);
 }
 
 /// The options of the histogram's `colors` setting.

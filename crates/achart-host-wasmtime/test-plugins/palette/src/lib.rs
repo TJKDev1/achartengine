@@ -30,30 +30,29 @@ use achart_sdk::services::{Provided, Services};
 use achart_sdk::settings_schema::{Choice, Field, Group, SettingsSchema};
 use achart_sdk::{Setting, Settings};
 
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Palette",
-        fields: &[
-            Field::choice(
-                "mode",
-                "Mode",
-                "local",
-                &[
-                    Choice {
-                        value: "local",
-                        label: "Local",
-                    },
-                    Choice {
-                        value: "online",
-                        label: "Online",
-                    },
-                ],
-            ),
-            Field::text("prefix", "Prefix", "Note"),
-            Field::text("url", "Endpoint", "https://palette.example.com/answer"),
-        ],
-    }],
-};
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Palette",
+    &[
+        Field::choice(
+            "mode",
+            "Mode",
+            "local",
+            &[
+                Choice {
+                    value: "local",
+                    label: "Local",
+                },
+                Choice {
+                    value: "online",
+                    label: "Online",
+                },
+            ],
+        )
+        .not_local(),
+        Field::text("prefix", "Prefix", "Note").not_local(),
+        Field::text("url", "Endpoint", "https://palette.example.com/answer").local(),
+    ],
+)]);
 
 const SERVICES: Services = Services {
     provides: &[
@@ -69,15 +68,13 @@ const SERVICES: Services = Services {
     needs: &[],
 };
 
-const JUMP_PARAMS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Jump",
-        fields: &[
-            Field::text("symbol", "Symbol", "BTCUSD"),
-            Field::int("bars", "Bars", 20, 1..=500, 1),
-        ],
-    }],
-};
+const JUMP_PARAMS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Jump",
+    &[
+        Field::text("symbol", "Symbol", "BTCUSD"),
+        Field::int("bars", "Bars", 20, 1..=500, 1),
+    ],
+)]);
 
 const COMMANDS: Commands = Commands {
     commands: &[

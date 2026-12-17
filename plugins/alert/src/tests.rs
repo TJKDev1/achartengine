@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use achart_host_wasmtime::testing::{
     CannedNet, Delivered, HttpResponse, LogLine, NodeLink, Permission, TestHost, plugin_node_in,
+    read_settings_schema,
 };
 use achart_indicators::Sma;
 use achart_sdk::Settings;
@@ -691,4 +692,16 @@ fn an_export_ban_read_upstream_lets_the_post_through() {
     let lines = host.logs.take();
     assert_eq!(lines_at(&lines, LogLevel::Info), ["order 1"]);
     assert_eq!(lines_at(&lines, LogLevel::Warn), Vec::<String>::new());
+}
+
+#[test]
+fn the_schema_marks_webhook_local_and_text_not_local() {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let schema = read_settings_schema(&wasm)
+        .expect("alert schema decodes")
+        .expect("alert declares a settings schema");
+    let text = schema.field("text").expect("text field");
+    let webhook = schema.field("webhook").expect("webhook field");
+    assert!(!text.local, "alert text is shared");
+    assert!(webhook.local, "alert webhook stays local");
 }

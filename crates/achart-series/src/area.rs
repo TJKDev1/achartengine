@@ -74,18 +74,10 @@ pub struct Area;
 
 impl Area {
     /// The area's settings.
-    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
-        groups: &[
-            StaticGroup {
-                label: "Inputs",
-                fields: &[COLUMN],
-            },
-            StaticGroup {
-                label: "Style",
-                fields: &[BASE],
-            },
-        ],
-    };
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        StaticGroup::inputs("Inputs", &[COLUMN]),
+        StaticGroup::style("Style", &[BASE]),
+    ]);
 }
 
 /// The `base` setting of the area, baseline and histogram series: any finite value.

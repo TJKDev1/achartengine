@@ -31,35 +31,34 @@ use achart_sdk::settings_schema::{Choice, Field, Group, SettingsSchema};
 /// How many symbols the catalog lists.
 const SYMBOLS: usize = 300;
 
-const SETTINGS: SettingsSchema = SettingsSchema {
-    groups: &[Group {
-        label: "Market",
-        fields: &[
-            Field::choice(
-                "mode",
-                "Mode",
-                "symbols",
-                &[
-                    Choice {
-                        value: "symbols",
-                        label: "Symbols",
-                    },
-                    Choice {
-                        value: "online",
-                        label: "Online",
-                    },
-                    Choice {
-                        value: "filter",
-                        label: "Filter",
-                    },
-                ],
-            ),
-            Field::text("symbol", "Symbol", "SYM000"),
-            Field::text("url", "Symbol list", "https://symbols.example.com/list"),
-            Field::int("minutes", "Minutes", 1, 1..=1440, 1),
-        ],
-    }],
-};
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Market",
+    &[
+        Field::choice(
+            "mode",
+            "Mode",
+            "symbols",
+            &[
+                Choice {
+                    value: "symbols",
+                    label: "Symbols",
+                },
+                Choice {
+                    value: "online",
+                    label: "Online",
+                },
+                Choice {
+                    value: "filter",
+                    label: "Filter",
+                },
+            ],
+        )
+        .not_local(),
+        Field::text("symbol", "Symbol", "SYM000").not_local(),
+        Field::text("url", "Symbol list", "https://symbols.example.com/list").local(),
+        Field::int("minutes", "Minutes", 1, 1..=1440, 1),
+    ],
+)]);
 
 const SERVICES: Services = Services {
     provides: &[Provided {

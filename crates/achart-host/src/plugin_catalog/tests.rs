@@ -1,9 +1,7 @@
 use achart_abi::catalog::{Entry, EntryKind, TimeUnit, Timeframe};
 use achart_abi::manifest::{Manifest, Role};
 use achart_abi::settings_schema::ToSchema as _;
-use achart_abi::settings_schema::{
-    GroupRole, Problem, StaticField, StaticGroup, StaticSettingsSchema,
-};
+use achart_abi::settings_schema::{Problem, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response, Settings};
 use achart_core::{ColumnSpec, ColumnType, NodeError, Rng, Schema, Timestamp};
 use alloc::string::{String, ToString};
@@ -311,27 +309,23 @@ fn updates_run_on_the_catalogs_fuel() {
     assert_eq!(catalog.plugin.fuel(), Ok(FUEL - 3));
 }
 
-const MARKET: StaticSettingsSchema = StaticSettingsSchema {
-    groups: &[
-        StaticGroup {
-            label: "Market",
-            fields: &[
-                StaticField::text("symbol", "Symbol", "BTCUSDT"),
-                StaticField::int("minutes", "Minutes", 1, 1..=1440, 1),
-            ],
-        },
-        StaticGroup {
-            label: "Style",
-            fields: &[StaticField::colour("colour", "Colour", "#3366ff")],
-        },
-    ],
-};
+const MARKET: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Market",
+        &[
+            StaticField::text("symbol", "Symbol", "BTCUSDT"),
+            StaticField::int("minutes", "Minutes", 1, 1..=1440, 1),
+        ],
+    ),
+    StaticGroup::style(
+        "Style",
+        &[StaticField::colour("colour", "Colour", "#3366ff")],
+    ),
+]);
 
 /// The market schema, with its second group only about looks.
 fn market() -> achart_abi::SettingsSchema {
-    let mut schema = MARKET.to_schema();
-    schema.groups[1].role = GroupRole::Style;
-    schema
+    MARKET.to_schema()
 }
 
 fn entry(settings: Settings, timeframes: Vec<Timeframe>) -> Entry {
