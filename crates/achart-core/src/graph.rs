@@ -16,10 +16,11 @@
 //! built without its input's metadata is still forbidden where the input is (ADR 0016).
 
 use alloc::boxed::Box;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use core::{fmt, mem};
 
 use crate::change::Change;
@@ -826,19 +827,26 @@ impl Graph {
         if !self.exists(node) {
             return None;
         }
-        let mut set = BTreeSet::new();
+        let mut seen = vec![false; self.nodes.len()];
         let mut pending = vec![node];
         while let Some(next) = pending.pop() {
-            if set.insert(next) {
-                let consumers = self
-                    .ports
-                    .get(next.0)
-                    .into_iter()
-                    .flat_map(|ports| ports.consumers.iter().flatten());
-                pending.extend(consumers.map(|input| input.node));
+            let Some(slot) = seen.get_mut(next.0) else {
+                continue;
+            };
+            if *slot {
+                continue;
             }
+            *slot = true;
+            let consumers = self
+                .ports
+                .get(next.0)
+                .into_iter()
+                .flat_map(|ports| ports.consumers.iter().flatten());
+            pending.extend(consumers.map(|input| input.node));
         }
-        set.into_iter()
+        seen.into_iter()
+            .enumerate()
+            .filter_map(|(id, included)| included.then_some(NodeId(id)))
             .map(|id| {
                 let (description, signature) = self.recipe(id)?;
                 Some(Rebuild {
@@ -1002,16 +1010,14 @@ impl Graph {
                 *count += 1;
             }
         }
-        // A BTreeSet hands out the lowest ready id first, which is what makes the order stable.
-        // Inserted one by one, as in `rederive`, so the set needs no sort.
-        let mut ready = BTreeSet::new();
-        ready.extend(
-            (0..self.nodes.len())
-                .filter(|&node| waiting_on.get(node) == Some(&0))
-                .map(NodeId),
-        );
+        // A min-heap hands out the lowest ready id first, which is what makes the order stable,
+        // without instantiating `BTreeSet<NodeId>` in the lite `.wasm` (#527).
+        let mut ready: BinaryHeap<Reverse<NodeId>> = (0..self.nodes.len())
+            .filter(|&node| waiting_on.get(node) == Some(&0))
+            .map(|node| Reverse(NodeId(node)))
+            .collect();
         let mut order = Vec::with_capacity(self.nodes.len());
-        while let Some(node) = ready.pop_first() {
+        while let Some(Reverse(node)) = ready.pop() {
             order.push(node);
             for &next in after.get(node.0).into_iter().flatten() {
                 let Some(count) = waiting_on.get_mut(next.0) else {
@@ -1020,7 +1026,7 @@ impl Graph {
                 // Queue `next` when this was its last unmet input. Checking before the decrement
                 // means a node can't be queued twice, even if the count is ever wrong.
                 if *count == 1 {
-                    ready.insert(next);
+                    ready.push(Reverse(next));
                 }
                 *count = count.saturating_sub(1);
             }
