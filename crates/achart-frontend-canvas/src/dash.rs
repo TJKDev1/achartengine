@@ -198,11 +198,65 @@ pub(crate) fn visible(
 
 /// `value` wrapped into one repeat, from 0 up to `period`.
 pub(crate) fn wrap(value: f64, period: f64) -> f64 {
-    let wrapped = value % period;
-    if wrapped < 0.0 {
-        wrapped + period
+    let rem = rem_pos(value, period);
+    if value < 0.0 && rem > 0.0 {
+        period - rem
     } else {
-        wrapped
+        rem
+    }
+}
+
+/// Exact IEEE-754 remainder `|value| mod period` for finite `value` and positive finite `period`,
+/// avoiding `compiler_builtins::fmod` + `linear_mul_reduction` in the lite `.wasm` (#527).
+fn rem_pos(value: f64, period: f64) -> f64 {
+    let mag = value.abs();
+    if mag < period || !mag.is_finite() {
+        return mag;
+    }
+    let (mut rem, exp_x) = unpack_f64(mag);
+    let (den, exp_y) = unpack_f64(period);
+    for _ in 0..(exp_x - exp_y) {
+        if rem >= den {
+            rem -= den;
+            if rem == 0 {
+                return 0.0;
+            }
+        }
+        rem <<= 1;
+    }
+    if rem >= den {
+        rem -= den;
+    }
+    if rem == 0 {
+        return 0.0;
+    }
+    let mut exp = exp_y;
+    while rem < (1_u64 << 52) && exp > -1074 {
+        rem <<= 1;
+        exp -= 1;
+    }
+    if exp == -1074 && rem < (1_u64 << 52) {
+        f64::from_bits(rem)
+    } else {
+        let biased = u64::try_from(exp + 1075).unwrap_or(0);
+        f64::from_bits((biased << 52) | (rem & ((1_u64 << 52) - 1)))
+    }
+}
+
+/// Decomposes a finite positive `f64` into normalized `(significand, exp2)` with bit 52 set.
+fn unpack_f64(value: f64) -> (u64, i32) {
+    let bits = value.to_bits();
+    let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let mut sig = bits & ((1_u64 << 52) - 1);
+    if biased == 0 {
+        let mut exp = -1074;
+        while sig != 0 && sig < (1_u64 << 52) {
+            sig <<= 1;
+            exp -= 1;
+        }
+        (sig, exp)
+    } else {
+        (sig | (1_u64 << 52), biased - 1075)
     }
 }
 

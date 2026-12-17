@@ -73,10 +73,7 @@ impl LogScale {
     /// The value at pixel position `pixel`, the inverse of [`pixel_of`](Self::pixel_of).
     #[must_use]
     pub fn value_at(&self, pixel: f64) -> f64 {
-        libm::pow(
-            10.0,
-            self.log_domain.at_fraction(self.pixels.fraction_of(pixel)),
-        )
+        pow10(self.log_domain.at_fraction(self.pixels.fraction_of(pixel)))
     }
 
     /// About `target` ticks inside the domain, in ascending order, never more than `target`.
@@ -136,6 +133,58 @@ impl LogScale {
             }
         }
         ticks
+    }
+}
+
+/// `10^x` to full `f64` precision without pulling `libm::pow` into the lite `.wasm` (#527).
+fn pow10(x: f64) -> f64 {
+    const EXP_COEFFS: [f64; 13] = [
+        1.0 / 479_001_600.0,
+        1.0 / 39_916_800.0,
+        1.0 / 3_628_800.0,
+        1.0 / 362_880.0,
+        1.0 / 40_320.0,
+        1.0 / 5_040.0,
+        1.0 / 720.0,
+        1.0 / 120.0,
+        1.0 / 24.0,
+        1.0 / 6.0,
+        0.5,
+        1.0,
+        1.0,
+    ];
+    // Cody-Waite split of ln(10) and ln(2) keeps cancellation error below 1 ULP for |x| <= 324.
+    const LN10_HI: f64 = 2.302_585_065_364_837_6;
+    const LN10_LO: f64 = 2.762_920_803_753_361_7e-8;
+    const LN2_HI: f64 = 0.693_147_167_563_438_4;
+    const LN2_LO: f64 = 1.299_650_689_388_988_9e-8;
+    if x.is_nan() {
+        return f64::NAN;
+    }
+    let power = x * core::f64::consts::LOG2_10;
+    if power >= 1024.0 {
+        return f64::INFINITY;
+    }
+    if power <= -1075.0 {
+        return 0.0;
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "power is checked within (-1075, 1024)"
+    )]
+    let whole = libm::round(power) as i32;
+    let whole_f = f64::from(whole);
+    let frac = (x * LN10_HI - whole_f * LN2_HI) + (x * LN10_LO - whole_f * LN2_LO);
+    let mut exp_frac = 0.0;
+    for coeff in EXP_COEFFS {
+        exp_frac = exp_frac * frac + coeff;
+    }
+    if whole >= -1022 {
+        exp_frac * f64::from_bits(u64::try_from(whole + 1023).unwrap_or(0) << 52)
+    } else {
+        // Subnormal range (-1075..-1022): scale via 2^(whole + 54) * 2^-54.
+        let shifted = f64::from_bits(u64::try_from(whole + 1023 + 54).unwrap_or(0) << 52);
+        (exp_frac * shifted) * f64::from_bits((1023_u64 - 54) << 52)
     }
 }
 
@@ -267,5 +316,24 @@ mod tests {
             .map(|tick| tick.label)
             .collect();
         assert_eq!(labels, ["0.01", "0.1", "1", "10"], "labels");
+    }
+
+    #[test]
+    fn pow10_handles_extremes_and_subnormals() {
+        assert!(super::pow10(f64::NAN).is_nan(), "nan");
+        assert_eq!(
+            super::pow10(400.0).to_bits(),
+            f64::INFINITY.to_bits(),
+            "overflow"
+        );
+        assert_eq!(
+            super::pow10(-400.0).to_bits(),
+            0.0_f64.to_bits(),
+            "underflow"
+        );
+        let sub = super::pow10(-315.0);
+        assert!((sub - 1e-315).abs() <= 1e-328, "subnormal {sub}");
+        let large = super::pow10(200.0);
+        assert!((large - 1e200).abs() <= 1e186, "large {large}");
     }
 }
