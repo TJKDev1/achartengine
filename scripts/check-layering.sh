@@ -30,6 +30,9 @@ declare -A allowed=(
   # The widget library: widget trees laid out with the theme's lengths and drawn as draw
   # commands, which panels and native hosts link (ADR 0063).
   [achart-ui]="achart-draw"
+  # Command palette: scopes, query parsing, frecency ranking, text routing, Ask plan checks,
+  # history format and achart-ui view (ADR 0075).
+  [achart-palette]="achart-core achart-abi achart-draw achart-ui"
   # The Canvas2D frontend maps draw commands to a trait the browser host implements (ADR 0068).
   [achart-frontend-canvas]="achart-draw"
   # Drawing tools and the editor that drives them (ADR 0038): drawings live in the graph, and
@@ -125,6 +128,7 @@ declare -A forbidden=(
   [achart-trading]="$engine_forbidden"
   [achart-draw]="$engine_forbidden"
   [achart-ui]="$engine_forbidden"
+  [achart-palette]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-json]="$engine_forbidden"
   [achart-workspace]="$engine_forbidden"

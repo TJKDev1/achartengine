@@ -394,6 +394,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **palette:** the `#![no_std]` `achart-palette` crate (#499, ADR 0075), on `achart-core`,
+  `achart-abi`, `achart-draw` and `achart-ui`. Covers scope prefix parsing (`>`, `@`, `+`, `#`,
+  `~`, `!`), contract query parsing with an `Intents` hook for app-side natural-language parsing,
+  deterministic frecency ranking with id tie-break, the 1.5 s Enter wait while catalogs load,
+  grouped row building with the fixed provider/Ask/trust tail, text-routing privacy rules and Ask
+  context trimming, host-side Ask plan checks and generated undo titles, pure history encoding and
+  decoding, and the modal `achart-ui` Search, Form and Ask view.
 - **sdk:** `compute_plugin!` accepts a `palette = make_palette` builder and checks at compile time
   that it pairs with `palette.search` or `palette.ask` in `services` (in a version the SDK speaks)
   and vice versa, routing `Request::InitPalette` through `ComputePlugin::with_palette` (#496,

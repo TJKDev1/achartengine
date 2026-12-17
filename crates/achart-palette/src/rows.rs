@@ -1,0 +1,583 @@
+//! Host-owned palette rows, grouping, source inputs and default Enter target (ADR 0075).
+//!
+//! The host assigns every row's [`RowKind`], [`RowIcon`], [`RowOrigin`] and [`RowGroup`]. A
+//! plugin supplies only its row's id, title, hint and action, so a plugin row can never pose as a
+//! trust row, a host row or a "Best match" group. Provider rows, Ask rows and trust rows stay in
+//! a fixed tail after the main groups and are never the default Enter target.
+
+mod build;
+mod tail;
+#[cfg(test)]
+mod tests;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use achart_abi::catalog::{Entry, Problem};
+use achart_abi::commands::Command;
+use achart_abi::manifest::Manifest;
+use achart_abi::palette::{PanePlace, Row as ProviderRow, Scope};
+use achart_abi::settings_schema::{Field, SettingsSchema};
+use achart_core::{NodeId, Setting, Settings, Timestamp};
+
+use crate::history::{History, RowId};
+use crate::query::Intents;
+use crate::routing::{AskSharing, ChartSnapshot};
+
+pub use build::build_rows;
+
+/// Host-assigned category of a palette row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    /// Parsed by the app's [`Intents`] hook.
+    Intent,
+    /// An app or plugin command.
+    Command,
+    /// A catalog entry (symbol, file or metric).
+    Symbol,
+    /// A plugin to add to the current chart.
+    Add,
+    /// An app or chart-node setting.
+    Setting,
+    /// A workspace folder to open.
+    Workspace,
+    /// A row from a `palette.search` provider.
+    Provider,
+    /// A manual `"Search <name>"` trigger for a networked provider with search-as-you-type off.
+    ProviderSearch,
+    /// A single retry row for an `Unavailable` or `Failed` provider.
+    ProviderProblem,
+    /// An Ask provider row.
+    Ask,
+    /// A trust review row from host grants or a `Denied` answer.
+    Trust,
+}
+
+/// Host-assigned icon for a palette row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowIcon {
+    /// App intent.
+    Intent,
+    /// Command.
+    Command,
+    /// Market symbol.
+    Symbol,
+    /// File catalog entry.
+    File,
+    /// Metric catalog entry.
+    Metric,
+    /// Add plugin/indicator.
+    Add,
+    /// Setting.
+    Setting,
+    /// Workspace.
+    Workspace,
+    /// Plugin search provider row.
+    Plugin,
+    /// Ask provider.
+    Ask,
+    /// Trust / permission review.
+    Trust,
+    /// Retry / error notice.
+    Warning,
+}
+
+/// Where a palette row came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowOrigin {
+    /// Built-in app entry.
+    App,
+    /// Installed plugin entry.
+    Plugin {
+        /// Plugin id.
+        id: String,
+        /// Human-readable plugin name.
+        name: String,
+        /// Whether the plugin is bundled with the app (has no permission review screen).
+        bundled: bool,
+        /// When the plugin was installed (oldest wins ties).
+        installed_at: Timestamp,
+    },
+}
+
+/// Host-assigned group heading under which a row is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowGroup {
+    /// Validated intents from the app's [`Intents`] hook.
+    BestMatch,
+    /// Previously picked rows shown when the query is empty.
+    Recent,
+    /// App and plugin commands.
+    Commands,
+    /// Catalog symbols, files and metrics.
+    Symbols,
+    /// Plugins and indicators to add.
+    Add,
+    /// App and node settings.
+    Settings,
+    /// Workspace folders.
+    Workspaces,
+    /// Rows from one `palette.search` provider, headed with the plugin's name.
+    Provider {
+        /// Provider plugin id, shown beside the name when requested.
+        plugin_id: String,
+        /// Provider plugin display name.
+        plugin_name: String,
+    },
+    /// Ask provider rows.
+    Ask,
+    /// Trust review rows.
+    Trust,
+}
+
+impl RowGroup {
+    /// Display heading for this group; includes the plugin id for provider groups when
+    /// `show_plugin_ids` is `true` (ADR 0075).
+    #[must_use]
+    pub fn heading(&self, show_plugin_ids: bool) -> String {
+        match self {
+            Self::BestMatch => String::from("Best match"),
+            Self::Recent => String::from("Recent"),
+            Self::Commands => String::from("Commands"),
+            Self::Symbols => String::from("Symbols"),
+            Self::Add => String::from("Add"),
+            Self::Settings => String::from("Settings"),
+            Self::Workspaces => String::from("Workspaces"),
+            Self::Provider {
+                plugin_id,
+                plugin_name,
+            } => {
+                if show_plugin_ids {
+                    format!("{plugin_name} ({plugin_id})")
+                } else {
+                    plugin_name.clone()
+                }
+            }
+            Self::Ask => String::from("Ask"),
+            Self::Trust => String::from("Permissions"),
+        }
+    }
+
+    /// Whether this group belongs to ADR 0075's fixed tail after all main groups.
+    #[must_use]
+    pub const fn is_tail(&self) -> bool {
+        match self {
+            Self::Provider { .. } | Self::Ask | Self::Trust => true,
+            Self::BestMatch
+            | Self::Recent
+            | Self::Commands
+            | Self::Symbols
+            | Self::Add
+            | Self::Settings
+            | Self::Workspaces => false,
+        }
+    }
+}
+
+/// Who owns a command referenced by an action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandOwner {
+    /// The app itself.
+    App,
+    /// A plugin by id.
+    Plugin(String),
+}
+
+/// Which settings store a setting row targets (ADR 0075).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingTarget {
+    /// An app preference (`Preferences::set_app_value`, outside graph undo history).
+    App,
+    /// A node's own layer, layer 7 (`Host::set_layer_value`, undoable graph edit).
+    Node {
+        /// The node on the current chart.
+        node: NodeId,
+        /// Display name of the node.
+        node_name: String,
+        /// Owning plugin id.
+        plugin_id: String,
+    },
+}
+
+/// What picking a [`PaletteRow`] instructs the host to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaletteAction {
+    /// Run an app command, with validated arguments if it declares parameters.
+    RunAppCommand {
+        /// Command id.
+        command: String,
+        /// Validated arguments, or `None` when none were supplied.
+        arguments: Option<Settings>,
+    },
+    /// Run a plugin command, with validated arguments if it declares parameters.
+    RunPluginCommand {
+        /// Plugin id.
+        plugin: String,
+        /// Command id.
+        command: String,
+        /// Validated arguments, or `None` when none were supplied.
+        arguments: Option<Settings>,
+    },
+    /// Open a command's parameter form level.
+    OpenCommandForm {
+        /// Command owner.
+        owner: CommandOwner,
+        /// Command id.
+        command: String,
+        /// Starting argument values.
+        arguments: Settings,
+    },
+    /// Open a catalog entry on the current chart, with an optional parsed timeframe index.
+    OpenCatalogEntry {
+        /// Source plugin id.
+        plugin: String,
+        /// Catalog entry id.
+        entry_id: String,
+        /// Matched timeframe index in `entry.timeframes`, or `None` for the entry's default.
+        timeframe: Option<usize>,
+    },
+    /// Open a symbol requested by a `palette.search` provider row (asks catalogs only on pick).
+    OpenSymbol {
+        /// Symbol text, 1 to 64 bytes.
+        symbol: String,
+    },
+    /// Add an installed plugin to the chart with parsed inputs and pane placement.
+    AddPlugin {
+        /// Plugin id.
+        plugin: String,
+        /// Validated input settings.
+        inputs: Settings,
+        /// Price pane or new pane.
+        place: PanePlace,
+    },
+    /// Open the form level for an Add plugin so the user can edit inputs (and preview if
+    /// contained).
+    OpenAddForm {
+        /// Plugin id.
+        plugin: String,
+        /// Starting input values.
+        inputs: Settings,
+        /// Target pane.
+        place: PanePlace,
+    },
+    /// Set an app preference value (`Preferences::set_app_value`).
+    SetAppSetting {
+        /// Setting name.
+        field: String,
+        /// New validated value.
+        value: Setting,
+    },
+    /// Set a node's own settings layer value (`Host::set_layer_value`, layer 7).
+    SetNodeSetting {
+        /// Target node id.
+        node: NodeId,
+        /// Setting name.
+        field: String,
+        /// New validated value.
+        value: Setting,
+    },
+    /// Open the settings screen focused on this setting ("Open in settings").
+    OpenSettingInForm {
+        /// Target app or node.
+        target: SettingTarget,
+        /// Setting name.
+        field: String,
+    },
+    /// Open a workspace folder.
+    OpenWorkspace {
+        /// Workspace folder path.
+        folder: String,
+    },
+    /// Send the current query once to a networked `palette.search` provider.
+    SearchProviderOnce {
+        /// Provider plugin id.
+        plugin: String,
+        /// Capped query text.
+        query: String,
+        /// Active scope.
+        scope: Option<Scope>,
+    },
+    /// Retry a failed or unavailable `palette.search` provider.
+    RetryProvider {
+        /// Provider plugin id.
+        plugin: String,
+    },
+    /// Submit a question to an Ask provider.
+    SubmitAsk {
+        /// Ask provider plugin id.
+        plugin: String,
+        /// Question text.
+        question: String,
+    },
+    /// Open ADR 0059's permission review prompt on one non-bundled plugin.
+    ReviewPlugin {
+        /// Plugin id to review.
+        plugin: String,
+    },
+    /// Does nothing on Enter (used for a bundled plugin's trust row, which has no review screen).
+    NoOp,
+}
+
+/// One host-owned row in the command palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteRow {
+    /// Host-assigned stable row identifier.
+    pub id: RowId,
+    /// Host-assigned row kind.
+    pub kind: RowKind,
+    /// Host-assigned icon.
+    pub icon: RowIcon,
+    /// Where the row came from.
+    pub origin: RowOrigin,
+    /// Group heading under which the row appears.
+    pub group: RowGroup,
+    /// Primary display label.
+    pub title: String,
+    /// Secondary display hint (empty for none).
+    pub hint: String,
+    /// Formatted keyboard shortcut label, if bound.
+    pub shortcut: Option<String>,
+    /// On/off indicator, populated only for app toggle commands (ADR 0075).
+    pub toggled_on: Option<bool>,
+    /// Whether the underlying command is sensitive (never Recent, never default Enter).
+    pub sensitive: bool,
+    /// Whether this row may become the default Enter target when a query is typed.
+    pub can_be_default: bool,
+    /// Action performed when the user activates this row.
+    pub action: PaletteAction,
+}
+
+/// An app command registered in the palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppCommand {
+    /// Command definition with aliases, keywords, flags and optional parameters schema.
+    pub command: Command,
+    /// Formatted shortcut label from the keymap, if bound.
+    pub shortcut: Option<String>,
+    /// Current on/off state for toggle commands, or `None` if not a toggle.
+    pub toggled_on: Option<bool>,
+}
+
+/// A plugin command registered in the palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginCommand {
+    /// Owning plugin id.
+    pub plugin_id: String,
+    /// Owning plugin display name.
+    pub plugin_name: String,
+    /// Owning plugin manifest (determines sensitivity).
+    pub manifest: Manifest,
+    /// Whether the plugin is bundled with the app.
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+    /// Command definition.
+    pub command: Command,
+    /// Formatted shortcut label from the keymap, if bound.
+    pub shortcut: Option<String>,
+}
+
+/// A catalog entry from an active catalog or the local symbol index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogEntry {
+    /// Source plugin id.
+    pub plugin_id: String,
+    /// Source plugin display name.
+    pub plugin_name: String,
+    /// Source plugin manifest.
+    pub manifest: Manifest,
+    /// Whether the source plugin is bundled.
+    pub bundled: bool,
+    /// When the source plugin was installed.
+    pub installed_at: Timestamp,
+    /// The catalog entry itself (ADR 0067).
+    pub entry: Entry,
+}
+
+/// An installed plugin that can be added to a chart from the `+` scope or unscoped search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AddPlugin {
+    /// Plugin id.
+    pub plugin_id: String,
+    /// Human-readable name shown in the palette.
+    pub name: String,
+    /// Search aliases (e.g. `ma` for Moving Average).
+    pub aliases: Vec<String>,
+    /// Search keywords.
+    pub keywords: Vec<String>,
+    /// Plugin manifest (determines containment for live previews and plans).
+    pub manifest: Manifest,
+    /// Whether the plugin is bundled.
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+    /// Settings schema describing the plugin's inputs.
+    pub schema: SettingsSchema,
+    /// Default pane placement when the query does not name one.
+    pub default_place: PanePlace,
+}
+
+/// An app or chart-node setting searchable in the `#` scope or unscoped search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteSetting {
+    /// Whether this setting belongs to the app or to a node on the current chart.
+    pub target: SettingTarget,
+    /// Settings section heading, such as `"Appearance"` or `"Inputs"`.
+    pub group_label: String,
+    /// Field schema describing type, limits and label.
+    pub field: Field,
+    /// Current resolved value.
+    pub current: Setting,
+}
+
+/// A workspace folder searchable in the `~` scope or unscoped search.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workspace {
+    /// Folder path or identifier used to open the workspace.
+    pub folder: String,
+    /// Display name shown in the palette.
+    pub name: String,
+}
+
+/// Current status of a `palette.search` provider for the active query.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ProviderStatus {
+    /// No request in flight and no answer yet.
+    #[default]
+    Idle,
+    /// A request is currently in flight.
+    Loading,
+    /// Provider returned a page of rows.
+    Ready(Vec<ProviderRow>),
+    /// Provider returned a contract problem (`Denied`, `Unavailable` or `Failed`).
+    Problem {
+        /// Kind of problem.
+        problem: Problem,
+        /// Provider message.
+        message: String,
+    },
+}
+
+/// State of one installed `palette.search` provider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchProvider {
+    /// Provider plugin id.
+    pub plugin_id: String,
+    /// Provider display name.
+    pub name: String,
+    /// Provider manifest (determines network access and sensitivity).
+    pub manifest: Manifest,
+    /// Whether the plugin is bundled.
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+    /// The provider's own declared commands, used to validate `RowAction::Command`.
+    pub commands: Vec<Command>,
+    /// User's per-provider "search as you type" setting (off by default for networked providers).
+    pub search_as_you_type: bool,
+    /// Current answer or problem for the active query.
+    pub status: ProviderStatus,
+}
+
+/// State of one installed `palette.ask` provider.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskProvider {
+    /// Provider plugin id.
+    pub plugin_id: String,
+    /// Provider display name.
+    pub name: String,
+    /// Provider manifest (determines `"online"` marker).
+    pub manifest: Manifest,
+    /// Whether the plugin is bundled.
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+    /// User's sharing level for this provider.
+    pub sharing: AskSharing,
+}
+
+/// A host-generated trust notice for a plugin needing review or denied a permission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustNotice {
+    /// Plugin id.
+    pub plugin_id: String,
+    /// Plugin display name.
+    pub plugin_name: String,
+    /// Whether the plugin is bundled (bundled plugins have no review screen).
+    pub bundled: bool,
+    /// When the plugin was installed.
+    pub installed_at: Timestamp,
+    /// Short explanation shown as the row's hint.
+    pub reason: String,
+}
+
+/// All host inputs from which [`build_rows`] constructs the palette's rows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sources<'a> {
+    /// Registered app commands.
+    pub app_commands: &'a [AppCommand],
+    /// Registered plugin commands.
+    pub plugin_commands: &'a [PluginCommand],
+    /// Catalog entries from active catalogs and the local symbol index.
+    pub catalog_entries: &'a [CatalogEntry],
+    /// Installed plugins that can be added to a chart.
+    pub add_plugins: &'a [AddPlugin],
+    /// Searchable app and chart-node settings.
+    pub settings: &'a [PaletteSetting],
+    /// Known workspace folders.
+    pub workspaces: &'a [Workspace],
+    /// Installed `palette.search` providers and their latest answers.
+    pub search_providers: &'a [SearchProvider],
+    /// Installed `palette.ask` providers.
+    pub ask_providers: &'a [AskProvider],
+    /// Host trust notices for unapproved or denied plugins.
+    pub trust_notices: &'a [TrustNotice],
+    /// Current chart's symbol, if any.
+    pub chart_symbol: Option<&'a str>,
+    /// Current chart's timeframe, if any.
+    pub chart_timeframe: Option<&'a str>,
+    /// Snapshot of the current chart, used for Ask disclosure notices.
+    pub chart_snapshot: Option<&'a ChartSnapshot>,
+}
+
+/// Borrowed context for querying, ranking and building palette rows.
+#[derive(Clone, Copy, Debug)]
+pub struct QueryContext<'a> {
+    /// Host sources.
+    pub sources: &'a Sources<'a>,
+    /// App intent parser.
+    pub intents: &'a dyn Intents,
+    /// Palette history for Recent and frecency.
+    pub history: &'a History,
+    /// Explicit logical timestamp supplied by the caller.
+    pub now: Timestamp,
+}
+
+/// Built palette rows in display order, together with the default Enter target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BuiltRows {
+    /// All rows in display order (main section followed by the fixed tail).
+    pub rows: Vec<PaletteRow>,
+    /// Index in `rows` of the row Enter runs by default, or `None` when empty query or only
+    /// sensitive/tail rows exist.
+    pub default_enter: Option<usize>,
+    /// Networked search providers currently receiving typed text, for the `"Sent to <name>"`
+    /// banner: `(plugin_id, plugin_name)`.
+    pub sent_to: Vec<(String, String)>,
+}
+
+impl BuiltRows {
+    /// Finds the index of `id` in [`rows`](Self::rows), preserving user selection across async
+    /// updates.
+    #[must_use]
+    pub fn index_of(&self, id: &RowId) -> Option<usize> {
+        self.rows.iter().position(|row| &row.id == id)
+    }
+
+    /// Returns the row at `index`, if present.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<&PaletteRow> {
+        self.rows.get(index)
+    }
+}
