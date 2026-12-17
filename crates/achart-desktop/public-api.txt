@@ -211,6 +211,54 @@ impl core::marker::Unpin for achart_desktop::FileProblem
 impl core::marker::UnsafeUnpin for achart_desktop::FileProblem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FileProblem
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FileProblem
+pub enum achart_desktop::FolderAnswer
+pub achart_desktop::FolderAnswer::Cancelled
+pub achart_desktop::FolderAnswer::Chosen(std::path::PathBuf)
+pub achart_desktop::FolderAnswer::Damaged
+pub achart_desktop::FolderAnswer::Damaged::error: achart_workspace::ReadError
+pub achart_desktop::FolderAnswer::Damaged::folder: std::path::PathBuf
+pub achart_desktop::FolderAnswer::Failed(core::io::error::Error)
+pub achart_desktop::FolderAnswer::HoldsWorkspace(std::path::PathBuf)
+pub achart_desktop::FolderAnswer::Newer
+pub achart_desktop::FolderAnswer::Newer::folder: std::path::PathBuf
+pub achart_desktop::FolderAnswer::Newer::version: u64
+pub achart_desktop::FolderAnswer::NoWorkspace(std::path::PathBuf)
+pub achart_desktop::FolderAnswer::NotEmpty(std::path::PathBuf)
+pub achart_desktop::FolderAnswer::Unreadable
+pub achart_desktop::FolderAnswer::Unreadable::error: core::io::error::Error
+pub achart_desktop::FolderAnswer::Unreadable::path: std::path::PathBuf
+impl core::fmt::Debug for achart_desktop::FolderAnswer
+pub fn achart_desktop::FolderAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::FolderAnswer
+impl core::marker::Freeze for achart_desktop::FolderAnswer
+impl core::marker::Move for achart_desktop::FolderAnswer
+impl core::marker::Send for achart_desktop::FolderAnswer
+impl core::marker::Sync for achart_desktop::FolderAnswer
+impl core::marker::Unpin for achart_desktop::FolderAnswer
+impl core::marker::UnsafeUnpin for achart_desktop::FolderAnswer
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderAnswer
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderAnswer
+pub enum achart_desktop::FolderPurpose
+pub achart_desktop::FolderPurpose::Open
+pub achart_desktop::FolderPurpose::SaveInto
+impl core::clone::Clone for achart_desktop::FolderPurpose
+pub fn achart_desktop::FolderPurpose::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::FolderPurpose
+impl core::cmp::PartialEq for achart_desktop::FolderPurpose
+pub fn achart_desktop::FolderPurpose::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::FolderPurpose
+pub fn achart_desktop::FolderPurpose::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::FolderPurpose
+impl core::marker::StructuralPartialEq for achart_desktop::FolderPurpose
+impl core::marker::Forget for achart_desktop::FolderPurpose
+impl core::marker::Freeze for achart_desktop::FolderPurpose
+impl core::marker::Move for achart_desktop::FolderPurpose
+impl core::marker::Send for achart_desktop::FolderPurpose
+impl core::marker::Sync for achart_desktop::FolderPurpose
+impl core::marker::Unpin for achart_desktop::FolderPurpose
+impl core::marker::UnsafeUnpin for achart_desktop::FolderPurpose
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderPurpose
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderPurpose
 pub enum achart_desktop::FormEdit
 pub achart_desktop::FormEdit::Close
 pub achart_desktop::FormEdit::PickColour
@@ -973,6 +1021,54 @@ impl core::marker::Unpin for achart_desktop::DamagedLine
 impl core::marker::UnsafeUnpin for achart_desktop::DamagedLine
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DamagedLine
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DamagedLine
+pub struct achart_desktop::DialogBusy
+pub achart_desktop::DialogBusy::open: achart_desktop::DialogId
+impl core::clone::Clone for achart_desktop::DialogBusy
+pub fn achart_desktop::DialogBusy::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::DialogBusy
+impl core::cmp::PartialEq for achart_desktop::DialogBusy
+pub fn achart_desktop::DialogBusy::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::DialogBusy
+impl core::fmt::Debug for achart_desktop::DialogBusy
+pub fn achart_desktop::DialogBusy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::DialogBusy
+pub fn achart_desktop::DialogBusy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::DialogBusy
+impl core::marker::StructuralPartialEq for achart_desktop::DialogBusy
+impl core::marker::Forget for achart_desktop::DialogBusy
+impl core::marker::Freeze for achart_desktop::DialogBusy
+impl core::marker::Move for achart_desktop::DialogBusy
+impl core::marker::Send for achart_desktop::DialogBusy
+impl core::marker::Sync for achart_desktop::DialogBusy
+impl core::marker::Unpin for achart_desktop::DialogBusy
+impl core::marker::UnsafeUnpin for achart_desktop::DialogBusy
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogBusy
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogBusy
+pub struct achart_desktop::DialogId(_)
+impl core::clone::Clone for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::DialogId
+impl core::cmp::Ord for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_desktop::DialogId
+pub fn achart_desktop::DialogId::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_desktop::DialogId
+impl core::marker::StructuralPartialEq for achart_desktop::DialogId
+impl core::marker::Forget for achart_desktop::DialogId
+impl core::marker::Freeze for achart_desktop::DialogId
+impl core::marker::Move for achart_desktop::DialogId
+impl core::marker::Send for achart_desktop::DialogId
+impl core::marker::Sync for achart_desktop::DialogId
+impl core::marker::Unpin for achart_desktop::DialogId
+impl core::marker::UnsafeUnpin for achart_desktop::DialogId
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DialogId
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DialogId
 pub struct achart_desktop::FileStorage
 impl achart_desktop::FileStorage
 pub fn achart_desktop::FileStorage::folder(&self) -> &std::path::Path
@@ -990,6 +1086,27 @@ impl core::marker::Unpin for achart_desktop::FileStorage
 impl core::marker::UnsafeUnpin for achart_desktop::FileStorage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FileStorage
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FileStorage
+pub struct achart_desktop::FolderDialog
+pub achart_desktop::FolderDialog::id: achart_desktop::DialogId
+pub achart_desktop::FolderDialog::parent: core::option::Option<achart_desktop::WindowKey>
+pub achart_desktop::FolderDialog::request: achart_desktop::FolderRequest
+impl core::clone::Clone for achart_desktop::FolderDialog
+pub fn achart_desktop::FolderDialog::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::FolderDialog
+impl core::cmp::PartialEq for achart_desktop::FolderDialog
+pub fn achart_desktop::FolderDialog::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::FolderDialog
+pub fn achart_desktop::FolderDialog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::FolderDialog
+impl core::marker::Forget for achart_desktop::FolderDialog
+impl core::marker::Freeze for achart_desktop::FolderDialog
+impl core::marker::Move for achart_desktop::FolderDialog
+impl core::marker::Send for achart_desktop::FolderDialog
+impl core::marker::Sync for achart_desktop::FolderDialog
+impl core::marker::Unpin for achart_desktop::FolderDialog
+impl core::marker::UnsafeUnpin for achart_desktop::FolderDialog
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderDialog
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderDialog
 pub struct achart_desktop::FolderProblem
 pub achart_desktop::FolderProblem::error: core::io::error::ErrorKind
 pub achart_desktop::FolderProblem::origin: achart_desktop::ThemeOrigin
@@ -1013,6 +1130,27 @@ impl core::marker::Unpin for achart_desktop::FolderProblem
 impl core::marker::UnsafeUnpin for achart_desktop::FolderProblem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderProblem
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderProblem
+pub struct achart_desktop::FolderRequest
+pub achart_desktop::FolderRequest::purpose: achart_desktop::FolderPurpose
+pub achart_desktop::FolderRequest::start: core::option::Option<std::path::PathBuf>
+pub achart_desktop::FolderRequest::title: alloc::string::String
+impl core::clone::Clone for achart_desktop::FolderRequest
+pub fn achart_desktop::FolderRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::FolderRequest
+impl core::cmp::PartialEq for achart_desktop::FolderRequest
+pub fn achart_desktop::FolderRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::FolderRequest
+pub fn achart_desktop::FolderRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::FolderRequest
+impl core::marker::Forget for achart_desktop::FolderRequest
+impl core::marker::Freeze for achart_desktop::FolderRequest
+impl core::marker::Move for achart_desktop::FolderRequest
+impl core::marker::Send for achart_desktop::FolderRequest
+impl core::marker::Sync for achart_desktop::FolderRequest
+impl core::marker::Unpin for achart_desktop::FolderRequest
+impl core::marker::UnsafeUnpin for achart_desktop::FolderRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FolderRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FolderRequest
 pub struct achart_desktop::FormContext<'a>
 pub achart_desktop::FormContext::form: &'a achart_host::settings_form::SettingsForm<'a>
 pub achart_desktop::FormContext::target: usize
@@ -1124,6 +1262,10 @@ pub fn achart_desktop::Host::set_settings_layer(&mut self, &achart_desktop::Laye
 pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject, &achart_desktop::LayerTarget, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_host::settings_form::SettingsForm<'a>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::answer_folder_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::FolderAnswer>
+pub fn achart_desktop::Host::choose_folder(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::FolderRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
+pub fn achart_desktop::Host::take_folder_dialog(&mut self) -> core::option::Option<achart_desktop::FolderDialog>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
@@ -2030,6 +2172,7 @@ pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host
 pub fn achart_desktop::App::draw(&mut self, &mut achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::App::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
@@ -2043,6 +2186,7 @@ pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::file_drop(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, bool) -> bool
+pub fn achart_desktop::MultiWindowApp::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool

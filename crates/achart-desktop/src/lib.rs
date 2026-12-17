@@ -8,7 +8,9 @@
 //! [`Host::step`] wakes the nodes whose calls have results, steps the graph and delivers the
 //! bus, in that order. The edits that build nodes from their descriptions, such as
 //! [`Host::undo`], go through the host's factory, and [`Host::open_workspace`] and
-//! [`Host::save_workspace`] open and save a workspace's folder (ADR 0055).
+//! [`Host::save_workspace`] open and save a workspace's folder (ADR 0055). The app asks the
+//! user for the folder with [`Host::choose_folder`], which shows the system's folder dialog
+//! without blocking the loop.
 //!
 //! [`run`] opens a window and drives an [`App`] from winit's event loop: on each tick the app
 //! wakes its sources and the host steps, the window's input goes through the frontend's
@@ -36,6 +38,7 @@
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod folder_dialog;
 mod form;
 mod grants_file;
 mod host;
@@ -60,6 +63,9 @@ pub use achart_view::Beside;
 pub use achart_workspace::{
     MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN, ThemeScope,
     ViewportProblem, WindowsError, check_windows,
+};
+pub use folder_dialog::{
+    DialogBusy, DialogId, FolderAnswer, FolderDialog, FolderPurpose, FolderRequest,
 };
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};

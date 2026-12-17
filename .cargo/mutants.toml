@@ -70,6 +70,11 @@ exclude_re = [
   # calls. `step_time`, which decides a step's time, is tested in
   # `achart-desktop/src/tests.rs`.
   'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|MultiWindowApp::text|MultiWindowApp::cursor|MultiWindowApp::text_area|replace run(_windows)? ->)',
+  # `NativePicker::show` opens the OS's native folder dialog through `rfd`, which needs a windowing
+  # session and waits for user input, so CI can't run it. All non-native folder dialog logic
+  # (queuing, busy checks, folder checks, worker thread and delivery) runs against fake pickers in
+  # `achart-desktop/src/folder_dialog/tests.rs` and `window/tests.rs`.
+  '<impl FolderPicker for NativePicker>::show',
   # `Network`'s `NetBackend` methods pass each call on to the methods that take any sink, which
   # the network's tests run against local servers. They need `achart-host`'s `Completion`,
   # `SocketEvents` and `ServerEvents`, which only `HostServices` makes.

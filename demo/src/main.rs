@@ -5,8 +5,9 @@
 //! The plugin folder holds the wasm32 builds of `achart-test-plugin-random-walk` and
 //! `achart-plugin-sma`, and defaults to `target/wasm32-unknown-unknown/release`; `demo/run.sh`
 //! builds them and starts the demo. The data folder, `target/demo-data` by default, is a
-//! workspace: Ctrl+S saves the graph and the windows there, and the demo opens them on start if
-//! they were saved before. Plugins keep their stores in it. A chart that showed every bar does
+//! workspace: Ctrl+S saves the graph and the windows there, Primary+Shift+O opens another
+//! workspace folder and Primary+Shift+S saves into a chosen folder, and the demo opens the data
+//! folder on start if it was saved before. Plugins keep their stores in it. A chart that showed every bar does
 //! so again, and one the user moved comes back with its range. The walk dates each bar at the
 //! time it makes it, so that range holds the earlier run's bars, and Home shows this run's.
 //!
@@ -40,12 +41,12 @@ use std::{env, fs};
 use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
 use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
 use achart_desktop::{
-    APPEARANCE, Appearance, Beside, ChartWindow, Cursor, Decision, DesktopError, FileStorage,
-    FormContext, FormEdit, Host, Keymap, LayerTarget, ModeSetting, MultiWindowApp, NewChart, Owner,
-    PLUGINS_FOLDER, PermissionPrompt, PhysicalSize, PluginFile, PluginFolder, Preferences,
-    SavedWindow, SettingsScreen, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
-    ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows,
-    chord_from_text, monotonic_clock, run_windows, target_label,
+    APPEARANCE, Appearance, Beside, ChartWindow, Cursor, Decision, DesktopError, DialogId,
+    FileStorage, FolderAnswer, FolderPurpose, FolderRequest, FormContext, FormEdit, Host, Keymap,
+    LayerTarget, ModeSetting, MultiWindowApp, NewChart, Owner, PLUGINS_FOLDER, PermissionPrompt,
+    PhysicalSize, PluginFile, PluginFolder, Preferences, SavedWindow, SettingsScreen, Subject,
+    TargetScope, TextArea, ThemeFiles, ThemeOptions, ThemeStack, WORKSPACE_FILE, WasmtimeRuntime,
+    WindowKey, WindowOptions, Windows, chord_from_text, monotonic_clock, run_windows, target_label,
 };
 use achart_draw::input::{Input, TextEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -73,6 +74,10 @@ const SETTINGS: StaticSettingsSchema = StaticSettingsSchema {
 const TOGGLE_THEME: &str = "toggle-theme";
 /// The demo's command that saves the graph and the windows as the workspace.
 const SAVE: &str = "save";
+/// The demo's command that picks a workspace folder to open.
+const OPEN_WORKSPACE: &str = "open-workspace";
+/// The demo's command that picks a folder to save the workspace into.
+const SAVE_AS: &str = "save-as";
 /// The demo's command that opens another window on the same graph.
 const NEW_WINDOW: &str = "new-window";
 /// The demo's command that moves the chart last clicked into another window.
@@ -92,14 +97,14 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let preferences = open_preferences(&data.join("preferences.toml"));
     let mut host = open_host(&data, &cache)?;
-    let (walk, sma, saved) = open_graph(&mut host, &preferences, &plugins, &data)?;
+    let opened = open_graph(&mut host, &preferences, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
-    let charts = Charts::new(&mut host, walk, sma)?;
+    let charts = Charts::new(&mut host, opened.walk, opened.sma)?;
     // The host reports a series whose Draw takes over 2 ms in 60 frames running.
     host.series_mut()
         .set_clock(monotonic_clock(), DRAW_BUDGET_NANOS);
-    charts.restore(&mut host, &mut windows, &saved)?;
+    charts.restore(&mut host, &mut windows, &opened.saved)?;
     let installs = PluginFolder::new(data.join("installed"));
     let install = install_path
         .map(|path| Install::start(&installs, &path))
@@ -114,9 +119,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         icon: None,
     };
     let demo = Demo {
-        walk,
-        sma,
+        walk_plugin: opened.walk_plugin,
+        sma_plugin: opened.sma_plugin,
+        walk: opened.walk,
+        sma: opened.sma,
         form: None,
+        folder_dialog: None,
         windows,
         charts,
         data,
@@ -207,29 +215,47 @@ fn random_key() -> [u8; 32] {
     key
 }
 
+/// What [`open_graph`] loaded and built at start.
+struct OpenedGraph {
+    walk_plugin: String,
+    sma_plugin: String,
+    walk: NodeId,
+    sma: NodeId,
+    saved: Vec<SavedWindow>,
+}
+
 /// Loads the plugins in `plugins` and opens the workspace in `data`, or builds the walk and its
-/// average with the settings the preferences give them if none was saved. Returns the walk's
-/// node, the average's and the saved windows, none if there was no workspace.
+/// average with the settings the preferences give them if none was saved.
 fn open_graph(
     host: &mut Host,
     preferences: &Preferences,
     plugins: &Path,
     data: &Path,
-) -> Result<(NodeId, NodeId, Vec<SavedWindow>), Box<dyn Error>> {
+) -> Result<OpenedGraph, Box<dyn Error>> {
     let walk_plugin = load(host, &plugins.join("achart_test_plugin_random_walk.wasm"))?;
     let sma_plugin = load(host, &plugins.join("achart_plugin_sma.wasm"))?;
     if data.join(WORKSPACE_FILE).is_file() {
         let opened = host.open_workspace(data)?;
-        return Ok((
-            node_of(host, &walk_plugin.id)?,
-            node_of(host, &sma_plugin.id)?,
-            opened.windows,
-        ));
+        let walk = node_of(host, &walk_plugin.id)?;
+        let sma = node_of(host, &sma_plugin.id)?;
+        return Ok(OpenedGraph {
+            walk_plugin: walk_plugin.id,
+            sma_plugin: sma_plugin.id,
+            walk,
+            sma,
+            saved: opened.windows,
+        });
     }
     let walk = add_node(host, preferences, &walk_plugin)?;
     let sma = add_node(host, preferences, &sma_plugin)?;
     host.graph_mut().connect(walk.output(0), sma.input(0))?;
-    Ok((walk, sma, Vec::new()))
+    Ok(OpenedGraph {
+        walk_plugin: walk_plugin.id,
+        sma_plugin: sma_plugin.id,
+        walk,
+        sma,
+        saved: Vec::new(),
+    })
 }
 
 /// The path after `--install`, if `args` start with it.
@@ -356,12 +382,13 @@ fn node_of(host: &Host, plugin: &str) -> Result<NodeId, Box<dyn Error>> {
         .ok_or_else(|| format!("the workspace has no {plugin} node").into())
 }
 
-/// The demo's commands, which it declares as a plugin does: T switches the theme, Ctrl+S
-/// saves the workspace, N opens a window, M moves a chart and E edits the average's settings.
+/// The demo's commands and default keybindings, which it declares as a plugin does.
 fn app_commands() -> Result<Commands, String> {
     let commands = [
         (TOGGLE_THEME, "Switch between light and dark", "t"),
         (SAVE, "Save the workspace", "control+s"),
+        (OPEN_WORKSPACE, "Open workspace", "primary+shift+o"),
+        (SAVE_AS, "Save workspace as", "primary+shift+s"),
         (NEW_WINDOW, "Open another window", "n"),
         (MOVE_CHART, "Move the chart into the next window", "m"),
         (EDIT_SETTINGS, "Edit the moving average's settings", "e"),
@@ -499,11 +526,15 @@ impl Charts {
 /// workspace's folder, what the keys and the preferences decide, and the permission prompt of
 /// a plugin being installed.
 struct Demo {
+    walk_plugin: String,
+    sma_plugin: String,
     walk: NodeId,
     /// The moving average, whose settings form E opens.
     sma: NodeId,
     /// The moving average's settings form, while it is open.
     form: Option<Form>,
+    /// The folder dialog waiting for the user's answer, if any.
+    folder_dialog: Option<(DialogId, FolderPurpose)>,
     windows: Windows,
     /// What each chart shows.
     charts: Charts,
@@ -631,6 +662,14 @@ impl Demo {
                 self.save(host);
                 return false;
             }
+            OPEN_WORKSPACE => {
+                self.ask_folder(host, window, FolderPurpose::Open);
+                return false;
+            }
+            SAVE_AS => {
+                self.ask_folder(host, window, FolderPurpose::SaveInto);
+                return false;
+            }
             NEW_WINDOW => {
                 if let Err(error) = self.charts.open_window(host, &mut self.windows) {
                     report(&format!("couldn't open a window: {error}"));
@@ -654,6 +693,77 @@ impl Demo {
             Err(error) => format!("couldn't save the workspace: {error}"),
         };
         report(&message);
+    }
+
+    /// Opens the system folder dialog for `purpose` over `window`.
+    fn ask_folder(&mut self, host: &mut Host, window: WindowKey, purpose: FolderPurpose) {
+        let title = match purpose {
+            FolderPurpose::Open => "Open workspace",
+            FolderPurpose::SaveInto => "Save workspace as",
+        };
+        let request = FolderRequest {
+            purpose,
+            title: title.into(),
+            start: Some(self.data.clone()),
+        };
+        match host.choose_folder(Some(window), request) {
+            Ok(id) => self.folder_dialog = Some((id, purpose)),
+            Err(busy) => report(&busy.to_string()),
+        }
+    }
+
+    /// Switches the demo's workspace to `folder` and restores its windows.
+    fn open_chosen(&mut self, host: &mut Host, folder: PathBuf) -> bool {
+        let opened = match host.open_workspace(&folder) {
+            Ok(opened) => opened,
+            Err(error) => {
+                report(&format!("couldn't open {}: {error}", folder.display()));
+                return false;
+            }
+        };
+        // The graph has been replaced, so any open settings form refers to the old nodes.
+        let closed_form = self.form.take().is_some();
+        if let (Ok(walk), Ok(sma)) = (
+            node_of(host, &self.walk_plugin),
+            node_of(host, &self.sma_plugin),
+        ) {
+            self.walk = walk;
+            self.sma = sma;
+            self.charts.walk = walk;
+            self.charts.sma = sma;
+        }
+        let mut windows = Windows::new(host.bus());
+        if let Err(error) = self.charts.restore(host, &mut windows, &opened.windows) {
+            report(&format!("couldn't restore windows: {error}"));
+            return closed_form;
+        }
+        self.windows = windows;
+        self.switch_data(folder);
+        report(&format!("opened the workspace in {}", self.data.display()));
+        true
+    }
+
+    /// Saves the workspace into `folder`, switching `self.data` to it if the save succeeds.
+    /// Returns whether the windows should draw again.
+    fn save_chosen(&mut self, host: &mut Host, folder: PathBuf) -> bool {
+        match host.save_workspace(&folder, &self.windows.saved()) {
+            Ok(()) => {
+                self.switch_data(folder);
+                report(&format!("saved the workspace in {}", self.data.display()));
+                true
+            }
+            Err(error) => {
+                report(&format!("couldn't save the workspace: {error}"));
+                false
+            }
+        }
+    }
+
+    /// Moves the workspace's theme files to `folder` and rebuilds the theme stack.
+    fn switch_data(&mut self, folder: PathBuf) {
+        self.data = folder;
+        self.theme_files = ThemeFiles::beside(self.preferences.path(), Some(&self.data));
+        self.rebuild_theme();
     }
 
     /// Once the user has decided, closes the prompt, installs the plugin if they approved it
@@ -930,5 +1040,54 @@ impl MultiWindowApp for Demo {
             Some(form) => form.text_area,
             None => self.windows.text_area(host, window),
         }
+    }
+
+    fn folder_chosen(
+        &mut self,
+        host: &mut Host,
+        id: DialogId,
+        answer: FolderAnswer,
+    ) -> Result<bool, DesktopError> {
+        let Some((pending, purpose)) = self.folder_dialog.take() else {
+            return Ok(false);
+        };
+        if pending != id {
+            self.folder_dialog = Some((pending, purpose));
+            return Ok(false);
+        }
+        match answer {
+            FolderAnswer::Chosen(folder) => {
+                return Ok(match purpose {
+                    FolderPurpose::Open => self.open_chosen(host, folder),
+                    FolderPurpose::SaveInto => self.save_chosen(host, folder),
+                });
+            }
+            FolderAnswer::Cancelled => {}
+            FolderAnswer::NoWorkspace(folder) => {
+                report(&format!("{} holds no workspace", folder.display()));
+            }
+            FolderAnswer::Newer { folder, version } => {
+                report(&format!(
+                    "{} is workspace format version {version}, newer than this engine",
+                    folder.display()
+                ));
+            }
+            FolderAnswer::Damaged { folder, error } => {
+                report(&format!("{} is damaged: {error}", folder.display()));
+            }
+            FolderAnswer::HoldsWorkspace(folder) => {
+                report(&format!("{} already holds a workspace", folder.display()));
+            }
+            FolderAnswer::NotEmpty(folder) => {
+                report(&format!("{} isn't empty", folder.display()));
+            }
+            FolderAnswer::Unreadable { path, error } => {
+                report(&format!("couldn't read {}: {error}", path.display()));
+            }
+            FolderAnswer::Failed(error) => {
+                report(&format!("couldn't start the folder dialog: {error}"));
+            }
+        }
+        Ok(false)
     }
 }
