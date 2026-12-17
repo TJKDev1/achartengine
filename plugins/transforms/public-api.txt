@@ -90,10 +90,10 @@ impl core::panic::unwind_safe::UnwindSafe for achart_transforms::Resample
 pub struct achart_transforms::VolumeProfile
 impl achart_transforms::VolumeProfile
 pub fn achart_transforms::VolumeProfile::new(f64) -> core::option::Option<Self>
-impl achart_core::recompute::Recompute for achart_transforms::VolumeProfile
+impl achart_core::graph::Node for achart_transforms::VolumeProfile
 pub fn achart_transforms::VolumeProfile::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
 pub fn achart_transforms::VolumeProfile::outputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
-pub fn achart_transforms::VolumeProfile::recompute(&mut self, &mut achart_core::graph::Context<'_>, &[&achart_core::dataset::Dataset]) -> core::result::Result<alloc::vec::Vec<achart_core::dataset::Dataset>, achart_core::graph::NodeError>
+pub fn achart_transforms::VolumeProfile::update(&mut self, &mut achart_core::graph::Context<'_>, &[achart_core::graph::Input<'_>]) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>, achart_core::graph::NodeError>
 impl core::clone::Clone for achart_transforms::VolumeProfile
 pub fn achart_transforms::VolumeProfile::clone(&self) -> Self
 impl core::fmt::Debug for achart_transforms::VolumeProfile

@@ -12,6 +12,8 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **transforms:** `VolumeProfile` is a `Node` and no longer implements `Recompute`, so add it to
+  a graph as it is, without `Recomputed::new` (#449).
 - **ABI, host and sdk:** a command in `achart.commands` may carry a third field,
   `[aliases, keywords, flags, parameters or nil]`: up to 4 aliases and 8 keywords of 1 to 32 bytes,
   `CommandFlags` (`1` undoable, `2` plannable, `4` sensitive; `plannable` needs `undoable` and
@@ -894,6 +896,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **transforms:** `VolumeProfile` updates incrementally: an append adds only the new bars' shares
+  to their rows, and an update of the last bar restores the exact row volumes saved before that
+  bar was added and adds its new shares, so a new or forming bar no longer rescans the series or
+  drifts from subtraction rounding. Only the rows that changed go out downstream, and every row
+  matches a full rebuild to the bit (#449).
 - **desktop:** `Preferences::set_app` keeps the saved settings of fields outside the schema it's
   given, such as those of the app's other schemas or of a newer version of the app, where it
   used to drop them. It still writes every field of its schema, defaults included (#480).
