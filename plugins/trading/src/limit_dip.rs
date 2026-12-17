@@ -2,7 +2,8 @@
 //! stop-loss and reacts to its fills (ADR 0042, ADR 0049).
 
 use achart_core::{
-    ColumnSpec, ColumnType, Context, Dataset, NodeError, Recompute, Schema, Timestamp,
+    Change, ColumnMeta, ColumnSpec, ColumnType, Context, Dataset, Input, Node, NodeError, Schema,
+    SentEnd, Timestamp, changes_from_row, first_changed_row,
 };
 use alloc::vec;
 use alloc::vec::Vec;
@@ -64,12 +65,21 @@ pub struct LimitDipSettings {
 /// the following steps, at least one for each order it places, since it places the next only
 /// once the broker has answered the last (ADR 0042).
 ///
-/// It works out every order again on each update. Wrap it in a
-/// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the new
-/// orders.
+/// Each update reads the changes on both inputs and replays from the earliest bar that either
+/// input's changes can reach, keeping the position, resting order and cancel state before it. A
+/// new or forming bar replays only from that bar on, and a new fill replays only bars dated
+/// after it. A revise replays from the earliest bar or fill it touches. A reset on bars starts
+/// over, while a reset on fills replays from the earliest fill time and emits only the orders
+/// that changed.
 #[derive(Clone, Debug)]
 pub struct LimitDip {
     settings: LimitDipSettings,
+    /// The times of input 1 (fills) after the last update.
+    fill_times: Vec<Timestamp>,
+    /// The strategy's book after each row of input 0 (bars) from the last update.
+    states: Vec<Book>,
+    /// The orders and cancels sent so far, in bar-row order.
+    orders: SentOrders,
 }
 
 impl LimitDip {
@@ -84,15 +94,109 @@ impl LimitDip {
             && fraction(settings.stop_loss)
             && settings.patience >= 1
             && positive(settings.quantity);
-        valid.then_some(Self { settings })
+        valid.then(|| Self {
+            settings,
+            fill_times: Vec::new(),
+            states: Vec::new(),
+            orders: SentOrders::default(),
+        })
     }
 
-    /// The orders for `bars` and the `fills` so far.
-    fn orders(&self, bars: &Bars<'_>, fills: &Fills<'_>) -> OrderRows {
-        let mut placed = OrderRows::default();
-        let mut book = Book::default();
-        let mut fill_rows = (0..fills.times.len()).peekable();
-        for (row, &time) in bars.times.iter().enumerate() {
+    /// The earliest bar row that either input's changes can reach and the first changed fill
+    /// row, or `None` after a reset on bars. A reset on fills is treated as changing from fill
+    /// row 0 without resetting the output, since schema and price metadata depend only on bars.
+    fn first_changed(
+        &self,
+        bars_input: &Input<'_>,
+        fills_input: &Input<'_>,
+        bars: &Bars<'_>,
+        fills: &Fills<'_>,
+    ) -> Option<FirstChanged> {
+        let first_bar = first_changed_row(self.states.len(), bars_input.changes)?;
+        let first_fill = first_changed_row(self.fill_times.len(), fills_input.changes).unwrap_or(0);
+        // A fill removed or moved later affects bars after its old time; one inserted or moved
+        // earlier affects bars after its new time. Earlier bars see the same fills as before.
+        let first_fill_time = match (
+            self.fill_times.get(first_fill).copied(),
+            fills.times.get(first_fill).copied(),
+        ) {
+            (Some(old), Some(new)) => Some(old.min(new)),
+            (old, new) => old.or(new),
+        };
+        let bar_from_fills = first_fill_time.map_or(bars.times.len(), |time| {
+            bars.times.partition_point(|&bar_time| bar_time <= time)
+        });
+        Some(FirstChanged {
+            bar: first_bar.min(bar_from_fills),
+            fill: first_fill,
+        })
+    }
+
+    /// Replays from bar 0 and emits a full reset of the orders dataset.
+    fn reset_update(
+        &mut self,
+        bars: &Bars<'_>,
+        fills: &Fills<'_>,
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.fill_times.clear();
+        self.fill_times.extend_from_slice(fills.times);
+        let placed = self.orders_from(0, bars, fills);
+        self.orders.replace_from(0, &placed);
+        let price_meta = bars.close.meta().derived();
+        let dataset = self.orders_dataset(&placed, &price_meta)?;
+        Ok(vec![vec![Change::Reset(dataset)]])
+    }
+
+    /// Replays from `first.bar`, updates cached state, and emits only the orders that changed.
+    fn incremental_update(
+        &mut self,
+        first: FirstChanged,
+        bars: &Bars<'_>,
+        fills: &Fills<'_>,
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        self.fill_times.truncate(first.fill);
+        self.fill_times
+            .extend_from_slice(fills.times.get(first.fill..).unwrap_or_default());
+        let placed = self.orders_from(first.bar, bars, fills);
+        let first_order = self.orders.first_from(first.bar);
+        let same = self.orders.common_prefix_from(first_order, &placed);
+        let sent = self.orders.len();
+        let sent_end = self.orders.end();
+        self.orders.replace_from(first_order, &placed);
+        let first_diff = first_order + same;
+        let tail = placed.get(same..).unwrap_or_default();
+        if first_diff == sent && tail.is_empty() {
+            return Ok(vec![Vec::new()]);
+        }
+        let price_meta = bars.close.meta().derived();
+        let rows = self.orders_dataset(tail, &price_meta)?;
+        Ok(vec![changes_from_row(first_diff, sent, rows, sent_end)])
+    }
+
+    /// Walks `bars` from `first_bar` on, recording the book after each bar and returning every
+    /// order or cancel emitted there.
+    fn orders_from(
+        &mut self,
+        first_bar: usize,
+        bars: &Bars<'_>,
+        fills: &Fills<'_>,
+    ) -> Vec<PlannedRow> {
+        let mut book = first_bar
+            .checked_sub(1)
+            .and_then(|row| self.states.get(row).copied())
+            .unwrap_or_default();
+        let next_fill = first_bar
+            .checked_sub(1)
+            .and_then(|row| bars.times.get(row))
+            .map_or(0, |&prev_time| {
+                fills
+                    .times
+                    .partition_point(|&answered| answered < prev_time)
+            });
+        self.states.truncate(first_bar);
+        let mut fill_rows = (next_fill..fills.times.len()).peekable();
+        let mut placed = Vec::new();
+        for (row, &time) in bars.times.iter().enumerate().skip(first_bar) {
             let answered_before_bar = |&fill: &usize| {
                 fills
                     .times
@@ -102,14 +206,14 @@ impl LimitDip {
             while let Some(fill) = fill_rows.next_if(answered_before_bar) {
                 book.apply_answer(fills, fill);
             }
-            let Some(close) = bars.close.get(row) else {
-                continue;
-            };
-            let bar = BarAt { row, time, close };
-            match book.order_out {
-                Some(out) => self.cancel_if_due(&mut book, out, bar, &mut placed),
-                None => self.place_next(&mut book, bar, &mut placed),
+            if let Some(close) = bars.close.get(row) {
+                let bar = BarAt { row, time, close };
+                match book.order_out {
+                    Some(out) => self.cancel_if_due(&mut book, out, bar, &mut placed),
+                    None => self.place_next(&mut book, bar, &mut placed),
+                }
             }
+            self.states.push(book);
         }
         placed
     }
@@ -117,7 +221,13 @@ impl LimitDip {
     /// Cancels the order `out` at `bar` if it has gone stale: a buy that has rested `patience`
     /// bars, or a stop-loss on a position whose target the close reached. A cancel already sent
     /// is sent again only `patience` bars after the last.
-    fn cancel_if_due(&self, book: &mut Book, out: OrderOut, bar: BarAt, placed: &mut OrderRows) {
+    fn cancel_if_due(
+        &self,
+        book: &mut Book,
+        out: OrderOut,
+        bar: BarAt,
+        placed: &mut Vec<PlannedRow>,
+    ) {
         let resend_due = out
             .cancelled_at
             .is_none_or(|row| bar.row.saturating_sub(row) >= self.settings.patience);
@@ -132,7 +242,13 @@ impl LimitDip {
             Purpose::TakeProfit => false,
         };
         if stale {
-            placed.cancel(bar.time, out.time);
+            placed.push(PlannedRow {
+                bar_row: bar.row,
+                time: bar.time,
+                action: SentAction::Cancel {
+                    order_time: out.time,
+                },
+            });
             book.order_out = Some(OrderOut {
                 cancelled_at: Some(bar.row),
                 ..out
@@ -142,22 +258,40 @@ impl LimitDip {
 
     /// Places the order for `bar` when none is out: a buy of the dip if it holds nothing, and
     /// otherwise a take-profit at the target or a stop-loss below it.
-    fn place_next(&self, book: &mut Book, bar: BarAt, placed: &mut OrderRows) {
+    fn place_next(&self, book: &mut Book, bar: BarAt, placed: &mut Vec<PlannedRow>) {
         let settings = self.settings;
-        let (order, purpose) = if book.held <= 0.0 {
+        let (action, purpose) = if book.held <= 0.0 {
             let limit = bar.close * (1.0 - settings.dip);
-            let buy = NewOrder::resting_limit(bar.time, settings.quantity, limit);
-            (buy, Purpose::Entry)
+            (
+                SentAction::Entry {
+                    limit_bits: limit.to_bits(),
+                },
+                Purpose::Entry,
+            )
         } else if bar.close >= self.target_price(book, bar.close) {
             let target = self.target_price(book, bar.close);
-            let sale = NewOrder::limit_for_one_bar(bar.time, -book.held, target);
-            (sale, Purpose::TakeProfit)
+            (
+                SentAction::TakeProfit {
+                    quantity_bits: (-book.held).to_bits(),
+                    limit_bits: target.to_bits(),
+                },
+                Purpose::TakeProfit,
+            )
         } else {
             let stop = book.paid.unwrap_or(bar.close) * (1.0 - settings.stop_loss);
-            let sale = NewOrder::resting_stop(bar.time, -book.held, stop);
-            (sale, Purpose::StopLoss)
+            (
+                SentAction::StopLoss {
+                    quantity_bits: (-book.held).to_bits(),
+                    stop_bits: stop.to_bits(),
+                },
+                Purpose::StopLoss,
+            )
         };
-        placed.place(order);
+        placed.push(PlannedRow {
+            bar_row: bar.row,
+            time: bar.time,
+            action,
+        });
         book.order_out = Some(OrderOut {
             time: bar.time,
             row: bar.row,
@@ -172,9 +306,45 @@ impl LimitDip {
     fn target_price(&self, book: &Book, close: f64) -> f64 {
         book.paid.unwrap_or(close) * (1.0 + self.settings.target)
     }
+
+    /// Builds the orders dataset for `rows` with `price_meta` on the limits and stops.
+    fn orders_dataset(
+        &self,
+        rows: &[PlannedRow],
+        price_meta: &ColumnMeta,
+    ) -> Result<Dataset, NodeError> {
+        let mut orders = OrderRows::default();
+        for row in rows {
+            match row.action {
+                SentAction::Entry { limit_bits } => orders.place(NewOrder::resting_limit(
+                    row.time,
+                    self.settings.quantity,
+                    f64::from_bits(limit_bits),
+                )),
+                SentAction::TakeProfit {
+                    quantity_bits,
+                    limit_bits,
+                } => orders.place(NewOrder::limit_for_one_bar(
+                    row.time,
+                    f64::from_bits(quantity_bits),
+                    f64::from_bits(limit_bits),
+                )),
+                SentAction::StopLoss {
+                    quantity_bits,
+                    stop_bits,
+                } => orders.place(NewOrder::resting_stop(
+                    row.time,
+                    f64::from_bits(quantity_bits),
+                    f64::from_bits(stop_bits),
+                )),
+                SentAction::Cancel { order_time } => orders.cancel(row.time, order_time),
+            }
+        }
+        orders.dataset(price_meta)
+    }
 }
 
-impl Recompute for LimitDip {
+impl Node for LimitDip {
     fn inputs(&self) -> Vec<Schema> {
         let bars = Schema {
             columns: vec![ColumnSpec::new("close", ColumnType::F64)],
@@ -199,18 +369,98 @@ impl Recompute for LimitDip {
         vec![orders_schema()]
     }
 
-    fn recompute(
+    fn update(
         &mut self,
-        _: &mut Context<'_>,
-        inputs: &[&Dataset],
-    ) -> Result<Vec<Dataset>, NodeError> {
-        let [bars, fills] = inputs else {
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [bars_input, fills_input] = inputs else {
             return Err(wrong_input_count("a limit dip", 2, inputs.len()));
         };
-        let bars = Bars::read(bars)?;
-        let fills = Fills::read(fills)?;
-        let price_meta = bars.close.meta().derived();
-        Ok(vec![self.orders(&bars, &fills).dataset(&price_meta)?])
+        let bars = Bars::read(bars_input.dataset)?;
+        let fills = Fills::read(fills_input.dataset)?;
+        let changed = if context.starting_over() {
+            None
+        } else {
+            self.first_changed(bars_input, fills_input, &bars, &fills)
+        };
+        match changed {
+            None => self.reset_update(&bars, &fills),
+            Some(first) => self.incremental_update(first, &bars, &fills),
+        }
+    }
+}
+
+/// The earliest bar row to replay and the first changed fill row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FirstChanged {
+    bar: usize,
+    fill: usize,
+}
+
+/// One order or cancel worked out during an update, before it is turned into a dataset row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlannedRow {
+    /// The bar row that emitted this row.
+    bar_row: usize,
+    time: Timestamp,
+    action: SentAction,
+}
+
+/// What a row of the strategy's orders dataset does, storing float fields as raw IEEE-754 bits
+/// so prefix comparisons match the bit-level checks `Dataset` uses (including `-0.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SentAction {
+    Entry { limit_bits: u64 },
+    TakeProfit { quantity_bits: u64, limit_bits: u64 },
+    StopLoss { quantity_bits: u64, stop_bits: u64 },
+    Cancel { order_time: Timestamp },
+}
+
+/// The orders and cancels sent so far, in bar-row order.
+#[derive(Clone, Debug, Default)]
+struct SentOrders {
+    bar_rows: Vec<usize>,
+    times: Vec<Timestamp>,
+    actions: Vec<SentAction>,
+}
+
+impl SentOrders {
+    fn len(&self) -> usize {
+        self.times.len()
+    }
+
+    fn end(&self) -> Option<SentEnd> {
+        SentEnd::of_times(&self.times)
+    }
+
+    /// The first order or cancel emitted at or after `bar_row`.
+    fn first_from(&self, bar_row: usize) -> usize {
+        self.bar_rows.partition_point(|&row| row < bar_row)
+    }
+
+    /// How many leading rows in `new` match the ones already sent from index `first` on.
+    fn common_prefix_from(&self, first: usize, new: &[PlannedRow]) -> usize {
+        let times = self.times.get(first..).unwrap_or_default();
+        let actions = self.actions.get(first..).unwrap_or_default();
+        times
+            .iter()
+            .zip(actions)
+            .zip(new)
+            .take_while(|&((&time, &action), row)| time == row.time && action == row.action)
+            .count()
+    }
+
+    /// Replaces the sent rows from index `first` on with `new`.
+    fn replace_from(&mut self, first: usize, new: &[PlannedRow]) {
+        self.bar_rows.truncate(first);
+        self.times.truncate(first);
+        self.actions.truncate(first);
+        for row in new {
+            self.bar_rows.push(row.bar_row);
+            self.times.push(row.time);
+            self.actions.push(row.action);
+        }
     }
 }
 
@@ -261,7 +511,7 @@ impl<'a> Fills<'a> {
 }
 
 /// What the strategy knows at a bar: the order it has out, and what it holds.
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Book {
     order_out: Option<OrderOut>,
     /// The quantity the fills so far add up to.
@@ -271,7 +521,7 @@ struct Book {
 }
 
 /// The order the strategy has out.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct OrderOut {
     time: Timestamp,
     /// The bar row it was placed at.
@@ -284,7 +534,7 @@ struct OrderOut {
 }
 
 /// What an order is for.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Purpose {
     Entry,
     StopLoss,
