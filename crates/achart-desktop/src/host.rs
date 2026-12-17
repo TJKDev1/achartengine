@@ -17,6 +17,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 pub use catalog::CatalogFailed;
 pub use series::decode_settings;
+pub use shell::CommandRun;
 
 use crate::DesktopError;
 use crate::folder_dialog::FolderDialogs;
@@ -92,7 +93,7 @@ pub struct Host {
     /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
-    /// Stops a panel's View after 16 ms, once the app asks for it with
+    /// Stops a panel's or the shell's View after 16 ms, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
     /// The folder dialog the app asked for, until it has the answer (#478).
@@ -100,13 +101,16 @@ pub struct Host {
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
     trust_mark: Option<TrustMark>,
+    /// The app's shell, once it starts one (ADR 0064).
+    shell: Option<shell::HostedShell>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
 struct Loaded {
     module: <WasmtimeRuntime as Runtime>::Module,
     manifest: Manifest,
-    /// The role its nodes take: panel, else compute, else sink.
+    /// The role its nodes take: panel, else compute, else sink, or shell for a plugin that is
+    /// only a shell and has no nodes.
     role: Role,
     schema: Option<SettingsSchema>,
     services: Services,
@@ -174,6 +178,7 @@ impl Host {
             view_watch: None,
             folder_dialogs: FolderDialogs::default(),
             trust_mark: None,
+            shell: None,
         }
     }
 
@@ -209,8 +214,9 @@ impl Host {
     ///
     /// [`DesktopError::Plugin`] if the manifest, settings schema, services or commands don't
     /// read or wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has
-    /// none of the compute, sink and panel roles, and [`DesktopError::AlreadyLoaded`] if a plugin
-    /// with its id is loaded.
+    /// none of the compute, sink, panel and shell roles, and [`DesktopError::AlreadyLoaded`] if
+    /// a plugin with its id is loaded. A plugin that is only a shell has no nodes: the app starts
+    /// it with [`start_shell`](Self::start_shell).
     pub fn load_plugin(
         &mut self,
         wasm: &[u8],
@@ -218,7 +224,7 @@ impl Host {
     ) -> Result<String, DesktopError> {
         let manifest = read_manifest(wasm)?;
         // A panel is a node that also draws, so the panel role comes first.
-        let role = [Role::Panel, Role::Compute, Role::Sink]
+        let role = [Role::Panel, Role::Compute, Role::Sink, Role::Shell]
             .into_iter()
             .find(|role| manifest.roles.contains(role))
             .ok_or_else(|| DesktopError::NotANode(manifest.id.clone()))?;
@@ -409,6 +415,7 @@ pub(crate) mod factory;
 mod panel;
 mod series;
 mod settings_stack;
+mod shell;
 
 #[cfg(test)]
 pub(crate) mod tests;

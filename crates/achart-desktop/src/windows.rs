@@ -6,8 +6,10 @@
 
 mod edit;
 mod panels;
+mod shell;
 
 pub use panels::{PlacedPanel, Placement, Routed};
+pub use shell::ContextPress;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -332,11 +334,23 @@ impl ChartWindow {
         self.layout.as_ref()?.chart(chart)
     }
 
-    /// The chart's area in a window of `size`.
+    /// The area of each chart shown in a window of `size`: those of the layout, or the one
+    /// chart shown alone. Empty if the shell's items hide the charts.
+    fn chart_areas(&self, size: PhysicalSize<u32>) -> Vec<(ChartId, Area)> {
+        let (Some(layout), Some((area, alone))) = (self.layout.as_ref(), self.charts_shown(size))
+        else {
+            return Vec::new();
+        };
+        match alone {
+            Some(chart) if layout.chart(chart).is_some() => vec![(chart, area)],
+            Some(_) => Vec::new(),
+            None => layout.areas(area),
+        }
+    }
+
+    /// The chart's area in a window of `size`, if the chart is shown.
     fn area(&self, chart: ChartId, size: PhysicalSize<u32>) -> Option<Area> {
-        self.layout
-            .as_ref()?
-            .areas(self.charts_area(size))
+        self.chart_areas(size)
             .into_iter()
             .find(|&(id, _)| id == chart)
             .map(|(_, area)| area)
@@ -417,10 +431,17 @@ impl ChartWindow {
     /// The chart under `point` in a window of `size`, with its area.
     fn chart_at(&self, point: Point, size: PhysicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
-        let id = self
-            .layout
-            .as_ref()?
-            .chart_at(x, y, self.charts_area(size))?;
+        let (whole, alone) = self.charts_shown(size)?;
+        let id = match alone {
+            Some(chart) => {
+                let inside = x >= whole.x.min()
+                    && x < whole.x.max()
+                    && y >= whole.y.min()
+                    && y < whole.y.max();
+                inside.then_some(chart)?
+            }
+            None => self.layout.as_ref()?.chart_at(x, y, whole)?,
+        };
         Some((id, self.area(id, size)?))
     }
 }
@@ -1070,7 +1091,7 @@ impl Windows {
         size: PhysicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
         let mut routed = Routed::default();
-        let (to_charts, taken) = match self.route_to_panel(host, key, input, &mut routed) {
+        let (to_charts, taken) = match self.route_to_panel(host, (key, size), input, &mut routed) {
             ForCharts::Nothing => return Ok(routed),
             ForCharts::Leave(event) => (Input::Pointer(event), true),
             ForCharts::All => (input.clone(), false),
@@ -1234,12 +1255,13 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
-        let Some(layout) = window.layout.as_ref() else {
+        let (Some(layout), Some((whole, alone))) =
+            (window.layout.as_ref(), window.charts_shown(size))
+        else {
             return Ok(Vec::new());
         };
-        let whole = window.charts_area(size);
         let mut commands = Vec::new();
-        for (id, area) in layout.areas(whole) {
+        for (id, area) in window.chart_areas(size) {
             if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
                 let mut drawn = view.draw_in(graph, series, (id, chart), area)?;
                 if let Some(theme) = window.themed.charts.get(&id) {
@@ -1248,8 +1270,13 @@ impl Windows {
                 commands.extend(drawn);
             }
         }
-        let lines: Vec<[Point; 2]> = layout
-            .dividers(whole)
+        // A chart shown alone has no dividers.
+        let dividers = if alone.is_none() {
+            layout.dividers(whole)
+        } else {
+            Vec::new()
+        };
+        let lines: Vec<[Point; 2]> = dividers
             .into_iter()
             .map(|(_, line)| divider_line(line))
             .collect();

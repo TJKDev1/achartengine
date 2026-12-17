@@ -9,14 +9,18 @@
 use std::collections::BTreeMap;
 
 use achart_abi::panel::{Cursor, Event, TextArea, View, Viewed};
-use achart_core::{NodeId, WindowId};
-use achart_draw::input::{Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase};
+use achart_abi::shell::ShellInput;
+use achart_core::{ChartId, NodeId, WindowId};
+use achart_draw::input::{
+    Button, Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
+};
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_view::{Area, Span};
 use winit::dpi::PhysicalSize;
 
+use super::shell::{Arranged, ContextPress, ShellState, Target, is_paste, send_to_shell};
 use super::{ChartWindow, WindowError, WindowKey, Windows, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
 use crate::{DesktopError, Host};
@@ -53,9 +57,12 @@ pub struct PlacedPanel {
 pub struct Routed {
     /// Whether the windows should draw again.
     pub redraw: bool,
-    /// Whether a chart or a panel used the event. A key nothing used goes on to the
+    /// Whether a chart, a panel or the shell used the event. A key nothing used goes on to the
     /// [`Keymap`](crate::Keymap).
     pub used: bool,
+    /// Whether the event was the platform's paste chord in the shell's focused text field: the
+    /// app reads the clipboard's text and hands it to [`Windows::paste`] (ADR 0064).
+    pub paste: bool,
 }
 
 /// The step a popover is drawn on, above every panel (ADR 0063).
@@ -66,10 +73,10 @@ const POPOVER_STEP: u8 = 2;
 pub(super) struct PanelState {
     placement: Placement,
     /// The panel keys go to in place of the focused chart, if one has the window's keyboard.
-    focus: Option<NodeId>,
+    pub(super) focus: Option<NodeId>,
     /// Whether another window or app has the keyboard. The focused panel keeps its focus, but
     /// draws and takes text as a panel without it until the window has the keyboard again.
-    inactive: bool,
+    pub(super) inactive: bool,
     /// The panel under the pointer.
     pointer: Option<NodeId>,
     /// What a press captured the pointer for, until the release.
@@ -84,6 +91,8 @@ pub(super) struct PanelState {
     sent: Option<SentTheme>,
     /// Each shown panel's draw list as the window last drew it, with what it was drawn from.
     drawn: BTreeMap<NodeId, Drawn>,
+    /// The shell's items and its part of the pointer and the keyboard (ADR 0064).
+    pub(super) shell: ShellState,
 }
 
 /// The Theme a window sends its panels, and the theme and measurer it was made from.
@@ -129,7 +138,7 @@ impl PanelState {
         }
         self.touches.retain(|_, captor| match captor {
             Captor::Panel(node) => panels.contains(node),
-            Captor::Charts => true,
+            Captor::Charts | Captor::Shell => true,
         });
         self.drawn.retain(|node, _| panels.contains(node));
         if !has(&self.pointer) {
@@ -146,13 +155,26 @@ impl PanelState {
 }
 
 /// What a press captured the pointer for: the charts, so a drag on a chart that crosses a panel
-/// stays with the chart, or a panel.
+/// stays with the chart, a panel, or the shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Captor {
     /// The window's charts.
     Charts,
     /// A panel, by its node.
     Panel(NodeId),
+    /// The shell.
+    Shell,
+}
+
+impl Captor {
+    /// What captures the pointer for `target`.
+    const fn of(target: Target) -> Self {
+        match target {
+            Target::Shell => Self::Shell,
+            Target::Panel(node) => Self::Panel(node),
+            Target::Charts => Self::Charts,
+        }
+    }
 }
 
 impl PanelState {
@@ -160,6 +182,31 @@ impl PanelState {
     /// system's.
     fn has_keyboard(&self, node: NodeId) -> bool {
         self.focus == Some(node) && !self.inactive
+    }
+
+    /// Whether the shell `running`, as [`Host::running_shell`] gives it, has the window's
+    /// keyboard: one that failed or was replaced since it took it has nothing.
+    pub(super) fn shell_keys(&self, running: Option<u64>) -> bool {
+        self.shell.keys && self.shell.generation == running
+    }
+
+    /// Forgets the shell's items and its part of the pointer and the keyboard, with what it
+    /// captured, unless they are of `running`, the shell that runs now as
+    /// [`Host::running_shell`] gives it. Returns whether they weren't. The title-bar area is the
+    /// app's, and stays.
+    pub(super) fn follow_shell(&mut self, running: Option<u64>) -> bool {
+        if self.shell.generation == running {
+            return false;
+        }
+        if self.shell.pointer {
+            self.cursor = Cursor::Arrow;
+        }
+        self.shell.forget(running);
+        if self.captured == Some(Captor::Shell) {
+            self.captured = None;
+        }
+        self.touches.retain(|_, captor| *captor != Captor::Shell);
+        true
     }
 }
 
@@ -176,25 +223,33 @@ impl ChartWindow {
         self.panel_state.focus
     }
 
-    /// The area of the chart layout in a window of `size`.
-    pub(super) fn charts_area(&self, size: PhysicalSize<u32>) -> Area {
-        match self.panel_state.placement.charts {
-            Some(rect) => Area {
-                x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
-                y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
-            },
-            None => super::window_area(size),
+    /// Where the window shows its charts in a window of `size`: the area, and the chart shown
+    /// alone there, or `None` for the whole layout. `None` if the shell's items hide them.
+    pub(super) fn charts_shown(&self, size: PhysicalSize<u32>) -> Option<(Area, Option<ChartId>)> {
+        let area = |rect: Rect| Area {
+            x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
+            y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
+        };
+        if let Some(arranged) = self.arranged() {
+            let (rect, alone) = arranged.charts().filter(|&(rect, _)| has_area(rect))?;
+            return Some((area(rect), alone));
         }
+        Some(match self.panel_state.placement.charts {
+            Some(rect) => (area(rect), None),
+            None => (super::window_area(size), None),
+        })
     }
 
-    /// The panels the window shows, bottom first: those placed that it owns, with an area.
-    fn shown_panels(&self) -> Vec<PlacedPanel> {
-        self.panel_state
-            .placement
-            .panels
-            .iter()
+    /// The panels the window shows, bottom first: those the shell's items or the placement
+    /// place that it owns, with an area.
+    pub(super) fn shown_panels(&self) -> Vec<PlacedPanel> {
+        let placed = match self.arranged() {
+            Some(arranged) => arranged.panels(&self.panels),
+            None => self.panel_state.placement.panels.clone(),
+        };
+        placed
+            .into_iter()
             .filter(|placed| self.panels.contains(&placed.node) && has_area(placed.area))
-            .copied()
             .collect()
     }
 
@@ -224,6 +279,7 @@ impl Windows {
         key: WindowKey,
         placement: Placement,
     ) -> Result<(), WindowError> {
+        self.sync_shell(host.running_shell(), None);
         let window = self
             .open
             .get_mut(&key)
@@ -233,7 +289,8 @@ impl Windows {
         if let Some(focus) = window.panel_state.focus
             && !is_shown(&shown, focus)
         {
-            move_focus(host, &mut window.panel_state, None);
+            move_focus(host, WindowId(key.0), &mut window.panel_state, None);
+            self.sync_shell(host.running_shell(), None);
         }
         Ok(())
     }
@@ -249,6 +306,7 @@ impl Windows {
         } else if self.focused == Some(key) {
             self.focused = None;
         }
+        self.sync_shell(host.running_shell(), None);
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
@@ -257,13 +315,18 @@ impl Windows {
             return false;
         }
         state.inactive = !focused;
-        let Some(node) = state.focus else {
-            return false;
-        };
         let event = if focused {
             TextEvent::FocusGained
         } else {
             TextEvent::FocusLost
+        };
+        if state.shell.keys {
+            let _sent = send_to_shell(host, key, Event::Text(event), None);
+            self.sync_shell(host.running_shell(), None);
+            return true;
+        }
+        let Some(node) = state.focus else {
+            return false;
         };
         let _handled = host.panel_input(node, Event::Text(event));
         true
@@ -367,6 +430,7 @@ impl Windows {
         key: WindowKey,
         node: Option<NodeId>,
     ) -> Result<bool, WindowError> {
+        self.sync_shell(host.running_shell(), None);
         let window = self
             .open
             .get_mut(&key)
@@ -376,17 +440,27 @@ impl Windows {
         {
             return Err(WindowError::NoSuchPanel(node));
         }
-        Ok(move_focus(host, &mut window.panel_state, node))
+        let moved = move_focus(host, WindowId(key.0), &mut window.panel_state, node);
+        self.sync_shell(host.running_shell(), None);
+        Ok(moved)
     }
 
-    /// Sends a text event of the input method to the panel with the window `key`'s keyboard,
-    /// in place of the keys it typed (ADR 0009). Nothing uses it if no shown panel has the
-    /// keyboard.
+    /// Sends a text event of the input method to the shell or the panel with the window
+    /// `key`'s keyboard, in place of the keys it typed (ADR 0009). Nothing uses it if neither
+    /// the shell nor a shown panel has the keyboard.
     pub fn text(&mut self, host: &mut Host, key: WindowKey, event: TextEvent) -> Routed {
+        self.sync_shell(host.running_shell(), None);
         let mut routed = Routed::default();
-        let Some(window) = self.open.get(&key) else {
+        let Some(window) = self.open.get_mut(&key) else {
             return routed;
         };
+        if window.panel_state.shell.keys {
+            let routed = send_to_shell(host, key, Event::Text(event), None)
+                .map(|(routed, _)| routed)
+                .unwrap_or_default();
+            self.sync_shell(host.running_shell(), None);
+            return routed;
+        }
         let shown = window.shown_panels();
         let focused = window.panel_state.focus;
         if let Some(node) = focused.filter(|&node| is_shown(&shown, node))
@@ -407,12 +481,16 @@ impl Windows {
             .map_or(Cursor::Arrow, |window| window.panel_state.cursor)
     }
 
-    /// The focused panel's text field and caret, in the window `key`'s pixels, by which the
-    /// input method places its candidate window (ADR 0009). `None` if no shown panel with the
-    /// keyboard has a text field with focus, or the window hasn't the system's keyboard.
+    /// The focused text field and caret of the shell or the panel with the window `key`'s
+    /// keyboard, in its pixels, by which the input method places its candidate window
+    /// (ADR 0009). `None` if neither has a text field with focus, or the window hasn't the
+    /// system's keyboard.
     #[must_use]
     pub fn text_area(&self, host: &Host, key: WindowKey) -> Option<TextArea> {
         let window = self.open.get(&key)?;
+        if window.panel_state.shell_keys(host.running_shell()) {
+            return self.shell_text_area(key);
+        }
         let node = window.panel_state.focus?;
         if !window.panel_state.has_keyboard(node) {
             return None;
@@ -444,8 +522,23 @@ impl Windows {
         size: PhysicalSize<u32>,
         theme: &Theme,
     ) -> Vec<Command> {
+        let (panels, popover) = self.panel_lists(host, key, size, theme);
+        let mut commands: Vec<Command> = panels.into_iter().map(|(_, list)| list).collect();
+        commands.extend(popover);
+        commands
+    }
+
+    /// Each shown panel's list in a clip to its area, bottom first, and the focused panel's
+    /// popover, as [`draw_panels`](Self::draw_panels) draws them.
+    pub(super) fn panel_lists(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        theme: &Theme,
+    ) -> (Vec<(NodeId, Command)>, Option<Command>) {
         let Some(window) = self.open.get_mut(&key) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         let theme = window.themed.window.as_ref().unwrap_or(theme);
         let shown = window.shown_panels();
@@ -453,63 +546,72 @@ impl Windows {
         // A clone, a few dozen values, so the state stays free to change below.
         let sent = sent_theme(&mut state.sent, theme, host.measure_generation()).clone();
         state.notices.clear();
-        let mut commands = Vec::new();
+        let mut lists = Vec::new();
         let mut popover = None;
         for placed in shown {
             let Some((panel, shown)) = draw_panel(state, host, placed, (&sent, theme), size) else {
                 continue;
             };
-            commands.push(panel);
+            lists.push((placed.node, panel));
             if shown.is_some() {
                 popover = shown;
             }
         }
-        commands.extend(popover);
-        commands
+        (lists, popover)
     }
 
-    /// Hands `input` in the window `key` to a panel if one takes it, and returns what the
-    /// charts get. A pointer event goes to what a press captured it for, else to the focused
-    /// panel's popover if it holds the point, else to the topmost panel under it; the panel it
-    /// left gets [`PointerAction::Left`], and a press captures the pointer and moves the
-    /// keyboard to what it lands on. A touch goes to what its finger's start landed on, and the
-    /// wheel to the panel under it. A key goes to the panel with the keyboard, which takes it
-    /// even when it doesn't use it, so the key goes on to the keymap rather than to a chart.
+    /// Hands `input` in the window `key`, of `size`, to a panel or the shell if one takes it,
+    /// and returns what the charts get.
+    ///
+    /// A pointer event goes to what a press captured it for, else to the focused panel's
+    /// popover if it holds the point, else to the topmost item under it: while the shell
+    /// arranges the window, a region of one of its drawings, a panel or the charts, and the
+    /// shell for a point none holds; otherwise the topmost panel under it, or the charts. What
+    /// it left gets [`PointerAction::Left`], and a press captures the pointer and moves the
+    /// keyboard to the panel or the charts it lands on. A secondary-button press on a chart
+    /// goes to the shell with the chart, and the window keeps where it was. A primary press on
+    /// the title bar where the shell claims no region moves the window. A touch goes to what
+    /// its finger's start landed on, and the wheel to what is under it. A key goes to the shell
+    /// or the panel with the keyboard, which takes it even when it doesn't use it, so the key
+    /// goes on to the keymap rather than to a chart; the paste chord in the shell's text field
+    /// asks the app for the clipboard instead.
     pub(super) fn route_to_panel(
         &mut self,
         host: &mut Host,
-        key: WindowKey,
+        (key, size): (WindowKey, PhysicalSize<u32>),
         input: &Input,
         routed: &mut Routed,
     ) -> ForCharts {
+        self.sync_shell(host.running_shell(), None);
         let Some(window) = self.open.get_mut(&key) else {
             return ForCharts::Nothing;
         };
         let shown = window.shown_panels();
         let popover = window.popover(host, &shown);
+        let pointing = match input {
+            Input::Pointer(event) => {
+                Some(Pointing::of(window, host, &shown, popover, (event, size)))
+            }
+            Input::Wheel(event) => Some(Pointing::at(window, &shown, popover, event.point)),
+            Input::Touch(event) => Some(Pointing::at(window, &shown, popover, event.point)),
+            Input::Key(_) => None,
+        };
+        let text_field = window.arranged().is_some_and(Arranged::has_text_area);
         let mut routing = Routing {
             host,
+            key,
             state: &mut window.panel_state,
             shown: &shown,
             routed,
         };
-        let (for_charts, pressed) = match input {
-            Input::Pointer(event) => routing.pointer(popover, event),
-            Input::Wheel(event) => {
-                let target = pointer_target(event.point, &shown, popover, None);
-                (routing.send_at(target, input), None)
+        let (for_charts, pressed) = match (input, pointing) {
+            (Input::Pointer(event), Some(pointing)) => routing.pointer(pointing, event),
+            (Input::Wheel(_), Some(pointing)) => (routing.send_at(pointing.target, input), None),
+            (Input::Touch(event), Some(pointing)) => {
+                (routing.touch(pointing.target, event, input), None)
             }
-            Input::Touch(event) => (routing.touch(popover, event, input), None),
-            Input::Key(_) => {
-                let target = routing.state.focus.filter(|&node| is_shown(&shown, node));
-                match target {
-                    Some(node) => {
-                        routing.send(node, Event::Input(input.clone()), false);
-                        (ForCharts::Nothing, None)
-                    }
-                    None => (ForCharts::All, None),
-                }
-            }
+            (Input::Key(_), _) => (routing.key(input, text_field), None),
+            (Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_), None) => (ForCharts::All, None),
         };
         if let Some((node, button)) = pressed {
             routed.redraw = true;
@@ -524,18 +626,19 @@ impl Windows {
                 }
             }
         }
+        self.sync_shell(host.running_shell(), None);
         for_charts
     }
 }
 
-/// What the charts get of an event after the panels.
+/// What the charts get of an event after the panels and the shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum ForCharts {
-    /// The event, which no panel took.
+    /// The event, which nothing else took.
     All,
-    /// Nothing: a panel took the event.
+    /// Nothing: a panel or the shell took the event.
     Nothing,
-    /// A panel took the pointer, so the chart under it last gets this
+    /// A panel or the shell took the pointer, so the chart under it last gets this
     /// [`PointerAction::Left`].
     Leave(PointerEvent),
 }
@@ -543,9 +646,80 @@ pub(super) enum ForCharts {
 /// A notice button a press landed on, and the failed panel it's in.
 type NoticePress = Option<(NodeId, NoticeButton)>;
 
-/// What routing one event among a window's panels works with.
+/// Where a pointer, wheel or touch event lands among a window's items, before any capture.
+#[derive(Clone, Copy, Debug)]
+struct Pointing {
+    /// What holds the point.
+    target: Target,
+    /// Whether the point is on the title bar where the shell claims no region.
+    bare_title_bar: bool,
+    /// The chart under a secondary-button press, while the shell arranges the window.
+    context: Option<ContextPress>,
+}
+
+impl Pointing {
+    /// Where a pointer event lands in `window`, of `size`, with its `shown` panels and the
+    /// focused panel's `popover`.
+    fn of(
+        window: &ChartWindow,
+        host: &Host,
+        shown: &[PlacedPanel],
+        popover: Option<(NodeId, Rect)>,
+        (event, size): (&PointerEvent, PhysicalSize<u32>),
+    ) -> Self {
+        let mut pointing = Self::at(window, shown, popover, event.point);
+        let Some(arranged) = window.arranged() else {
+            return pointing;
+        };
+        pointing.bare_title_bar = event.action == PointerAction::Pressed(Button::Primary)
+            && pointing.target == Target::Shell
+            && arranged.on_bare_title_bar(event.point);
+        if event.action == PointerAction::Pressed(Button::Secondary)
+            && pointing.target == Target::Charts
+            && let Some((chart, area)) = window.chart_at(event.point, size)
+        {
+            pointing.context = Some(ContextPress {
+                chart,
+                point: event.point,
+                // The pointer moved over the chart before it pressed, so the chart's crosshair
+                // is under the press.
+                time: window
+                    .crosshair_time(host.graph(), chart, area)
+                    .ok()
+                    .flatten(),
+            });
+        }
+        pointing
+    }
+
+    /// What holds `point` in `window`, with its `shown` panels and the focused panel's
+    /// `popover`.
+    fn at(
+        window: &ChartWindow,
+        shown: &[PlacedPanel],
+        popover: Option<(NodeId, Rect)>,
+        point: Point,
+    ) -> Self {
+        let target = match (popover, window.arranged()) {
+            (Some((node, rect)), _) if contains(rect, point) => Target::Panel(node),
+            (_, Some(arranged)) => arranged.target(point, shown),
+            (_, None) => {
+                pointer_target(point, shown, popover, None).map_or(Target::Charts, Target::Panel)
+            }
+        };
+        Self {
+            target,
+            bare_title_bar: false,
+            context: None,
+        }
+    }
+}
+
+/// What routing one event among a window's panels and its shell works with.
 struct Routing<'a> {
     host: &'a mut Host,
+    /// The window.
+    key: WindowKey,
     state: &'a mut PanelState,
     /// The panels the window shows, bottom first.
     shown: &'a [PlacedPanel],
@@ -553,33 +727,51 @@ struct Routing<'a> {
 }
 
 impl Routing<'_> {
-    /// Routes a pointer event, as [`route_to_panel`](Windows::route_to_panel) says, with the
-    /// focused panel's `popover` in the window's pixels. Returns what the charts get, and the
-    /// notice button a press landed on, which the caller acts on.
-    fn pointer(
-        &mut self,
-        popover: Option<(NodeId, Rect)>,
-        event: &PointerEvent,
-    ) -> (ForCharts, NoticePress) {
+    /// Routes a pointer event, as [`route_to_panel`](Windows::route_to_panel) says, landing as
+    /// `pointing` says. Returns what the charts get, and the notice button a press landed on,
+    /// which the caller acts on.
+    fn pointer(&mut self, pointing: Pointing, event: &PointerEvent) -> (ForCharts, NoticePress) {
         let captured = self.capture();
         let target = match (event.action, captured) {
-            (PointerAction::Left, _) | (_, Some(Captor::Charts)) => None,
-            (_, Some(Captor::Panel(node))) => Some(node),
+            (PointerAction::Left, _) | (_, Some(Captor::Charts)) => Target::Charts,
+            (_, Some(Captor::Panel(node))) => Target::Panel(node),
+            (_, Some(Captor::Shell)) => Target::Shell,
             (
                 PointerAction::Moved | PointerAction::Pressed(_) | PointerAction::Released(_),
                 None,
-            ) => pointer_target(event.point, self.shown, popover, None),
+            ) => pointing.target,
         };
         self.leave(target, event);
-        self.press_and_capture(target, event, captured);
-        let Some(node) = target else {
-            self.state.cursor = Cursor::Arrow;
-            return (ForCharts::All, None);
-        };
         let leave = ForCharts::Leave(PointerEvent {
             action: PointerAction::Left,
             ..*event
         });
+        if captured.is_none() && pointing.bare_title_bar {
+            self.state.shell.title_bar_press = true;
+            return (leave, None);
+        }
+        if captured.is_none()
+            && let Some(context) = pointing.context
+        {
+            // The release goes to the shell too, which opens its menu on one or the other.
+            self.state.shell.context = Some(context);
+            self.state.captured = Some(Captor::Shell);
+            let event = Event::Input(Input::Pointer(*event));
+            self.send_shell(event, Some(context.chart));
+            return (ForCharts::Nothing, None);
+        }
+        self.press_and_capture(target, event, captured);
+        let node = match target {
+            Target::Charts => {
+                self.state.cursor = Cursor::Arrow;
+                return (ForCharts::All, None);
+            }
+            Target::Shell => {
+                self.send_shell(Event::Input(Input::Pointer(*event)), None);
+                return (leave, None);
+            }
+            Target::Panel(node) => node,
+        };
         let Some(placed) = self.placed(node) else {
             return (leave, None);
         };
@@ -592,19 +784,47 @@ impl Routing<'_> {
         (leave, None)
     }
 
+    /// Routes a key: to the shell or the panel with the keyboard, which takes it, and to the
+    /// charts otherwise. The paste chord while the shell has a focused `text_field` asks the
+    /// app for the clipboard instead.
+    fn key(&mut self, input: &Input, text_field: bool) -> ForCharts {
+        if self.state.shell.keys {
+            if text_field && is_paste(input) {
+                self.routed.paste = true;
+                self.routed.used = true;
+            } else {
+                self.send_shell(Event::Input(input.clone()), None);
+            }
+            return ForCharts::Nothing;
+        }
+        let target = self.state.focus.filter(|&node| is_shown(self.shown, node));
+        match target {
+            Some(node) => {
+                self.send(node, Event::Input(input.clone()), false);
+                ForCharts::Nothing
+            }
+            None => ForCharts::All,
+        }
+    }
+
     /// What a press captured the pointer for, unless it was a panel no longer shown, whose
     /// capture ends so it swallows nothing.
     fn capture(&self) -> Option<Captor> {
         match self.state.captured {
             Some(Captor::Panel(node)) if !is_shown(self.shown, node) => None,
-            captured @ (None | Some(Captor::Charts | Captor::Panel(_))) => captured,
+            captured @ (None | Some(Captor::Charts | Captor::Panel(_) | Captor::Shell)) => captured,
         }
     }
 
-    /// Sends [`PointerAction::Left`] to the panel the pointer was over, if the pointer event
-    /// `event` goes to `target` instead, and makes `target` the panel under the pointer.
-    fn leave(&mut self, target: Option<NodeId>, event: &PointerEvent) {
-        if let Some(left) = self.state.pointer.filter(|&node| Some(node) != target)
+    /// Sends [`PointerAction::Left`] to the panel or the shell the pointer was over, if the
+    /// pointer event `event` goes to `target` instead, and notes that `target` is under the
+    /// pointer.
+    fn leave(&mut self, target: Target, event: &PointerEvent) {
+        let now = match target {
+            Target::Panel(node) => Some(node),
+            Target::Shell | Target::Charts => None,
+        };
+        if let Some(left) = self.state.pointer.filter(|&node| Some(node) != now)
             && let Some(placed) = self.placed(left)
         {
             let leave = PointerEvent {
@@ -619,24 +839,52 @@ impl Routing<'_> {
                 self.routed.redraw |= handled.redraw;
             }
         }
-        self.state.pointer = target;
+        self.state.pointer = now;
+        let over_shell = target == Target::Shell;
+        if self.state.shell.pointer && !over_shell {
+            let leave = PointerEvent {
+                action: PointerAction::Left,
+                ..*event
+            };
+            if let Some((routed, _)) = send_to_shell(
+                self.host,
+                self.key,
+                Event::Input(Input::Pointer(leave)),
+                None,
+            ) {
+                self.routed.redraw |= routed.redraw;
+            }
+        }
+        self.state.shell.pointer = over_shell;
     }
 
-    /// Moves the keyboard to `target` on a press, and captures the pointer for it, or for the
-    /// charts, until the release.
+    /// Moves the keyboard to the panel or the charts `target` on a press, and captures the
+    /// pointer for `target` until the release. A press on the shell leaves the keyboard where
+    /// it is: the shell takes it with its Keyboard target call.
     fn press_and_capture(
         &mut self,
-        target: Option<NodeId>,
+        target: Target,
         event: &PointerEvent,
         captured: Option<Captor>,
     ) {
         if matches!(event.action, PointerAction::Pressed(_)) {
-            self.routed.redraw |= move_focus(self.host, self.state, target);
+            self.focus(target);
         }
         self.state.captured = match event.action {
-            PointerAction::Pressed(_) => Some(target.map_or(Captor::Charts, Captor::Panel)),
+            PointerAction::Pressed(_) => Some(Captor::of(target)),
             PointerAction::Released(_) | PointerAction::Left => None,
             PointerAction::Moved => captured,
+        };
+    }
+
+    /// Moves the keyboard to the panel or the charts `target` after a press or a touch lands
+    /// on it.
+    fn focus(&mut self, target: Target) {
+        let window = WindowId(self.key.0);
+        self.routed.redraw |= match target {
+            Target::Panel(node) => move_focus(self.host, window, self.state, Some(node)),
+            Target::Charts => move_focus(self.host, window, self.state, None),
+            Target::Shell => false,
         };
     }
 
@@ -653,21 +901,15 @@ impl Routing<'_> {
         button.filter(|_| pressed).map(|button| (node, button))
     }
 
-    /// Routes a touch `input`, whose event is `event`: a finger that starts captures what it
-    /// lands on, a panel or the charts, and moves the keyboard there, and its later events go
-    /// there too, until it ends.
-    fn touch(
-        &mut self,
-        popover: Option<(NodeId, Rect)>,
-        event: &TouchEvent,
-        input: &Input,
-    ) -> ForCharts {
+    /// Routes a touch `input`, whose event is `event`, landing on `landed`: a finger that
+    /// starts captures what it lands on and moves the keyboard to a panel or the charts there,
+    /// and its later events go there too, until it ends.
+    fn touch(&mut self, landed: Target, event: &TouchEvent, input: &Input) -> ForCharts {
         let captor = match self.state.touches.get(&event.finger) {
             Some(&captor) => Some(captor),
             None if event.phase == TouchPhase::Started => {
-                let target = pointer_target(event.point, self.shown, popover, None);
-                self.routed.redraw |= move_focus(self.host, self.state, target);
-                let captor = target.map_or(Captor::Charts, Captor::Panel);
+                self.focus(landed);
+                let captor = Captor::of(landed);
                 self.state.touches.insert(event.finger, captor);
                 Some(captor)
             }
@@ -679,17 +921,30 @@ impl Routing<'_> {
         match captor {
             Some(Captor::Panel(node)) => {
                 // A panel hidden since the finger landed takes the rest of it, and does nothing.
-                self.send_at(Some(node), input);
+                self.send_at(Target::Panel(node), input);
+                ForCharts::Nothing
+            }
+            Some(Captor::Shell) => {
+                self.send_shell(Event::Input(input.clone()), None);
                 ForCharts::Nothing
             }
             Some(Captor::Charts) | None => ForCharts::All,
         }
     }
 
-    /// Sends a wheel or touch `input` to the panel `target`, in its pixels, and returns what
-    /// the charts get: nothing if a panel took it. A failed panel takes it and does nothing.
-    fn send_at(&mut self, target: Option<NodeId>, input: &Input) -> ForCharts {
-        let Some(placed) = target.and_then(|node| self.placed(node)) else {
+    /// Sends a wheel or touch `input` to `target`, a panel in its pixels or the shell in the
+    /// window's, and returns what the charts get: nothing if a panel or the shell took it. A
+    /// failed panel takes it and does nothing.
+    fn send_at(&mut self, target: Target, input: &Input) -> ForCharts {
+        let node = match target {
+            Target::Charts => return ForCharts::All,
+            Target::Shell => {
+                self.send_shell(Event::Input(input.clone()), None);
+                return ForCharts::Nothing;
+            }
+            Target::Panel(node) => node,
+        };
+        let Some(placed) = self.placed(node) else {
             return ForCharts::All;
         };
         let mut moved = input.clone();
@@ -700,6 +955,20 @@ impl Routing<'_> {
         }
         self.send(placed.node, Event::Input(moved), true);
         ForCharts::Nothing
+    }
+
+    /// Sends `event` to the shell, with the chart a secondary-button press landed on, and notes
+    /// its answer and the cursor it asks for. An event the shell can't take, because it failed,
+    /// is lost.
+    fn send_shell(&mut self, event: Event, chart: Option<ChartId>) {
+        let pointing = matches!(event, Event::Input(Input::Pointer(_)));
+        if let Some((routed, cursor)) = send_to_shell(self.host, self.key, event, chart) {
+            self.routed.redraw |= routed.redraw;
+            self.routed.used |= routed.used;
+            if pointing {
+                self.state.cursor = cursor;
+            }
+        }
     }
 
     /// Sends `event` to the panel `node` and notes its answer, and the cursor it asks for if
@@ -820,11 +1089,25 @@ fn drawn(key: DrawKey, viewed: &Viewed, theme: &Theme) -> Drawn {
     }
 }
 
-/// Gives the panel `to` the keyboard, or the charts with `None`, and tells the panels that lose
-/// and get it. Returns whether the focus moved.
-fn move_focus(host: &mut Host, state: &mut PanelState, to: Option<NodeId>) -> bool {
+/// Gives the panel `to` the window `window`'s keyboard, or the charts with `None`, and tells
+/// the panel or the shell that loses it and the panel that gets it. Returns whether the focus
+/// moved.
+pub(super) fn move_focus(
+    host: &mut Host,
+    window: WindowId,
+    state: &mut PanelState,
+    to: Option<NodeId>,
+) -> bool {
+    let from_shell = std::mem::take(&mut state.shell.keys);
+    if from_shell {
+        let _handled = host.shell_input(ShellInput {
+            window,
+            event: Event::Text(TextEvent::FocusLost),
+            chart: None,
+        });
+    }
     if state.focus == to {
-        return false;
+        return from_shell;
     }
     if let Some(lost) = state.focus {
         let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
@@ -867,7 +1150,7 @@ fn is_shown(shown: &[PlacedPanel], node: NodeId) -> bool {
 
 /// Whether `rect` holds `point`: its left and top edges do, its right and bottom ones don't,
 /// so two areas side by side never both hold a point.
-fn contains(rect: Rect, point: Point) -> bool {
+pub(super) fn contains(rect: Rect, point: Point) -> bool {
     point.x >= rect.x
         && point.x < rect.x + rect.width
         && point.y >= rect.y
@@ -875,7 +1158,7 @@ fn contains(rect: Rect, point: Point) -> bool {
 }
 
 /// Whether `rect` is finite and has a width and a height.
-fn has_area(rect: Rect) -> bool {
+pub(super) fn has_area(rect: Rect) -> bool {
     [rect.x, rect.y, rect.width, rect.height]
         .into_iter()
         .all(f32::is_finite)
@@ -964,7 +1247,7 @@ fn error_mark(width: f32, theme: &Theme) -> Command {
     clippy::cast_precision_loss,
     reason = "a window is far narrower than 2^24 pixels, which an f32 counts exactly"
 )]
-fn pixels(count: u32) -> f32 {
+pub(super) fn pixels(count: u32) -> f32 {
     count as f32
 }
 

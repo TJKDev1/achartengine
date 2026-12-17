@@ -513,6 +513,42 @@ fn a_moved_pointer_or_a_released_key_changes_nothing() {
 }
 
 #[test]
+fn the_pointer_leaving_asks_for_a_redraw() {
+    let mut shells = shells();
+    shells.start(None);
+    let left = shells.input(pointer(PointerAction::Left, Point::new(400.0, 300.0)), None);
+    assert_eq!(
+        left,
+        Handled {
+            redraw: true,
+            ..Handled::default()
+        }
+    );
+}
+
+#[test]
+fn spin_makes_every_view_run_until_the_host_stops_it() {
+    // Only the wasm shell: the native one would spin for ever.
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let host = TestHost::default();
+    let actions: Rc<RefCell<dyn ShellActions>> = Rc::new(RefCell::new(Noted::default()));
+    let mut shell = plugin_shell_in(&host, &wasm, 10_000_000, Rc::new(HalfEm), actions).unwrap();
+    shell.start(None).unwrap();
+    shell.theme(ThemeValues::default()).unwrap();
+    shell.view(window(0)).unwrap();
+    shell
+        .command(ShellCommand {
+            command: "spin".into(),
+            window: WINDOW,
+        })
+        .unwrap();
+    assert!(matches!(
+        shell.view(window(0)),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
+    ));
+}
+
+#[test]
 fn a_symbol_stops_at_the_most_bytes_a_call_takes() {
     let mut shells = shells();
     shells.start(None);

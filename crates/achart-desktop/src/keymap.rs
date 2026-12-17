@@ -305,10 +305,38 @@ impl Keymap {
         if event.state != KeyState::Pressed {
             return None;
         }
+        self.binding_for(event)
+    }
+
+    /// The command whose chord matches `event`, whether the key is going down, repeating or
+    /// coming up.
+    fn binding_for(&self, event: &KeyEvent) -> Option<&CommandRef> {
         self.bindings
             .iter()
             .find(|binding| matches(&self.primary.resolve(&binding.chord), event))
             .map(|binding| &binding.command)
+    }
+
+    /// The app's command that the key going down in `event` runs, if it is one of `reserved`:
+    /// the commands of the chords the host keeps, such as save, the settings screen and the
+    /// panic key. An app with a shell asks this before [`Windows::input`](crate::Windows::input)
+    /// sees a key, so those chords work whatever the shell does and it never gets them
+    /// (ADR 0064).
+    #[must_use]
+    pub fn reserved(&self, event: &KeyEvent, reserved: &[&str]) -> Option<&CommandRef> {
+        self.command_for(event).filter(|command| {
+            command.owner == Owner::App && reserved.contains(&command.command.as_str())
+        })
+    }
+
+    /// Whether `event`, going down, repeating or coming up, matches a chord bound to one of the
+    /// app's `reserved` commands. Checking this alongside [`reserved`](Self::reserved) keeps
+    /// even repeats and releases of reserved chords from reaching a shell (ADR 0064).
+    #[must_use]
+    pub fn is_reserved(&self, event: &KeyEvent, reserved: &[&str]) -> bool {
+        self.binding_for(event).is_some_and(|command| {
+            command.owner == Owner::App && reserved.contains(&command.command.as_str())
+        })
     }
 
     /// Runs the command that `event` matches, if any, and returns it. A plugin's command is

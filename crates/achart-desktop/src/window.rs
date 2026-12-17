@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use achart_abi::panel::{Cursor, TextArea};
 use achart_core::Timestamp;
-use achart_draw::input::{Input, TextEvent};
+use achart_draw::input::{Input, Modifiers, PointerAction, PointerEvent, TextEvent};
 use achart_draw::theme::{FontToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Weight};
 use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
@@ -258,6 +258,23 @@ pub trait MultiWindowApp {
     /// turns it off. The loop asks after each input and each frame. The default is `None`.
     fn text_area(&self, _host: &Host, _window: WindowKey) -> Option<TextArea> {
         None
+    }
+
+    /// Whether a press landed on the window `window`'s title bar where the shell claims no
+    /// region since the last call, such as
+    /// [`Windows::take_title_bar_press`](crate::Windows::take_title_bar_press) says. The loop
+    /// asks after each input, and then moves the window with the pointer, or maximizes it, or
+    /// puts it back, on a second press within [`double_click`](Self::double_click) with no
+    /// press elsewhere between (ADR 0064). The default is `false`.
+    fn take_title_bar_press(&mut self, _window: WindowKey) -> bool {
+        false
+    }
+
+    /// The longest time between the two presses of a double-click on the title bar, which
+    /// maximizes the window. The default is [`DOUBLE_CLICK`]. An app that reads the platform's
+    /// setting, such as the double-click speed of macOS or Windows, returns it.
+    fn double_click(&self) -> Duration {
+        DOUBLE_CLICK
     }
 
     /// The theme every window resolves its draw list's tokens with, as [`App::theme`] is for
@@ -554,7 +571,7 @@ pub fn run_windows(
         drops: PendingDrops::default(),
         fonts: None,
     };
-    // Live use: a panel's View stops after 16 ms (ADR 0063).
+    // Live use: a panel's or shell's View stops after 16 ms (ADR 0063, ADR 0064).
     runner.host.watch_views();
     let event_loop = EventLoop::<Woke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
@@ -854,10 +871,14 @@ fn fonts_changed(last: Option<&[Fonts]>, now: &[Fonts]) -> bool {
 }
 
 /// The text a pressed key typed, as the input method would commit it, or `None` for a key that
-/// came up or typed nothing but control characters, such as Enter, Tab or Backspace.
-fn typed(pressed: bool, text: Option<&str>) -> Option<TextEvent> {
+/// came up, a shortcut chord (Meta, or Control without `AltGr`) or one that typed nothing but
+/// control characters, such as Enter, Tab or Backspace.
+fn typed(pressed: bool, modifiers: Modifiers, text: Option<&str>) -> Option<TextEvent> {
+    if !pressed || modifiers.meta || (modifiers.control && !modifiers.alt) {
+        return None;
+    }
     let text: String = text?.chars().filter(|c| !c.is_control()).collect();
-    (pressed && !text.is_empty()).then_some(TextEvent::Commit(text))
+    (!text.is_empty()).then_some(TextEvent::Commit(text))
 }
 
 /// An [`App`] of one window, for [`run`].
@@ -957,6 +978,11 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
     }
 }
 
+/// The longest time between the two presses of a double-click on the title bar, which
+/// maximizes the window, unless the app gives the platform's with
+/// [`MultiWindowApp::double_click`].
+pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
 /// A window and what draws into it.
 struct Shown {
     window: Arc<Window>,
@@ -966,6 +992,8 @@ struct Shown {
     cursor: Cursor,
     /// The caret the input method was last placed by, or `None` while it is off.
     caret: Option<ImeArea>,
+    /// The presses on the title bar's bare part, for a double-click.
+    title_bar_clicks: TitleBarClicks,
 }
 
 /// winit's handler: the host, the app, and the windows that are open.
@@ -1052,6 +1080,7 @@ impl<A: MultiWindowApp> Runner<A> {
             input: InputTranslator::new(),
             cursor: Cursor::Arrow,
             caret: None,
+            title_bar_clicks: TitleBarClicks::default(),
         })
     }
 
@@ -1103,6 +1132,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 input,
                 cursor,
                 caret,
+                title_bar_clicks,
             }) = self.shown.remove(&key)
             else {
                 continue;
@@ -1122,6 +1152,7 @@ impl<A: MultiWindowApp> Runner<A> {
                             input,
                             cursor,
                             caret,
+                            title_bar_clicks,
                         },
                     );
                 }
@@ -1196,11 +1227,42 @@ impl<A: MultiWindowApp> Runner<A> {
         if self.app.input(&mut self.host, key, input, size)? {
             self.redraw_all();
         }
+        let on_title_bar = self.app.take_title_bar_press(key);
+        let pressed = matches!(
+            input,
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Pressed(_),
+                ..
+            })
+        );
+        if on_title_bar || pressed {
+            self.title_bar_press(key, on_title_bar, monotonic_now());
+        }
         self.pointer_and_caret(key);
         // What the input published, such as a crosshair, reaches the other windows now
         // instead of after the next step.
         self.host.deliver();
         self.delivered()
+    }
+
+    /// Moves the window `key` with the pointer after a press at `now` on its title bar's bare
+    /// part, `on_title_bar`, or maximizes it or puts it back if that press is the second of a
+    /// double-click. A press elsewhere ends the double-click.
+    fn title_bar_press(&mut self, key: WindowKey, on_title_bar: bool, now: Instant) {
+        let interval = self.app.double_click();
+        let Some(shown) = self.shown.get_mut(&key) else {
+            return;
+        };
+        match shown.title_bar_clicks.press(on_title_bar, now, interval) {
+            Some(TitleBarAction::Drag) => {
+                // A platform that can't move windows this way leaves it where it is.
+                let _moved = shown.window.drag_window();
+            }
+            Some(TitleBarAction::Maximize) => {
+                shown.window.set_maximized(!shown.window.is_maximized());
+            }
+            None => {}
+        }
     }
 
     /// Hands the app what the input method composed or committed in the window `key`.
@@ -1291,9 +1353,13 @@ impl<A: MultiWindowApp> Runner<A> {
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
+        let shell_before = self.host.running_shell();
         let commands = self
             .app
             .draw(&mut self.host, key, shown.window.inner_size())?;
+        if self.host.running_shell() != shell_before {
+            self.redraw_all();
+        }
         self.pointer_and_caret(key);
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
@@ -1317,6 +1383,42 @@ impl<A: MultiWindowApp> Runner<A> {
             .map(|(&key, _)| key)
     }
 
+    /// Sends committed text for a plain key press when the window `key` had a focused text field
+    /// both before and after [`input`](Self::input) ran, so a key that just opened, revealed or
+    /// closed a field never also types into it (ADR 0009).
+    fn typed_text(
+        &mut self,
+        key: WindowKey,
+        event: &WindowEvent,
+        input: Option<&Input>,
+        had_caret: bool,
+    ) -> Result<(), DesktopError> {
+        let WindowEvent::KeyboardInput {
+            event: key_event, ..
+        } = event
+        else {
+            return Ok(());
+        };
+        let Some(Input::Key(translated)) = input else {
+            return Ok(());
+        };
+        let caret_now = self
+            .shown
+            .get(&key)
+            .is_some_and(|shown| shown.caret.is_some());
+        if had_caret
+            && caret_now
+            && let Some(text) = typed(
+                key_event.state.is_pressed(),
+                translated.modifiers,
+                key_event.text.as_deref(),
+            )
+        {
+            self.text(key, text)?;
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "the host acts on a few of winit's window events; input goes through the translator"
@@ -1327,26 +1429,18 @@ impl<A: MultiWindowApp> Runner<A> {
         key: WindowKey,
         event: &WindowEvent,
     ) -> Result<(), DesktopError> {
+        let had_caret = self
+            .shown
+            .get(&key)
+            .is_some_and(|shown| shown.caret.is_some());
         let input = self
             .shown
             .get_mut(&key)
             .and_then(|shown| shown.input.translate(event));
-        if let Some(input) = input {
-            self.input(key, &input)?;
+        if let Some(input) = &input {
+            self.input(key, input)?;
         }
-        // A text field takes what plain typing gives as committed text: the input method
-        // reports only what it composes (ADR 0009).
-        if let WindowEvent::KeyboardInput {
-            event: key_event, ..
-        } = event
-            && self
-                .shown
-                .get(&key)
-                .is_some_and(|shown| shown.caret.is_some())
-            && let Some(text) = typed(key_event.state.is_pressed(), key_event.text.as_deref())
-        {
-            self.text(key, text)?;
-        }
+        self.typed_text(key, event, input.as_ref(), had_caret)?;
         self.drops.add(key, event);
         // Outside the match: clippy doesn't check the wildcard of a match with a `cfg` arm.
         #[cfg(windows)]
@@ -1572,6 +1666,48 @@ pub fn monotonic_clock() -> achart_chart::Clock {
     std::rc::Rc::new(move || {
         u64::try_from(monotonic_now().duration_since(start).as_nanos()).unwrap_or(u64::MAX)
     })
+}
+
+/// What a press on a title bar's bare part does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitleBarAction {
+    /// Moves the window with the pointer.
+    Drag,
+    /// Maximizes the window, or puts it back.
+    Maximize,
+}
+
+/// The presses on a window's title bar that may make a double-click.
+#[derive(Clone, Copy, Debug, Default)]
+struct TitleBarClicks {
+    /// When the last press on the title bar's bare part was, if no press came after it.
+    last: Option<Instant>,
+}
+
+impl TitleBarClicks {
+    /// What a press at `now` does, on the title bar's bare part if `on_title_bar`: the second of
+    /// two there within `interval` maximizes, any other there drags, and one elsewhere does
+    /// nothing and ends the double-click.
+    fn press(
+        &mut self,
+        on_title_bar: bool,
+        now: Instant,
+        interval: Duration,
+    ) -> Option<TitleBarAction> {
+        let last = self.last.take();
+        if !on_title_bar {
+            return None;
+        }
+        match last {
+            Some(last) if now.saturating_duration_since(last) <= interval => {
+                Some(TitleBarAction::Maximize)
+            }
+            Some(_) | None => {
+                self.last = Some(now);
+                Some(TitleBarAction::Drag)
+            }
+        }
+    }
 }
 
 /// A clock that never goes back, for when the next step is due.

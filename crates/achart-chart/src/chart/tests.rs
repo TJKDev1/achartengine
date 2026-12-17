@@ -539,6 +539,44 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
     );
 }
 
+impl ShownChart {
+    /// The corner readout of the chart, drawn in a window of `size`.
+    fn readout(&self, graph: &Graph, size: Size) -> Option<alloc::string::String> {
+        self.view
+            .readout((graph, &self.series), (self.id, &self.chart), size.area())
+            .unwrap()
+    }
+}
+
+#[test]
+fn the_readout_is_the_first_series_value_at_the_crosshair_or_the_last_row() {
+    let (mut lines, mut shown_chart, _) = shown(10, &["close", "half"]);
+    assert_eq!(
+        shown_chart.readout(&lines, SIZE),
+        None,
+        "the series bound nothing yet"
+    );
+    shown_chart.draw(&mut lines, SIZE).unwrap();
+    assert_eq!(shown_chart.readout(&lines, SIZE).as_deref(), Some("10"));
+    shown_chart
+        .input(&lines, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        shown_chart.readout(&lines, SIZE).as_deref(),
+        Some("3"),
+        "the crosshair's row"
+    );
+    let (mut empty_graph, rows) = graph(10, false).unwrap();
+    let (chart_id, _) = chart(&mut empty_graph, rows, &["close"]).unwrap();
+    let mut empty = ShownChart::new(chart_id);
+    empty.draw(&mut empty_graph, SIZE).unwrap();
+    assert_eq!(
+        empty.readout(&empty_graph, SIZE).as_deref(),
+        Some("—"),
+        "no value yet"
+    );
+}
+
 #[test]
 fn the_crosshair_hides_over_the_margins() {
     let (mut graph, mut chart, _) = shown(10, &["close"]);

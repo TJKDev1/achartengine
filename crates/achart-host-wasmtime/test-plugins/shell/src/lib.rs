@@ -10,11 +10,14 @@
 //! the symbol and Escape gives up, and both give the keyboard back to the chart. Each panel
 //! has a header with its title and a "×" button that closes it. A secondary-button press on a
 //! chart opens a menu of the installed commands in the chart's menu, and pressing one runs it.
+//! The pointer leaving the shell asks for a redraw, as a shell that lights what is under the
+//! pointer would.
 //!
 //! Its commands are `new-window`, which opens a window, `split`, which splits the chart the
-//! window shows, and three that let a host's tests fail it:
+//! window shows, and four that let a host's tests fail it:
 //!
 //! - `break`, after which every View fails, which fails the shell;
+//! - `spin`, after which every View measures text until the host stops it;
 //! - `fail-save`, after which every Save fails;
 //! - `bloat`, after which Save gives one byte more than `MAX_SHELL_STATE_BYTES`.
 //!
@@ -55,6 +58,7 @@ const COMMANDS: Commands = Commands {
         Declared::new("new-window", "New window"),
         Declared::new("split", "Split chart"),
         Declared::new("break", "Break the shell"),
+        Declared::new("spin", "Spin in every View"),
         Declared::new("fail-save", "Fail every Save"),
         Declared::new("bloat", "Save too much"),
         Declared::new("call-on-move", "Call on every pointer move"),
@@ -91,6 +95,8 @@ struct Tabs {
     typing: Option<Typing>,
     /// Whether the `break` command ran.
     broken: bool,
+    /// Whether the `spin` command ran.
+    spinning: bool,
     /// What Save does instead of giving the state, after `fail-save` or `bloat`.
     save: Saving,
     /// Whether the `call-on-move` command ran.
@@ -579,6 +585,11 @@ impl Shell for Tabs {
         if self.broken {
             return Err("the shell was broken on purpose".into());
         }
+        if self.spinning {
+            loop {
+                let _metrics = measure.measure(&run("spin", 10.0));
+            }
+        }
         let content = view.content;
         let charts: Vec<ChartId> = view.charts.iter().map(|chart| chart.id).collect();
         let shown = self.shown(view.window, &charts);
@@ -665,9 +676,11 @@ impl Shell for Tabs {
                     ..Handled::default()
                 }
             }
-            (PointerAction::Pressed(_) | PointerAction::Released(_) | PointerAction::Left, _) => {
-                Handled::default()
-            }
+            (PointerAction::Left, _) => Handled {
+                redraw: true,
+                ..Handled::default()
+            },
+            (PointerAction::Pressed(_) | PointerAction::Released(_), _) => Handled::default(),
         })
     }
 
@@ -676,6 +689,7 @@ impl Shell for Tabs {
             "new-window" => act(ShellCall::OpenWindow),
             "split" => self.split(command.window),
             "break" => self.broken = true,
+            "spin" => self.spinning = true,
             "fail-save" => self.save = Saving::Fail,
             "bloat" => self.save = Saving::Bloat,
             "call-on-move" => self.call_on_move = true,

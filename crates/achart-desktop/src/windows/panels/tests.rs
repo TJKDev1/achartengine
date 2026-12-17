@@ -529,14 +529,25 @@ fn only_placed_panels_draw_in_their_clips_beside_the_charts() {
     assert_eq!(texts(&drawn), ["Clicks 0"]);
     assert_eq!(app.host.panel_title(node), Some("Clicks"));
     let window = app.windows.window(key).unwrap();
-    assert_eq!(window.charts_area(SIZE).x.max(), 190.0, "the charts' area");
+    assert_eq!(
+        window.charts_shown(SIZE).unwrap().0.x.max(),
+        190.0,
+        "the charts' area"
+    );
     app.windows
         .place(&mut app.host, key, Placement::default())
         .unwrap();
     assert!(app.draw(key).is_empty(), "a panel not placed is hidden");
     assert_eq!(app.panels(key), [node], "and keeps its node");
     assert_eq!(
-        app.windows.window(key).unwrap().charts_area(SIZE).x.max(),
+        app.windows
+            .window(key)
+            .unwrap()
+            .charts_shown(SIZE)
+            .unwrap()
+            .0
+            .x
+            .max(),
         496.0,
         "the charts fill the window"
     );
@@ -566,7 +577,8 @@ fn a_press_on_a_panel_reaches_it_focuses_it_and_captures_the_pointer() {
         routed,
         Routed {
             redraw: true,
-            used: true
+            used: true,
+            paste: false,
         }
     );
     assert_eq!(app.windows.cursor(key), Cursor::Hand);
@@ -622,7 +634,8 @@ fn keys_go_to_the_focused_panel_and_its_popover_shows_only_while_it_has_focus() 
         routed,
         Routed {
             redraw: true,
-            used: true
+            used: true,
+            paste: false,
         },
         "the menu opens"
     );
@@ -729,7 +742,8 @@ fn text_goes_to_the_focused_panel_and_its_caret_places_the_input_method() {
         routed,
         Routed {
             redraw: true,
-            used: true
+            used: true,
+            paste: false,
         }
     );
     assert_eq!(texts(&app.draw(key)), ["Clicks! 0"]);
@@ -914,7 +928,7 @@ fn the_charts_area_comes_from_the_placement() {
         .unwrap();
     let window = app.windows.window(key).unwrap();
     assert_eq!(window.placement(), &placement);
-    let area = window.charts_area(SIZE);
+    let area = window.charts_shown(SIZE).unwrap().0;
     assert_eq!((area.x.start, area.x.end), (10.0, 110.0));
     assert_eq!((area.y.start, area.y.end), (20.0, 70.0));
 }

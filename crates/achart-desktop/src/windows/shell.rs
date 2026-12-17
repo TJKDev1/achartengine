@@ -1,0 +1,754 @@
+//! A window arranged by the app's shell (ADR 0064): the View the host sends it, the items it
+//! answers with, drawing them in order, and where the pointer and the keys go among them.
+//!
+//! A window takes its arrangement from the shell's last View while a shell runs, and from its
+//! [`Placement`](super::Placement) otherwise, as when no shell was started or it failed.
+
+use achart_abi::panel::{Cursor, Event, TextArea};
+use achart_abi::shell::{
+    Item, KeyboardTarget, ShellInput, ShellViewed, WindowChart, WindowPanel, WindowView,
+};
+use achart_core::{ChartId, NodeId, Timestamp, WindowId};
+use achart_draw::input::{Input, Key, KeyEvent, KeyState, TextEvent};
+use achart_draw::theme::{Layer, Mode, Theme};
+use achart_draw::{Command, Point, Rect};
+use achart_view::ChartLayoutError;
+use winit::dpi::PhysicalSize;
+
+use super::panels::{contains, has_area, move_focus, pixels};
+use super::{ChartWindow, PlacedPanel, Routed, WindowError, WindowKey, Windows, window_area};
+use crate::host::PanelTheme;
+use crate::keymap::PrimaryModifier;
+use crate::{DesktopError, Host};
+
+/// The point and chart of the latest secondary-button press on a chart in a window, which went
+/// to the shell so it could open the chart's context menu (ADR 0064). A command the user picks
+/// from that menu acts at this point, which the host keeps, never one the shell gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ContextPress {
+    /// The chart pressed.
+    pub chart: ChartId,
+    /// Where the press was, in the window's pixels.
+    pub point: Point,
+    /// The time of the crosshair under the press, or `None` if the press was off the plot or
+    /// the chart has no rows there.
+    pub time: Option<Timestamp>,
+}
+
+/// What a window keeps of its shell: the items it gives, and the shell's part of the window's
+/// pointer and keyboard.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ShellState {
+    /// Which shell the rest was kept of, as [`Host::running_shell`] counts them, or `None` for
+    /// none. A window forgets the rest when another shell starts or this one fails.
+    pub(super) generation: Option<u64>,
+    /// The items of the shell's latest View, or `None` while no shell arranges the window.
+    pub(super) arranged: Option<Arranged>,
+    /// The part of the title bar the host gives the shell, if the host draws the title bar.
+    pub(super) title_bar: Option<Rect>,
+    /// Whether the shell has the window's keyboard.
+    pub(super) keys: bool,
+    /// Whether the pointer is over the shell, so it gets [`PointerAction::Left`] when the
+    /// pointer goes to an item.
+    ///
+    /// [`PointerAction::Left`]: achart_draw::input::PointerAction::Left
+    pub(super) pointer: bool,
+    /// Whether a press landed on the title bar where no region of the shell is, so the window
+    /// moves or maximizes, until the loop takes it.
+    pub(super) title_bar_press: bool,
+    /// The latest secondary-button press on a chart.
+    pub(super) context: Option<ContextPress>,
+    /// Whether this window forgot a shell since it last drew or
+    /// [`Windows::follow_shell`] reported it.
+    pub(super) redraw: ShellRedraw,
+    /// The resolved draw lists of the shell's drawings, and what they were made from.
+    drawn: Option<DrawnShell>,
+}
+
+/// Whether a window has drawn since it forgot a shell.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ShellRedraw {
+    /// Drawn with the current shell (or without one), or already reported by
+    /// [`Windows::follow_shell`].
+    #[default]
+    Drawn,
+    /// Forgot a shell and hasn't drawn or been reported yet.
+    Stale,
+}
+
+impl ShellState {
+    /// Forgets all but the title-bar area, which is the app's, and keeps the rest of the shell
+    /// `generation` from now on.
+    pub(super) fn forget(&mut self, generation: Option<u64>) {
+        *self = Self {
+            generation,
+            title_bar: self.title_bar,
+            ..Self::default()
+        };
+    }
+}
+
+/// A window's items from the shell, as its latest View gave them.
+#[derive(Clone, Debug)]
+pub(super) struct Arranged {
+    items: Vec<Item>,
+    text_area: Option<TextArea>,
+    /// The version of the View that gave them.
+    version: u64,
+    /// The window's content area and title-bar area when the View was asked.
+    frame: Frame,
+}
+
+/// The parts of a window the shell arranges, in its pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    content: Rect,
+    title_bar: Option<Rect>,
+}
+
+impl Frame {
+    /// Whether `point` is in the content area or the title-bar area, where the shell may draw
+    /// and take input.
+    fn holds(&self, point: Point) -> bool {
+        contains(self.content, point) || self.title_bar.is_some_and(|bar| contains(bar, point))
+    }
+
+    /// `area` cut to the content area, or to the title-bar area if it has no part in the
+    /// content area, so a panel or the charts stay in the parts of the window the shell
+    /// arranges, clear of the host's own title-bar controls. An area outside both, or one that
+    /// isn't finite or has no width or height, has none.
+    fn clamp(&self, area: Rect) -> Rect {
+        if !has_area(area) {
+            return Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            };
+        }
+        let content = intersection(area, self.content);
+        if has_area(content) {
+            return content;
+        }
+        self.title_bar
+            .map(|bar| intersection(area, bar))
+            .filter(|&bar| has_area(bar))
+            .unwrap_or(content)
+    }
+}
+
+/// The part of `a` inside `b`, with no width or height if they don't overlap.
+fn intersection(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.width).min(b.x + b.width);
+    let bottom = (a.y + a.height).min(b.y + b.height);
+    Rect {
+        x,
+        y,
+        width: (right - x).max(0.0),
+        height: (bottom - y).max(0.0),
+    }
+}
+
+/// The shell's drawings, each resolved in a clip, and what they were resolved from.
+#[derive(Clone, Debug)]
+struct DrawnShell {
+    version: u64,
+    /// The layers and mode of the theme they were resolved with.
+    layers: Vec<Layer>,
+    mode: Mode,
+    /// Each item's resolved list, `None` for an item that isn't a drawing.
+    items: Vec<Option<Vec<Command>>>,
+}
+
+/// What the pointer goes to in a window the shell arranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    /// The shell: a region of one of its drawings, or a point no item holds.
+    Shell,
+    /// A panel, by its node.
+    Panel(NodeId),
+    /// The charts.
+    Charts,
+}
+
+impl Arranged {
+    /// The items of `viewed`, the answer to the View of `version` asked with `frame`, with each
+    /// panel's and the charts' area [clamped](Frame::clamp) to the frame.
+    fn new(viewed: ShellViewed, version: u64, frame: Frame) -> Self {
+        let items = viewed
+            .items
+            .into_iter()
+            .map(|item| match item {
+                Item::Charts { area, chart } => Item::Charts {
+                    area: frame.clamp(area),
+                    chart,
+                },
+                Item::Panel { node, area, step } => Item::Panel {
+                    node,
+                    area: frame.clamp(area),
+                    step,
+                },
+                drawing @ Item::Drawing { .. } => drawing,
+            })
+            .collect();
+        Self {
+            items,
+            text_area: viewed.text_area,
+            version,
+            frame,
+        }
+    }
+
+    /// What a pointer event at `point` goes to: the topmost item whose area holds it, a region
+    /// of a drawing counting only inside the content and title-bar areas, or the shell.
+    pub(super) fn target(&self, point: Point, shown: &[PlacedPanel]) -> Target {
+        for item in self.items.iter().rev() {
+            match item {
+                Item::Drawing { regions, .. } => {
+                    if self.frame.holds(point) && regions.iter().any(|&r| contains(r, point)) {
+                        return Target::Shell;
+                    }
+                }
+                Item::Charts { area, .. } => {
+                    if has_area(*area) && contains(*area, point) {
+                        return Target::Charts;
+                    }
+                }
+                Item::Panel { node, .. } => {
+                    let shown = shown
+                        .iter()
+                        .find(|placed| node_number(placed.node) == *node);
+                    if let Some(placed) = shown
+                        && contains(placed.area, point)
+                    {
+                        return Target::Panel(placed.node);
+                    }
+                }
+            }
+        }
+        Target::Shell
+    }
+
+    /// Whether the shell has a focused text field, which the paste chord pastes into.
+    pub(super) const fn has_text_area(&self) -> bool {
+        self.text_area.is_some()
+    }
+
+    /// Whether `point` is on the title bar where no region of a drawing is, which moves the
+    /// window.
+    pub(super) fn on_bare_title_bar(&self, point: Point) -> bool {
+        let on_bar = self.frame.title_bar.is_some_and(|bar| contains(bar, point));
+        let on_region = self.items.iter().any(|item| match item {
+            Item::Drawing { regions, .. } => regions.iter().any(|&r| contains(r, point)),
+            Item::Charts { .. } | Item::Panel { .. } => false,
+        });
+        on_bar && !on_region
+    }
+
+    /// The area the charts are shown in, with the chart shown alone, or `None` if the items
+    /// hide every chart.
+    pub(super) fn charts(&self) -> Option<(Rect, Option<ChartId>)> {
+        self.items.iter().find_map(|item| match *item {
+            Item::Charts { area, chart } => Some((area, chart)),
+            Item::Drawing { .. } | Item::Panel { .. } => None,
+        })
+    }
+
+    /// The panels the items show, bottom first, of those among `owned`.
+    pub(super) fn panels(&self, owned: &[NodeId]) -> Vec<PlacedPanel> {
+        self.items
+            .iter()
+            .filter_map(|item| match *item {
+                Item::Panel { node, area, step } => {
+                    let node = *owned.iter().find(|&&owned| node_number(owned) == node)?;
+                    Some(PlacedPanel { node, area, step })
+                }
+                Item::Drawing { .. } | Item::Charts { .. } => None,
+            })
+            .collect()
+    }
+}
+
+/// The number a panel's node goes by in the shell's messages.
+pub(super) fn node_number(node: NodeId) -> u64 {
+    // A graph holds far fewer than 2^64 nodes.
+    u64::try_from(node.index()).unwrap_or(u64::MAX)
+}
+
+impl ChartWindow {
+    /// Whether the shell arranges the window.
+    pub(super) fn arranged(&self) -> Option<&Arranged> {
+        self.panel_state.shell.arranged.as_ref()
+    }
+
+    /// The window's content area and title-bar area in a window of `size`: the title-bar area
+    /// the host gives the shell, if any, and the rest of the window below it.
+    fn frame(&self, size: PhysicalSize<u32>) -> Frame {
+        let (width, height) = (pixels(size.width), pixels(size.height));
+        let title_bar = self.panel_state.shell.title_bar;
+        let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).clamp(0.0, height));
+        Frame {
+            content: Rect {
+                x: 0.0,
+                y: top,
+                width,
+                height: height - top,
+            },
+            title_bar,
+        }
+    }
+
+    /// What the window's keyboard goes to, as a View tells the shell, or `None` if nothing
+    /// has it, as in a window of panels alone with none focused.
+    fn keyboard_target(&self) -> Option<KeyboardTarget> {
+        if self.panel_state.shell.keys {
+            return Some(KeyboardTarget::Shell);
+        }
+        match (self.panel_state.focus, self.focus) {
+            (Some(node), _) => Some(KeyboardTarget::Panel(node_number(node))),
+            (None, Some(chart)) => Some(KeyboardTarget::Chart(chart)),
+            (None, None) => None,
+        }
+    }
+}
+
+impl Windows {
+    /// Makes every window forget the items and the input of a shell that no longer runs,
+    /// because it failed or another started, and returns whether any window hasn't drawn since,
+    /// so the app draws them all again. A View that fails the shell while one window draws
+    /// clears every window at once, and this still reports the windows that haven't drawn yet,
+    /// as in [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered).
+    pub fn follow_shell(&mut self, host: &Host) -> bool {
+        let running = host.running_shell();
+        let mut changed = false;
+        for window in self.open.values_mut() {
+            let forgot = window.panel_state.follow_shell(running);
+            let stale = std::mem::take(&mut window.panel_state.shell.redraw) == ShellRedraw::Stale;
+            changed |= forgot || stale;
+        }
+        changed
+    }
+
+    /// Brings every open window in line with `running`, the shell running now as
+    /// [`Host::running_shell`] gives it. A window other than `drawing`, which is drawing now,
+    /// that forgot a shell is marked stale so [`follow_shell`](Self::follow_shell) asks the
+    /// app to draw it again.
+    pub(super) fn sync_shell(&mut self, running: Option<u64>, drawing: Option<WindowKey>) {
+        for (&key, window) in &mut self.open {
+            let forgot = window.panel_state.follow_shell(running);
+            if forgot && drawing != Some(key) {
+                window.panel_state.shell.redraw = ShellRedraw::Stale;
+            }
+        }
+    }
+
+    /// Gives the part of the window `key`'s title bar where the shell may draw, in its pixels,
+    /// or takes it away with `None`, as when the host draws the title bar itself
+    /// (ADR 0064). The content area the shell arranges is the rest of the window below it.
+    /// A press on that part of the title bar that no region of the shell holds moves the window
+    /// (see [`take_title_bar_press`](Self::take_title_bar_press)).
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open.
+    pub fn set_title_bar(&mut self, key: WindowKey, area: Option<Rect>) -> Result<(), WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        window.panel_state.shell.title_bar = area;
+        Ok(())
+    }
+
+    /// Whether a press landed on the window `key`'s title-bar area where the shell claims no
+    /// region since the last call, so the window moves with the pointer, or maximizes on a
+    /// double-click, as on a system title bar. [`run_windows`](crate::run_windows) asks after
+    /// each input through
+    /// [`MultiWindowApp::take_title_bar_press`](crate::MultiWindowApp::take_title_bar_press).
+    pub fn take_title_bar_press(&mut self, key: WindowKey) -> bool {
+        self.open
+            .get_mut(&key)
+            .is_some_and(|window| std::mem::take(&mut window.panel_state.shell.title_bar_press))
+    }
+
+    /// The latest secondary-button press on a chart of the window `key`, which went to the
+    /// shell for the chart's context menu. A command picked from that menu acts there.
+    #[must_use]
+    pub fn context_press(&self, key: WindowKey) -> Option<ContextPress> {
+        self.open.get(&key)?.panel_state.shell.context
+    }
+
+    /// Gives the window `key`'s keyboard to `target`: the shell, a panel of the window by its
+    /// node's number, or a chart of it (ADR 0064). What had it gets [`TextEvent::FocusLost`]
+    /// and what gets it [`TextEvent::FocusGained`], a chart neither. Returns whether the target
+    /// changed, so the window draws again. The shell's Keyboard target call comes here.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, [`WindowError::NoSuchPanel`] if
+    /// it has no panel with that number, and [`WindowError::Layout`] if it has no such chart.
+    /// Nothing changes then.
+    pub fn set_keyboard_target(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        target: KeyboardTarget,
+    ) -> Result<bool, WindowError> {
+        let running = host.running_shell();
+        self.sync_shell(running, None);
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        let id = WindowId(key.0);
+        let changed = match target {
+            KeyboardTarget::Shell => {
+                if running.is_none() || window.panel_state.shell.keys {
+                    return Ok(false);
+                }
+                move_focus(host, id, &mut window.panel_state, None);
+                give_shell_keys(host, id, window);
+                true
+            }
+            KeyboardTarget::Panel(number) => {
+                let node = window
+                    .panels
+                    .iter()
+                    .copied()
+                    .find(|&node| node_number(node) == number)
+                    .ok_or(WindowError::NoSuchPanel(NodeId::from_index(
+                        usize::try_from(number).unwrap_or(usize::MAX),
+                    )))?;
+                move_focus(host, id, &mut window.panel_state, Some(node))
+            }
+            KeyboardTarget::Chart(chart) => {
+                if window.chart(chart).is_none() {
+                    return Err(ChartLayoutError::NoSuchChart(chart).into());
+                }
+                let moved = move_focus(host, id, &mut window.panel_state, None);
+                let refocused = window.focus != Some(chart);
+                window.focus = Some(chart);
+                moved || refocused
+            }
+        };
+        self.sync_shell(host.running_shell(), None);
+        Ok(changed)
+    }
+
+    /// Pastes `text` into the shell's focused text field in the window `key`, as committed
+    /// text, after [`Windows::input`] answered the platform's paste chord with
+    /// [`Routed::paste`]. The app reads the clipboard for it; the shell can read nothing else
+    /// of it, and can't write it (ADR 0064). Nothing uses it unless the shell still has the
+    /// window's keyboard.
+    pub fn paste(&mut self, host: &mut Host, key: WindowKey, text: String) -> Routed {
+        self.sync_shell(host.running_shell(), None);
+        let keys = self
+            .open
+            .get(&key)
+            .is_some_and(|window| window.panel_state.shell.keys);
+        if !keys {
+            return Routed::default();
+        }
+        let routed = send_to_shell(host, key, Event::Text(TextEvent::Commit(text)), None)
+            .map(|(routed, _)| routed)
+            .unwrap_or_default();
+        self.sync_shell(host.running_shell(), None);
+        routed
+    }
+
+    /// The draw list for the window `key`, of `size`, with `theme`, the app's theme under the
+    /// window's own layer: everything the app shows in it but its own marks and screens, which
+    /// it draws after. The shell's drawings resolve with `theme` alone, as the shell laid them
+    /// out with its lengths; the charts and panels add the window's layer.
+    ///
+    /// The host gets the series on the window's charts ready first
+    /// ([`Host::before_frame`]). While a shell runs, the window shows the items of its latest
+    /// View, asking for one when something the View lists changed or an Input asked for a
+    /// redraw: each drawing in a clip to the content and title-bar areas, the charts in their
+    /// area, the whole layout with its dividers or one chart alone, and each panel in its area,
+    /// in the order of the items, and the focused panel's popover above them all. A chart or
+    /// panel the items leave out is hidden and keeps running. Without a shell, or once it
+    /// failed, the window draws as its [`Placement`](super::Placement) says, as
+    /// [`draw`](Self::draw) and then [`draw_panels`](Self::draw_panels) do.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn draw_window(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        theme: &Theme,
+    ) -> Result<Vec<Command>, DesktopError> {
+        host.before_frame(&self.shown_charts(key));
+        self.arrange(host, key, size, theme);
+        let charts = {
+            let (graph, series) = host.draw_parts();
+            self.draw(graph, series, key, size)?
+        };
+        let (panels, popover) = self.panel_lists(host, key, size, theme);
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(Vec::new());
+        };
+        let Some(arranged) = window.panel_state.shell.arranged.as_ref() else {
+            let mut commands = charts;
+            commands.extend(panels.into_iter().map(|(_, panel)| panel));
+            commands.extend(popover);
+            return Ok(commands);
+        };
+        // The app's theme, whose lengths the shell's Theme carried, so the drawings line up
+        // with how it laid them out, whatever the window's own layer sets (ADR 0064).
+        let drawn = drawn_shell(&mut window.panel_state.shell.drawn, arranged, theme);
+        let mut charts = Some(charts);
+        let mut panels: Vec<Option<(NodeId, Command)>> = panels.into_iter().map(Some).collect();
+        let mut commands = Vec::new();
+        for (item, resolved) in arranged.items.iter().zip(&drawn.items) {
+            match item {
+                Item::Drawing { .. } => commands.extend(resolved.iter().flatten().cloned()),
+                Item::Charts { area, .. } => commands.push(Command::Clip {
+                    offset: Point::new(0.0, 0.0),
+                    rect: *area,
+                    commands: charts.take().unwrap_or_default(),
+                }),
+                Item::Panel { node, .. } => {
+                    let panel = panels
+                        .iter_mut()
+                        .find_map(|panel| panel.take_if(|(shown, _)| node_number(*shown) == *node));
+                    commands.extend(panel.map(|(_, list)| list));
+                }
+            }
+        }
+        commands.extend(popover);
+        Ok(commands)
+    }
+
+    /// Asks the shell for the window `key`'s items, if a shell runs and something it would
+    /// list changed, and keeps them. A window that nothing else has the keyboard of gives it to
+    /// the shell first. Without a running shell, or once the View fails it, the window forgets
+    /// what it kept of the shell.
+    fn arrange(&mut self, host: &mut Host, key: WindowKey, size: PhysicalSize<u32>, app: &Theme) {
+        let running = host.running_shell();
+        self.sync_shell(running, Some(key));
+        let Some(window) = self.open.get_mut(&key) else {
+            return;
+        };
+        window.panel_state.shell.redraw = ShellRedraw::Drawn;
+        if running.is_some() && window.keyboard_target().is_none() {
+            give_shell_keys(host, WindowId(key.0), window);
+        }
+        let viewed = running
+            .map(|_| window_view(window, host, key, size))
+            .and_then(|view| {
+                let frame = Frame {
+                    content: view.content,
+                    title_bar: view.title_bar,
+                };
+                let theme = PanelTheme::of(app, host.measure_generation());
+                let shell = host.shell_view(&theme, view)?;
+                Some((shell.viewed.clone(), shell.version, frame))
+            });
+        // A View that failed the shell, or the FocusGained before it, fails it in every window.
+        self.sync_shell(host.running_shell(), Some(key));
+        let Some(window) = self.open.get_mut(&key) else {
+            return;
+        };
+        let state = &mut window.panel_state.shell;
+        let Some((viewed, version, frame)) = viewed else {
+            return;
+        };
+        if state
+            .arranged
+            .as_ref()
+            .is_some_and(|kept| kept.version == version)
+        {
+            return;
+        }
+        state.arranged = Some(Arranged::new(viewed, version, frame));
+        // A focused panel the items hide loses the keyboard to the charts.
+        let shown = window.shown_panels();
+        if let Some(focus) = window.panel_state.focus
+            && !shown.iter().any(|placed| placed.node == focus)
+        {
+            move_focus(host, WindowId(key.0), &mut window.panel_state, None);
+        }
+    }
+
+    /// The shell's focused text field and caret in the window `key`, if the window has the
+    /// system's keyboard. Callers check [`PanelState::shell_keys`] first.
+    pub(super) fn shell_text_area(&self, key: WindowKey) -> Option<TextArea> {
+        let window = self.open.get(&key)?;
+        let state = &window.panel_state;
+        if state.inactive {
+            return None;
+        }
+        state.shell.arranged.as_ref()?.text_area
+    }
+}
+
+/// The View of `window`, the window `key` of `size`, as the shell gets it: its frame, its charts
+/// in the layout's order with their symbols and readouts, its panels with their titles, and
+/// what has its keyboard.
+fn window_view(
+    window: &ChartWindow,
+    host: &mut Host,
+    key: WindowKey,
+    size: PhysicalSize<u32>,
+) -> WindowView {
+    let frame = window.frame(size);
+    let panels = window
+        .panels
+        .iter()
+        .map(|&node| WindowPanel {
+            node: node_number(node),
+            plugin: host
+                .graph()
+                .description(node)
+                .map(|description| description.kind.clone())
+                .unwrap_or_default(),
+            title: host.panel_title(node).unwrap_or_default().to_owned(),
+        })
+        .collect();
+    let (graph, series) = host.draw_parts();
+    let charts = window
+        .layout
+        .iter()
+        .flat_map(|layout| layout.charts())
+        .map(|(id, chart)| {
+            let state = graph.chart(id);
+            // A hidden chart's readout reads its last row: no crosshair is on it.
+            let area = window.area(id, size).unwrap_or_else(|| window_area(size));
+            let readout = window
+                .views
+                .get(&id)
+                .and_then(|view| view.readout((graph, series), (id, chart), area).ok())
+                .flatten();
+            WindowChart {
+                id,
+                symbol: state.map(|state| state.symbol.clone()).unwrap_or_default(),
+                timeframe: state
+                    .map(|state| state.timeframe.clone())
+                    .unwrap_or_default(),
+                link: chart.link,
+                readout,
+            }
+        })
+        .collect();
+    WindowView {
+        window: WindowId(key.0),
+        width: pixels(size.width),
+        height: pixels(size.height),
+        content: frame.content,
+        title_bar: frame.title_bar,
+        charts,
+        panels,
+        // `arrange` gave the shell the keyboard of a window nothing else has it of.
+        keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
+    }
+}
+
+/// The shell's drawings of `arranged`, each resolved with `theme` on its step in a clip to the
+/// content area and one to the title-bar area, made again only when the items or the theme
+/// changed.
+fn drawn_shell<'a>(
+    drawn: &'a mut Option<DrawnShell>,
+    arranged: &Arranged,
+    theme: &Theme,
+) -> &'a DrawnShell {
+    let kept = drawn.take().filter(|kept| {
+        kept.version == arranged.version
+            && kept.mode == theme.mode()
+            && kept.layers == theme.layers()
+    });
+    drawn.insert(kept.unwrap_or_else(|| {
+        DrawnShell {
+            version: arranged.version,
+            layers: theme.layers().to_vec(),
+            mode: theme.mode(),
+            items: arranged
+                .items
+                .iter()
+                .map(|item| match item {
+                    Item::Drawing { step, commands, .. } => {
+                        let mut list = commands.clone();
+                        theme.resolve_tokens(&mut list, *step);
+                        let frame = arranged.frame;
+                        let clips = core::iter::once(frame.content).chain(frame.title_bar);
+                        Some(
+                            clips
+                                .map(|rect| Command::Clip {
+                                    offset: Point::new(0.0, 0.0),
+                                    rect,
+                                    commands: list.clone(),
+                                })
+                                .collect(),
+                        )
+                    }
+                    Item::Charts { .. } | Item::Panel { .. } => None,
+                })
+                .collect(),
+        }
+    }))
+}
+
+/// Gives the shell the window's keyboard, with [`TextEvent::FocusGained`].
+fn give_shell_keys(host: &mut Host, window: WindowId, chart_window: &mut ChartWindow) {
+    let state = &mut chart_window.panel_state;
+    state.shell.keys = true;
+    let _handled = host.shell_input(ShellInput {
+        window,
+        event: Event::Text(TextEvent::FocusGained),
+        chart: None,
+    });
+}
+
+/// Sends `event` in the window `key` to the shell, with the chart a secondary-button press
+/// landed on, and returns what it did and the cursor it asks for. `None` if no shell runs.
+pub(super) fn send_to_shell(
+    host: &mut Host,
+    key: WindowKey,
+    event: Event,
+    chart: Option<ChartId>,
+) -> Option<(Routed, Cursor)> {
+    let handled = host.shell_input(ShellInput {
+        window: WindowId(key.0),
+        event,
+        chart,
+    })?;
+    let routed = Routed {
+        redraw: handled.redraw,
+        used: handled.used,
+        ..Routed::default()
+    };
+    Some((routed, handled.cursor))
+}
+
+/// Whether `input` is the platform's paste chord pressed: the primary modifier and V, and no
+/// other modifier.
+pub(super) fn is_paste(input: &Input) -> bool {
+    is_paste_on(input, PrimaryModifier::of_this_platform())
+}
+
+/// Whether `input` is the paste chord pressed on a platform whose primary modifier is `primary`.
+fn is_paste_on(input: &Input, primary: PrimaryModifier) -> bool {
+    let Input::Key(KeyEvent {
+        unmodified,
+        state,
+        modifiers,
+        ..
+    }) = input
+    else {
+        return false;
+    };
+    let primary = match primary {
+        PrimaryModifier::Control => modifiers.control && !modifiers.meta,
+        PrimaryModifier::Meta => modifiers.meta && !modifiers.control,
+    };
+    let v = matches!(unmodified, Key::Character(text) if text.eq_ignore_ascii_case("v"));
+    matches!(state, KeyState::Pressed) && primary && !modifiers.alt && !modifiers.shift && v
+}
+
+#[cfg(test)]
+mod tests;

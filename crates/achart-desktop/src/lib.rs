@@ -77,8 +77,9 @@ pub use folder_dialog::{
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    CatalogFailed, EntryError, FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES, OpenEntry,
-    OpenedEntry, StackError, Subject, TargetScope, Variant, YourDefaults, decode_settings,
+    CatalogFailed, CommandRun, EntryError, FUEL_PER_REQUEST, Host, LayerTarget, MEMORY_BYTES,
+    OpenEntry, OpenedEntry, StackError, Subject, TargetScope, Variant, YourDefaults,
+    decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -102,12 +103,12 @@ pub use trust::{
     TrustMarkError, describe, describe_host,
 };
 pub use window::{
-    App, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run, run_windows,
-    step_time,
+    App, DOUBLE_CLICK, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run,
+    run_windows, step_time,
 };
 pub use windows::{
-    ChartWindow, NewChart, PlacedPanel, Placement, Routed, SymbolChanged, WindowError, WindowKey,
-    Windows, layout_edit_windows,
+    ChartWindow, ContextPress, NewChart, PlacedPanel, Placement, Routed, SymbolChanged,
+    WindowError, WindowKey, Windows, layout_edit_windows,
 };
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;
@@ -134,6 +135,8 @@ pub enum DesktopError {
     NotANode(String),
     /// The plugin has no panel role, so it can't open in a window as a panel.
     NotAPanel(String),
+    /// The plugin has no shell role, so it can't be the app's shell.
+    NotAShell(String),
     /// The plugin has no series role, so it can't draw a series.
     NotASeries(String),
     /// A plugin with this id is loaded already.
@@ -179,6 +182,7 @@ impl fmt::Display for DesktopError {
                 write!(f, "`{id}` is none of a compute, a sink and a panel plugin")
             }
             Self::NotAPanel(id) => write!(f, "`{id}` isn't a panel plugin"),
+            Self::NotAShell(id) => write!(f, "`{id}` isn't a shell plugin"),
             Self::NotASeries(id) => write!(f, "`{id}` isn't a series plugin"),
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
@@ -222,6 +226,7 @@ impl std::error::Error for DesktopError {
             Self::Series(error) => Some(error),
             Self::NotANode(_)
             | Self::NotAPanel(_)
+            | Self::NotAShell(_)
             | Self::NotASeries(_)
             | Self::AlreadyLoaded(_)
             | Self::UnknownPlugin(_)

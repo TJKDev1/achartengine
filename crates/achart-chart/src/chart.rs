@@ -828,6 +828,49 @@ impl ChartView {
         }))
     }
 
+    /// The number a shell's corner readout shows for `chart`, the graph's chart's id with its
+    /// state in the layout, drawn in `area` (ADR 0064): the first value the legend of the first
+    /// series of its first pane shows, at the crosshair or at the last row, written as the
+    /// legend writes it. `None` if no series of that pane has a legend.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn readout(
+        &self,
+        (graph, series): (&Graph, &SeriesInstances),
+        (id, chart): (ChartId, &Chart),
+        area: Area,
+    ) -> Result<Option<String>, ChartError> {
+        let graph_chart = GraphChart { graph, chart: id };
+        let panes = chart.panes.panes();
+        let Some(pane) = panes.first() else {
+            return Ok(None);
+        };
+        let plot = self.plot(graph_chart, chart.viewport, self.plot_pixels(area, panes))?;
+        let crosshair = plot
+            .as_ref()
+            .and_then(|plot| self.crosshair(graph_chart, chart, plot));
+        let first = graph
+            .series_in_pane(id, pane.id)
+            .find_map(|(series_id, _, placed)| {
+                let value = series.bound(series_id)?.legend.first()?.clone();
+                Some((value, placed))
+            });
+        let Some((value, placed)) = first else {
+            return Ok(None);
+        };
+        let text = placed
+            .inputs
+            .get(value.input)
+            .and_then(|&port| graph.output(port))
+            .map_or_else(
+                || self.locale.number(None, &NumberFormat::default()),
+                |dataset| self.value_text(dataset, &value.column, crosshair),
+            );
+        Ok(Some(text))
+    }
+
     /// Follows the crosshair of a linked chart at `time`, or stops following with `None`, and
     /// says whether that changed anything.
     pub fn follow(&mut self, time: Option<Timestamp>) -> bool {

@@ -321,6 +321,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   returns whether to draw again, and `MultiWindowApp::focused` takes the host and returns the
   same, so a window's focused panel hears when the window loses and gets the keyboard.
   `MultiWindowApp` has `text`, `cursor` and `text_area`, with defaults that do nothing.
+- **desktop:** a shell arranges windows (#308, ADR 0064). `Routed` has a `paste` field and
+  `DesktopError` a `NotAShell` variant, so code that builds a `Routed` or matches every error
+  needs them. `Host::load_plugin` loads a plugin that is only a shell, whose nodes it refuses.
 - **host:** `Meter`'s `Debug` output shows its count of updates and the panel's usage (#455).
 - **abi, host, sdk:** `Chord` and `StaticChord`, the SDK's `commands::Chord`, have a `primary`
   field, so code that builds one adds `primary: false` (#474).
@@ -415,6 +418,28 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **chart:** `ChartView::point_at`, what lies under a point of the plot, for a click (#345).
 - **draw:** `Layer::reduced_motion`, the layer that sets every duration to 0, which the
   desktop host's theme stack and the web host share (#345).
+- **desktop:** the app's shell arranges every window (#308, ADR 0064). `Host::start_shell`
+  runs one instance of a shell plugin with no grants and sends it Start and a Theme, and
+  `Host::shell_installed` sends Installed, built by `Host::installed` from the loaded panel
+  plugins and every command but the reserved ones, whenever it changed. `Windows::draw_window`
+  asks the shell for a window's View only when something it lists or the shell's look changed,
+  and draws its items in order: each drawing clipped to the content and title-bar areas, the
+  chart layout or one chart alone in its area, each panel in its area, and the popover above.
+  `Windows::input` walks the items from the top, gives the shell the points no item holds, sends
+  a secondary-button press on a chart to the shell with the chart and keeps where it was
+  (`Windows::context_press`), and sends keys and text to the shell while it is the window's
+  keyboard target (`Windows::set_keyboard_target`). A press on the title-bar area where the
+  shell claims no region moves the window, or maximizes it on a double-click
+  (`Windows::set_title_bar`, `MultiWindowApp::take_title_bar_press`), and the paste chord in
+  the shell's text field asks the app for the clipboard (`Routed::paste`, `Windows::paste`).
+  A failed shell leaves each window to its `Placement`, and `Windows::follow_shell` makes every
+  window forget a shell that failed or was replaced. `Host::run_command` runs a command the
+  user picked or pressed, the shell's own in the shell (`Host::shell_command`) and another
+  plugin's on the bus (`CommandRun`), and `Keymap::reserved` and `Keymap::is_reserved` catch a
+  reserved chord before the windows see the key. `MultiWindowApp::double_click` gives the title
+  bar the platform's double-click time. The demo runs a shell with `--shell`.
+- **chart:** `ChartView::readout` gives the number a shell's corner readout shows: the first
+  legend value of the first series, at the crosshair or the last row (#308).
 - **desktop:** `layout_edit_windows` gives the windows an app edit of the `Windows` lays out,
   reading every tag the crate wrote and giving `None` for other bytes, so an app that repairs a
   workspace at load finds the saved steps to drop with `end_repair_with` without parsing the
