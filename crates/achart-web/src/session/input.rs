@@ -32,9 +32,9 @@ impl Session {
     /// and a click when the primary button or a lone finger lifted within a few pixels of where
     /// it went down.
     ///
-    /// Dragging and one finger pan, the wheel and two fingers zoom, and Home shows every row
-    /// again (`ChartView`). A crosshair's values come from what the series bound, so they are
-    /// `None` until the chart has been drawn once.
+    /// Dragging, one finger, and Left and Right pan; the wheel, two fingers, and `+` (or `=`) and
+    /// `-` zoom; and Home shows every row again (`ChartView`). A crosshair's values come from what
+    /// the series bound, so they are `None` until the chart has been drawn once.
     pub fn input(&mut self, input: &Input) -> Reaction {
         let before = self.chart.viewport;
         let click = self.track_click(input);

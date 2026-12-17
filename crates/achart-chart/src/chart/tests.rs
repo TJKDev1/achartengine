@@ -3,7 +3,8 @@ use achart_core::{
     Node, NodeDescription, NodeError, Placement, Precision, Schema, SeriesId, Timestamp,
 };
 use achart_draw::input::{
-    Button, Input, Key, KeyState, NamedKey, PointerAction, TouchEvent, TouchPhase, WheelDelta,
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, TouchEvent,
+    TouchPhase, WheelDelta,
 };
 use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint, Point, Rect};
@@ -1754,5 +1755,320 @@ fn a_point_on_a_chart_without_series_reads_the_time_under_it() {
             value: None,
         }),
         "the time under the point, and no axis fits anything"
+    );
+}
+
+/// A key event with explicit `unmodified` and `modifiers`.
+fn key_event(key: Key, unmodified: Key, state: KeyState, modifiers: Modifiers) -> Input {
+    Input::Key(KeyEvent {
+        key,
+        unmodified,
+        state,
+        modifiers,
+    })
+}
+
+/// `key` pressed with `modifiers`.
+fn key_with(key: Key, modifiers: Modifiers) -> Input {
+    key_event(key.clone(), key, KeyState::Pressed, modifiers)
+}
+
+#[test]
+fn arrow_keys_pan_and_repeat_while_held() {
+    use KeyState::{Pressed, Released, Repeated};
+    use NamedKey::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
+    let steps = [
+        (ArrowLeft, Pressed, true, (-9, 81), "Left pans earlier"),
+        (ArrowLeft, Repeated, true, (-18, 72), "Left repeats"),
+        (ArrowLeft, Released, false, (-18, 72), "Left release"),
+        (ArrowRight, Pressed, true, (-9, 81), "Right pans back"),
+        (ArrowRight, Repeated, true, (0, 90), "Right repeats"),
+        (ArrowRight, Pressed, true, (9, 99), "Right pans later"),
+        (ArrowRight, Released, false, (9, 99), "Right release"),
+        (ArrowUp, Pressed, false, (9, 99), "Up does nothing"),
+        (ArrowDown, Pressed, false, (9, 99), "Down does nothing"),
+    ];
+    for (named, state, changed, expected, case) in steps {
+        let input = key(Key::Named(named), state);
+        assert_eq!(
+            chart.input(&graph, &input, SIZE).unwrap(),
+            changed,
+            "{case}"
+        );
+        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+    }
+}
+
+#[test]
+fn plus_equals_and_minus_zoom_around_the_middle() {
+    use KeyState::{Pressed, Released, Repeated};
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
+    let ch = |text: &str, state| key(Key::Character(text.into()), state);
+    // Shift+= on a US layout produces `+` with Shift held.
+    let shifted_plus = key_event(
+        Key::Character("+".into()),
+        Key::Character("=".into()),
+        Pressed,
+        Modifiers::SHIFT,
+    );
+    let steps = [
+        (ch("+", Pressed), true, (9, 81), "+ zooms in around 45 ns"),
+        (ch("-", Pressed), true, (0, 90), "- zooms back out"),
+        (ch("=", Pressed), true, (9, 81), "= zooms in like +"),
+        (shifted_plus, true, (16, 74), "Shift++ zooms in"),
+        (ch("+", Repeated), true, (22, 68), "holding + repeats"),
+        (ch("-", Repeated), true, (16, 74), "holding - repeats"),
+        (ch("+", Released), false, (16, 74), "+ release"),
+        (ch("=", Released), false, (16, 74), "= release"),
+        (ch("-", Released), false, (16, 74), "- release"),
+    ];
+    for (input, changed, expected, case) in steps {
+        assert_eq!(
+            chart.input(&graph, &input, SIZE).unwrap(),
+            changed,
+            "{case}"
+        );
+        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+    }
+    let mut fresh = ShownChart::new(chart_id);
+    assert!(
+        fresh.input(&graph, &ch("-", Pressed), SIZE).unwrap(),
+        "- zooms out from every row"
+    );
+    assert_eq!(range(fresh.viewport()), Some((-11, 101)), "1.25x wider");
+}
+
+#[test]
+fn home_resets_only_on_press_when_a_viewport_is_set() {
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
+    let home = |state| key(Key::Named(NamedKey::Home), state);
+    assert!(
+        !chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
+        "Home with no viewport changes nothing"
+    );
+    chart.chart.viewport = Some(Viewport::new(Timestamp(16), Timestamp(74)).unwrap());
+    assert!(
+        !chart
+            .input(&graph, &home(KeyState::Repeated), SIZE)
+            .unwrap(),
+        "repeating Home does nothing"
+    );
+    assert_eq!(range(chart.viewport()), Some((16, 74)), "still zoomed");
+    assert!(
+        chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
+        "Home resets"
+    );
+    assert_eq!(chart.viewport(), None, "every row again");
+    assert!(
+        !chart.input(&graph, &home(KeyState::Pressed), SIZE).unwrap(),
+        "Home again changes nothing"
+    );
+}
+
+#[test]
+fn key_modifiers_and_other_keys_are_ignored() {
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
+    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(70)).unwrap());
+
+    let all_keys = [
+        Key::Named(NamedKey::Home),
+        Key::Named(NamedKey::ArrowLeft),
+        Key::Named(NamedKey::ArrowRight),
+        Key::Character("+".into()),
+        Key::Character("=".into()),
+        Key::Character("-".into()),
+    ];
+    for modifiers in [Modifiers::CONTROL, Modifiers::ALT, Modifiers::META] {
+        for pressed in &all_keys {
+            assert!(
+                !chart
+                    .input(&graph, &key_with(pressed.clone(), modifiers), SIZE)
+                    .unwrap(),
+                "{pressed:?} with {modifiers:?} should be ignored"
+            );
+        }
+    }
+    for named in [NamedKey::Home, NamedKey::ArrowLeft, NamedKey::ArrowRight] {
+        assert!(
+            !chart
+                .input(&graph, &key_with(Key::Named(named), Modifiers::SHIFT), SIZE)
+                .unwrap(),
+            "Shift+{named:?} should be ignored"
+        );
+    }
+    let others = [
+        Key::Named(NamedKey::End),
+        Key::Named(NamedKey::PageUp),
+        Key::Named(NamedKey::PageDown),
+        Key::Character("a".into()),
+        Key::Character("_".into()),
+        Key::Other,
+    ];
+    for pressed in others {
+        assert!(
+            !chart
+                .input(&graph, &key(pressed.clone(), KeyState::Pressed), SIZE)
+                .unwrap(),
+            "{pressed:?} should be ignored"
+        );
+    }
+    assert_eq!(
+        range(chart.viewport()),
+        Some((20, 70)),
+        "the viewport didn't move"
+    );
+}
+
+#[test]
+fn keys_on_an_empty_or_one_row_chart() {
+    let (mut empty_graph, rows) = graph(10, false).unwrap();
+    let (empty_id, _) = chart(&mut empty_graph, rows, &["close"]).unwrap();
+    let mut empty = ShownChart::new(empty_id);
+    for pressed in [
+        Key::Named(NamedKey::Home),
+        Key::Named(NamedKey::ArrowLeft),
+        Key::Named(NamedKey::ArrowRight),
+        Key::Character("+".into()),
+        Key::Character("=".into()),
+        Key::Character("-".into()),
+    ] {
+        assert!(
+            !empty
+                .input(&empty_graph, &key(pressed.clone(), KeyState::Pressed), SIZE)
+                .unwrap(),
+            "empty chart ignores {pressed:?}"
+        );
+    }
+    assert_eq!(empty.viewport(), None, "still no viewport");
+
+    let (one_graph, mut one, _) = shown(1, &["close"]);
+    let plus = key(Key::Character("+".into()), KeyState::Pressed);
+    assert!(
+        !one.input(&one_graph, &plus, SIZE).unwrap(),
+        "a 1 ns range can't zoom in further"
+    );
+    assert_eq!(
+        one.viewport(),
+        None,
+        "a no-op zoom keeps following new rows"
+    );
+    let left = key(Key::Named(NamedKey::ArrowLeft), KeyState::Pressed);
+    assert!(
+        one.input(&one_graph, &left, SIZE).unwrap(),
+        "a 1 ns range pans by at least 1 ns"
+    );
+    assert_eq!(range(one.viewport()), Some((-1, 0)), "panned 1 ns earlier");
+}
+
+#[test]
+fn keys_stop_at_the_viewport_bounds() {
+    let (graph, chart_id) = one_chart();
+    let mut chart = ShownChart::new(chart_id);
+    let left = key(Key::Named(NamedKey::ArrowLeft), KeyState::Pressed);
+    let right = key(Key::Named(NamedKey::ArrowRight), KeyState::Pressed);
+    let plus = key(Key::Character("+".into()), KeyState::Pressed);
+    let minus = key(Key::Character("-".into()), KeyState::Pressed);
+
+    let (min, max) = (i64::MIN, i64::MAX);
+    let cases = [
+        ((min, min + 100), &left, false, (min, min + 100), "at min"),
+        (
+            (min, min + 100),
+            &right,
+            true,
+            (min + 10, min + 110),
+            "right from min",
+        ),
+        ((max - 100, max), &right, false, (max - 100, max), "at max"),
+        (
+            (max - 100, max),
+            &left,
+            true,
+            (max - 110, max - 10),
+            "left from max",
+        ),
+        ((50, 51), &plus, false, (50, 51), "1 ns wide"),
+        ((min, max), &minus, false, (min, max), "every time"),
+        ((min, max), &left, false, (min, max), "full range left"),
+        ((min, max), &right, false, (min, max), "full range right"),
+    ];
+    for ((start, end), input, changed, expected, case) in cases {
+        chart.chart.viewport = Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
+        assert_eq!(chart.input(&graph, input, SIZE).unwrap(), changed, "{case}");
+        assert_eq!(range(chart.viewport()), Some(expected), "{case}");
+    }
+}
+
+#[test]
+fn keys_pan_and_zoom_in_open_time_on_sessions() {
+    let mut graph = Graph::new();
+    let times = vec![0, 10, 20, 30, 1000, 1010, 1020, 1030, 1040];
+    let node = rows(&mut graph, times).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    chart
+        .view
+        .set_sessions(sessions(&[(0, 40), (1000, 1050)]))
+        .unwrap();
+
+    let left = key(Key::Named(NamedKey::ArrowLeft), KeyState::Pressed);
+    let right = key(Key::Named(NamedKey::ArrowRight), KeyState::Pressed);
+    // 80 ns of open time, so one step is 8 ns of open time.
+    assert!(chart.input(&graph, &left, SIZE).unwrap(), "Left");
+    assert_eq!(range(chart.viewport()), Some((-8, 1032)), "8 ns earlier");
+    assert!(chart.input(&graph, &left, SIZE).unwrap(), "Left again");
+    assert_eq!(
+        range(chart.viewport()),
+        Some((-16, 1024)),
+        "another 8 ns from a non-zero start"
+    );
+    assert!(chart.input(&graph, &right, SIZE).unwrap(), "Right");
+    assert_eq!(range(chart.viewport()), Some((-8, 1032)), "8 ns later");
+
+    // Open time 10..70 (60 ns) starts above zero, so a tenth is 6 ns of open time.
+    chart.chart.viewport = Some(Viewport::new(Timestamp(10), Timestamp(1030)).unwrap());
+    assert!(
+        chart.input(&graph, &right, SIZE).unwrap(),
+        "Right from positive start"
+    );
+    assert_eq!(
+        range(chart.viewport()),
+        Some((16, 1036)),
+        "6 ns of open time later"
+    );
+
+    // Asymmetric sessions: 10 ns in the first and 70 ns in the second (80 ns open time, open
+    // middle at 1030 ns, while wall middle 535 ns lies in the gap at open time 10 ns).
+    let mut asymmetric = ShownChart::new(chart_id);
+    asymmetric
+        .view
+        .set_sessions(sessions(&[(0, 10), (1000, 1070)]))
+        .unwrap();
+    asymmetric.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(1070)).unwrap());
+    let plus = key(Key::Character("+".into()), KeyState::Pressed);
+    let minus = key(Key::Character("-".into()), KeyState::Pressed);
+    assert!(
+        asymmetric.input(&graph, &plus, SIZE).unwrap(),
+        "+ zooms in around open middle"
+    );
+    assert_eq!(
+        range(asymmetric.viewport()),
+        Some((8, 1062)),
+        "64 ns of open time around 1030 ns"
+    );
+    assert!(
+        asymmetric.input(&graph, &minus, SIZE).unwrap(),
+        "- zooms back out"
+    );
+    assert_eq!(
+        range(asymmetric.viewport()),
+        Some((0, 1070)),
+        "back to 80 ns of open time"
     );
 }

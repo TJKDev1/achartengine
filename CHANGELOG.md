@@ -337,6 +337,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **chart:** Left and Right pan a `ChartView` by a tenth of the visible range (of open time on
+  a session-time scale), and `+` (or `=`) and `-` zoom around its middle, repeating while held,
+  for both the desktop and web hosts (#529, ADR 0068).
 - **web:** `achart-web-package`, the lite `.wasm` with the `Engine` export, and
   `scripts/build-web.sh` (#346, ADR 0068).
 - **web:** `Session::paint` draws a frame on a `Canvas2d`, `Session::output_columns` names a

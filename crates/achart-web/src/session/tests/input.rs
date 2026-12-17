@@ -135,7 +135,70 @@ fn home_shows_every_row_again() {
     assert_eq!(reaction.events.len(), 2, "{:?}", reaction.events);
     assert_eq!(shown(&session), None, "the view follows every row");
     let again = session.input(&home);
-    assert_eq!(again.events, [], "Home again changes nothing");
+    assert_eq!(again, Reaction::default(), "Home again changes nothing");
+}
+
+#[test]
+fn arrow_plus_and_minus_keys_move_the_view_and_emit_events() {
+    let (mut session, feed, _) = candles_and_sma();
+    session.draw();
+    let press = |key: Key, unmodified: Key, modifiers: Modifiers| {
+        Input::Key(KeyEvent {
+            key,
+            unmodified,
+            state: KeyState::Pressed,
+            modifiers,
+        })
+    };
+    let range = |from: f64, to: f64| {
+        Event::Range(Some(TimeRange {
+            from: from * MINUTE,
+            to: to * MINUTE,
+        }))
+    };
+    let moved = |events: Vec<Event>| Reaction {
+        redraw: true,
+        events,
+    };
+    let left = press(
+        Key::Named(NamedKey::ArrowLeft),
+        Key::Named(NamedKey::ArrowLeft),
+        Modifiers::NONE,
+    );
+    let right = press(
+        Key::Named(NamedKey::ArrowRight),
+        Key::Named(NamedKey::ArrowRight),
+        Modifiers::NONE,
+    );
+    let plus = press(
+        Key::Character("+".into()),
+        Key::Character("=".into()),
+        Modifiers::SHIFT,
+    );
+    let minus = press(
+        Key::Character("-".into()),
+        Key::Character("-".into()),
+        Modifiers::NONE,
+    );
+    let ctrl_minus = press(
+        Key::Character("-".into()),
+        Key::Character("-".into()),
+        Modifiers::CONTROL,
+    );
+    let cases = [
+        (
+            left,
+            moved(vec![range(-2.9, 26.1), Event::Older { feed, before: 0.0 }]),
+            "Left pans earlier and asks for older rows",
+        ),
+        (right, moved(vec![range(0.0, 29.0)]), "Right pans back"),
+        (plus, moved(vec![range(2.9, 26.1)]), "Shift++ zooms in"),
+        (minus, moved(vec![range(0.0, 29.0)]), "- zooms back out"),
+        (ctrl_minus, Reaction::default(), "Ctrl+- is ignored"),
+    ];
+    for (input, expected, case) in cases {
+        assert_eq!(session.input(&input), expected, "{case}");
+    }
 }
 
 #[test]

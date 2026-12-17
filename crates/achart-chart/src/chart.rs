@@ -30,9 +30,12 @@ mod fingers;
 const MARGIN: f64 = 24.0;
 /// Pixels beside the plot on a side with axis labels.
 const AXIS_WIDTH: f64 = 56.0;
-/// How much one notch of the wheel widens or narrows the visible range. Less one, it must stay
-/// a power of two; `wheel` relies on that.
+/// How much one notch of the wheel, or `+`/`=`/`-`, widens or narrows the visible range. Less
+/// one, it must stay a power of two; `wheel` relies on that.
 const ZOOM_STEP: f64 = 1.25;
+/// The share of the visible range that Left and Right pan by: one tenth, matching how much
+/// each edge moves on a zoom in by [`ZOOM_STEP`].
+const PAN_STEP_DIVISOR: i128 = 10;
 /// The pixels of a touchpad's scroll that zoom as much as one notch of a wheel. A browser
 /// scrolls about 100 pixels a notch.
 const PIXELS_PER_NOTCH: f64 = 100.0;
@@ -72,8 +75,9 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// It shows the graph's chart it was made for, in the range of a layout's [`Chart`], which the
 /// methods take: every row while the chart's viewport is `None`, as a new chart's is, and the
 /// viewport's range once the user moves it (ADR 0066). Dragging with the primary button or one
-/// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint, and
-/// Home shows every row again, each by setting the chart's viewport.
+/// finger pans, the wheel zooms around the pointer, two fingers zoom around their midpoint,
+/// Left and Right pan, `+` (or `=`) and `-` zoom around the middle, and Home shows every row
+/// again, each by setting the chart's viewport.
 ///
 /// Each pane draws its series in the graph's order, each in a clip to the pane, then the axes'
 /// labels, the crosshair and each pane's legend. A series is drawn again only when its frame,
@@ -224,6 +228,24 @@ struct Plot {
     y: Span,
     viewport: Viewport,
     scale: XScale,
+}
+
+/// Which way an arrow key pans the chart.
+#[derive(Clone, Copy)]
+enum Pan {
+    Earlier,
+    Later,
+}
+
+/// What a key event asks the chart to do.
+#[derive(Clone, Copy)]
+enum KeyAction {
+    /// Show every row again (`Home`).
+    Reset,
+    /// Pan by one step (`ArrowLeft`, `ArrowRight`).
+    Pan(Pan),
+    /// Zoom around the middle (`+`, `=`, `-`) by this factor.
+    Zoom(f64),
 }
 
 impl Default for ChartView {
@@ -379,7 +401,7 @@ impl ChartView {
         match input {
             Input::Pointer(event) => self.pointer_event(graph_chart, viewport, event, plot),
             Input::Wheel(event) => self.wheel(graph_chart, viewport, event, plot),
-            Input::Key(event) => Ok(key(viewport, event)),
+            Input::Key(event) => Ok(self.key(graph_chart, viewport, event)),
             Input::Touch(event) => self.touch(graph_chart, viewport, event, plot),
         }
     }
@@ -940,12 +962,85 @@ impl ChartView {
         Ok(true)
     }
 
+    /// Acts on a key event, and says whether the viewport changed.
+    fn key(
+        &self,
+        graph_chart: GraphChart<'_>,
+        viewport: &mut Option<Viewport>,
+        event: &KeyEvent,
+    ) -> bool {
+        let Some(action) = key_action(event) else {
+            return false;
+        };
+        match action {
+            KeyAction::Reset => viewport.take().is_some(),
+            KeyAction::Pan(direction) => self.pan_by_step(graph_chart, viewport, direction),
+            KeyAction::Zoom(factor) => self.zoom_centered(graph_chart, viewport, factor),
+        }
+    }
+
+    /// Pans `viewport` by a tenth of its visible range (of open time on a session-time scale),
+    /// at least 1 ns, in `direction`, and says whether it moved.
+    fn pan_by_step(
+        &self,
+        graph_chart: GraphChart<'_>,
+        viewport: &mut Option<Viewport>,
+        direction: Pan,
+    ) -> bool {
+        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+            return false;
+        };
+        let mut moved = current;
+        if let Some(sessions) = self.sessions() {
+            let start = i128::from(sessions.session_time(current.start()));
+            let end = i128::from(sessions.session_time(current.end()));
+            moved.pan_sessions(pan_delta(end - start, direction), sessions);
+        } else {
+            let span = i128::from(current.end().0) - i128::from(current.start().0);
+            moved.pan(pan_delta(span, direction));
+        }
+        if moved == current {
+            return false;
+        }
+        *viewport = Some(moved);
+        true
+    }
+
+    /// Zooms `viewport` by `factor` around the middle of its visible range (of open time on a
+    /// session-time scale), and says whether it changed.
+    fn zoom_centered(
+        &self,
+        graph_chart: GraphChart<'_>,
+        viewport: &mut Option<Viewport>,
+        factor: f64,
+    ) -> bool {
+        let Some(current) = Self::current_viewport(graph_chart, *viewport) else {
+            return false;
+        };
+        let anchor = match self.sessions() {
+            Some(sessions) => {
+                let start = sessions.session_time(current.start());
+                let end = sessions.session_time(current.end());
+                sessions.time_at(i64::midpoint(start, end))
+            }
+            None => Timestamp(i64::midpoint(current.start().0, current.end().0)),
+        };
+        let Some(zoomed) = self
+            .zoom_around(current, factor, anchor)
+            .filter(|&zoomed| zoomed != current)
+        else {
+            return false;
+        };
+        *viewport = Some(zoomed);
+        true
+    }
+
     /// `viewport` with its range `factor` times as wide, in open time on a session-time scale,
     /// keeping the time under `point` where it is, or `None` if the plot has no room or the
     /// factor isn't finite.
     fn zoomed(
         &self,
-        mut viewport: Viewport,
+        viewport: Viewport,
         factor: f64,
         point: Point,
         plot: (Span, Span),
@@ -953,13 +1048,23 @@ impl ChartView {
         let Some(x) = self.x_scale(&viewport, plot)? else {
             return Ok(None);
         };
-        let anchor = x.time_at(f64::from(point.x));
+        Ok(self.zoom_around(viewport, factor, x.time_at(f64::from(point.x))))
+    }
+
+    /// `viewport` with its range `factor` times as wide, in open time on a session-time scale,
+    /// keeping `anchor` where it is, or `None` if `factor` isn't finite and positive.
+    fn zoom_around(
+        &self,
+        mut viewport: Viewport,
+        factor: f64,
+        anchor: Timestamp,
+    ) -> Option<Viewport> {
         // A factor that isn't finite, as a huge scroll gives, leaves the range as it was.
         let zoomed = match self.sessions() {
             Some(sessions) => viewport.zoom_sessions(factor, anchor, sessions),
             None => viewport.zoom(factor, anchor),
         };
-        Ok(zoomed.ok().map(|()| viewport))
+        zoomed.ok().map(|()| viewport)
     }
 
     /// The plot's geometry in `pixels`, showing `viewport`, or every row if it's `None`. `None`
@@ -1204,13 +1309,64 @@ fn ticks_for(pixels: f64, spacing: f64) -> usize {
     count.max(2)
 }
 
-/// Home shows every row again: it sets `viewport` to `None`.
-fn key(viewport: &mut Option<Viewport>, event: &KeyEvent) -> bool {
-    let home = event.key == Key::Named(NamedKey::Home) && event.state == KeyState::Pressed;
-    if home {
-        *viewport = None;
+/// The chart action `event` asks for, if any.
+///
+/// Shortcut modifiers (Control, Alt and Meta) are ignored, as is Shift on the named keys; Shift
+/// is allowed on the characters so `+` works on layouts where it is shifted. Only Home requires
+/// an initial press; panning and zooming repeat while held.
+fn key_action(event: &KeyEvent) -> Option<KeyAction> {
+    if event.state == KeyState::Released
+        || event.modifiers.control
+        || event.modifiers.alt
+        || event.modifiers.meta
+    {
+        return None;
     }
-    home
+    match &event.key {
+        Key::Named(named) if !event.modifiers.shift => named_key_action(*named, event.state),
+        Key::Named(_) | Key::Other => None,
+        Key::Character(text) => match text.as_str() {
+            "+" | "=" => Some(KeyAction::Zoom(1.0 / ZOOM_STEP)),
+            "-" => Some(KeyAction::Zoom(ZOOM_STEP)),
+            _ => None,
+        },
+    }
+}
+
+/// The chart action for a named key pressed or repeated with no modifiers.
+fn named_key_action(named: NamedKey, state: KeyState) -> Option<KeyAction> {
+    match named {
+        NamedKey::Home if state == KeyState::Pressed => Some(KeyAction::Reset),
+        NamedKey::ArrowLeft => Some(KeyAction::Pan(Pan::Earlier)),
+        NamedKey::ArrowRight => Some(KeyAction::Pan(Pan::Later)),
+        NamedKey::Home
+        | NamedKey::Enter
+        | NamedKey::Escape
+        | NamedKey::Tab
+        | NamedKey::Space
+        | NamedKey::Backspace
+        | NamedKey::Delete
+        | NamedKey::ArrowUp
+        | NamedKey::ArrowDown
+        | NamedKey::End
+        | NamedKey::PageUp
+        | NamedKey::PageDown
+        | NamedKey::Shift
+        | NamedKey::Control
+        | NamedKey::Alt
+        | NamedKey::Meta => None,
+    }
+}
+
+/// How many nanoseconds to pan a range of `span` nanoseconds in `direction`: a tenth of the
+/// span, at least 1 ns, negative for earlier.
+fn pan_delta(span: i128, direction: Pan) -> i64 {
+    // `span` is at most `i64::MAX - i64::MIN`, so a tenth fits an `i64` with room to spare.
+    let step = i64::try_from((span / PAN_STEP_DIVISOR).max(1)).unwrap_or(i64::MAX);
+    match direction {
+        Pan::Earlier => -step,
+        Pan::Later => step,
+    }
 }
 
 /// The plot's pixels across and down in `area`: inside the margins, and the room for the

@@ -587,6 +587,30 @@ fn pointer_input_returns_whether_to_redraw_and_its_events() {
         Some("range"),
         "every row again: {home:?}"
     );
+    let (redraw, panned) = reaction(chart.key("down", "ArrowLeft", "ArrowLeft", none));
+    assert_eq!(redraw, Value::Bool(true), "Left pans earlier");
+    assert_eq!(
+        panned.first().map(String::as_str),
+        Some("range"),
+        "Left range: {panned:?}"
+    );
+    let (redraw, zoomed) = reaction(chart.key("down", "+", "=", Modifiers::SHIFT));
+    assert_eq!(redraw, Value::Bool(true), "Shift++ zooms in");
+    assert_eq!(
+        zoomed.first().map(String::as_str),
+        Some("range"),
+        "+ range: {zoomed:?}"
+    );
+    let (redraw, out) = reaction(chart.key("down", "-", "-", none));
+    assert_eq!(redraw, Value::Bool(true), "- zooms out");
+    assert_eq!(
+        out.first().map(String::as_str),
+        Some("range"),
+        "- range: {out:?}"
+    );
+    let (redraw, ignored) = reaction(chart.key("down", "-", "-", Modifiers::CONTROL));
+    assert_eq!(redraw, Value::Bool(false), "Ctrl+- is ignored");
+    assert_eq!(ignored, Vec::<String>::new(), "no events for Ctrl+-");
 }
 
 #[test]

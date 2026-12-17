@@ -167,6 +167,9 @@ fn dom_key_values_name_keys_or_give_text() {
     let others = [
         ("a", Key::Character("a".into())),
         ("+", Key::Character("+".into())),
+        ("=", Key::Character("=".into())),
+        ("-", Key::Character("-".into())),
+        ("_", Key::Character("_".into())),
         ("1", Key::Character("1".into())),
         ("é", Key::Character("é".into())),
         ("ß", Key::Character("ß".into())),
