@@ -392,6 +392,13 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **sdk:** `compute_plugin!` accepts a `palette = make_palette` builder and checks at compile time
+  that it pairs with `palette.search` or `palette.ask` in `services` (in a version the SDK speaks)
+  and vice versa, routing `Request::InitPalette` through `ComputePlugin::with_palette` (#496,
+  ADR 0075). `achart_sdk::palette` becomes a module re-exporting `achart_abi::palette` alongside
+  `AnswerError`, `serve_search`, `serve_ask`, `respond_search`, `respond_ask`, `answer_search`,
+  `answer_ask` and the native `PaletteHarness`, exercised end-to-end against `plugin_palette_in` by
+  the `achart-test-plugin-palette` fixture.
 - **desktop:** `Dialogs` draws app-modal message and confirm dialogs with `achart-ui` over
   `color.scrim` on `color.surface-3`, styled with theme tokens and narrower than the trust
   screens, which take priority above them. Adjacent messages batch up to `Dialogs::MAX_SHOWN`

@@ -8,7 +8,6 @@ pub use achart_sdk::SettingsCodec
 pub use achart_sdk::catalog
 pub use achart_sdk::core
 pub use achart_sdk::draw
-pub use achart_sdk::palette
 pub use achart_sdk::panel
 pub use achart_sdk::series
 pub use achart_sdk::shell
@@ -302,6 +301,102 @@ impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> wher
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub fn achart_sdk::host::measure_text(&achart_draw::text::Run<'_>) -> core::result::Result<achart_draw::text::Metrics, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::orders() -> core::option::Option<achart_abi::manifest::Orders>
+pub mod achart_sdk::palette
+pub use achart_sdk::palette::ASK_SERVICE
+pub use achart_sdk::palette::ASK_VERSION
+pub use achart_sdk::palette::AskAnswer
+pub use achart_sdk::palette::AskRequest
+pub use achart_sdk::palette::ChartContext
+pub use achart_sdk::palette::ContextNode
+pub use achart_sdk::palette::Declaration
+pub use achart_sdk::palette::MAX_ANSWER_BYTES
+pub use achart_sdk::palette::MAX_ARGUMENTS_BYTES
+pub use achart_sdk::palette::MAX_ARGUMENT_STR_BYTES
+pub use achart_sdk::palette::MAX_ASK_REQUEST_BYTES
+pub use achart_sdk::palette::MAX_CONTEXT_ROWS
+pub use achart_sdk::palette::MAX_HINT_BYTES
+pub use achart_sdk::palette::MAX_MESSAGE_BYTES
+pub use achart_sdk::palette::MAX_PLAN_STEPS
+pub use achart_sdk::palette::MAX_QUERY_BYTES
+pub use achart_sdk::palette::MAX_QUESTION_BYTES
+pub use achart_sdk::palette::MAX_ROW_ID_BYTES
+pub use achart_sdk::palette::MAX_SEARCH_ROWS
+pub use achart_sdk::palette::MAX_SET_VALUE_BYTES
+pub use achart_sdk::palette::MAX_SYMBOL_BYTES
+pub use achart_sdk::palette::MAX_TIMEFRAME_BYTES
+pub use achart_sdk::palette::MAX_TITLE_BYTES
+pub use achart_sdk::palette::PaletteError
+pub use achart_sdk::palette::PanePlace
+pub use achart_sdk::palette::PlanStep
+pub use achart_sdk::palette::Problem
+pub use achart_sdk::palette::Row
+pub use achart_sdk::palette::RowAction
+pub use achart_sdk::palette::SEARCH_SERVICE
+pub use achart_sdk::palette::SEARCH_VERSION
+pub use achart_sdk::palette::Scope
+pub use achart_sdk::palette::SearchAnswer
+pub use achart_sdk::palette::SearchRequest
+pub use achart_sdk::palette::TimeRange
+pub use achart_sdk::palette::check_declaration
+pub enum achart_sdk::palette::AnswerError
+pub achart_sdk::palette::AnswerError::Host(achart_abi::host_call::HostError)
+pub achart_sdk::palette::AnswerError::Invalid(achart_abi::palette::PaletteError)
+impl core::clone::Clone for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::clone(&self) -> Self
+impl core::cmp::Eq for achart_sdk::palette::AnswerError
+impl core::cmp::PartialEq for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_abi::host_call::HostError> for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::from(achart_abi::host_call::HostError) -> Self
+impl core::convert::From<achart_abi::palette::PaletteError> for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::from(achart_abi::palette::PaletteError) -> Self
+impl core::error::Error for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_sdk::palette::AnswerError
+pub fn achart_sdk::palette::AnswerError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_sdk::palette::AnswerError
+impl core::marker::Forget for achart_sdk::palette::AnswerError
+impl core::marker::Freeze for achart_sdk::palette::AnswerError
+impl core::marker::Move for achart_sdk::palette::AnswerError
+impl core::marker::Send for achart_sdk::palette::AnswerError
+impl core::marker::Sync for achart_sdk::palette::AnswerError
+impl core::marker::Unpin for achart_sdk::palette::AnswerError
+impl core::marker::UnsafeUnpin for achart_sdk::palette::AnswerError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::palette::AnswerError
+impl core::panic::unwind_safe::UnwindSafe for achart_sdk::palette::AnswerError
+pub struct achart_sdk::palette::PaletteHarness
+impl achart_sdk::palette::PaletteHarness
+pub fn achart_sdk::palette::PaletteHarness::ask(&mut self, &achart_abi::palette::ask::AskRequest) -> core::result::Result<achart_abi::palette::ask::AskAnswer, alloc::string::String>
+pub fn achart_sdk::palette::PaletteHarness::logs(&self) -> alloc::vec::Vec<(achart_abi::host_call::LogLevel, alloc::string::String)>
+pub fn achart_sdk::palette::PaletteHarness::open<P: achart_core::graph::Node + 'static>(fn(&achart_core::settings::Settings) -> core::result::Result<P, alloc::string::String>, &achart_core::settings::Settings) -> core::result::Result<Self, alloc::string::String>
+pub fn achart_sdk::palette::PaletteHarness::respond_http(&mut self, impl core::convert::Into<alloc::string::String>, core::result::Result<achart_abi::host_call::http::HttpResponse, achart_abi::host_call::HostError>)
+pub fn achart_sdk::palette::PaletteHarness::search(&mut self, &achart_abi::palette::search::SearchRequest) -> core::result::Result<achart_abi::palette::search::SearchAnswer, alloc::string::String>
+pub fn achart_sdk::palette::PaletteHarness::send_raw(&mut self, &str, alloc::vec::Vec<u8>) -> core::result::Result<alloc::vec::Vec<u8>, alloc::string::String>
+pub fn achart_sdk::palette::PaletteHarness::set_now(&mut self, achart_core::column::Timestamp)
+pub fn achart_sdk::palette::PaletteHarness::set_storage(&mut self, impl core::convert::Into<alloc::string::String>, alloc::vec::Vec<u8>)
+pub fn achart_sdk::palette::PaletteHarness::storage(&self, &str) -> core::option::Option<alloc::vec::Vec<u8>>
+pub fn achart_sdk::palette::PaletteHarness::with_seed(self, u64) -> Self
+impl core::fmt::Debug for achart_sdk::palette::PaletteHarness
+pub fn achart_sdk::palette::PaletteHarness::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_sdk::palette::PaletteHarness
+pub fn achart_sdk::palette::PaletteHarness::drop(&mut self)
+impl core::marker::Forget for achart_sdk::palette::PaletteHarness
+impl core::marker::Freeze for achart_sdk::palette::PaletteHarness
+impl core::marker::Move for achart_sdk::palette::PaletteHarness
+impl !core::marker::Send for achart_sdk::palette::PaletteHarness
+impl !core::marker::Sync for achart_sdk::palette::PaletteHarness
+impl core::marker::Unpin for achart_sdk::palette::PaletteHarness
+impl core::marker::UnsafeUnpin for achart_sdk::palette::PaletteHarness
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_sdk::palette::PaletteHarness
+impl !core::panic::unwind_safe::UnwindSafe for achart_sdk::palette::PaletteHarness
+pub fn achart_sdk::palette::answer_ask(&achart_abi::host_call::service::ServiceRequest, impl core::ops::function::FnOnce(&achart_abi::palette::ask::AskRequest) -> achart_abi::palette::ask::AskAnswer) -> core::result::Result<(), achart_sdk::palette::AnswerError>
+pub fn achart_sdk::palette::answer_search(&achart_abi::host_call::service::ServiceRequest, impl core::ops::function::FnOnce(&achart_abi::palette::search::SearchRequest) -> achart_abi::palette::search::SearchAnswer) -> core::result::Result<(), achart_sdk::palette::AnswerError>
+pub fn achart_sdk::palette::respond_ask(u64, &achart_abi::palette::ask::AskAnswer) -> core::result::Result<(), achart_sdk::palette::AnswerError>
+pub fn achart_sdk::palette::respond_search(u64, &achart_abi::palette::search::SearchAnswer) -> core::result::Result<(), achart_sdk::palette::AnswerError>
+pub fn achart_sdk::palette::serve_ask() -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
+pub fn achart_sdk::palette::serve_search() -> core::result::Result<achart_sdk::host::service::Serving, achart_abi::host_call::HostError>
 pub mod achart_sdk::services
 pub use achart_sdk::services::Needed
 pub use achart_sdk::services::Provided
@@ -326,6 +421,7 @@ impl achart_sdk::ComputePlugin
 pub fn achart_sdk::ComputePlugin::answer(&mut self, &[u8]) -> alloc::vec::Vec<u8>
 pub fn achart_sdk::ComputePlugin::new<N: achart_core::graph::Node + 'static>(fn(&achart_core::settings::Settings) -> core::result::Result<N, alloc::string::String>) -> Self
 pub fn achart_sdk::ComputePlugin::with_catalog<C: achart_core::graph::Node + 'static>(self, fn(&achart_core::settings::Settings) -> core::result::Result<C, alloc::string::String>) -> Self
+pub fn achart_sdk::ComputePlugin::with_palette<P: achart_core::graph::Node + 'static>(self, fn(&achart_core::settings::Settings) -> core::result::Result<P, alloc::string::String>) -> Self
 impl core::fmt::Debug for achart_sdk::ComputePlugin
 pub fn achart_sdk::ComputePlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_sdk::ComputePlugin

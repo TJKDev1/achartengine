@@ -64,8 +64,8 @@
 //!
 //! Build the plugin as a `cdylib` for `wasm32-unknown-unknown`. The exports exist only there,
 //! so the plugin's own tests run natively and can drive it through [`ComputePlugin`],
-//! [`answer_tool`], [`answer_series`], [`PanelPlugin`] and [`ShellPlugin`], which answer
-//! requests the way the exports do.
+//! [`palette::PaletteHarness`], [`answer_tool`], [`answer_series`], [`PanelPlugin`] and
+//! [`ShellPlugin`], which answer requests the way the exports do.
 //!
 //! The SDK keeps a copy of each input by applying the changes the host sends, so the node gets
 //! the whole dataset with each update, as it would in a graph. [`Recomputed`] turns a function
@@ -95,6 +95,7 @@ mod compute;
 #[doc(hidden)]
 pub mod export;
 pub mod host;
+pub mod palette;
 mod panel_role;
 mod series_role;
 mod shell_role;
@@ -311,9 +312,6 @@ pub mod services {
 /// ```
 pub use achart_abi::catalog;
 
-/// The `palette.search` and `palette.ask` contracts for command palette providers (ADR 0075).
-pub use achart_abi::palette;
-
 /// The commands a plugin offers the app, with the keybindings it suggests for them and the
 /// context menus they go in, which it declares in [`compute_plugin!`] so the app can list them
 /// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app
@@ -395,18 +393,21 @@ pub mod __private {
         Declaration as CatalogDeclaration, check_declaration as check_catalog,
     };
     pub use achart_abi::manifest::{Role, StaticManifest};
+    pub use achart_abi::palette::{
+        Declaration as PaletteDeclaration, check_declaration as check_palette,
+    };
     pub use achart_abi::settings_schema::{encode_static, static_len};
 }
 
-/// The version of `source.catalog` the services list as provided, or `None` with no services.
+/// The version of `name` that the services list as provided, or `None` with no services.
 #[doc(hidden)]
 #[macro_export]
-macro_rules! __catalog_version {
-    () => {
+macro_rules! __service_version {
+    ($name:expr) => {
         None
     };
-    ($services:expr) => {
-        $services.provided_version($crate::catalog::SERVICE)
+    ($name:expr, $services:expr) => {
+        $services.provided_version($name)
     };
 }
 
@@ -842,6 +843,166 @@ macro_rules! __given {
 /// );
 /// ```
 ///
+/// `palette = make_palette` is optional too, and goes after `catalog` and before `permissions`.
+/// A plugin that adds rows to the command palette or answers questions gives a function
+/// `fn(&Settings) -> Result<P, String>` that builds its palette provider, a
+/// [`Node`](achart_core::Node) with no ports that serves [`palette::SEARCH_SERVICE`],
+/// [`palette::ASK_SERVICE`], or both. The host builds it outside the graph with `InitPalette`
+/// when the palette opens (ADR 0075). A plugin with a palette provider must list at least one of
+/// those contracts in `services`, in a version [`palette`] speaks:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::{ASK_SERVICE, ASK_VERSION, SEARCH_SERVICE, SEARCH_VERSION};
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// const PALETTE_SERVICES: Services = Services {
+///     provides: &[
+///         Provided { name: SEARCH_SERVICE, version: SEARCH_VERSION },
+///         Provided { name: ASK_SERVICE, version: ASK_VERSION },
+///     ],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(
+///     helper,
+///     id = "example.helper",
+///     services = PALETTE_SERVICES,
+///     palette = helper,
+/// );
+/// ```
+///
+/// A palette builder without `palette.search` or `palette.ask` in `services` doesn't compile:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// achart_sdk::compute_plugin!(helper, id = "example.helper", palette = helper);
+/// ```
+///
+/// Nor does declaring `palette.search` or `palette.ask` without a palette builder:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::{SEARCH_SERVICE, SEARCH_VERSION};
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// const SEARCH_ONLY: Services = Services {
+///     provides: &[Provided { name: SEARCH_SERVICE, version: SEARCH_VERSION }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(helper, id = "example.helper", services = SEARCH_ONLY);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::{ASK_SERVICE, ASK_VERSION};
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// const ASK_ONLY: Services = Services {
+///     provides: &[Provided { name: ASK_SERVICE, version: ASK_VERSION }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(helper, id = "example.helper", services = ASK_ONLY);
+/// ```
+///
+/// Nor does a palette contract in a version the SDK's palette module doesn't speak:
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::SEARCH_SERVICE;
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// const LATER: Services = Services {
+///     provides: &[Provided { name: SEARCH_SERVICE, version: "0.2.0" }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(helper, id = "example.helper", services = LATER, palette = helper);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::ASK_SERVICE;
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Helper;
+/// # impl Recompute for Helper {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn helper(_: &Settings) -> Result<Recomputed<Helper>, String> {
+/// #     Ok(Recomputed::new(Helper))
+/// # }
+/// const LATER: Services = Services {
+///     provides: &[Provided { name: ASK_SERVICE, version: "0.2.0" }],
+///     needs: &[],
+/// };
+/// achart_sdk::compute_plugin!(helper, id = "example.helper", services = LATER, palette = helper);
+/// ```
+///
 /// The macro defines the sections and the ABI's `alloc`, `free` and `call` exports when the
 /// target is wasm32, and checks the manifest, the schema, the services and the commands on
 /// every target. Use it once per plugin.
@@ -854,6 +1015,7 @@ macro_rules! compute_plugin {
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
         $(, catalog = $catalog:path)?
+        $(, palette = $palette:path)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
@@ -865,6 +1027,7 @@ macro_rules! compute_plugin {
             [$($services)?],
             [$($commands)?],
             [$($catalog)?],
+            [$($palette)?],
             [$($($permission),*)?]
         );
     };
@@ -925,6 +1088,31 @@ macro_rules! compute_plugin {
 /// // A sink can't have a catalog.
 /// achart_sdk::sink_plugin!(bars, id = "example.sink", settings = SETTINGS, services = CATALOG);
 /// ```
+/// Nor does a sink that declares `palette.search` or `palette.ask` (it takes no palette builder):
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::palette::{SEARCH_SERVICE, SEARCH_VERSION};
+/// # use achart_sdk::services::{Provided, Services};
+/// # #[derive(Debug)]
+/// # struct Notify;
+/// # impl Recompute for Notify {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn notify(_: &Settings) -> Result<Recomputed<Notify>, String> {
+/// #     Ok(Recomputed::new(Notify))
+/// # }
+/// const SEARCH: Services = Services {
+///     provides: &[Provided { name: SEARCH_SERVICE, version: SEARCH_VERSION }],
+///     needs: &[],
+/// };
+/// achart_sdk::sink_plugin!(notify, id = "example.sink", services = SEARCH);
+/// ```
 #[macro_export]
 macro_rules! sink_plugin {
     (
@@ -943,6 +1131,7 @@ macro_rules! sink_plugin {
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
+            [],
             [],
             [$($($permission),*)?]
         );
@@ -1459,6 +1648,7 @@ macro_rules! __export_plugin {
         [$($services:expr)?],
         [$($commands:expr)?],
         [$($catalog:path)?],
+        [$($palette:path)?],
         [$($permission:expr),*]
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
@@ -1490,7 +1680,7 @@ macro_rules! __export_plugin {
         // Checked on every target, as the manifest is.
         const _: () = if let Err(message) =
             $crate::__private::check_catalog($crate::__private::CatalogDeclaration {
-                provided: $crate::__catalog_version!($($services)?),
+                provided: $crate::__service_version!($crate::catalog::SERVICE $(, $services)?),
                 catalog: $crate::__given!($($catalog)?),
                 settings: $crate::__given!($($settings)?),
                 sink: matches!($crate::__private::Role::$role, $crate::__private::Role::Sink),
@@ -1499,18 +1689,33 @@ macro_rules! __export_plugin {
             panic!("{}", message)
         };
 
-        // Elsewhere only the plugin's tests would use `make` and the catalog, so this keeps
-        // them from looking unused, and checks their types as the wasm32 build does. The
-        // closure never runs.
+        // Checked on every target, as the catalog declaration is.
+        const _: () = if let Err(message) =
+            $crate::__private::check_palette($crate::__private::PaletteDeclaration {
+                search: $crate::__service_version!($crate::palette::SEARCH_SERVICE $(, $services)?),
+                ask: $crate::__service_version!($crate::palette::ASK_SERVICE $(, $services)?),
+                palette: $crate::__given!($($palette)?),
+            })
+        {
+            panic!("{}", message)
+        };
+
+        // Elsewhere only the plugin's tests would use `make`, the catalog and the palette
+        // provider, so this keeps them from looking unused, and checks their types as the wasm32
+        // build does. The closure never runs.
         #[cfg(not(target_arch = "wasm32"))]
         const _: fn() = || {
-            let _plugin = $crate::ComputePlugin::new($make)$(.with_catalog($catalog))?;
+            let _plugin = $crate::ComputePlugin::new($make)
+                $(.with_catalog($catalog))?
+                $(.with_palette($palette))?;
         };
 
         #[cfg(target_arch = "wasm32")]
         const _: () = {
             fn make_plugin() -> $crate::ComputePlugin {
-                $crate::ComputePlugin::new($make)$(.with_catalog($catalog))?
+                $crate::ComputePlugin::new($make)
+                    $(.with_catalog($catalog))?
+                    $(.with_palette($palette))?
             }
 
             $crate::__export_buffers!();
