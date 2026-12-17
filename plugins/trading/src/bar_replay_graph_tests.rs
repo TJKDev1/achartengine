@@ -70,7 +70,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "ema_of_slow" => Box::new(Ema::new("sma", 10).unwrap()),
         "profile" => Box::new(Recomputed::new(VolumeProfile::new(5.0).unwrap())),
         // Trades one unit on the crossings of the fast and the slow `sma`.
-        "ma_cross" => Box::new(Recomputed::new(MaCross::new("sma", "sma", 1.0).unwrap())),
+        "ma_cross" => Box::new(MaCross::new("sma", "sma", 1.0).unwrap()),
         "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
         other => {
             return Err(NodeError {

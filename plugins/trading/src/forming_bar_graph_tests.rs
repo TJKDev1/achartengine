@@ -6,7 +6,7 @@ use crate::MaCross;
 use crate::test_support::{describe, times};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
-    NodeError, Recomputed, Schema, Timestamp,
+    NodeError, Schema, Timestamp,
 };
 use achart_transforms::{Align, Resample};
 use alloc::boxed::Box;
@@ -147,7 +147,7 @@ fn run_session_with_load_older() -> Sent {
     let align = graph.add_node(Box::new(align), describe("align"));
     // Trades the minute closes crossing the open of the hour they're in.
     let strategy = MaCross::new("open", "close", 1.0).unwrap();
-    let strategy = graph.add_node(Box::new(Recomputed::new(strategy)), describe("strategy"));
+    let strategy = graph.add_node(Box::new(strategy), describe("strategy"));
     let orders = Rc::new(RefCell::new(Vec::new()));
     let aligned = Rc::new(RefCell::new(Vec::new()));
     let orders_probe = graph.add_node(Box::new(Recorder(Rc::clone(&orders))), describe("orders"));

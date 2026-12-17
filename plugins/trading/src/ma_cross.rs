@@ -1,7 +1,8 @@
 //! A strategy that trades the crossings of a fast and a slow moving average (DESIGN §10, T8).
 
 use achart_core::{
-    ColumnMeta, ColumnSpec, ColumnType, Context, Dataset, NodeError, Recompute, Schema, Timestamp,
+    Change, ColumnMeta, ColumnSpec, ColumnType, Context, Dataset, Input, Node, NodeError, Schema,
+    SentEnd, Timestamp, changes_from_row, first_changed_row,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -29,14 +30,21 @@ use crate::schemas::orders_schema;
 /// each order fills, as a backtest broker's market orders do. [`LimitDip`](crate::LimitDip)
 /// reads its fills over a feedback edge (ADR 0042).
 ///
-/// It works out every order again on each update. Wrap it in a
-/// [`Recomputed`](achart_core::Recomputed) to add it to a graph, which then sends only the new
-/// orders.
+/// Each update reads the changes on both inputs and recomputes from the earliest row of the slow
+/// average that either input's changes can reach, keeping the crossover state before it. A new
+/// or forming bar compares only the rows from there on. A revise recomputes from the earliest
+/// time it touches, and a reset of either input starts over.
 #[derive(Clone, Debug)]
 pub struct MaCross {
     fast: String,
     slow: String,
     quantity: f64,
+    /// The times of input 0 after the last update.
+    fast_times: Vec<Timestamp>,
+    /// The crossover state after each row of input 1 from the last update.
+    states: Vec<State>,
+    /// The orders sent so far, in slow-row order.
+    orders: SentOrders,
 }
 
 impl MaCross {
@@ -50,41 +58,83 @@ impl MaCross {
             fast: fast.into(),
             slow: slow.into(),
             quantity,
+            fast_times: Vec::new(),
+            states: Vec::new(),
+            orders: SentOrders::default(),
         })
     }
 
-    /// The market orders for the averages.
-    fn orders(&self, fast: Line<'_>, slow: Line<'_>) -> OrderRows {
-        let mut orders = OrderRows::default();
-        let mut buy_or_sell = |time, quantity| orders.place(NewOrder::market(time, quantity));
-        let mut was_above = None;
-        let mut long = false;
+    /// The first changed row of input 0 and the earliest row of input 1 that either input's
+    /// changes can reach, or `None` after a reset of either input.
+    fn first_changed(
+        &self,
+        fast_input: &Input<'_>,
+        slow_input: &Input<'_>,
+        fast: Line<'_>,
+        slow: Line<'_>,
+    ) -> Option<(usize, usize)> {
+        let first_fast = first_changed_row(self.fast_times.len(), fast_input.changes)?;
+        let first_slow = first_changed_row(self.states.len(), slow_input.changes)?;
+        // A row removed or moved later in `fast` affects its old time; one inserted or moved
+        // earlier affects its new time. Earlier times are unchanged on both sides.
+        let first_fast_time = match (
+            self.fast_times.get(first_fast).copied(),
+            fast.times.get(first_fast).copied(),
+        ) {
+            (Some(old), Some(new)) => Some(old.min(new)),
+            (old, new) => old.or(new),
+        };
+        let slow_from_fast = first_fast_time.map_or(slow.times.len(), |time| {
+            slow.times.partition_point(|&slow_time| slow_time < time)
+        });
+        Some((first_fast, first_slow.min(slow_from_fast)))
+    }
+
+    /// Walks `slow` from `first_slow` on, recording the crossover state after each row and
+    /// returning every order placed there.
+    fn orders_from(
+        &mut self,
+        first_slow: usize,
+        fast: Line<'_>,
+        slow: Line<'_>,
+    ) -> Vec<PlacedOrder> {
+        let mut state = first_slow
+            .checked_sub(1)
+            .and_then(|row| self.states.get(row).copied())
+            .unwrap_or(State::Unseen);
+        self.states.truncate(first_slow);
+        let mut placed = Vec::new();
         // A longer average starts later, so walk the slow one's rows and look the fast one up.
-        for (row, &time) in slow.times.iter().enumerate() {
-            let (Some(slow_value), Some(fast_value)) = (slow.values.get(row), fast.at(time)) else {
-                continue;
-            };
-            let above = match fast_value.partial_cmp(&slow_value) {
-                Some(Ordering::Greater) => true,
-                Some(Ordering::Less) => false,
-                Some(Ordering::Equal) | None => continue,
-            };
-            let crossed_up = was_above == Some(false) && above;
-            let crossed_down = was_above == Some(true) && !above;
-            if crossed_up && !long {
-                buy_or_sell(time, self.quantity);
-                long = true;
-            } else if crossed_down && long {
-                buy_or_sell(time, -self.quantity);
-                long = false;
+        for (row, &time) in slow.times.iter().enumerate().skip(first_slow) {
+            if let Some(side) =
+                compare(fast.at(time), slow.values.get(row)).and_then(|order| state.advance(order))
+            {
+                placed.push(PlacedOrder {
+                    slow_row: row,
+                    time,
+                    side,
+                });
             }
-            was_above = Some(above);
+            self.states.push(state);
         }
-        orders
+        placed
+    }
+
+    /// Builds the orders dataset for `orders`.
+    fn orders_dataset(&self, orders: &[PlacedOrder]) -> Result<Dataset, NodeError> {
+        let mut rows = OrderRows::default();
+        for order in orders {
+            let quantity = match order.side {
+                Side::Buy => self.quantity,
+                Side::Sell => -self.quantity,
+            };
+            rows.place(NewOrder::market(order.time, quantity));
+        }
+        rows.dataset(&ColumnMeta::default())
     }
 }
 
-impl Recompute for MaCross {
+impl Node for MaCross {
     fn inputs(&self) -> Vec<Schema> {
         vec![line_schema(&self.fast), line_schema(&self.slow)]
     }
@@ -93,20 +143,143 @@ impl Recompute for MaCross {
         vec![orders_schema()]
     }
 
-    fn recompute(
+    fn update(
         &mut self,
-        _: &mut Context<'_>,
-        inputs: &[&Dataset],
-    ) -> Result<Vec<Dataset>, NodeError> {
-        let [fast, slow] = inputs else {
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let [fast_input, slow_input] = inputs else {
             return Err(wrong_input_count("an MA cross", 2, inputs.len()));
         };
-        let fast = Line::read(fast, &self.fast, "fast average")?;
-        let slow = Line::read(slow, &self.slow, "slow average")?;
-        Ok(vec![
-            self.orders(fast, slow).dataset(&ColumnMeta::default())?,
-        ])
+        let fast = Line::read(fast_input.dataset, &self.fast, "fast average")?;
+        let slow = Line::read(slow_input.dataset, &self.slow, "slow average")?;
+        let changed = if context.starting_over() {
+            None
+        } else {
+            self.first_changed(fast_input, slow_input, fast, slow)
+        };
+        let Some((first_fast, first_slow)) = changed else {
+            self.fast_times.clear();
+            self.fast_times.extend_from_slice(fast.times);
+            let placed = self.orders_from(0, fast, slow);
+            self.orders.replace_from(0, &placed);
+            return Ok(vec![vec![Change::Reset(self.orders_dataset(&placed)?)]]);
+        };
+        self.fast_times.truncate(first_fast);
+        self.fast_times
+            .extend_from_slice(fast.times.get(first_fast..).unwrap_or_default());
+        let placed = self.orders_from(first_slow, fast, slow);
+        let first_order = self.orders.first_from(first_slow);
+        let same = self.orders.common_prefix_from(first_order, &placed);
+        let sent = self.orders.len();
+        let sent_end = self.orders.end();
+        self.orders.replace_from(first_order, &placed);
+        let rows = self.orders_dataset(placed.get(same..).unwrap_or_default())?;
+        Ok(vec![changes_from_row(
+            first_order + same,
+            sent,
+            rows,
+            sent_end,
+        )])
     }
+}
+
+/// The crossover state after a row of the slow average.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// No non-equal comparison yet; flat.
+    Unseen,
+    /// Fast started above slow and hasn't fallen below yet; still flat.
+    StartedAbove,
+    /// Fast was last below slow; flat.
+    Below,
+    /// Fast crossed above slow; long.
+    Long,
+}
+
+impl State {
+    /// Updates the state for one comparison of fast against slow, returning the side of any
+    /// order placed.
+    fn advance(&mut self, ordering: Ordering) -> Option<Side> {
+        let (next, side) = match (*self, ordering) {
+            (Self::Unseen | Self::StartedAbove, Ordering::Greater) => (Self::StartedAbove, None),
+            (Self::Unseen | Self::StartedAbove, Ordering::Less) => (Self::Below, None),
+            (Self::Below, Ordering::Greater) => (Self::Long, Some(Side::Buy)),
+            (Self::Long, Ordering::Less) => (Self::Below, Some(Side::Sell)),
+            (state, Ordering::Equal)
+            | (state @ Self::Below, Ordering::Less)
+            | (state @ Self::Long, Ordering::Greater) => (state, None),
+        };
+        *self = next;
+        side
+    }
+}
+
+/// Direction of an order placed by [`MaCross`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Buy,
+    Sell,
+}
+
+/// One order worked out during an update, before it is turned into a dataset row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlacedOrder {
+    /// The row of the slow average that placed this order.
+    slow_row: usize,
+    time: Timestamp,
+    side: Side,
+}
+
+/// The orders sent so far, in slow-row order.
+///
+/// Orders strictly alternate buy and sell from order 0, so the time alone tells whether an order
+/// at the same index changed.
+#[derive(Clone, Debug, Default)]
+struct SentOrders {
+    slow_rows: Vec<usize>,
+    times: Vec<Timestamp>,
+}
+
+impl SentOrders {
+    fn len(&self) -> usize {
+        self.times.len()
+    }
+
+    fn end(&self) -> Option<SentEnd> {
+        SentEnd::of_times(&self.times)
+    }
+
+    /// The first order placed at or after `slow_row`.
+    fn first_from(&self, slow_row: usize) -> usize {
+        self.slow_rows.partition_point(|&row| row < slow_row)
+    }
+
+    /// How many leading orders in `new` match the ones already sent from index `first` on.
+    fn common_prefix_from(&self, first: usize, new: &[PlacedOrder]) -> usize {
+        self.times
+            .get(first..)
+            .unwrap_or_default()
+            .iter()
+            .zip(new)
+            .take_while(|&(&sent_time, order)| sent_time == order.time)
+            .count()
+    }
+
+    /// Replaces the orders from index `first` on with `new`.
+    fn replace_from(&mut self, first: usize, new: &[PlacedOrder]) {
+        self.slow_rows.truncate(first);
+        self.times.truncate(first);
+        for order in new {
+            self.slow_rows.push(order.slow_row);
+            self.times.push(order.time);
+        }
+    }
+}
+
+/// Compares two optional finite averages, returning `None` if either is missing.
+fn compare(fast: Option<f64>, slow: Option<f64>) -> Option<Ordering> {
+    fast?.partial_cmp(&slow?)
 }
 
 /// What the strategy needs of an average: the `f64` column `name` and a time key of any name.

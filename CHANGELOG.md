@@ -372,6 +372,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   a host can wipe a palette provider's store when its module changes and propagate any I/O
   failure (#495, ADR 0075). `MemoryStorage`, `PaletteStorage` (whose `bind_module` returns
   `Result<bool, HostError>`) and `achart-desktop`'s `FileStorage` implement it.
+- **trading:** `MaCross` is a `Node` and no longer implements `Recompute`, so add it to a graph
+  as it is, without `Recomputed::new` (#446).
 
 ### Added
 
@@ -911,6 +913,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   alert or a live broker's order gate, since those act only on appends. A row is new if its
   key comes after the last key sent, or equals it beyond the rows already sent with that key.
   A last row whose key moved later goes out as an update of the last row (#431).
+- **trading:** `MaCross` updates incrementally: each update reads the changes on both averages
+  and works out orders only from the earliest slow-average row either input's changes can reach,
+  keeping the crossover state before it. The orders are the same to the bit (#446).
 
 ### Fixed
 
