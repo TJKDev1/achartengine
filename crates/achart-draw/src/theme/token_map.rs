@@ -44,11 +44,6 @@ impl<V> TokenMap<V> {
         }
     }
 
-    /// Removes every value.
-    pub(super) fn clear(&mut self) {
-        self.slots.fill_with(|| None);
-    }
-
     /// Each token that has a value, with the value, in the order of [`Token::all`].
     pub(super) fn iter(&self) -> impl Iterator<Item = (Token, &V)> {
         ALL.iter()
@@ -123,13 +118,10 @@ mod tests {
     }
 
     #[test]
-    fn maps_and_clears_every_value() {
-        let mut map: TokenMap<u32> = ENTRIES.into_iter().collect();
-        let doubled = map.clone().map(|value| value * 2);
+    fn maps_every_value() {
+        let map: TokenMap<u32> = ENTRIES.into_iter().collect();
+        let doubled = map.map(|value| value * 2);
         assert_eq!(doubled.get(Token::Knob(Knob::Density)), Some(&8));
         assert_eq!(doubled.iter().count(), 4);
-        map.clear();
-        assert_eq!(map, TokenMap::new());
-        assert_eq!(map.iter().count(), 0);
     }
 }

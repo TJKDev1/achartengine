@@ -343,8 +343,9 @@ fn column_tallest(
     }
     let low = low.filter(|bar| bar.value < base);
     let high = high.filter(|bar| bar.value >= base);
+    // `low` has `value < base` and `high` has `value >= base`, so their rows are distinct.
     match (low, high) {
-        (Some(a), Some(b)) if a.row > b.row => [Some(b), Some(a)],
+        (Some(a), Some(b)) if a.row >= b.row => [Some(b), Some(a)],
         pair => [pair.0, pair.1],
     }
 }
@@ -722,6 +723,40 @@ mod tests {
                 fill(RED, &[[0.75, 100.0, 1.0, 4.0], [1.75, 100.0, 1.0, 7.0]]),
             ]),
             "at most one bar each side of the base per column"
+        );
+    }
+
+    #[test]
+    fn a_pixel_column_keeps_above_and_below_bars_in_row_order() {
+        // One-colour histogram puts above-base and below-base bars into the same batch, so
+        // their row order inside each merged pixel column is directly observable.
+        let ordered = volumes(&[
+            (0.0, 0.0, 8.0),  // row 0, col 0 (above first)
+            (0.0, 0.0, -4.0), // row 1, col 0 (below second)
+            (0.0, 0.0, 0.0),  // filler to pad col 0
+            (0.0, 0.0, 0.0),  // filler
+            (0.0, 0.0, -6.0), // row 4, col 1 (below first)
+            (0.0, 0.0, 9.0),  // row 5, col 1 (above second)
+        ]);
+        let one_color = histogram(
+            &ordered,
+            "volume",
+            &time_scale(0, 40, 0.0, 10.0),
+            &price_scale(),
+            STYLE,
+        );
+        assert_eq!(
+            one_color,
+            Ok(vec![fill(
+                GREY,
+                &[
+                    [-0.25, 92.0, 1.0, 8.0],
+                    [0.0, 100.0, 1.0, 4.0],
+                    [0.75, 100.0, 1.0, 6.0],
+                    [1.0, 91.0, 1.0, 9.0],
+                ]
+            )]),
+            "tallest above-base and below-base bars stay in row order"
         );
     }
 }

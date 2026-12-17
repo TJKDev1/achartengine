@@ -337,4 +337,31 @@ mod tests {
             "an i64 key"
         );
     }
+
+    #[test]
+    fn columns_spacing_uses_merged_width_and_nonzero_pixel_origin() {
+        // Two distinct times in one pixel column: no neighbouring column pair, so `merged`
+        // narrows spacing from the full 100 px span to one pixel column (1 px).
+        let x = time_scale(0, 1_000, 0.0, 100.0);
+        let merged = super::Columns::in_view(&[Timestamp(1), Timestamp(2)], &x);
+        assert_eq!(
+            merged.rows(),
+            core::slice::from_ref(&(0..2)),
+            "one merged column"
+        );
+        assert!(
+            (merged.spacing() - 1.0).abs() < 1e-4,
+            "merged column spacing is one column width, got {}",
+            merged.spacing()
+        );
+
+        // Single row on a scale whose pixel span starts away from 0: spacing is max - min.
+        let shifted = time_scale(0, 1_000, 20.0, 120.0);
+        let single = super::Columns::in_view(&[Timestamp(500)], &shifted);
+        assert!(
+            (single.spacing() - 100.0).abs() < 1e-4,
+            "single column spacing is pixel width 100, got {}",
+            single.spacing()
+        );
+    }
 }

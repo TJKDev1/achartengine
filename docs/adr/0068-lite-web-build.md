@@ -517,7 +517,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 `scripts/check-web-size.sh` builds the package and fails CI when either is over its budget:
 
 - the lite `.wasm`, gzipped at level 9: 157,000 bytes (#527 amended #228's initial 120,000-byte
-  guess to the measured 149,502 bytes plus 5 % on macOS with `wasm-opt` 134, 342,455 bytes raw).
+  guess to the measured 149,279 bytes plus 5 % on macOS with `wasm-opt` 134, 342,335 bytes raw).
   Each later raise says why in its commit, as `check-wasm-size.sh` asks.
 - the lite JS, the wrapper and the glue bundled and minified with esbuild, leaving out the full
   chunk, then gzipped: 12,000 bytes, which leaves the website 48 KB of its 60 KB.
@@ -525,7 +525,7 @@ names by URL. The repo is public, so the tarball is too; nothing points people t
 The full `.wasm` and its chunk are reported, without a budget until the way up works.
 
 #527 brought the lite `.wasm` down from 237,866 bytes gzipped (600,629 raw) at `cef18bb` — and
-~241.8 KB after #531, #534 and #542 landed on `main` — to 149,502 bytes gzipped (342,455 raw)
+~241.8 KB after #531, #534 and #542 landed on `main` — to 149,279 bytes gzipped (342,335 raw)
 without adding dependencies or changing public APIs: replacing internal `BTreeMap` and `BTreeSet`
 tables with fixed token slots and sorted lists, dropping `core::num::dec2flt` and `flt2dec`,
 encoding `Settings` directly instead of pulling in `rmp`, replacing heavy `libm` trig, power, cube
@@ -535,7 +535,7 @@ and tuning `wasm-opt`.
 
 120,000 bytes isn't reachable on stable Rust without breaking public APIs or adding dependencies.
 In a `twiggy` audit of the tuned module, about 101 KB gzipped is the engine's own code across the
-ten crates compiled in (`achart-core` 22.3 KB, `achart-web` and package 19.6 KB, `achart-draw`
+eleven crates compiled in (`achart-core` 22.3 KB, `achart-web` and package 19.6 KB, `achart-draw`
 theme 17.7 KB, `achart-view` 17.6 KB, `achart-chart` 12.2 KB, series and indicators 5.8 KB,
 `achart-frontend-canvas` 2.0 KB, other `achart-draw` 1.9 KB, `achart-abi` 1.6 KB). The rest is
 `core` and `alloc` (`Vec`, `core::iter`, error `Display`, `u128` division), `dlmalloc` (2.9 KB),

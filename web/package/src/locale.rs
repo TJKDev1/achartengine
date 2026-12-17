@@ -153,8 +153,8 @@ fn seconds_of(seconds: f64) -> Result<i32, String> {
         })
 }
 
-/// Formats a JS `f64` for error messages without pulling `core::num::flt2dec` into the lite
-/// `.wasm` (#527).
+/// Formats a JS `f64` for error messages through `achart-view`'s formatter so the lite `.wasm`
+/// skips `core::num::flt2dec` (#527).
 pub(crate) fn js_number(value: f64) -> String {
     if value.is_nan() {
         return String::from("NaN");
@@ -167,11 +167,6 @@ pub(crate) fn js_number(value: f64) -> String {
         });
     }
     let abs = value.abs();
-    let sign = if value.is_sign_negative() && abs > 0.0 {
-        "-"
-    } else {
-        ""
-    };
     if abs.fract() == 0.0 && abs < 1e19 {
         #[expect(
             clippy::cast_possible_truncation,
@@ -179,32 +174,22 @@ pub(crate) fn js_number(value: f64) -> String {
             reason = "checked finite non-negative integer below 1e19 (< u64::MAX)"
         )]
         let whole = abs as u64;
-        return format!("{sign}{whole}");
+        return if value.is_sign_negative() && whole > 0 {
+            format!("-{whole}")
+        } else {
+            whole.to_string()
+        };
     }
-    if abs < 1e12 {
-        let scaled = (abs * 1_000_000.0).round();
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "abs < 1e12 so abs * 1e6 < 1e18 < u64::MAX"
-        )]
-        let units = scaled as u64;
-        let whole = units / 1_000_000;
-        let mut frac = units % 1_000_000;
-        if frac == 0 {
-            return format!("{sign}{whole}");
-        }
-        let mut out = format!("{sign}{whole}.");
-        let mut scale = 100_000;
-        while frac != 0 && scale > 0 {
-            let digit = u8::try_from(frac / scale).unwrap_or(0);
-            out.push(char::from(b'0' + digit));
-            frac %= scale;
-            scale /= 10;
-        }
-        return out;
-    }
-    format!("{sign}1e+19+")
+    let locale = Locale {
+        grouping: Grouping::None,
+        ..Locale::default()
+    };
+    #[expect(
+        clippy::default_trait_access,
+        reason = "NumberFormat isn't re-exported by achart-web; layering keeps achart-view out of this crate"
+    )]
+    let format = Default::default();
+    locale.number(Some(value), &format)
 }
 
 #[cfg(test)]

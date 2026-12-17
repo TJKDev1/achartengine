@@ -390,7 +390,7 @@ fn with_point(digits: &str, decimals: usize) -> String {
         out.push('0');
     }
     out.push_str(digits);
-    if decimals > 0 {
+    if decimals != 0 {
         out.insert(out.len() - decimals, '.');
     }
     out

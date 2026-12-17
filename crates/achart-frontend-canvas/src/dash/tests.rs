@@ -215,6 +215,8 @@ fn bounds_intersect() {
 fn wrapping_stays_within_one_repeat() {
     let cases = [
         (0.0, 0.0),
+        (5.5, 5.5),
+        (14.0, 0.0),
         (15.0, 1.0),
         (-1.0, 13.0),
         (-28.0, 0.0),
@@ -222,5 +224,21 @@ fn wrapping_stays_within_one_repeat() {
     ];
     for (value, wrapped) in cases {
         assert_eq!(wrap(value, 14.0), wrapped, "{value}");
+    }
+    assert_eq!(
+        wrap(1.5 * f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+        0.5 * f64::MIN_POSITIVE,
+        "smallest normal period"
+    );
+    for (value, period, case) in [
+        (f64::INFINITY, 14.0, "infinite value"),
+        (f64::NEG_INFINITY, 14.0, "neg infinite value"),
+        (f64::NAN, 14.0, "nan value"),
+        (1.0, 0.0, "zero period"),
+        (1.0, -14.0, "negative period"),
+        (1.0, f64::INFINITY, "infinite period"),
+        (1.0, f64::from_bits(1), "subnormal period"),
+    ] {
+        assert!(wrap(value, period).is_nan(), "{case}");
     }
 }

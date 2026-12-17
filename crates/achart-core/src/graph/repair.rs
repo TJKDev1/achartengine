@@ -34,7 +34,7 @@ pub(super) trait OpenRepair: fmt::Debug {
     fn set_saved(&mut self, history: SavedHistory);
     fn floored_history(&self, extra: &mut dyn FnMut(&[SavedEdit]) -> bool) -> SavedHistory;
     fn finish(
-        &self,
+        self: Box<Self>,
         extra: &mut dyn FnMut(&[SavedEdit]) -> bool,
     ) -> Option<(SavedHistory, SavedHistory)>;
 }
@@ -223,14 +223,14 @@ impl OpenRepair for Repair {
     }
 
     fn finish(
-        &self,
+        self: Box<Self>,
         extra: &mut dyn FnMut(&[SavedEdit]) -> bool,
     ) -> Option<(SavedHistory, SavedHistory)> {
         let history = self.floored(extra);
         if !self.made && history == self.saved {
             return None;
         }
-        Some((history, self.saved.clone()))
+        Some((history, self.saved))
     }
 }
 

@@ -82,15 +82,9 @@ impl Metrics {
         let xs = self.boundaries.iter().map(|boundary| boundary.x);
         let left = xs.clone().fold(first.x, f32::min);
         let right = xs.fold(first.x, f32::max);
-        // Branching instead of `f64::clamp` avoids keeping `f64::Display` (`flt2dec`) in the
+        // `max`/`min` instead of `f32::clamp` avoids keeping `f32::Display` (`flt2dec`) in the
         // lite `.wasm` for `clamp`'s panic message (#527).
-        let x = if x < left {
-            left
-        } else if x > right {
-            right
-        } else {
-            x
-        };
+        let x = x.max(left).min(right);
         self.boundaries
             .iter()
             .copied()

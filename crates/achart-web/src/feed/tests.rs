@@ -360,6 +360,7 @@ fn a_feed_is_a_journaled_source_whose_rows_are_all_live() {
     assert_eq!(node.outputs(), [FeedSchema::Bars.schema()], "its schema");
     assert!(node.journaled(), "its rows come from outside the graph");
     assert_eq!(node.live_window(), u64::MAX, "every row is live");
+    assert_eq!(format!("{node:?}"), "FeedNode", "debug name");
 }
 
 #[test]

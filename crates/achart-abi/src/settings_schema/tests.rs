@@ -1086,3 +1086,16 @@ fn check_static_keeps_labels_within_max_label_bytes() {
         Err("a group's label must be 1 to 256 bytes")
     );
 }
+
+#[test]
+fn f64_range_problem_formats_large_bounds_without_grouping() {
+    let problem = Problem::F64OutOfRange {
+        min: 1000.0,
+        max: 2500.5,
+    };
+    assert_eq!(
+        problem.to_string(),
+        "must be from 1000 to 2500.5",
+        "no thousands separators in range bounds"
+    );
+}

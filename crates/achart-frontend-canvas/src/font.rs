@@ -39,7 +39,7 @@ fn push_px(out: &mut String, size: f32) {
         clippy::cast_sign_loss,
         reason = "clamped to a non-negative integer range that fits in u64"
     )]
-    let units = if scaled.is_finite() && (0.0..=1e15).contains(&scaled) {
+    let units = if (0.0..=1e15).contains(&scaled) {
         scaled as u64
     } else {
         0
@@ -49,12 +49,13 @@ fn push_px(out: &mut String, size: f32) {
     push_u64(out, whole);
     if frac != 0 {
         out.push('.');
-        let mut scale = 1_000;
-        while frac != 0 && scale > 0 {
+        for scale in [1_000, 100, 10, 1] {
+            if frac == 0 {
+                break;
+            }
             let digit = u8::try_from(frac / scale).unwrap_or(0);
             out.push(char::from(b'0' + digit));
             frac %= scale;
-            scale /= 10;
         }
     }
 }
@@ -62,11 +63,9 @@ fn push_px(out: &mut String, size: f32) {
 fn push_u64(out: &mut String, mut value: u64) {
     let mut buf = [b'0'; 20];
     let mut len = 0;
-    loop {
-        if let Some(slot) = buf.get_mut(len) {
-            *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
-            len += 1;
-        }
+    for slot in &mut buf {
+        *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
+        len += 1;
         value /= 10;
         if value == 0 {
             break;
@@ -80,17 +79,14 @@ fn push_u64(out: &mut String, mut value: u64) {
 fn push_hex(out: &mut String, mut value: u32) {
     let mut buf = [b'0'; 8];
     let mut len = 0;
-    loop {
+    for slot in &mut buf {
         let nibble = u8::try_from(value & 0xf).unwrap_or(0);
-        let hex = if nibble < 10 {
+        *slot = if nibble < 10 {
             b'0' + nibble
         } else {
             b'a' + (nibble - 10)
         };
-        if let Some(slot) = buf.get_mut(len) {
-            *slot = hex;
-            len += 1;
-        }
+        len += 1;
         value >>= 4;
         if value == 0 {
             break;

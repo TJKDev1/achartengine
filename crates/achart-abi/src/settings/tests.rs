@@ -159,3 +159,16 @@ fn settings_codec_matches_rmp_across_all_widths() {
         "decoded settings must round-trip"
     );
 }
+
+#[test]
+fn decoding_accepts_32_bit_map_and_string_headers() {
+    // map32 (0xdf) with 1 entry, str32 (0xdb) key "k", str32 (0xdb) value "ok".
+    let bytes = [
+        0xdf, 0, 0, 0, 1, 0xdb, 0, 0, 0, 1, b'k', 0xdb, 0, 0, 0, 2, b'o', b'k',
+    ];
+    assert_eq!(
+        Settings::decode(&bytes),
+        Ok(Settings::new().with("k", "ok")),
+        "map32 and str32 headers decode"
+    );
+}

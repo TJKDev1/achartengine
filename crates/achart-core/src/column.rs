@@ -465,7 +465,7 @@ impl StrIndex {
         }
         let mask = self.slots.len() - 1;
         let mut slot = hash_slot(target, mask);
-        loop {
+        for _ in 0..self.slots.len() {
             let code = self.slots.get(slot).copied().flatten()?;
             if dictionary
                 .get(usize::try_from(code).ok()?)
@@ -475,6 +475,7 @@ impl StrIndex {
             }
             slot = (slot + 1) & mask;
         }
+        None
     }
 
     fn insert(&mut self, dictionary: &[String], code: u32) {
@@ -502,11 +503,15 @@ impl StrIndex {
         };
         let mask = self.slots.len() - 1;
         let mut slot = hash_slot(text, mask);
-        while self.slots.get(slot).copied().flatten().is_some() {
+        for _ in 0..self.slots.len() {
+            let Some(cell) = self.slots.get_mut(slot) else {
+                return;
+            };
+            if cell.is_none() {
+                *cell = Some(code);
+                return;
+            }
             slot = (slot + 1) & mask;
-        }
-        if let Some(cell) = self.slots.get_mut(slot) {
-            *cell = Some(code);
         }
     }
 }
@@ -815,5 +820,36 @@ mod tests {
     fn common_prefix_matches_nan_with_itself() {
         let nan = ColumnValues::F64(vec![f64::NAN, 1.0]);
         assert_eq!(nan.common_prefix(&nan.clone()), 2, "the same NaN");
+    }
+
+    #[test]
+    fn str_index_spreads_hashes_and_grows_at_half_load() {
+        let dictionary: Vec<String> = (0..10).map(|i| format!("sym-{i}")).collect();
+        let slots: Vec<usize> = dictionary
+            .iter()
+            .map(|name| super::hash_slot(name, 15))
+            .collect();
+        assert!(
+            slots.iter().any(|&slot| slot != 0) && slots.iter().any(|&slot| slot != 1),
+            "hash_slot spreads across buckets: {slots:?}"
+        );
+        let mut index = super::StrIndex::default();
+        for code in 0..8_u32 {
+            index.insert(&dictionary, code);
+        }
+        assert_eq!(index.slots.len(), 16, "8 entries fit in 16 slots");
+        index.insert(&dictionary, 8);
+        assert_eq!(
+            index.slots.len(),
+            32,
+            "9th entry doubles table at half load"
+        );
+        for (code, name) in dictionary.iter().take(9).enumerate() {
+            assert_eq!(
+                index.get(&dictionary, name),
+                u32::try_from(code).ok(),
+                "lookup {name}"
+            );
+        }
     }
 }

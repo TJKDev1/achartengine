@@ -136,7 +136,8 @@ impl LogScale {
     }
 }
 
-/// `10^x` to full `f64` precision without pulling `libm::pow` into the lite `.wasm` (#527).
+/// `10^x` to within 2 ULPs across the full finite `f64` range without pulling `libm::pow` into
+/// the lite `.wasm` (#527).
 fn pow10(x: f64) -> f64 {
     const EXP_COEFFS: [f64; 13] = [
         1.0 / 479_001_600.0,
@@ -153,11 +154,14 @@ fn pow10(x: f64) -> f64 {
         1.0,
         1.0,
     ];
-    // Cody-Waite split of ln(10) and ln(2) keeps cancellation error below 1 ULP for |x| <= 324.
+    // Cody-Waite split of ln(10) and ln(2) with 26-bit high parts, paired with a 26-bit
+    // Veltkamp split of `x` so `x_hi * LN10_HI` and `whole_f * LN2_HI` are exact.
     const LN10_HI: f64 = 2.302_585_065_364_837_6;
     const LN10_LO: f64 = 2.762_920_803_753_361_7e-8;
     const LN2_HI: f64 = 0.693_147_167_563_438_4;
     const LN2_LO: f64 = 1.299_650_689_388_988_9e-8;
+    // Clears the low 27 significand bits, leaving 26 significant bits in `x_hi`.
+    const HI_MASK: u64 = 0xffff_ffff_f800_0000;
     if x.is_nan() {
         return f64::NAN;
     }
@@ -174,18 +178,20 @@ fn pow10(x: f64) -> f64 {
     )]
     let whole = libm::round(power) as i32;
     let whole_f = f64::from(whole);
-    let frac = (x * LN10_HI - whole_f * LN2_HI) + (x * LN10_LO - whole_f * LN2_LO);
+    let x_hi = f64::from_bits(x.to_bits() & HI_MASK);
+    let x_lo = x - x_hi;
+    let frac =
+        (x_hi * LN10_HI - whole_f * LN2_HI) + (x_lo * LN10_HI + x * LN10_LO - whole_f * LN2_LO);
     let mut exp_frac = 0.0;
     for coeff in EXP_COEFFS {
         exp_frac = exp_frac * frac + coeff;
     }
-    if whole >= -1022 {
-        exp_frac * f64::from_bits(u64::try_from(whole + 1023).unwrap_or(0) << 52)
-    } else {
-        // Subnormal range (-1075..-1022): scale via 2^(whole + 54) * 2^-54.
-        let shifted = f64::from_bits(u64::try_from(whole + 1023 + 54).unwrap_or(0) << 52);
-        (exp_frac * shifted) * f64::from_bits((1023_u64 - 54) << 52)
-    }
+    // Split `2^whole = 2^half * 2^rest` so both factors are normal across subnormal outputs
+    // (`whole < -1022`) and near-max outputs (`whole == 1024`).
+    let half = whole / 2;
+    let rest = whole - half;
+    let pow2 = |exp: i32| f64::from_bits(u64::try_from(exp + 1023).unwrap_or(0) << 52);
+    (exp_frac * pow2(half)) * pow2(rest)
 }
 
 #[cfg(test)]
@@ -319,21 +325,43 @@ mod tests {
     }
 
     #[test]
-    fn pow10_handles_extremes_and_subnormals() {
+    fn pow10_handles_extremes_subnormals_and_non_integers() {
         assert!(super::pow10(f64::NAN).is_nan(), "nan");
-        assert_eq!(
-            super::pow10(400.0).to_bits(),
-            f64::INFINITY.to_bits(),
-            "overflow"
-        );
-        assert_eq!(
-            super::pow10(-400.0).to_bits(),
-            0.0_f64.to_bits(),
-            "underflow"
-        );
-        let sub = super::pow10(-315.0);
-        assert!((sub - 1e-315).abs() <= 1e-328, "subnormal {sub}");
-        let large = super::pow10(200.0);
-        assert!((large - 1e200).abs() <= 1e186, "large {large}");
+        for &over in &[308.3, 400.0, f64::INFINITY] {
+            assert_eq!(
+                super::pow10(over).to_bits(),
+                f64::INFINITY.to_bits(),
+                "overflow {over}"
+            );
+        }
+        for &under in &[-324.0, -400.0, f64::NEG_INFINITY] {
+            assert_eq!(
+                super::pow10(under).to_bits(),
+                0.0_f64.to_bits(),
+                "underflow {under}"
+            );
+        }
+        let cases = [
+            -323.3,
+            -315.0,
+            -307.123_456_789_012_3,
+            -1.5,
+            0.0,
+            core::f64::consts::LOG10_2,
+            200.123_456_789_012_35,
+            300.0,
+            308.15,
+            libm::log10(1.7e308),
+        ];
+        for x in cases {
+            let got = super::pow10(x);
+            let expected = libm::pow(10.0, x);
+            assert!(got.is_finite(), "pow10({x}) should be finite, got {got}");
+            let ulps = got.to_bits().abs_diff(expected.to_bits());
+            assert!(
+                ulps <= 3,
+                "pow10({x}) = {got}, expected {expected} ({ulps} ULPs)"
+            );
+        }
     }
 }

@@ -68,4 +68,25 @@ fn the_weight_and_size_lead() {
         "600 10.5px system-ui, sans-serif",
         "weight, then size in pixels"
     );
+    assert_eq!(
+        css_font(400, 12.25, &families(&["ui"])),
+        "400 12.25px system-ui, sans-serif",
+        "two fractional digits"
+    );
+    assert_eq!(
+        css_font(400, 12.0625, &families(&["ui"])),
+        "400 12.0625px system-ui, sans-serif",
+        "four fractional digits"
+    );
+    for (size, case) in [
+        (-4.0, "negative size"),
+        (f32::NAN, "nan size"),
+        (f32::INFINITY, "infinite size"),
+    ] {
+        assert_eq!(
+            css_font(400, size, &families(&["ui"])),
+            "400 0px system-ui, sans-serif",
+            "{case}"
+        );
+    }
 }

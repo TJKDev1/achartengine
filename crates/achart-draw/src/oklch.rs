@@ -11,7 +11,7 @@
 //! Ottosson's published 10-digit matrices miss by up to 4e-8. They run in `f64` with deterministic
 //! pure-Rust IEEE-754 arithmetic and `libm`, so every platform gets the same bits.
 
-use core::f64::consts::{LN_2, PI, SQRT_2};
+use core::f64::consts::{LN_2, PI};
 
 use crate::Color;
 
@@ -156,13 +156,11 @@ impl Oklab {
             };
         }
         let degrees = libm::atan2(self.b, self.a) * 180.0 / PI;
-        let hue = if degrees < 0.0 {
-            let shifted = degrees + 360.0;
-            if shifted >= 360.0 { 0.0 } else { shifted }
-        } else if degrees == 0.0 {
-            0.0
-        } else {
+        let hue = if degrees > 0.0 {
             degrees
+        } else {
+            let shifted = degrees + 360.0;
+            if shifted < 360.0 { shifted } else { 0.0 }
         };
         Oklch {
             lightness: self.lightness,
@@ -314,13 +312,49 @@ fn linear_from_byte(byte: u8) -> f64 {
 
 /// The sRGB channel for linear light, which is clamped to 0 to 1 first.
 fn byte_from_linear(linear: f64) -> u8 {
-    let c = linear.clamp(0.0, 1.0);
+    // `max(0.0)` maps `NaN` to `0.0` (unlike `f64::clamp`, which keeps `NaN`), so `NaN` never
+    // reaches `pow_unit`.
+    #[expect(
+        clippy::manual_clamp,
+        reason = "max(0.0).min(1.0) maps NaN to 0.0 instead of passing NaN through"
+    )]
+    let c = linear.max(0.0).min(1.0);
     let encoded = if c <= 0.003_130_8 {
         c * 12.92
     } else {
         1.055 * pow_unit(c, 1.0 / 2.4) - 0.055
     };
     byte_from_fraction(encoded)
+}
+
+/// Exact IEEE-754 remainder `|hue| mod 360` in `[0, 360)` for any finite `hue`.
+fn rem_deg360_pos(hue: f64) -> f64 {
+    // 360.0 == (45 << 47) * 2^-44, with IEEE-754 biased exponent 1023 + 8 = 1031.
+    const DEN: u64 = 45_u64 << 47;
+    const DEN_BIASED: i32 = 1031;
+    let mag = hue.abs();
+    if mag < 360.0 {
+        return mag;
+    }
+    let bits = mag.to_bits();
+    let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let mut rem = (bits & ((1_u64 << 52) - 1)) + (1_u64 << 52);
+    for _ in 0..(biased - DEN_BIASED) {
+        if rem >= DEN {
+            rem -= DEN;
+        }
+        rem <<= 1;
+    }
+    if rem >= DEN {
+        rem -= DEN;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "rem < DEN < 2^53 converts to f64 without loss"
+    )]
+    let rem_f = rem as f64;
+    // Scale by 2^-44 exactly.
+    rem_f * f64::from_bits(0x3d30_0000_0000_0000)
 }
 
 /// `(sin(hue), cos(hue))` for a finite angle in degrees, reduced directly in degrees to
@@ -347,21 +381,26 @@ fn sin_cos_deg(hue: f64) -> (f64, f64) {
         -0.5,
         1.0,
     ];
-    let wrapped = hue - libm::floor(hue / 360.0) * 360.0;
+    let wrapped = rem_deg360_pos(hue);
     #[expect(
         clippy::cast_possible_truncation,
-        reason = "wrapped is in [0, 360], so round(wrapped / 90) is in 0..=4"
+        reason = "wrapped is in [0, 360), so round(wrapped / 90) is in 0..=4"
     )]
     let quadrant = libm::round(wrapped / 90.0) as i32;
     let rad = (wrapped - f64::from(quadrant) * 90.0) * (PI / 180.0);
     let sq = rad * rad;
     let sin_val = rad * horner(sq, &SIN_COEFFS);
     let cos_val = horner(sq, &COS_COEFFS);
-    match quadrant & 3 {
+    let (sin_pos, cos_pos) = match quadrant & 3 {
         0 => (sin_val, cos_val),
         1 => (cos_val, -sin_val),
         2 => (-sin_val, -cos_val),
         _ => (-cos_val, sin_val),
+    };
+    if hue < 0.0 {
+        (-sin_pos, cos_pos)
+    } else {
+        (sin_pos, cos_pos)
     }
 }
 
@@ -374,34 +413,40 @@ fn horner(value: f64, coeffs: &[f64]) -> f64 {
     acc
 }
 
-/// Cube root to full `f64` precision via Halley's iteration, avoiding `libm::cbrt` + `libm::fma`.
+/// Cube root to full `f64` precision across all finite `f64` values via Halley's iteration,
+/// avoiding `libm::cbrt` + `libm::fma` (#527).
 fn cbrt(value: f64) -> f64 {
     if value == 0.0 || !value.is_finite() {
         return value;
     }
-    let sign = if value < 0.0 { -1.0 } else { 1.0 };
     let mag = value.abs();
     // Scale subnormals by 2^54 (cube root 2^18) before extracting the exponent.
-    let (scaled, undo) = if mag < f64::MIN_POSITIVE {
-        (
-            mag * f64::from_bits(0x4350_0000_0000_0000),
-            f64::from_bits(0x3ed0_0000_0000_0000),
-        )
-    } else {
-        (mag, 1.0)
-    };
-    let mut root = f64::from_bits(scaled.to_bits() / 3 + (682_u64 << 52));
+    let mut bits = mag.to_bits();
+    let mut exp_adjust = 0_i32;
+    if (bits >> 52) == 0 {
+        bits = (mag * f64::from_bits(0x4350_0000_0000_0000)).to_bits();
+        exp_adjust = -18;
+    }
+    let unbiased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0) - 1023;
+    let q = unbiased.div_euclid(3);
+    let r = unbiased.rem_euclid(3);
+    // Reduce to [1, 8) so Halley's step cannot overflow or underflow.
+    let norm_exp = u64::try_from(1023 + r).unwrap_or(1023);
+    let norm = f64::from_bits((norm_exp << 52) + (bits & ((1_u64 << 52) - 1)));
+    let mut root = f64::from_bits(norm.to_bits() / 3 + (682_u64 << 52));
     for _ in 0..4 {
         let cubed = root * root * root;
-        root *= (cubed + 2.0 * scaled) / (2.0 * cubed + scaled);
+        root *= (cubed + 2.0 * norm) / (2.0 * cubed + norm);
     }
-    sign * root * undo
+    let out_exp = u64::try_from(q + exp_adjust + 1023).unwrap_or(0);
+    (root * f64::from_bits(out_exp << 52)).copysign(value)
 }
 
 /// `base^exp` for positive `base` in `(0, 1]` and small positive `exp` (the sRGB transfer curve),
 /// avoiding `libm::pow` (#527).
 fn pow_unit(base: f64, exp: f64) -> f64 {
-    const LOG_COEFFS: [f64; 9] = [
+    const LOG_COEFFS: [f64; 10] = [
+        1.0 / 19.0,
         1.0 / 17.0,
         1.0 / 15.0,
         1.0 / 13.0,
@@ -427,15 +472,15 @@ fn pow_unit(base: f64, exp: f64) -> f64 {
         1.0,
         1.0,
     ];
-    // Split base = mantissa * 2^exponent with mantissa in [sqrt(0.5), sqrt(2)].
+    // Split base = mantissa * 2^exponent with mantissa in [0.75, 1.5).
     let bits = base.to_bits();
     let mut exponent = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0) - 1023;
-    let mut mantissa = f64::from_bits((bits & ((1_u64 << 52) - 1)) | (1023_u64 << 52));
-    if mantissa > SQRT_2 {
+    let mut mantissa = f64::from_bits((bits & ((1_u64 << 52) - 1)) + (1023_u64 << 52));
+    if (bits & (1_u64 << 51)) != 0 {
         mantissa *= 0.5;
         exponent += 1;
     }
-    // ln(mantissa) via 2u * sum(u^(2k)/(2k+1)) with |u| <= (sqrt(2)-1)/(sqrt(2)+1) < 0.1716.
+    // ln(mantissa) via 2u * sum(u^(2k)/(2k+1)) with |u| <= 0.2.
     let ratio = (mantissa - 1.0) / (mantissa + 1.0);
     let ln_mantissa = 2.0 * ratio * horner(ratio * ratio, &LOG_COEFFS);
     let power = exp * (f64::from(exponent) + ln_mantissa / LN_2);
@@ -455,10 +500,11 @@ fn pow_unit(base: f64, exp: f64) -> f64 {
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "the value is rounded and lies from 0 to 255"
+    clippy::manual_clamp,
+    reason = "the value is rounded and lies from 0 to 255, and max(0.0).min(1.0) maps NaN to 0.0"
 )]
 fn byte_from_fraction(fraction: f64) -> u8 {
-    libm::round(fraction.clamp(0.0, 1.0) * 255.0) as u8
+    libm::round(fraction.max(0.0).min(1.0) * 255.0) as u8
 }
 
 #[cfg(test)]

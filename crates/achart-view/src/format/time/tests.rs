@@ -311,3 +311,15 @@ fn offsets_use_the_locales_minus_sign_and_iso_separators() {
         assert_eq!(offset_text(&locale, offset), expected, "{offset} s");
     }
 }
+
+#[test]
+fn push_int_pads_zero_positive_and_negative_values() {
+    let format_int = |value: i64, width: usize| {
+        let mut out = alloc::string::String::new();
+        super::push_int(&mut out, value, width);
+        out
+    };
+    assert_eq!(format_int(0, 4), "0000", "zero padded to width");
+    assert_eq!(format_int(-5, 4), "-005", "negative counts its sign");
+    assert_eq!(format_int(2026, 4), "2026", "full width positive");
+}

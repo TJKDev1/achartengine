@@ -149,11 +149,9 @@ fn push_int(out: &mut String, value: i64, width: usize) {
     let mut digits = [b'0'; 20];
     let mut len = 0;
     let mut rem = value.unsigned_abs();
-    loop {
-        if let Some(slot) = digits.get_mut(len) {
-            *slot = b'0' + u8::try_from(rem % 10).unwrap_or(0);
-            len += 1;
-        }
+    for slot in &mut digits {
+        *slot = b'0' + u8::try_from(rem % 10).unwrap_or(0);
+        len += 1;
         rem /= 10;
         if rem == 0 {
             break;

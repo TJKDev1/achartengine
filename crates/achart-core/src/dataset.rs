@@ -638,13 +638,13 @@ pub(crate) fn splice_copy<T: Copy>(old: &mut Vec<T>, rows: Range<usize>, new: &[
     }
     let removed = rows.len();
     let tail_len = old_len - rows.end;
-    if new.len() > removed {
+    if new.len() >= removed {
         let extra = new.len() - removed;
         if let Some(&fill) = new.first() {
             old.resize(old_len + extra, fill);
         }
         old.copy_within(rows.end..old_len, rows.start + new.len());
-    } else if new.len() < removed {
+    } else {
         old.copy_within(rows.end..old_len, rows.start + new.len());
         old.truncate(rows.start + new.len() + tail_len);
     }
@@ -1151,6 +1151,21 @@ mod tests {
             };
             assert_eq!(Dataset::empty(&schema), None, "{case}");
         }
+    }
+
+    #[test]
+    fn splice_copy_ignores_invalid_ranges() {
+        let mut inverted = vec![1_u32, 2, 3];
+        #[expect(
+            clippy::reversed_empty_ranges,
+            reason = "testing the inverted-range guard"
+        )]
+        super::splice_copy(&mut inverted, 2..1, &[9]);
+        assert_eq!(inverted, [1, 2, 3], "inverted range is a no-op");
+
+        let mut past_end = vec![1_u32, 2, 3];
+        super::splice_copy(&mut past_end, 1..5, &[9]);
+        assert_eq!(past_end, [1, 2, 3], "range past end is a no-op");
     }
 }
 

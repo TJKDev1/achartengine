@@ -15,7 +15,7 @@ pub(crate) fn decompose_f64(value: f64) -> (u64, i32) {
     if biased == 0 {
         (frac, -1074)
     } else {
-        (frac | (1_u64 << 52), biased - 1023 - 52)
+        (frac + (1_u64 << 52), biased - 1023 - 52)
     }
 }
 
@@ -26,10 +26,11 @@ pub(crate) fn scale_pow10(mantissa: f64, exponent: i32) -> f64 {
     }
     let negative = mantissa.is_sign_negative();
     let signed = |mag: f64| if negative { -mag } else { mag };
-    if exponent > 400 {
+    // The widest finite span across IEEE-754 `f64` (`5e-324` to `1.8e308`) is ~632 decades.
+    if exponent >= 650 {
         return signed(f64::INFINITY);
     }
-    if exponent < -400 {
+    if exponent <= -650 {
         return signed(0.0);
     }
 
@@ -43,14 +44,16 @@ pub(crate) fn scale_pow10(mantissa: f64, exponent: i32) -> f64 {
     }
     let shift = e2_in + exponent;
 
-    let mut e2 = num.bit_len() - den.bit_len() + shift;
+    let mut e2 = i32::try_from(num.bit_len()).unwrap_or(0)
+        - i32::try_from(den.bit_len()).unwrap_or(0)
+        + shift;
     if cmp_shifted(&num, &den, shift - e2) == Ordering::Less {
         e2 -= 1;
     }
-    if e2 > 1024 {
+    if e2 >= 1025 {
         return signed(f64::INFINITY);
     }
-    if e2 < -1076 {
+    if e2 <= -1077 {
         return signed(0.0);
     }
 
@@ -73,22 +76,20 @@ pub(crate) fn scale_pow10(mantissa: f64, exponent: i32) -> f64 {
     signed(assemble_f64(q, q_shift))
 }
 
-fn assemble_f64(mut q: u64, mut q_shift: i32) -> f64 {
+fn assemble_f64(q: u64, mut q_shift: i32) -> f64 {
     if q == 0 {
         return 0.0;
     }
     if q == (1_u64 << 53) {
-        q >>= 1;
         q_shift += 1;
-    }
-    if q_shift == -1074 && q < (1_u64 << 52) {
+    } else if q < (1_u64 << 52) {
         return f64::from_bits(q);
     }
     let biased = q_shift + 52 + 1023;
     if biased >= 2047 {
         return f64::INFINITY;
     }
-    let bits = (u64::try_from(biased).unwrap_or(2047) << 52) | (q & ((1_u64 << 52) - 1));
+    let bits = (u64::try_from(biased).unwrap_or(2047) << 52) + (q & ((1_u64 << 52) - 1));
     f64::from_bits(bits)
 }
 
@@ -116,16 +117,23 @@ struct Dragon {
 /// Shortest decimal representation of a finite positive `abs`, as `(digits, exp10)` where
 /// `digits` are ASCII digits `'0'..='9'` with no leading or trailing zeros and `abs` is the
 /// nearest `f64` to `digits * 10^exp10` (Dragon4, Steele & White 1990).
+///
+/// Non-positive or non-finite inputs return `([b'0'], 0)`.
 pub(crate) fn shortest_digits(abs: f64) -> (Vec<u8>, i32) {
+    if abs <= 0.0 || !abs.is_finite() {
+        return (vec![b'0'], 0);
+    }
     let (m, e2) = decompose_f64(abs);
     let even = (m & 1) == 0;
-    let low_boundary = m == (1_u64 << 52) && e2 > -1074;
+    // Normal powers of two above `f64::MIN_POSITIVE` (`e2 == -1074`) have a half-width lower
+    // interval because the exponent steps down below them.
+    let low_boundary = m == (1_u64 << 52) && e2 >= -1073;
     let shift: u32 = if low_boundary { 2 } else { 1 };
 
     let mut state = Dragon {
         r: BigUint::from_u64(m << shift),
         s: BigUint::from_u64(1_u64 << shift),
-        m_plus: BigUint::from_u64(1_u64 << (shift - 1)),
+        m_plus: BigUint::from_u64(u64::from(shift)),
         m_minus: BigUint::from_u64(1),
         even,
     };
@@ -142,7 +150,7 @@ pub(crate) fn shortest_digits(abs: f64) -> (Vec<u8>, i32) {
         clippy::cast_possible_truncation,
         reason = "log10 of a positive finite f64 lies within -324..309"
     )]
-    let mut k = libm::floor(libm::log10(abs)) as i32 - 1;
+    let mut k = (libm::floor(libm::log10(abs)) as i32).clamp(-325, 310);
     if k >= 0 {
         state.s.mul_pow10(k.unsigned_abs());
     } else {
@@ -151,7 +159,10 @@ pub(crate) fn shortest_digits(abs: f64) -> (Vec<u8>, i32) {
         state.m_plus.mul_pow10(up);
         state.m_minus.mul_pow10(up);
     }
-    while state.high_reached() {
+    for _ in 0..4 {
+        if !state.high_reached() {
+            break;
+        }
         state.s.mul_u32(10);
         k += 1;
     }
@@ -173,13 +184,17 @@ impl Dragon {
     }
 
     fn extract_digits(&mut self, mut k: i32, digits: &mut Vec<u8>) -> i32 {
-        loop {
+        // Every IEEE-754 `f64` has a shortest decimal representation of at most 17 digits.
+        for _ in 0..20 {
             k -= 1;
             self.r.mul_u32(10);
             self.m_plus.mul_u32(10);
             self.m_minus.mul_u32(10);
             let mut digit: u8 = 0;
-            while self.r.cmp(&self.s) != Ordering::Less {
+            for _ in 0..9 {
+                if self.r.cmp(&self.s) == Ordering::Less {
+                    break;
+                }
                 self.r.sub_assign(&self.s);
                 digit += 1;
             }
@@ -211,14 +226,13 @@ impl Dragon {
                 }
             }
         }
+        k
     }
 }
 
 /// Formats a finite positive `abs` in shortest scientific notation, using `decimal_separator`.
+/// Non-positive or non-finite inputs format as `"0e0"`.
 pub(crate) fn format_scientific(abs: f64, decimal_separator: char) -> String {
-    if abs == 0.0 {
-        return String::from("0e0");
-    }
     let (digits, exp10) = shortest_digits(abs);
     let lead_exp = exp10 + i32::try_from(digits.len()).unwrap_or(1) - 1;
     let mut out = String::with_capacity(digits.len() + 8);
@@ -241,9 +255,10 @@ pub(crate) fn format_scientific(abs: f64, decimal_separator: char) -> String {
 
 /// Finite non-negative `abs` rounded to a multiple of `10^-decimals`, as the digits of that
 /// multiple. Ties on the exact binary value round away from zero; decimals past the shortest
-/// decimal representation pad with zeros instead of exposing binary noise.
+/// decimal representation pad with zeros instead of exposing binary noise. Non-positive or
+/// non-finite inputs return `"0"`.
 pub(crate) fn round_decimal_digits(abs: f64, decimals: i32) -> String {
-    if abs == 0.0 {
+    if abs <= 0.0 || !abs.is_finite() || decimals <= -310 {
         return String::from("0");
     }
     let (digits, exp10) = shortest_digits(abs);
@@ -257,11 +272,6 @@ pub(crate) fn round_decimal_digits(abs: f64, decimals: i32) -> String {
             out.push('0');
         }
         return out;
-    }
-
-    let leading_exp = i64::from(exp10) + i64::try_from(digits.len()).unwrap_or(1) - 1;
-    if leading_exp + i64::from(decimals) < -1 {
-        return String::from("0");
     }
 
     let (m, e2) = decompose_f64(abs);
@@ -288,6 +298,7 @@ pub(crate) fn round_decimal_digits(abs: f64, decimals: i32) -> String {
 }
 
 /// Little-endian base-`2^32` unsigned integer for exact binary/decimal conversions.
+/// Kept separate from `achart-draw`'s `BigUint` because crate layering prevents sharing it.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct BigUint {
     limbs: Vec<u32>,
@@ -308,18 +319,18 @@ impl BigUint {
     }
 
     fn trim(&mut self) {
-        while self.limbs.last() == Some(&0) {
+        while let Some(&0) = self.limbs.last() {
             self.limbs.pop();
         }
     }
 
-    pub(crate) fn bit_len(&self) -> i32 {
+    pub(crate) fn bit_len(&self) -> u32 {
         let Some(&top) = self.limbs.last() else {
             return 0;
         };
         let top_bits = 32 - top.leading_zeros();
-        let lower_bits = (self.limbs.len() - 1) * 32;
-        i32::try_from(lower_bits + usize::try_from(top_bits).unwrap_or(0)).unwrap_or(i32::MAX)
+        let lower_bits = u32::try_from(self.limbs.len() - 1).unwrap_or(0) * 32;
+        lower_bits + top_bits
     }
 
     pub(crate) fn mul_u32(&mut self, factor: u32) {
@@ -338,15 +349,9 @@ impl BigUint {
         }
     }
 
-    pub(crate) fn mul_pow5(&mut self, mut exp: u32) {
-        // 5^13 = 1,220,703,125 fits in a u32, reducing passes by 13x.
-        while exp >= 13 {
-            self.mul_u32(1_220_703_125);
-            exp -= 13;
-        }
-        while exp > 0 {
+    pub(crate) fn mul_pow5(&mut self, exp: u32) {
+        for _ in 0..exp {
             self.mul_u32(5);
-            exp -= 1;
         }
     }
 
@@ -389,7 +394,7 @@ impl BigUint {
     }
 
     pub(crate) fn shl_assign(&mut self, bits: u32) {
-        if self.limbs.is_empty() || bits == 0 {
+        if self.limbs.is_empty() {
             return;
         }
         let word_shift = usize::try_from(bits / 32).unwrap_or(0);
@@ -398,7 +403,7 @@ impl BigUint {
             let mut carry: u32 = 0;
             for limb in &mut self.limbs {
                 let next = *limb >> (32 - bit_shift);
-                *limb = (*limb << bit_shift) | carry;
+                *limb = (*limb << bit_shift) + carry;
                 carry = next;
             }
             if carry != 0 {
@@ -441,31 +446,33 @@ impl BigUint {
     pub(crate) fn to_u64(&self) -> u64 {
         let lo = u64::from(self.limbs.first().copied().unwrap_or(0));
         let hi = u64::from(self.limbs.get(1).copied().unwrap_or(0));
-        lo | (hi << 32)
+        lo + (hi << 32)
     }
 
     fn shr1(&mut self) {
         let mut carry: u32 = 0;
         for limb in self.limbs.iter_mut().rev() {
             let next = *limb & 1;
-            *limb = (*limb >> 1) | (carry << 31);
+            *limb = (*limb >> 1) + (carry << 31);
             carry = next;
         }
         self.trim();
     }
 
     pub(crate) fn div_rem(&self, den: &Self) -> (Self, Self) {
-        let diff = self.bit_len() - den.bit_len();
-        if diff < 0 {
+        let Some(diff) = self.bit_len().checked_sub(den.bit_len()) else {
+            return (Self::from_u64(0), self.clone());
+        };
+        if diff >= 2048 {
             return (Self::from_u64(0), self.clone());
         }
         let mut rem = self.clone();
         let mut shifted_den = den.clone();
-        shifted_den.shl_assign(diff.unsigned_abs());
+        shifted_den.shl_assign(diff);
         let mut q = Self {
-            limbs: vec![0_u32; usize::try_from(diff.unsigned_abs() / 32).unwrap_or(0) + 1],
+            limbs: vec![0_u32; usize::try_from(diff / 32).unwrap_or(0) + 1],
         };
-        for bit in (0..=diff.unsigned_abs()).rev() {
+        for bit in (0..=diff).rev() {
             if rem.cmp(&shifted_den) != Ordering::Less {
                 rem.sub_assign(&shifted_den);
                 let word = usize::try_from(bit / 32).unwrap_or(0);
@@ -483,7 +490,7 @@ impl BigUint {
         let div = u64::from(divisor);
         let mut rem: u64 = 0;
         for limb in self.limbs.iter_mut().rev() {
-            let cur = (rem << 32) | u64::from(*limb);
+            let cur = (rem << 32) + u64::from(*limb);
             #[expect(clippy::cast_possible_truncation, reason = "quotient fits in u32")]
             {
                 *limb = (cur / div) as u32;
@@ -506,7 +513,11 @@ impl BigUint {
         }
         let mut copy = self.clone();
         let mut chunks = Vec::new();
-        while !copy.limbs.is_empty() {
+        // `f64::MAX` has 309 decimal digits, at most 35 base-10^9 chunks.
+        for _ in 0..40 {
+            if copy.limbs.is_empty() {
+                break;
+            }
             chunks.push(copy.div_rem_u32(1_000_000_000));
         }
         let mut out = String::with_capacity(chunks.len() * 9);
@@ -530,11 +541,9 @@ impl BigUint {
 fn push_u32(out: &mut String, mut value: u32) {
     let mut buf = [b'0'; 10];
     let mut len = 0;
-    loop {
-        if let Some(slot) = buf.get_mut(len) {
-            *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
-            len += 1;
-        }
+    for slot in &mut buf {
+        *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
+        len += 1;
         value /= 10;
         if value == 0 {
             break;
@@ -560,30 +569,55 @@ fn push_nine_digits(out: &mut String, mut value: u32) {
 mod tests {
     use super::*;
 
+    fn shortest_text(value: f64) -> String {
+        let (digits, exp10) = shortest_digits(value);
+        alloc::format!(
+            "{}e{exp10}",
+            core::str::from_utf8(&digits).expect("ascii digits")
+        )
+    }
+
     #[test]
-    fn shortest_digits_match_ieee_boundaries_and_subnormals() {
-        for &value in &[
-            f64::MIN_POSITIVE,
-            f64::from_bits(1),
-            1e-300,
-            0.1,
-            0.2,
-            0.3,
-            0.115,
-            1.005,
-            1.0,
-            2.0,
-            4.0,
-            1234.5678,
-            1e15,
-            1e23,
-            f64::MAX,
-        ] {
-            let (digits, exp10) = shortest_digits(value);
-            let text = alloc::format!(
-                "{}e{exp10}",
-                core::str::from_utf8(&digits).expect("ascii digits")
-            );
+    fn shortest_digits_match_exact_shortest_decimal_and_guards() {
+        assert_eq!(shortest_digits(0.0), (vec![b'0'], 0), "zero");
+        assert_eq!(shortest_digits(-1.0), (vec![b'0'], 0), "negative");
+        assert_eq!(shortest_digits(f64::INFINITY), (vec![b'0'], 0), "inf");
+        assert_eq!(shortest_digits(f64::NAN), (vec![b'0'], 0), "nan");
+
+        // Exact shortest outputs covering power-of-two boundaries, odd/even significands,
+        // Dragon4 `(true, true)` ties (even and odd digits), subnormals, and extremes.
+        let exact_cases: [(f64, &str); 21] = [
+            (f64::from_bits(1), "5e-324"),
+            (f64::MIN_POSITIVE, "22250738585072014e-324"),
+            (2.0 * f64::MIN_POSITIVE, "4450147717014403e-323"),
+            (libm::ldexp(1.0, -1019), "17800590868057611e-323"),
+            (1e-300, "1e-300"),
+            (0.1, "1e-1"),
+            (0.2, "2e-1"),
+            (0.3, "3e-1"),
+            (0.115, "115e-3"),
+            (1.005, "1005e-3"),
+            (1.0, "1e0"),
+            (2.0, "2e0"),
+            (4.0, "4e0"),
+            (1234.5678, "12345678e-4"),
+            (
+                f64::from_bits(0x4310_0000_0000_0001),
+                "11258999068426242e-1",
+            ),
+            (
+                f64::from_bits(0x4310_0000_0000_0003),
+                "11258999068426248e-1",
+            ),
+            (f64::from_bits(0x4350_0000_0000_0001), "18014398509481988e0"),
+            (f64::from_bits(0x4370_0000_0000_0010), "720575940379282e2"),
+            (1e15, "1e15"),
+            (1e23, "1e23"),
+            (f64::MAX, "17976931348623157e292"),
+        ];
+        for (value, expected) in exact_cases {
+            let text = shortest_text(value);
+            assert_eq!(text, expected, "exact shortest for {value}");
             let parsed: f64 = text.parse().expect("valid decimal");
             assert_eq!(
                 parsed.to_bits(),
@@ -594,8 +628,11 @@ mod tests {
     }
 
     #[test]
-    fn scientific_formats_zero_and_exponents() {
+    fn scientific_formats_zero_guards_and_exponents() {
         assert_eq!(format_scientific(0.0, '.'), "0e0", "zero");
+        assert_eq!(format_scientific(-5.0, '.'), "0e0", "negative");
+        assert_eq!(format_scientific(f64::INFINITY, '.'), "0e0", "inf");
+        assert_eq!(format_scientific(f64::NAN, '.'), "0e0", "nan");
         assert_eq!(format_scientific(1.0, '.'), "1e0", "one");
         assert_eq!(format_scientific(1.5e15, ','), "1,5e15", "comma separator");
         assert_eq!(format_scientific(1.5e-12, '.'), "1.5e-12", "negative exp");
@@ -604,15 +641,28 @@ mod tests {
     #[test]
     fn round_decimal_digits_handles_zeros_ties_and_large_numbers() {
         assert_eq!(round_decimal_digits(0.0, 2), "0", "zero");
+        assert_eq!(round_decimal_digits(-1.0, 2), "0", "negative");
+        assert_eq!(round_decimal_digits(f64::INFINITY, 2), "0", "inf");
+        assert_eq!(round_decimal_digits(f64::NAN, 2), "0", "nan");
+        assert_eq!(round_decimal_digits(1.0, -310), "0", "underflow decimals");
         assert_eq!(round_decimal_digits(0.1, 4), "1000", "padded zeros");
+        assert_eq!(round_decimal_digits(0.2, 0), "0", "diff < 0 rounds to zero");
+        assert_eq!(round_decimal_digits(1.6, 0), "2", "diff == 0 rounds up");
         assert_eq!(round_decimal_digits(0.001, 1), "0", "below half");
         assert_eq!(round_decimal_digits(0.125, 2), "13", "half rounds up");
         assert_eq!(round_decimal_digits(1.005, 2), "100", "binary below half");
         assert_eq!(round_decimal_digits(0.115, 2), "12", "binary above half");
+        // Fractional values force the BigUint path and exercise `to_decimal_string` /
+        // `push_nine_digits` across multiple 9-digit chunks with leading zeros.
         assert_eq!(
-            round_decimal_digits(123_456_789_012.0, 0),
-            "123456789012",
-            "multi-chunk integer"
+            round_decimal_digits(1_000_000_001.25, 0),
+            "1000000001",
+            "nine-digit chunk with leading zeros"
+        );
+        assert_eq!(
+            round_decimal_digits(123_456_789_012.75, 0),
+            "123456789013",
+            "multi-chunk rounded up"
         );
         assert_eq!(round_decimal_digits(150.0, -2), "2", "negative decimals");
     }
@@ -622,14 +672,25 @@ mod tests {
         assert_eq!(scale_pow10(0.0, 10).to_bits(), 0.0_f64.to_bits(), "zero");
         assert!(scale_pow10(f64::NAN, 2).is_nan(), "nan");
         assert_eq!(
-            scale_pow10(-2.5, 500).to_bits(),
+            scale_pow10(-2.5, 650).to_bits(),
             f64::NEG_INFINITY.to_bits(),
             "overflow"
         );
         assert_eq!(
-            scale_pow10(2.5, -500).to_bits(),
+            scale_pow10(2.5, -650).to_bits(),
             0.0_f64.to_bits(),
             "underflow"
+        );
+        // Valid exponents beyond ±400 scale subnormals up and large values down cleanly.
+        assert_eq!(
+            scale_pow10(f64::from_bits(1), 401).to_bits(),
+            4.940_656_458_412_466e77_f64.to_bits(),
+            "subnormal scaled up past 400 decades"
+        );
+        assert_eq!(
+            scale_pow10(1e308, -401).to_bits(),
+            1.000_000_000_000_000_1e-93_f64.to_bits(),
+            "large value scaled down past 400 decades"
         );
         assert_eq!(
             scale_pow10(1.0, -324).to_bits(),
@@ -642,9 +703,72 @@ mod tests {
             "smallest positive subnormal"
         );
         assert_eq!(
+            scale_pow10(1.0, 0).to_bits(),
+            1.0_f64.to_bits(),
+            "power of two exact"
+        );
+        assert_eq!(
             scale_pow10(1.25, 3).to_bits(),
             1250.0_f64.to_bits(),
             "exact scaling"
         );
+        assert_eq!(
+            scale_pow10(1.5, 20).to_bits(),
+            1.5e20_f64.to_bits(),
+            "positive shift"
+        );
+        assert_eq!(
+            scale_pow10(3.0, -10).to_bits(),
+            3e-10_f64.to_bits(),
+            "negative shift"
+        );
+    }
+
+    #[test]
+    fn scale_pow10_rounds_ties_to_even_and_carries_out() {
+        // Exact halfway ties on `m * 10^1`: low 2 bits of `m * 5` are `10` (halfway).
+        let even_tie = f64::from_bits(0x3ff0_0000_0000_0002);
+        assert_eq!(
+            scale_pow10(even_tie, 1).to_bits(),
+            (even_tie * 10.0).to_bits(),
+            "exact tie rounds to even (stays)"
+        );
+        let odd_tie = f64::from_bits(0x3ff0_0000_0000_0006);
+        assert_eq!(
+            scale_pow10(odd_tie, 1).to_bits(),
+            (odd_tie * 10.0).to_bits(),
+            "exact tie rounds to even (increments)"
+        );
+        // Carry-out from `q == (1 << 53)`: `1e-6_f64` lies 0.41 ULP below `10^-6`, so
+        // `1e-6_f64 * 10^6` has `q = (1 << 53) - 1` and rounds up to `1 << 53` -> `1.0`.
+        assert_eq!(
+            scale_pow10(1e-6, 6).to_bits(),
+            1.0_f64.to_bits(),
+            "carry-out from q == 1 << 53"
+        );
+    }
+
+    #[test]
+    fn big_uint_primitives_handle_carries_shifts_and_division() {
+        assert_eq!(BigUint::from_u64(0).bit_len(), 0, "zero bit_len");
+        assert_eq!(BigUint::from_u64(1).bit_len(), 1, "one bit_len");
+        assert_eq!(
+            BigUint::from_u64(1_u64 << 32).bit_len(),
+            33,
+            "two-limb bit_len"
+        );
+
+        let mut carry_test = BigUint::from_u64(u64::from(u32::MAX));
+        carry_test.add_u32(1);
+        assert_eq!(carry_test.to_u64(), 1_u64 << 32, "add_u32 limb carry");
+
+        let mut zero = BigUint::from_u64(0);
+        zero.shl_assign(64);
+        assert_eq!(zero.bit_len(), 0, "shifting zero stays zero");
+
+        let (q1, r1) = BigUint::from_u64(6).div_rem(&BigUint::from_u64(4));
+        assert_eq!((q1.to_u64(), r1.to_u64()), (1, 2), "div_rem diff == 0");
+        let (q2, r2) = BigUint::from_u64(3).div_rem(&BigUint::from_u64(4));
+        assert_eq!((q2.to_u64(), r2.to_u64()), (0, 3), "div_rem diff < 0");
     }
 }

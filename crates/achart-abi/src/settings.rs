@@ -215,7 +215,7 @@ fn pack_map_len(out: &mut Vec<u8>, len: usize) -> Result<(), TooLarge> {
     if let Ok(small) = u8::try_from(len)
         && small <= 15
     {
-        out.push(0x80 | small);
+        out.push(0x80 + small);
     } else if let Ok(mid) = u16::try_from(len) {
         out.push(0xde);
         out.extend_from_slice(&mid.to_be_bytes());
@@ -230,7 +230,7 @@ fn pack_str(out: &mut Vec<u8>, text: &str) -> Result<(), TooLarge> {
     let len = u32::try_from(text.len()).map_err(|_overflow| TooLarge)?;
     if let Ok(small) = u8::try_from(len) {
         if small <= 31 {
-            out.push(0xa0 | small);
+            out.push(0xa0 + small);
         } else {
             out.push(0xd9);
             out.push(small);
@@ -247,40 +247,38 @@ fn pack_str(out: &mut Vec<u8>, text: &str) -> Result<(), TooLarge> {
 }
 
 fn pack_int(out: &mut Vec<u8>, value: i64) {
-    if (-32..0).contains(&value) {
-        out.push(i8::try_from(value).unwrap_or(-1).cast_unsigned());
-    } else if let Ok(byte) = i8::try_from(value)
-        && byte < 0
-    {
-        out.extend_from_slice(&[0xd0, byte.cast_unsigned()]);
-    } else if let Ok(short) = i16::try_from(value)
-        && short < 0
-    {
+    if value >= 0 {
+        if let Ok(byte) = u8::try_from(value) {
+            if byte < 128 {
+                out.push(byte);
+            } else {
+                out.extend_from_slice(&[0xcc, byte]);
+            }
+        } else if let Ok(short) = u16::try_from(value) {
+            out.push(0xcd);
+            out.extend_from_slice(&short.to_be_bytes());
+        } else if let Ok(word) = u32::try_from(value) {
+            out.push(0xce);
+            out.extend_from_slice(&word.to_be_bytes());
+        } else {
+            out.push(0xcf);
+            out.extend_from_slice(&value.cast_unsigned().to_be_bytes());
+        }
+    } else if let Ok(byte) = i8::try_from(value) {
+        if byte >= -32 {
+            out.push(byte.cast_unsigned());
+        } else {
+            out.extend_from_slice(&[0xd0, byte.cast_unsigned()]);
+        }
+    } else if let Ok(short) = i16::try_from(value) {
         out.push(0xd1);
         out.extend_from_slice(&short.to_be_bytes());
-    } else if let Ok(word) = i32::try_from(value)
-        && word < 0
-    {
+    } else if let Ok(word) = i32::try_from(value) {
         out.push(0xd2);
         out.extend_from_slice(&word.to_be_bytes());
-    } else if value < 0 {
+    } else {
         out.push(0xd3);
         out.extend_from_slice(&value.to_be_bytes());
-    } else if let Ok(byte) = u8::try_from(value) {
-        if byte < 128 {
-            out.push(byte);
-        } else {
-            out.extend_from_slice(&[0xcc, byte]);
-        }
-    } else if let Ok(short) = u16::try_from(value) {
-        out.push(0xcd);
-        out.extend_from_slice(&short.to_be_bytes());
-    } else if let Ok(word) = u32::try_from(value) {
-        out.push(0xce);
-        out.extend_from_slice(&word.to_be_bytes());
-    } else {
-        out.push(0xcf);
-        out.extend_from_slice(&value.cast_unsigned().to_be_bytes());
     }
 }
 

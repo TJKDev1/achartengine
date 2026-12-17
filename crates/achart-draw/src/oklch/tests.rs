@@ -1,4 +1,7 @@
-use super::{MAX_SEARCHED_CHROMA, Oklab, Oklch, fits, largest_fitting_chroma};
+use super::{
+    MAX_SEARCHED_CHROMA, Oklab, Oklch, byte_from_linear, cbrt, fits, largest_fitting_chroma,
+    pow_unit, rem_deg360_pos, sin_cos_deg,
+};
 use crate::Color;
 
 /// Checks that `measured` lies within `tolerance` of `expected`.
@@ -354,4 +357,164 @@ fn in_srgb_is_from_oklch_before_rounding() {
         1e-12,
         "a colour inside sRGB keeps its chroma",
     );
+}
+
+#[test]
+fn oklab_to_oklch_normalizes_negative_zero_and_tiny_negative_hue() {
+    let neg_zero = Oklab {
+        lightness: 0.5,
+        a: 0.1,
+        b: -0.0,
+        alpha: 1.0,
+    }
+    .to_oklch();
+    assert_eq!(neg_zero.hue.to_bits(), 0, "negative zero becomes +0");
+
+    let tiny_neg = Oklab {
+        lightness: 0.5,
+        a: 0.1,
+        b: -1e-25,
+        alpha: 1.0,
+    }
+    .to_oklch();
+    assert_eq!(
+        tiny_neg.hue.to_bits(),
+        0,
+        "underflowing negative angle wraps to 0"
+    );
+}
+
+#[test]
+fn byte_from_linear_guards_nan_and_out_of_range() {
+    assert_eq!(byte_from_linear(f64::NAN), 0, "nan");
+    assert_eq!(byte_from_linear(-0.5), 0, "below zero");
+    assert_eq!(byte_from_linear(2.0), 255, "above one");
+}
+
+#[test]
+fn sin_cos_deg_matches_libm_and_handles_huge_hues() {
+    let (s0, c0) = sin_cos_deg(0.0);
+    assert_eq!(s0.to_bits(), 0, "sin(0) is +0");
+    assert_near(c0, 1.0, 1e-15, "cos(0)");
+
+    assert_eq!(rem_deg360_pos(360.0).to_bits(), 0, "360 mod 360 is 0");
+    assert_near(rem_deg360_pos(720.5), 0.5, 0.0, "720.5 mod 360");
+
+    for &deg in &[
+        -765.0, -405.0, -360.0, -315.0, -135.0, -45.0, -44.5, 44.5, 45.0, 90.0, 134.5, 180.0,
+        224.5, 270.0, 314.5, 360.0, 404.5, 765.0,
+    ] {
+        let (got_s, got_c) = sin_cos_deg(deg);
+        let rad = deg * (core::f64::consts::PI / 180.0);
+        let (ref_s, ref_c) = libm::sincos(rad);
+        assert_near(got_s, ref_s, 1e-14, &alloc::format!("sin({deg})"));
+        assert_near(got_c, ref_c, 1e-14, &alloc::format!("cos({deg})"));
+    }
+
+    // Large finite hues reduce cleanly in [0, 360) without NaN or catastrophic cancellation.
+    for &huge in &[9.999_999_999_999_996e29, 1e30, f64::MAX, -f64::MAX] {
+        let wrapped = rem_deg360_pos(huge);
+        assert!(
+            wrapped.is_finite() && (0.0..360.0).contains(&wrapped),
+            "wrapped({huge}) = {wrapped}"
+        );
+        let (s, c) = sin_cos_deg(huge);
+        assert!(s.is_finite() && c.is_finite(), "sin_cos({huge}) finite");
+        assert_near(s * s + c * c, 1.0, 1e-14, &alloc::format!("unit({huge})"));
+
+        let lab = Oklch {
+            lightness: 0.6,
+            chroma: 0.15,
+            hue: huge,
+            alpha: 1.0,
+        }
+        .to_oklab();
+        assert!(
+            lab.a.is_finite() && lab.b.is_finite(),
+            "oklab finite for {huge}"
+        );
+    }
+
+    // Exact mod-360 value for 2^56 (64-bit integer multiple of 8): 2^56 % 360 == 256.
+    assert_near(
+        rem_deg360_pos(libm::ldexp(1.0, 56)),
+        256.0,
+        0.0,
+        "2^56 mod 360",
+    );
+}
+
+#[test]
+fn cbrt_matches_libm_across_signs_subnormals_and_extremes() {
+    assert_eq!(cbrt(0.0).to_bits(), 0.0_f64.to_bits(), "+0");
+    assert_eq!(cbrt(-0.0).to_bits(), (-0.0_f64).to_bits(), "-0");
+    assert!(cbrt(f64::NAN).is_nan(), "nan");
+    assert_eq!(
+        cbrt(f64::INFINITY).to_bits(),
+        f64::INFINITY.to_bits(),
+        "+inf"
+    );
+    assert_eq!(
+        cbrt(f64::NEG_INFINITY).to_bits(),
+        f64::NEG_INFINITY.to_bits(),
+        "-inf"
+    );
+
+    for &value in &[
+        f64::from_bits(1),
+        -f64::from_bits(1),
+        f64::MIN_POSITIVE * 0.5,
+        f64::MIN_POSITIVE,
+        -8.0,
+        -27.0,
+        0.125,
+        1.0,
+        2.0,
+        4.0,
+        7.5,
+        27.0,
+        1e200,
+        f64::MAX,
+        -f64::MAX,
+    ] {
+        let got = cbrt(value);
+        let expected = libm::cbrt(value);
+        assert!(got.is_finite(), "cbrt({value}) finite");
+        assert_eq!(
+            got.is_sign_negative(),
+            expected.is_sign_negative(),
+            "sign of cbrt({value})"
+        );
+        let tol = expected.abs() * 1e-14;
+        assert_near(got, expected, tol, &alloc::format!("cbrt({value})"));
+    }
+}
+
+#[test]
+fn pow_unit_matches_libm_to_full_precision() {
+    for &base in &[
+        0.003_130_9,
+        0.040_46,
+        0.1,
+        0.25,
+        0.374_9,
+        0.5,
+        0.625,
+        0.749_9,
+        0.75,
+        0.875,
+        0.999_9,
+        1.0,
+    ] {
+        for &exp in &[1.0 / 2.4, 2.4] {
+            let got = pow_unit(base, exp);
+            let expected = libm::pow(base, exp);
+            assert_near(
+                got,
+                expected,
+                expected * 1e-14 + 1e-15,
+                &alloc::format!("{base}^{exp}"),
+            );
+        }
+    }
 }

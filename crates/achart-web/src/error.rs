@@ -168,3 +168,21 @@ pub(crate) fn fixed_f64(value: f64, decimals: u8) -> String {
     };
     locale.number(Some(value), &format)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{fixed_f64, plain_f64};
+
+    #[test]
+    fn plain_and_fixed_f64_cover_specials_large_values_and_no_grouping() {
+        assert_eq!(plain_f64(f64::NAN), "NaN", "nan");
+        assert_eq!(plain_f64(f64::INFINITY), "inf", "+inf");
+        assert_eq!(plain_f64(f64::NEG_INFINITY), "-inf", "-inf");
+        assert_eq!(plain_f64(-0.0), "0", "negative zero");
+        assert_eq!(plain_f64(-42.0), "-42", "negative int");
+        assert_eq!(plain_f64(1e16), "10000000000000000", "int below 1e19");
+        assert_eq!(plain_f64(1e19), "1e19", "at 1e19 uses scientific");
+        assert_eq!(plain_f64(1000.5), "1000.5", "plain no grouping");
+        assert_eq!(fixed_f64(1234.5, 2), "1234.50", "fixed no grouping");
+    }
+}

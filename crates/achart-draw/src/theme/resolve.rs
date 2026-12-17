@@ -188,10 +188,12 @@ impl<'a> Resolver<'a> {
     /// Resolves every token on the whole stack, in as many rounds as it takes.
     fn run(mut self) -> Outcome {
         loop {
-            self.states.iter_mut().for_each(TokenMap::clear);
+            for state in &mut self.states {
+                *state = TokenMap::new();
+            }
             self.path.clear();
-            self.origins.clear();
-            self.surface_relative.clear();
+            self.origins = TokenMap::new();
+            self.surface_relative = TokenMap::new();
             let height = self.layers.len();
             let mut values = TokenMap::new();
             let mut restart = None;

@@ -200,67 +200,60 @@ pub(crate) fn visible(
 }
 
 /// `value` wrapped into one repeat, from 0 up to `period`.
+///
+/// Requires a finite normal positive `period` (`>= f64::MIN_POSITIVE`; [`Dashes::new`] enforces
+/// `period >= MIN_PERIOD`). Returns `NaN` if `value` isn't finite or `period` violates that
+/// invariant.
 pub(crate) fn wrap(value: f64, period: f64) -> f64 {
     let rem = rem_pos(value, period);
-    if value < 0.0 && rem > 0.0 {
+    if value.is_sign_negative() && rem > 0.0 {
         period - rem
     } else {
         rem
     }
 }
 
-/// Exact IEEE-754 remainder `|value| mod period` for finite `value` and positive finite `period`,
-/// avoiding `compiler_builtins::fmod` + `linear_mul_reduction` in the lite `.wasm` (#527).
+/// Exact IEEE-754 remainder `|value| mod period` for finite `value` and normal positive finite
+/// `period` (`>= f64::MIN_POSITIVE`), avoiding `compiler_builtins::fmod` +
+/// `linear_mul_reduction` in the lite `.wasm` (#527).
 fn rem_pos(value: f64, period: f64) -> f64 {
     let mag = value.abs();
-    if mag < period || !mag.is_finite() {
+    if !mag.is_finite() || !period.is_finite() || period < f64::MIN_POSITIVE {
+        return f64::NAN;
+    }
+    if mag < period {
         return mag;
     }
-    let (mut rem, exp_x) = unpack_f64(mag);
-    let (den, exp_y) = unpack_f64(period);
+    let (mut rem, exp_x) = unpack_normal(mag);
+    let (den, exp_y) = unpack_normal(period);
     for _ in 0..(exp_x - exp_y) {
         if rem >= den {
             rem -= den;
-            if rem == 0 {
-                return 0.0;
-            }
         }
         rem <<= 1;
     }
     if rem >= den {
         rem -= den;
     }
-    if rem == 0 {
-        return 0.0;
-    }
-    let mut exp = exp_y;
-    while rem < (1_u64 << 52) && exp > -1074 {
-        rem <<= 1;
-        exp -= 1;
-    }
-    if exp == -1074 && rem < (1_u64 << 52) {
-        f64::from_bits(rem)
-    } else {
-        let biased = u64::try_from(exp + 1075).unwrap_or(0);
-        f64::from_bits((biased << 52) | (rem & ((1_u64 << 52) - 1)))
-    }
+    // `rem` is an integer in `0..den < 2^53`, so `rem as f64` is exact, and splitting
+    // `2^exp_y = 2^half * 2^rest` keeps both scale factors normal across all `exp_y >= -1074`.
+    let half = exp_y / 2;
+    let rest = exp_y - half;
+    let pow2 = |exp: i32| f64::from_bits(u64::try_from(exp + 1023).unwrap_or(0) << 52);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "rem < den < 2^53 converts to f64 without loss"
+    )]
+    let rem_f = rem as f64;
+    (rem_f * pow2(half)) * pow2(rest)
 }
 
-/// Decomposes a finite positive `f64` into normalized `(significand, exp2)` with bit 52 set.
-fn unpack_f64(value: f64) -> (u64, i32) {
+/// Decomposes a finite normal positive `f64` into normalized `(significand, exp2)` with bit 52
+/// set, such that `value == significand * 2^exp2`.
+fn unpack_normal(value: f64) -> (u64, i32) {
     let bits = value.to_bits();
     let biased = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
-    let mut sig = bits & ((1_u64 << 52) - 1);
-    if biased == 0 {
-        let mut exp = -1074;
-        while sig != 0 && sig < (1_u64 << 52) {
-            sig <<= 1;
-            exp -= 1;
-        }
-        (sig, exp)
-    } else {
-        (sig | (1_u64 << 52), biased - 1075)
-    }
+    ((bits & ((1_u64 << 52) - 1)) + (1_u64 << 52), biased - 1075)
 }
 
 #[cfg(test)]
