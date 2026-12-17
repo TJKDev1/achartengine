@@ -61,12 +61,15 @@ fn through_json(graph: &Graph) -> Graph {
         shells: BTreeMap::new(),
     };
     let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    assert_eq!(read.warnings, [], "round-trip leaves no warnings");
     let mut no_nodes = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
         Err(NodeError {
             message: "the chart has no nodes".to_owned(),
         })
     };
-    Graph::load(&read.graph, &mut no_nodes).unwrap().graph
+    Graph::load(&read.workspace.graph, &mut no_nodes)
+        .unwrap()
+        .graph
 }
 
 #[test]

@@ -19,13 +19,28 @@ use achart_core::{
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
     LayoutError, LayoutNode, LinkGroup, Pane, PaneId, PaneLayout, Place, Span, Split, SplitChild,
-    SplitId, Viewport, ViewportError, YAxis, YRange,
+    SplitId, Viewport, YAxis, YRange,
 };
 
 use crate::{
-    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, SavedTheme, SavedWindow, SyntaxError, ThemeScope,
-    WindowsError, Workspace,
+    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, ReadWorkspace, SavedTheme, SavedWindow, SyntaxError,
+    ThemeScope, WindowsError, Workspace,
 };
+
+/// Reads `text` as a workspace, checking that it left no warnings.
+fn read_clean(text: &str) -> Workspace {
+    let read = Workspace::from_json(text).unwrap();
+    assert_eq!(read.warnings, [], "unexpected warnings for {text}");
+    read.workspace
+}
+
+/// `workspace` as [`Workspace::from_json`] returns it with no warnings.
+fn clean(workspace: Workspace) -> ReadWorkspace {
+    ReadWorkspace {
+        workspace,
+        warnings: Vec::new(),
+    }
+}
 
 /// A source of one `close` per step, drawn from its random numbers.
 #[derive(Debug)]
@@ -284,7 +299,7 @@ fn saved_windows(graph: &mut Graph, panels: [NodeId; 2]) -> Vec<SavedWindow> {
 fn a_workspace_survives_a_round_trip() {
     let (_, workspace) = saved_chart();
     let text = workspace.to_json();
-    assert_eq!(Workspace::from_json(&text), Ok(workspace), "{text}");
+    assert_eq!(Workspace::from_json(&text), Ok(clean(workspace)), "{text}");
 }
 
 #[test]
@@ -312,7 +327,7 @@ fn only_a_log_axis_writes_its_scale() {
 #[test]
 fn a_loaded_graph_runs_as_the_saved_one_did() {
     let (mut graph, workspace) = saved_chart();
-    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let read = read_clean(&workspace.to_json());
     let loaded = Graph::load(&read.graph, &mut factory).unwrap();
     assert!(loaded.unbuilt.is_empty(), "every node builds");
     assert!(loaded.unconnected.is_empty(), "every connection fits");
@@ -347,7 +362,7 @@ fn a_missing_plugin_is_reported_and_the_rest_loads() {
         "panes": null,
         "drawings": []
     }"#;
-    let workspace = Workspace::from_json(text).unwrap();
+    let workspace = read_clean(text);
     let loaded = Graph::load(&workspace.graph, &mut factory).unwrap();
 
     let missing: Vec<_> = loaded
@@ -399,12 +414,12 @@ fn a_missing_plugin_is_reported_and_the_rest_loads() {
 fn version_2_still_opens() {
     // This file is frozen too. It is version 1's file with a feedback edge added.
     let text = include_str!("../fixtures/version-2.json");
-    let mut expected = Workspace::from_json(include_str!("../fixtures/version-1.json")).unwrap();
+    let mut expected = read_clean(include_str!("../fixtures/version-1.json"));
     expected.graph.connections.push(Connection::feedback(
         NodeId::from_index(2).output(0),
         NodeId::from_index(0).input(0),
     ));
-    assert_eq!(Workspace::from_json(text), Ok(expected));
+    assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
 
 /// A node of kind `kind` in the version 3 fixture.
@@ -584,7 +599,7 @@ fn version_3_still_opens() {
         })],
         shells: BTreeMap::new(),
     };
-    assert_eq!(Workspace::from_json(text), Ok(expected));
+    assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
 
 #[test]
@@ -593,7 +608,7 @@ fn versions_1_and_2_open_with_no_history() {
         (1, include_str!("../fixtures/version-1.json")),
         (2, include_str!("../fixtures/version-2.json")),
     ] {
-        let read = Workspace::from_json(text).unwrap();
+        let read = read_clean(text);
         assert_eq!(
             read.graph.history,
             SavedHistory::default(),
@@ -616,14 +631,14 @@ fn version_2_ignores_a_history() {
     // A version 2 file has no history, so one a hand put there doesn't count.
     let text = r#"{"version": 2, "seed": 0, "nodes": [], "connections": [], "drawings": [],
         "history": {"undo": [[{"edit": "remove", "node": 0}]], "redo": []}}"#;
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     assert_eq!(read.graph.history, SavedHistory::default());
 }
 
 #[test]
 fn an_undo_after_reopening_takes_back_the_edits_before_the_save() {
     let (mut graph, workspace) = saved_chart();
-    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let read = read_clean(&workspace.to_json());
     let loaded = Graph::load(&read.graph, &mut factory).unwrap();
     assert!(loaded.history_dropped.is_none(), "the history fits");
     let mut reopened = loaded.graph;
@@ -777,7 +792,7 @@ fn version_1_has_only_forward_edges() {
     let text = r#"{"version": 1, "seed": 0, "nodes": [], "drawings": [],
         "connections": [{"from": {"node": 1, "port": 0}, "to": {"node": 0, "port": 0},
             "edge": "feedback"}]}"#;
-    let connections = Workspace::from_json(text).unwrap().graph.connections;
+    let connections = read_clean(text).graph.connections;
     assert_eq!(
         connections,
         [Connection::forward(
@@ -850,7 +865,7 @@ fn version_1_still_opens() {
         })],
         shells: BTreeMap::new(),
     };
-    assert_eq!(Workspace::from_json(text), Ok(expected));
+    assert_eq!(Workspace::from_json(text), Ok(clean(expected)));
 }
 
 /// Window 0 of `chart` alone, as the graph's chart 0, as a file from before version 5 opens.
@@ -1306,7 +1321,7 @@ fn settings_keep_their_types_and_bits() {
         windows: Vec::new(),
         shells: BTreeMap::new(),
     };
-    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let read = read_clean(&workspace.to_json());
     assert_eq!(read, workspace, "the same bytes come back");
 }
 
@@ -1351,7 +1366,7 @@ fn settings_that_arent_canonical_are_kept_as_bytes() {
         };
         let text = workspace.to_json();
         assert!(text.contains("settings_msgpack"), "{case}: {text}");
-        assert_eq!(Workspace::from_json(&text), Ok(workspace), "{case}");
+        assert_eq!(Workspace::from_json(&text), Ok(clean(workspace)), "{case}");
     }
 }
 
@@ -1544,60 +1559,6 @@ const BAD_VALUES: &[BadValue] = &[
         by: r#""viewport": []"#,
         path: "windows[0].layout.children[0].node.viewport",
         expected: "an object",
-    },
-    BadValue {
-        part: r#""start": 0,"#,
-        by: r#""start": 0.5,"#,
-        path: "windows[0].layout.children[0].node.viewport.start",
-        expected: "an integer of nanoseconds",
-    },
-    BadValue {
-        part: r#""end": 1,"#,
-        by: r#""end": "1","#,
-        path: "windows[0].layout.children[0].node.viewport.end",
-        expected: "an integer of nanoseconds",
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": "fixed""#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": {"fixed": {"start": 1.0}}"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": {"fixed": {"end": 1.0}}"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": {"fixed": [1.0, 2.0]}"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": {"fixed": {"start": 0.0, "end": 1.0}, "x": 1}"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": {"range": {"start": 0.0, "end": 1.0}}"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
-    },
-    BadValue {
-        part: r#""end": 1, "y": "auto""#,
-        by: r#""end": 1, "y": null"#,
-        path: "windows[0].layout.children[0].node.viewport.y",
-        expected: super::read::Y_RANGE,
     },
     BadValue {
         part: r#""panes": [{"id": 0,"#,
@@ -1848,15 +1809,11 @@ fn unknown_versions_are_refused() {
 #[test]
 fn a_chart_is_optional() {
     let text = r#"{"version": 1, "seed": 0, "nodes": [], "connections": [], "drawings": []}"#;
-    assert_eq!(Workspace::from_json(text).unwrap().windows, [], "version 1");
+    assert_eq!(read_clean(text).windows, [], "version 1");
     let text = VERSION_4.replacen(r#""layout": {"#, r#""layout": null, "old": {"#, 1);
-    assert_eq!(
-        Workspace::from_json(&text).unwrap().windows,
-        [],
-        "version 4"
-    );
+    assert_eq!(read_clean(&text).windows, [], "version 4");
     let text = format!(r#"{{"version": 5, "windows": [], {VERSION_4_GRAPH}}}"#);
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     assert_eq!(read.windows, [], "version 5");
     assert!(read.shells.is_empty(), "no shells without the member");
 }
@@ -1874,7 +1831,7 @@ const VERSION_4: &str = r#"{"version": 4, "seed": 0, "nodes": [], "connections":
 
 #[test]
 fn version_4_opens_as_window_0() {
-    let read = Workspace::from_json(VERSION_4).unwrap();
+    let read = read_clean(VERSION_4);
     let keys: Vec<u64> = read.windows.iter().map(|window| window.key).collect();
     assert_eq!(keys, [0], "one window");
     let charts = read
@@ -1934,7 +1891,7 @@ fn only_version_5_shows_every_row_with_a_null_viewport() {
         }),
         "nor does a chart in a split"
     );
-    let read = Workspace::from_json(BASE).unwrap();
+    let read = read_clean(BASE);
     let window = read.windows.get(1).unwrap();
     assert_eq!(
         window
@@ -1966,8 +1923,7 @@ fn the_windows_keep_their_rules() {
         "a key at the bound"
     );
     let highest = with(r#"{"window": 5,"#, r#"{"window": 9007199254740991,"#);
-    let keys: Vec<u64> = Workspace::from_json(&highest)
-        .unwrap()
+    let keys: Vec<u64> = read_clean(&highest)
         .windows
         .iter()
         .map(|window| window.key)
@@ -2000,7 +1956,7 @@ fn a_window_of_panels_alone_has_a_null_layout() {
         r#""nodes": [{"id": 0, "kind": "k", "settings": {}}, {"id": 1, "kind": "k", "settings": {}}]"#,
         1,
     );
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let window = read.windows.get(1).unwrap();
     assert_eq!(
         (window.key, &window.layout, &window.panels[..]),
@@ -2019,30 +1975,25 @@ fn a_window_of_panels_alone_has_a_null_layout() {
 
 #[test]
 fn windows_open_in_any_order_and_save_in_the_order_of_their_keys() {
-    let mut workspace = Workspace::from_json(BASE).unwrap();
+    let mut workspace = read_clean(BASE);
     workspace.windows.reverse();
     let keys = |workspace: &Workspace| -> Vec<u64> {
         workspace.windows.iter().map(|window| window.key).collect()
     };
     assert_eq!(keys(&workspace), [5, 2]);
-    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let read = read_clean(&workspace.to_json());
     assert_eq!(keys(&read), [2, 5], "written in key order");
     // Window 2 renamed 9, in the graph too, so its layout comes first but has the higher key.
     let renamed = read
         .to_json()
         .replace("\"window\": 2", "\"window\": 9")
         .replacen("\"windows\": [2, 5]", "\"windows\": [5, 9]", 1);
-    let reversed = Workspace::from_json(&renamed).unwrap();
+    let reversed = read_clean(&renamed);
     assert_eq!(keys(&reversed), [9, 5], "read in the order written");
 }
 
 #[test]
-fn the_viewport_and_panes_keep_their_rules() {
-    assert_eq!(
-        Workspace::from_json(&with(r#""end": 1"#, r#""end": 0"#)),
-        Err(ReadError::Viewport(ViewportError::EmptyRange)),
-        "an empty range"
-    );
+fn panes_keep_their_rules() {
     assert_eq!(
         Workspace::from_json(&with(
             r#""panes": [{"id": 0, "height": 1.0, "axes": [{"id": 0, "side": "left", "y": "auto"}]}]"#,
@@ -2091,10 +2042,6 @@ fn read_errors_say_what_is_wrong() {
             "nodes[0].id must be an unsigned integer",
         ),
         (
-            ReadError::Viewport(ViewportError::EmptyRange),
-            "viewport: the viewport's end must be after its start",
-        ),
-        (
             ReadError::Panes(LayoutError::NoPanes),
             "panes: a chart needs at least one pane",
         ),
@@ -2133,7 +2080,7 @@ fn version_2_reads_each_kind_of_edge() {
     let from = NodeId::from_index(1).output(0);
     let to = |port| NodeId::from_index(0).input(port);
     assert_eq!(
-        Workspace::from_json(text).unwrap().graph.connections,
+        read_clean(text).graph.connections,
         [
             Connection::forward(from, to(0)),
             Connection::feedback(from, to(1)),
@@ -2176,11 +2123,6 @@ fn the_layout_keeps_its_rules() {
         "a split of one chart"
     );
     assert_eq!(
-        Workspace::from_json(&with(r#""end": 9"#, r#""end": 5"#)),
-        Err(ReadError::Viewport(ViewportError::EmptyRange)),
-        "the second chart's viewport"
-    );
-    assert_eq!(
         Workspace::from_json(&with(r#""height": 2.0"#, r#""height": 0.0"#)),
         Err(ReadError::Panes(LayoutError::InvalidHeight)),
         "the second chart's panes"
@@ -2189,7 +2131,7 @@ fn the_layout_keeps_its_rules() {
 
 #[test]
 fn the_base_layout_reads_as_written() {
-    let read = Workspace::from_json(BASE).unwrap();
+    let read = read_clean(BASE);
     assert_eq!(
         read.shells,
         BTreeMap::from([(String::from("s"), vec![0])]),
@@ -2286,7 +2228,7 @@ fn version_3_opens_as_one_chart() {
     ];
     for (viewport, panes, expected, case) in cases {
         let text = format!(r#"{base}"viewport": {viewport}, "panes": {panes}}}"#);
-        let read = Workspace::from_json(&text).unwrap();
+        let read = read_clean(&text);
         let graph_charts = if expected.is_empty() {
             BTreeMap::new()
         } else {
@@ -2295,14 +2237,14 @@ fn version_3_opens_as_one_chart() {
         assert_eq!(read.graph.charts, graph_charts, "{case}: the graph's chart");
         assert_eq!(read.windows, expected, "{case}");
     }
-    let text = format!(r#"{base}"viewport": {{"start": 0, "end": "1", "y": "auto"}}}}"#);
+    let text = format!(r#"{base}"viewport": []}}"#);
     assert_eq!(
         Workspace::from_json(&text),
         Err(ReadError::Field {
-            path: String::from("viewport.end"),
-            expected: "an integer of nanoseconds",
+            path: String::from("viewport"),
+            expected: "an object",
         }),
-        "a version 3 viewport has its own path"
+        "a version 3 viewport that isn't an object"
     );
 }
 
@@ -2310,7 +2252,7 @@ fn version_3_opens_as_one_chart() {
 fn version_4_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
     let text = include_str!("../fixtures/version-4.json");
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     let viewport = |start, end| Some(Viewport::new(Timestamp(start), Timestamp(end)).unwrap());
     let chart = |id, viewport, link: Option<u64>| LayoutNode::Chart {
         id: ChartId(id),
@@ -2374,7 +2316,7 @@ fn version_4_still_opens() {
 fn version_5_still_opens() {
     // This file is frozen: a later format version must still read it to the same workspace.
     let text = include_str!("../fixtures/version-5.json");
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     let hour = Viewport::new(Timestamp(0), Timestamp(3_600_000_000_000)).unwrap();
     let single = ChartLayout::single(ChartId(0), fixture_chart(Some(hour), Some(1)));
     assert_eq!(
@@ -2493,7 +2435,7 @@ fn the_deepest_layout_opens_again() {
     };
     assert_eq!(
         Workspace::from_json(&workspace.to_json()),
-        Ok(workspace),
+        Ok(clean(workspace)),
         "every layout the engine builds can be read back"
     );
 }
@@ -2520,3 +2462,4 @@ mod drawings;
 mod theme;
 mod version_6;
 mod version_7;
+mod viewport;

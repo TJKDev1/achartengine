@@ -13,7 +13,8 @@ use achart_core::{
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{
-    MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, Workspace,
+    MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, ThemeScope, ViewportProblem,
+    WindowsError, Workspace,
 };
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
@@ -205,6 +206,7 @@ fn a_reopened_workspace_steps_to_the_same_outputs_bit_for_bit() {
     assert!(opened.unbuilt.is_empty(), "every node was built");
     assert!(opened.unconnected.is_empty(), "every connection was made");
     assert!(opened.history_dropped.is_none(), "the history came back");
+    assert!(opened.warnings.is_empty(), "no read warnings");
     assert_eq!(
         reopened.host.graph().save(),
         graph,
@@ -511,7 +513,10 @@ fn the_shells_states_save_again_as_they_were_read() {
     host.open_workspace(&folder).unwrap();
     host.save_workspace(&folder, &[]).unwrap();
     let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
-    assert_eq!(Workspace::from_json(&text).unwrap().shells, shells);
+    assert_eq!(
+        Workspace::from_json(&text).unwrap().workspace.shells,
+        shells
+    );
     fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -560,7 +565,10 @@ fn a_save_refuses_windows_the_reader_would_refuse() {
     windows[1].key = MAX_WINDOW_KEY - 1;
     host.save_workspace(&folder, &windows).unwrap();
     let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
-    assert_eq!(Workspace::from_json(&text).unwrap().windows, windows);
+    assert_eq!(
+        Workspace::from_json(&text).unwrap().workspace.windows,
+        windows
+    );
     fs::remove_dir_all(&folder).unwrap();
 }
 
@@ -647,7 +655,9 @@ fn an_open_reports_placements_on_charts_not_saved() {
     let (mut host, series) = charted_host(&empty_folder("workspace-unplaced-stores"));
     host.save_workspace(&folder, &[first_window()]).unwrap();
     let path = folder.join(WORKSPACE_FILE);
-    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .workspace;
     let gone = Placement {
         chart: ChartId(5),
         pane: PaneId(0),
@@ -685,7 +695,9 @@ fn an_open_reports_drawings_whose_pane_or_chart_is_gone() {
     let (mut host, _) = charted_host(&empty_folder("workspace-dropped-drawings-stores"));
     host.save_workspace(&folder, &[first_window()]).unwrap();
     let path = folder.join(WORKSPACE_FILE);
-    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut edited = Workspace::from_json(&fs::read_to_string(&path).unwrap())
+        .unwrap()
+        .workspace;
     let drawing = |chart, pane| Drawing {
         tool: "trendline".into(),
         state: vec![0x92],
@@ -738,6 +750,7 @@ fn saved_panels(folder: &Path) -> Vec<(u64, Vec<NodeId>)> {
     let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
     Workspace::from_json(&text)
         .unwrap()
+        .workspace
         .windows
         .into_iter()
         .map(|window| (window.key, window.panels))
@@ -934,5 +947,76 @@ fn a_repair_after_an_open_stays_out_of_the_undo_history() {
     assert!(again.undo().unwrap().is_step(), "the add of chart 0");
     assert!(!again.graph().can_undo(), "the repair is the floor");
     assert!(again.graph().has_window(WindowId(1)));
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+fn set_chart_viewport(
+    saved: &mut [SavedWindow],
+    window: usize,
+    chart: ChartId,
+    viewport: Option<Viewport>,
+) {
+    saved[window]
+        .layout
+        .as_mut()
+        .unwrap()
+        .chart_mut(chart)
+        .unwrap()
+        .viewport = viewport;
+}
+
+#[test]
+fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
+    let stores = empty_folder("workspace-bad-viewport-stores");
+    let folder = empty_folder("workspace-bad-viewport");
+    let mut saved = Session::new(&stores);
+    saved.run(1);
+    let before = saved.outputs();
+    let mut saved_windows = windows();
+    let valid_range = Viewport::new(Timestamp(10), Timestamp(20)).unwrap();
+    set_chart_viewport(&mut saved_windows, 1, ChartId(1), Some(valid_range));
+    saved.host.save_workspace(&folder, &saved_windows).unwrap();
+    let graph = saved.host.graph().save();
+
+    let path = folder.join(WORKSPACE_FILE);
+    let text = fs::read_to_string(&path).unwrap();
+    let damaged = text.replacen(
+        "\"start\": 2,\n          \"end\": 5",
+        "\"start\": 5,\n          \"end\": 2",
+        1,
+    );
+    assert_ne!(damaged, text, "chart 0's viewport was inverted");
+    fs::write(&path, damaged).unwrap();
+
+    let mut reopened = Session {
+        host: reopening_host(&empty_folder("workspace-bad-viewport-other"), &PLUGINS),
+        ..saved
+    };
+    let opened = reopened.host.open_workspace(&folder).unwrap();
+    assert_eq!(
+        opened.warnings,
+        [ReadWarning::Viewport {
+            window: WindowId(1),
+            chart: ChartId(0),
+            path: String::from("layouts[0].layout.viewport"),
+            reason: ViewportProblem::EmptyRange,
+        }],
+        "the bad viewport is reported as a warning"
+    );
+    set_chart_viewport(&mut saved_windows, 0, ChartId(0), None);
+    assert_eq!(
+        opened.windows, saved_windows,
+        "chart 0 reads as None while chart 1 keeps its valid viewport"
+    );
+    assert!(opened.unbuilt.is_empty(), "every node was built");
+    assert!(opened.history_dropped.is_none(), "the history came back");
+    assert_eq!(
+        reopened.host.graph().save(),
+        graph,
+        "the graph, drawings, layers and history stay intact"
+    );
+    reopened.run(1);
+    assert_eq!(reopened.outputs(), before, "stepping matches bit for bit");
+    fs::remove_dir_all(&stores).unwrap();
     fs::remove_dir_all(&folder).unwrap();
 }

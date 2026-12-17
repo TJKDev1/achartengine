@@ -23,13 +23,13 @@ use achart_view::{
 
 use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
-    MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, ThemeScope, Workspace,
-    check_windows, check_workspace,
+    MAX_THEME_LAYER_BYTES, ReadError, ReadWarning, ReadWorkspace, SavedTheme, SavedWindow,
+    ThemeScope, ViewportProblem, Workspace, check_windows, check_workspace,
 };
 
 mod placement;
 
-pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
+pub(crate) fn workspace(json: &Json) -> Result<ReadWorkspace, ReadError> {
     let root = Object::new(json, String::new())?;
     let version = root.field("version", "an unsigned integer", as_u64)?;
     match version {
@@ -50,12 +50,22 @@ pub(crate) fn workspace(json: &Json) -> Result<Workspace, ReadError> {
 
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
 /// ids the graph's, so a layout's chart has no `symbol`: the graph's chart has it (ADR 0066).
-fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
+fn version_7(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
     let mut graph = graph_6_on(root, Format::Seven)?;
     let mut windows = Vec::new();
-    for read in root.items("layouts", |json, path| {
+    let mut warnings = Vec::new();
+    for mut read in root.items("layouts", |json, path| {
         saved_window(json, path, Format::Seven, Layouts::Graph)
     })? {
+        let window = WindowId(read.saved.key);
+        warnings.extend(
+            core::mem::take(&mut read.bad_viewports)
+                .into_iter()
+                .map(|bad| {
+                    let chart = bad.chart;
+                    bad.into_warning(window, chart)
+                }),
+        );
         windows.push(read.into_graph(&mut graph, &root.path("layouts"))?);
     }
     place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
@@ -68,7 +78,10 @@ fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
         shells: optional_shells(root)?,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
-    Ok(workspace)
+    Ok(ReadWorkspace {
+        workspace,
+        warnings,
+    })
 }
 
 /// Version 6 adds the graph's windows, charts, series and settings layers, each node's owner
@@ -76,7 +89,7 @@ fn version_7(root: &Object<'_>) -> Result<Workspace, ReadError> {
 /// windows move to `layouts`, without `panels`: a window's panels are the nodes the graph's
 /// owners put in it. A layout's key and chart ids are its own, which [`adopt`] makes the
 /// graph's.
-fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
+fn version_6(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
     let mut graph = graph_6_on(root, Format::Six)?;
     let mut windows = root.items("layouts", |json, path| {
         saved_window(json, path, Format::Six, Layouts::Own)
@@ -85,7 +98,8 @@ fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
         window.saved.panels = crate::panels_of(&graph, window.saved.key);
     }
     check_windows(&saved_of(&windows)).map_err(ReadError::Windows)?;
-    let mut windows = adopt(&mut graph, windows, &root.path("layouts"))?;
+    let mut warnings = Vec::new();
+    let mut windows = adopt(&mut graph, windows, &root.path("layouts"), &mut warnings)?;
     place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     let workspace = Workspace {
         graph,
@@ -93,12 +107,34 @@ fn version_6(root: &Object<'_>) -> Result<Workspace, ReadError> {
         shells: optional_shells(root)?,
     };
     check_workspace(&workspace).map_err(ReadError::Windows)?;
-    Ok(workspace)
+    Ok(ReadWorkspace {
+        workspace,
+        warnings,
+    })
 }
 
 /// The windows of `read`, without what [`adopt`] reads of them.
 fn saved_of(read: &[ReadWindow]) -> Vec<SavedWindow> {
     read.iter().map(|read| read.saved.clone()).collect()
+}
+
+/// A chart's viewport that didn't fit, recorded with the chart's id as written in the layout
+/// until [`adopt`] gives pre-version-7 charts their graph ids.
+struct BadViewport {
+    chart: ChartId,
+    path: String,
+    reason: ViewportProblem,
+}
+
+impl BadViewport {
+    fn into_warning(self, window: WindowId, chart: ChartId) -> ReadWarning {
+        ReadWarning::Viewport {
+            window,
+            chart,
+            path: self.path,
+            reason: self.reason,
+        }
+    }
 }
 
 /// A window as a file has it: before version 7 its layout's chart ids are its own, with the
@@ -110,16 +146,19 @@ struct ReadWindow {
     theme: SavedTheme,
     /// The `theme` of each chart that has one that sets something.
     chart_themes: BTreeMap<ChartId, SavedTheme>,
+    /// Viewports of this window's layout that didn't fit, in reading order.
+    bad_viewports: Vec<BadViewport>,
 }
 
 impl ReadWindow {
-    /// `saved`, with no symbols and no `theme` members yet.
+    /// `saved`, with no symbols, `theme` members or bad viewports yet.
     const fn new(saved: SavedWindow) -> Self {
         Self {
             saved,
             symbols: BTreeMap::new(),
             theme: SavedTheme::new(),
             chart_themes: BTreeMap::new(),
+            bad_viewports: Vec::new(),
         }
     }
 
@@ -209,6 +248,7 @@ fn adopt(
     graph: &mut SavedGraph,
     mut windows: Vec<ReadWindow>,
     path: &str,
+    warnings: &mut Vec<ReadWarning>,
 ) -> Result<Vec<SavedWindow>, ReadError> {
     windows.sort_by_key(|read| read.saved.key);
     let mut in_window: BTreeMap<WindowId, Vec<ChartId>> = BTreeMap::new();
@@ -256,10 +296,30 @@ fn adopt(
             .into_iter()
             .filter_map(|(old, theme)| Some((*ids.get(&old)?, theme)))
             .collect();
+        adopt_warnings(
+            core::mem::take(&mut read.bad_viewports),
+            window,
+            &ids,
+            warnings,
+        );
         read.saved.layout = Some(ChartLayout::new(root).map_err(ReadError::Layout)?);
         adopted.push(read.into_graph(graph, path)?);
     }
     Ok(adopted)
+}
+
+/// Turns `bad_viewports` into warnings for `window`, replacing each pre-version-7 chart id with
+/// its new id in `ids`.
+fn adopt_warnings(
+    bad_viewports: Vec<BadViewport>,
+    window: WindowId,
+    ids: &BTreeMap<ChartId, ChartId>,
+    warnings: &mut Vec<ReadWarning>,
+) {
+    for bad in bad_viewports {
+        let chart = ids.get(&bad.chart).copied().unwrap_or(bad.chart);
+        warnings.push(bad.into_warning(window, chart));
+    }
 }
 
 /// Gives each chart under `node` its new id in `ids`, by its old one.
@@ -544,7 +604,7 @@ fn optional_shells(root: &Object<'_>) -> Result<BTreeMap<String, Vec<u8>>, ReadE
 /// dropped, since nothing could own it, and so is a window left with neither a chart nor a
 /// panel. No engine or app ever wrote a version 5 file with a panel, so nothing is lost
 /// silently in practice. Then [`adopt`] makes the windows the graph's, as for version 6.
-fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
+fn version_5(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
     let mut windows = root.items("windows", |json, path| {
         saved_window(json, path, Format::BeforeSix, Layouts::Own)
     })?;
@@ -561,7 +621,8 @@ fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
         }
     }
     windows.retain(|read| read.saved.layout.is_some() || !read.saved.panels.is_empty());
-    let mut windows = adopt(&mut graph, windows, &root.path("windows"))?;
+    let mut warnings = Vec::new();
+    let mut windows = adopt(&mut graph, windows, &root.path("windows"), &mut warnings)?;
     place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
     let mut workspace = Workspace {
         graph,
@@ -569,7 +630,10 @@ fn version_5(root: &Object<'_>) -> Result<Workspace, ReadError> {
         shells: optional_shells(root)?,
     };
     workspace.take_panels_from_owners();
-    Ok(workspace)
+    Ok(ReadWorkspace {
+        workspace,
+        warnings,
+    })
 }
 
 /// The `shells` member: an object of each shell's state in hex, by the shell's id. The parser
@@ -598,6 +662,7 @@ fn saved_window(
 ) -> Result<ReadWindow, ReadError> {
     let window = Object::new(json, path)?;
     let key = window.field("window", "an unsigned integer", as_u64)?;
+    let mut bad_viewports = Vec::new();
     let layout = match window.get("layout") {
         None => {
             return Err(ReadError::Field {
@@ -607,7 +672,12 @@ fn saved_window(
         }
         Some(Json::Null) => None,
         Some(json) => {
-            let node = layout_node(json, window.path("layout"), Viewports::RangeOrNull)?;
+            let node = layout_node(
+                json,
+                window.path("layout"),
+                Viewports::RangeOrNull,
+                &mut bad_viewports,
+            )?;
             Some(ChartLayout::new(node).map_err(ReadError::Layout)?)
         }
     };
@@ -617,6 +687,7 @@ fn saved_window(
         | (Format::Six | Format::Seven, Some(_)) => Vec::new(),
     };
     let mut read = ReadWindow::new(SavedWindow::new(key, layout, panels));
+    read.bad_viewports = bad_viewports;
     if let Some(json) = window.get("theme") {
         read.theme = saved_theme(json, window.path("theme"))?;
     }
@@ -704,28 +775,40 @@ fn panel(json: &Json, path: String) -> Result<NodeId, ReadError> {
 
 /// Version 4 is version 3 with a layout of charts in place of one chart's viewport and panes
 /// (ADR 0051). It opens as one window with key 0.
-fn version_4(root: &Object<'_>) -> Result<Workspace, ReadError> {
+fn version_4(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
     let mut graph = graph(root, connection_2, saved_history(root, Format::BeforeSix)?)?;
     let window = match root.get("layout") {
         None | Some(Json::Null) => None,
         Some(json) => {
-            let node = layout_node(json, root.path("layout"), Viewports::Range)?;
+            let mut bad_viewports = Vec::new();
+            let node = layout_node(
+                json,
+                root.path("layout"),
+                Viewports::Range,
+                &mut bad_viewports,
+            )?;
             let layout = ChartLayout::new(node).map_err(ReadError::Layout)?;
             let mut read = first_window(layout);
+            read.bad_viewports = bad_viewports;
             chart_members(json, root.path("layout"), Layouts::Own, &mut read)?;
             Some(read)
         }
     };
+    let mut warnings = Vec::new();
     let mut windows = adopt(
         &mut graph,
         window.into_iter().collect(),
         &root.path("layout"),
+        &mut warnings,
     )?;
     place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
-    Ok(Workspace {
-        windows,
-        graph,
-        shells: BTreeMap::new(),
+    Ok(ReadWorkspace {
+        workspace: Workspace {
+            windows,
+            graph,
+            shells: BTreeMap::new(),
+        },
+        warnings,
     })
 }
 
@@ -742,37 +825,49 @@ fn old_chart(
     root: &Object<'_>,
     connection: fn(&Json, String) -> Result<Connection, ReadError>,
     history: SavedHistory,
-) -> Result<Workspace, ReadError> {
-    let graph = graph(root, connection, history)?;
-    let viewport = match root.get("viewport") {
+) -> Result<ReadWorkspace, ReadError> {
+    let mut graph = graph(root, connection, history)?;
+    let mut bad_viewports = Vec::new();
+    let chart = match root.get("viewport") {
         None | Some(Json::Null) => None,
-        Some(json) => Some(viewport(json, root.path("viewport"))?),
+        Some(json) => Some(read_viewport(
+            json,
+            root.path("viewport"),
+            ChartId(0),
+            &mut bad_viewports,
+        )?),
     };
     let panes = match root.get("panes") {
         None | Some(Json::Null) => None,
         Some(_) => Some(PaneLayout::new(root.items("panes", pane)?).map_err(ReadError::Panes)?),
     };
-    let window = viewport.map(|viewport| {
-        first_window(ChartLayout::single(
+    let window = chart.map(|viewport| {
+        let mut read = first_window(ChartLayout::single(
             ChartId(0),
             Chart {
-                viewport: Some(viewport),
+                viewport,
                 panes: panes.unwrap_or_default(),
                 link: None,
             },
-        ))
+        ));
+        read.bad_viewports = bad_viewports;
+        read
     });
-    let mut graph = graph;
+    let mut warnings = Vec::new();
     let mut windows = adopt(
         &mut graph,
         window.into_iter().collect(),
         &root.path("viewport"),
+        &mut warnings,
     )?;
     place_drawings(&mut graph, &mut windows, &root.path("drawings"))?;
-    Ok(Workspace {
-        windows,
-        graph,
-        shells: BTreeMap::new(),
+    Ok(ReadWorkspace {
+        workspace: Workspace {
+            windows,
+            graph,
+            shells: BTreeMap::new(),
+        },
+        warnings,
     })
 }
 
@@ -918,15 +1013,52 @@ fn port(json: &Json) -> Option<(usize, usize)> {
 pub(crate) const Y_RANGE: &str =
     "\"auto\" or {\"fixed\": {\"start\": a number, \"end\": a number}}";
 
-fn viewport(json: &Json, path: String) -> Result<Viewport, ReadError> {
+/// Reads a chart's `viewport` object `json` at `path`.
+///
+/// Refuses a non-object as [`ReadError::Field`]. If the object's fields don't fit a [`Viewport`],
+/// returns `Ok(None)` and notes the problem in `bad_viewports` so the chart opens showing every
+/// row (#369).
+fn read_viewport(
+    json: &Json,
+    path: String,
+    chart: ChartId,
+    bad_viewports: &mut Vec<BadViewport>,
+) -> Result<Option<Viewport>, ReadError> {
     let fields = Object::new(json, path)?;
-    let start = fields.field("start", "an integer of nanoseconds", as_i64)?;
-    let end = fields.field("end", "an integer of nanoseconds", as_i64)?;
-    let y = fields.field("y", Y_RANGE, y_range)?;
-    let mut viewport =
-        Viewport::new(Timestamp(start), Timestamp(end)).map_err(ReadError::Viewport)?;
+    match viewport_fields(&fields) {
+        Ok(viewport) => Ok(Some(viewport)),
+        Err((path, reason)) => {
+            bad_viewports.push(BadViewport {
+                chart,
+                path,
+                reason,
+            });
+            Ok(None)
+        }
+    }
+}
+
+fn viewport_fields(fields: &Object<'_>) -> Result<Viewport, (String, ViewportProblem)> {
+    let start = viewport_field(fields, "start", "an integer of nanoseconds", as_i64)?;
+    let end = viewport_field(fields, "end", "an integer of nanoseconds", as_i64)?;
+    let y = viewport_field(fields, "y", Y_RANGE, y_range)?;
+    let Ok(mut viewport) = Viewport::new(Timestamp(start), Timestamp(end)) else {
+        return Err((fields.path.clone(), ViewportProblem::EmptyRange));
+    };
     viewport.y = y;
     Ok(viewport)
+}
+
+fn viewport_field<T>(
+    fields: &Object<'_>,
+    name: &str,
+    expected: &'static str,
+    convert: impl FnOnce(&Json) -> Option<T>,
+) -> Result<T, (String, ViewportProblem)> {
+    fields
+        .get(name)
+        .and_then(convert)
+        .ok_or_else(|| (fields.path(name), ViewportProblem::Field { expected }))
 }
 
 fn pane(json: &Json, path: String) -> Result<Pane, ReadError> {
@@ -987,7 +1119,8 @@ fn y_range(json: &Json) -> Option<YRange> {
 
 /// A layout as [`layout_to_json`](crate::layout_to_json) writes it.
 pub(crate) fn layout(json: &Json) -> Result<ChartLayout, ReadError> {
-    let node = layout_node(json, String::new(), Viewports::RangeOrNull)?;
+    let mut ignored = Vec::new();
+    let node = layout_node(json, String::new(), Viewports::RangeOrNull, &mut ignored)?;
     ChartLayout::new(node).map_err(ReadError::Layout)
 }
 
@@ -1005,11 +1138,16 @@ enum Viewports {
 
 /// A node of the layout: an object with a `chart` member for a chart, or a `split` member for a
 /// split. One with both is an error, since reading either would drop the other when it saves.
-fn layout_node(json: &Json, path: String, viewports: Viewports) -> Result<LayoutNode, ReadError> {
+fn layout_node(
+    json: &Json,
+    path: String,
+    viewports: Viewports,
+    bad_viewports: &mut Vec<BadViewport>,
+) -> Result<LayoutNode, ReadError> {
     let node = Object::new(json, path)?;
     match (node.get("chart"), node.get("split")) {
-        (Some(_), None) => chart(&node, viewports),
-        (None, Some(_)) => split(&node, viewports),
+        (Some(_), None) => chart(&node, viewports, bad_viewports),
+        (None, Some(_)) => split(&node, viewports, bad_viewports),
         (None, None) | (Some(_), Some(_)) => Err(ReadError::Field {
             path: node.path,
             expected: LAYOUT_NODE,
@@ -1017,12 +1155,16 @@ fn layout_node(json: &Json, path: String, viewports: Viewports) -> Result<Layout
     }
 }
 
-fn chart(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadError> {
+fn chart(
+    node: &Object<'_>,
+    viewports: Viewports,
+    bad_viewports: &mut Vec<BadViewport>,
+) -> Result<LayoutNode, ReadError> {
     let id = ChartId(node.field("chart", "an unsigned integer", as_u64)?);
     let viewport = match (node.get("viewport"), viewports) {
         (Some(Json::Null), Viewports::RangeOrNull) => None,
         (Some(json), Viewports::Range | Viewports::RangeOrNull) => {
-            Some(viewport(json, node.path("viewport"))?)
+            read_viewport(json, node.path("viewport"), id, bad_viewports)?
         }
         (None, Viewports::Range) => {
             return Err(ReadError::Field {
@@ -1047,7 +1189,11 @@ fn chart(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadErro
     Ok(LayoutNode::Chart { id, chart })
 }
 
-fn split(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadError> {
+fn split(
+    node: &Object<'_>,
+    viewports: Viewports,
+    bad_viewports: &mut Vec<BadViewport>,
+) -> Result<LayoutNode, ReadError> {
     Ok(LayoutNode::Split(Split {
         id: SplitId(node.field("split", "an unsigned integer", as_u64)?),
         direction: node.field(
@@ -1055,11 +1201,18 @@ fn split(node: &Object<'_>, viewports: Viewports) -> Result<LayoutNode, ReadErro
             r#""left-to-right" or "top-to-bottom""#,
             direction,
         )?,
-        children: node.items("children", |json, path| split_child(json, path, viewports))?,
+        children: node.items("children", |json, path| {
+            split_child(json, path, viewports, bad_viewports)
+        })?,
     }))
 }
 
-fn split_child(json: &Json, path: String, viewports: Viewports) -> Result<SplitChild, ReadError> {
+fn split_child(
+    json: &Json,
+    path: String,
+    viewports: Viewports,
+    bad_viewports: &mut Vec<BadViewport>,
+) -> Result<SplitChild, ReadError> {
     let child = Object::new(json, path)?;
     let share = child.field("share", "a number", as_f64)?;
     let Some(node) = child.get("node") else {
@@ -1070,7 +1223,7 @@ fn split_child(json: &Json, path: String, viewports: Viewports) -> Result<SplitC
     };
     Ok(SplitChild {
         share,
-        node: layout_node(node, child.path("node"), viewports)?,
+        node: layout_node(node, child.path("node"), viewports, bad_viewports)?,
     })
 }
 
@@ -1339,7 +1492,7 @@ impl<'a> Object<'a> {
     fn items<T>(
         &self,
         name: &str,
-        read: impl Fn(&Json, String) -> Result<T, ReadError>,
+        mut read: impl FnMut(&Json, String) -> Result<T, ReadError>,
     ) -> Result<Vec<T>, ReadError> {
         let path = self.path(name);
         let Some(Json::Array(items)) = self.get(name) else {

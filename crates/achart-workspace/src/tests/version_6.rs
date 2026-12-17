@@ -21,7 +21,7 @@ use achart_view::{
     PaneLayout, Split, SplitChild, SplitId, YAxis, YRange,
 };
 
-use super::{BASE, describe, factory, with, written_workspace};
+use super::{BASE, clean, describe, factory, read_clean, with, written_workspace};
 use crate::{MissingPanes, ReadError, SavedWindow, WindowsError, Workspace, check_workspace};
 
 mod fixture;
@@ -31,7 +31,7 @@ fn version_6_still_opens() {
     // This file is frozen: this engine reads it as version 6 defines it; version 7 converts it
     // (ADR 0066).
     let text = include_str!("../../fixtures/version-6.json");
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     let expected = fixture::version_6();
     assert_eq!(read.graph, expected.graph, "the graph");
     assert_eq!(read.shells, expected.shells, "the shells");
@@ -56,7 +56,7 @@ fn a_version_6_axis_reads_its_scale() {
     assert!(text.contains(part), "the fixture has a left axis");
     let log = text.replacen(part, &format!("{part}, \"scale\": \"log\""), 1);
     let scales = |text: &str| -> Vec<(AxisId, AxisScale)> {
-        let read = Workspace::from_json(text).unwrap();
+        let read = read_clean(text);
         let mut scales = Vec::new();
         for window in &read.windows {
             for (_, chart) in window.layout.iter().flat_map(ChartLayout::charts) {
@@ -89,7 +89,7 @@ fn a_version_6_axis_reads_its_scale() {
 #[test]
 fn a_version_5_file_opens_with_its_panels_as_owners() {
     let text = include_str!("../../fixtures/version-5.json");
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     assert_eq!(
         read.graph.windows.iter().copied().collect::<Vec<_>>(),
         [WindowId(0), WindowId(1), WindowId(2)],
@@ -105,7 +105,7 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     assert!(again.starts_with("{\n  \"version\": 7,"), "{again}");
     assert_eq!(
         Workspace::from_json(&again),
-        Ok(read),
+        Ok(clean(read)),
         "saved again, it is version 7 and reads back the same"
     );
 }
@@ -117,7 +117,7 @@ fn a_version_5_panel_of_no_saved_node_is_dropped() {
         r#"{"window": 4, "layout": null, "panels": [9]},
            {"window": 5, "layout": {"chart": 0, "viewport": null,"#,
     );
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let keys: Vec<u64> = read.windows.iter().map(|window| window.key).collect();
     assert_eq!(
         keys,
@@ -158,7 +158,7 @@ fn panels_are_what_the_owners_put_in_a_window() {
         "a node owned by the window that isn't among its panels"
     );
     let text = unlisted.to_json();
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     assert_eq!(
         read.windows.first().map(|window| window.panels.clone()),
         Some(vec![NodeId::from_index(1), NodeId::from_index(2)]),
@@ -169,8 +169,8 @@ fn panels_are_what_the_owners_put_in_a_window() {
         "\"window\": 4, \"panels\": [1],\n      \"layout\"",
     );
     assert_eq!(
-        Workspace::from_json(&listed).map(|read| read.windows.first().unwrap().panels.clone()),
-        Ok(vec![NodeId::from_index(2)]),
+        read_clean(&listed).windows.first().unwrap().panels,
+        [NodeId::from_index(2)],
         "a read past version 5 reads past a panels member and takes the owners'"
     );
     assert!(
@@ -686,7 +686,7 @@ fn a_session_survives_a_save_and_a_load() {
         );
         let workspace = laid_out(seed, &saved);
         let text = workspace.to_json();
-        let read = Workspace::from_json(&text).unwrap();
+        let read = read_clean(&text);
         assert_eq!(read, workspace, "seed {seed}: the text reads back the same");
         let mut loaded = Graph::load(&read.graph, &mut factory).unwrap();
         assert_eq!(loaded.history_dropped, None, "seed {seed}");
@@ -931,7 +931,7 @@ fn a_loaded_session_keeps_its_ids_reserved() {
         shells: BTreeMap::new(),
     }
     .to_json();
-    let mut loaded = Graph::load(&Workspace::from_json(&text).unwrap().graph, &mut factory)
+    let mut loaded = Graph::load(&read_clean(&text).graph, &mut factory)
         .unwrap()
         .graph;
     let next_chart = loaded.add_chart(ChartState {

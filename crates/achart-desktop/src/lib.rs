@@ -58,7 +58,8 @@ pub use achart_abi::panel::{Cursor, TextArea};
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
 pub use achart_view::Beside;
 pub use achart_workspace::{
-    MAX_WINDOW_KEY, SavedTheme, SavedWindow, THEME_PLUGIN, ThemeScope, WindowsError, check_windows,
+    MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN, ThemeScope,
+    ViewportProblem, WindowsError, check_windows,
 };
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};

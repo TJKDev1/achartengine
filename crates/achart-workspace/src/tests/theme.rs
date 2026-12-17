@@ -13,7 +13,7 @@ use achart_view::ChartId;
 
 mod history;
 
-use super::{strings, with};
+use super::{clean, read_clean, strings, with};
 use crate::{
     MAX_THEME_LAYER_BYTES, ReadError, SavedTheme, SavedWindow, THEME_LAYER_VERSION, THEME_PLUGIN,
     ThemeScope, Workspace,
@@ -44,7 +44,7 @@ fn a_version_5_file_opens_with_its_themes_as_layers() {
         r#"{"values": {"knob.weight": "2"}, "light": {}}"#,
         r##"{"dark": {"color.up": "#000000", "color.down": "{color.up}"}}"##,
     );
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let window = SavedTheme {
         values: strings(&[("knob.weight", "2")]),
         ..SavedTheme::new()
@@ -64,11 +64,11 @@ fn a_version_5_file_opens_with_its_themes_as_layers() {
     );
     assert_eq!(
         Workspace::from_json(&read.to_json()),
-        Ok(read),
+        Ok(clean(read)),
         "the layers read back"
     );
 
-    let empty = Workspace::from_json(&themed("{}", r#"{"values": {}}"#)).unwrap();
+    let empty = read_clean(&themed("{}", r#"{"values": {}}"#));
     assert_eq!(
         empty.graph.layers,
         BTreeMap::new(),
@@ -106,7 +106,7 @@ fn a_layer_beats_a_theme_member() {
         include_str!("../../fixtures/version-6.json"),
         include_str!("../../fixtures/version-7.json"),
     ] {
-        let read = Workspace::from_json(&with_window_layer(fixture)).unwrap();
+        let read = read_clean(&with_window_layer(fixture));
         let layers = &read.graph.layers;
         let theme =
             |scope: ThemeScope| SavedTheme::from_layer(layers.get(&scope.key()).unwrap(), scope);
@@ -315,7 +315,7 @@ fn a_theme_member_past_64_kib_as_a_layer_is_refused() {
             "{}",
         )
     };
-    let read = Workspace::from_json(&member(fits)).unwrap();
+    let read = read_clean(&member(fits));
     assert_eq!(read.graph.layers.len(), 1, "a layer of 64 KiB");
     assert_eq!(
         Workspace::from_json(&member(fits + 1)),

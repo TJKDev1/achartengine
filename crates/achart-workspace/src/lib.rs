@@ -155,7 +155,9 @@
 //!   `split` its id, its `direction` (`"left-to-right"` or `"top-to-bottom"`) and its
 //!   `children`, each a `share` and a `node`. A chart has its viewport and panes and its `link`
 //!   group, `null` when it has none. A `null` viewport shows every row, with new rows coming
-//!   into view. `layouts` is empty in a workspace without a chart, such as a headless run. They
+//!   into view. A viewport object whose range is empty or whose fields don't fit reads as `None`
+//!   and is listed in [`ReadWorkspace::warnings`] instead of failing the file (#369). `layouts`
+//!   is empty in a workspace without a chart, such as a headless run. They
 //!   are written in the order of their keys and read in any order. Each key is below 2^53,
 //!   names one window and is the id of the graph's window, and each chart id is the graph's chart
 //!   in that window, whose symbol and timeframe are in `charts` ([`check_workspace`]). A graph's
@@ -263,7 +265,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use achart_core::{DroppedDrawing, Missing, NodeId, Owner, SavedGraph, Unplaced, WindowId};
-use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, PaneId, ViewportError};
+use achart_view::{ChartId, ChartLayout, ChartLayoutError, LayoutError, PaneId};
 
 pub use achart_json::SyntaxError;
 pub use theme::{MAX_THEME_LAYER_BYTES, THEME_LAYER_VERSION, THEME_PLUGIN, ThemeScope};
@@ -491,6 +493,78 @@ pub(crate) fn panels_of(graph: &SavedGraph, key: u64) -> Vec<NodeId> {
         .collect()
 }
 
+/// A workspace [`Workspace::from_json`] read, with any warnings about parts it read as defaults
+/// instead of failing the file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadWorkspace {
+    /// The workspace.
+    pub workspace: Workspace,
+    /// Parts of `workspace.json` that didn't fit and were read as defaults, in the order of
+    /// [`Workspace::windows`] and each layout's charts.
+    pub warnings: Vec<ReadWarning>,
+}
+
+/// Something in `workspace.json` that didn't fit, which [`Workspace::from_json`] read as a
+/// default instead of failing the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadWarning {
+    /// A chart's viewport didn't fit, so the chart reads with no viewport (showing every row)
+    /// (#369).
+    Viewport {
+        /// The window the chart is in.
+        window: WindowId,
+        /// The chart, under its id in the graph.
+        chart: ChartId,
+        /// Where the bad value is in `workspace.json`, such as `layouts[0].layout.viewport` or
+        /// `layouts[0].layout.viewport.start`.
+        path: String,
+        /// Why the viewport didn't fit.
+        reason: ViewportProblem,
+    },
+}
+
+impl fmt::Display for ReadWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Viewport {
+                window,
+                chart,
+                path,
+                reason,
+            } => match reason {
+                ViewportProblem::EmptyRange => write!(
+                    f,
+                    "{chart} in {window} ({path}): {reason}; showing every row"
+                ),
+                ViewportProblem::Field { .. } => {
+                    write!(f, "{chart} in {window}: {path} {reason}; showing every row")
+                }
+            },
+        }
+    }
+}
+
+/// Why a chart's viewport in `workspace.json` didn't fit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewportProblem {
+    /// The range's end isn't after its start.
+    EmptyRange,
+    /// A member of the viewport is missing or isn't what the format puts there.
+    Field {
+        /// What should be there.
+        expected: &'static str,
+    },
+}
+
+impl fmt::Display for ViewportProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyRange => write!(f, "the viewport's end must be after its start"),
+            Self::Field { expected } => write!(f, "must be {expected}"),
+        }
+    }
+}
+
 /// Why [`Workspace::from_json`] couldn't read a workspace.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReadError {
@@ -508,8 +582,6 @@ pub enum ReadError {
         /// What should be there.
         expected: &'static str,
     },
-    /// A viewport's range is empty.
-    Viewport(ViewportError),
     /// A chart's panes break a rule of [`PaneLayout::new`](achart_view::PaneLayout::new).
     Panes(LayoutError),
     /// The layout breaks a rule of [`ChartLayout::new`].
@@ -528,7 +600,6 @@ impl fmt::Display for ReadError {
                  versions 1 up to {FORMAT_VERSION}"
             ),
             Self::Field { path, expected } => write!(f, "{path} must be {expected}"),
-            Self::Viewport(error) => write!(f, "viewport: {error}"),
             Self::Panes(error) => write!(f, "panes: {error}"),
             Self::Layout(error) => write!(f, "layout: {error}"),
             Self::Windows(error) => write!(f, "windows: {error}"),
@@ -554,11 +625,15 @@ impl Workspace {
     /// becomes the graph's, and each of its layouts' charts gets a new id in the graph
     /// (ADR 0066).
     ///
+    /// A chart's viewport object whose range is empty or whose fields don't fit reads as `None`
+    /// (showing every row) and is listed in [`ReadWorkspace::warnings`] instead of failing the
+    /// file (#369).
+    ///
     /// # Errors
     ///
     /// A [`ReadError`] if the text isn't JSON, its version is unknown, a value is missing or out
     /// of place, or the windows break a rule of [`check_workspace`].
-    pub fn from_json(text: &str) -> Result<Self, ReadError> {
+    pub fn from_json(text: &str) -> Result<ReadWorkspace, ReadError> {
         read::workspace(&achart_json::parse(text).map_err(ReadError::Syntax)?)
     }
 
@@ -663,7 +738,8 @@ pub fn layout_to_json(layout: &ChartLayout) -> String {
     achart_json::write(&write::layout_node(layout.root()))
 }
 
-/// Reads a layout that [`layout_to_json`] wrote.
+/// Reads a layout that [`layout_to_json`] wrote. A chart's viewport object that doesn't fit
+/// reads as `None` (showing every row).
 ///
 /// # Errors
 ///

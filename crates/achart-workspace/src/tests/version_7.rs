@@ -15,7 +15,7 @@ use achart_core::{
 };
 use achart_view::{AxisId, ChartId, ChartLayout, ChartLayoutError, LayoutNode, PaneId};
 
-use super::{written_layout, written_workspace};
+use super::{clean, read_clean, written_layout, written_workspace};
 use crate::{
     MissingPanes, ReadError, SavedTheme, ThemeScope, WindowsError, Workspace, check_workspace,
     layout_from_json, layout_to_json,
@@ -50,7 +50,7 @@ fn version_7_still_opens() {
         (THEME_LAYERS, "theme layers", &unplaced),
         (THEME_MEMBERS, "theme members", &unplaced),
     ] {
-        let read = Workspace::from_json(text).unwrap();
+        let read = read_clean(text);
         assert_eq!(read.graph, expected.graph, "the graph, from {name}");
         assert_eq!(read.shells, expected.shells, "the shells, from {name}");
         // The layout holds a NaN, which no `PartialEq` finds equal to itself.
@@ -90,7 +90,7 @@ const VERSION_6: &str = r#"{"version": 6, "seed": 0, "nodes": [], "connections":
 
 #[test]
 fn a_version_6_layout_becomes_its_graph_window_s() {
-    let read = Workspace::from_json(VERSION_6).unwrap();
+    let read = read_clean(VERSION_6);
     assert_eq!(
         read.graph.windows,
         BTreeSet::from([WindowId(1), WindowId(2), WindowId(4)]),
@@ -139,7 +139,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     );
     assert_eq!(
         Workspace::from_json(&again),
-        Ok(read),
+        Ok(clean(read)),
         "saved again, it is version 7 and reads back the same"
     );
 }
@@ -161,7 +161,7 @@ fn a_layout_pairs_with_as_many_graph_charts_in_reading_order() {
             r#""theme": {"values": {"knob.weight": "2"}}}}]}},"#,
             1,
         );
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let window = read.windows.iter().find(|window| window.key == 4).unwrap();
     let ids: Vec<ChartId> = window
         .layout
@@ -185,7 +185,7 @@ fn a_layout_pairs_with_as_many_graph_charts_in_reading_order() {
 
 #[test]
 fn a_converted_chart_keeps_its_theme_and_axes() {
-    let read = Workspace::from_json(VERSION_6).unwrap();
+    let read = read_clean(VERSION_6);
     let themed = read.windows.get(2).unwrap();
     let axis = themed
         .layout
@@ -237,7 +237,7 @@ fn a_conversion_that_runs_out_of_chart_ids_is_refused() {
         "the second chart would get 2^53"
     );
     let last = VERSION_6.replacen(r#""chart": 7}"#, r#""chart": 9007199254740989}"#, 1);
-    let read = Workspace::from_json(&last).unwrap();
+    let read = read_clean(&last);
     assert_eq!(
         read.graph.charts.keys().last(),
         Some(&ChartId(9_007_199_254_740_991)),
@@ -313,7 +313,7 @@ fn a_graph_chart_needs_no_layout() {
         },
     );
     assert_eq!(check_workspace(&workspace), Ok(()), "as in a headless run");
-    let read = Workspace::from_json(&workspace.to_json()).unwrap();
+    let read = read_clean(&workspace.to_json());
     assert_eq!(read.graph, workspace.graph);
 }
 
