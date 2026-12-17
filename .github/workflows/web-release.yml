@@ -1,0 +1,163 @@
+name: Web Release
+
+# Builds the lite web package on a `web-v*` tag, checks ADR 0068's size budgets and tests, packs a
+# tarball with `npm pack`, and attaches it to a GitHub release for the AChart website (#349). Does
+# not publish to npm.
+on:
+  push:
+    tags:
+      - "web-v*"
+
+permissions: {}
+
+concurrency:
+  group: web-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - name: Validate tag
+        id: tag
+        run: |
+          if [ "${GITHUB_REF_TYPE:-}" != tag ]; then
+            echo "web-release: expected a tag ref, got '${GITHUB_REF_TYPE:-}'" >&2
+            exit 1
+          fi
+          tag="${GITHUB_REF_NAME:-}"
+          # Reject +build metadata because GitHub release assets rewrite `+` to `.`.
+          prerelease='([0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*|0|[1-9][0-9]*)'
+          pattern="^web-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-${prerelease}(\.${prerelease})*)?$"
+          if [[ ! "$tag" =~ $pattern ]]; then
+            echo "web-release: tag '$tag' must match web-v<semver> (for example web-v0.1.0)" >&2
+            exit 1
+          fi
+          echo "version=${tag#web-v}" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          target: wasm32-unknown-unknown
+          # A cache restored from a PR run must not reach what we publish.
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # A cache restored from a PR run must not reach what we publish.
+          package-manager-cache: false
+      - name: Read wasm-bindgen version
+        id: wasm-bindgen
+        run: |
+          version=$(awk '
+            { sub(/\r$/, "") }
+            $0 == "name = \"wasm-bindgen\"" { found = 1; next }
+            found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "Cargo.lock has no wasm-bindgen crate" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: bash scripts/install-binaryen.sh "$HOME/.cargo/bin"
+      - run: npm ci
+        working-directory: web
+      - run: bash scripts/build-web.sh
+      - run: bash scripts/check-web-size.sh
+      - run: npm run check
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - name: Pack and verify tarball
+        id: pack
+        working-directory: web
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+          mkdir -p ../release-assets
+          npm pack --pack-destination ../release-assets
+          tarball="achart-${VERSION}.tgz"
+          asset="../release-assets/${tarball}"
+          if [ ! -f "$asset" ]; then
+            echo "web-release: expected $asset from npm pack" >&2
+            ls -la ../release-assets >&2
+            exit 1
+          fi
+          contents=$(tar -tzf "$asset")
+          for required in \
+            package/package.json \
+            package/README.md \
+            package/dist/index.js \
+            package/dist/index.d.ts \
+            package/dist/achart_lite.js \
+            package/dist/achart_lite_bg.wasm; do
+            if ! grep -Fxq "$required" <<<"$contents"; then
+              echo "web-release: tarball is missing $required" >&2
+              exit 1
+            fi
+          done
+          if grep -Eq '^package/(src|test|package|node_modules)/|\.opt\.wasm$' <<<"$contents"; then
+            echo "web-release: tarball contains unexpected files:" >&2
+            grep -E '^package/(src|test|package|node_modules)/|\.opt\.wasm$' <<<"$contents" >&2
+            exit 1
+          fi
+          packed_version=$(tar -xOzf "$asset" package/package.json | jq -r .version)
+          packed_private=$(tar -xOzf "$asset" package/package.json | jq .private)
+          if [ "$packed_version" != "$VERSION" ] || [ "$packed_private" != true ]; then
+            echo "web-release: unexpected package.json metadata (version=$packed_version, private=$packed_private)" >&2
+            exit 1
+          fi
+          (cd ../release-assets && sha256sum "$tarball" > "${tarball}.sha256")
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-tarball
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      # Creates the GitHub release for the pushed tag and attaches the packed tarball.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: web-tarball
+          path: release-assets
+      - name: Create GitHub release
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: |
+          sha256sum -c "${TARBALL}.sha256"
+          args=(
+            --repo "$GITHUB_REPOSITORY"
+            --verify-tag
+            --title "$TAG"
+            --notes "Internal lite web build for the AChart website (ADR 0068). Built from ${GITHUB_SHA}."
+          )
+          if [[ "$VERSION" == *-* ]]; then
+            args+=(--prerelease)
+          else
+            args+=(--latest=false)
+          fi
+          gh release create "$TAG" "${args[@]}" "$TARBALL" "${TARBALL}.sha256"

@@ -1064,3 +1064,7 @@ These change a public API or the plugin ABI. Only code written against `main` is
   Playwright smoke tests run across Chromium, Firefox and WebKit at 2× DPR, gated by new `web`
   and `web-windows` CI jobs in `required`, and Dependabot watches `web/` for npm updates (#348,
   ADR 0068).
+- **web release:** `.github/workflows/web-release.yml` builds, checks and packs the lite web
+  package on `web-v*` tags, attaching `achart-<version>.tgz` and its SHA-256 checksum to a GitHub
+  release without publishing to npm, and `web/README.md` documents internal installation, `?raw`
+  theme imports and `'wasm-unsafe-eval'` CSP setup for `TJKDev1/achart-site` (#349, ADR 0068).
