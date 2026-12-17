@@ -113,3 +113,49 @@ fn encoding_writes_every_nan_the_same() {
         "a NaN's payload doesn't reach the bytes"
     );
 }
+
+#[test]
+fn settings_codec_matches_rmp_across_all_widths() {
+    let mut settings = Settings::new().with("b0", false).with("b1", true);
+    let ints = [
+        i64::MIN,
+        -2_147_483_649,
+        -2_147_483_648,
+        -32_769,
+        -32_768,
+        -129,
+        -128,
+        -33,
+        -32,
+        -1,
+        0,
+        127,
+        128,
+        255,
+        256,
+        65_535,
+        65_536,
+        4_294_967_295,
+        4_294_967_296,
+        i64::MAX,
+    ];
+    for (index, value) in ints.into_iter().enumerate() {
+        settings = settings.with(alloc::format!("i{index:02}"), value);
+    }
+    settings = settings
+        .with("s0", "")
+        .with("s31", "a".repeat(31))
+        .with("s32", "b".repeat(32))
+        .with("s256", "c".repeat(256))
+        .with("f", 3.25_f64);
+    let direct = settings.encode().unwrap();
+    let mut writer = crate::write::Writer::new();
+    super::write_settings(&mut writer, &settings);
+    let via_rmp = writer.finish().unwrap();
+    assert_eq!(direct, via_rmp, "encoded bytes must match rmp exactly");
+    assert_eq!(
+        Settings::decode(&direct),
+        Ok(settings),
+        "decoded settings must round-trip"
+    );
+}
