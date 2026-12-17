@@ -376,6 +376,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Result<bool, HostError>`) and `achart-desktop`'s `FileStorage` implement it.
 - **trading:** `MaCross` is a `Node` and no longer implements `Recompute`, so add it to a graph
   as it is, without `Recomputed::new` (#446).
+- **trading:** `LimitDip` is a `Node` and no longer implements `Recompute`, so add it to a graph
+  as it is, without `Recomputed::new` (#447).
 
 ### Added
 
@@ -923,6 +925,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **trading:** `MaCross` updates incrementally: each update reads the changes on both averages
   and works out orders only from the earliest slow-average row either input's changes can reach,
   keeping the crossover state before it. The orders are the same to the bit (#446).
+- **trading:** `LimitDip` updates incrementally: each update reads the changes on bars and fills
+  and replays only from the earliest bar either input's changes can reach, keeping the position,
+  resting order and rest count before it. The orders are the same to the bit (#447).
 
 ### Fixed
 

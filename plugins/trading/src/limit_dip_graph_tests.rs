@@ -31,7 +31,7 @@ const SETTINGS: LimitDipSettings = LimitDipSettings {
 fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     let node: Box<dyn Node> = match description.kind.as_str() {
         "random_walk" => Box::new(RandomWalk::new(100.0, 0.02).unwrap()),
-        "limit_dip" => Box::new(Recomputed::new(LimitDip::new(SETTINGS).unwrap())),
+        "limit_dip" => Box::new(LimitDip::new(SETTINGS).unwrap()),
         "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
         other => {
             return Err(NodeError {
