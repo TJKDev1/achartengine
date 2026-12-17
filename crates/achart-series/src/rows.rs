@@ -134,14 +134,26 @@ impl Columns {
         let columns = pixel_columns(times, visible(times, x), x);
         let width = columns.width();
         let rows: Vec<Range<usize>> = columns.collect();
-        let merged = rows.iter().any(|column| holds_several_times(times, column));
-        let firsts: Vec<f32> = rows
-            .iter()
-            .filter_map(|column| times.get(column.start))
-            .map(|&time| to_f32(x.pixel_of(time)))
-            .collect();
+        let mut merged = false;
+        let mut prev: Option<f32> = None;
+        let mut gap: Option<f32> = None;
+        for column in &rows {
+            merged |= holds_several_times(times, column);
+            if let Some(&time) = times.get(column.start) {
+                let center = to_f32(x.pixel_of(time));
+                if let Some(before) = prev {
+                    let step = (center - before).abs();
+                    gap = Some(gap.map_or(step, |smallest| smallest.min(step)));
+                }
+                prev = Some(center);
+            }
+        }
+        if merged {
+            let step = to_f32(width);
+            gap = Some(gap.map_or(step, |smallest| smallest.min(step)));
+        }
         Self {
-            spacing: smallest_gap(&firsts, merged.then_some(width), x),
+            spacing: gap.unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min())),
             rows,
         }
     }
@@ -199,27 +211,15 @@ fn holds_several_times(times: &[Timestamp], column: &Range<usize>) -> bool {
     times.get(column.start) != last
 }
 
-/// The smallest gap in pixels between neighbouring bars at `centers`, as
-/// [`Columns::spacing`] describes it. Pass the width of a pixel column as `merged_column` when a
-/// column merges rows at several times.
-fn smallest_gap(centers: &[f32], merged_column: Option<f64>, x: &XScale) -> f32 {
-    centers
-        .iter()
-        .zip(centers.iter().skip(1))
-        .map(|(a, b)| (b - a).abs())
-        .chain(merged_column.map(to_f32))
-        .reduce(f32::min)
-        .unwrap_or_else(|| to_f32(x.pixels().max() - x.pixels().min()))
-}
-
 /// A schema keyed by time, with `f64` columns called `columns`, for [`Bound::inputs`](crate::Bound::inputs).
 #[must_use]
 pub fn time_keyed(columns: &[&str]) -> Schema {
+    let mut specs = Vec::with_capacity(columns.len());
+    for &name in columns {
+        specs.push(ColumnSpec::new(name, ColumnType::F64));
+    }
     Schema {
-        columns: columns
-            .iter()
-            .map(|&name| ColumnSpec::new(name, ColumnType::F64))
-            .collect(),
+        columns: specs,
         key: Some(ColumnType::Timestamp),
         tags: Vec::new(),
     }
@@ -229,14 +229,15 @@ pub fn time_keyed(columns: &[&str]) -> Schema {
 /// [`Bound::fit`](crate::Bound::fit).
 #[must_use]
 pub fn fit(input: usize, columns: &[&str], include: &[f64]) -> AxisFit {
+    let mut specs = Vec::with_capacity(columns.len());
+    for &column in columns {
+        specs.push(FitColumn {
+            input,
+            column: column.into(),
+        });
+    }
     AxisFit {
-        columns: columns
-            .iter()
-            .map(|&column| FitColumn {
-                input,
-                column: column.into(),
-            })
-            .collect(),
+        columns: specs,
         include: include.to_vec(),
     }
 }

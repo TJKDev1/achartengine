@@ -1177,7 +1177,11 @@ impl Inverse {
             return;
         }
         self.replaced = replaced;
-        self.reversed.extend(inverse.into_iter().rev());
+        let mut inverse = inverse;
+        self.reversed.reserve(inverse.len());
+        while let Some(edit) = inverse.pop() {
+            self.reversed.push(edit);
+        }
     }
 
     /// The edits, in the order to make them, without taking them.

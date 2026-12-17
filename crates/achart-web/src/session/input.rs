@@ -193,16 +193,17 @@ impl Session {
     /// Each series on the chart, in the order the panes draw them, with the last value of its
     /// legend as of `time`.
     fn values_as_of(&self, time: Timestamp) -> Vec<(SeriesId, Option<f64>)> {
-        self.graph
-            .series_in_order()
-            .filter(|(_, series)| {
-                series
-                    .placements
-                    .iter()
-                    .any(|placement| placement.chart == self.chart_id)
-            })
-            .map(|(id, series)| (id, self.legend_value(id, series, time)))
-            .collect()
+        let mut values = Vec::new();
+        for (id, series) in self.graph.series_in_order() {
+            if series
+                .placements
+                .iter()
+                .any(|placement| placement.chart == self.chart_id)
+            {
+                values.push((id, self.legend_value(id, series, time)));
+            }
+        }
+        values
     }
 
     /// The last value series `id`'s legend shows, as of `time`.

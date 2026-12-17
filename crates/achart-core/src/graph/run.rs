@@ -372,8 +372,9 @@ pub(super) fn only_new_rows(changes: &[Change], rows: usize) -> bool {
 
 /// A reset of each of `datasets`, for a node starting over.
 pub(super) fn resets(datasets: &[&Dataset]) -> Vec<Vec<Change>> {
-    datasets
-        .iter()
-        .map(|&dataset| vec![Change::Reset(dataset.clone())])
-        .collect()
+    let mut out = Vec::with_capacity(datasets.len());
+    for &dataset in datasets {
+        out.push(vec![Change::Reset(dataset.clone())]);
+    }
+    out
 }

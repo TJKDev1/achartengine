@@ -181,13 +181,13 @@ impl Graph {
         chart: ChartId,
         pane: PaneId,
     ) -> impl Iterator<Item = (SeriesId, AxisId, &Series)> {
-        self.series.iter().flat_map(move |kept| {
-            kept.series
-                .placements
-                .iter()
-                .filter(move |placement| placement.chart == chart && placement.pane == pane)
-                .map(move |placement| (kept.id, placement.axis, &kept.series))
-        })
+        SeriesInPane {
+            series: &self.series,
+            current: None,
+            placements: &[],
+            chart,
+            pane,
+        }
     }
 
     /// The scopes of the settings layers series `id` resolves from, the one that wins first:
@@ -237,13 +237,11 @@ impl Graph {
             series, outputs, ..
         } = self;
         let kept = series.iter_mut().find(|kept| kept.id == id)?;
-        let taken = kept
-            .series
-            .inputs
-            .iter()
-            .zip(&mut kept.queue.inputs)
-            .map(|(&input, queued)| queued.take(dataset_at(outputs, input)))
-            .collect();
+        let count = kept.series.inputs.len().min(kept.queue.inputs.len());
+        let mut taken = Vec::with_capacity(count);
+        for (&input, queued) in kept.series.inputs.iter().zip(&mut kept.queue.inputs) {
+            taken.push(queued.take(dataset_at(outputs, input)));
+        }
         Some(taken)
     }
 
@@ -301,12 +299,12 @@ impl Graph {
     /// Drops the placements `cleared` picks from every series with
     /// [`set_series`](Self::set_series), in the graph's order.
     fn clear_placements(&mut self, cleared: impl Fn(&Placement) -> bool) {
-        let placed: Vec<(SeriesId, Series)> = self
-            .series
-            .iter()
-            .filter(|kept| kept.series.placements.iter().any(&cleared))
-            .map(|kept| (kept.id, kept.series.clone()))
-            .collect();
+        let mut placed: Vec<(SeriesId, Series)> = Vec::new();
+        for kept in &self.series {
+            if kept.series.placements.iter().any(&cleared) {
+                placed.push((kept.id, kept.series.clone()));
+            }
+        }
         for (id, mut series) in placed {
             series.placements.retain(|placement| !cleared(placement));
             // Can't fail: the series is there, and so are its owner and its other charts.
@@ -451,4 +449,37 @@ impl InputQueue {
 /// [`Graph::output`] reads it.
 fn dataset_at(outputs: &[Vec<Option<Dataset>>], port: OutputPort) -> Option<&Dataset> {
     outputs.get(port.node.0)?.get(port.port)?.as_ref()
+}
+
+/// Iterator over the series placed in one pane of a chart, avoiding nested `FlatMap`/`Filter`
+/// adapters in the lite `.wasm` (#527).
+struct SeriesInPane<'a> {
+    series: &'a [KeptSeries],
+    current: Option<&'a KeptSeries>,
+    placements: &'a [Placement],
+    chart: ChartId,
+    pane: PaneId,
+}
+
+impl<'a> Iterator for SeriesInPane<'a> {
+    type Item = (SeriesId, AxisId, &'a Series);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some((placement, rest)) = self.placements.split_first() {
+                self.placements = rest;
+                if placement.chart == self.chart
+                    && placement.pane == self.pane
+                    && let Some(kept) = self.current
+                {
+                    return Some((kept.id, placement.axis, &kept.series));
+                }
+                continue;
+            }
+            let (kept, rest) = self.series.split_first()?;
+            self.series = rest;
+            self.current = Some(kept);
+            self.placements = &kept.series.placements;
+        }
+    }
 }

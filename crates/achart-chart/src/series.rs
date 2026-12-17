@@ -424,11 +424,9 @@ impl SeriesInstances {
         if new_inputs {
             graph.reset_series(id);
         }
-        self.problems.extend(
-            problems
-                .into_iter()
-                .map(|kind| SeriesProblem { series: id, kind }),
-        );
+        for kind in problems {
+            self.problems.push(SeriesProblem { series: id, kind });
+        }
     }
 
     /// Starts an instance of series `id` if the host runs none yet, or runs one of another kind

@@ -135,9 +135,13 @@ impl ThemeLayers {
                 Modes::Both => None,
             },
         );
+        let mut layers = Vec::with_capacity(files.len());
+        for file in files {
+            layers.push(file.layer);
+        }
         Ok(Self {
             builtin,
-            layers: files.into_iter().map(|file| file.layer).collect(),
+            layers,
             fixed,
         })
     }

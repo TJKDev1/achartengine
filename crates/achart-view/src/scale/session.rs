@@ -325,20 +325,19 @@ impl TickPlan<'_> {
         candidates: &[Candidate],
         locale: &Locale,
     ) -> Vec<Tick<Timestamp>> {
-        candidates
-            .iter()
-            .map(|tick| {
-                let parts = if tick.opening && matches!(step, TimeStep::Clock { .. }) {
-                    TimeParts::Date
-                } else {
-                    step.label()
-                };
-                Tick {
-                    value: tick.time,
-                    label: locale.time(tick.time, self.zone, parts),
-                }
-            })
-            .collect()
+        let mut ticks = Vec::with_capacity(candidates.len());
+        for tick in candidates {
+            let parts = if tick.opening && matches!(step, TimeStep::Clock { .. }) {
+                TimeParts::Date
+            } else {
+                step.label()
+            };
+            ticks.push(Tick {
+                value: tick.time,
+                label: locale.time(tick.time, self.zone, parts),
+            });
+        }
+        ticks
     }
 }
 

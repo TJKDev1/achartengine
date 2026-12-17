@@ -1561,10 +1561,15 @@ impl Graph {
         // node can return older rows and then an append on the same port. A late row on any port
         // means the source is filling a gap, and its other ports may carry rows of that gap
         // dated inside its window, so then every change carries history (ADR 0050).
-        let mut own_history = produced
-            .iter()
-            .flatten()
-            .any(|change| brings_stale_rows(change, stale_before));
+        let mut own_history = false;
+        'stale: for changes in produced {
+            for change in changes {
+                if brings_stale_rows(change, stale_before) {
+                    own_history = true;
+                    break 'stale;
+                }
+            }
+        }
         let history_ends = self.history_ends(id);
         for (port, changes) in produced.iter().enumerate() {
             let output = id.output(port);

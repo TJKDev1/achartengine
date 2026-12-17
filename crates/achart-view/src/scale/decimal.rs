@@ -39,17 +39,19 @@ pub(super) fn round_ticks(
         values.push(value);
         multiple += 1.0;
     }
-    let largest = values
-        .iter()
-        .fold(0.0, |largest: f64, value| largest.max(value.abs()));
+    let mut largest = 0.0_f64;
+    for &value in &values {
+        largest = largest.max(value.abs());
+    }
     let labels = TickLabels::new(locale, format, largest, exponent);
-    values
-        .into_iter()
-        .map(|value| Tick {
+    let mut ticks = Vec::with_capacity(values.len());
+    for value in values {
+        ticks.push(Tick {
             value,
             label: labels.label(value),
-        })
-        .collect()
+        });
+    }
+    ticks
 }
 
 /// `mantissa × 10^exponent`, rounded once.

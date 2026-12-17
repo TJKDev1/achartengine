@@ -214,16 +214,19 @@ fn to_kind(kind: StaticFieldKind) -> FieldKind {
         StaticFieldKind::Text { default } => FieldKind::Text {
             default: default.into(),
         },
-        StaticFieldKind::Choice { default, options } => FieldKind::Choice {
-            default: default.into(),
-            options: options
-                .iter()
-                .map(|option| Choice {
+        StaticFieldKind::Choice { default, options } => {
+            let mut choices = Vec::with_capacity(options.len());
+            for option in options {
+                choices.push(Choice {
                     value: option.value.into(),
                     label: option.label.into(),
-                })
-                .collect(),
-        },
+                });
+            }
+            FieldKind::Choice {
+                default: default.into(),
+                options: choices,
+            }
+        }
         StaticFieldKind::Colour { default } => FieldKind::Colour {
             default: default.into(),
         },

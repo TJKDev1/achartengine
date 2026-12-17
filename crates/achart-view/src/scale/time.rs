@@ -115,13 +115,16 @@ impl TimeScale {
         let min_step = (nanos_between(min, max) + parts - 1) / parts;
         let step = TimeStep::at_least(min_step);
         let limit = target.saturating_add(1);
-        step.times(min, max, zone, limit)
-            .into_iter()
-            .map(|time| Tick {
+        let times = step.times(min, max, zone, limit);
+        let parts = step.label();
+        let mut ticks = Vec::with_capacity(times.len());
+        for time in times {
+            ticks.push(Tick {
                 value: time,
-                label: locale.time(time, zone, step.label()),
-            })
-            .collect()
+                label: locale.time(time, zone, parts),
+            });
+        }
+        ticks
     }
 }
 

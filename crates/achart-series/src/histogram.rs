@@ -159,7 +159,11 @@ impl Series for Histogram {
         match style.colors {
             // A dataset holds each column once, so a histogram of `close` asks for it once.
             HistogramColors::ByBar { .. } => {
-                columns.extend(["open", "close"].into_iter().filter(|&name| name != column));
+                for name in ["open", "close"] {
+                    if name != column {
+                        columns.push(name);
+                    }
+                }
             }
             HistogramColors::One(_) | HistogramColors::BySign { .. } => {}
         }
