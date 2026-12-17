@@ -227,6 +227,8 @@ fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
             button(4, ButtonKind::Primary, false),
             button(5, ButtonKind::Secondary, false),
             button(6, ButtonKind::Quiet, false),
+            button(7, ButtonKind::Destructive, true),
+            button(8, ButtonKind::Destructive, false),
         ])
     };
     let expected = lines(
@@ -243,12 +245,29 @@ fn buttons_stand_out_by_their_kind_and_go_faint_when_disabled() {
         |outline TextFaint/ThinLineWidth 0,112 28x20
         |text "Go" 8,125 12px TextFaint/Text
         |text "Go" 8,153 12px TextFaint/Text
+        |outline Down/ThinLineWidth 0,168 28x20
+        |text "Go" 8,181 12px DownText/Text
+        |outline TextFaint/ThinLineWidth 0,196 28x20
+        |text "Go" 8,209 12px TextFaint/Text
         "#,
     );
     assert_eq!(
         looks(buttons, &[moved(5.0, 60.0), key(NamedKey::Tab)]),
         expected
     );
+}
+
+#[test]
+fn a_destructive_button_fills_under_the_pointer_and_keeps_its_outline() {
+    let buttons = || Widget::column(vec![button(1, ButtonKind::Destructive, true)]);
+    let expected = lines(
+        r#"
+        |fill Hover 0,0 28x20
+        |outline Down/ThinLineWidth 0,0 28x20
+        |text "Go" 8,13 12px DownText/Text
+        "#,
+    );
+    assert_eq!(looks(buttons, &[moved(5.0, 5.0)]), expected);
 }
 
 #[test]

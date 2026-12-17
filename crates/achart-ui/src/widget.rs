@@ -121,6 +121,10 @@ pub enum ButtonKind {
     Secondary,
     /// An action that shouldn't draw the eye, with no outline until the pointer is over it.
     Quiet,
+    /// An action that destroys something, such as overwriting a file: outlined with
+    /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
+    /// look like the main action.
+    Destructive,
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it
