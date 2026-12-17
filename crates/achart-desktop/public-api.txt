@@ -1103,6 +1103,7 @@ impl achart_desktop::FileStorage
 pub fn achart_desktop::FileStorage::folder(&self) -> &std::path::Path
 pub fn achart_desktop::FileStorage::new(impl core::convert::Into<std::path::PathBuf>, usize) -> Self
 impl achart_host::storage::StorageBackend for achart_desktop::FileStorage
+pub fn achart_desktop::FileStorage::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_desktop::FileStorage::start(&mut self, &str, achart_host::storage::StorageCall)
 impl core::fmt::Debug for achart_desktop::FileStorage
 pub fn achart_desktop::FileStorage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

@@ -260,3 +260,39 @@ fn user_hosts_grant_nothing_without_a_host() {
         "the manifest must ask for user-hosts"
     );
 }
+
+#[test]
+fn for_palette_drops_bus_clipboard_files_and_read_graph_and_keeps_the_rest() {
+    let all = vec![
+        net(&["api.example.com"]),
+        Permission::Storage,
+        secrets(&["api_key"]),
+        Permission::Orders(Orders::Paper),
+        Permission::Notify,
+        bus(&["alert"], &["crosshair"]),
+        Permission::Clipboard,
+        Permission::FilesPick,
+        Permission::ReadGraph,
+    ];
+    let mut grants = Grants::new(&manifest(all.clone()), &all);
+    grants.restrict_for_palette();
+    assert_eq!(
+        grants.permissions(),
+        [
+            net(&["api.example.com"]),
+            Permission::Storage,
+            secrets(&["api_key"]),
+            Permission::Orders(Orders::Paper),
+            Permission::Notify,
+        ],
+        "keeps net, storage, secrets, orders and notify"
+    );
+    assert!(!grants.allows(&bus(&["alert"], &[])), "bus publish dropped");
+    assert!(
+        !grants.allows(&bus(&[], &["crosshair"])),
+        "bus subscribe dropped"
+    );
+    assert!(!grants.allows(&Permission::Clipboard), "clipboard dropped");
+    assert!(!grants.allows(&Permission::FilesPick), "files dropped");
+    assert!(!grants.allows(&Permission::ReadGraph), "read-graph dropped");
+}

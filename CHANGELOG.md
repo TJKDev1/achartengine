@@ -368,6 +368,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `appearance_fields` builds the appearance group for a custom default theme.
 - **abi:** `Request` has an `InitPalette` variant (tag 18), so exhaustive matches on it need a
   new arm (#494, ADR 0075).
+- **host:** `StorageBackend` gains `clear(&mut self, plugin: &str) -> Result<(), HostError>` so
+  a host can wipe a palette provider's store when its module changes and propagate any I/O
+  failure (#495, ADR 0075). `MemoryStorage`, `PaletteStorage` (whose `bind_module` returns
+  `Result<bool, HostError>`) and `achart-desktop`'s `FileStorage` implement it.
 
 ### Added
 
@@ -876,6 +880,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `set_trust_mark`, and their shared `trust` layout pins a framed badge at the start of every
   trust screen's heading with WCAG AA ink contrast in both light and dark themes (#365, ADR
   0064).
+- **host, host-wasmtime:** `PluginPalette` runs a plugin providing `palette.search` or
+  `palette.ask` outside the graph with `InitPalette` and no ports (#495, ADR 0075).
+  `HostServices::for_palette` (and `NodeLink::is_palette`) refuses publish, subscribe, service
+  calls and handle-commands, and drops `bus`, `clipboard`, `files: pick` and `read-graph` from
+  the instance's grants. `Bus::call_palette` routes app requests by plugin id with a `Licence`
+  that joins `NodeLink::received_licence`, keeping other plugins' service calls from reaching a
+  palette instance. `PaletteStorage` with `ModuleDigest` isolates each provider's store and
+  clears it when the module changes, and `achart-host-wasmtime` adds `TestPalette`,
+  `TestHost::palette_storage` and `plugin_palette_in`.
 
 ### Changed
 

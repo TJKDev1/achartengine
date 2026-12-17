@@ -73,6 +73,9 @@ pub use achart_host::{
 /// What [`plugin_panel_in`] returns, what its messages carry and return, and the measurer it
 /// takes.
 pub use achart_host::{Measure, Metrics, PanelCallError, PluginPanel, Run, SharedPlugin, panel};
+/// A palette provider, which [`plugin_palette_in`] opens, its store and its contracts
+/// (ADR 0075).
+pub use achart_host::{ModuleDigest, PaletteStorage, PluginPalette, palette};
 pub use frames::{DAY, HOUR, exact_text, frames, sessions_on};
 
 use crate::WasmtimePlugin;
@@ -239,6 +242,10 @@ pub struct TestHost {
     /// The store of each plugin's catalog, apart from its nodes', at most
     /// [`TEST_STORAGE_QUOTA`] bytes (ADR 0067).
     pub catalog_storage: Rc<RefCell<MemoryStorage>>,
+    /// The store of each plugin's palette instance, apart from its nodes' and its catalog's,
+    /// cleared when the plugin's module changes, at most [`TEST_STORAGE_QUOTA`] bytes
+    /// (ADR 0075).
+    pub palette_storage: Rc<RefCell<PaletteStorage<MemoryStorage>>>,
     /// The responses to HTTP requests, which the test sets, and the requests the plugins sent.
     /// A request to a URL without a response fails. It also keeps the connections the plugins
     /// open, whose events the test reports.
@@ -261,6 +268,9 @@ impl Default for TestHost {
             logs: Logs::new(),
             storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
             catalog_storage: Rc::new(RefCell::new(MemoryStorage::new(TEST_STORAGE_QUOTA))),
+            palette_storage: Rc::new(RefCell::new(PaletteStorage::new(MemoryStorage::new(
+                TEST_STORAGE_QUOTA,
+            )))),
             net: Rc::new(RefCell::new(CannedNet::new())),
             secrets: Rc::new(CannedSecrets::new()),
             bus: Bus::new(),
@@ -493,6 +503,93 @@ pub fn plugin_catalog_in(
         .instantiate(&module, start_limits(), services)
         .map_err(|error| node_error(&error))?;
     PluginCatalog::open(plugin, settings, fuel, seed, link)
+}
+
+/// A palette provider on wasmtime, as [`plugin_palette_in`] opens it.
+pub type TestPalette = PluginPalette<WasmtimePlugin<HostServices>>;
+
+/// Opens the palette instance of the plugin `wasm` with `settings` in `host`, as an app does
+/// when the command palette opens (ADR 0075), giving each request `fuel`. Its updates draw
+/// from a generator seeded with `seed`.
+///
+/// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, checks
+/// that the plugin provides `palette.search` or `palette.ask` in `^0.1`, installs its services
+/// on the host's bus, and binds its store in [`palette_storage`](TestHost::palette_storage) to
+/// the module's [`ModuleDigest`], clearing it if the module changed. The instance gets the
+/// permissions the host approves (without `bus`, `clipboard`, `files: pick` and `read-graph`),
+/// the host's network, secrets and bus, and no commands. A test sends it requests with
+/// [`Bus::call_palette`], and after each delivery updates it at a step time of its choice
+/// while [`PluginPalette::has_work`], as an app does.
+///
+/// # Errors
+///
+/// As [`plugin_node`], that the plugin provides no supported `palette.search` or `palette.ask`
+/// contract, that clearing its palette store fails, and what [`PluginPalette::open`] reports,
+/// such as an instance that declares ports.
+pub fn plugin_palette_in(
+    host: &TestHost,
+    wasm: &[u8],
+    settings: &[u8],
+    fuel: u64,
+    seed: u64,
+) -> Result<TestPalette, NodeError> {
+    let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
+    if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
+        check_settings(&schema, settings)?;
+    }
+    let services = read_services(wasm).map_err(|error| node_error(&error))?;
+    check_palette_services(&manifest.id, &services)?;
+    let _unmet = host.bus.install_services(&manifest.id, services.clone());
+    let approved = host.approved.as_ref().unwrap_or(&manifest.permissions);
+    let _cleared = host
+        .palette_storage
+        .borrow_mut()
+        .bind_module(&manifest.id, ModuleDigest::of(wasm))
+        .map_err(|error| NodeError {
+            message: error.message,
+        })?;
+    let services = HostServices::new(host.logs.clone(), Grants::new(&manifest, approved))
+        .with_storage(
+            &manifest.id,
+            Rc::<RefCell<PaletteStorage<MemoryStorage>>>::clone(&host.palette_storage),
+        )
+        .with_net(&manifest.id, Rc::<RefCell<CannedNet>>::clone(&host.net))
+        .with_secrets(Rc::<CannedSecrets>::clone(&host.secrets))
+        .with_bus(host.bus.clone())
+        .with_services(&manifest.id, services)
+        .for_palette();
+    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
+    let link = services.link();
+    let plugin = runtime
+        .instantiate(&module, start_limits(), services)
+        .map_err(|error| node_error(&error))?;
+    PluginPalette::open(plugin, settings, fuel, seed, link)
+}
+
+fn check_palette_services(plugin: &str, services: &achart_host::Services) -> Result<(), NodeError> {
+    let search = services.provided(palette::SEARCH_SERVICE);
+    let ask = services.provided(palette::ASK_SERVICE);
+    if search.is_none() && ask.is_none() {
+        return Err(NodeError {
+            message: format!(
+                "`{plugin}` provides neither `{}` nor `{}`",
+                palette::SEARCH_SERVICE,
+                palette::ASK_SERVICE,
+            ),
+        });
+    }
+    let supported = |version: achart_host::Version| version.major == 0 && version.minor == 1;
+    if search.is_some_and(supported) || ask.is_some_and(supported) {
+        return Ok(());
+    }
+    Err(NodeError {
+        message: format!(
+            "`{plugin}` provides no supported version of `{}` or `{}` (expected ^0.1)",
+            palette::SEARCH_SERVICE,
+            palette::ASK_SERVICE,
+        ),
+    })
 }
 
 /// [`plugin_node`] without reading the manifest, answering host calls with `services`. Tests
@@ -739,5 +836,7 @@ impl Node for Script {
     }
 }
 
+#[cfg(test)]
+mod palette_tests;
 #[cfg(test)]
 mod tests;

@@ -1,10 +1,11 @@
 use std::fs;
 
 use achart_abi::ErrorKind;
+use achart_host::StorageBackend as _;
 
 use crate::tests::empty_folder;
 
-use super::{FileStorage, STORE_FILE, Store, decode, encode};
+use super::{FileStorage, PARTIAL_FILE, STORE_FILE, Store, decode, encode};
 
 #[test]
 fn a_store_reads_back_what_it_kept_after_the_app_restarts() {
@@ -250,4 +251,89 @@ fn damaged_store_files_dont_decode() {
     assert_eq!(decode(&twice), None, "a repeated key");
     let backwards = [one.as_slice(), &[1, 0, 0, 0, b'a', 0, 0, 0, 0]].concat();
     assert_eq!(decode(&backwards), None, "keys out of order");
+}
+
+#[test]
+fn clear_removes_one_plugins_store_from_memory_and_disk() {
+    let folder = empty_folder("clear");
+    let mut storage = FileStorage::new(&folder, 1000);
+    storage.set("test.a", "k".into(), vec![1, 2]).unwrap();
+    storage.set("test.b", "k".into(), vec![3, 4]).unwrap();
+    let partial = folder.join("test.a").join(PARTIAL_FILE);
+    fs::write(&partial, b"leftover").unwrap();
+
+    storage.clear("test.a").unwrap();
+    storage.clear("test.missing").unwrap();
+
+    assert_eq!(
+        storage.keys("test.a").unwrap(),
+        Vec::<String>::new(),
+        "memory cleared"
+    );
+    assert_eq!(storage.get("test.a", "k").unwrap(), None, "key gone");
+    assert!(
+        !folder.join("test.a").join(STORE_FILE).exists(),
+        "store file removed"
+    );
+    assert!(!partial.exists(), "partial file removed");
+    assert_eq!(
+        storage.get("test.b", "k").unwrap(),
+        Some(vec![3, 4]),
+        "other plugins stay intact"
+    );
+
+    let mut restarted = FileStorage::new(&folder, 1000);
+    assert_eq!(
+        restarted.keys("test.a").unwrap(),
+        Vec::<String>::new(),
+        "still empty after restart"
+    );
+    assert_eq!(
+        restarted.get("test.b", "k").unwrap(),
+        Some(vec![3, 4]),
+        "other plugin persists"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_failed_clear_blocks_reads_until_cleared_cleanly() {
+    let folder = empty_folder("clear-fail");
+    let path = folder.join("test.a").join(STORE_FILE);
+    fs::create_dir_all(&path).unwrap();
+    let mut storage = FileStorage::new(&folder, 1000);
+
+    let clear_error = storage.clear("test.a").unwrap_err();
+    assert_eq!(clear_error.kind, ErrorKind::Failed, "clear reports failure");
+    assert!(
+        clear_error
+            .message
+            .starts_with(&format!("couldn't remove {}: ", path.display())),
+        "unexpected clear error: {}",
+        clear_error.message
+    );
+    let error = storage.get("test.a", "k").unwrap_err();
+    assert_eq!(error, clear_error, "clear failure also blocks reads");
+
+    fs::remove_dir(&path).unwrap();
+    storage.clear("test.a").unwrap();
+    assert_eq!(
+        storage.get("test.a", "k").unwrap(),
+        None,
+        "a clean clear lifts the block"
+    );
+
+    // Switching folders also forgets any earlier clear failure from the old folder.
+    fs::create_dir_all(&path).unwrap();
+    assert!(storage.clear("test.a").is_err(), "clear fails again");
+    assert!(storage.get("test.a", "k").is_err(), "blocked again");
+    let other = empty_folder("clear-switch");
+    storage.switch_to(other.clone());
+    assert_eq!(
+        storage.get("test.a", "k").unwrap(),
+        None,
+        "the new folder starts clean"
+    );
+    assert!(!other.exists(), "reading an empty folder writes nothing");
+    fs::remove_dir_all(&folder).unwrap();
 }

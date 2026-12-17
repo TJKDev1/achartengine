@@ -44,7 +44,10 @@
 //!
 //! A source's [`PluginCatalog`] runs outside the graph and lists what the source can load for
 //! the app, which pages through it with [`Bus::call_catalog`] and checks each entry with
-//! [`check_entry`] (ADR 0067).
+//! [`check_entry`] (ADR 0067). A palette provider's [`PluginPalette`] runs outside the graph
+//! too, with a private [`PaletteStorage`] cleared when the plugin's [`ModuleDigest`] changes,
+//! and answers `palette.search` and `palette.ask` requests sent with [`Bus::call_palette`]
+//! (ADR 0075).
 //!
 //! [`read_commands`] reads the commands a plugin offers the app, with their keybindings and
 //! context-menu entries. The app installs them on the [`Bus`], lists them, and invokes them on
@@ -72,6 +75,7 @@ mod node;
 mod order_gate;
 mod panel_role;
 mod plugin_catalog;
+mod plugin_palette;
 mod reload;
 mod runtime;
 mod secrets;
@@ -145,6 +149,7 @@ pub use net::{
 pub use node::PluginNode;
 pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
 pub use plugin_catalog::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry};
+pub use plugin_palette::PluginPalette;
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
@@ -166,5 +171,8 @@ pub use socket::{
     MAX_SOCKETS_PER_NODE, MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, SocketEvents,
     SocketId, SocketRequest, StreamEnded,
 };
-pub use storage::{Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, StorageBackend, StorageCall};
+pub use storage::{
+    Completion, MAX_STORAGE_KEY_BYTES, MemoryStorage, ModuleDigest, PaletteStorage, StorageBackend,
+    StorageCall,
+};
 pub use tool::PluginTool;
