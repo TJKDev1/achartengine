@@ -18,6 +18,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
+use crate::folder_dialog::{DialogId, FolderAnswer, NativePicker};
 use crate::host::Host;
 use crate::windows::WindowKey;
 
@@ -92,6 +93,22 @@ pub trait App {
     ///
     /// Whatever stops the app; [`run`] returns it.
     fn file_drop(&mut self, _host: &mut Host, _drop: &FileDrop) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// The folder dialog `id`, which the app asked for with [`Host::choose_folder`], gave
+    /// `answer`. Returns whether the window should draw again. The default ignores it and
+    /// returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn folder_chosen(
+        &mut self,
+        _host: &mut Host,
+        _id: DialogId,
+        _answer: FolderAnswer,
+    ) -> Result<bool, DesktopError> {
         Ok(false)
     }
 
@@ -265,6 +282,23 @@ pub trait MultiWindowApp {
         _host: &mut Host,
         _window: WindowKey,
         _drop: &FileDrop,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// The folder dialog `id`, which the app asked for with [`Host::choose_folder`], gave
+    /// `answer`, as [`App::folder_chosen`] says. The app opens or saves the workspace here.
+    /// Returns whether the windows should draw again. After it the bus delivers, as after
+    /// [`input`](Self::input).
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn folder_chosen(
+        &mut self,
+        _host: &mut Host,
+        _id: DialogId,
+        _answer: FolderAnswer,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -497,6 +531,7 @@ pub fn run_windows(
         app,
         options,
         shown: BTreeMap::new(),
+        dialog_parent: None,
         gpu: None,
         since_rebuild: SinceRebuild::Drawn,
         failed: BTreeMap::new(),
@@ -510,20 +545,29 @@ pub fn run_windows(
     };
     // Live use: a panel's View stops after 16 ms (ADR 0063).
     runner.host.watch_views();
-    let event_loop = EventLoop::<NetworkWoke>::with_user_event().build()?;
+    let event_loop = EventLoop::<Woke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
+    let dialog_proxy = proxy.clone();
     runner.host.network_wake().set(move || {
         // Once the loop has ended there's nothing to wake.
-        let _ended = proxy.send_event(NetworkWoke);
+        let _ended = proxy.send_event(Woke::Network);
+    });
+    runner.host.folder_dialogs.wake().set(move || {
+        let _ended = dialog_proxy.send_event(Woke::FolderDialog);
     });
     event_loop.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
 }
 
-/// The event the network sends the loop when a response or a stream's event waits for its
-/// node, so the graph steps at once instead of at the next tick (ADR 0072).
+/// What a worker thread wakes the loop for.
 #[derive(Clone, Copy, Debug)]
-struct NetworkWoke;
+enum Woke {
+    /// A response or a stream's event waits for its node, so the graph steps at once instead
+    /// of at the next tick (ADR 0072).
+    Network,
+    /// The folder dialog answered (#478).
+    FolderDialog,
+}
 
 /// Whether a step runs the app's `before_step`, which wakes its sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -880,6 +924,15 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         self.app.system_mode_changed(mode)
     }
 
+    fn folder_chosen(
+        &mut self,
+        host: &mut Host,
+        id: DialogId,
+        answer: FolderAnswer,
+    ) -> Result<bool, DesktopError> {
+        self.app.folder_chosen(host, id, answer)
+    }
+
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
     }
@@ -910,6 +963,10 @@ struct Runner<A> {
     app: A,
     options: WindowOptions,
     shown: BTreeMap<WindowKey, Shown>,
+    /// The parent window kept alive on the main thread while its folder dialog is open: rfd
+    /// reads raw Wayland and Win32 handles lazily on the worker thread, so dropping the window
+    /// early would leave them dangling.
+    dialog_parent: Option<(DialogId, Arc<Window>)>,
     /// The GPU the first window opened, which every later window draws with.
     gpu: Option<Gpu>,
     /// Whether a draw returned without error since the renderers were made again on a new
@@ -1321,28 +1378,8 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
-    fn fail(&mut self, event_loop: &ActiveEventLoop, failure: DesktopError) {
-        if self.failure.is_none() {
-            self.failure = Some(failure);
-        }
-        event_loop.exit();
-    }
-}
-
-impl<A: MultiWindowApp> ApplicationHandler<NetworkWoke> for Runner<A> {
-    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-        // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
-        // and doesn't step it.
-        let timer = matches!(
-            cause,
-            StartCause::Init | StartCause::ResumeTimeReached { .. }
-        );
-        if timer && let Err(failure) = self.step_if_due(event_loop) {
-            self.fail(event_loop, failure);
-        }
-    }
-
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _woke: NetworkWoke) {
+    /// Steps the graph once a plugin's network result waits for its node.
+    fn network_woke(&mut self, event_loop: &ActiveEventLoop) {
         // The step passes the network's reports on and wakes their nodes. The next tick stays
         // where it was, unless a feedback edge now holds changes, such as a broker's fills
         // from the network, which a strategy reads at once (ADR 0042).
@@ -1355,6 +1392,67 @@ impl<A: MultiWindowApp> ApplicationHandler<NetworkWoke> for Runner<A> {
         }
         if let Err(failure) = stepped.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
+        }
+    }
+
+    /// Shows the folder dialog the app asked for, if it asked for one, over its window.
+    fn show_folder_dialog(&mut self, event_loop: &ActiveEventLoop) {
+        if !self.started || event_loop.exiting() {
+            return;
+        }
+        let Some(dialog) = self.host.folder_dialogs.take_queued() else {
+            return;
+        };
+        let parent = dialog
+            .parent
+            .and_then(|key| self.shown.get(&key))
+            .map(|shown| Arc::clone(&shown.window));
+        let id = dialog.id;
+        self.host
+            .folder_dialogs
+            .show(dialog, &NativePicker, parent.as_deref());
+        self.dialog_parent = parent.map(|window| (id, window));
+    }
+
+    /// Gives the app the folder dialog's answer, releases its retained parent window, and lets
+    /// the bus deliver what the app published.
+    fn folder_answers(&mut self) -> Result<(), DesktopError> {
+        if deliver_folder_answers(&mut self.app, &mut self.host, &mut self.dialog_parent)? {
+            self.redraw_all();
+        }
+        Ok(())
+    }
+
+    fn fail(&mut self, event_loop: &ActiveEventLoop, failure: DesktopError) {
+        if self.failure.is_none() {
+            self.failure = Some(failure);
+        }
+        event_loop.exit();
+    }
+}
+
+impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        // A step is due on the first wake and when the timer ran out. Input wakes the loop too,
+        // and doesn't step it.
+        let timer = matches!(
+            cause,
+            StartCause::Init | StartCause::ResumeTimeReached { .. }
+        );
+        if timer && let Err(failure) = self.step_if_due(event_loop) {
+            self.fail(event_loop, failure);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Woke) {
+        match event {
+            Woke::Network => self.network_woke(event_loop),
+            Woke::FolderDialog => {
+                let answered = self.folder_answers();
+                if let Err(failure) = answered.and_then(|()| self.sync_windows(event_loop)) {
+                    self.fail(event_loop, failure);
+                }
+            }
         }
     }
 
@@ -1385,18 +1483,39 @@ impl<A: MultiWindowApp> ApplicationHandler<NetworkWoke> for Runner<A> {
         // for the series' budget.
         self.host.series_mut().end_frame();
         // winit has sent every file of a drag by now, so the app gets them as one group.
-        if self.drops.0.is_empty() {
-            return;
+        if !self.drops.0.is_empty() {
+            let handled = self.file_drops();
+            if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
+                self.fail(event_loop, failure);
+            }
         }
-        let handled = self.file_drops();
-        if let Err(failure) = handled.and_then(|()| self.sync_windows(event_loop)) {
-            self.fail(event_loop, failure);
-        }
+        // The app asks for a dialog from its calls, so it shows once they and window sync ran.
+        self.show_folder_dialog(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         last_call(&mut self.app, &mut self.host, &mut self.failure);
     }
+}
+
+/// Gives `app` the folder dialog answer that has arrived on `host`, releases `dialog_parent`
+/// if it was kept for that dialog, lets the bus deliver, and returns whether the windows should
+/// draw again.
+fn deliver_folder_answers<A: MultiWindowApp, P>(
+    app: &mut A,
+    host: &mut Host,
+    dialog_parent: &mut Option<(DialogId, P)>,
+) -> Result<bool, DesktopError> {
+    let Some((id, answer)) = host.folder_dialogs.take_answer() else {
+        return Ok(false);
+    };
+    if dialog_parent.as_ref().is_some_and(|&(kept, _)| kept == id) {
+        *dialog_parent = None;
+    }
+    let mut redraw = app.folder_chosen(host, id, answer)?;
+    host.deliver();
+    redraw |= app.delivered(host)?;
+    Ok(redraw)
 }
 
 /// Gives `app` its last call with `host` if it still lists windows as the loop ends, which it

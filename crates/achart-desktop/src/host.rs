@@ -19,6 +19,7 @@ pub use catalog::CatalogFailed;
 pub use series::decode_settings;
 
 use crate::DesktopError;
+use crate::folder_dialog::FolderDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::workspace::LeftOut;
@@ -93,6 +94,8 @@ pub struct Host {
     /// Stops a panel's View after 16 ms, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
+    /// The folder dialog the app asked for, until it has the answer (#478).
+    pub(crate) folder_dialogs: FolderDialogs,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -165,6 +168,7 @@ impl Host {
             // The font is built into the renderer, so it doesn't fail to load in practice.
             measurer: TextMeasurer::new().ok().map(Rc::new),
             view_watch: None,
+            folder_dialogs: FolderDialogs::default(),
         }
     }
 
