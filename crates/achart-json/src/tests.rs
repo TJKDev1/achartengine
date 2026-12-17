@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Json, MAX_DEPTH, SyntaxError, parse, write};
+use super::{Json, MAX_DEPTH, SyntaxError, parse, write, write_compact};
 
 fn text(value: &str) -> Json {
     Json::Str(String::from(value))
@@ -178,6 +178,86 @@ fn writes_nested_arrays_across_lines() {
     let expected = "[\n  [1, 2],\n  [3]\n]\n";
     assert_eq!(written, expected, "nested arrays break across lines");
     assert_eq!(parse(&written), Ok(value), "nested arrays read back");
+}
+
+#[test]
+fn writes_compact_values_on_one_line() {
+    let cases = [
+        (Json::Null, "null"),
+        (Json::Bool(true), "true"),
+        (Json::Bool(false), "false"),
+        (number("-42.5e+3"), "-42.5e+3"),
+        (number("18446744073709551615"), "18446744073709551615"),
+        (text(""), r#""""#),
+        (text("hello"), r#""hello""#),
+        (Json::Array(Vec::new()), "[]"),
+        (Json::Array(vec![number("1")]), "[1]"),
+        (
+            Json::Array(vec![number("1"), Json::Bool(false), Json::Null]),
+            "[1,false,null]",
+        ),
+        (
+            Json::Array(vec![
+                Json::Array(vec![number("1"), number("2")]),
+                Json::Object(vec![(String::from("k"), text("v"))]),
+            ]),
+            r#"[[1,2],{"k":"v"}]"#,
+        ),
+        (Json::Object(Vec::new()), "{}"),
+        (
+            Json::Object(vec![(String::from("only"), number("7"))]),
+            r#"{"only":7}"#,
+        ),
+        (
+            Json::Object(vec![
+                (String::from("z"), number("1")),
+                (String::from("a"), number("2")),
+                (String::from("m"), number("3")),
+            ]),
+            r#"{"z":1,"a":2,"m":3}"#,
+        ),
+    ];
+    for (value, expected) in cases {
+        let written = write_compact(&value);
+        assert_eq!(written, expected, "compact output for {expected}");
+        assert!(
+            !written.contains('\n') && !written.contains('\r'),
+            "compact output holds no line breaks for {expected}"
+        );
+        assert_eq!(parse(&written), Ok(value), "round-trip for {expected}");
+    }
+}
+
+#[test]
+fn writes_compact_nested_escapes_without_line_breaks() {
+    let all_controls: String = (0u32..0x20).filter_map(char::from_u32).collect();
+    let value = Json::Object(vec![
+        (
+            String::from("line\nbreak\r\"key\\"),
+            text("q\"\\\n\r\t\u{0}\u{1}\u{1f} \u{7f}é😀"),
+        ),
+        (
+            String::from("nested"),
+            Json::Array(vec![
+                Json::Object(vec![
+                    (String::from("controls"), Json::Str(all_controls)),
+                    (String::from("empty_obj"), Json::Object(Vec::new())),
+                    (String::from("empty_arr"), Json::Array(Vec::new())),
+                ]),
+                Json::Array(vec![Json::Bool(true), Json::Bool(false), Json::Null]),
+            ]),
+        ),
+    ]);
+    let written = write_compact(&value);
+    assert!(
+        !written.contains('\n') && !written.contains('\r'),
+        "compact output holds no raw line breaks: {written}"
+    );
+    assert!(
+        written.starts_with(r#"{"line\nbreak\r\"key\\":"q\"\\\n\r\t\u0000\u0001\u001f "#),
+        "member names and string values escape control chars and quotes: {written}"
+    );
+    assert_eq!(parse(&written), Ok(value), "nested escapes read back");
 }
 
 #[test]

@@ -50,3 +50,4 @@ impl core::panic::unwind_safe::UnwindSafe for achart_json::SyntaxError
 pub const achart_json::MAX_DEPTH: usize
 pub fn achart_json::parse(&str) -> core::result::Result<achart_json::Json, achart_json::SyntaxError>
 pub fn achart_json::write(&achart_json::Json) -> alloc::string::String
+pub fn achart_json::write_compact(&achart_json::Json) -> alloc::string::String

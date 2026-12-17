@@ -10,24 +10,47 @@ use crate::Json;
 #[must_use]
 pub fn write(value: &Json) -> String {
     let mut out = String::new();
-    write_value(&mut out, value, 0);
+    write_value(&mut out, value, Layout::Indented(0));
     out.push('\n');
     out
 }
 
-fn write_value(out: &mut String, value: &Json, depth: usize) {
+/// Writes `value` on one line with no trailing newline, keeping object members in order.
+///
+/// Strings and member names escape line breaks and control characters below `U+0020`, so a valid
+/// value contains no `\n` or `\r`.
+#[must_use]
+pub fn write_compact(value: &Json) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, Layout::Compact);
+    out
+}
+
+#[derive(Clone, Copy)]
+enum Layout {
+    Indented(usize),
+    Compact,
+}
+
+fn write_value(out: &mut String, value: &Json, layout: Layout) {
     match value {
         Json::Null => out.push_str("null"),
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
         Json::Number(text) => out.push_str(text),
         Json::Str(text) => write_string(out, text),
-        Json::Array(items) => write_array(out, items, depth),
-        Json::Object(members) => write_object(out, members, depth),
+        Json::Array(items) => match layout {
+            Layout::Indented(depth) => write_indented_array(out, items, depth),
+            Layout::Compact => write_compact_array(out, items),
+        },
+        Json::Object(members) => match layout {
+            Layout::Indented(depth) => write_indented_object(out, members, depth),
+            Layout::Compact => write_compact_object(out, members),
+        },
     }
 }
 
-fn write_array(out: &mut String, items: &[Json], depth: usize) {
+fn write_indented_array(out: &mut String, items: &[Json], depth: usize) {
     let flat = items
         .iter()
         .all(|item| !matches!(item, Json::Array(_) | Json::Object(_)));
@@ -37,7 +60,7 @@ fn write_array(out: &mut String, items: &[Json], depth: usize) {
             if i > 0 {
                 out.push_str(", ");
             }
-            write_value(out, item, depth);
+            write_value(out, item, Layout::Indented(depth));
         }
         out.push(']');
         return;
@@ -48,13 +71,24 @@ fn write_array(out: &mut String, items: &[Json], depth: usize) {
             out.push(',');
         }
         new_line(out, depth + 1);
-        write_value(out, item, depth + 1);
+        write_value(out, item, Layout::Indented(depth + 1));
     }
     new_line(out, depth);
     out.push(']');
 }
 
-fn write_object(out: &mut String, members: &[(String, Json)], depth: usize) {
+fn write_compact_array(out: &mut String, items: &[Json]) {
+    out.push('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_value(out, item, Layout::Compact);
+    }
+    out.push(']');
+}
+
+fn write_indented_object(out: &mut String, members: &[(String, Json)], depth: usize) {
     if members.is_empty() {
         out.push_str("{}");
         return;
@@ -67,9 +101,22 @@ fn write_object(out: &mut String, members: &[(String, Json)], depth: usize) {
         new_line(out, depth + 1);
         write_string(out, name);
         out.push_str(": ");
-        write_value(out, value, depth + 1);
+        write_value(out, value, Layout::Indented(depth + 1));
     }
     new_line(out, depth);
+    out.push('}');
+}
+
+fn write_compact_object(out: &mut String, members: &[(String, Json)]) {
+    out.push('{');
+    for (i, (name, value)) in members.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        write_string(out, name);
+        out.push(':');
+        write_value(out, value, Layout::Compact);
+    }
     out.push('}');
 }
 
