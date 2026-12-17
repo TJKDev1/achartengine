@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 use achart_draw::input::{Key, KeyEvent, Modifiers, NamedKey};
 use achart_draw::text::Metrics;
 
+use crate::history::EditKind;
+
 /// The caret and the other end of the selection, as byte offsets into the text. They are equal
 /// when nothing is selected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,11 +20,18 @@ pub(crate) struct Caret {
     pub(crate) anchor: usize,
 }
 
+/// A text replacement made by an edit key, with the edit kind for undo coalescing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TextEdit {
+    pub(crate) text: String,
+    pub(crate) kind: EditKind,
+}
+
 /// What an edit key did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Edited {
-    /// The text after the edit, if it changed.
-    pub(crate) text: Option<String>,
+    /// The text after the edit and what kind of edit made it, if the text changed.
+    pub(crate) change: Option<TextEdit>,
     /// Text the key copied or cut, for the clipboard.
     pub(crate) copied: Option<String>,
     /// Whether the key was an edit key.
@@ -179,11 +188,19 @@ fn named_key(
         NamedKey::Home => moved(caret, 0),
         NamedKey::End => moved(caret, text.len()),
         NamedKey::Backspace | NamedKey::Delete => {
-            if !caret.has_selection() {
+            let had_selection = caret.has_selection();
+            if !had_selection {
                 let forward = named == NamedKey::Delete;
                 *caret = caret.moved(step(forward), true);
             }
-            delete_selection(text, caret)
+            let kind = if had_selection {
+                EditKind::Replace
+            } else if named == NamedKey::Backspace {
+                EditKind::Backspace
+            } else {
+                EditKind::Delete
+            };
+            delete_selection(text, caret, kind)
         }
         NamedKey::Enter
         | NamedKey::Escape
@@ -227,13 +244,13 @@ fn command_key(text: &str, caret: &mut Caret, unmodified: &Key) -> Edited {
         },
         "x" if caret.has_selection() => Edited {
             copied: selected(),
-            ..delete_selection(text, caret)
+            ..delete_selection(text, caret, EditKind::Replace)
         },
         _ => Edited::default(),
     }
 }
 
-fn delete_selection(text: &str, caret: &mut Caret) -> Edited {
+fn delete_selection(text: &str, caret: &mut Caret, kind: EditKind) -> Edited {
     if !caret.has_selection() {
         return Edited {
             used: true,
@@ -243,7 +260,7 @@ fn delete_selection(text: &str, caret: &mut Caret) -> Edited {
     let (edited, after) = replace(text, *caret, "");
     *caret = after;
     Edited {
-        text: Some(edited),
+        change: Some(TextEdit { text: edited, kind }),
         copied: None,
         used: true,
     }

@@ -51,6 +51,7 @@ extern crate alloc;
 
 mod draw;
 mod edit;
+mod history;
 mod input;
 mod key;
 mod layout;
