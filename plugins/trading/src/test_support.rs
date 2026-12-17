@@ -1,7 +1,8 @@
 //! Datasets and helpers the tests share.
 
 use achart_core::{
-    Column, ColumnValues, Context, Dataset, NodeDescription, Recompute, Rng, Timestamp, Validity,
+    Change, Column, ColumnValues, Context, Dataset, Input, Node, NodeDescription, Rng, Timestamp,
+    Validity,
 };
 use alloc::borrow::ToOwned;
 use alloc::vec;
@@ -16,11 +17,25 @@ pub(crate) fn describe(kind: &str) -> NodeDescription {
     }
 }
 
-/// What `computation` makes of `inputs`, outside a graph.
-pub(crate) fn recompute(computation: &mut impl Recompute, inputs: &[&Dataset]) -> Vec<Dataset> {
+/// What `node` makes of `inputs` in one reset, outside a graph.
+pub(crate) fn run_node(node: &mut impl Node, inputs: &[&Dataset]) -> Vec<Dataset> {
     let mut rng = Rng::new(0);
     let mut context = Context::new(Timestamp(0), &mut rng, true);
-    computation.recompute(&mut context, inputs).unwrap()
+    let inputs: Vec<Input<'_>> = inputs
+        .iter()
+        .map(|&dataset| Input {
+            dataset,
+            changes: &[],
+        })
+        .collect();
+    node.update(&mut context, &inputs)
+        .unwrap()
+        .into_iter()
+        .map(|mut changes| match changes.pop() {
+            Some(Change::Reset(dataset)) => dataset,
+            other => panic!("a new node resets, got {other:?}"),
+        })
+        .collect()
 }
 
 /// `time` and an `f64` column `name`, keyed by `time`, missing where the value is `None`.

@@ -86,6 +86,7 @@ pub(super) struct OrderName {
 }
 
 /// An order the broker has taken in and not yet filled or closed.
+#[derive(Clone, Copy, Debug)]
 pub(super) struct WorkingOrder {
     pub(super) name: OrderName,
     pub(super) quantity: f64,
@@ -94,13 +95,13 @@ pub(super) struct WorkingOrder {
     stop: Option<f64>,
     lifetime: Lifetime,
     /// Whether the price has reached the stop, which makes a stop-limit order a limit order.
-    stop_reached: bool,
+    pub(super) stop_reached: bool,
     /// Whether the broker has written a row about the order yet.
     pub(super) answered: bool,
 }
 
 /// How long an order lives.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Lifetime {
     /// The first bar that has the prices the order needs.
     OneBar,
@@ -219,7 +220,7 @@ struct FullBar {
 }
 
 /// Which way an order trades.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Side {
     Buy,
     Sell,

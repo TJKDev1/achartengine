@@ -7,8 +7,8 @@
 use crate::test_support::{describe, times, timestamps, values};
 use crate::{BacktestBroker, LimitDip, LimitDipSettings};
 use achart_core::{
-    Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Recomputed,
-    Schema, Timestamp,
+    Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
+    Timestamp,
 };
 use achart_sources::RandomWalk;
 use alloc::boxed::Box;
@@ -32,7 +32,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     let node: Box<dyn Node> = match description.kind.as_str() {
         "random_walk" => Box::new(RandomWalk::new(100.0, 0.02).unwrap()),
         "limit_dip" => Box::new(LimitDip::new(SETTINGS).unwrap()),
-        "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
+        "broker" => Box::new(BacktestBroker::new()),
         other => {
             return Err(NodeError {
                 message: format!("no node kind {other}"),

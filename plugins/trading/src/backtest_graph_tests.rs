@@ -2,11 +2,9 @@
 //! backtest broker gives the same outputs every time it runs on the same seed, and a replay of
 //! its journal gives them too.
 
-use crate::test_support::{describe, recompute, values};
+use crate::test_support::{describe, run_node, values};
 use crate::{BacktestBroker, MaCross};
-use achart_core::{
-    Dataset, Graph, Node, NodeDescription, NodeError, NodeId, Recomputed, Timestamp,
-};
+use achart_core::{Dataset, Graph, Node, NodeDescription, NodeError, NodeId, Timestamp};
 use achart_indicators::Sma;
 use achart_sources::RandomWalk;
 use alloc::boxed::Box;
@@ -23,7 +21,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "fast" => Box::new(Sma::new("close", 5).unwrap()),
         "slow" => Box::new(Sma::new("close", 20).unwrap()),
         "ma_cross" => Box::new(MaCross::new("sma", "sma", 1.0).unwrap()),
-        "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
+        "broker" => Box::new(BacktestBroker::new()),
         other => {
             return Err(NodeError {
                 message: format!("no node kind {other}"),
@@ -119,7 +117,7 @@ fn an_incremental_run_matches_one_recompute() {
     let backtest = Backtest::new(7).run();
     let bars = backtest.output(backtest.walk, 0);
     let orders = backtest.output(backtest.strategy, 0);
-    let all_at_once = recompute(&mut BacktestBroker::new(), &[bars, orders]);
+    let all_at_once = run_node(&mut BacktestBroker::new(), &[bars, orders]);
     assert_eq!(
         [
             backtest.output(backtest.broker, 0),

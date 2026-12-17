@@ -395,6 +395,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   as it is, without `Recomputed::new` (#446).
 - **trading:** `LimitDip` is a `Node` and no longer implements `Recompute`, so add it to a graph
   as it is, without `Recomputed::new` (#447).
+- **trading:** `BacktestBroker` is a `Node` and no longer implements `Recompute` or `Copy`, so
+  add it to a graph as it is, without `Recomputed::new` (#448).
 
 - **ui:** `ButtonKind` gains `Destructive`, outlined in `color.down` and labelled in
   `color.down-text` rather than solid-filled; exhaustive matches on `ButtonKind` need a new
@@ -992,6 +994,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 - **trading:** `LimitDip` updates incrementally: each update reads the changes on bars and fills
   and replays only from the earliest bar either input's changes can reach, keeping the position,
   resting order and cancel state before it. The orders are the same to the bit (#447).
+- **trading:** `BacktestBroker` updates incrementally: each update reads the changes on bars and
+  orders and replays only from the earliest bar either input's changes can reach, keeping the
+  working orders, seen names, position and cash before it. The fills and positions are the same
+  to the bit (#448).
 
 ### Fixed
 

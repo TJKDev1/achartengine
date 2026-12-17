@@ -1,11 +1,11 @@
 use super::BacktestBroker;
 use crate::test_support::{
-    Bar, bars_from, bars_with_range, integers, limit_orders_from, orders_from, recompute, times,
+    Bar, bars_from, bars_with_range, integers, limit_orders_from, orders_from, run_node, times,
     timestamps, values,
 };
 use crate::{ORDERS_TAG, fills_schema, orders_schema, positions_schema};
 use achart_core::{
-    Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Precision, Recompute, Schema,
+    Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Node, Precision, Schema,
     SchemaMismatch, Unit,
 };
 use alloc::string::String;
@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 /// The fills and positions the broker makes of `bars` and `orders`.
 fn run(bars: &Dataset, orders: &Dataset) -> (Dataset, Dataset) {
-    let [fills, positions] = recompute(&mut BacktestBroker::new(), &[bars, orders])
+    let [fills, positions] = run_node(&mut BacktestBroker::new(), &[bars, orders])
         .try_into()
         .unwrap();
     (fills, positions)
