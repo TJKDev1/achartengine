@@ -196,6 +196,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-palette"
+version = "0.0.0"
+dependencies = [
+ "achart-abi",
+ "achart-core",
+ "achart-draw",
+ "achart-ui",
+]
+
+[[package]]
 name = "achart-plugin-alert"
 version = "0.0.0"
 dependencies = [

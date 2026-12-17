@@ -1,0 +1,678 @@
+//! Interactive palette model, `achart-ui` rendering, and keyboard/pointer routing (ADR 0075).
+//!
+//! [`Palette`] owns the search field, active scope, drill-in levels (Search, Form, Ask), selection
+//! state, catalog wait and `achart-ui` widget state. Hosts (`achart-desktop`, `achart-web`) draw
+//! it on their layer above the shell and panels and act on the [`PaletteEffect`]s it returns.
+
+mod input;
+#[cfg(test)]
+mod tests;
+mod tree;
+
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_abi::palette::{AskAnswer, PanePlace, Scope};
+use achart_core::Settings;
+use achart_draw::semantic::Node as SemanticNode;
+use achart_draw::text::Measure;
+use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_ui::{Area, Cursor, Key, TextArea, Ui};
+
+use crate::form::FormState;
+use crate::history::RowId;
+use crate::plan::{CheckedPlan, CheckedStep, PlanEnvironment, check_plan};
+use crate::rows::{BuiltRows, PaletteAction, PaletteRow, QueryContext, build_rows};
+use crate::wait::{CatalogWait, WaitResolution};
+
+pub(crate) const QUERY_FIELD: Key = Key::named("palette.query");
+pub(crate) const PALETTE_LIST: Key = Key::named("palette.list");
+pub(crate) const FOLLOWUP_FIELD: Key = Key::named("palette.ask.followup");
+
+/// Theme tokens and dimensions used to draw the palette box.
+///
+/// Defaults mirror the trust screens (`ColorToken::Surface1`, `ColorToken::Border`) so themes
+/// without palette-specific overrides restyle the palette consistently (ADR 0075).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaletteStyle {
+    /// Fill colour token of the palette box.
+    pub surface: ColorToken,
+    /// Outline colour token of the palette box.
+    pub border: ColorToken,
+    /// Preferred box width, in pixels.
+    pub width: f32,
+    /// Maximum box height, in pixels.
+    pub max_height: f32,
+    /// Maximum number of visible rows per group list.
+    pub max_group_rows: usize,
+}
+
+impl Default for PaletteStyle {
+    fn default() -> Self {
+        Self {
+            surface: ColorToken::Surface1,
+            border: ColorToken::Border,
+            width: 560.0,
+            max_height: 440.0,
+            max_group_rows: 8,
+        }
+    }
+}
+
+/// Window bounds and optional shell anchor rectangle for positioning the palette (ADR 0075).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    /// Window width, in pixels.
+    pub window_width: f32,
+    /// Window height, in pixels.
+    pub window_height: f32,
+    /// Optional anchor rectangle (e.g. from shell call 33) below which the box opens.
+    /// `None` opens centred near the top of the window.
+    pub anchor: Option<Rect>,
+}
+
+/// Theme and text measurer used to lay out, draw and hit-test the palette.
+pub struct DrawContext<'a> {
+    /// Active theme for resolving lengths and tokens.
+    pub theme: &'a Theme,
+    /// Text measurer matching the host's renderer.
+    pub measure: &'a dyn Measure,
+}
+
+impl core::fmt::Debug for DrawContext<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DrawContext")
+            .field("mode", &self.theme.mode())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What [`Palette::draw`] returns to the host for one frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteFrame {
+    /// Clamped palette box rectangle in window pixels.
+    pub rect: Rect,
+    /// Draw commands in window pixels (surface, border, clipped widgets, optional popover).
+    pub commands: Vec<Command>,
+    /// Focused text field and caret in window pixels for the OS input method.
+    pub text_area: Option<TextArea>,
+    /// Accessibility semantic tree in window pixels (#132).
+    pub semantic: Option<SemanticNode>,
+}
+
+/// One side effect the host executes in response to user interaction with [`Palette`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaletteEffect {
+    /// Close the palette overlay and return focus to the underlying window.
+    Close,
+    /// Execute a picked row's action (and record it in [`History`](crate::History) if eligible).
+    Activate(PaletteAction),
+    /// The query text or active scope changed; host should route text to catalogs and providers.
+    QueryChanged {
+        /// Active scope.
+        scope: Option<Scope>,
+        /// Current query body.
+        query: String,
+    },
+    /// User clicked the turn-off control in the `"Sent to <name>"` disclosure bar.
+    DisableSearchAsYouType {
+        /// Provider plugin id.
+        plugin: String,
+    },
+    /// Update the live preview node in an open undo group (contained plugins only).
+    UpdatePreview {
+        /// Plugin id.
+        plugin: String,
+        /// Validated input settings.
+        inputs: Settings,
+        /// Target pane placement.
+        place: PanePlace,
+    },
+    /// Abandon any open preview undo group.
+    AbandonPreview,
+    /// Run the enabled allowed steps of an Ask plan inside one undo group.
+    RunPlan {
+        /// Ordered runnable steps.
+        steps: Vec<CheckedStep>,
+        /// Host-generated deterministic undo title.
+        undo_title: String,
+    },
+    /// Submit a question or follow-up to an Ask provider.
+    SubmitAsk {
+        /// Ask provider plugin id.
+        plugin: String,
+        /// Question text.
+        question: String,
+        /// Conversation thread number (stays equal across follow-ups while the palette is open).
+        thread: u64,
+    },
+}
+
+/// Outcome of handling one input or text event in [`Palette`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PaletteResponse {
+    /// Ordered effects for the host to apply.
+    pub effects: Vec<PaletteEffect>,
+    /// Whether the palette consumed the event.
+    pub used: bool,
+    /// Whether the palette needs redrawing.
+    pub redraw: bool,
+    /// Pointer cursor over the palette.
+    pub cursor: Cursor,
+    /// Text copied or cut from a focused field, for the host clipboard.
+    pub copied: Option<String>,
+}
+
+/// State of an active Ask conversation and optional checked plan inside the palette.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskSession {
+    /// Provider plugin id.
+    pub provider_id: String,
+    /// Provider display name shown at the top of the answer card.
+    pub provider_name: String,
+    /// Conversation thread id reused for follow-ups until the palette closes.
+    pub thread: u64,
+    /// Most recent submitted question.
+    pub question: String,
+    /// Draft follow-up input text.
+    pub follow_up: String,
+    /// Whether waiting for the provider's answer.
+    pub loading: bool,
+    /// Plain-text answer (no links, markup or embedded buttons).
+    pub answer_text: Option<String>,
+    /// Problem message if the provider failed, timed out or returned a problem.
+    pub problem: Option<String>,
+    /// Checked plan proposed by the provider, if any.
+    pub plan: Option<CheckedPlan>,
+}
+
+/// Current navigation level inside the palette.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaletteLevel {
+    /// Main search input and grouped results.
+    Search,
+    /// Parameter / input form level (for Add, commands with parameters, or editing a plan Add step).
+    Form {
+        /// Form state.
+        state: Box<FormState>,
+        /// Ask session to return to when editing a plan step.
+        return_to_ask: Option<Box<AskSession>>,
+    },
+    /// Ask answer card and plan preview level.
+    Ask(Box<AskSession>),
+}
+
+/// Post-open pointer/touch press tracking for ADR 0075's click guard.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum PressState {
+    /// No active press started inside the palette after it opened.
+    #[default]
+    Idle,
+    /// A press went down inside the palette box (not on a list row).
+    Inside,
+    /// A press went down on a single-group list row, keeping its row id and window rectangle.
+    Row {
+        /// Stable row identifier resolved on release so refreshes never fire a shifted row.
+        id: RowId,
+        /// Pressed row rectangle in window pixels; release must remain inside it to activate.
+        rect: Rect,
+    },
+}
+
+/// Whether an input method is actively composing preedit text in a palette field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ImeState {
+    /// No active IME composition.
+    #[default]
+    Idle,
+    /// IME preedit text is active; keys belong to the IME, not palette shortcuts.
+    Composing,
+}
+
+/// Palette state kept apart from [`Ui`] so widget trees can borrow it while [`Ui`] mutates.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PaletteState {
+    pub(crate) open: bool,
+    pub(crate) style: PaletteStyle,
+    pub(crate) scope: Option<Scope>,
+    pub(crate) query: String,
+    pub(crate) level: PaletteLevel,
+    pub(crate) rows: BuiltRows,
+    pub(crate) selected_id: Option<RowId>,
+    pub(crate) user_moved_selection: bool,
+    pub(crate) show_plugin_ids: bool,
+    pub(crate) wait: CatalogWait,
+    pub(crate) rect: Rect,
+    pub(crate) inner: Rect,
+    pub(crate) press: PressState,
+    pub(crate) ime: ImeState,
+    pub(crate) next_thread: u64,
+}
+
+impl PaletteState {
+    pub(crate) fn selected_index(&self) -> Option<usize> {
+        self.selected_id
+            .as_ref()
+            .and_then(|id| self.rows.index_of(id))
+    }
+
+    pub(crate) fn selected_row(&self) -> Option<&PaletteRow> {
+        let index = self.selected_index()?;
+        self.rows.get(index)
+    }
+}
+
+/// Complete host-side command palette model and `achart-ui` view (ADR 0075).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    pub(crate) state: PaletteState,
+    pub(crate) ui: Ui,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Palette {
+    /// Creates a closed palette with [`PaletteStyle::default`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_style(PaletteStyle::default())
+    }
+
+    /// Creates a closed palette styled with `style`.
+    #[must_use]
+    pub fn with_style(style: PaletteStyle) -> Self {
+        let mut ui = Ui::new();
+        ui.set_semantic_tree(true);
+        Self {
+            state: PaletteState {
+                open: false,
+                style,
+                scope: None,
+                query: String::new(),
+                level: PaletteLevel::Search,
+                rows: BuiltRows::default(),
+                selected_id: None,
+                user_moved_selection: false,
+                show_plugin_ids: false,
+                wait: CatalogWait::new(),
+                rect: empty_rect(),
+                inner: empty_rect(),
+                press: PressState::Idle,
+                ime: ImeState::Idle,
+                next_thread: 1,
+            },
+            ui,
+        }
+    }
+
+    /// Opens the palette, optionally scoped to `scope`, focusing the query text field.
+    ///
+    /// Resets query text, selection, pending catalog waits, and post-open click guards so no
+    /// stray click or Enter pressed before open can trigger a row (ADR 0075).
+    pub fn open(&mut self, scope: Option<Scope>, ctx: &QueryContext<'_>) {
+        self.state.open = true;
+        self.state.scope = scope;
+        self.state.query.clear();
+        self.state.level = PaletteLevel::Search;
+        self.state.selected_id = None;
+        self.state.user_moved_selection = false;
+        self.state.wait.reset();
+        self.state.press = PressState::Idle;
+        self.state.ime = ImeState::Idle;
+        self.ui = Ui::new();
+        self.ui.set_semantic_tree(true);
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.refresh(ctx);
+    }
+
+    /// Closes the palette, abandoning any active preview and ending Ask conversations.
+    pub fn close(&mut self) -> Vec<PaletteEffect> {
+        let mut effects = Vec::new();
+        if self.has_active_preview() {
+            effects.push(PaletteEffect::AbandonPreview);
+        }
+        self.state.open = false;
+        self.state.scope = None;
+        self.state.query.clear();
+        self.state.level = PaletteLevel::Search;
+        self.state.rows = BuiltRows::default();
+        self.state.selected_id = None;
+        self.state.user_moved_selection = false;
+        self.state.wait.reset();
+        self.state.press = PressState::Idle;
+        self.state.ime = ImeState::Idle;
+        self.state.next_thread = self.state.next_thread.saturating_add(1);
+        effects.push(PaletteEffect::Close);
+        effects
+    }
+
+    /// Whether the palette overlay is currently open.
+    #[must_use]
+    pub const fn is_open(&self) -> bool {
+        self.state.open
+    }
+
+    /// Active palette scope, if any.
+    #[must_use]
+    pub const fn scope(&self) -> Option<Scope> {
+        self.state.scope
+    }
+
+    /// Current query body text (excluding any stripped scope prefix).
+    #[must_use]
+    pub fn query(&self) -> &str {
+        &self.state.query
+    }
+
+    /// Active navigation level (`Search`, `Form` or `Ask`).
+    #[must_use]
+    pub const fn level(&self) -> &PaletteLevel {
+        &self.state.level
+    }
+
+    /// Built rows currently displayed in `Search` level.
+    #[must_use]
+    pub fn rows(&self) -> &[PaletteRow] {
+        &self.state.rows.rows
+    }
+
+    /// Currently selected row in `Search` level, if any.
+    #[must_use]
+    pub fn selected_row(&self) -> Option<&PaletteRow> {
+        self.state.selected_row()
+    }
+
+    /// Index of the currently selected row in [`rows`](Self::rows), if any.
+    #[must_use]
+    pub fn selected_index(&self) -> Option<usize> {
+        self.state.selected_index()
+    }
+
+    /// Whether provider group headings also display plugin ids (ADR 0075).
+    #[must_use]
+    pub const fn show_plugin_ids(&self) -> bool {
+        self.state.show_plugin_ids
+    }
+
+    /// Toggles showing plugin ids beside provider names on request.
+    pub fn set_show_plugin_ids(&mut self, show: bool) {
+        self.state.show_plugin_ids = show;
+    }
+
+    /// Whether Enter is currently waiting on loading catalogs.
+    #[must_use]
+    pub const fn is_waiting_for_catalogs(&self) -> bool {
+        self.state.wait.is_waiting()
+    }
+
+    /// Last drawn palette rectangle in window pixels.
+    #[must_use]
+    pub const fn rect(&self) -> Rect {
+        self.state.rect
+    }
+
+    /// Records the catalogs the current query was dispatched to, starting a fresh wait set.
+    pub fn set_pending_catalogs(&mut self, pending: impl IntoIterator<Item = String>) {
+        self.state.wait.start_query(pending);
+    }
+
+    /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
+    pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
+        self.state.rows = build_rows(self.state.scope, &self.state.query, ctx);
+        if self.state.user_moved_selection {
+            if let Some(id) = &self.state.selected_id
+                && self.state.rows.index_of(id).is_none()
+            {
+                self.state.selected_id = None;
+            }
+        } else {
+            self.state.selected_id = self
+                .state
+                .rows
+                .default_enter
+                .and_then(|index| self.state.rows.get(index))
+                .map(|row| row.id.clone());
+        }
+    }
+
+    /// Delivers a catalog answer, refreshing rows without moving a user selection and resolving
+    /// any Enter wait once all pending catalogs have answered.
+    pub fn catalog_answered(
+        &mut self,
+        plugin_id: &str,
+        ctx: &QueryContext<'_>,
+    ) -> Vec<PaletteEffect> {
+        self.refresh(ctx);
+        match self.state.wait.on_catalog_answered(plugin_id) {
+            WaitResolution::RunFirst => self.run_first_eligible(ctx),
+            WaitResolution::Idle | WaitResolution::StillWaiting => Vec::new(),
+        }
+    }
+
+    /// Advances the palette's logical clock to `now`, firing an active 1.5 s Enter wait if its
+    /// deadline has elapsed.
+    pub fn tick(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        match self.state.wait.on_tick(ctx.now) {
+            WaitResolution::RunFirst => self.run_first_eligible(ctx),
+            WaitResolution::Idle | WaitResolution::StillWaiting => Vec::new(),
+        }
+    }
+
+    /// Delivers an [`AskAnswer`] to the active Ask session, checking any proposed plan against
+    /// `env`.
+    pub fn receive_ask_answer(&mut self, answer: AskAnswer, env: &PlanEnvironment<'_>) {
+        let PaletteLevel::Ask(session) = &mut self.state.level else {
+            return;
+        };
+        session.loading = false;
+        match answer {
+            AskAnswer::Answer { text, plan } => {
+                session.answer_text = Some(text);
+                session.problem = None;
+                session.plan = plan.map(|steps| check_plan(&steps, env));
+            }
+            AskAnswer::Problem { message, .. } => {
+                session.problem = Some(if message.is_empty() {
+                    String::from("Provider could not answer.")
+                } else {
+                    message
+                });
+                session.plan = None;
+            }
+        }
+    }
+
+    /// Reports that the Ask provider exceeded its 20-second budget (ADR 0075).
+    pub fn ask_timed_out(&mut self) {
+        let PaletteLevel::Ask(session) = &mut self.state.level else {
+            return;
+        };
+        session.loading = false;
+        session.problem = Some(String::from("No answer (timed out)."));
+        session.plan = None;
+    }
+
+    /// Handles the host's undo chord while the palette is open (ADR 0075).
+    ///
+    /// If a form preview is active, abandons the preview and returns `[AbandonPreview]` so the
+    /// undo chord does nothing else. Otherwise returns an empty list.
+    pub fn undo_pressed(&mut self) -> Vec<PaletteEffect> {
+        if let PaletteLevel::Form { state, .. } = &mut self.state.level
+            && state.preview_active
+        {
+            state.preview_active = false;
+            return vec![PaletteEffect::AbandonPreview];
+        }
+        Vec::new()
+    }
+
+    /// Called by the host before applying an edit from outside the palette (e.g. a linked symbol
+    /// arriving over `symbol.1`), abandoning any active preview (ADR 0075).
+    pub fn before_external_edit(&mut self) -> Vec<PaletteEffect> {
+        self.undo_pressed()
+    }
+
+    /// Lays out and draws the palette box inside `placement` using `achart-ui`.
+    ///
+    /// Returns an empty [`PaletteFrame`] when the palette is closed.
+    pub fn draw(&mut self, placement: Placement, draw: &DrawContext<'_>) -> PaletteFrame {
+        if !self.state.open {
+            return PaletteFrame {
+                rect: empty_rect(),
+                commands: Vec::new(),
+                text_area: None,
+                semantic: None,
+            };
+        }
+        let lengths = Lengths::from_theme(draw.theme);
+        let margin = draw.theme.length(LengthToken::LargeSpace);
+        let padding = draw.theme.length(LengthToken::MediumSpace);
+        let rect = palette_rect(
+            placement,
+            self.state.style.width,
+            self.state.style.max_height,
+            margin,
+        );
+        let inner = inset_rect(rect, padding);
+        self.state.rect = rect;
+        self.state.inner = inner;
+        let area = Area {
+            width: inner.width,
+            height: inner.height,
+            focused: true,
+        };
+        let widget_tree = tree::build_tree(&self.state, inner.height);
+        let frame = self.ui.view(&widget_tree, area, &lengths, draw.measure);
+        assemble_frame(self.state.style, rect, inner, frame)
+    }
+
+    fn has_active_preview(&self) -> bool {
+        matches!(
+            &self.state.level,
+            PaletteLevel::Form { state, .. } if state.preview_active
+        )
+    }
+}
+
+/// Computes the palette rectangle below `placement.anchor` (or top-centred when `None`), clamped
+/// so the whole box stays inside `(0, 0, window_width, window_height)` (ADR 0075).
+#[must_use]
+pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margin: f32) -> Rect {
+    let win_w = placement.window_width.max(0.0);
+    let win_h = placement.window_height.max(0.0);
+    let usable_w = (win_w - 2.0 * margin).max(0.0);
+    let usable_h = (win_h - 2.0 * margin).max(0.0);
+    let width = box_width
+        .max(0.0)
+        .min(if usable_w > 0.0 { usable_w } else { win_w });
+    let height = box_height
+        .max(0.0)
+        .min(if usable_h > 0.0 { usable_h } else { win_h });
+    let finite_anchor = placement.anchor.filter(|anchor| {
+        anchor.x.is_finite()
+            && anchor.y.is_finite()
+            && anchor.width.is_finite()
+            && anchor.height.is_finite()
+    });
+    let (raw_x, raw_y) = match finite_anchor {
+        Some(anchor) => (anchor.x, anchor.y + anchor.height + (margin / 2.0).min(8.0)),
+        None => ((win_w - width) / 2.0, margin),
+    };
+    Rect {
+        x: raw_x.clamp(0.0, (win_w - width).max(0.0)),
+        y: raw_y.clamp(0.0, (win_h - height).max(0.0)),
+        width,
+        height,
+    }
+}
+
+fn assemble_frame(
+    style: PaletteStyle,
+    rect: Rect,
+    inner: Rect,
+    frame: achart_ui::Frame,
+) -> PaletteFrame {
+    let mut commands = vec![
+        Command::FillRects {
+            color: Paint::Token(style.surface),
+            rects: vec![rect],
+        },
+        Command::StrokeRects {
+            stroke: Stroke {
+                color: Paint::Token(style.border),
+                width: Length::Token(LengthToken::ThinLineWidth),
+                dash: Dash::SOLID,
+            },
+            rects: vec![rect],
+        },
+        Command::Clip {
+            offset: Point::new(inner.x, inner.y),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: inner.width,
+                height: inner.height,
+            },
+            commands: frame.commands,
+        },
+    ];
+    if let Some(popover) = frame.popover {
+        commands.push(Command::Clip {
+            offset: Point::new(inner.x, inner.y),
+            rect: popover.rect,
+            commands: popover.commands,
+        });
+    }
+    let shift = |r: Rect| Rect {
+        x: r.x + inner.x,
+        y: r.y + inner.y,
+        ..r
+    };
+    let text_area = frame.text_area.map(|area| TextArea {
+        field: shift(area.field),
+        caret: shift(area.caret),
+    });
+    let semantic = frame.semantic.map(|mut node| {
+        offset_semantic(&mut node, inner.x, inner.y);
+        node
+    });
+    PaletteFrame {
+        rect,
+        commands,
+        text_area,
+        semantic,
+    }
+}
+
+fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {
+    node.rect.x += dx;
+    node.rect.y += dy;
+    for child in &mut node.children {
+        offset_semantic(child, dx, dy);
+    }
+}
+
+fn inset_rect(rect: Rect, padding: f32) -> Rect {
+    Rect {
+        x: rect.x + padding,
+        y: rect.y + padding,
+        width: (rect.width - 2.0 * padding).max(0.0),
+        height: (rect.height - 2.0 * padding).max(0.0),
+    }
+}
+
+const fn empty_rect() -> Rect {
+    Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 0.0,
+        height: 0.0,
+    }
+}

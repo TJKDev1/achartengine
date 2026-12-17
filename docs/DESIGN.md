@@ -406,6 +406,8 @@ crates/
                           hit-testing (ADR 0013, ADR 0051)
   achart-draw/            draw-command types and theme tokens (shared by everyone)
   achart-ui/              optional widget library → draw commands, on achart-draw alone (ADR 0063)
+  achart-palette/         command palette: scopes, query parsing, frecency ranking, routing,
+                          Ask plan checks, history format and achart-ui view (ADR 0075)
   achart-abi/             plugin ABI messages: MessagePack for schemas, datasets, changes
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host

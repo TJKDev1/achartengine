@@ -1,0 +1,371 @@
+//! Fixed tail rows: `palette.search` provider groups, Ask rows and trust rows (ADR 0075).
+//!
+//! Tail rows always appear after the host's main groups and are never eligible to become the
+//! default Enter target.
+
+use alloc::collections::BTreeSet;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use achart_abi::catalog::Problem;
+use achart_abi::palette::{
+    MAX_QUERY_BYTES, MAX_SEARCH_ROWS, MAX_SYMBOL_BYTES, Row as ProviderRow, RowAction, Scope,
+};
+
+use crate::history::RowId;
+use crate::policy::is_sensitive_command;
+use crate::rank::{AliasContext, MatchCandidate, match_candidate};
+use crate::routing::{
+    SearchRoute, ask_disclosure, preview_ask_disclosure, route_search_provider, truncate_utf8,
+};
+
+use super::build::{ArgumentStringCap, validate_command_args};
+use super::{
+    AskProvider, PaletteAction, PaletteRow, ProviderStatus, RowGroup, RowIcon, RowKind, RowOrigin,
+    SearchProvider, Sources, TrustNotice,
+};
+
+struct TailQuery<'a> {
+    scope: Option<Scope>,
+    body: &'a str,
+    aliases: &'a AliasContext,
+}
+
+/// Appends the fixed tail in deterministic order: search providers, Ask rows, then trust rows.
+pub(super) fn append_tail(
+    scope: Option<Scope>,
+    body: &str,
+    sources: &Sources<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<PaletteRow>,
+) {
+    let query = TailQuery {
+        scope,
+        body,
+        aliases,
+    };
+    let mut denied_trust: Vec<TrustNotice> = Vec::new();
+    if scope != Some(Scope::Ask) && !body.is_empty() {
+        append_search_providers(&query, sources.search_providers, out, &mut denied_trust);
+    }
+    if scope == Some(Scope::Ask) || (scope.is_none() && !body.is_empty()) {
+        append_ask_providers(body, sources, out);
+    }
+    append_trust_rows(sources.trust_notices, &denied_trust, out);
+}
+
+fn append_search_providers(
+    query: &TailQuery<'_>,
+    providers: &[SearchProvider],
+    out: &mut Vec<PaletteRow>,
+    denied_trust: &mut Vec<TrustNotice>,
+) {
+    let mut ordered: Vec<&SearchProvider> = providers.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.installed_at
+            .cmp(&b.installed_at)
+            .then_with(|| a.plugin_id.cmp(&b.plugin_id))
+    });
+    for provider in ordered {
+        append_one_provider(query, provider, out, denied_trust);
+    }
+}
+
+fn append_one_provider(
+    query: &TailQuery<'_>,
+    provider: &SearchProvider,
+    out: &mut Vec<PaletteRow>,
+    denied_trust: &mut Vec<TrustNotice>,
+) {
+    let route = route_search_provider(
+        &provider.manifest,
+        query.scope,
+        query.body,
+        provider.search_as_you_type,
+    );
+    match &provider.status {
+        ProviderStatus::Ready(rows) => {
+            let cap = usize::try_from(MAX_SEARCH_ROWS).unwrap_or(usize::MAX);
+            for row in rows.iter().take(cap) {
+                if let Some(built) = build_provider_row(provider, row, query) {
+                    out.push(built);
+                }
+            }
+        }
+        ProviderStatus::Problem {
+            problem: Problem::Denied,
+            message,
+        } => {
+            denied_trust.push(TrustNotice {
+                plugin_id: provider.plugin_id.clone(),
+                plugin_name: provider.name.clone(),
+                bundled: provider.bundled,
+                installed_at: provider.installed_at,
+                reason: if message.is_empty() {
+                    String::from("Permission denied")
+                } else {
+                    message.clone()
+                },
+            });
+        }
+        ProviderStatus::Problem {
+            problem: Problem::Unavailable | Problem::Failed,
+            message,
+        } => {
+            out.push(provider_retry_row(provider, message));
+        }
+        ProviderStatus::Idle if route == SearchRoute::ManualOnly => {
+            out.push(manual_search_row(provider, query.scope, query.body));
+        }
+        ProviderStatus::Idle | ProviderStatus::Loading => {}
+    }
+}
+
+fn build_provider_row(
+    provider: &SearchProvider,
+    row: &ProviderRow,
+    query: &TailQuery<'_>,
+) -> Option<PaletteRow> {
+    if !action_fits_scope(&row.action, query.scope) {
+        return None;
+    }
+    let (action, sensitive) = provider_row_action(provider, &row.action, query)?;
+    Some(PaletteRow {
+        id: RowId::provider(&provider.plugin_id, &row.id),
+        kind: RowKind::Provider,
+        icon: RowIcon::Plugin,
+        origin: provider_origin(provider),
+        group: RowGroup::Provider {
+            plugin_id: provider.plugin_id.clone(),
+            plugin_name: provider.name.clone(),
+        },
+        title: row.title.clone(),
+        hint: row.hint.clone(),
+        shortcut: None,
+        toggled_on: None,
+        sensitive,
+        can_be_default: false,
+        action,
+    })
+}
+
+fn provider_row_action(
+    provider: &SearchProvider,
+    action: &RowAction,
+    query: &TailQuery<'_>,
+) -> Option<(PaletteAction, bool)> {
+    match action {
+        RowAction::Command { command, arguments } => {
+            let declared = provider.commands.iter().find(|c| c.id == *command)?;
+            let sensitive = is_sensitive_command(declared, Some(&provider.manifest));
+            if sensitive {
+                let candidate = MatchCandidate {
+                    title: &declared.title,
+                    id: &declared.id,
+                    aliases: &declared.aliases,
+                    keywords: &[],
+                    is_app: false,
+                    sensitive: true,
+                };
+                match_candidate(query.body, &candidate, query.aliases)?;
+            }
+            let validated =
+                validate_command_args(declared, arguments.clone(), ArgumentStringCap::Max64)
+                    .ok()?;
+            Some((
+                PaletteAction::RunPluginCommand {
+                    plugin: provider.plugin_id.clone(),
+                    command: command.clone(),
+                    arguments: validated,
+                },
+                sensitive,
+            ))
+        }
+        RowAction::Symbol(symbol) => {
+            if symbol.is_empty() || symbol.len() > MAX_SYMBOL_BYTES {
+                return None;
+            }
+            Some((
+                PaletteAction::OpenSymbol {
+                    symbol: symbol.clone(),
+                },
+                false,
+            ))
+        }
+    }
+}
+
+/// Enforces ADR 0075's scope filter for `palette.search` rows: symbol rows in `@`, command rows in
+/// `>`, both outside a scope, and none in other scopes.
+const fn action_fits_scope(action: &RowAction, scope: Option<Scope>) -> bool {
+    match (action, scope) {
+        (RowAction::Command { .. } | RowAction::Symbol(_), None)
+        | (RowAction::Command { .. }, Some(Scope::Commands))
+        | (RowAction::Symbol(_), Some(Scope::Symbols)) => true,
+        (
+            RowAction::Command { .. },
+            Some(Scope::Symbols | Scope::Add | Scope::Settings | Scope::Workspaces | Scope::Ask),
+        )
+        | (
+            RowAction::Symbol(_),
+            Some(Scope::Commands | Scope::Add | Scope::Settings | Scope::Workspaces | Scope::Ask),
+        ) => false,
+    }
+}
+
+fn manual_search_row(provider: &SearchProvider, scope: Option<Scope>, body: &str) -> PaletteRow {
+    let query = String::from(truncate_utf8(body, MAX_QUERY_BYTES));
+    PaletteRow {
+        id: RowId::provider_search(&provider.plugin_id),
+        kind: RowKind::ProviderSearch,
+        icon: RowIcon::Plugin,
+        origin: provider_origin(provider),
+        group: RowGroup::Provider {
+            plugin_id: provider.plugin_id.clone(),
+            plugin_name: provider.name.clone(),
+        },
+        title: format!("Search {}", provider.name),
+        hint: String::from("Send current query once"),
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: false,
+        action: PaletteAction::SearchProviderOnce {
+            plugin: provider.plugin_id.clone(),
+            query,
+            scope,
+        },
+    }
+}
+
+fn provider_retry_row(provider: &SearchProvider, message: &str) -> PaletteRow {
+    let hint = if message.is_empty() {
+        String::from("Retry")
+    } else {
+        format!("{message} · Retry")
+    };
+    PaletteRow {
+        id: RowId::provider_status(&provider.plugin_id),
+        kind: RowKind::ProviderProblem,
+        icon: RowIcon::Warning,
+        origin: provider_origin(provider),
+        group: RowGroup::Provider {
+            plugin_id: provider.plugin_id.clone(),
+            plugin_name: provider.name.clone(),
+        },
+        title: format!("{} unavailable", provider.name),
+        hint,
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: false,
+        action: PaletteAction::RetryProvider {
+            plugin: provider.plugin_id.clone(),
+        },
+    }
+}
+
+fn provider_origin(provider: &SearchProvider) -> RowOrigin {
+    RowOrigin::Plugin {
+        id: provider.plugin_id.clone(),
+        name: provider.name.clone(),
+        bundled: provider.bundled,
+        installed_at: provider.installed_at,
+    }
+}
+
+fn append_ask_providers(body: &str, sources: &Sources<'_>, out: &mut Vec<PaletteRow>) {
+    let mut ordered: Vec<&AskProvider> = sources.ask_providers.iter().collect();
+    ordered.sort_by(|a, b| {
+        a.installed_at
+            .cmp(&b.installed_at)
+            .then_with(|| a.plugin_id.cmp(&b.plugin_id))
+    });
+    for provider in ordered {
+        let disclosure = ask_disclosure(preview_ask_disclosure(
+            &provider.name,
+            &provider.manifest,
+            provider.sharing,
+            body,
+            sources.chart_snapshot,
+        ));
+        let title = if body.is_empty() {
+            format!("Ask {}", provider.name)
+        } else {
+            format!("Ask {}: {body}", provider.name)
+        };
+        out.push(PaletteRow {
+            id: RowId::ask(&provider.plugin_id),
+            kind: RowKind::Ask,
+            icon: RowIcon::Ask,
+            origin: RowOrigin::Plugin {
+                id: provider.plugin_id.clone(),
+                name: provider.name.clone(),
+                bundled: provider.bundled,
+                installed_at: provider.installed_at,
+            },
+            group: RowGroup::Ask,
+            title,
+            hint: disclosure,
+            shortcut: None,
+            toggled_on: None,
+            sensitive: false,
+            can_be_default: false,
+            action: PaletteAction::SubmitAsk {
+                plugin: provider.plugin_id.clone(),
+                question: String::from(body),
+            },
+        });
+    }
+}
+
+fn append_trust_rows(
+    host_notices: &[TrustNotice],
+    denied_notices: &[TrustNotice],
+    out: &mut Vec<PaletteRow>,
+) {
+    let mut combined: Vec<&TrustNotice> = host_notices.iter().chain(denied_notices).collect();
+    combined.sort_by(|a, b| {
+        a.installed_at
+            .cmp(&b.installed_at)
+            .then_with(|| a.plugin_id.cmp(&b.plugin_id))
+    });
+    let mut seen = BTreeSet::new();
+    for notice in combined {
+        if !seen.insert(notice.plugin_id.as_str()) {
+            continue;
+        }
+        let action = if notice.bundled {
+            PaletteAction::NoOp
+        } else {
+            PaletteAction::ReviewPlugin {
+                plugin: notice.plugin_id.clone(),
+            }
+        };
+        let hint = if notice.bundled {
+            format!("{} · bundled", notice.reason)
+        } else {
+            format!("{} · Review permissions", notice.reason)
+        };
+        out.push(PaletteRow {
+            id: RowId::trust(&notice.plugin_id),
+            kind: RowKind::Trust,
+            icon: RowIcon::Trust,
+            origin: RowOrigin::Plugin {
+                id: notice.plugin_id.clone(),
+                name: notice.plugin_name.clone(),
+                bundled: notice.bundled,
+                installed_at: notice.installed_at,
+            },
+            group: RowGroup::Trust,
+            title: notice.plugin_name.clone(),
+            hint,
+            shortcut: None,
+            toggled_on: None,
+            sensitive: false,
+            can_be_default: false,
+            action,
+        });
+    }
+}

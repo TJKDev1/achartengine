@@ -30,11 +30,11 @@ pre-push:
       run: cargo test --workspace --all-features --locked
       exclude: *docs
     - name: wasm32
-      run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-json --target wasm32-unknown-unknown --locked
+      run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-json -p achart-palette --target wasm32-unknown-unknown --locked
       exclude: *docs
     - name: layering
       run: bash scripts/check-layering.sh
       exclude: *docs
     - name: no-std
-      run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-json --target wasm32v1-none --locked
+      run: cargo check -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-json -p achart-palette --target wasm32v1-none --locked
       exclude: *docs

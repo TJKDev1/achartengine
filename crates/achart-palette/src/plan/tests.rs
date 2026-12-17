@@ -1,0 +1,521 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_abi::commands::CommandFlags;
+use achart_abi::manifest::{Orders, Permission};
+use achart_abi::palette::{MAX_PLAN_STEPS, PanePlace, PlanStep};
+use achart_core::{Setting, Settings};
+
+use super::*;
+use crate::test_support::{
+    all_kinds_schema, command_with, indicator_schema, manifest_with, note_schema,
+};
+
+fn sample_commands() -> Vec<Command> {
+    let plannable = CommandFlags {
+        undoable: true,
+        plannable: true,
+        sensitive: false,
+    };
+    let undo_only = CommandFlags {
+        undoable: true,
+        plannable: false,
+        sensitive: false,
+    };
+    let sens = CommandFlags {
+        sensitive: true,
+        ..CommandFlags::default()
+    };
+    vec![
+        command_with("view.reset", "Reset View", plannable),
+        command_with("chart.set_tf", "Set Timeframe", plannable)
+            .with_parameters(all_kinds_schema()),
+        command_with("window.close", "Close Window", undo_only),
+        command_with("broker.flatten", "Flatten All", sens),
+    ]
+}
+
+fn sample_plugins() -> Vec<PlanPlugin> {
+    let cases = [
+        ("achart.rsi", "RSI", vec![Permission::Storage]),
+        (
+            "broker.exec",
+            "Broker",
+            vec![Permission::Orders(Orders::Live)],
+        ),
+        (
+            "secret.sync",
+            "Sync",
+            vec![Permission::Secrets(vec![String::from("key")])],
+        ),
+        (
+            "net.feed",
+            "Feed",
+            vec![Permission::Net(vec![String::from("api.example")])],
+        ),
+        ("clip.helper", "Clip", vec![Permission::Clipboard]),
+    ];
+    cases
+        .into_iter()
+        .map(|(id, name, perms)| PlanPlugin {
+            id: String::from(id),
+            name: String::from(name),
+            manifest: manifest_with(id, perms),
+            schema: indicator_schema(),
+        })
+        .collect()
+}
+
+fn sample_nodes() -> Vec<PlanNode> {
+    vec![
+        PlanNode {
+            node: 7,
+            plugin_id: String::from("achart.rsi"),
+            name: String::from("RSI (14)"),
+        },
+        PlanNode {
+            node: 8,
+            plugin_id: String::from("net.feed"),
+            name: String::from("Feed"),
+        },
+        PlanNode {
+            node: 9,
+            plugin_id: String::from("missing.plug"),
+            name: String::from("Ghost"),
+        },
+    ]
+}
+
+fn cmd_step(id: &str, arguments: Option<Settings>) -> PlanStep {
+    PlanStep::Command {
+        command: String::from(id),
+        arguments,
+    }
+}
+
+fn add_step(plugin: &str, inputs: Settings, place: PanePlace) -> PlanStep {
+    PlanStep::Add {
+        plugin: String::from(plugin),
+        inputs,
+        place,
+    }
+}
+
+fn set_step(node: u64, field: &str, value: Setting) -> PlanStep {
+    PlanStep::Set {
+        node,
+        field: String::from(field),
+        value,
+    }
+}
+
+fn assert_rejected(env: &PlanEnvironment<'_>, cases: Vec<(PlanStep, StepRejection, &str)>) {
+    for (step, expected_rejection, expected_reason) in cases {
+        let mut plan = check_plan(&[step], env);
+        assert_eq!(
+            plan.steps[0].status,
+            StepStatus::Rejected(expected_rejection),
+            "rejection kind"
+        );
+        assert_eq!(
+            plan.steps[0].rejection_reason(),
+            Some(expected_reason),
+            "short reason"
+        );
+        assert!(
+            !plan.steps[0].enabled && !plan.steps[0].will_run(),
+            "rejected stays off"
+        );
+        assert!(!plan.toggle_step(0), "rejected step cannot toggle on");
+    }
+}
+
+#[test]
+fn check_plan_validates_allowed_steps_and_generates_host_titles() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let steps = vec![
+        cmd_step("view.reset", None),
+        add_step(
+            "achart.rsi",
+            Settings::new().with("period", Setting::Int(21)),
+            PanePlace::New,
+        ),
+        set_step(7, "period", Setting::Int(9)),
+    ];
+    let plan = check_plan(&steps, &env);
+    assert_eq!(plan.runnable_count(), 3, "all three steps allowed");
+    assert_eq!(
+        plan.run_label(),
+        Some(String::from("Run 3 steps")),
+        "run label"
+    );
+    assert_eq!(plan.steps[0].title, "Reset View", "host command title");
+    assert_eq!(
+        plan.steps[1].title, "Add RSI (Period 21, new pane)",
+        "host Add title"
+    );
+    assert_eq!(
+        plan.steps[2].title, "RSI (14): Period → 9",
+        "host Set title"
+    );
+    assert_eq!(
+        plan.undo_title(),
+        Some(String::from("Reset View + 2 more")),
+        "multi undo title"
+    );
+    let PlanStep::Add { inputs, .. } = &plan.steps[1].step else {
+        panic!("expected Add step");
+    };
+    assert_eq!(
+        inputs.get("smooth"),
+        Some(&Setting::Bool(false)),
+        "defaults filled"
+    );
+}
+
+#[test]
+fn checked_plan_toggling_updates_run_label_and_undo_title() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let mut plan = check_plan(
+        &[
+            cmd_step("view.reset", None),
+            add_step(
+                "achart.rsi",
+                Settings::new().with("period", Setting::Int(21)),
+                PanePlace::New,
+            ),
+        ],
+        &env,
+    );
+    assert!(plan.toggle_step(0), "allowed step toggles off");
+    assert_eq!(plan.runnable_count(), 1, "one step remains enabled");
+    assert_eq!(
+        plan.run_label(),
+        Some(String::from("Run 1 step")),
+        "singular run label"
+    );
+    assert_eq!(
+        plan.undo_title(),
+        Some(String::from("Add RSI (Period 21, new pane)")),
+        "single title"
+    );
+    assert!(plan.toggle_step(1), "second step toggles off");
+    assert_eq!(plan.run_label(), None, "zero runnable hides Run button");
+    assert_eq!(plan.undo_title(), None, "zero runnable gives no undo title");
+    assert!(!plan.toggle_step(999), "missing step id returns false");
+}
+
+#[test]
+fn checked_plan_update_add_step_preserves_or_enables_and_rejects_bad_edits() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let mut plan = check_plan(
+        &[
+            cmd_step("view.reset", None),
+            add_step(
+                "achart.rsi",
+                Settings::new().with("period", Setting::Int(21)),
+                PanePlace::New,
+            ),
+        ],
+        &env,
+    );
+    assert!(plan.toggle_step(1), "user turns off step 1");
+    let fifty = Settings::new().with("period", Setting::Int(50));
+    plan.update_add_step(1, fifty, PanePlace::Price, &env)
+        .expect("valid edit");
+    assert_eq!(
+        plan.steps[1].title, "Add RSI (Period 50, price pane)",
+        "title regenerated"
+    );
+    assert!(
+        !plan.steps[1].enabled,
+        "user-disabled allowed step stays off"
+    );
+
+    let bad = Settings::new().with("period", Setting::Int(9999));
+    assert!(
+        plan.update_add_step(1, bad.clone(), PanePlace::Price, &env)
+            .is_err(),
+        "bad inputs"
+    );
+    assert_eq!(
+        plan.update_add_step(0, Settings::new(), PanePlace::Price, &env),
+        Err(StepRejection::InvalidInputs),
+        "non-Add fails"
+    );
+    assert_eq!(
+        plan.update_add_step(99, Settings::new(), PanePlace::Price, &env),
+        Err(StepRejection::PluginNotInstalled),
+        "missing id fails"
+    );
+
+    let mut rejected = check_plan(&[add_step("achart.rsi", bad, PanePlace::New)], &env);
+    assert!(!rejected.steps[0].enabled, "rejected starts off");
+    let ok = Settings::new().with("period", Setting::Int(20));
+    rejected
+        .update_add_step(0, ok, PanePlace::New, &env)
+        .expect("fixed");
+    assert!(
+        rejected.steps[0].enabled,
+        "fixing rejected Add step enables it"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one short case per kind of rejection"
+)]
+fn check_plan_rejects_disallowed_commands_and_adds() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let bad_arg = Some(Settings::new().with("a", Setting::Int(1)));
+    let bad_p = Some(Settings::new().with("period", Setting::Int(9999)));
+    let style_in = Settings::new().with("colour", Setting::Str(String::from("#ffffff")));
+    assert_rejected(
+        &env,
+        vec![
+            (
+                cmd_step("plugin.x", None),
+                StepRejection::UnknownCommand,
+                "Unknown command",
+            ),
+            (
+                cmd_step("broker.flatten", None),
+                StepRejection::SensitiveCommand,
+                "Sensitive command",
+            ),
+            (
+                cmd_step("window.close", None),
+                StepRejection::NotPlannable,
+                "Not plannable",
+            ),
+            (
+                cmd_step("view.reset", bad_arg),
+                StepRejection::InvalidArguments,
+                "Invalid arguments",
+            ),
+            (
+                cmd_step("chart.set_tf", bad_p),
+                StepRejection::InvalidArguments,
+                "Invalid arguments",
+            ),
+            (
+                add_step("missing", Settings::new(), PanePlace::New),
+                StepRejection::PluginNotInstalled,
+                "Not installed",
+            ),
+            (
+                add_step("broker.exec", Settings::new(), PanePlace::New),
+                StepRejection::NoOrders,
+                "No orders",
+            ),
+            (
+                add_step("secret.sync", Settings::new(), PanePlace::New),
+                StepRejection::NoSecrets,
+                "No secrets",
+            ),
+            (
+                add_step("net.feed", Settings::new(), PanePlace::New),
+                StepRejection::NoNetwork,
+                "No network",
+            ),
+            (
+                add_step("clip.helper", Settings::new(), PanePlace::New),
+                StepRejection::NotContained,
+                "Not contained",
+            ),
+            (
+                add_step("achart.rsi", style_in, PanePlace::New),
+                StepRejection::InvalidInputs,
+                "Invalid inputs",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn check_plan_rejects_disallowed_sets_and_caps_steps_at_16() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let white = Setting::Str(String::from("#ffffff"));
+    assert_rejected(
+        &env,
+        vec![
+            (
+                set_step(404, "period", Setting::Int(10)),
+                StepRejection::NodeNotOnChart,
+                "Node missing",
+            ),
+            (
+                set_step(9, "period", Setting::Int(10)),
+                StepRejection::PluginNotInstalled,
+                "Not installed",
+            ),
+            (
+                set_step(8, "period", Setting::Int(10)),
+                StepRejection::NoNetwork,
+                "No network",
+            ),
+            (
+                set_step(7, "nope", Setting::Int(10)),
+                StepRejection::UnknownField,
+                "Unknown field",
+            ),
+            (
+                set_step(7, "colour", white),
+                StepRejection::NotAnInputField,
+                "Not an input",
+            ),
+            (
+                set_step(7, "period", Setting::Int(9999)),
+                StepRejection::InvalidValue,
+                "Invalid value",
+            ),
+        ],
+    );
+    let many: Vec<PlanStep> = (0..(MAX_PLAN_STEPS + 4))
+        .map(|_| cmd_step("view.reset", None))
+        .collect();
+    assert_eq!(
+        check_plan(&many, &env).steps.len(),
+        MAX_PLAN_STEPS,
+        "capped at 16"
+    );
+}
+
+#[test]
+fn check_plan_enforces_empty_args_64b_set_and_1024b_arg_caps() {
+    let plannable = CommandFlags {
+        undoable: true,
+        plannable: true,
+        sensitive: false,
+    };
+    let schema = note_schema();
+    let cmds = vec![
+        command_with("view.reset", "Reset View", plannable),
+        command_with("note.set", "Set Note", plannable).with_parameters(schema.clone()),
+    ];
+    let plugins = vec![PlanPlugin {
+        id: String::from("achart.note"),
+        name: String::from("Note"),
+        manifest: manifest_with("achart.note", vec![]),
+        schema,
+    }];
+    let nodes = vec![PlanNode {
+        node: 1,
+        plugin_id: String::from("achart.note"),
+        name: String::from("Note"),
+    }];
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+
+    let empty = check_plan(&[cmd_step("view.reset", Some(Settings::new()))], &env);
+    assert_eq!(empty.steps[0].status, StepStatus::Allowed, "empty ok");
+
+    let exact_1024 = Settings::new().with("note", Setting::Str("x".repeat(1015)));
+    let over_1025 = Settings::new().with("note", Setting::Str("x".repeat(1016)));
+    let exact_len = exact_1024.encode().expect("enc").len();
+    assert_eq!(exact_len, MAX_ARGUMENTS_BYTES, "exact 1024B");
+    let ok = check_plan(
+        &[
+            cmd_step("note.set", Some(exact_1024.clone())),
+            add_step("achart.note", exact_1024, PanePlace::New),
+        ],
+        &env,
+    );
+    assert_eq!(ok.runnable_count(), 2, "exact 1024B allowed");
+    let big_set = set_step(1, "note", Setting::Str("a".repeat(80)));
+    let big_cmd = cmd_step("note.set", Some(over_1025.clone()));
+    let big_add = add_step("achart.note", over_1025, PanePlace::New);
+    assert_rejected(
+        &env,
+        vec![
+            (big_set, StepRejection::ValueTooLarge, "Too large"),
+            (big_cmd, StepRejection::ArgumentsTooLarge, "Too large"),
+            (big_add, StepRejection::InputsTooLarge, "Too large"),
+        ],
+    );
+}
+
+#[test]
+fn format_partial_stop_lists_failed_and_still_applied_steps() {
+    let empty = format_partial_stop(&[], "Add RSI", "graph busy");
+    assert!(
+        empty.contains("Add RSI")
+            && empty.contains("graph busy")
+            && !empty.contains("Still applied"),
+        "partial stop with no prior steps omits Still applied"
+    );
+    let with_prior = format_partial_stop(
+        &[String::from("Reset View"), String::from("Add SMA")],
+        "Add RSI",
+        "no pane",
+    );
+    assert!(
+        with_prior.contains("Still applied: Reset View, Add SMA."),
+        "partial stop lists completed titles in order"
+    );
+}
+
+#[test]
+fn check_plan_rejects_shell_role_in_add_and_any_encode_error_in_set() {
+    let shell_plugin = PlanPlugin {
+        id: String::from("shell.default"),
+        name: String::from("Default Shell"),
+        manifest: Manifest {
+            id: String::from("shell.default"),
+            version: String::from("0.1.0"),
+            roles: vec![Role::Shell],
+            permissions: Vec::new(),
+        },
+        schema: indicator_schema(),
+    };
+    let plugins = vec![shell_plugin];
+    let env = PlanEnvironment {
+        app_commands: &[],
+        plugins: &plugins,
+        chart_nodes: &[],
+    };
+    assert_rejected(
+        &env,
+        vec![(
+            add_step("shell.default", Settings::new(), PanePlace::New),
+            StepRejection::NotContained,
+            "Not contained",
+        )],
+    );
+
+    let invalid_field_set = set_step(1, "INVALID FIELD!", Setting::Int(1));
+    assert!(
+        !set_value_fits_cap(&invalid_field_set),
+        "set_value_fits_cap rejects non-ValueTooLarge encode errors such as invalid field names"
+    );
+}

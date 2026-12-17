@@ -1,0 +1,1064 @@
+//! Matching, ranking and assembling main-section and Recent palette rows.
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use achart_abi::SettingsCodec as _;
+use achart_abi::catalog::EntryKind;
+use achart_abi::palette::{MAX_ARGUMENT_STR_BYTES, MAX_ARGUMENTS_BYTES, PanePlace, Scope};
+use achart_core::{Setting, Settings, Timestamp};
+
+use crate::history::{History, RowId};
+use crate::policy::is_sensitive_command;
+use crate::query::{
+    IntentContext, IntentRow, ParsedAdd, format_setting_value, parse_add_inputs,
+    parse_command_arguments, parse_setting_query_scored, parse_symbol_timeframe, split_words,
+};
+use crate::rank::{
+    AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
+    match_candidate, match_text,
+};
+use crate::routing::shows_sent_to_banner;
+
+use super::tail::append_tail;
+use super::{
+    AddPlugin, AppCommand, BuiltRows, CatalogEntry, CommandOwner, PaletteAction, PaletteRow,
+    PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin,
+    SettingTarget, Sources, Workspace,
+};
+
+/// Builds the full ordered row list, default Enter target and `"Sent to"` disclosures for `scope`
+/// and `query`.
+#[must_use]
+pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> BuiltRows {
+    let body = query.trim();
+    let sent_to = collect_sent_to(ctx.sources, scope);
+    let aliases = if body.is_empty() {
+        AliasContext::new()
+    } else {
+        build_alias_context(ctx.sources)
+    };
+    let mut rows = Vec::new();
+    let mut default_enter = None;
+    if body.is_empty() {
+        append_empty_query_rows(scope, ctx, &mut rows);
+    } else if scope != Some(Scope::Ask) {
+        let default_id = append_matched_rows(scope, body, ctx, &aliases, &mut rows);
+        default_enter = default_id.and_then(|id| rows.iter().position(|row| row.id == id));
+    }
+    append_tail(scope, body, ctx.sources, &aliases, &mut rows);
+    BuiltRows {
+        rows,
+        default_enter,
+        sent_to,
+    }
+}
+
+fn collect_sent_to(sources: &Sources<'_>, scope: Option<Scope>) -> Vec<(String, String)> {
+    let mut providers: Vec<(&str, &str, Timestamp)> = sources
+        .search_providers
+        .iter()
+        .filter(|provider| {
+            shows_sent_to_banner(&provider.manifest, scope, provider.search_as_you_type)
+        })
+        .map(|provider| {
+            (
+                provider.plugin_id.as_str(),
+                provider.name.as_str(),
+                provider.installed_at,
+            )
+        })
+        .collect();
+    providers.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(b.0)));
+    providers
+        .into_iter()
+        .map(|(id, name, _)| (String::from(id), String::from(name)))
+        .collect()
+}
+
+fn append_empty_query_rows(
+    scope: Option<Scope>,
+    ctx: &QueryContext<'_>,
+    out: &mut Vec<PaletteRow>,
+) {
+    match scope {
+        None => append_recent_rows(ctx, out),
+        Some(Scope::Commands) => append_all_commands(ctx, out),
+        Some(Scope::Symbols) => append_all_symbols(ctx, out),
+        Some(Scope::Add) => append_all_add_plugins(ctx, out),
+        Some(Scope::Settings) => append_all_settings(ctx, out),
+        Some(Scope::Workspaces) => append_all_workspaces(ctx, out),
+        Some(Scope::Ask) => {}
+    }
+}
+
+fn append_recent_rows(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    if !ctx.history.is_enabled() {
+        return;
+    }
+    let mut scored: Vec<(u64, Timestamp, InstallOrder, PaletteRow)> = Vec::new();
+    for entry in ctx.history.entries() {
+        let Some((order, mut row)) = resolve_recent_row(&entry.id, ctx.sources) else {
+            continue;
+        };
+        if row.sensitive {
+            continue;
+        }
+        row.group = RowGroup::Recent;
+        row.can_be_default = false;
+        let frecency = ctx.history.frecency(&entry.id, ctx.now);
+        scored.push((frecency, entry.last_used, order, row));
+    }
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.id.cmp(&b.3.id))
+    });
+    out.extend(scored.into_iter().map(|(_, _, _, row)| row));
+}
+
+fn resolve_recent_row(id: &RowId, sources: &Sources<'_>) -> Option<(InstallOrder, PaletteRow)> {
+    if let Some(cmd) = sources
+        .app_commands
+        .iter()
+        .find(|c| RowId::app_command(&c.command.id) == *id)
+    {
+        return Some((InstallOrder::App, app_command_row(cmd, None)));
+    }
+    if let Some(cmd) = sources
+        .plugin_commands
+        .iter()
+        .find(|c| RowId::plugin_command(&c.plugin_id, &c.command.id) == *id)
+    {
+        return Some((
+            plugin_order(cmd.installed_at, &cmd.plugin_id),
+            plugin_command_row(cmd, None),
+        ));
+    }
+    if let Some(entry) = sources
+        .catalog_entries
+        .iter()
+        .find(|e| RowId::catalog_entry(&e.plugin_id, &e.entry.id) == *id)
+    {
+        return Some((
+            plugin_order(entry.installed_at, &entry.plugin_id),
+            catalog_entry_row(entry, None),
+        ));
+    }
+    if let Some(plugin) = sources
+        .add_plugins
+        .iter()
+        .find(|p| RowId::add_plugin(&p.plugin_id) == *id)
+    {
+        return Some((
+            plugin_order(plugin.installed_at, &plugin.plugin_id),
+            add_plugin_row(plugin, None),
+        ));
+    }
+    if let Some(setting) = sources.settings.iter().find(|s| setting_row_id(s) == *id) {
+        let (origin, order) = setting_origin_and_order(setting, sources);
+        return Some((order, setting_row(setting, None, origin)));
+    }
+    sources
+        .workspaces
+        .iter()
+        .find(|w| RowId::workspace(&w.folder) == *id)
+        .map(|ws| (InstallOrder::App, workspace_row(ws)))
+}
+
+fn append_all_commands(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    let mut ranked: Vec<(u64, InstallOrder, PaletteRow)> = Vec::new();
+    for cmd in ctx.sources.app_commands {
+        if cmd.command.flags.sensitive {
+            continue;
+        }
+        let mut row = app_command_row(cmd, None);
+        row.can_be_default = false;
+        let frecency = ctx.history.frecency(&row.id, ctx.now);
+        ranked.push((frecency, InstallOrder::App, row));
+    }
+    for cmd in ctx.sources.plugin_commands {
+        if is_sensitive_command(&cmd.command, Some(&cmd.manifest)) {
+            continue;
+        }
+        let mut row = plugin_command_row(cmd, None);
+        row.can_be_default = false;
+        let frecency = ctx.history.frecency(&row.id, ctx.now);
+        ranked.push((
+            frecency,
+            plugin_order(cmd.installed_at, &cmd.plugin_id),
+            row,
+        ));
+    }
+    sort_unmatched_and_push(ranked, out);
+}
+
+fn append_all_symbols(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    let ranked = ctx
+        .sources
+        .catalog_entries
+        .iter()
+        .map(|entry| {
+            let mut row = catalog_entry_row(entry, None);
+            row.can_be_default = false;
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            (
+                frecency,
+                plugin_order(entry.installed_at, &entry.plugin_id),
+                row,
+            )
+        })
+        .collect();
+    sort_unmatched_and_push(ranked, out);
+}
+
+fn append_all_add_plugins(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    let ranked = ctx
+        .sources
+        .add_plugins
+        .iter()
+        .map(|plugin| {
+            let mut row = add_plugin_row(plugin, None);
+            row.can_be_default = false;
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            (
+                frecency,
+                plugin_order(plugin.installed_at, &plugin.plugin_id),
+                row,
+            )
+        })
+        .collect();
+    sort_unmatched_and_push(ranked, out);
+}
+
+fn append_all_settings(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    let ranked = ctx
+        .sources
+        .settings
+        .iter()
+        .map(|setting| {
+            let (origin, order) = setting_origin_and_order(setting, ctx.sources);
+            let mut row = setting_row(setting, None, origin);
+            row.can_be_default = false;
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            (frecency, order, row)
+        })
+        .collect();
+    sort_unmatched_and_push(ranked, out);
+}
+
+fn append_all_workspaces(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+    let ranked = ctx
+        .sources
+        .workspaces
+        .iter()
+        .map(|ws| {
+            let mut row = workspace_row(ws);
+            row.can_be_default = false;
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            (frecency, InstallOrder::App, row)
+        })
+        .collect();
+    sort_unmatched_and_push(ranked, out);
+}
+
+fn sort_unmatched_and_push(
+    mut ranked: Vec<(u64, InstallOrder, PaletteRow)>,
+    out: &mut Vec<PaletteRow>,
+) {
+    ranked.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.id.cmp(&b.2.id))
+    });
+    out.extend(ranked.into_iter().map(|(_, _, row)| row));
+}
+
+fn append_matched_rows(
+    scope: Option<Scope>,
+    body: &str,
+    ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<PaletteRow>,
+) -> Option<RowId> {
+    append_intents(scope, body, ctx, aliases, out);
+    let top_intent = out
+        .iter()
+        .find(|row| row.can_be_default)
+        .map(|row| row.id.clone());
+    let mut scored: Vec<(RankKey, PaletteRow)> = Vec::new();
+    let include = |target: Scope| scope.is_none() || scope == Some(target);
+    if include(Scope::Commands) {
+        match_commands(body, ctx, aliases, &mut scored);
+    }
+    if include(Scope::Symbols) {
+        match_symbols(body, ctx, &mut scored);
+    }
+    if include(Scope::Add) {
+        match_add_plugins(body, ctx, aliases, &mut scored);
+    }
+    if include(Scope::Settings) {
+        match_settings(body, ctx, &mut scored);
+    }
+    if include(Scope::Workspaces) {
+        match_workspaces(body, ctx, &mut scored);
+    }
+    scored.sort_by(|a, b| a.0.cmp(&b.0));
+    let default_id = top_intent.or_else(|| {
+        scored
+            .iter()
+            .find(|(_, row)| row.can_be_default)
+            .map(|(_, row)| row.id.clone())
+    });
+    push_grouped_rows(scored, out);
+    default_id
+}
+
+/// Groups already-sorted rows by [`RowGroup`], ordering groups by each group's best [`RankKey`]
+/// so the global #1 row stays at index 0 while every group heading renders at most once.
+fn push_grouped_rows(scored: Vec<(RankKey, PaletteRow)>, out: &mut Vec<PaletteRow>) {
+    let mut groups: Vec<(RowGroup, Vec<PaletteRow>)> = Vec::new();
+    for (_, row) in scored {
+        if let Some((_, bucket)) = groups.iter_mut().find(|(group, _)| *group == row.group) {
+            bucket.push(row);
+        } else {
+            let group = row.group.clone();
+            groups.push((group, vec![row]));
+        }
+    }
+    for (_, bucket) in groups {
+        out.extend(bucket);
+    }
+}
+
+fn append_intents(
+    scope: Option<Scope>,
+    body: &str,
+    ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<PaletteRow>,
+) {
+    let intent_ctx = IntentContext {
+        scope,
+        query: body,
+        chart_symbol: ctx.sources.chart_symbol,
+        chart_timeframe: ctx.sources.chart_timeframe,
+    };
+    for intent in ctx.intents.parse(intent_ctx) {
+        if let Some(row) = validate_intent(intent, body, ctx.sources.app_commands, aliases) {
+            out.push(row);
+        }
+    }
+}
+
+fn validate_intent(
+    intent: IntentRow,
+    body: &str,
+    app_commands: &[AppCommand],
+    aliases: &AliasContext,
+) -> Option<PaletteRow> {
+    if intent.id.is_empty() || intent.title.is_empty() {
+        return None;
+    }
+    let target = app_commands
+        .iter()
+        .find(|entry| entry.command.id == intent.command)?;
+    let cmd = &target.command;
+    if cmd.flags.sensitive {
+        let candidate = MatchCandidate {
+            title: &cmd.title,
+            id: &cmd.id,
+            aliases: &cmd.aliases,
+            keywords: &[],
+            is_app: true,
+            sensitive: true,
+        };
+        match_candidate(body, &candidate, aliases)?;
+    }
+    let arguments =
+        validate_command_args(cmd, intent.arguments, ArgumentStringCap::Unbounded).ok()?;
+    Some(PaletteRow {
+        id: RowId::intent(&intent.id),
+        kind: RowKind::Intent,
+        icon: RowIcon::Intent,
+        origin: RowOrigin::App,
+        group: RowGroup::BestMatch,
+        title: intent.title,
+        hint: intent.hint,
+        shortcut: target.shortcut.clone(),
+        toggled_on: None,
+        sensitive: cmd.flags.sensitive,
+        can_be_default: !cmd.flags.sensitive,
+        action: PaletteAction::RunAppCommand {
+            command: intent.command,
+            arguments,
+        },
+    })
+}
+
+/// Whether each key and string value inside command arguments is capped at
+/// [`MAX_ARGUMENT_STR_BYTES`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ArgumentStringCap {
+    /// No per-string cap beyond [`MAX_ARGUMENTS_BYTES`] (used for app intents).
+    Unbounded,
+    /// Every key and string value is at most [`MAX_ARGUMENT_STR_BYTES`] (used for search providers).
+    Max64,
+}
+
+pub(super) fn validate_command_args(
+    command: &achart_abi::commands::Command,
+    arguments: Option<Settings>,
+    string_cap: ArgumentStringCap,
+) -> Result<Option<Settings>, ()> {
+    match (&command.parameters, arguments) {
+        (None, Some(_)) => Err(()),
+        (None | Some(_), None) => Ok(None),
+        (Some(schema), Some(args)) => {
+            let filled = schema.fill_defaults(args);
+            schema.check(&filled).ok().ok_or(())?;
+            let encoded = filled.encode().ok().ok_or(())?;
+            if encoded.len() > MAX_ARGUMENTS_BYTES {
+                return Err(());
+            }
+            if string_cap == ArgumentStringCap::Max64 && !argument_strings_fit(&filled) {
+                return Err(());
+            }
+            Ok(Some(filled))
+        }
+    }
+}
+
+fn argument_strings_fit(settings: &Settings) -> bool {
+    settings.iter().all(|(key, value)| {
+        if key.len() > MAX_ARGUMENT_STR_BYTES {
+            return false;
+        }
+        match value {
+            Setting::Str(text) => text.len() <= MAX_ARGUMENT_STR_BYTES,
+            Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => true,
+        }
+    })
+}
+
+fn build_alias_context(sources: &Sources<'_>) -> AliasContext {
+    let mut aliases = AliasContext::new();
+    for cmd in sources.app_commands {
+        aliases.register_entry_name(&cmd.command.title);
+        aliases.register_entry_name(&cmd.command.id);
+    }
+    for cmd in sources.plugin_commands {
+        aliases.register_entry_name(&cmd.command.title);
+        aliases.register_entry_name(&cmd.command.id);
+    }
+    for plugin in sources.add_plugins {
+        aliases.register_entry_name(&plugin.name);
+        aliases.register_entry_name(&plugin.plugin_id);
+    }
+    for setting in sources.settings {
+        aliases.register_entry_name(&setting.field.label);
+        aliases.register_entry_name(&setting.field.name);
+    }
+    for ws in sources.workspaces {
+        aliases.register_entry_name(&ws.name);
+    }
+    for entry in sources.catalog_entries {
+        aliases.register_entry_name(&entry.entry.title);
+        if let EntryKind::Symbol(symbol) = &entry.entry.kind {
+            aliases.register_symbol(symbol);
+            let without_exchange = symbol
+                .split_once(':')
+                .map_or(symbol.as_str(), |(_, pair)| pair);
+            aliases.register_symbol(without_exchange);
+            if let Some((base, _)) = without_exchange.split_once(['/', '-']) {
+                aliases.register_symbol(base);
+            }
+        }
+    }
+    aliases
+}
+
+fn match_commands(
+    body: &str,
+    ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<(RankKey, PaletteRow)>,
+) {
+    let words = split_words(body);
+    for cmd in ctx.sources.app_commands {
+        let candidate = MatchCandidate {
+            title: &cmd.command.title,
+            id: &cmd.command.id,
+            aliases: &cmd.command.aliases,
+            keywords: &cmd.command.keywords,
+            is_app: true,
+            sensitive: cmd.command.flags.sensitive,
+        };
+        if let Some((score, args)) = match_command_or_args(
+            body,
+            &words,
+            &candidate,
+            cmd.command.parameters.as_ref(),
+            aliases,
+        ) {
+            let row = app_command_row(cmd, args);
+            let frecency = frecency_for(&row, ctx.history, ctx.now);
+            out.push((rank_key(score, frecency, InstallOrder::App, &row.id), row));
+        }
+    }
+    for cmd in ctx.sources.plugin_commands {
+        let sensitive = is_sensitive_command(&cmd.command, Some(&cmd.manifest));
+        let candidate = MatchCandidate {
+            title: &cmd.command.title,
+            id: &cmd.command.id,
+            aliases: &cmd.command.aliases,
+            keywords: &cmd.command.keywords,
+            is_app: false,
+            sensitive,
+        };
+        if let Some((score, args)) = match_command_or_args(
+            body,
+            &words,
+            &candidate,
+            cmd.command.parameters.as_ref(),
+            aliases,
+        ) {
+            let row = plugin_command_row(cmd, args);
+            let frecency = frecency_for(&row, ctx.history, ctx.now);
+            let order = plugin_order(cmd.installed_at, &cmd.plugin_id);
+            out.push((rank_key(score, frecency, order, &row.id), row));
+        }
+    }
+}
+
+fn match_command_or_args(
+    body: &str,
+    words: &[String],
+    candidate: &MatchCandidate<'_>,
+    parameters: Option<&achart_abi::settings_schema::SettingsSchema>,
+    aliases: &AliasContext,
+) -> Option<(MatchScore, Option<Settings>)> {
+    let bare = match_candidate(body, candidate, aliases);
+    let parsed =
+        parameters.and_then(|schema| match_command_with_args(words, candidate, schema, aliases));
+    pick_better_match(bare, parsed)
+}
+
+fn match_command_with_args(
+    words: &[String],
+    candidate: &MatchCandidate<'_>,
+    schema: &achart_abi::settings_schema::SettingsSchema,
+    aliases: &AliasContext,
+) -> Option<(MatchScore, Settings)> {
+    let mut best: Option<(MatchScore, Settings)> = None;
+    for split in (1..words.len()).rev() {
+        let (head, tail) = words.split_at_checked(split)?;
+        let name_query = head.join(" ");
+        let Some(score) = match_candidate(&name_query, candidate, aliases) else {
+            continue;
+        };
+        if best.as_ref().is_some_and(|(cur, _)| score >= *cur) {
+            continue;
+        }
+        if let Some(args) = parse_command_arguments(schema, tail) {
+            best = Some((score, args));
+        }
+    }
+    best
+}
+
+fn pick_better_match<T>(
+    bare: Option<MatchScore>,
+    parsed: Option<(MatchScore, T)>,
+) -> Option<(MatchScore, Option<T>)> {
+    match (bare, parsed) {
+        (Some(bare_score), Some((parsed_score, value))) => {
+            if better_score(Some(bare_score), Some(parsed_score)) == Some(parsed_score)
+                && parsed_score != bare_score
+            {
+                Some((parsed_score, Some(value)))
+            } else {
+                Some((bare_score, None))
+            }
+        }
+        (Some(bare_score), None) => Some((bare_score, None)),
+        (None, Some((parsed_score, value))) => Some((parsed_score, Some(value))),
+        (None, None) => None,
+    }
+}
+
+fn match_symbols(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
+    for entry in ctx.sources.catalog_entries {
+        let Some((sym_query, tf_index)) = parse_symbol_timeframe(&entry.entry, body) else {
+            // Fall back to direct full-text match on title/detail when there's no timeframe split.
+            if let Some(score) = match_catalog_text(body, entry) {
+                push_symbol_row(entry, None, score, ctx, out);
+            }
+            continue;
+        };
+        if let Some(score) = match_catalog_text(&sym_query, entry) {
+            push_symbol_row(entry, tf_index, score, ctx, out);
+        }
+    }
+}
+
+fn match_catalog_text(query: &str, entry: &CatalogEntry) -> Option<MatchScore> {
+    let mut best = match_text(query, &entry.entry.title);
+    if let EntryKind::Symbol(symbol) = &entry.entry.kind {
+        best = better_score(best, match_text(query, symbol));
+    }
+    best = better_score(best, match_text(query, &entry.entry.id));
+    if best.is_none() && !entry.entry.detail.is_empty() {
+        best = match_text(query, &entry.entry.detail).map(|score| MatchScore {
+            tier: MatchTier::Keyword,
+            sub_rank: score.sub_rank,
+        });
+    }
+    best
+}
+
+fn push_symbol_row(
+    entry: &CatalogEntry,
+    timeframe: Option<usize>,
+    score: MatchScore,
+    ctx: &QueryContext<'_>,
+    out: &mut Vec<(RankKey, PaletteRow)>,
+) {
+    let row = catalog_entry_row(entry, timeframe);
+    let frecency = ctx.history.frecency(&row.id, ctx.now);
+    let order = plugin_order(entry.installed_at, &entry.plugin_id);
+    out.push((rank_key(score, frecency, order, &row.id), row));
+}
+
+fn match_add_plugins(
+    body: &str,
+    ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<(RankKey, PaletteRow)>,
+) {
+    let words = split_words(body);
+    for plugin in ctx.sources.add_plugins {
+        let candidate = MatchCandidate {
+            title: &plugin.name,
+            id: &plugin.plugin_id,
+            aliases: &plugin.aliases,
+            keywords: &plugin.keywords,
+            is_app: false,
+            sensitive: false,
+        };
+        let bare = match_candidate(body, &candidate, aliases);
+        let parsed = match_add_with_args(&words, plugin, &candidate, aliases);
+        if let Some((score, parsed)) = pick_better_match(bare, parsed) {
+            let row = add_plugin_row(plugin, parsed);
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            let order = plugin_order(plugin.installed_at, &plugin.plugin_id);
+            out.push((rank_key(score, frecency, order, &row.id), row));
+        }
+    }
+}
+
+fn match_add_with_args(
+    words: &[String],
+    plugin: &AddPlugin,
+    candidate: &MatchCandidate<'_>,
+    aliases: &AliasContext,
+) -> Option<(MatchScore, ParsedAdd)> {
+    let mut best: Option<(MatchScore, ParsedAdd)> = None;
+    for split in (1..words.len()).rev() {
+        let (head, tail) = words.split_at_checked(split)?;
+        let name_query = head.join(" ");
+        let Some(score) = match_candidate(&name_query, candidate, aliases) else {
+            continue;
+        };
+        if best.as_ref().is_some_and(|(cur, _)| score >= *cur) {
+            continue;
+        }
+        if let Some(parsed) = parse_add_inputs(&plugin.schema, tail, plugin.default_place) {
+            best = Some((score, parsed));
+        }
+    }
+    best
+}
+
+fn match_settings(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
+    for setting in ctx.sources.settings {
+        let candidates = [setting.field.label.as_str(), setting.field.name.as_str()];
+        let bare = better_score(
+            match_text(body, &setting.field.label),
+            match_text(body, &setting.field.name),
+        );
+        let parsed =
+            parse_setting_query_scored(&setting.field, body, &candidates, Some(&setting.current));
+        if let Some((score, value)) = pick_better_match(bare, parsed) {
+            let (origin, order) = setting_origin_and_order(setting, ctx.sources);
+            let row = setting_row(setting, value, origin);
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            out.push((rank_key(score, frecency, order, &row.id), row));
+        }
+    }
+}
+
+fn match_workspaces(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
+    for ws in ctx.sources.workspaces {
+        let score = better_score(match_text(body, &ws.name), match_text(body, &ws.folder));
+        if let Some(score) = score {
+            let row = workspace_row(ws);
+            let frecency = ctx.history.frecency(&row.id, ctx.now);
+            out.push((rank_key(score, frecency, InstallOrder::App, &row.id), row));
+        }
+    }
+}
+
+fn app_command_row(entry: &AppCommand, arguments: Option<Settings>) -> PaletteRow {
+    let sensitive = entry.command.flags.sensitive;
+    let hint = format_args_hint(arguments.as_ref());
+    let action = match (&entry.command.parameters, arguments) {
+        (Some(schema), None) => PaletteAction::OpenCommandForm {
+            owner: CommandOwner::App,
+            command: entry.command.id.clone(),
+            arguments: schema.defaults(),
+        },
+        (_, args) => PaletteAction::RunAppCommand {
+            command: entry.command.id.clone(),
+            arguments: args,
+        },
+    };
+    PaletteRow {
+        id: RowId::app_command(&entry.command.id),
+        kind: RowKind::Command,
+        icon: RowIcon::Command,
+        origin: RowOrigin::App,
+        group: RowGroup::Commands,
+        title: entry.command.title.clone(),
+        hint,
+        shortcut: entry.shortcut.clone(),
+        toggled_on: entry.toggled_on,
+        sensitive,
+        can_be_default: !sensitive,
+        action,
+    }
+}
+
+fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> PaletteRow {
+    let sensitive = is_sensitive_command(&entry.command, Some(&entry.manifest));
+    let args_hint = format_args_hint(arguments.as_ref());
+    let hint = if args_hint.is_empty() {
+        entry.plugin_name.clone()
+    } else {
+        format!("{} · {args_hint}", entry.plugin_name)
+    };
+    let action = match (&entry.command.parameters, arguments) {
+        (Some(schema), None) => PaletteAction::OpenCommandForm {
+            owner: CommandOwner::Plugin(entry.plugin_id.clone()),
+            command: entry.command.id.clone(),
+            arguments: schema.defaults(),
+        },
+        (_, args) => PaletteAction::RunPluginCommand {
+            plugin: entry.plugin_id.clone(),
+            command: entry.command.id.clone(),
+            arguments: args,
+        },
+    };
+    PaletteRow {
+        id: RowId::plugin_command(&entry.plugin_id, &entry.command.id),
+        kind: RowKind::Command,
+        icon: RowIcon::Command,
+        origin: RowOrigin::Plugin {
+            id: entry.plugin_id.clone(),
+            name: entry.plugin_name.clone(),
+            bundled: entry.bundled,
+            installed_at: entry.installed_at,
+        },
+        group: RowGroup::Commands,
+        title: entry.command.title.clone(),
+        hint,
+        shortcut: entry.shortcut.clone(),
+        toggled_on: None,
+        sensitive,
+        can_be_default: !sensitive,
+        action,
+    }
+}
+
+fn catalog_entry_row(entry: &CatalogEntry, timeframe: Option<usize>) -> PaletteRow {
+    let icon = match &entry.entry.kind {
+        EntryKind::Symbol(_) => RowIcon::Symbol,
+        EntryKind::File => RowIcon::File,
+        EntryKind::Metric => RowIcon::Metric,
+    };
+    let tf_label = timeframe
+        .and_then(|idx| entry.entry.timeframes.get(idx))
+        .map(achart_abi::catalog::Timeframe::chart_timeframe);
+    let title = match &tf_label {
+        Some(tf) => format!("{} {tf}", entry.entry.title),
+        None => entry.entry.title.clone(),
+    };
+    let hint = if entry.entry.detail.is_empty() {
+        entry.plugin_name.clone()
+    } else {
+        format!("{} · {}", entry.entry.detail, entry.plugin_name)
+    };
+    PaletteRow {
+        id: RowId::catalog_entry(&entry.plugin_id, &entry.entry.id),
+        kind: RowKind::Symbol,
+        icon,
+        origin: RowOrigin::Plugin {
+            id: entry.plugin_id.clone(),
+            name: entry.plugin_name.clone(),
+            bundled: entry.bundled,
+            installed_at: entry.installed_at,
+        },
+        group: RowGroup::Symbols,
+        title,
+        hint,
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: true,
+        action: PaletteAction::OpenCatalogEntry {
+            plugin: entry.plugin_id.clone(),
+            entry_id: entry.entry.id.clone(),
+            timeframe,
+        },
+    }
+}
+
+fn add_plugin_row(plugin: &AddPlugin, parsed: Option<ParsedAdd>) -> PaletteRow {
+    let (hint, action) = add_hint_and_action(plugin, parsed);
+    PaletteRow {
+        id: RowId::add_plugin(&plugin.plugin_id),
+        kind: RowKind::Add,
+        icon: RowIcon::Add,
+        origin: RowOrigin::Plugin {
+            id: plugin.plugin_id.clone(),
+            name: plugin.name.clone(),
+            bundled: plugin.bundled,
+            installed_at: plugin.installed_at,
+        },
+        group: RowGroup::Add,
+        title: plugin.name.clone(),
+        hint,
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: true,
+        action,
+    }
+}
+
+fn add_hint_and_action(plugin: &AddPlugin, parsed: Option<ParsedAdd>) -> (String, PaletteAction) {
+    if let Some(parsed) = parsed {
+        let place_label = match parsed.place {
+            PanePlace::Price => "price pane",
+            PanePlace::New => "new pane",
+        };
+        let args_hint = format_args_hint(Some(&parsed.inputs));
+        let hint = if args_hint.is_empty() {
+            String::from(place_label)
+        } else {
+            format!("{args_hint} · {place_label}")
+        };
+        return (
+            hint,
+            PaletteAction::AddPlugin {
+                plugin: plugin.plugin_id.clone(),
+                inputs: parsed.inputs,
+                place: parsed.place,
+            },
+        );
+    }
+    let has_inputs = plugin.schema.groups.iter().any(|group| {
+        group.role == achart_abi::settings_schema::GroupRole::Inputs && !group.fields.is_empty()
+    });
+    if has_inputs {
+        (
+            String::from("Configure inputs"),
+            PaletteAction::OpenAddForm {
+                plugin: plugin.plugin_id.clone(),
+                inputs: plugin.schema.defaults(),
+                place: plugin.default_place,
+            },
+        )
+    } else {
+        (
+            String::new(),
+            PaletteAction::AddPlugin {
+                plugin: plugin.plugin_id.clone(),
+                inputs: Settings::new(),
+                place: plugin.default_place,
+            },
+        )
+    }
+}
+
+fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOrigin) -> PaletteRow {
+    let id = setting_row_id(setting);
+    let prefix = match &setting.target {
+        SettingTarget::App => setting.group_label.clone(),
+        SettingTarget::Node { node_name, .. } => node_name.clone(),
+    };
+    let (hint, action) = match parsed {
+        Some(value) => {
+            let formatted = format_setting_value(&value);
+            let action = match &setting.target {
+                SettingTarget::App => PaletteAction::SetAppSetting {
+                    field: setting.field.name.clone(),
+                    value,
+                },
+                SettingTarget::Node { node, .. } => PaletteAction::SetNodeSetting {
+                    node: *node,
+                    field: setting.field.name.clone(),
+                    value,
+                },
+            };
+            (format!("{prefix} · set to {formatted}"), action)
+        }
+        None => (
+            format!("{prefix} · {}", format_setting_value(&setting.current)),
+            PaletteAction::OpenSettingInForm {
+                target: setting.target.clone(),
+                field: setting.field.name.clone(),
+            },
+        ),
+    };
+    PaletteRow {
+        id,
+        kind: RowKind::Setting,
+        icon: RowIcon::Setting,
+        origin,
+        group: RowGroup::Settings,
+        title: setting.field.label.clone(),
+        hint,
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: true,
+        action,
+    }
+}
+
+fn setting_origin_and_order(
+    setting: &PaletteSetting,
+    sources: &Sources<'_>,
+) -> (RowOrigin, InstallOrder) {
+    match &setting.target {
+        SettingTarget::App => (RowOrigin::App, InstallOrder::App),
+        SettingTarget::Node {
+            node_name,
+            plugin_id,
+            ..
+        } => {
+            let (name, bundled, installed_at) = lookup_plugin_meta(plugin_id, sources).unwrap_or((
+                node_name.as_str(),
+                false,
+                Timestamp(i64::MAX),
+            ));
+            let origin = RowOrigin::Plugin {
+                id: plugin_id.clone(),
+                name: String::from(name),
+                bundled,
+                installed_at,
+            };
+            let order = plugin_order(installed_at, plugin_id);
+            (origin, order)
+        }
+    }
+}
+
+fn lookup_plugin_meta<'a>(
+    plugin_id: &str,
+    sources: &'a Sources<'a>,
+) -> Option<(&'a str, bool, Timestamp)> {
+    if let Some(plugin) = sources
+        .add_plugins
+        .iter()
+        .find(|p| p.plugin_id == plugin_id)
+    {
+        return Some((plugin.name.as_str(), plugin.bundled, plugin.installed_at));
+    }
+    if let Some(entry) = sources
+        .catalog_entries
+        .iter()
+        .find(|e| e.plugin_id == plugin_id)
+    {
+        return Some((
+            entry.plugin_name.as_str(),
+            entry.bundled,
+            entry.installed_at,
+        ));
+    }
+    sources
+        .plugin_commands
+        .iter()
+        .find(|c| c.plugin_id == plugin_id)
+        .map(|c| (c.plugin_name.as_str(), c.bundled, c.installed_at))
+}
+
+fn workspace_row(ws: &Workspace) -> PaletteRow {
+    PaletteRow {
+        id: RowId::workspace(&ws.folder),
+        kind: RowKind::Workspace,
+        icon: RowIcon::Workspace,
+        origin: RowOrigin::App,
+        group: RowGroup::Workspaces,
+        title: ws.name.clone(),
+        hint: ws.folder.clone(),
+        shortcut: None,
+        toggled_on: None,
+        sensitive: false,
+        can_be_default: true,
+        action: PaletteAction::OpenWorkspace {
+            folder: ws.folder.clone(),
+        },
+    }
+}
+
+fn setting_row_id(setting: &PaletteSetting) -> RowId {
+    match &setting.target {
+        SettingTarget::App => RowId::app_setting(&setting.field.name),
+        SettingTarget::Node { node, .. } => RowId::node_setting(*node, &setting.field.name),
+    }
+}
+
+fn plugin_order(installed_at: Timestamp, plugin_id: &str) -> InstallOrder {
+    InstallOrder::Plugin {
+        installed_at,
+        plugin_id: String::from(plugin_id),
+    }
+}
+
+fn frecency_for(row: &PaletteRow, history: &History, now: Timestamp) -> u64 {
+    if row.sensitive {
+        0
+    } else {
+        history.frecency(&row.id, now)
+    }
+}
+
+fn rank_key(
+    match_score: MatchScore,
+    frecency: u64,
+    install_order: InstallOrder,
+    id: &RowId,
+) -> RankKey {
+    RankKey {
+        match_score,
+        frecency,
+        install_order,
+        id: id.clone(),
+    }
+}
+
+fn format_args_hint(settings: Option<&Settings>) -> String {
+    let Some(settings) = settings else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for (name, value) in settings.iter() {
+        parts.push(format!("{name}={}", format_setting_value(value)));
+    }
+    parts.join(", ")
+}
