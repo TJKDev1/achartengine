@@ -563,6 +563,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::Binding
 pub struct achart_host::Bus(_)
 impl achart_host::Bus
 pub fn achart_host::Bus::call_catalog(&self, &str, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
+pub fn achart_host::Bus::call_palette(&self, &str, &str, alloc::vec::Vec<u8>, achart_core::meta::Licence) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
 pub fn achart_host::Bus::commands(&self) -> alloc::vec::Vec<achart_host::PluginCommands>
 pub fn achart_host::Bus::deliver(&self) -> alloc::vec::Vec<achart_host::Unreached>
 pub fn achart_host::Bus::dependents(&self, &str) -> alloc::vec::Vec<achart_host::Dependent>
@@ -843,6 +844,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
 pub struct achart_host::HostServices
 impl achart_host::HostServices
 pub fn achart_host::HostServices::for_catalog(self) -> Self
+pub fn achart_host::HostServices::for_palette(self) -> Self
 pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
@@ -1039,6 +1041,7 @@ pub fn achart_host::MemoryStorage::get(&self, &str, &str) -> core::option::Optio
 pub fn achart_host::MemoryStorage::keys(&self, &str) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_host::MemoryStorage::new(usize) -> Self
 impl achart_host::StorageBackend for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
 impl core::clone::Clone for achart_host::MemoryStorage
 pub fn achart_host::MemoryStorage::clone(&self) -> Self
@@ -1120,6 +1123,35 @@ impl core::marker::Unpin for achart_host::Metered
 impl core::marker::UnsafeUnpin for achart_host::Metered
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Metered
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Metered
+pub struct achart_host::ModuleDigest(_)
+impl achart_host::ModuleDigest
+pub const fn achart_host::ModuleDigest::as_bytes(&self) -> &[u8; 32]
+pub const fn achart_host::ModuleDigest::from_bytes([u8; 32]) -> Self
+pub fn achart_host::ModuleDigest::of(&[u8]) -> Self
+impl core::clone::Clone for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ModuleDigest
+impl core::cmp::Ord for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_host::ModuleDigest
+pub fn achart_host::ModuleDigest::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_host::ModuleDigest
+impl core::marker::StructuralPartialEq for achart_host::ModuleDigest
+impl core::marker::Forget for achart_host::ModuleDigest
+impl core::marker::Freeze for achart_host::ModuleDigest
+impl core::marker::Move for achart_host::ModuleDigest
+impl core::marker::Send for achart_host::ModuleDigest
+impl core::marker::Sync for achart_host::ModuleDigest
+impl core::marker::Unpin for achart_host::ModuleDigest
+impl core::marker::UnsafeUnpin for achart_host::ModuleDigest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ModuleDigest
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ModuleDigest
 pub struct achart_host::NoHostCalls
 impl achart_host::HostCall for achart_host::NoHostCalls
 pub fn achart_host::NoHostCalls::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -1150,7 +1182,9 @@ pub fn achart_host::NodeLink::arm_state(&self) -> core::option::Option<achart_ho
 pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool
 pub fn achart_host::NodeLink::is_catalog(&self) -> bool
+pub fn achart_host::NodeLink::is_palette(&self) -> bool
 pub fn achart_host::NodeLink::meter(&self) -> achart_host::Meter
+pub fn achart_host::NodeLink::received_licence(&self) -> achart_core::meta::Licence
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self
 impl core::default::Default for achart_host::NodeLink
@@ -1166,6 +1200,31 @@ impl core::marker::Unpin for achart_host::NodeLink
 impl core::marker::UnsafeUnpin for achart_host::NodeLink
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeLink
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::NodeLink
+pub struct achart_host::PaletteStorage<B>
+impl<B: achart_host::StorageBackend> achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::bind_module(&mut self, &str, achart_host::ModuleDigest) -> core::result::Result<bool, achart_abi::host_call::HostError>
+impl<B> achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::backend(&self) -> &B
+pub fn achart_host::PaletteStorage<B>::module(&self, &str) -> core::option::Option<achart_host::ModuleDigest>
+pub fn achart_host::PaletteStorage<B>::modules(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_host::ModuleDigest>
+pub fn achart_host::PaletteStorage<B>::new(B) -> Self
+pub fn achart_host::PaletteStorage<B>::with_modules(B, alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_host::ModuleDigest>) -> Self
+impl<B: achart_host::StorageBackend> achart_host::StorageBackend for achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_host::PaletteStorage<B>::start(&mut self, &str, achart_host::StorageCall)
+impl<B: core::clone::Clone> core::clone::Clone for achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::clone(&self) -> Self
+impl<B: core::fmt::Debug> core::fmt::Debug for achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<B> core::marker::Forget for achart_host::PaletteStorage<B>
+impl<B> core::marker::Freeze for achart_host::PaletteStorage<B> where B: core::marker::Freeze
+impl<B> core::marker::Move for achart_host::PaletteStorage<B>
+impl<B> core::marker::Send for achart_host::PaletteStorage<B> where B: core::marker::Send
+impl<B> core::marker::Sync for achart_host::PaletteStorage<B> where B: core::marker::Sync
+impl<B> core::marker::Unpin for achart_host::PaletteStorage<B> where B: core::marker::Unpin
+impl<B> core::marker::UnsafeUnpin for achart_host::PaletteStorage<B> where B: core::marker::UnsafeUnpin
+impl<B> core::panic::unwind_safe::RefUnwindSafe for achart_host::PaletteStorage<B> where B: core::panic::unwind_safe::RefUnwindSafe
+impl<B> core::panic::unwind_safe::UnwindSafe for achart_host::PaletteStorage<B> where B: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::PanelUsage
 pub achart_host::PanelUsage::inputs: achart_host::MessageUsage
 pub achart_host::PanelUsage::themes: achart_host::MessageUsage
@@ -1246,6 +1305,23 @@ impl<P> core::marker::Unpin for achart_host::PluginNode<P> where core::cell::Ref
 impl<P> core::marker::UnsafeUnpin for achart_host::PluginNode<P> where core::cell::RefCell<P>: core::marker::UnsafeUnpin
 impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginNode<P>
 impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginNode<P>
+pub struct achart_host::PluginPalette<P>
+impl<P: achart_host::Plugin> achart_host::PluginPalette<P>
+pub fn achart_host::PluginPalette<P>::has_work(&self) -> bool
+pub fn achart_host::PluginPalette<P>::link(&self) -> &achart_host::NodeLink
+pub fn achart_host::PluginPalette<P>::open(P, &[u8], u64, u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
+pub fn achart_host::PluginPalette<P>::update(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_core::graph::NodeError>
+impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginPalette<P>
+pub fn achart_host::PluginPalette<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<P> core::marker::Forget for achart_host::PluginPalette<P>
+impl<P> core::marker::Freeze for achart_host::PluginPalette<P> where P: core::marker::Freeze
+impl<P> core::marker::Move for achart_host::PluginPalette<P>
+impl<P> !core::marker::Send for achart_host::PluginPalette<P>
+impl<P> !core::marker::Sync for achart_host::PluginPalette<P>
+impl<P> core::marker::Unpin for achart_host::PluginPalette<P> where P: core::marker::Unpin
+impl<P> core::marker::UnsafeUnpin for achart_host::PluginPalette<P> where P: core::marker::UnsafeUnpin
+impl<P> !core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginPalette<P>
+impl<P> !core::panic::unwind_safe::UnwindSafe for achart_host::PluginPalette<P>
 pub struct achart_host::PluginPanel<P>
 impl<P: achart_host::Plugin> achart_host::PluginPanel<P>
 pub fn achart_host::PluginPanel<P>::failed(&self) -> core::option::Option<achart_host::PluginError>
@@ -1767,9 +1843,14 @@ pub fn achart_host::CannedSecrets::secret(&self, &str) -> core::option::Option<a
 pub trait achart_host::ShellActions
 pub fn achart_host::ShellActions::act(&mut self, achart_abi::shell::call::ShellCall<'_>) -> core::result::Result<achart_abi::shell::call::ShellCallAnswer, achart_abi::host_call::HostError>
 pub trait achart_host::StorageBackend
+pub fn achart_host::StorageBackend::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_host::StorageBackend::start(&mut self, &str, achart_host::StorageCall)
 impl achart_host::StorageBackend for achart_host::MemoryStorage
+pub fn achart_host::MemoryStorage::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCall)
+impl<B: achart_host::StorageBackend> achart_host::StorageBackend for achart_host::PaletteStorage<B>
+pub fn achart_host::PaletteStorage<B>::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub fn achart_host::PaletteStorage<B>::start(&mut self, &str, achart_host::StorageCall)
 pub fn achart_host::check_entry(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry) -> core::result::Result<(), achart_host::InvalidEntry>
 pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema, &[u8]) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>

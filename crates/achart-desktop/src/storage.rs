@@ -45,6 +45,9 @@ pub struct FileStorage {
     quota: usize,
     /// The stores read so far, by plugin id.
     stores: BTreeMap<String, Store>,
+    /// Why an earlier [`StorageBackend::clear`] couldn't remove a plugin's store file, kept so
+    /// a later read or write fails instead of returning data from before the clear.
+    failed_clear: BTreeMap<String, HostError>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -63,6 +66,7 @@ impl FileStorage {
             folder: folder.into(),
             quota,
             stores: BTreeMap::new(),
+            failed_clear: BTreeMap::new(),
         }
     }
 
@@ -77,6 +81,7 @@ impl FileStorage {
     pub(crate) fn switch_to(&mut self, folder: PathBuf) {
         self.folder = folder;
         self.stores.clear();
+        self.failed_clear.clear();
     }
 
     fn get(&mut self, plugin: &str, key: &str) -> Result<Option<Vec<u8>>, HostError> {
@@ -135,6 +140,9 @@ impl FileStorage {
 
     /// `plugin`'s store, read from its file the first time.
     fn store(&mut self, plugin: &str) -> Result<&mut Store, HostError> {
+        if let Some(error) = self.failed_clear.get(plugin) {
+            return Err(error.clone());
+        }
         if !self.stores.contains_key(plugin) {
             let store = load(&self.plugin_folder(plugin)?)?;
             self.stores.insert(plugin.to_owned(), store);
@@ -143,6 +151,21 @@ impl FileStorage {
             kind: ErrorKind::Failed,
             message: "the store went missing".into(),
         })
+    }
+
+    /// Removes `plugin`'s cached store and its files on disk.
+    fn remove_store(&mut self, plugin: &str) -> Result<(), HostError> {
+        self.stores.remove(plugin);
+        let folder = self.plugin_folder(plugin)?;
+        for file in [STORE_FILE, PARTIAL_FILE] {
+            let path = folder.join(file);
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(io_failed("remove", &path, &error)),
+            }
+        }
+        Ok(())
     }
 
     /// The folder of `plugin`'s store. The id becomes a folder name, so it must follow the
@@ -166,6 +189,19 @@ impl StorageBackend for FileStorage {
             StorageCall::Set { key, value, done } => done.finish(self.set(plugin, key, value)),
             StorageCall::Delete { key, done } => done.finish(self.delete(plugin, &key)),
             StorageCall::Keys { done } => done.finish(self.keys(plugin)),
+        }
+    }
+
+    fn clear(&mut self, plugin: &str) -> Result<(), HostError> {
+        match self.remove_store(plugin) {
+            Ok(()) => {
+                self.failed_clear.remove(plugin);
+                Ok(())
+            }
+            Err(error) => {
+                self.failed_clear.insert(plugin.to_owned(), error.clone());
+                Err(error)
+            }
         }
     }
 }

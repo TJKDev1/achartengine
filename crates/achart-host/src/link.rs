@@ -51,9 +51,9 @@ pub struct NodeLink {
     arming: Arming,
     /// What the node used in its latest update (ADR 0034).
     meter: Meter,
-    /// Whether the services are a source's catalog's, outside the graph (ADR 0067), so their
-    /// serve calls take only the app's requests.
-    catalog: bool,
+    /// Which kind of instance these services belong to: a graph node, a source's catalog
+    /// (ADR 0067) or a palette provider (ADR 0075).
+    kind: InstanceKind,
     /// Whether the host is reading a catalog's ports from Init, while it refuses every call
     /// except a log or a forget, so checking the source has no effect outside the plugin.
     probing: Rc<Cell<bool>>,
@@ -69,6 +69,20 @@ pub struct NodeLink {
     /// The panel plugins and commands the app last sent the shell, which bound the panels it
     /// may open and the commands it may run (ADR 0064). `None` before the first Installed.
     shell_installed: Rc<RefCell<Option<Installed>>>,
+}
+
+/// Which kind of plugin instance a [`NodeLink`] connects to its services.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum InstanceKind {
+    /// A node in the graph, whose serve calls take other plugins' service calls (ADR 0046).
+    #[default]
+    Node,
+    /// A source's catalog outside the graph, whose serve calls take only the app's
+    /// [`Bus::call_catalog`](crate::Bus::call_catalog) (ADR 0067).
+    Catalog,
+    /// A palette provider outside the graph, whose serve calls take only the app's
+    /// [`Bus::call_palette`](crate::Bus::call_palette) (ADR 0075).
+    Palette,
 }
 
 /// A message the host sends a panel between steps (ADR 0063).
@@ -210,13 +224,38 @@ impl NodeLink {
     /// [`HostServices::for_catalog`](crate::HostServices::for_catalog).
     #[must_use]
     pub fn is_catalog(&self) -> bool {
-        self.catalog
+        self.kind == InstanceKind::Catalog
+    }
+
+    /// Whether the link is a palette instance's, from
+    /// [`HostServices::for_palette`](crate::HostServices::for_palette).
+    #[must_use]
+    pub fn is_palette(&self) -> bool {
+        self.kind == InstanceKind::Palette
+    }
+
+    /// The licence of every bus message, service request and service answer this instance has
+    /// received (ADR 0029, ADR 0046). It starts allowing everything and only gets stricter
+    /// over the instance's life.
+    #[must_use]
+    pub fn received_licence(&self) -> Licence {
+        self.results.received_licence()
+    }
+
+    pub(crate) fn kind(&self) -> InstanceKind {
+        self.kind
     }
 
     /// Makes the link a catalog's, as [`make_journaled`](Self::make_journaled) makes it
     /// journaled.
     pub(crate) fn make_catalog(&mut self) {
-        self.catalog = true;
+        self.kind = InstanceKind::Catalog;
+    }
+
+    /// Makes the link a palette instance's, as [`make_journaled`](Self::make_journaled) makes
+    /// it journaled.
+    pub(crate) fn make_palette(&mut self) {
+        self.kind = InstanceKind::Palette;
     }
 
     pub(crate) fn probing(&self) -> bool {
@@ -360,7 +399,7 @@ struct Unanswered {
 }
 
 /// A call to a service, which the answer goes back to: a plugin's (ADR 0046), or the app's to
-/// a catalog (ADR 0067).
+/// a catalog (ADR 0067) or a palette provider (ADR 0075).
 #[derive(Clone, Debug)]
 pub(crate) enum Caller {
     /// A node's call.
@@ -748,9 +787,9 @@ impl Inbox {
         }
     }
 
-    /// Ends every stream, so the node takes no more requests, and fails each request it hasn't
-    /// answered with `message`, for a catalog that failed (ADR 0067). Its callers then don't
-    /// wait for an answer that won't come.
+    /// Ends every stream, so the instance takes no more requests, and fails each request it
+    /// hasn't answered with `message`, for a catalog or palette instance that failed
+    /// (ADR 0067, ADR 0075). Its callers then don't wait for an answer that won't come.
     pub(crate) fn fail_all(&self, message: &str) {
         let mut results = self.0.borrow_mut();
         for stream in results.streams.values_mut() {

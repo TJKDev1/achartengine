@@ -167,8 +167,15 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// app's requests. They refuse a publish, a subscribe, a service call and a handle-commands
 /// call as Denied, whatever the plugin's grants, so no message, request or answer carries rows
 /// to the catalog, whose answers carry no licence, nothing the catalog does reaches a node,
-/// and no command the user runs reaches it (ADR 0067). A serve and an answer stay allowed. While the host checks that the plugin is a source, the services
-/// refuse every call except a log or a forget as Denied.
+/// and no command the user runs reaches it (ADR 0067). A serve and an answer stay allowed.
+/// While the host checks that the plugin is a source, the services refuse every call except a
+/// log or a forget as Denied.
+///
+/// The services of a palette provider ([`for_palette`](Self::for_palette)) follow the same
+/// rules for the app's [`Bus::call_palette`] requests, and also drop `bus`, `clipboard`,
+/// `files: pick` and `read-graph` from the instance's grants so no text reaches the instance
+/// except through the palette's requests (ADR 0075). An Ask request's licence joins the
+/// instance's received record (ADR 0046).
 ///
 /// A message carries the licence of what the node had read when it published, and the licence
 /// of each message the node receives joins its read record, so the checks above refuse the
@@ -452,6 +459,23 @@ impl HostServices {
         self
     }
 
+    /// The same services, for a palette provider: an instance of the plugin outside the graph
+    /// that serves `palette.search` or `palette.ask` to the app (ADR 0075). Its serve calls
+    /// take only the requests the app sends with [`Bus::call_palette`], never a plugin's
+    /// service call or a catalog's, and a [`PluginPalette`](crate::PluginPalette) runs it.
+    ///
+    /// These services refuse publish, subscribe, service calls and handle-commands whatever
+    /// the plugin's grants, and drop `bus`, `clipboard`, `files: pick` and `read-graph` from
+    /// the instance's grants so no text reaches it except through the palette's requests. Give
+    /// it a store of its own in a [`PaletteStorage`](crate::PaletteStorage), apart from its
+    /// nodes' and its catalog's, and no commands. Call it before [`link`](Self::link).
+    #[must_use]
+    pub fn for_palette(mut self) -> Self {
+        self.grants.restrict_for_palette();
+        self.link.make_palette();
+        self
+    }
+
     /// The permissions these services allow.
     #[must_use]
     pub fn grants(&self) -> &Grants {
@@ -495,6 +519,7 @@ impl HostServices {
         Ok(match HostRequest::decode(&bytes) {
             Ok(call) => self
                 .refuse_while_probing(&call)
+                .or_else(|| self.refuse_for_palette(&call))
                 .or_else(|| self.refuse_for_message(&call))
                 .unwrap_or_else(|| self.answer_call(&call)),
             Err(error) => HostResponse::Error(error),
@@ -588,6 +613,42 @@ impl HostServices {
                 "the host makes no calls while it checks that the plugin is a source".into(),
             )
         })
+    }
+
+    /// The refusal of `call` for a palette instance, or `None` for a call it may make
+    /// (ADR 0075).
+    ///
+    /// Publish, subscribe, service calls and handle-commands are refused here whatever the
+    /// plugin's grants, and [`for_palette`](Self::for_palette) also drops `bus`, `clipboard`,
+    /// `files: pick` and `read-graph` from its grants. Any future host call for `clipboard`,
+    /// `files` or `read-graph` belongs in the refused arm below.
+    fn refuse_for_palette(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
+        if !self.link.is_palette() {
+            return None;
+        }
+        match call {
+            HostRequest::Publish { .. }
+            | HostRequest::Subscribe { .. }
+            | HostRequest::CallService { .. }
+            | HostRequest::HandleCommands => Some(refuse(
+                ErrorKind::Denied,
+                "a palette instance serves the app and takes no other part in the bus".into(),
+            )),
+            HostRequest::Log { .. }
+            | HostRequest::StorageGet { .. }
+            | HostRequest::StorageSet { .. }
+            | HostRequest::StorageDelete { .. }
+            | HostRequest::StorageKeys
+            | HostRequest::Forget { .. }
+            | HostRequest::Http { .. }
+            | HostRequest::Connect { .. }
+            | HostRequest::Send { .. }
+            | HostRequest::EventStream { .. }
+            | HostRequest::Serve { .. }
+            | HostRequest::Respond { .. }
+            | HostRequest::MeasureText(_)
+            | HostRequest::Shell(_) => None,
+        }
     }
 
     /// The answer to `call`, which decoded.
@@ -1170,7 +1231,7 @@ impl HostServices {
         let served = Route {
             provider: &self.plugin,
             service,
-            catalog: self.link.is_catalog(),
+            target: self.link.kind(),
         };
         bus.add_server(&served, inbox, id);
         self.serves.insert(id, service.into());
@@ -1555,3 +1616,6 @@ mod command_tests;
 
 #[cfg(test)]
 mod catalog_tests;
+
+#[cfg(test)]
+mod palette_tests;

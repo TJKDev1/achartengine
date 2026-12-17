@@ -216,6 +216,10 @@ impl StorageBackend for Later {
     fn start(&mut self, plugin: &str, call: StorageCall) {
         self.calls.push((plugin.into(), call));
     }
+
+    fn clear(&mut self, _plugin: &str) -> Result<(), HostError> {
+        Ok(())
+    }
 }
 
 #[test]

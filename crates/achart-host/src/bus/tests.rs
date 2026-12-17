@@ -3,12 +3,13 @@ use alloc::vec::Vec;
 
 use super::deliver_all;
 use super::{Bus, BusFull, Listener, MAX_QUEUED_BUS_BYTES, MAX_QUEUED_BUS_MESSAGES, Route};
+use crate::link::InstanceKind;
 
 /// A node's serve call of `s` for the plugin `p`.
 const SERVED: Route<'static> = Route {
     provider: "p",
     service: "s",
-    catalog: false,
+    target: InstanceKind::Node,
 };
 
 /// The messages a listener holds, without their licences.

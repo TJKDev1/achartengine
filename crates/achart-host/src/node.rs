@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
+use crate::link::InstanceKind;
 use crate::order_gate::OrderGate;
 use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
 
@@ -88,10 +89,10 @@ impl<P: Plugin> PluginNode<P> {
     /// # Errors
     ///
     /// That `role` is [`Role::Tool`], [`Role::Series`] or [`Role::Shell`], that `link` is a
-    /// catalog's, the plugin's own error if it refuses the settings, why the request failed (a
-    /// trap, a limit, or a response that breaks the ABI), that a sink declared outputs, that a
-    /// port has a tag the host doesn't know, or that an input needing [`LIVE_ORDERS`] has no
-    /// time key.
+    /// catalog's or a palette instance's, the plugin's own error if it refuses the settings, why
+    /// the request failed (a trap, a limit, or a response that breaks the ABI), that a sink
+    /// declared outputs, that a port has a tag the host doesn't know, or that an input needing
+    /// [`LIVE_ORDERS`] has no time key.
     pub fn new(
         mut plugin: P,
         role: Role,
@@ -100,11 +101,7 @@ impl<P: Plugin> PluginNode<P> {
         link: NodeLink,
     ) -> Result<Self, NodeError> {
         check_node_role(role)?;
-        if link.is_catalog() {
-            return Err(NodeError {
-                message: "a catalog's services can't run a node; run it as a catalog".into(),
-            });
-        }
+        check_node_link(link.kind())?;
         let request =
             encode_init(settings, link.granted_orders()).map_err(|error| node_error(&error))?;
         let read_licence = link.read_licence();
@@ -430,6 +427,21 @@ fn check_node_role(role: Role) -> Result<(), NodeError> {
         Role::Tool => Err(not_a_node("tool")),
         Role::Series => Err(not_a_node("series")),
         Role::Shell => Err(not_a_node("shell")),
+    }
+}
+
+/// Refuses a link whose services aren't for a node: catalogs and palette instances run outside
+/// the graph.
+fn check_node_link(kind: InstanceKind) -> Result<(), NodeError> {
+    match kind {
+        InstanceKind::Node => Ok(()),
+        InstanceKind::Catalog => Err(NodeError {
+            message: "a catalog's services can't run a node; run it as a catalog".into(),
+        }),
+        InstanceKind::Palette => Err(NodeError {
+            message: "a palette instance's services can't run a node; run it as a palette instance"
+                .into(),
+        }),
     }
 }
 

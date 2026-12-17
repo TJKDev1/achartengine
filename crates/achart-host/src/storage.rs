@@ -1,5 +1,9 @@
 //! A plugin's private key-value store, behind the `storage` permission (DESIGN §8, ADR 0021).
 
+mod palette;
+
+pub use palette::{ModuleDigest, PaletteStorage};
+
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError};
 use alloc::collections::BTreeMap;
 use alloc::format;
@@ -33,6 +37,16 @@ pub trait StorageBackend {
     /// Starts `call` on the store of the plugin with id `plugin`. Finish the call's
     /// [`Completion`] when it's done.
     fn start(&mut self, plugin: &str, call: StorageCall);
+
+    /// Removes every key in `plugin`'s store, as the host does to a palette provider's store
+    /// when the plugin's module changes (ADR 0075). Runs before any later [`start`](Self::start)
+    /// call for `plugin`.
+    ///
+    /// # Errors
+    ///
+    /// Why the backend couldn't remove `plugin`'s store, such as an invalid plugin id or an I/O
+    /// failure.
+    fn clear(&mut self, plugin: &str) -> Result<(), HostError>;
 }
 
 /// A storage call, with the [`Completion`] to finish when it's done.
@@ -226,6 +240,11 @@ impl StorageBackend for MemoryStorage {
             }
             StorageCall::Keys { done } => done.finish(Ok(self.keys(plugin))),
         }
+    }
+
+    fn clear(&mut self, plugin: &str) -> Result<(), HostError> {
+        self.stores.remove(plugin);
+        Ok(())
     }
 }
 

@@ -77,6 +77,24 @@ impl Grants {
     pub fn permissions(&self) -> &[Permission] {
         &self.permissions
     }
+
+    /// Drops the permissions a palette instance may not use (ADR 0075): `bus`, `clipboard`,
+    /// `files: pick` and `read-graph`, so no text reaches the instance except through the
+    /// palette's requests.
+    pub(crate) fn restrict_for_palette(&mut self) {
+        self.permissions.retain(|permission| match permission {
+            Permission::Net(_)
+            | Permission::Storage
+            | Permission::Secrets(_)
+            | Permission::Orders(_)
+            | Permission::Notify => true,
+            Permission::Bus { .. }
+            | Permission::Clipboard
+            | Permission::FilesPick
+            | Permission::ReadGraph
+            | Permission::UserHosts => false,
+        });
+    }
 }
 
 /// The part of `asked` that the first permission of its kind in `approved` allows, or `None` if
