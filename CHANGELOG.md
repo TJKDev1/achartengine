@@ -12,6 +12,11 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **core:** `Graph::abandon_group` returns `Result<Walked, AbandonError>` instead of
+  `Result<(), AbandonError>`, handing back `Walked::Nothing` when no group is open or the group
+  had no edits, and `Walked::Step` with the take-back bytes of the group's app edits, latest
+  first, when it took back edits (#498, ADR 0075). Callers must handle the `#[must_use]`
+  `Walked` and apply its app edits after the graph's host edits are taken back.
 - **host:** `PluginSeries::start` defaults to `DEFAULT_SERIES_MEMORY_BYTES` (256 MiB, via
   `Limits::for_series`) instead of taking a `Limits` argument; pass custom limits to
   `PluginSeries::start_with_limits`, which reloads keep. Resets cross in `Feed` messages of at

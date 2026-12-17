@@ -275,7 +275,9 @@ impl Host {
                 Ok(made)
             }
             Err(edit) => match self.with_factory(|graph, factory| graph.abandon_group(factory)) {
-                Ok(()) => Err(edit.into()),
+                // The app only applies `open.pane` once `open_entry` returns `Ok`, so none
+                // needs taking back.
+                Ok(_walked) => Err(edit.into()),
                 Err(undo) => Err(EntryError::NotTakenBack {
                     edit: Box::new(edit),
                     undo: Box::new(undo),

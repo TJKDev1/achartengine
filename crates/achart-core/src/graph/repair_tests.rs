@@ -338,9 +338,12 @@ fn a_group_abandoned_in_a_repair_takes_back_only_its_edits() {
     graph.add_chart(hourly("ADA", RIGHT)).unwrap();
     graph.begin_group();
     graph.add_series(line(9, None, &[on(ADA, 0)])).unwrap();
-    graph
-        .abandon_group(&mut factory(RandomWalk::new(100.0)))
-        .unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
+        Ok(super::Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     graph.end_repair();
     assert_eq!(series(&graph), [0], "the abandoned series went");
     assert_eq!(symbols(&graph).len(), 3, "the chart stayed");
@@ -825,9 +828,12 @@ fn an_abandoned_group_in_a_repair_drops_no_step_for_its_edits() {
     graph
         .add_series(line(9, Some(Owner::Chart(ETH)), &[on(ETH, 0)]))
         .unwrap();
-    graph
-        .abandon_group(&mut factory(RandomWalk::new(100.0)))
-        .unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
+        Ok(super::Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     assert!(graph.add_window(WindowId(1)));
     assert_eq!(
         graph.end_repair(),
@@ -875,13 +881,78 @@ fn an_abandoned_outer_group_takes_back_what_its_inner_groups_named() {
     graph.set_chart_symbol(ETH, "DOT".to_owned()).unwrap();
     graph.begin_group();
     graph.end_group();
-    graph
-        .abandon_group(&mut factory(RandomWalk::new(100.0)))
-        .unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
+        Ok(super::Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     assert_eq!(
         graph.end_repair(),
         Repaired::default(),
         "the symbol is back, so ETH's saved steps still apply"
     );
     assert_eq!(graph.save().history, saved().history);
+}
+
+#[test]
+fn an_abandoned_group_in_a_repair_returns_its_app_edits_and_replays_alike() {
+    let mut graph = load(&saved());
+    graph.begin_repair().unwrap();
+    graph.begin_group();
+    graph.app_edit(super::AppEdit {
+        apply: b"add pane".to_vec(),
+        take_back: b"remove pane".to_vec(),
+    });
+    graph
+        .add_series(line(9, Some(Owner::Chart(ETH)), &[on(ETH, 0)]))
+        .unwrap();
+    graph.app_edit(super::AppEdit {
+        apply: b"place".to_vec(),
+        take_back: b"unplace".to_vec(),
+    });
+    assert_eq!(
+        graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
+        Ok(super::Walked::Step {
+            app_edits: vec![b"unplace".to_vec(), b"remove pane".to_vec()]
+        }),
+        "app edits come back in reverse order inside a repair"
+    );
+    assert_eq!(
+        graph.end_repair(),
+        Repaired::default(),
+        "abandoned edits drop no saved step"
+    );
+    assert_eq!(graph.save().history, saved().history);
+    graph.step(crate::Timestamp(10)).unwrap();
+    let (replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(replayed.save(), graph.save());
+}
+
+#[test]
+fn a_failed_abandon_in_a_repair_keeps_its_clashes() {
+    let (graph, [walk, ..]) = chain();
+    let mut loaded = load(&graph.save());
+    loaded.begin_repair().unwrap();
+    loaded.begin_group();
+    assert!(loaded.remove(walk), "removed walk inside repair group");
+    let mut broken =
+        |_: &crate::NodeDescription| -> Result<Box<dyn super::Node>, super::NodeError> {
+            Err(super::NodeError {
+                message: "out of memory".to_owned(),
+            })
+        };
+    assert!(
+        matches!(
+            loaded.abandon_group(&mut broken),
+            Err(super::AbandonError::Undo(super::UndoError::Build { .. }))
+        ),
+        "failed abandon leaves the remove made"
+    );
+    let repaired = loaded.end_repair();
+    assert!(
+        repaired.undo_dropped > 0,
+        "clashes from the kept remove drop the saved steps that depended on walk"
+    );
 }

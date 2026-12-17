@@ -81,9 +81,14 @@ impl Graph {
 
     /// Ends the group the latest [`begin_group`](Self::begin_group) started, as
     /// [`end_group`](Self::end_group) does, after taking back the edits made in it: for a group
-    /// a host abandons partway, such as when the graph refused one of its edits. Edits made
-    /// before the group, in the groups around it or in earlier steps, stay, and so does the
-    /// redo stack's state. A group with no edits takes back nothing.
+    /// a host abandons partway, such as when the graph refused one of its edits or a plan
+    /// failed (ADR 0075). Edits made before the group, in the groups around it or in earlier
+    /// steps, stay, and so does the redo stack's state.
+    ///
+    /// Returns [`Walked::Nothing`] if no group is open or the group had no edits, and otherwise
+    /// [`Walked::Step`] with the take-back bytes of the group's [app edits](Self::app_edit),
+    /// latest first, for the app to apply after the graph has taken back its host edits, as
+    /// [`undo`](Self::undo) does.
     ///
     /// The journal records the edits that took the group back as one
     /// [`HostEdit::AbandonGroup`], which a replay makes the same way, so the replayed graph
@@ -95,12 +100,13 @@ impl Graph {
     /// builds one with other ports, which leaves the group's edits made, and
     /// [`AbandonError::Untracked`] if the undo limit is 0, so the history kept no edit to take
     /// back. The group ends either way.
-    pub fn abandon_group(&mut self, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
+    pub fn abandon_group(&mut self, factory: &mut dyn NodeFactory) -> Result<Walked, AbandonError> {
         let abandoned = self.take_back_group(factory);
         if let Some(repair) = &mut self.history.repair {
-            match abandoned {
-                Ok(()) => repair.abandon_group(),
-                Err(_) => repair.end_group(),
+            if abandoned.is_ok() {
+                repair.abandon_group();
+            } else {
+                repair.end_group();
             }
         }
         abandoned
@@ -108,11 +114,11 @@ impl Graph {
 
     /// Ends the innermost group for [`abandon_group`](Self::abandon_group), taking back its
     /// edits.
-    fn take_back_group(&mut self, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
+    fn take_back_group(&mut self, factory: &mut dyn NodeFactory) -> Result<Walked, AbandonError> {
         let Some(start) = self.history.group_starts.pop() else {
             self.finish_group();
             self.edits.push(HostEdit::EndGroup);
-            return Ok(());
+            return Ok(Walked::Nothing);
         };
         let at = start.inverses.min(self.history.group.len());
         let untracked = self.history.limit == 0 && self.history.recorded != start.recorded;
@@ -138,7 +144,16 @@ impl Graph {
             })
         };
         let made = self.make_abandon(&edits, &mut next_built);
-        made.map_err(|(failed, edit, _)| {
+        made.map(|()| {
+            if taken.is_empty() {
+                Walked::Nothing
+            } else {
+                Walked::Step {
+                    app_edits: app_edits(&taken),
+                }
+            }
+        })
+        .map_err(|(failed, edit, _)| {
             AbandonError::Undo(UndoError::Diverged {
                 edit: edit.clone(),
                 app_edits: app_edits(taken.iter().take(failed)),
@@ -219,12 +234,12 @@ impl Graph {
     /// group that adds an indicator, so one undo takes back both. A drag is one app edit, on
     /// release.
     ///
-    /// [`undo`](Self::undo) hands the edit's `take_back` to the app and [`redo`](Self::redo)
-    /// its `apply`, in a [`Walked`]. The graph makes all of the step's host edits first, and
-    /// the app applies the bytes after them. The app can't refuse an edit, so it should put a
-    /// version in its bytes and skip those it can't read. View state such as a chart's
-    /// viewport stays out of them (ADR 0066), and they should be small: a diff rather than the
-    /// whole layout.
+    /// [`undo`](Self::undo) and [`abandon_group`](Self::abandon_group) hand the edit's
+    /// `take_back` to the app, and [`redo`](Self::redo) hands its `apply`, in a [`Walked`]. The
+    /// graph makes all of the step's host edits first, and the app applies the bytes after them.
+    /// The app can't refuse an edit, so it should put a version in its bytes and skip those it
+    /// can't read. View state such as a chart's viewport stays out of them (ADR 0066), and they
+    /// should be small: a diff rather than the whole layout.
     ///
     /// The journal records the app edit only as a mark for the history, and a replay applies
     /// none, since they change no output.
@@ -480,7 +495,8 @@ pub struct AppEdit {
     pub take_back: Vec<u8>,
 }
 
-/// What an [undo](Graph::undo) or a [redo](Graph::redo) walked.
+/// What an [undo](Graph::undo), a [redo](Graph::redo) or an
+/// [abandoned group](Graph::abandon_group) walked.
 ///
 /// The graph has made all of the step's host edits when it returns this, and the app applies
 /// the app edits after them, in order. It can't refuse one, so it skips bytes it can't read,
@@ -509,17 +525,26 @@ pub struct AppEdit {
 ///     Ok(())
 /// }
 /// ```
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// # use achart_core::{AbandonError, Graph, NodeFactory};
+/// fn abandon(graph: &mut Graph, factory: &mut dyn NodeFactory) -> Result<(), AbandonError> {
+///     graph.abandon_group(factory)?;
+///     Ok(())
+/// }
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 #[must_use = "the app has to apply the step's app edits"]
 pub enum Walked {
-    /// There was no step to walk.
+    /// There was no step to walk, or an abandoned group had no edits.
     Nothing,
-    /// The graph walked a step.
+    /// The graph walked a step, or took back an abandoned group's edits.
     Step {
         /// The bytes of each app edit of the step, in the order to apply them: each one's
-        /// `take_back` for an undo, latest first, and each one's `apply` for a redo, in the
-        /// order they were made.
+        /// `take_back` for an undo or an abandoned group, latest first, and each one's `apply`
+        /// for a redo, in the order they were made.
         app_edits: Vec<Vec<u8>>,
     },
 }
@@ -1065,6 +1090,11 @@ impl History {
     /// stays open, if one is.
     fn close_group(&mut self) {
         let group = mem::take(&mut self.group);
+        // Any group still open now starts from the empty buffer, so a later abandon takes back
+        // the edits made in it after this undo.
+        for start in &mut self.group_starts {
+            start.inverses = 0;
+        }
         self.push_undo(group.finish());
     }
 

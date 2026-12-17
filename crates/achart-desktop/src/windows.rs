@@ -1411,7 +1411,8 @@ fn without_viewports(mut layout: ChartLayout) -> ChartLayout {
 /// Takes back the graph's open group, which an edit of the windows began, and returns `error`.
 fn abandon(host: &mut Host, error: WindowError) -> WindowError {
     // Taking back a group of window and chart edits builds no node, so it can't fail; if it did,
-    // the group's edits stay as one step to undo.
+    // the group's edits stay as one step to undo. Every caller records its layout app edit after
+    // its fallible edits, so none needs taking back.
     let _taken_back = host.with_factory(|graph, factory| graph.abandon_group(factory));
     error
 }

@@ -1685,7 +1685,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DroppedDrawing
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DroppedDrawing
 pub struct achart_core::Graph
 impl achart_core::Graph
-pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<(), achart_core::AbandonError>
+pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::AbandonError>
 pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
 pub fn achart_core::Graph::begin_group(&mut self)
 pub fn achart_core::Graph::can_redo(&self) -> bool

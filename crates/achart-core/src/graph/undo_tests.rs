@@ -1,7 +1,7 @@
 //! Tests of undo and redo of the host's edits (#119).
 
 use super::replay_tests::{Orders, RandomWalk, closes, describe, factory, replay_all, run};
-use super::{Connection, Graph, Node, NodeError, NodeId, ReplayError, UndoError, wiring};
+use super::{Connection, Graph, Node, NodeError, NodeId, ReplayError, UndoError, Walked, wiring};
 use crate::InputPort;
 use crate::column::Timestamp;
 use crate::description::NodeDescription;
@@ -925,7 +925,12 @@ fn an_abandoned_group_takes_back_its_edits_and_replays_alike() {
     graph.begin_group();
     let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
-    graph.abandon_group(&mut nodes).unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Ok(Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     graph.step(Timestamp(20)).unwrap();
     let mut after = shape(&graph);
     after.retain(|(node, ..)| *node != jitter);
@@ -949,7 +954,12 @@ fn a_nested_abandon_leaves_the_outer_groups_edits() {
     let jitter = graph.add_described(describe("jitter"), &mut nodes).unwrap();
     graph.begin_group();
     graph.connect(walk.output(0), jitter.input(0)).unwrap();
-    graph.abandon_group(&mut nodes).unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Ok(Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     graph.end_group();
     assert!(
         graph.description(jitter).is_some(),
@@ -978,7 +988,11 @@ fn an_empty_abandon_leaves_the_step_before_it() {
     let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
     let history = graph.save().history;
     graph.begin_group();
-    graph.abandon_group(&mut nodes).unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Ok(Walked::Nothing),
+        "an empty group takes back nothing"
+    );
     assert!(graph.description(walk).is_some());
     assert_eq!(graph.save().history, history, "the history is as it was");
 }
@@ -996,7 +1010,12 @@ fn an_abandon_takes_back_a_replace_like_one_before_the_group_in_the_outer_one() 
     graph
         .replace(walk, described("walk", 2), &mut nodes)
         .unwrap();
-    graph.abandon_group(&mut nodes).unwrap();
+    assert_eq!(
+        graph.abandon_group(&mut nodes),
+        Ok(Walked::Step {
+            app_edits: Vec::new()
+        })
+    );
     graph.end_group();
     assert_eq!(
         graph.description(walk),
@@ -1014,7 +1033,7 @@ fn an_abandon_with_no_history_says_so() {
     graph.begin_group();
     assert_eq!(
         graph.abandon_group(&mut nodes),
-        Ok(()),
+        Ok(Walked::Nothing),
         "an empty one is fine"
     );
     let walk = graph.add_described(describe("walk"), &mut nodes).unwrap();
