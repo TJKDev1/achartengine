@@ -61,10 +61,13 @@ export function seriesSettings(
     }
     settings[name] = value;
   }
-  const [, only, ...rest] = columns;
-  const pick = COLUMN_KINDS.has(kind) && settings["column"] === undefined;
-  if (pick && only !== undefined && rest.length === 0) {
-    settings["column"] = only;
+  if (
+    COLUMN_KINDS.has(kind) &&
+    settings["column"] === undefined &&
+    columns.length === 2 &&
+    columns[1] !== undefined
+  ) {
+    settings["column"] = columns[1];
   }
   return settings;
 }

@@ -22,13 +22,6 @@ const DAY = 24 * 60 * MINUTE;
  */
 const MARGIN = 366 * DAY;
 
-/** UTC: one offset of 0. */
-export const UTC: ZoneSetting = {
-  initialSeconds: 0,
-  times: new Float64Array(),
-  offsets: new Float64Array(),
-};
-
 /** The browser's offset at `time`, from `Date.prototype.getTimezoneOffset`. */
 export function localOffset(time: number): number {
   // getTimezoneOffset counts minutes west of UTC; `|| 0` turns its -0 into 0.
@@ -94,8 +87,8 @@ export class LocalZone {
 }
 
 /**
- * The first whole minute after `before` and at most `after` whose offset isn't `offset`, which
- * is `before`'s; `after`'s isn't.
+ * Bisects `(before, after]` to find the first whole minute whose offset differs from `offset`.
+ * Expects `offsetAt(before) === offset` and `offsetAt(after) !== offset`.
  */
 function firstChange(before: number, after: number, offset: number, offsetAt: OffsetAt): number {
   let low = before;

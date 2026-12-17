@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { ChartError } from "../../src/error.ts";
 import { packRows, timeSpan, type Packed } from "../../src/rows.ts";
+import type { Columns, Point } from "../../src/types.ts";
 
 /** `packed` as plain arrays, so `deepEqual` compares NaN as equal to NaN. */
 function plain(packed: Packed): { time: number[]; values: number[] } {
@@ -37,10 +38,22 @@ test("rows pack into one column after another", () => {
       values: [7],
     },
     {
-      name: "columns, typed and plain",
-      packed: packRows("points", { time: new Float64Array([1, 2]), value: [3, null] }),
+      name: "columns, typed and plain with null",
+      packed: packRows(
+        "points",
+        { time: new Float64Array([1, 2]), value: [3, null] } satisfies Columns<Point>,
+      ),
       time: [1, 2],
       values: [3, NaN],
+    },
+    {
+      name: "columns, Float64Array value fast path",
+      packed: packRows(
+        "points",
+        { time: new Float64Array([1, 2]), value: new Float64Array([3.5, NaN]) } satisfies Columns<Point>,
+      ),
+      time: [1, 2],
+      values: [3.5, NaN],
     },
     {
       name: "no rows",
@@ -80,6 +93,30 @@ test("rows the engine can't take are refused with a ChartError", () => {
       name: "a missing column",
       pack: () => packRows("points", { time: [1] }),
       message: /the column value is missing/,
+    },
+    {
+      name: "null input",
+      pack: () => packRows("points", null as unknown as object),
+      message: /rows must be an array, a row or columns, not null/,
+    },
+    {
+      name: "a null row",
+      pack: () => packRows("points", [null as unknown as object]),
+      message: /row 0 is null, not an object/,
+    },
+    {
+      name: "a BigInt value",
+      pack: () => packRows("points", [{ time: 1, value: 2n }]),
+      message: /row 0's value is 2n/,
+    },
+    {
+      name: "a circular object value",
+      pack: () => {
+        const circular: Record<string, unknown> = {};
+        circular["self"] = circular;
+        return packRows("points", [{ time: 1, value: circular }]);
+      },
+      message: /row 0's value is \[object Object\]/,
     },
   ];
   for (const { name, pack, message } of cases) {

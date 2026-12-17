@@ -12,7 +12,7 @@ export default defineConfig({
   server: {
     // The page imports `dist/` from outside its root.
     fs: { allow: [web] },
-    // The machine is reached over Tailscale by its name.
-    allowedHosts: ["tjks-macbook-pro", ".ts.net"],
+    // Allow Tailscale hosts when viewing the test page from another device.
+    allowedHosts: [".ts.net"],
   },
 });

@@ -34,6 +34,22 @@ export interface ModifierKeys {
   metaKey: boolean;
 }
 
+const TOUCH_PHASES: Record<PointerEventName, TouchPhase | null> = {
+  pointerdown: "start",
+  pointermove: "move",
+  pointerup: "end",
+  pointercancel: "cancel",
+  pointerleave: null,
+};
+
+const POINTER_ACTIONS: Record<PointerEventName, PointerAction> = {
+  pointerdown: "down",
+  pointermove: "move",
+  pointerup: "up",
+  pointercancel: "leave",
+  pointerleave: "leave",
+};
+
 /** The engine's modifier bits: 1 for Shift, 2 for Control, 4 for Alt and 8 for Meta. */
 export function modifierBits(event: ModifierKeys): number {
   return (
@@ -51,24 +67,10 @@ export function modifierBits(event: ModifierKeys): number {
  */
 export function pointerCall(name: PointerEventName, pointerType: string): PointerCall {
   if (pointerType === "touch") {
-    const phases: Record<PointerEventName, TouchPhase | null> = {
-      pointerdown: "start",
-      pointermove: "move",
-      pointerup: "end",
-      pointercancel: "cancel",
-      pointerleave: null,
-    };
-    const phase = phases[name];
+    const phase = TOUCH_PHASES[name];
     return phase === null ? null : { device: "touch", phase };
   }
-  const actions: Record<PointerEventName, PointerAction> = {
-    pointerdown: "down",
-    pointermove: "move",
-    pointerup: "up",
-    pointercancel: "leave",
-    pointerleave: "leave",
-  };
-  return { device: "pointer", action: actions[name] };
+  return { device: "pointer", action: POINTER_ACTIONS[name] };
 }
 
 /** Whether the chart takes a wheel event under `policy`, while it has focus or not. */
@@ -105,10 +107,13 @@ export function resolveMode(mode: Mode, systemDark: boolean): "light" | "dark" {
  * `round(css × ratio)` where the browser gives none.
  *
  * Chromium's device emulation, which its DevTools' device toolbar and Playwright use, scales
- * `devicePixelRatio` but not `devicePixelContentBoxSize`, so a count more than a pixel off
- * `css × ratio` is taken as wrong; the chart would draw blurry with it.
+ * `devicePixelRatio` but not `devicePixelContentBoxSize`, so a count off `css × ratio` by more
+ * than 2 pixels and more than 2 % is discarded; the looser band keeps exact counts under
+ * sub-pixel layout rounding (LayoutUnit, nscoord) and browser-zoom ratio quantization.
  */
 export function backingLength(css: number, device: number | undefined, ratio: number): number {
-  const estimate = Math.round(css * ratio);
-  return device !== undefined && Math.abs(device - css * ratio) <= 1 ? device : estimate;
+  const scaled = css * ratio;
+  const estimate = Math.round(scaled);
+  const tolerance = Math.max(2, scaled * 0.02);
+  return device !== undefined && Math.abs(device - scaled) <= tolerance ? device : estimate;
 }

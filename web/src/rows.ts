@@ -6,7 +6,7 @@ import { ChartError } from "./error.ts";
 export type Schema = "bars" | "points";
 
 /** The value columns of each schema, in the order the engine reads them. */
-export const SCHEMA_COLUMNS: Record<Schema, readonly string[]> = {
+const SCHEMA_COLUMNS: Record<Schema, readonly string[]> = {
   bars: ["open", "high", "low", "close", "volume"],
   points: ["value"],
 };
@@ -36,6 +36,9 @@ export function packRows(schema: Schema, rows: RowsInput): Packed {
   if (Array.isArray(rows)) {
     return packArray(names, rows);
   }
+  if (rows === null || typeof rows !== "object") {
+    throw new ChartError(`rows must be an array, a row or columns, not ${describeValue(rows)}`);
+  }
   if (isColumns(rows)) {
     return packColumns(names, rows);
   }
@@ -62,17 +65,41 @@ function isColumns(rows: object): rows is Record<string, unknown> {
   return Array.isArray(time) || time instanceof Float64Array;
 }
 
-function packArray(names: readonly string[], rows: readonly object[]): Packed {
+function packArray(names: readonly string[], rows: readonly unknown[]): Packed {
   const count = rows.length;
+  const columnCount = names.length;
   const time = new Float64Array(count);
-  const values = new Float64Array(count * names.length);
-  rows.forEach((row, index) => {
+  const values = new Float64Array(count * columnCount);
+  for (let index = 0; index < count; index++) {
+    const row = rows[index];
+    if (row === null || typeof row !== "object") {
+      throw new ChartError(`row ${index} is ${describeValue(row)}, not an object`);
+    }
     const fields = row as Record<string, unknown>;
-    time[index] = timeOf(fields["time"], `row ${index}`);
-    names.forEach((name, column) => {
-      values[column * count + index] = valueOf(fields[name], `row ${index}'s ${name}`);
-    });
-  });
+    const rawTime = fields["time"];
+    if (typeof rawTime !== "number" || !Number.isFinite(rawTime)) {
+      throw new ChartError(
+        `row ${index}'s time is ${String(rawTime)}, not milliseconds since the epoch`,
+      );
+    }
+    time[index] = rawTime;
+    for (let column = 0; column < columnCount; column++) {
+      const name = names[column];
+      if (name === undefined) {
+        continue;
+      }
+      const raw = fields[name];
+      if (typeof raw === "number") {
+        values[column * count + index] = raw;
+      } else if (raw === null || raw === undefined) {
+        values[column * count + index] = NaN;
+      } else {
+        throw new ChartError(
+          `row ${index}'s ${name} is ${describeValue(raw)}, not a number or null`,
+        );
+      }
+    }
+  }
   return { time, values };
 }
 
@@ -81,18 +108,43 @@ function packColumns(names: readonly string[], columns: Record<string, unknown>)
   const count = times.length;
   const time = new Float64Array(count);
   for (let index = 0; index < count; index++) {
-    time[index] = timeOf(times[index], `row ${index}`);
+    const rawTime = times[index];
+    if (typeof rawTime !== "number" || !Number.isFinite(rawTime)) {
+      throw new ChartError(
+        `row ${index}'s time is ${String(rawTime)}, not milliseconds since the epoch`,
+      );
+    }
+    time[index] = rawTime;
   }
   const values = new Float64Array(count * names.length);
-  names.forEach((name, column) => {
+  for (let column = 0; column < names.length; column++) {
+    const name = names[column];
+    if (name === undefined) {
+      continue;
+    }
     const given = columnOf(columns, name);
     if (given.length !== count) {
       throw new ChartError(`the column ${name} has ${given.length} values for ${count} times`);
     }
-    for (let index = 0; index < count; index++) {
-      values[column * count + index] = valueOf(given[index], `row ${index}'s ${name}`);
+    const offset = column * count;
+    if (given instanceof Float64Array) {
+      // Float64Array holds only numbers (with NaN for missing values), so copy in one call.
+      values.set(given, offset);
+      continue;
     }
-  });
+    for (let index = 0; index < count; index++) {
+      const raw = given[index];
+      if (typeof raw === "number") {
+        values[offset + index] = raw;
+      } else if (raw === null || raw === undefined) {
+        values[offset + index] = NaN;
+      } else {
+        throw new ChartError(
+          `row ${index}'s ${name} is ${describeValue(raw)}, not a number or null`,
+        );
+      }
+    }
+  }
   return { time, values };
 }
 
@@ -105,21 +157,14 @@ function columnOf(columns: Record<string, unknown>, name: string): ArrayLike<unk
   throw new ChartError(`the column ${name} is missing or isn't an array`);
 }
 
-/** `given` as a time, for the message's `what`. */
-function timeOf(given: unknown, what: string): number {
-  if (typeof given === "number" && Number.isFinite(given)) {
-    return given;
+/** Formats `given` for an error message without throwing on BigInt or circular objects. */
+function describeValue(given: unknown): string {
+  if (typeof given === "bigint") {
+    return `${given}n`;
   }
-  throw new ChartError(`${what}'s time is ${String(given)}, not milliseconds since the epoch`);
-}
-
-/** `given` as a value, NaN for a missing one, for the message's `what`. */
-function valueOf(given: unknown, what: string): number {
-  if (typeof given === "number") {
-    return given;
+  try {
+    return JSON.stringify(given) ?? String(given);
+  } catch {
+    return String(given);
   }
-  if (given === null || given === undefined) {
-    return NaN;
-  }
-  throw new ChartError(`${what} is ${JSON.stringify(given)}, not a number or null`);
 }

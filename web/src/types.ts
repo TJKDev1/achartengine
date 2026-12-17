@@ -22,7 +22,7 @@ export interface Point {
 }
 
 /** Rows as one array per column, each as long as `time`. */
-export type Columns<Row> = { [K in keyof Row]-?: Float64Array | number[] };
+export type Columns<Row> = { [K in keyof Row]-?: Float64Array | Row[K][] };
 
 /**
  * A theme as an object, which the wrapper writes out as a theme file: top-level `name: value`
@@ -36,7 +36,7 @@ export interface ThemeObject {
 }
 
 /** The `name: value` pairs of one mode's section of a theme. */
-export type ThemeSection = { [name: string]: string | number };
+export type ThemeSection = { [name: string]: string | number | undefined };
 
 /**
  * A theme layer: the text of a theme file, an object written out as one, or either with the

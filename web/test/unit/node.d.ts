@@ -12,6 +12,7 @@ declare module "node:assert/strict" {
     function equal(actual: unknown, expected: unknown, message?: string): void;
     function deepEqual(actual: unknown, expected: unknown, message?: string): void;
     function throws(run: () => unknown, expected?: RegExp | object | ((thrown: unknown) => boolean), message?: string): void;
+    function doesNotThrow(run: () => unknown, message?: string): void;
   }
   export default ok;
 }

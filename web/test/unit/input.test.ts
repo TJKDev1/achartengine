@@ -73,8 +73,11 @@ test("the backing store takes the browser's exact pixel count unless it is off t
   const cases = [
     { name: "exact count, rounded down", css: 100.3, device: 150, ratio: 1.5, length: 150 },
     { name: "exact count, a pixel over", css: 100.3, device: 151, ratio: 1.5, length: 151 },
+    { name: "exact count, 2px LayoutUnit/nscoord drift", css: 100, device: 152, ratio: 1.5, length: 152 },
+    { name: "exact count, 1% browser-zoom DPR drift", css: 800, device: 888, ratio: 1.1, length: 888 },
     { name: "no count", css: 100.3, device: undefined, ratio: 1.5, length: 150 },
-    { name: "a count off the emulated ratio", css: 500, device: 500, ratio: 2, length: 1000 },
+    { name: "emulated 2x reporting 1x", css: 500, device: 500, ratio: 2, length: 1000 },
+    { name: "emulated 1.25x reporting 1x", css: 500, device: 500, ratio: 1.25, length: 625 },
     { name: "a ratio of 1", css: 500, device: 500, ratio: 1, length: 500 },
   ];
   for (const { name, css, device, ratio, length } of cases) {

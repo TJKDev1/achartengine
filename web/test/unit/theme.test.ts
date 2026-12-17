@@ -6,7 +6,7 @@ import { themeFile, themeStack } from "../../src/theme.ts";
 
 test("a theme object is written as a theme file, its sections last", () => {
   const text = themeFile({
-    light: { "knob.canvas": "#f5f2ec" },
+    light: { "knob.canvas": "#f5f2ec", "color.up": undefined },
     base: "default",
     "knob.roundness": 1.25,
     dark: { "knob.canvas": "#1d1b18", "knob.ink": "#ede7dc" },
@@ -38,10 +38,29 @@ test("a theme object a theme file can't hold is refused", () => {
     { name: "a value with a line break", theme: { "color.up": "#fff\n[dark]" } },
     { name: "a number that isn't finite", theme: { "knob.roundness": Infinity } },
     { name: "a section other than light and dark", theme: { dim: { "color.up": "#fff" } } },
+    { name: "a null token value", theme: { "color.up": null as unknown as string } },
+    { name: "a boolean token value", theme: { "color.up": true as unknown as string } },
+    { name: "an array token value", theme: { "color.up": ["#fff"] as unknown as string } },
+    { name: "a nested object in light", theme: { light: { "color.up": {} as unknown as string } } },
   ];
   for (const { name, theme } of cases) {
     assert.throws(() => themeFile(theme), ChartError, name);
   }
+});
+
+test("invalid layers and named-theme shapes are refused with ChartError", () => {
+  assert.throws(() => themeStack(null as unknown as string), ChartError, "null layer");
+  assert.throws(() => themeStack([null as unknown as string]), ChartError, "null in array");
+  assert.throws(
+    () => themeStack({ name: "bad", theme: null } as unknown as string),
+    ChartError,
+    "named layer with null theme",
+  );
+  assert.throws(
+    () => themeStack({ name: "bad", theme: [] } as unknown as string),
+    ChartError,
+    "named layer with array theme",
+  );
 });
 
 test("layers are named by their place unless the page names them", () => {

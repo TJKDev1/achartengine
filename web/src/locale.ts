@@ -50,12 +50,13 @@ function numberFields(tag: string): NumberFields {
   const integers = parts.filter((part) => part.type === "integer").map((part) => part.value);
   const percent = new Intl.NumberFormat(tag, { style: "percent" }).formatToParts(0.5);
   return {
-    decimal: partOf(parts, "decimal") ?? ".",
+    decimal: singleChar(partOf(parts, "decimal"), "."),
     // A locale that doesn't group still needs a separator; the grouping says it isn't used.
-    group: partOf(parts, "group") ?? ",",
+    // Keep spaces such as French `\u202f` while removing format controls.
+    group: singleChar(partOf(parts, "group"), ","),
     grouping: groupingOf(integers),
-    minus: partOf(parts, "minusSign") ?? "-",
-    percent: partOf(percent, "percentSign") ?? "%",
+    minus: singleChar(partOf(parts, "minusSign"), "-"),
+    percent: stripFormat(partOf(percent, "percentSign") ?? "%") || "%",
   };
 }
 
@@ -74,8 +75,12 @@ function groupingOf(integers: readonly string[]): NumberFields["grouping"] {
  * written in full too.
  */
 function compactSuffixes(tag: string): [string, string, string, string] {
-  const short = new Intl.NumberFormat(tag, { notation: "compact" });
-  const long = new Intl.NumberFormat(tag, { notation: "compact", compactDisplay: "long" });
+  const short = new Intl.NumberFormat(tag, { notation: "compact", numberingSystem: "latn" });
+  const long = new Intl.NumberFormat(tag, {
+    notation: "compact",
+    compactDisplay: "long",
+    numberingSystem: "latn",
+  });
   const suffix = (tier: number): string =>
     suffixOf(short, 1000 ** (tier + 1)) ??
     suffixOf(long, 1000 ** (tier + 1)) ??
@@ -85,19 +90,33 @@ function compactSuffixes(tag: string): [string, string, string, string] {
 }
 
 /**
- * What `format` writes after the 1 of `value`, or `null` if it writes no compact word or counts
- * `value` in other units, as Chinese writes a million as 100万.
+ * What `format` writes after the `1` of `value`, or `null` if it writes no compact word, puts
+ * the compact word before the number (as Swahili writes `elfu 1` and Sinhala `ද1`), or counts
+ * `value` in other units (as Chinese writes a million as `100万`).
  */
 function suffixOf(format: Intl.NumberFormat, value: number): string | null {
   const parts = format.formatToParts(value);
-  if (!parts.some((part) => part.type === "compact") || partOf(parts, "integer") !== "1") {
+  const intIndex = parts.findIndex((part) => part.type === "integer");
+  if (
+    intIndex === -1 ||
+    parts[intIndex]?.value !== "1" ||
+    parts.some(
+      (part, index) => index !== intIndex && (part.type === "integer" || part.type === "fraction"),
+    )
+  ) {
     return null;
   }
-  const after = parts.findIndex((part) => part.type === "compact" || part.type === "literal");
-  return parts
-    .slice(after)
-    .map((part) => part.value)
-    .join("");
+  const compactIndex = parts.findIndex((part) => part.type === "compact");
+  if (compactIndex <= intIndex) {
+    return null;
+  }
+  const suffix = stripFormat(
+    parts
+      .slice(intIndex + 1)
+      .map((part) => part.value)
+      .join(""),
+  );
+  return suffix.length > 0 ? suffix : null;
 }
 
 interface DateFields {
@@ -113,18 +132,34 @@ function dateFields(tag: string): DateFields {
     month: "numeric",
     day: "numeric",
     timeZone: "UTC",
+    calendar: "gregory",
+    numberingSystem: "latn",
   });
   // 5 January, so a padded day or month shows as 05 or 01.
   const parts = numeric.formatToParts(Date.UTC(2024, 0, 5));
-  const order = parts
-    .map((part) => part.type)
-    .filter((type) => type === "year" || type === "month" || type === "day")
-    .map((type) => type[0])
-    .join("");
-  const literal = parts.find((part) => part.type === "literal")?.value ?? "/";
+  const dateIndices: number[] = [];
+  const orderLetters: string[] = [];
+  for (let index = 0; index < parts.length; index++) {
+    const type = parts[index]?.type;
+    if (type === "year" || type === "month" || type === "day") {
+      dateIndices.push(index);
+      orderLetters.push(type[0] ?? "");
+    }
+  }
+  const order = orderLetters.join("");
+  const [first, second] = dateIndices;
+  // Read only literals between the first two date parts so leading bidi marks are skipped.
+  const between =
+    first !== undefined && second !== undefined
+      ? parts
+          .slice(first + 1, second)
+          .filter((part) => part.type === "literal")
+          .map((part) => part.value)
+          .join("")
+      : "";
   return {
     order: order === "ymd" || order === "dmy" ? order : "mdy",
-    separator: firstVisible(literal) ?? "/",
+    separator: firstVisible(between) ?? "/",
     padded: partOf(parts, "day")?.length === 2,
   };
 }
@@ -156,7 +191,11 @@ function dayPeriods(tag: string): [string, string] {
 
 /** The short names of the twelve months, January first. */
 function monthNames(tag: string): string[] {
-  const format = new Intl.DateTimeFormat(tag, { month: "short", timeZone: "UTC" });
+  const format = new Intl.DateTimeFormat(tag, {
+    month: "short",
+    timeZone: "UTC",
+    calendar: "gregory",
+  });
   return Array.from({ length: 12 }, (_, month) => format.format(Date.UTC(2024, month, 15)));
 }
 
@@ -168,7 +207,20 @@ function partOf(
   return parts.find((part) => part.type === type)?.value;
 }
 
-/** The first character of `text` that isn't a space, as Korean writes `2024. 1. 5.`. */
+/** Strips Unicode format controls, such as bidi marks, while keeping spaces. */
+function stripFormat(text: string): string {
+  return text.replace(/\p{Cf}+/gu, "");
+}
+
+/** The first character of `text` after stripping format controls, or `fallback` if empty. */
+function singleChar(text: string | undefined, fallback: string): string {
+  return (text === undefined ? undefined : [...stripFormat(text)][0]) ?? fallback;
+}
+
+/**
+ * The first visible character of `text`, skipping spaces (as Korean writes `2024. 1. 5.`) and
+ * Unicode format controls (such as the RLM in Arabic dates).
+ */
 function firstVisible(text: string): string | null {
-  return [...text.trim()][0] ?? null;
+  return [...text.replace(/[\s\p{Cf}]+/gu, "")][0] ?? null;
 }

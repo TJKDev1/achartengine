@@ -14,6 +14,7 @@ import type {
   CandleSeries,
   Chart,
   ChartEvents,
+  ChartOptions,
   Columns,
   Feed,
   Grants,
@@ -37,6 +38,14 @@ import type {
 } from "./types.ts";
 import { LocalZone } from "./zone.ts";
 
+/** Attaches listeners and observers to a canvas; defaults to `bindDom`. */
+export type DomBinder = (
+  canvas: HTMLCanvasElement,
+  target: DomTarget,
+  wheel: WheelPolicy,
+  layout: KeyLayout | null,
+) => DomBinding;
+
 /** What a `LiteChart` is built with, worked out by `createChart`. */
 export interface ChartSetup {
   engine: Engine;
@@ -47,23 +56,78 @@ export interface ChartSetup {
   mode: Mode;
   wheel: WheelPolicy;
   layout: KeyLayout | null;
+  bind?: DomBinder;
+}
+
+/** Checked, defaulted options extracted from `ChartOptions`. */
+export interface CheckedOptions {
+  mode: Mode;
+  timeZone: "local" | "utc";
+  wheel: WheelPolicy;
 }
 
 type Handler = (event: never) => void;
 
-/**
- * The binding a chart has while `bindDom` reports the colour scheme and reduced motion, before
- * it returns. Those reports need no frame of their own: the resize observer's first callback
- * draws.
- */
-const UNBOUND: DomBinding = {
-  requestFrame() {},
-  cancelFrame() {},
-  detach() {},
-};
-
 /** How a `ChartError` ends for what only the full engine does. */
 const FULL_ENGINE = "needs the full engine with the plugin host, which isn't built yet (#227)";
+
+/**
+ * Checks `options` before loading the module or mounting a canvas, and fills in defaults.
+ *
+ * @throws ChartError for `engine: "full"` or an unrecognized option value.
+ */
+export function checkOptions(options: ChartOptions): CheckedOptions {
+  const engine = options.engine ?? "lite";
+  if (engine === "full") {
+    throw new ChartError("the full engine with the plugin host isn't built yet (#227)");
+  }
+  if (engine !== "lite") {
+    throw new ChartError(`an engine is lite or full, not ${String(engine)}`);
+  }
+  const mode = options.mode ?? "system";
+  if (mode !== "light" && mode !== "dark" && mode !== "system") {
+    throw new ChartError(`a mode is light, dark or system, not ${String(mode)}`);
+  }
+  const timeZone = options.timeZone ?? "local";
+  if (timeZone !== "local" && timeZone !== "utc") {
+    throw new ChartError(`a timeZone is local or utc, not ${String(timeZone)}`);
+  }
+  const wheel = options.wheel ?? "focused";
+  if (wheel !== "focused" && wheel !== "always" && wheel !== "never") {
+    throw new ChartError(`a wheel policy is focused, always or never, not ${String(wheel)}`);
+  }
+  return { mode, timeZone, wheel };
+}
+
+/**
+ * Builds a `LiteChart` and applies `theme` if given, cleaning up the engine, canvas and any
+ * listeners if construction or `setTheme` throws.
+ */
+export function mountChart(
+  setup: ChartSetup,
+  theme: ThemeInput | ThemeInput[] | undefined,
+): LiteChart {
+  let chart: LiteChart | null = null;
+  try {
+    chart = new LiteChart(setup);
+    if (theme !== undefined) {
+      chart.setTheme(theme);
+    }
+    return chart;
+  } catch (thrown) {
+    if (chart !== null) {
+      chart.destroy();
+    } else {
+      try {
+        setup.engine.free();
+      } catch {
+        // An engine that trapped while starting can't be freed.
+      }
+      setup.canvas.remove();
+    }
+    throw thrown;
+  }
+}
 
 /**
  * A chart on the lite engine. It owns the engine, the canvas and the listeners, and hands the
@@ -74,12 +138,16 @@ export class LiteChart implements Chart {
   #engine: Engine | null;
   readonly #canvas: HTMLCanvasElement;
   readonly #context: CanvasRenderingContext2D;
-  #dom = UNBOUND;
-  /** The device pixels per CSS pixel the canvas was last sized at. */
-  #ratio = 1;
+  readonly #dom: DomBinding;
+  #detached = false;
+  /** The device pixels per CSS pixel the canvas was last sized at; 0 until sized. */
+  #ratio = 0;
   #cssWidth = 0;
+  #cssHeight = 0;
+  #deviceWidth = 0;
+  #deviceHeight = 0;
   #mode: Mode;
-  #systemDark = false;
+  #systemDark: boolean;
   /** `null` for UTC. */
   readonly #zone: LocalZone | null;
   /** Why the chart stopped, after a fault in the engine; it draws no more. */
@@ -103,16 +171,30 @@ export class LiteChart implements Chart {
     this.#context = setup.context;
     this.#mode = setup.mode;
     this.#zone = setup.timeZone === "local" ? new LocalZone() : null;
-    setup.engine.setLocale(setup.locale.fields, setup.locale.padDayAndMonth);
-    this.#dom = bindDom(setup.canvas, this.#domTarget(), setup.wheel, setup.layout);
+    try {
+      setup.engine.setLocale(setup.locale.fields, setup.locale.padDayAndMonth);
+    } catch (thrown) {
+      throw asChartError(thrown) ?? thrown;
+    }
+    const bind = setup.bind ?? bindDom;
+    const dom = bind(setup.canvas, this.#domTarget(), setup.wheel, setup.layout);
+    this.#dom = dom;
+    this.#systemDark = dom.dark;
+    try {
+      setup.engine.setMode(resolveMode(this.#mode, this.#systemDark));
+      setup.engine.setReducedMotion(dom.reduced);
+    } catch (thrown) {
+      this.#detachDom();
+      throw asChartError(thrown) ?? thrown;
+    }
   }
 
   addBars(rows?: Bar[] | Columns<Bar>): Feed<Bar> {
-    return this.#addFeed<Bar>("bars", rows ?? []).feed;
+    return this.#openFeed<Bar>("bars", rows ?? []);
   }
 
   addPoints(rows?: Point[] | Columns<Point>): Feed<Point> {
-    return this.#addFeed<Point>("points", rows ?? []).feed;
+    return this.#openFeed<Point>("points", rows ?? []);
   }
 
   addSource(kind: PluginId, _settings?: Settings): Source {
@@ -130,17 +212,20 @@ export class LiteChart implements Chart {
       remove: () => this.#removeNode(id),
     });
     this.#nodes.set(indicator, id);
-    this.#changed(events);
+    this.#dispatchAndDraw(events);
     return indicator;
   }
 
   addSeries(kind: SeriesKind | PluginId, input: Input, options?: SeriesOptions): Series {
-    return this.#addSeries(seriesKind(kind), this.#nodeOf(input), options);
+    const { id, series } = this.#addSeries(seriesKind(kind), this.#nodeOf(input), options);
+    this.#series.set(id, series);
+    this.#dom.requestFrame();
+    return series;
   }
 
   addPane(options?: { height?: number }): Pane {
     const id = this.#call((engine) => engine.addPane(options?.height ?? 1));
-    this.#changed([]);
+    this.#dom.requestFrame();
     return this.#pane(id);
   }
 
@@ -155,7 +240,7 @@ export class LiteChart implements Chart {
   setTheme(theme: ThemeInput | ThemeInput[]): ThemeWarning[] {
     const stack = themeStack(theme);
     const warnings = this.#call((engine) => engine.setTheme(stack.names, stack.texts));
-    this.#changed([]);
+    this.#dom.requestFrame();
     return decodeWarnings(warnings);
   }
 
@@ -171,10 +256,16 @@ export class LiteChart implements Chart {
     const events = this.#call((engine) =>
       range === null ? engine.showAll() : engine.setRange(range.from, range.to),
     );
-    this.#changed(events);
+    if (range !== null) {
+      this.#coverZoneSpan(range.from, range.to);
+    }
+    this.#dispatchAndDraw(events);
   }
 
   on<E extends keyof ChartEvents>(event: E, handler: (event: ChartEvents[E]) => void): () => void {
+    if (this.#engine === null) {
+      throw new ChartError("the chart was destroyed");
+    }
     let handlers = this.#handlers.get(event);
     if (handlers === undefined) {
       handlers = new Set();
@@ -199,7 +290,7 @@ export class LiteChart implements Chart {
       return;
     }
     this.#engine = null;
-    this.#dom.detach();
+    this.#detachDom();
     try {
       engine.free();
     } catch {
@@ -207,6 +298,9 @@ export class LiteChart implements Chart {
       // Its memory goes with the module's.
     }
     this.#canvas.remove();
+    for (const handlers of this.#handlers.values()) {
+      handlers.clear();
+    }
     this.#handlers.clear();
     this.#feeds.clear();
     this.#series.clear();
@@ -222,19 +316,27 @@ export class LiteChart implements Chart {
         this.#react((engine) => engine.wheel(mode, dx, dy, x, y, modifiers)),
       key: (state, key, unmodified, modifiers) =>
         this.#react((engine) => engine.key(state, key, unmodified, modifiers)),
-      resize: (cssWidth, cssHeight, deviceWidth, deviceHeight) =>
-        this.#resize(cssWidth, cssHeight, deviceWidth, deviceHeight),
+      resize: (cssWidth, cssHeight, deviceWidth, deviceHeight, ratio) =>
+        this.#resize(cssWidth, cssHeight, deviceWidth, deviceHeight, ratio),
       frame: () => this.#draw(),
       colorScheme: (dark) => {
         this.#systemDark = dark;
-        if (this.#live() !== null) {
-          this.#applyMode();
+        if (this.#mode === "system" && this.#live() !== null) {
+          try {
+            this.#applyMode();
+          } catch (thrown) {
+            this.#reportListenerError(thrown);
+          }
         }
       },
       reducedMotion: (reduced) => {
         if (this.#live() !== null) {
-          this.#call((engine) => engine.setReducedMotion(reduced));
-          this.#changed([]);
+          try {
+            this.#call((engine) => engine.setReducedMotion(reduced));
+            this.#dom.requestFrame();
+          } catch (thrown) {
+            this.#reportListenerError(thrown);
+          }
         }
       },
       fontsLoaded: () => this.#fontsLoaded(),
@@ -246,35 +348,67 @@ export class LiteChart implements Chart {
    * call that clears its cache of text measurements, which goes here before the redraw.
    */
   #fontsLoaded(): void {
-    this.#changed([]);
+    if (this.#live() !== null) {
+      this.#dom.requestFrame();
+    }
   }
 
   #applyMode(): void {
     const mode = resolveMode(this.#mode, this.#systemDark);
     this.#call((engine) => engine.setMode(mode));
-    this.#changed([]);
+    this.#dom.requestFrame();
   }
 
   /**
    * Sizes the backing store and draws at once, inside the resize observer's callback, so the
    * browser never shows a stretched frame.
    */
-  #resize(cssWidth: number, cssHeight: number, deviceWidth: number, deviceHeight: number): void {
+  #resize(
+    cssWidth: number,
+    cssHeight: number,
+    deviceWidth: number,
+    deviceHeight: number,
+    ratio: number,
+  ): void {
     if (this.#live() === null) {
       return;
     }
+    if (
+      deviceWidth === this.#deviceWidth &&
+      deviceHeight === this.#deviceHeight &&
+      ratio === this.#ratio
+    ) {
+      return;
+    }
+    const logicalWidth = ratio > 0 ? deviceWidth / ratio : cssWidth;
+    const logicalHeight = ratio > 0 ? deviceHeight / ratio : cssHeight;
+    try {
+      this.#call((engine) => engine.setSize(logicalWidth, logicalHeight));
+    } catch (thrown) {
+      this.#reportListenerError(thrown);
+      return;
+    }
+    this.#cssWidth = cssWidth;
+    this.#cssHeight = cssHeight;
+    this.#deviceWidth = deviceWidth;
+    this.#deviceHeight = deviceHeight;
+    this.#ratio = ratio;
     this.#canvas.width = deviceWidth;
     this.#canvas.height = deviceHeight;
-    this.#cssWidth = cssWidth;
-    this.#ratio = cssWidth > 0 ? deviceWidth / cssWidth : 1;
-    this.#call((engine) => engine.setSize(cssWidth, cssHeight));
     this.#dom.cancelFrame();
     this.#draw();
   }
 
   #draw(): void {
     const engine = this.#live();
-    if (engine === null || this.#cssWidth === 0) {
+    if (
+      engine === null ||
+      this.#canvas.width === 0 ||
+      this.#canvas.height === 0 ||
+      this.#cssWidth === 0 ||
+      this.#cssHeight === 0 ||
+      this.#ratio <= 0
+    ) {
       return;
     }
     let events: RawEvent[];
@@ -288,7 +422,10 @@ export class LiteChart implements Chart {
     this.#dispatch(events);
   }
 
-  /** Hands input to the engine; returns whether it acted on it, so the page doesn't too. */
+  /**
+   * Hands input to the engine, scheduling a frame and dispatching any events. Returns whether
+   * the engine asked for a redraw, which the key listener uses to prevent page scrolling.
+   */
   #react(input: (engine: Engine) => Reaction): boolean {
     if (this.#live() === null) {
       return false;
@@ -301,16 +438,24 @@ export class LiteChart implements Chart {
       this.#dispatch(events);
       return redraw;
     } catch (thrown) {
-      // A listener has no caller to throw to. A fault already emitted `error`.
-      const refused = asChartError(thrown);
-      if (refused !== null && this.#fault === null) {
-        this.#emit({ name: "error", event: refused });
-      }
+      this.#reportListenerError(thrown);
       return false;
     }
   }
 
-  #addFeed<Row extends object>(schema: Schema, rows: RowsInput): { id: number; feed: Feed<Row> } {
+  #openFeed<Row extends object>(schema: Schema, rows: RowsInput): Feed<Row> {
+    const { id, feed, time, events } = this.#addFeed<Row>(schema, rows);
+    this.#nodes.set(feed, id);
+    this.#feeds.set(id, feed as Feed<Bar | Point>);
+    this.#coverZone(time);
+    this.#dispatchAndDraw(events);
+    return feed;
+  }
+
+  #addFeed<Row extends object>(
+    schema: Schema,
+    rows: RowsInput,
+  ): { id: number; feed: Feed<Row>; time: Float64Array; events: RawEvent[] } {
     const packed = packRows(schema, rows);
     const [id, events] = this.#call((engine) =>
       engine.addFeed(schema, packed.time, packed.values, Date.now()),
@@ -326,11 +471,7 @@ export class LiteChart implements Chart {
       prepend: edit("prepend"),
       remove: () => this.#removeNode(id),
     });
-    this.#nodes.set(feed, id);
-    this.#feeds.set(id, feed as Feed<Bar | Point>);
-    this.#coverZone(packed.time);
-    this.#changed(events);
-    return { id, feed };
+    return { id, feed, time: packed.time, events };
   }
 
   /** A feed and a series of it in one: `addCandles` and `addLine`. */
@@ -340,14 +481,22 @@ export class LiteChart implements Chart {
     rows: RowsInput | undefined,
     options: SeriesOptions | undefined,
   ): Series & Feed<Row> {
-    const { id, feed } = this.#addFeed<Row>(schema, rows ?? []);
-    let series: Series;
+    const { id: feedId, feed, time, events } = this.#addFeed<Row>(schema, rows ?? []);
+    let added: { id: number; series: Series };
     try {
-      series = this.#addSeries(kind, id, options);
+      added = this.#addSeries(kind, feedId, options);
     } catch (thrown) {
-      feed.remove();
+      // Remove the orphan feed without emitting events or scheduling a draw.
+      if (this.#live() !== null) {
+        try {
+          this.#call((engine) => engine.removeNode(feedId, Date.now()));
+        } catch {
+          // Keep the error that failed `addSeries`.
+        }
+      }
       throw thrown;
     }
+    const { id: seriesId, series } = added;
     const both: Series & Feed<Row> = Object.freeze({
       ...feed,
       pane: series.pane,
@@ -356,13 +505,20 @@ export class LiteChart implements Chart {
         feed.remove();
       },
     });
-    // The page's `older` events and inputs name the series it holds, not the inner feed.
-    this.#nodes.set(both, id);
-    this.#feeds.set(id, both as Feed<Bar | Point>);
+    // Events and indicator inputs name the combined handle the page holds, not the inner objects.
+    this.#nodes.set(both, feedId);
+    this.#feeds.set(feedId, both as Feed<Bar | Point>);
+    this.#series.set(seriesId, both);
+    this.#coverZone(time);
+    this.#dispatchAndDraw(events);
     return both;
   }
 
-  #addSeries(kind: string, node: number, options: SeriesOptions | undefined): Series {
+  #addSeries(
+    kind: string,
+    node: number,
+    options: SeriesOptions | undefined,
+  ): { id: number; series: Series } {
     const pane = options?.pane ?? this.#pane(0);
     if (this.#panes.get(pane.id) !== pane) {
       throw new ChartError("the series' pane isn't one of this chart's");
@@ -375,12 +531,10 @@ export class LiteChart implements Chart {
       remove: () => {
         this.#call((engine) => engine.removeSeries(id));
         this.#series.delete(id);
-        this.#changed([]);
+        this.#dom.requestFrame();
       },
     });
-    this.#series.set(id, series);
-    this.#changed([]);
-    return series;
+    return { id, series };
   }
 
   #editFeed(
@@ -395,19 +549,25 @@ export class LiteChart implements Chart {
     }
     const events = this.#call((engine) => engine[call](id, packed.time, packed.values, Date.now()));
     this.#coverZone(packed.time);
-    this.#changed(events);
+    this.#dispatchAndDraw(events);
   }
 
   #removeNode(id: number): void {
     const events = this.#call((engine) => engine.removeNode(id, Date.now()));
     this.#feeds.delete(id);
-    this.#changed(events);
+    this.#dispatchAndDraw(events);
   }
 
   /** Sends the zone's offsets again if `time` reaches past those the engine has. */
   #coverZone(time: Float64Array): void {
     const span = timeSpan(time);
-    const zone = span === null ? null : this.#zone?.cover(span.from, span.to);
+    if (span !== null) {
+      this.#coverZoneSpan(span.from, span.to);
+    }
+  }
+
+  #coverZoneSpan(from: number, to: number): void {
+    const zone = this.#zone?.cover(from, to);
     if (zone === null || zone === undefined) {
       return;
     }
@@ -433,14 +593,17 @@ export class LiteChart implements Chart {
     return pane;
   }
 
-  /** Something changed: dispatches `events` and asks for a frame. */
-  #changed(events: readonly RawEvent[]): void {
+  /** Something changed: asks for a frame and dispatches `events`. */
+  #dispatchAndDraw(events: readonly RawEvent[]): void {
     this.#dom.requestFrame();
     this.#dispatch(events);
   }
 
   #dispatch(events: readonly RawEvent[]): void {
     for (const raw of events) {
+      if (this.#engine === null) {
+        return;
+      }
       const event = decodeEvent(raw, this.#handles);
       if (event !== null) {
         this.#emit(event);
@@ -449,18 +612,37 @@ export class LiteChart implements Chart {
   }
 
   #emit(event: ChartEvent): void {
+    if (this.#engine === null) {
+      return;
+    }
     const handlers = this.#handlers.get(event.name);
     if (event.name === "error" && (handlers === undefined || handlers.size === 0)) {
       console.error(event.event);
       return;
     }
     for (const handler of handlers ?? []) {
+      if (this.#engine === null) {
+        return;
+      }
       try {
         (handler as (payload: unknown) => void)(event.event);
       } catch (thrown) {
         // One page handler that throws doesn't stop the others or the chart.
-        reportError(thrown);
+        if (typeof reportError === "function") {
+          reportError(thrown);
+        } else {
+          console.error(thrown);
+        }
       }
+    }
+  }
+
+  /** Emits a `ChartError` from a DOM listener, which has no caller to throw to. */
+  #reportListenerError(thrown: unknown): void {
+    // A fault already emitted `error` inside `#stop`.
+    const refused = asChartError(thrown);
+    if (refused !== null && this.#fault === null) {
+      this.#emit({ name: "error", event: refused });
     }
   }
 
@@ -487,14 +669,21 @@ export class LiteChart implements Chart {
     return this.#fault === null ? this.#engine : null;
   }
 
+  #detachDom(): void {
+    if (!this.#detached) {
+      this.#detached = true;
+      this.#dom.detach();
+    }
+  }
+
   /**
    * Stops the chart after a fault in the engine, such as a trap, which leaves it unusable:
-   * emits `error` once, and returns the error the chart's calls throw from now on.
+   * detaches DOM listeners, emits `error` once, and returns the error later calls throw.
    */
   #stop(thrown: unknown): ChartError {
     if (this.#fault === null) {
       this.#fault = new ChartError(`the chart stopped after a fault: ${messageOf(thrown)}`);
-      this.#dom.cancelFrame();
+      this.#detachDom();
       this.#emit({ name: "error", event: this.#fault });
     }
     return this.#fault;

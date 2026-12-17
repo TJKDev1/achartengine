@@ -3,8 +3,9 @@
 # achart_lite.js and the glue's achart_lite.d.ts, then the TypeScript wrapper in web/src/, which
 # compiles against that .d.ts, as index.js and its modules beside them.
 #
-# Three steps: cargo builds the package crate with the `web` profile, the wasm-bindgen CLI writes
-# the glue, and wasm-opt shrinks the module. rust-toolchain.toml pins cargo, and this script checks
+# Four steps: cargo builds the package crate with the `web` profile, the wasm-bindgen CLI writes
+# the glue, wasm-opt shrinks the module, and tsc compiles the TypeScript wrapper beside them.
+# rust-toolchain.toml pins cargo, and this script checks
 # the CLI against Cargo.lock: the CLI must be the version of the `wasm-bindgen` crate there to the
 # patch, or the glue won't match the module; install it with
 # `cargo install --locked wasm-bindgen-cli --version <that version>`. wasm-opt is whatever
