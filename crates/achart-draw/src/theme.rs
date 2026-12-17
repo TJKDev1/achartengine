@@ -293,32 +293,36 @@ impl Theme {
     /// The warnings about what the layers' sources held: names that aren't tokens, old names,
     /// and values that didn't read.
     fn layer_warnings(&self) -> Vec<Warning> {
-        let skipped = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer.skipped.iter().map(move |name| Warning::Skipped {
-                layer: index,
-                name: name.clone(),
-            })
-        });
-        let bad_values = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer
-                .bad_values
-                .iter()
-                .map(move |(token, value)| Warning::BadValue {
-                    layer: index,
+        let mut warnings = Vec::new();
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for name in &entry.skipped {
+                warnings.push(Warning::Skipped {
+                    layer,
+                    name: name.clone(),
+                });
+            }
+        }
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for old in &entry.renamed {
+                if let Some(new) = Token::from_old_name(old) {
+                    warnings.push(Warning::Renamed {
+                        layer,
+                        old: old.clone(),
+                        new,
+                    });
+                }
+            }
+        }
+        for (layer, entry) in self.layers.iter().enumerate() {
+            for (token, value) in &entry.bad_values {
+                warnings.push(Warning::BadValue {
+                    layer,
                     token: *token,
                     value: value.clone(),
-                })
-        });
-        let renamed = self.layers.iter().enumerate().flat_map(|(index, layer)| {
-            layer.renamed.iter().filter_map(move |old| {
-                Some(Warning::Renamed {
-                    layer: index,
-                    old: old.clone(),
-                    new: Token::from_old_name(old)?,
-                })
-            })
-        });
-        skipped.chain(renamed).chain(bad_values).collect()
+                });
+            }
+        }
+        warnings
     }
 
     fn resolve(&mut self) {

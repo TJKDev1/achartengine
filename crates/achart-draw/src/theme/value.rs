@@ -180,11 +180,13 @@ fn parse_dash(text: &str) -> Result<Form, ValueError> {
     if text.is_empty() {
         return Err(ValueError::UnexpectedEnd);
     }
-    let lengths = text
-        .split_whitespace()
-        .map(read_number)
-        .collect::<Option<Vec<f64>>>()
-        .ok_or_else(|| ValueError::BadDash(text.to_owned()))?;
+    let mut lengths = Vec::new();
+    for piece in text.split_whitespace() {
+        let Some(number) = read_number(piece) else {
+            return Err(ValueError::BadDash(text.to_owned()));
+        };
+        lengths.push(number);
+    }
     Ok(Form::Dash(lengths))
 }
 
@@ -514,10 +516,18 @@ pub(super) fn read_number(text: &str) -> Option<f64> {
 /// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
 fn read_hex(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?.as_bytes();
-    let bytes: Vec<u8> = digits.chunks(2).map(hex_byte).collect::<Option<_>>()?;
-    match *bytes.as_slice() {
-        [r, g, b] => Some(Color::rgb(r, g, b)),
-        [r, g, b, a] => Some(Color { r, g, b, a }),
+    match digits {
+        [r0, r1, g0, g1, b0, b1] => Some(Color::rgb(
+            hex_byte(&[*r0, *r1])?,
+            hex_byte(&[*g0, *g1])?,
+            hex_byte(&[*b0, *b1])?,
+        )),
+        [r0, r1, g0, g1, b0, b1, a0, a1] => Some(Color {
+            r: hex_byte(&[*r0, *r1])?,
+            g: hex_byte(&[*g0, *g1])?,
+            b: hex_byte(&[*b0, *b1])?,
+            a: hex_byte(&[*a0, *a1])?,
+        }),
         _ => None,
     }
 }
@@ -760,10 +770,10 @@ fn evaluate_term<L: Lookup>(term: &Term, lookup: &mut L) -> Result<Operand, Fail
             function,
             arguments,
         } => {
-            let values = arguments
-                .iter()
-                .map(|argument| evaluate_product(argument, lookup))
-                .collect::<Result<Vec<_>, _>>()?;
+            let mut values = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                values.push(evaluate_product(argument, lookup)?);
+            }
             call(function, &values)
         }
     }

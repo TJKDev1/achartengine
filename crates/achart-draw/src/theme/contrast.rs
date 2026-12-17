@@ -94,37 +94,56 @@ pub(super) struct Pair {
 
 /// Each pair the check measures.
 pub(super) fn pairs() -> Vec<Pair> {
-    let on_surfaces = [
-        (0..=4, &ON_EVERY_STEP[..]),
-        (0..=3, &ON_STEPS_TO_3[..]),
-        (0..=1, &ON_STEPS_TO_1.map(|front| (front, 3.0))[..]),
-    ];
     let mut pairs = Vec::new();
-    for (steps, fronts) in on_surfaces {
-        for step in steps {
-            let back = ColorToken::surface(step);
-            pairs.extend(fronts.iter().map(|&(front, minimum)| Pair {
+    for step in 0..=4 {
+        let back = ColorToken::surface(step);
+        for &(front, minimum) in &ON_EVERY_STEP {
+            pairs.push(Pair {
                 front,
                 back,
                 step,
                 minimum,
-            }));
+            });
+        }
+        if step <= 3 {
+            for &(front, minimum) in &ON_STEPS_TO_3 {
+                pairs.push(Pair {
+                    front,
+                    back,
+                    step,
+                    minimum,
+                });
+            }
+        }
+        if step <= 1 {
+            for front in ON_STEPS_TO_1 {
+                pairs.push(Pair {
+                    front,
+                    back,
+                    step,
+                    minimum: 3.0,
+                });
+            }
         }
     }
     for step in 0..=3 {
-        pairs.extend(ON_FILLS.map(|(front, back, minimum)| Pair {
-            front,
-            back,
-            step,
-            minimum,
-        }));
+        for (front, back, minimum) in ON_FILLS {
+            pairs.push(Pair {
+                front,
+                back,
+                step,
+                minimum,
+            });
+        }
     }
-    pairs.extend(ON_CHROME.map(|front| Pair {
-        front,
-        back: ColorToken::Chrome,
-        step: 1,
-        minimum: 4.5,
-    }));
+    for front in ON_CHROME {
+        pairs.push(Pair {
+            front,
+            back: ColorToken::Chrome,
+            step: 1,
+            minimum: 4.5,
+        });
+    }
     pairs
 }
 
@@ -180,24 +199,33 @@ const COLOURFUL: f64 = 0.04;
 pub(super) fn marks_apart(color: impl Fn(ColorToken, u8) -> Color) -> bool {
     let live = color(ColorToken::Live, 0).to_oklab();
     let paper = color(ColorToken::Paper, 0).to_oklab();
-    let live_hue = Some(live.to_oklch()).filter(|live| is_colourful(live.chroma));
-    let mut others = ColorToken::ALL
-        .into_iter()
-        .filter(|token| !token.is_host_only())
-        .flat_map(|token| (0..=Theme::TOP_STEP).map(move |step| (token, step)))
-        .map(|(token, step)| color(token, step))
-        .filter(|other| other.a > 0)
-        .map(Color::to_oklab);
     let far = |a, b| !too_close_to_mark(distance(a, b));
-    far(live, paper)
-        && others.all(|other| {
-            let other_hue = other.to_oklch();
-            let hue_clear = match live_hue {
-                Some(live) if is_colourful(other_hue.chroma) => hue_apart(live.hue, other_hue.hue),
-                Some(_) | None => true,
-            };
-            far(live, other) && far(paper, other) && hue_clear
-        })
+    if !far(live, paper) {
+        return false;
+    }
+    let live_hue = Some(live.to_oklch()).filter(|live| is_colourful(live.chroma));
+    for token in ColorToken::ALL {
+        if token.is_host_only() {
+            continue;
+        }
+        for step in 0..=Theme::TOP_STEP {
+            let raw = color(token, step);
+            if raw.a == 0 {
+                continue;
+            }
+            let other = raw.to_oklab();
+            if !far(live, other) || !far(paper, other) {
+                return false;
+            }
+            if let Some(live_lch) = live_hue {
+                let other_hue = other.to_oklch();
+                if is_colourful(other_hue.chroma) && !hue_apart(live_lch.hue, other_hue.hue) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Whether a colour of `chroma` is colourful enough for its hue to show. [`COLOURFUL`] itself
@@ -227,13 +255,14 @@ const LEAST_STEP: f64 = 0.01;
 pub(super) fn ladder(table: &TokenMap<Resolved>) -> Vec<Warning> {
     let color = |step| color_or_black(table, ColorToken::surface(step));
     let canvas = color(0);
-    (1..=Theme::TOP_STEP + 1)
-        .filter(|&step| {
-            let under = over(color(step - 1), canvas).to_oklab();
-            too_close(distance(under, over(color(step), canvas).to_oklab()))
-        })
-        .map(|step| Warning::FlatLadder { step })
-        .collect()
+    let mut warnings = Vec::new();
+    for step in 1..=Theme::TOP_STEP + 1 {
+        let under = over(color(step - 1), canvas).to_oklab();
+        if too_close(distance(under, over(color(step), canvas).to_oklab())) {
+            warnings.push(Warning::FlatLadder { step });
+        }
+    }
+    warnings
 }
 
 /// Whether neighbouring steps `distance` apart are too close to tell apart. Exactly

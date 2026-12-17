@@ -56,13 +56,14 @@ impl FeedSchema {
     /// [`columns`](Self::columns) as `f64`.
     #[must_use]
     pub fn schema(self) -> Schema {
-        let time = ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp);
-        let values = self
-            .columns()
-            .iter()
-            .map(|&name| ColumnSpec::new(name, ColumnType::F64));
+        let names = self.columns();
+        let mut columns = Vec::with_capacity(names.len() + 1);
+        columns.push(ColumnSpec::new(TIME_COLUMN, ColumnType::Timestamp));
+        for &name in names {
+            columns.push(ColumnSpec::new(name, ColumnType::F64));
+        }
         Schema {
-            columns: std::iter::once(time).chain(values).collect(),
+            columns,
             key: Some(ColumnType::Timestamp),
             tags: Vec::new(),
         }
@@ -280,12 +281,13 @@ pub(crate) fn dataset_of(schema: FeedSchema, given: &Rows<'_>) -> Result<Dataset
             found: given.columns.len(),
         });
     }
-    let times = given
-        .time
-        .iter()
-        .enumerate()
-        .map(|(row, &millis)| from_millis(millis).ok_or(FeedError::BadTime { row }))
-        .collect::<Result<Vec<Timestamp>, FeedError>>()?;
+    let mut times = Vec::with_capacity(given.time.len());
+    for (row, &millis) in given.time.iter().enumerate() {
+        let Some(time) = from_millis(millis) else {
+            return Err(FeedError::BadTime { row });
+        };
+        times.push(time);
+    }
     let mut columns = vec![Column::new(TIME_COLUMN, ColumnValues::Timestamp(times))];
     for (&name, &values) in names.iter().zip(given.columns) {
         if values.len() != given.time.len() {

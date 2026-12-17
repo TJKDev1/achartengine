@@ -86,16 +86,13 @@ pub(crate) fn zone(
             counted(times.len(), "time")
         ));
     }
-    let changes = times
-        .iter()
-        .zip(offsets)
-        .map(|(&millis, &seconds)| {
-            Ok(OffsetChange {
-                at: time_of(millis)?,
-                offset_seconds: seconds_of(seconds)?,
-            })
-        })
-        .collect::<Result<_, String>>()?;
+    let mut changes = Vec::with_capacity(times.len());
+    for (&millis, &seconds) in times.iter().zip(offsets) {
+        changes.push(OffsetChange {
+            at: time_of(millis)?,
+            offset_seconds: seconds_of(seconds)?,
+        });
+    }
     ZoneOffsets::new(seconds_of(initial_seconds)?, changes).map_err(|error| error.to_string())
 }
 

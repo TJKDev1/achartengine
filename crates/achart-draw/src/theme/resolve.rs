@@ -44,20 +44,20 @@ pub(super) fn resolve(layers: &[Layer], mode: Mode, dropped: Vec<(Origin, Token)
     let ground = resolve_on(layers, mode, &base, 0, dropped);
     // The other steps drop what step 0 dropped. Nothing new can fail there: kinds and cycles
     // don't depend on the step, and step 0 found every chain from the ladder to `{surface}`.
-    let steps: Vec<TokenMap<Operand>> = (1..=Theme::TOP_STEP)
-        .map(|step| resolve_on(layers, mode, &base, step, ground.dropped.clone()).values)
-        .collect();
-    let raised = ground
-        .surface_relative
-        .iter()
-        .map(|(token, ())| {
-            let values = steps
-                .iter()
-                .filter_map(|values| values.get(token).cloned().map(rounded))
-                .collect();
-            (token, values)
-        })
-        .collect();
+    let mut steps = Vec::with_capacity(usize::from(Theme::TOP_STEP));
+    for step in 1..=Theme::TOP_STEP {
+        steps.push(resolve_on(layers, mode, &base, step, ground.dropped.clone()).values);
+    }
+    let mut raised = TokenMap::new();
+    for (token, ()) in ground.surface_relative.iter() {
+        let mut values = Vec::with_capacity(steps.len());
+        for step_values in &steps {
+            if let Some(value) = step_values.get(token) {
+                values.push(rounded(value.clone()));
+            }
+        }
+        raised.insert(token, values);
+    }
     Resolution {
         table: ground.values.map(rounded),
         origins: ground.origins,
@@ -189,11 +189,21 @@ impl<'a> Resolver<'a> {
             self.origins.clear();
             self.surface_relative.clear();
             let height = self.layers.len();
-            let round: Result<TokenMap<_>, Restart> = Token::all()
-                .map(|token| Ok((token, self.token(height, token)?.value)))
-                .collect();
-            match round {
-                Ok(values) => {
+            let mut values = TokenMap::new();
+            let mut restart = None;
+            for token in Token::all() {
+                match self.token(height, token) {
+                    Ok(found) => {
+                        values.insert(token, found.value);
+                    }
+                    Err(err) => {
+                        restart = Some(err);
+                        break;
+                    }
+                }
+            }
+            match restart {
+                None => {
                     return Outcome {
                         values,
                         origins: self.origins,
@@ -202,7 +212,7 @@ impl<'a> Resolver<'a> {
                         surface_relative: self.surface_relative,
                     };
                 }
-                Err(Restart(origin, token, reason)) => {
+                Some(Restart(origin, token, reason)) => {
                     self.dropped.push((origin, token));
                     self.warn(origin, token, None, reason);
                 }

@@ -159,16 +159,16 @@ impl ThemeLayers {
         // The built-in theme's layers lie under the page's, and the reduced-motion layer, which
         // sets only numbers, has nothing to warn about.
         let under = self.builtin.layers().len();
-        let page_layer = |index: usize| index.checked_sub(under);
-        theme
-            .warnings()
-            .iter()
-            .map(|warning| ThemeWarning {
-                layer: layer_of(warning).and_then(page_layer),
+        let raw = theme.warnings();
+        let mut out = Vec::with_capacity(raw.len());
+        for warning in raw {
+            out.push(ThemeWarning {
+                layer: layer_of(warning).and_then(|index| index.checked_sub(under)),
                 token: token_of(warning),
                 message: message(warning),
-            })
-            .collect()
+            });
+        }
+        out
     }
 }
 
