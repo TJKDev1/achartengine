@@ -3,12 +3,15 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use achart_abi::Settings;
 use achart_draw::theme::{BuiltIn, FileError, Layer, Mode, Modes, Theme, ThemeFile};
 
-use super::Appearance;
+use super::list::ThemeOrigin;
+use super::{Appearance, ModeSetting};
 use crate::settings::read_at_most;
 use crate::storage::names_a_plugin;
 
@@ -27,12 +30,49 @@ pub const MAX_BASES: usize = 16;
 /// The most overlays the stack takes. The rest are left out and reported.
 pub const MAX_OVERLAYS: usize = 16;
 
+/// A folder of theme files the app ships, and which one is its default.
+///
+/// Bundled themes live in their own folder, apart from the user's [`ThemeFiles::themes`], so
+/// restoring defaults or upgrading the app never touches the user's themes. Bundled themes and
+/// overlays may set the host-only tokens `color.live` and `color.paper` (ADR 0061).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundledThemes {
+    /// The folder of bundled theme files, each `<name>.toml`.
+    pub folder: PathBuf,
+    /// The name of the bundled theme the app starts with and restores to, or `None` to keep the
+    /// engine's built-in `default` theme as the default.
+    pub default: Option<String>,
+}
+
+impl BundledThemes {
+    /// Bundled themes in `folder`, keeping the engine's built-in `default` theme as the default.
+    #[must_use]
+    pub fn new(folder: impl Into<PathBuf>) -> Self {
+        Self {
+            folder: folder.into(),
+            default: None,
+        }
+    }
+
+    /// Bundled themes in `folder`, with `default` as the app's default theme.
+    #[must_use]
+    pub fn with_default(folder: impl Into<PathBuf>, default: impl Into<String>) -> Self {
+        Self {
+            folder: folder.into(),
+            default: Some(default.into()),
+        }
+    }
+}
+
 /// Where the theme files are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThemeFiles {
-    /// The folder of theme files, each `<name>.toml`, such as [`THEMES_FOLDER`] beside the
-    /// preferences file.
+    /// The folder of theme files the user added, each `<name>.toml`, such as [`THEMES_FOLDER`]
+    /// beside the preferences file. Kept apart from [`bundled`](Self::bundled) so restoring
+    /// defaults never touches the user's themes.
     pub themes: PathBuf,
+    /// The app's bundled themes folder and default theme, or `None` if the app ships none.
+    pub bundled: Option<BundledThemes>,
     /// The user's changes, such as [`THEME_FILE`] beside the preferences file.
     pub user: PathBuf,
     /// The open workspace's changes, [`THEME_FILE`] in its folder, or `None` with no workspace.
@@ -41,14 +81,69 @@ pub struct ThemeFiles {
 
 impl ThemeFiles {
     /// The theme files beside the preferences file at `preferences`, and those of the workspace
-    /// in the folder `workspace` if one is open.
+    /// in the folder `workspace` if one is open, with no bundled themes.
     #[must_use]
     pub fn beside(preferences: &Path, workspace: Option<&Path>) -> Self {
         let folder = preferences.parent().unwrap_or_else(|| Path::new(""));
         Self {
             themes: folder.join(THEMES_FOLDER),
+            bundled: None,
             user: folder.join(THEME_FILE),
             workspace: workspace.map(|workspace| workspace.join(THEME_FILE)),
+        }
+    }
+
+    /// These theme files with `bundled` as the app's bundled themes folder and default theme.
+    #[must_use]
+    pub fn with_bundled(mut self, bundled: BundledThemes) -> Self {
+        self.bundled = Some(bundled);
+        self
+    }
+
+    /// The name of the theme the app defaults to: the bundled default if one was named, or
+    /// `default`, the engine's built-in base.
+    #[must_use]
+    pub fn default_theme(&self) -> &str {
+        self.bundled
+            .as_ref()
+            .and_then(|bundled| bundled.default.as_deref())
+            .unwrap_or(BuiltIn::Default.name())
+    }
+
+    /// The default appearance for these theme files: [`default_theme`](Self::default_theme) in
+    /// the operating system's mode, with no overlays.
+    #[must_use]
+    pub fn default_appearance(&self) -> Appearance {
+        Appearance {
+            theme: self.default_theme().to_owned(),
+            overlays: Vec::new(),
+            mode: ModeSetting::System,
+        }
+    }
+
+    /// The appearance `settings` hold, resolving `default` (including an omitted or pre-ADR-0060
+    /// theme) to [`default_theme`](Self::default_theme).
+    #[must_use]
+    pub fn appearance(&self, settings: &Settings) -> Appearance {
+        let mut appearance = Appearance::from_settings(settings);
+        if appearance.theme == BuiltIn::Default.name() {
+            self.default_theme().clone_into(&mut appearance.theme);
+        }
+        appearance
+    }
+
+    /// Removes the user's changes file (`theme.toml`) if it exists, leaving the user's themes in
+    /// [`themes`](Self::themes), any [`bundled`](Self::bundled) folder and any workspace file
+    /// untouched. Succeeds when there is no changes file to remove.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error if the changes file exists and can't be removed.
+    pub fn clear_user_changes(&self) -> io::Result<()> {
+        match fs::remove_file(&self.user) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
         }
     }
 }
@@ -83,13 +178,21 @@ pub struct ThemeStack {
 impl ThemeStack {
     /// The stack for `appearance`, reading the theme files in `files`.
     ///
-    /// The chosen theme's chain is read top down, following each file's `base`, and stops at
-    /// a built-in theme, at the first base that can't be read or that the chain has already read,
-    /// or after [`MAX_BASES`] bases; the theme the chain stopped at lies on the engine's base. A
-    /// theme's `modes` fix the mode, and a theme without `modes` takes its base's. The overlays,
-    /// the user's changes and the workspace's are layers alone: their `base` and `modes` are
-    /// ignored. A missing user or workspace file is no problem, as the user has made no changes,
-    /// and a workspace in the folder of the preferences shares the user's file, which is read once.
+    /// When `files.bundled` names a default theme, choosing `default` resolves to that bundled
+    /// theme; if it is missing or unreadable, the problem is reported and the stack falls back to
+    /// the engine's built-in base. When both `files.bundled` and `files.themes` hold a file with
+    /// the same name, the bundled file wins. Layers read from `files.bundled` are trusted to set
+    /// the host-only tokens `color.live` and `color.paper` (ADR 0061), and a bundled theme's base
+    /// chain reads only built-in and bundled themes.
+    ///
+    /// The chosen theme's chain is read top down, following each file's `base` (where `base =
+    /// "default"` always names the engine's built-in base), and stops at a built-in theme, at the
+    /// first base that can't be read or that the chain has already read, or after [`MAX_BASES`]
+    /// bases; the theme the chain stopped at lies on the engine's base. A theme's `modes` fix the
+    /// mode, and a theme without `modes` takes its base's. The overlays, the user's changes and
+    /// the workspace's are layers alone: their `base` and `modes` are ignored. A missing user or
+    /// workspace file is no problem, as the user has made no changes, and a workspace in the
+    /// folder of the preferences shares the user's file, which is read once.
     #[must_use]
     pub fn build(appearance: &Appearance, files: &ThemeFiles, options: ThemeOptions) -> Self {
         let chosen = appearance.mode.mode(options.system_mode);
@@ -105,7 +208,8 @@ impl ThemeStack {
             }
             return stack;
         }
-        let (builtin, chain) = stack.read_chain(&appearance.theme, &files.themes);
+        let (start, scope) = start_theme(&appearance.theme, files);
+        let (builtin, chain) = stack.read_chain(start, files, scope);
         let fixed = chain.iter().find_map(|file| file.modes).map_or_else(
             || builtin.only_mode(),
             |modes| match modes {
@@ -125,7 +229,8 @@ impl ThemeStack {
                 stack.report(source, FileProblem::TooManyOverlays);
             } else if is_color_blind(name) {
                 stack.layers.push(Layer::color_blind());
-            } else if let Some(file) = stack.read_named(source, name, &files.themes) {
+            } else if let Some((file, _origin)) = stack.read_named(source, name, files, Scope::Any)
+            {
                 stack.layers.push(file.layer);
             }
         }
@@ -177,8 +282,14 @@ impl ThemeStack {
     }
 
     /// Reads the chain of themes from `name` down, and returns the built-in theme it ends on and
-    /// the files, the chosen theme first.
-    fn read_chain(&mut self, name: &str, themes: &Path) -> (BuiltIn, Vec<ThemeFile>) {
+    /// the files, the chosen theme first. Once a layer comes from `files.bundled`, the rest of
+    /// its chain reads only built-in and bundled themes.
+    fn read_chain(
+        &mut self,
+        name: &str,
+        files: &ThemeFiles,
+        mut scope: Scope,
+    ) -> (BuiltIn, Vec<ThemeFile>) {
         let mut chain: Vec<ThemeFile> = Vec::new();
         let mut seen = BTreeSet::new();
         let mut name = name.to_owned();
@@ -195,9 +306,13 @@ impl ThemeStack {
                 self.report(source, FileProblem::Repeated);
                 break;
             }
-            let Some(file) = self.read_named(source, &name, themes) else {
+            let Some((file, origin)) = self.read_named(source, &name, files, scope) else {
                 break;
             };
+            match origin {
+                ThemeOrigin::Bundled => scope = Scope::BundledOnly,
+                ThemeOrigin::User | ThemeOrigin::Plugin(_) => {}
+            }
             name = file
                 .base
                 .clone()
@@ -207,16 +322,51 @@ impl ThemeStack {
         (BuiltIn::Default, chain)
     }
 
-    /// Reads the theme file called `name` in `themes`, or reports why it couldn't.
-    fn read_named(&mut self, source: ThemeSource, name: &str, themes: &Path) -> Option<ThemeFile> {
-        if BuiltIn::from_name(name).is_some() || !names_a_plugin(name) {
+    /// Reads the theme file called `name` from `files.bundled` first and, when `scope` allows,
+    /// `files.themes`, or reports why it couldn't. Bundled files are trusted to set host-only
+    /// tokens (ADR 0061); a broken bundled file stops the lookup rather than falling back to an
+    /// untrusted user file of the same name.
+    fn read_named(
+        &mut self,
+        source: ThemeSource,
+        name: &str,
+        files: &ThemeFiles,
+        scope: Scope,
+    ) -> Option<(ThemeFile, ThemeOrigin)> {
+        if !valid_theme_name(name) {
             self.report(source, FileProblem::BadName);
             return None;
         }
-        let path = themes.join(format!("{name}.toml"));
-        read(&path, name)
-            .map_err(|problem| self.report(source, problem))
-            .ok()
+        let file_name = format!("{name}.toml");
+        if let Some(bundled) = &files.bundled {
+            match read(&bundled.folder.join(&file_name), name) {
+                Ok(mut file) => {
+                    file.layer.trusted = ThemeOrigin::Bundled.is_trusted();
+                    return Some((file, ThemeOrigin::Bundled));
+                }
+                Err(FileProblem::Missing) => {}
+                Err(problem) => {
+                    self.report(source, problem);
+                    return None;
+                }
+            }
+        }
+        match scope {
+            Scope::BundledOnly => {
+                self.report(source, FileProblem::Missing);
+                None
+            }
+            Scope::Any => match read(&files.themes.join(file_name), name) {
+                Ok(mut file) => {
+                    file.layer.trusted = ThemeOrigin::User.is_trusted();
+                    Some((file, ThemeOrigin::User))
+                }
+                Err(problem) => {
+                    self.report(source, problem);
+                    None
+                }
+            },
+        }
     }
 
     /// Puts the layer in the file at `path` on top, named `name`, unless there's no such file.
@@ -238,9 +388,40 @@ impl ThemeStack {
     }
 }
 
-/// Whether `a` and `b` name one file, such as `data/./theme.toml` and `data/theme.toml`. Paths
-/// that can't be resolved, as when a file is missing, are compared as they are written.
-fn same_file(a: &Path, b: &Path) -> bool {
+/// Which folders a theme lookup may read from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    /// Bundled themes first, then user themes.
+    Any,
+    /// Built-in and bundled themes alone, never the user folder.
+    BundledOnly,
+}
+
+/// The theme name to start the chain at for `chosen`, and which folders it may come from.
+fn start_theme<'a>(chosen: &'a str, files: &'a ThemeFiles) -> (&'a str, Scope) {
+    let Some(default) = files
+        .bundled
+        .as_ref()
+        .and_then(|bundled| bundled.default.as_deref())
+    else {
+        return (chosen, Scope::Any);
+    };
+    if chosen == BuiltIn::Default.name() || chosen == default {
+        (default, Scope::BundledOnly)
+    } else {
+        (chosen, Scope::Any)
+    }
+}
+
+/// Whether `name` may name a theme file: a plugin id safe on every platform, and not one of the
+/// engine's [`BuiltIn`] names.
+pub(super) fn valid_theme_name(name: &str) -> bool {
+    BuiltIn::from_name(name).is_none() && names_a_plugin(name)
+}
+
+/// Whether `a` and `b` name one file or folder, such as `data/./theme.toml` and `data/theme.toml`.
+/// Paths that can't be resolved, as when a path is missing, are compared as they are written.
+pub(super) fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         (Err(_), _) | (_, Err(_)) => a == b,
@@ -254,7 +435,7 @@ fn is_color_blind(name: &str) -> bool {
 
 /// The theme file at `path`, read into a layer called `name`, at most
 /// [`ThemeFile::MAX_SIZE`] bytes of it.
-fn read(path: &Path, name: &str) -> Result<ThemeFile, FileProblem> {
+pub(super) fn read(path: &Path, name: &str) -> Result<ThemeFile, FileProblem> {
     let limit = u64::try_from(ThemeFile::MAX_SIZE).unwrap_or(u64::MAX);
     let bytes = match read_at_most(path, limit) {
         Ok(Some(bytes)) => bytes,

@@ -1,8 +1,12 @@
+use std::fs;
+use std::path::Path;
+
 use achart_abi::settings_schema::ToSchema;
 use achart_abi::settings_schema::check_static;
-use achart_host::settings_schema::{FieldKind, StaticSettingsSchema};
+use achart_host::settings_schema::{FieldKind, StaticField, StaticGroup, StaticSettingsSchema};
 
 use super::*;
+use crate::tests::empty_folder;
 
 fn appearance(theme: &str, overlays: &[&str], mode: ModeSetting) -> Appearance {
     Appearance {
@@ -168,4 +172,165 @@ fn the_mode_setting_picks_the_mode() {
         assert_eq!(ModeSetting::from_name(mode.name()), Some(mode));
     }
     assert_eq!(ModeSetting::from_name("Light"), None);
+}
+
+#[test]
+fn appearance_fields_let_an_app_name_its_default_theme() {
+    const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
+    const CUSTOM_GROUP: StaticGroup = StaticGroup {
+        label: "Appearance",
+        fields: &CUSTOM_FIELDS,
+    };
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[CUSTOM_GROUP],
+    };
+    assert_eq!(check_static(&SCHEMA), Ok(()), "custom schema is valid");
+    let schema = SCHEMA.to_schema();
+    assert_eq!(
+        schema.field(THEME_SETTING).map(|field| field.kind.clone()),
+        Some(FieldKind::Text {
+            default: "achart".to_owned(),
+        }),
+        "theme field defaults to the app's bundled theme"
+    );
+    assert_eq!(
+        Appearance::from_settings(&schema.defaults()),
+        appearance("achart", &[], ModeSetting::System),
+        "defaults resolve to the app's bundled theme"
+    );
+}
+
+#[test]
+fn appearance_reset_clears_only_appearance_settings() {
+    const OTHER: StaticGroup = StaticGroup {
+        label: "General",
+        fields: &[StaticField::bool("grid", "Grid", false)],
+    };
+    const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
+    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup {
+        label: "Appearance",
+        fields: &CUSTOM_FIELDS,
+    };
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+        groups: &[CUSTOM_APPEARANCE, OTHER],
+    };
+    let schema = SCHEMA.to_schema();
+    let folder = empty_folder("appearance-reset");
+    let path = folder.join("preferences.toml");
+    let mut preferences = Preferences::open(&path).unwrap();
+
+    // Resetting when nothing is saved writes no file.
+    Appearance::reset(&mut preferences).unwrap();
+    assert!(
+        !path.exists(),
+        "resetting unsaved preferences writes no file"
+    );
+
+    preferences.set_app_value(&schema, "grid", true).unwrap();
+    preferences
+        .set_app_value(&schema, THEME_SETTING, "stone")
+        .unwrap();
+    preferences
+        .set_app_value(&schema, OVERLAYS_SETTING, "red-up")
+        .unwrap();
+    preferences
+        .set_app_value(&schema, MODE_SETTING, "dark")
+        .unwrap();
+
+    Appearance::reset(&mut preferences).unwrap();
+    let reopened = Preferences::open(&path).unwrap();
+    let app = reopened.app(&schema);
+    assert_eq!(
+        Appearance::from_settings(&app),
+        appearance("achart", &[], ModeSetting::System),
+        "appearance falls back to the schema's bundled default"
+    );
+    assert_eq!(
+        app.bool("grid"),
+        Ok(true),
+        "unrelated app settings stay untouched"
+    );
+
+    // Resetting again after clearing is a no-op.
+    Appearance::reset(&mut preferences).unwrap();
+
+    // Resetting when only one of the three appearance settings is saved still clears it.
+    preferences
+        .set_app_value(&schema, THEME_SETTING, "stone")
+        .unwrap();
+    Appearance::reset(&mut preferences).unwrap();
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(
+        Appearance::from_settings(&reopened.app(&schema)),
+        appearance("achart", &[], ModeSetting::System),
+        "single saved appearance setting is cleared"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn theme_files_resolves_default_appearance_from_settings() {
+    let base_files = ThemeFiles::beside(Path::new("data/preferences.toml"), None);
+    assert_eq!(
+        base_files.default_theme(),
+        "default",
+        "no bundled folder defaults to engine default"
+    );
+    assert_eq!(
+        base_files.default_appearance(),
+        appearance("default", &[], ModeSetting::System),
+        "default appearance with no bundled folder"
+    );
+
+    let no_default = base_files
+        .clone()
+        .with_bundled(BundledThemes::new("assets/themes"));
+    assert_eq!(
+        no_default.default_theme(),
+        "default",
+        "bundled folder with no named default keeps engine default"
+    );
+
+    let files = base_files.with_bundled(BundledThemes::with_default("assets/themes", "achart"));
+    assert_eq!(
+        files.default_theme(),
+        "achart",
+        "named bundled default wins"
+    );
+    assert_eq!(
+        files.default_appearance(),
+        appearance("achart", &[], ModeSetting::System),
+        "default appearance uses the bundled default"
+    );
+
+    assert_eq!(
+        files.appearance(&Settings::new()),
+        appearance("achart", &[], ModeSetting::System),
+        "empty settings resolve to the bundled default"
+    );
+    assert_eq!(
+        files.appearance(&Settings::new().with(THEME_SETTING, "default")),
+        appearance("achart", &[], ModeSetting::System),
+        "saved `default` resolves to the bundled default"
+    );
+    assert_eq!(
+        files.appearance(&Settings::new().with(THEME_SETTING, "dark")),
+        appearance("achart", &[], ModeSetting::Dark),
+        "migrated pre-ADR-0060 `dark` resolves to bundled default in dark mode"
+    );
+    assert_eq!(
+        files.appearance(&Settings::new().with(THEME_SETTING, "color-blind")),
+        appearance("achart", &["color-blind"], ModeSetting::Light),
+        "migrated pre-ADR-0060 `color-blind` resolves to bundled default with overlay"
+    );
+    assert_eq!(
+        files.appearance(
+            &Settings::new()
+                .with(THEME_SETTING, "stone")
+                .with(OVERLAYS_SETTING, "red-up")
+                .with(MODE_SETTING, "light"),
+        ),
+        appearance("stone", &["red-up"], ModeSetting::Light),
+        "an explicit theme choice stays as picked"
+    );
 }

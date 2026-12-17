@@ -1,11 +1,15 @@
 use std::fs;
 
 use achart_draw::Color;
-use achart_draw::theme::{ColorToken, Knob, MotionToken, Problem, Resolved, Token, Value};
+use achart_draw::theme::{
+    ColorToken, Knob, MotionToken, Problem, Reason, Resolved, Token, Value, Warning,
+};
 
 use super::*;
-use crate::ModeSetting;
 use crate::tests::empty_folder;
+use crate::{APPEARANCE, ModeSetting, Preferences, appearance_fields};
+use achart_abi::settings_schema::ToSchema;
+use achart_host::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
 
 /// A preferences folder for one test, with a theme file for each of `themes`, by name.
 fn folder(test: &str, themes: &[(&str, &str)]) -> (PathBuf, ThemeFiles) {
@@ -503,17 +507,39 @@ fn theme_files_lie_beside_the_preferences_and_in_the_workspace() {
         ThemeFiles::beside(&preferences, Some(workspace)),
         ThemeFiles {
             themes: Path::new("data").join("themes"),
+            bundled: None,
             user: Path::new("data").join("theme.toml"),
             workspace: Some(workspace.join("theme.toml")),
-        }
+        },
+        "beside preferences with workspace"
     );
     assert_eq!(
         ThemeFiles::beside(Path::new("preferences.toml"), None),
         ThemeFiles {
             themes: PathBuf::from("themes"),
+            bundled: None,
             user: PathBuf::from("theme.toml"),
             workspace: None,
-        }
+        },
+        "beside preferences without workspace"
+    );
+    let with_bundled = ThemeFiles::beside(&preferences, None)
+        .with_bundled(BundledThemes::with_default("assets/themes", "achart"));
+    assert_eq!(
+        with_bundled.bundled,
+        Some(BundledThemes {
+            folder: PathBuf::from("assets/themes"),
+            default: Some("achart".to_owned()),
+        }),
+        "with_bundled attaches folder and default"
+    );
+    assert_eq!(
+        BundledThemes::new("assets/themes"),
+        BundledThemes {
+            folder: PathBuf::from("assets/themes"),
+            default: None,
+        },
+        "BundledThemes::new leaves default unset"
     );
 }
 
@@ -603,4 +629,563 @@ fn only_the_users_changes_and_built_in_layers_are_trusted() {
         [false, true, true, false],
         "the color-blind layer and the user's changes may set the live and paper marks"
     );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// A preferences folder with both bundled and user theme files.
+fn folder_with_bundled(
+    test: &str,
+    bundled: &[(&str, &str)],
+    default: Option<&str>,
+    user: &[(&str, &str)],
+) -> (PathBuf, ThemeFiles) {
+    let root = empty_folder(test);
+    let bundled_dir = root.join("bundled");
+    fs::create_dir_all(&bundled_dir).unwrap();
+    for (name, text) in bundled {
+        fs::write(bundled_dir.join(format!("{name}.toml")), text).unwrap();
+    }
+    let user_data = root.join("data");
+    let mut files = ThemeFiles::beside(&user_data.join("preferences.toml"), None);
+    fs::create_dir_all(&files.themes).unwrap();
+    for (name, text) in user {
+        fs::write(files.themes.join(format!("{name}.toml")), text).unwrap();
+    }
+    files.bundled = Some(match default {
+        Some(name) => BundledThemes::with_default(bundled_dir, name),
+        None => BundledThemes::new(bundled_dir),
+    });
+    (root, files)
+}
+
+#[test]
+fn bundled_default_theme_loads_and_follows_its_bundled_chain() {
+    let (root, files) = folder_with_bundled(
+        "theme-bundled-default",
+        &[
+            (
+                "graphite",
+                "base = \"default\"\ncolor.up = \"#102030\"\ncolor.down = \"#302010\"",
+            ),
+            ("achart", "base = \"graphite\"\ncolor.up = \"#114477\""),
+            (
+                "low-light",
+                "base = \"graphite\"\nmodes = \"dark\"\ncolor.up = \"#223344\"",
+            ),
+        ],
+        Some("achart"),
+        &[],
+    );
+    for chosen in ["default", "achart"] {
+        let stack = ThemeStack::build(
+            &appearance(chosen, &[], ModeSetting::Light),
+            &files,
+            options(Mode::Dark),
+        );
+        assert_eq!(
+            names(&stack),
+            ["graphite", "achart"],
+            "{chosen}: bundled base then bundled default"
+        );
+        assert_eq!(stack.mode(), Mode::Light, "{chosen}: user mode kept");
+        assert_eq!(stack.problems(), [], "{chosen}: no problems");
+        let built = stack.theme();
+        assert_eq!(
+            up(&built),
+            Color::rgb(0x11, 0x44, 0x77),
+            "{chosen}: achart overrides up"
+        );
+        assert_eq!(
+            built.color(ColorToken::Down),
+            Color::rgb(0x30, 0x20, 0x10),
+            "{chosen}: graphite supplies down"
+        );
+    }
+
+    let low_light = ThemeStack::build(
+        &appearance("low-light", &[], ModeSetting::Light),
+        &files,
+        options(Mode::Light),
+    );
+    assert_eq!(
+        names(&low_light),
+        ["graphite", "low-light"],
+        "another bundled theme can be chosen by name"
+    );
+    assert_eq!(
+        low_light.mode(),
+        Mode::Dark,
+        "bundled theme's modes fix the mode"
+    );
+    assert_eq!(low_light.problems(), [], "no problems for low-light");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn safe_mode_leaves_out_bundled_themes() {
+    let (root, files) = folder_with_bundled(
+        "theme-bundled-safe",
+        &[("achart", "modes = \"dark\"\ncolor.up = \"#114477\"")],
+        Some("achart"),
+        &[],
+    );
+    let safe = ThemeOptions {
+        system_mode: Mode::Light,
+        safe_mode: true,
+        ..ThemeOptions::default()
+    };
+    let in_safe = ThemeStack::build(
+        &appearance("default", &["color-blind"], ModeSetting::System),
+        &files,
+        safe,
+    );
+    assert_eq!(
+        in_safe.layers(),
+        [Layer::color_blind()],
+        "safe mode skips bundled default"
+    );
+    assert_eq!(in_safe.mode(), Mode::Light, "safe mode keeps user mode");
+    assert_eq!(in_safe.problems(), [], "safe mode reports no problem");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bundled_folder_without_default_keeps_engine_default() {
+    let (root, files) = folder_with_bundled(
+        "theme-bundled-no-default",
+        &[("stone", "color.up = \"#123456\"")],
+        None,
+        &[],
+    );
+    let default_stack = ThemeStack::build(
+        &appearance("default", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        default_stack.layers(),
+        [],
+        "engine default stays the default when no bundled default is named"
+    );
+    assert_eq!(default_stack.problems(), [], "no problems on default");
+
+    let stone = ThemeStack::build(
+        &appearance("stone", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        names(&stone),
+        ["stone"],
+        "bundled theme still loads by name"
+    );
+    assert_eq!(
+        up(&stone.theme()),
+        Color::rgb(0x12, 0x34, 0x56),
+        "bundled stone color applied"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bundled_default_can_name_a_built_in_theme() {
+    let (root, mut files) = folder_with_bundled("theme-bundled-builtin-default", &[], None, &[]);
+    let bundled_dir = files.bundled.as_ref().unwrap().folder.clone();
+    for (default_name, expected_mode, expected_layers) in [
+        ("default", Mode::Light, 0),
+        ("dark", Mode::Dark, 0),
+        ("color-blind", Mode::Light, 1),
+    ] {
+        files.bundled = Some(BundledThemes::with_default(&bundled_dir, default_name));
+        let stack = ThemeStack::build(
+            &appearance("default", &[], ModeSetting::Light),
+            &files,
+            options(Mode::Light),
+        );
+        assert_eq!(
+            stack.mode(),
+            expected_mode,
+            "built-in default {default_name} mode"
+        );
+        assert_eq!(
+            stack.layers().len(),
+            expected_layers,
+            "built-in default {default_name} layers"
+        );
+        assert_eq!(
+            stack.problems(),
+            [],
+            "built-in default {default_name} has no problems"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn missing_or_invalid_bundled_default_falls_back_to_engine_base() {
+    let (root, mut files) = folder_with_bundled(
+        "theme-bundled-bad-default",
+        &[("broken", "color.up = #000000")],
+        Some("missing"),
+        &[("missing", "color.up = \"#ff0000\"")],
+    );
+    let bundled_dir = files.bundled.as_ref().unwrap().folder.clone();
+
+    for chosen in ["default", "missing"] {
+        let stack = ThemeStack::build(
+            &appearance(chosen, &[], ModeSetting::Dark),
+            &files,
+            options(Mode::Dark),
+        );
+        assert_eq!(
+            stack.layers(),
+            [],
+            "{chosen}: falls back to engine base rather than user file"
+        );
+        assert_eq!(
+            stack.problems(),
+            [problem(theme("missing"), FileProblem::Missing)],
+            "{chosen}: reports missing bundled default"
+        );
+    }
+
+    files.bundled = Some(BundledThemes::with_default(&bundled_dir, "broken"));
+    let broken = ThemeStack::build(
+        &appearance("default", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(broken.layers(), [], "broken default falls back to base");
+    let [
+        ThemeProblem {
+            source,
+            problem: FileProblem::Invalid(_),
+        },
+    ] = broken.problems()
+    else {
+        panic!("expected one invalid problem, got {:?}", broken.problems());
+    };
+    assert_eq!(source, &theme("broken"), "problem names broken default");
+
+    for bad_name in ["", "../escape", "BadName"] {
+        files.bundled = Some(BundledThemes::with_default(&bundled_dir, bad_name));
+        let bad = ThemeStack::build(
+            &appearance("default", &[], ModeSetting::Dark),
+            &files,
+            options(Mode::Dark),
+        );
+        assert_eq!(bad.layers(), [], "{bad_name:?}: falls back to engine base");
+        assert_eq!(
+            bad.problems(),
+            [problem(theme(bad_name), FileProblem::BadName)],
+            "{bad_name:?}: reports BadName"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn missing_bundled_folder_still_allows_user_themes() {
+    let root = empty_folder("theme-bundled-missing-dir");
+    let files = ThemeFiles::beside(&root.join("data/preferences.toml"), None).with_bundled(
+        BundledThemes::with_default(root.join("does-not-exist"), "achart"),
+    );
+    fs::create_dir_all(&files.themes).unwrap();
+    fs::write(
+        files.themes.join("user-only.toml"),
+        "color.up = \"#00aa55\"",
+    )
+    .unwrap();
+
+    let default_stack = ThemeStack::build(
+        &appearance("default", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        default_stack.problems(),
+        [problem(theme("achart"), FileProblem::Missing)],
+        "missing bundled folder reports missing default cleanly"
+    );
+
+    let user_theme = ThemeStack::build(
+        &appearance("user-only", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        names(&user_theme),
+        ["user-only"],
+        "user theme still loads when bundled folder is missing"
+    );
+    assert_eq!(
+        user_theme.problems(),
+        [],
+        "no error for missing bundled folder"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn bundled_themes_beat_user_themes_and_never_fall_back_to_user_folder() {
+    let (root, files) = folder_with_bundled(
+        "theme-bundled-precedence",
+        &[
+            ("graphite", "color.down = \"#112233\""),
+            ("stone", "base = \"graphite\"\ncolor.up = \"#010203\""),
+            ("broken", "color.up = #bad"),
+            ("orphan", "base = \"user-base\"\ncolor.up = \"#445566\""),
+        ],
+        Some("stone"),
+        &[
+            ("stone", "color.up = \"#ffffff\""),
+            ("broken", "color.up = \"#00ff00\""),
+            ("user-base", "color.down = \"#998877\""),
+        ],
+    );
+    let build = |name| {
+        ThemeStack::build(
+            &appearance(name, &[], ModeSetting::Dark),
+            &files,
+            options(Mode::Dark),
+        )
+    };
+
+    let stone = build("stone");
+    assert_eq!(names(&stone), ["graphite", "stone"], "bundled stone chain");
+    assert_eq!(
+        up(&stone.theme()),
+        Color::rgb(1, 2, 3),
+        "bundled stone color wins over user stone"
+    );
+
+    let broken = build("broken");
+    assert_eq!(
+        broken.layers(),
+        [],
+        "broken bundled file must not fall back to user file"
+    );
+    assert!(
+        matches!(
+            broken.problems(),
+            [ThemeProblem { source, problem: FileProblem::Invalid(_) }]
+                if source == &theme("broken")
+        ),
+        "reports bundled parse error: {:?}",
+        broken.problems()
+    );
+
+    let orphan = build("orphan");
+    assert_eq!(
+        names(&orphan),
+        ["orphan"],
+        "bundled theme does not load a base from the user folder"
+    );
+    assert_eq!(
+        orphan.problems(),
+        [problem(theme("user-base"), FileProblem::Missing)],
+        "missing bundled base is reported"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn user_themes_can_build_on_bundled_themes_and_overlays_prefer_bundled() {
+    let (root, files) = folder_with_bundled(
+        "theme-user-on-bundled",
+        &[
+            ("graphite", "color.down = \"#112233\""),
+            ("stone", "base = \"graphite\"\ncolor.up = \"#010203\""),
+            ("red-up", "color.up = \"#cc0000\""),
+        ],
+        Some("stone"),
+        &[
+            ("my-stone", "base = \"stone\"\ncolor.accent = \"#abcdef\""),
+            ("red-up", "color.up = \"#0000cc\""),
+            ("user-overlay", "color.down = \"#556677\""),
+        ],
+    );
+
+    let my_stone = ThemeStack::build(
+        &appearance("my-stone", &["red-up", "user-overlay"], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    );
+    assert_eq!(
+        names(&my_stone),
+        ["graphite", "stone", "my-stone", "red-up", "user-overlay"],
+        "user theme on bundled chain, plus bundled and user overlays"
+    );
+    assert_eq!(my_stone.problems(), [], "no problems");
+    assert_eq!(
+        up(&my_stone.theme()),
+        Color::rgb(0xcc, 0, 0),
+        "bundled overlay wins over user overlay of same name"
+    );
+    let trusted: Vec<bool> = my_stone
+        .layers()
+        .iter()
+        .map(|layer| layer.trusted)
+        .collect();
+    assert_eq!(
+        trusted,
+        [true, true, false, true, false],
+        "bundled base, theme and overlay are trusted; user theme and overlay aren't"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn has_untrusted_warning(theme: &Theme, token: Token) -> bool {
+    theme.warnings().iter().any(|warning| {
+        matches!(
+            warning,
+            Warning::Dropped {
+                token: dropped,
+                reason: Reason::Untrusted,
+                ..
+            } if *dropped == token
+        )
+    })
+}
+
+#[test]
+fn bundled_themes_and_overlays_may_set_host_only_marks() {
+    let live = "oklch(0.77 0.16 230)";
+    let (root, files) = folder_with_bundled(
+        "theme-bundled-marks",
+        &[
+            ("achart", &format!("color.live = \"{live}\"")),
+            ("mark-ov", &format!("color.live = \"{live}\"")),
+        ],
+        Some("achart"),
+        &[("gallery", &format!("color.live = \"{live}\""))],
+    );
+    let live_token = Token::Color(ColorToken::Live);
+
+    let bundled_theme = ThemeStack::build(
+        &appearance("default", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    )
+    .theme();
+    assert!(
+        !has_untrusted_warning(&bundled_theme, live_token),
+        "bundled theme is trusted to set color.live: {:?}",
+        bundled_theme.warnings()
+    );
+
+    let bundled_overlay = ThemeStack::build(
+        &appearance("dark", &["mark-ov"], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    )
+    .theme();
+    assert!(
+        !has_untrusted_warning(&bundled_overlay, live_token),
+        "bundled overlay is trusted to set color.live: {:?}",
+        bundled_overlay.warnings()
+    );
+
+    let gallery_theme = ThemeStack::build(
+        &appearance("gallery", &[], ModeSetting::Dark),
+        &files,
+        options(Mode::Dark),
+    )
+    .theme();
+    assert!(
+        has_untrusted_warning(&gallery_theme, live_token),
+        "user/gallery theme is untrusted and its color.live is dropped: {:?}",
+        gallery_theme.warnings()
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn custom_appearance_schema() -> achart_host::settings_schema::SettingsSchema {
+    const CUSTOM_FIELDS: [StaticField; 3] = appearance_fields("achart");
+    const CUSTOM_APPEARANCE: StaticGroup = StaticGroup {
+        label: "Appearance",
+        fields: &CUSTOM_FIELDS,
+    };
+    StaticSettingsSchema {
+        groups: &[CUSTOM_APPEARANCE],
+    }
+    .to_schema()
+}
+
+#[test]
+fn restore_defaults_never_touches_user_or_bundled_themes() {
+    let custom_schema = custom_appearance_schema();
+    let default_schema = StaticSettingsSchema {
+        groups: &[APPEARANCE],
+    }
+    .to_schema();
+
+    let (root, mut files) = folder_with_bundled(
+        "theme-restore-defaults",
+        &[("achart", "color.up = \"#112233\"")],
+        Some("achart"),
+        &[("midnight", "color.up = \"#998877\"")],
+    );
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    files.workspace = Some(workspace.join(THEME_FILE));
+    fs::write(workspace.join(THEME_FILE), "color.down = \"#445566\"").unwrap();
+
+    let mut preferences = Preferences::open(root.join("data/preferences.toml")).unwrap();
+    for (key, value) in [
+        (crate::THEME_SETTING, "midnight"),
+        (crate::OVERLAYS_SETTING, "color-blind"),
+        (crate::MODE_SETTING, "dark"),
+    ] {
+        preferences
+            .set_app_value(&custom_schema, key, value)
+            .unwrap();
+    }
+    fs::write(&files.user, "color.up = \"#ff00ff\"").unwrap();
+
+    Appearance::reset(&mut preferences).unwrap();
+    files.clear_user_changes().unwrap();
+    files.clear_user_changes().unwrap();
+
+    for schema in [&custom_schema, &default_schema] {
+        let restored = files.appearance(&preferences.app(schema));
+        assert_eq!(restored, files.default_appearance(), "restored appearance");
+        let after = ThemeStack::build(&restored, &files, options(Mode::Light));
+        assert_eq!(
+            names(&after),
+            ["achart", "This workspace"],
+            "restored stack uses bundled default without user tweaks"
+        );
+        assert_eq!(up(&after.theme()), Color::rgb(0x11, 0x22, 0x33), "bundled");
+    }
+
+    let listed: Vec<_> = files
+        .list()
+        .themes
+        .into_iter()
+        .map(|entry| (entry.name, entry.origin))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("achart".to_owned(), ThemeOrigin::Bundled),
+            ("midnight".to_owned(), ThemeOrigin::User),
+        ],
+        "both bundled and user themes remain listed after restore"
+    );
+    assert!(workspace.join(THEME_FILE).exists(), "workspace untouched");
+    assert!(!files.user.exists(), "user changes file was removed");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn clear_user_changes_reports_errors_other_than_missing() {
+    let root = empty_folder("theme-clear-changes-err");
+    let files = ThemeFiles::beside(&root.join("preferences.toml"), None);
+    fs::create_dir_all(&files.user).unwrap();
+    assert!(
+        files.clear_user_changes().is_err(),
+        "removing a directory as the user changes file returns an error"
+    );
+    fs::remove_dir_all(root).unwrap();
 }
