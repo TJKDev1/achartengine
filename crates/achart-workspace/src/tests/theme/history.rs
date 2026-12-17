@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use achart_core::{ChartState, Graph, SavedEdit, SavedHistory, SettingsLayer, WindowId};
 use achart_view::{Chart, ChartId, ChartLayout, Direction, PaneLayout, Place};
 
-use crate::tests::{add_chart, beside, factory};
+use crate::tests::{add_chart, beside, factory, read_clean};
 use crate::{SavedWindow, ThemeScope, Workspace};
 
 /// A `theme` member that sets `color.up`.
@@ -92,7 +92,7 @@ fn older_file() -> (Graph, String, [ThemeScope; 3]) {
 #[test]
 fn a_read_removes_a_converted_layer_before_its_window_or_chart_in_the_history() {
     let (_, text, [added, closed, window]) = older_file();
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let remove = |scope: ThemeScope| SavedEdit::RemoveLayer { key: scope.key() };
     let history = &read.graph.history;
     let closed_id = ChartId(2);
@@ -132,7 +132,7 @@ fn a_read_removes_a_converted_layer_before_its_window_or_chart_in_the_history() 
 fn older_steps_of_a_themed_window_or_chart_undo_and_redo_with_its_converted_layer() {
     let (_, text, scopes) = older_file();
     let [added, closed, window] = scopes;
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let saved: Vec<SettingsLayer> = scopes
         .iter()
         .map(|scope| read.graph.layers.get(&scope.key()).cloned().unwrap())
@@ -180,7 +180,7 @@ fn read_history(undo: Vec<Vec<SavedEdit>>, redo: Vec<Vec<SavedEdit>>) -> SavedHi
         shells: BTreeMap::new(),
     };
     let text = with_members(&workspace.to_json(), &[ThemeScope::Chart(chart)]);
-    Workspace::from_json(&text).unwrap().graph.history
+    read_clean(&text).graph.history
 }
 
 #[test]

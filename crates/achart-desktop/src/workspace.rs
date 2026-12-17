@@ -11,7 +11,8 @@ use achart_core::{
     ChartId, DroppedDrawing, HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced,
 };
 use achart_workspace::{
-    MissingPanes, ReadError, SavedWindow, WindowsError, Workspace, check_workspace,
+    MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError, Workspace,
+    check_workspace,
 };
 
 use crate::Host;
@@ -52,6 +53,9 @@ pub struct Opened {
     /// whose charts the conversion numbers again unless they pair up (ADR 0066). The app can put
     /// them in a window or close them.
     pub unshown: Vec<ChartId>,
+    /// Parts of `workspace.json` that didn't fit and were read as defaults, such as a chart's
+    /// viewport whose range was empty ([`ReadWorkspace::warnings`], #369).
+    pub warnings: Vec<ReadWarning>,
 }
 
 /// Why a workspace couldn't be opened or saved.
@@ -131,13 +135,17 @@ impl Host {
     ///
     /// A series' placement whose chart or pane is gone is dropped and listed in
     /// [`Opened::unplaced`] (ADR 0065, ADR 0066), and a drawing whose chart or pane is gone in
-    /// [`Opened::dropped_drawings`] (#421). A file of an older format version opens as
-    /// version 7 reads it: each of its layouts becomes a graph window's, and each of their charts
-    /// a new chart of the graph.
+    /// [`Opened::dropped_drawings`] (#421). A chart's viewport object that doesn't fit reads as
+    /// `None` (showing every row) and is listed in [`Opened::warnings`] (#369). A file of an
+    /// older format version opens as version 7 reads it: each of its layouts becomes a graph
+    /// window's, and each of their charts a new chart of the graph.
     pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
         let path = folder.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
-        let mut workspace = Workspace::from_json(&text).map_err(WorkspaceError::Read)?;
+        let ReadWorkspace {
+            mut workspace,
+            warnings,
+        } = Workspace::from_json(&text).map_err(WorkspaceError::Read)?;
         let MissingPanes {
             placements: mut unplaced,
             drawings: mut dropped_drawings,
@@ -172,6 +180,7 @@ impl Host {
             unplaced,
             dropped_drawings,
             unshown,
+            warnings,
         })
     }
 

@@ -12,7 +12,7 @@ use achart_core::{
 };
 use achart_view::{ChartId, PaneId};
 
-use super::factory;
+use super::{clean, factory, read_clean};
 use crate::{ReadError, Workspace};
 
 /// A version 7 file from before #421: windows 0 and 5, each with a layout of one chart, chart 0
@@ -64,13 +64,13 @@ const CLOSE: &str =
 
 #[test]
 fn drawings_without_a_placement_go_on_the_lowest_keys_first_chart_and_its_top_pane() {
-    let read = Workspace::from_json(&before_placements(r#"{"undo": [], "redo": []}"#)).unwrap();
+    let read = read_clean(&before_placements(r#"{"undo": [], "redo": []}"#));
     assert_eq!(
         read.graph.drawings,
         [drawing(1), drawing(2)],
         "window 0 comes before window 5, and pane 6 is chart 0's top pane"
     );
-    let written = Workspace::from_json(&read.to_json()).unwrap();
+    let written = read_clean(&read.to_json());
     assert_eq!(written.graph, read.graph, "a save writes the placements");
 }
 
@@ -91,7 +91,7 @@ fn a_redo_that_closes_the_chart_takes_its_drawings_first_and_an_undo_is_cut() {
         r#"{{"undo": [{CLOSE}, [{{"edit": "add-drawing", "id": 2, "tool": "t", "state": "03"}}]],
             "redo": [{CLOSE}]}}"#
     );
-    let read = Workspace::from_json(&before_placements(&history)).unwrap();
+    let read = read_clean(&before_placements(&history));
     assert_eq!(
         read.graph.history.undo,
         [
@@ -145,7 +145,7 @@ fn a_redo_that_puts_a_drawing_back_on_a_closed_chart_is_cut_at_the_load() {
         r#"{{"undo": [],
             "redo": [[{{"edit": "add-drawing", "id": 2, "tool": "t", "state": "03"}}], {CLOSE}]}}"#
     );
-    let read = Workspace::from_json(&before_placements(&history)).unwrap();
+    let read = read_clean(&before_placements(&history));
     let loaded = Graph::load(&read.graph, &mut factory).unwrap();
     assert_eq!(
         loaded.history_dropped,
@@ -170,7 +170,7 @@ fn a_file_without_a_layout_gets_a_window_of_one_chart_for_its_drawings() {
         "history": {"undo": [[{"edit": "remove-window", "window": 8}],
             [{"edit": "remove-chart", "chart": 6}]], "redo": []},
         "layouts": [], "shells": {}}"#;
-    let read = Workspace::from_json(text).unwrap();
+    let read = read_clean(text);
     let placement = DrawingPlacement {
         chart: ChartId(7),
         pane: PaneId(0),
@@ -197,7 +197,7 @@ fn a_file_without_a_layout_gets_a_window_of_one_chart_for_its_drawings() {
         [ChartId(4)],
         "the new chart is shown"
     );
-    assert_eq!(Workspace::from_json(&read.to_json()), Ok(read));
+    assert_eq!(Workspace::from_json(&read.to_json()), Ok(clean(read)));
 }
 
 #[test]
@@ -243,7 +243,7 @@ fn versions_before_7_read_past_a_placement() {
             r#"{"tool": "t", "state": "01", "placement": {"chart": 1, "pane": 0}}"#,
             1,
         );
-    let read = Workspace::from_json(&text).unwrap();
+    let read = read_clean(&text);
     let placements: Vec<DrawingPlacement> = read
         .graph
         .drawings
@@ -285,7 +285,7 @@ fn a_file_without_a_layout_needs_ids_below_2_53_for_the_window_it_gets() {
         "the history names chart 2^53 - 1, which leaves no chart id"
     );
     let below = "9007199254740990";
-    let read = Workspace::from_json(&text(below, "")).unwrap();
+    let read = read_clean(&text(below, ""));
     let keys: Vec<u64> = read.windows.iter().map(|window| window.key).collect();
     assert_eq!(
         keys,

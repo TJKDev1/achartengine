@@ -9,7 +9,6 @@ pub achart_workspace::ReadError::Panes(achart_view::panes::LayoutError)
 pub achart_workspace::ReadError::Syntax(achart_json::SyntaxError)
 pub achart_workspace::ReadError::UnknownVersion
 pub achart_workspace::ReadError::UnknownVersion::version: u64
-pub achart_workspace::ReadError::Viewport(achart_view::viewport::ViewportError)
 pub achart_workspace::ReadError::Windows(achart_workspace::WindowsError)
 impl core::clone::Clone for achart_workspace::ReadError
 pub fn achart_workspace::ReadError::clone(&self) -> Self
@@ -30,6 +29,31 @@ impl core::marker::Unpin for achart_workspace::ReadError
 impl core::marker::UnsafeUnpin for achart_workspace::ReadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
+pub enum achart_workspace::ReadWarning
+pub achart_workspace::ReadWarning::Viewport
+pub achart_workspace::ReadWarning::Viewport::chart: achart_core::chart::ChartId
+pub achart_workspace::ReadWarning::Viewport::path: alloc::string::String
+pub achart_workspace::ReadWarning::Viewport::reason: achart_workspace::ViewportProblem
+pub achart_workspace::ReadWarning::Viewport::window: achart_core::chart::WindowId
+impl core::clone::Clone for achart_workspace::ReadWarning
+pub fn achart_workspace::ReadWarning::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::ReadWarning
+impl core::cmp::PartialEq for achart_workspace::ReadWarning
+pub fn achart_workspace::ReadWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::ReadWarning
+pub fn achart_workspace::ReadWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::ReadWarning
+pub fn achart_workspace::ReadWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::ReadWarning
+impl core::marker::Forget for achart_workspace::ReadWarning
+impl core::marker::Freeze for achart_workspace::ReadWarning
+impl core::marker::Move for achart_workspace::ReadWarning
+impl core::marker::Send for achart_workspace::ReadWarning
+impl core::marker::Sync for achart_workspace::ReadWarning
+impl core::marker::Unpin for achart_workspace::ReadWarning
+impl core::marker::UnsafeUnpin for achart_workspace::ReadWarning
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadWarning
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadWarning
 pub enum achart_workspace::ThemeScope
 pub achart_workspace::ThemeScope::Chart(achart_core::chart::ChartId)
 pub achart_workspace::ThemeScope::Window(achart_core::chart::WindowId)
@@ -62,6 +86,30 @@ impl core::marker::Unpin for achart_workspace::ThemeScope
 impl core::marker::UnsafeUnpin for achart_workspace::ThemeScope
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ThemeScope
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ThemeScope
+pub enum achart_workspace::ViewportProblem
+pub achart_workspace::ViewportProblem::EmptyRange
+pub achart_workspace::ViewportProblem::Field
+pub achart_workspace::ViewportProblem::Field::expected: &'static str
+impl core::clone::Clone for achart_workspace::ViewportProblem
+pub fn achart_workspace::ViewportProblem::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::ViewportProblem
+impl core::cmp::PartialEq for achart_workspace::ViewportProblem
+pub fn achart_workspace::ViewportProblem::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::ViewportProblem
+pub fn achart_workspace::ViewportProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::ViewportProblem
+pub fn achart_workspace::ViewportProblem::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::ViewportProblem
+impl core::marker::StructuralPartialEq for achart_workspace::ViewportProblem
+impl core::marker::Forget for achart_workspace::ViewportProblem
+impl core::marker::Freeze for achart_workspace::ViewportProblem
+impl core::marker::Move for achart_workspace::ViewportProblem
+impl core::marker::Send for achart_workspace::ViewportProblem
+impl core::marker::Sync for achart_workspace::ViewportProblem
+impl core::marker::Unpin for achart_workspace::ViewportProblem
+impl core::marker::UnsafeUnpin for achart_workspace::ViewportProblem
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ViewportProblem
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ViewportProblem
 pub enum achart_workspace::WindowsError
 pub achart_workspace::WindowsError::ChartNotInWindow
 pub achart_workspace::WindowsError::ChartNotInWindow::chart: achart_core::chart::ChartId
@@ -115,6 +163,25 @@ impl core::marker::Unpin for achart_workspace::MissingPanes
 impl core::marker::UnsafeUnpin for achart_workspace::MissingPanes
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::MissingPanes
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::MissingPanes
+pub struct achart_workspace::ReadWorkspace
+pub achart_workspace::ReadWorkspace::warnings: alloc::vec::Vec<achart_workspace::ReadWarning>
+pub achart_workspace::ReadWorkspace::workspace: achart_workspace::Workspace
+impl core::clone::Clone for achart_workspace::ReadWorkspace
+pub fn achart_workspace::ReadWorkspace::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::ReadWorkspace
+pub fn achart_workspace::ReadWorkspace::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::ReadWorkspace
+pub fn achart_workspace::ReadWorkspace::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::ReadWorkspace
+impl core::marker::Forget for achart_workspace::ReadWorkspace
+impl core::marker::Freeze for achart_workspace::ReadWorkspace
+impl core::marker::Move for achart_workspace::ReadWorkspace
+impl core::marker::Send for achart_workspace::ReadWorkspace
+impl core::marker::Sync for achart_workspace::ReadWorkspace
+impl core::marker::Unpin for achart_workspace::ReadWorkspace
+impl core::marker::UnsafeUnpin for achart_workspace::ReadWorkspace
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadWorkspace
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadWorkspace
 pub struct achart_workspace::SavedTheme
 pub achart_workspace::SavedTheme::dark: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub achart_workspace::SavedTheme::light: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -172,7 +239,7 @@ pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMa
 pub achart_workspace::Workspace::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl achart_workspace::Workspace
 pub fn achart_workspace::Workspace::drop_missing_panes(&mut self) -> achart_workspace::MissingPanes
-pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<Self, achart_workspace::ReadError>
+pub fn achart_workspace::Workspace::from_json(&str) -> core::result::Result<achart_workspace::ReadWorkspace, achart_workspace::ReadError>
 pub fn achart_workspace::Workspace::take_panels_from_owners(&mut self)
 pub fn achart_workspace::Workspace::to_json(&self) -> alloc::string::String
 pub fn achart_workspace::Workspace::unshown_charts(&self) -> alloc::vec::Vec<achart_core::chart::ChartId>

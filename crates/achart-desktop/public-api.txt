@@ -6,11 +6,13 @@ pub use achart_desktop::MAX_WINDOW_KEY
 pub use achart_desktop::MODULE_CACHE_BYTES
 pub use achart_desktop::ModuleCompiler
 pub use achart_desktop::PhysicalSize
+pub use achart_desktop::ReadWarning
 pub use achart_desktop::SavedTheme
 pub use achart_desktop::SavedWindow
 pub use achart_desktop::THEME_PLUGIN
 pub use achart_desktop::TextArea
 pub use achart_desktop::ThemeScope
+pub use achart_desktop::ViewportProblem
 pub use achart_desktop::WasmtimeRuntime
 pub use achart_desktop::WindowsError
 pub use achart_desktop::check_windows
@@ -1293,6 +1295,7 @@ pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>
 pub achart_desktop::Opened::unplaced: alloc::vec::Vec<achart_core::graph::saved::Unplaced>
 pub achart_desktop::Opened::unshown: alloc::vec::Vec<achart_core::chart::ChartId>
+pub achart_desktop::Opened::warnings: alloc::vec::Vec<achart_workspace::ReadWarning>
 pub achart_desktop::Opened::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
 impl core::fmt::Debug for achart_desktop::Opened
 pub fn achart_desktop::Opened::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

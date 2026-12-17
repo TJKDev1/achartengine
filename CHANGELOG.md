@@ -334,6 +334,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `HistoryDropped::Mismatched` counts the steps cut. `Editor::handle` and `Editor::draw` take a
   `Plot`, the pane they edit, and a gesture stays on the pane it started on
   (`Editor::captured`).
+- **workspace, desktop:** `Workspace::from_json` returns `Result<ReadWorkspace, ReadError>`,
+  holding the `workspace` and its `warnings` (`ReadWarning`, `ViewportProblem`), and
+  `ReadError::Viewport` is gone. A chart's viewport object whose range is empty or whose fields
+  don't fit reads as `None` (showing every row) across every format version, and in
+  `layout_from_json`, instead of failing the file. `Opened` gains `warnings` and
+  `achart-desktop` re-exports `ReadWarning` and `ViewportProblem` (#369).
 
 ### Added
 

@@ -114,10 +114,14 @@ pub struct Opened {
 ///
 /// # Errors
 ///
-/// If the text doesn't read, or the load fails or leaves a node unbuilt.
+/// If the text doesn't read or leaves warnings, or the load fails or leaves a node unbuilt.
 pub fn open(json: &str) -> Result<Opened, Error> {
-    let workspace =
+    let read =
         Workspace::from_json(json).map_err(|error| Error::context("workspace.json", error))?;
+    if !read.warnings.is_empty() {
+        return Err(Error::new("reading the workspace left warnings"));
+    }
+    let workspace = read.workspace;
     let loaded = Graph::load(&workspace.graph, &mut native_node)
         .map_err(|error| Error::context("loading the graph", error))?;
     if !loaded.unbuilt.is_empty() {
