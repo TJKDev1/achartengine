@@ -24,13 +24,12 @@
 //! trusted to build the same node from its description, as a replay does.
 
 use alloc::boxed::Box;
-use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::{fmt, mem};
 
-use super::repair::Repair;
+use super::repair::OpenRepair;
 use super::saved::{SavedEdit, SavedHistory, SavedNode};
 use super::wiring::{Built, Connection, Signature};
 use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
@@ -450,7 +449,7 @@ impl Graph {
     /// to undo. In a repair, it is the history [`end_repair`](Graph::end_repair) would leave.
     pub(super) fn saved_history(&self) -> SavedHistory {
         match &self.history.repair {
-            Some(repair) => repair.floored(&mut |_| false),
+            Some(repair) => repair.floored_history(&mut |_| false),
             None => self.history.save(),
         }
     }
@@ -731,7 +730,7 @@ impl InverseEdit {
 
     /// The edit as a workspace stores it, without the ports.
     #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
-    fn to_saved(&self) -> SavedEdit {
+    pub(super) fn to_saved(&self) -> SavedEdit {
         let saved_node = |node: &NodeId, description: &NodeDescription| SavedNode {
             id: *node,
             description: description.clone(),
@@ -910,7 +909,7 @@ impl core::error::Error for AbandonError {}
 #[derive(Debug)]
 pub(super) struct History {
     /// What takes back each step, the latest last. At most `limit` long.
-    undo: VecDeque<Vec<InverseEdit>>,
+    undo: Vec<Vec<InverseEdit>>,
     /// What makes each undone step again, the latest undone last. At most `limit` long.
     redo: Vec<Vec<InverseEdit>>,
     /// What takes back the open group's edits so far. Empty when no group is open.
@@ -927,8 +926,9 @@ pub(super) struct History {
     applying: Option<Inverse>,
     /// How many steps `undo` and `redo` each keep.
     limit: usize,
-    /// The open repair, if there is one (ADR 0045).
-    pub(super) repair: Option<Repair>,
+    /// The open repair, if there is one (ADR 0045), boxed behind a trait object so builds that
+    /// never start a repair don't link repair or saved-edit machinery into [`Graph::record`].
+    pub(super) repair: Option<Box<dyn OpenRepair>>,
     /// Whether a repair can start: no edit, undo, redo or group has been made outside one
     /// since the graph was made or loaded.
     pub(super) repairable: bool,
@@ -937,7 +937,7 @@ pub(super) struct History {
 impl Default for History {
     fn default() -> Self {
         Self {
-            undo: VecDeque::new(),
+            undo: Vec::new(),
             redo: Vec::new(),
             group: Inverse::default(),
             group_depth: 0,
@@ -956,10 +956,7 @@ impl History {
     /// open repair, or else as an edit that stops a repair from starting.
     pub(super) fn note(&mut self, edit: &HostEdit, inverse: &[InverseEdit]) {
         match &mut self.repair {
-            Some(repair) => {
-                let inverse: Vec<SavedEdit> = inverse.iter().map(InverseEdit::to_saved).collect();
-                repair.note(edit, &inverse);
-            }
+            Some(repair) => repair.record_edit(edit, inverse),
             None => self.repairable = false,
         }
     }
@@ -1025,7 +1022,7 @@ impl History {
     fn next_step(&self, direction: Direction) -> Option<Vec<&InverseEdit>> {
         match direction {
             Direction::Undo if !self.group.is_empty() => Some(self.group.edits().collect()),
-            Direction::Undo => self.undo.back().map(|step| step.iter().collect()),
+            Direction::Undo => self.undo.last().map(|step| step.iter().collect()),
             Direction::Redo => self.redo.last().map(|step| step.iter().collect()),
         }
     }
@@ -1043,7 +1040,7 @@ impl History {
     /// Takes the latest step off the stack `direction` takes steps from.
     fn pop(&mut self, direction: Direction) -> Option<Vec<InverseEdit>> {
         match direction {
-            Direction::Undo => self.undo.pop_back(),
+            Direction::Undo => self.undo.pop(),
             Direction::Redo => self.redo.pop(),
         }
     }
@@ -1075,7 +1072,7 @@ impl History {
     /// that makes too many.
     fn push_undo(&mut self, step: Vec<InverseEdit>) {
         if !step.is_empty() {
-            self.undo.push_back(step);
+            self.undo.push(step);
             self.trim();
         }
     }

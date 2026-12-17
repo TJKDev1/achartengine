@@ -12,14 +12,32 @@
 //! The repair is the history's floor for those: the first such step to undo and every older
 //! one are dropped, and so are the first such step to redo and every one after it.
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use super::Graph;
+use super::history::InverseEdit;
 use super::saved::{Named, SavedEdit, SavedHistory};
 use super::table::SortedSet;
 use crate::journal::HostEdit;
+
+/// Indirects an open [`Repair`] behind a trait object so builds that never call
+/// [`Graph::begin_repair`] don't link repair or saved-edit machinery into [`Graph::record`] or
+/// `Graph`'s drop glue (#527).
+pub(super) trait OpenRepair: fmt::Debug {
+    fn record_edit(&mut self, edit: &HostEdit, inverse: &[InverseEdit]);
+    fn begin_group(&mut self);
+    fn end_group(&mut self);
+    fn abandon_group(&mut self);
+    fn set_saved(&mut self, history: SavedHistory);
+    fn floored_history(&self, extra: &mut dyn FnMut(&[SavedEdit]) -> bool) -> SavedHistory;
+    fn finish(
+        &self,
+        extra: &mut dyn FnMut(&[SavedEdit]) -> bool,
+    ) -> Option<(SavedHistory, SavedHistory)>;
+}
 
 impl Graph {
     /// Starts a repair, for load time only: until [`end_repair`](Self::end_repair), edits change
@@ -53,7 +71,7 @@ impl Graph {
         if !self.history.repairable {
             return Err(RepairError::Edited);
         }
-        self.history.repair = Some(Repair::new(self.history.save()));
+        self.history.repair = Some(Box::new(Repair::new(self.history.save())));
         Ok(())
     }
 
@@ -95,16 +113,15 @@ impl Graph {
         let Some(repair) = self.history.repair.take() else {
             return Repaired::default();
         };
-        let history = repair.floored(&mut clashes);
-        if !repair.made && history == repair.saved {
+        let Some((history, saved)) = repair.finish(&mut clashes) else {
             return Repaired::default();
-        }
+        };
         self.set_history(history);
         // Counted after setting, so steps the undo limit trims count too.
         let set = self.history.save();
         Repaired {
-            undo_dropped: repair.saved.undo.len().saturating_sub(set.undo.len()),
-            redo_dropped: repair.saved.redo.len().saturating_sub(set.redo.len()),
+            undo_dropped: saved.undo.len().saturating_sub(set.undo.len()),
+            redo_dropped: saved.redo.len().saturating_sub(set.redo.len()),
         }
     }
 }
@@ -177,6 +194,46 @@ struct Clashes {
     connected: bool,
 }
 
+impl OpenRepair for Repair {
+    fn record_edit(&mut self, edit: &HostEdit, inverse: &[InverseEdit]) {
+        let saved: Vec<SavedEdit> = inverse.iter().map(InverseEdit::to_saved).collect();
+        self.note(edit, &saved);
+    }
+
+    fn begin_group(&mut self) {
+        self.groups.push(self.clashes.clone());
+    }
+
+    fn end_group(&mut self) {
+        self.groups.pop();
+    }
+
+    fn abandon_group(&mut self) {
+        if let Some(clashes) = self.groups.pop() {
+            self.clashes = clashes;
+        }
+    }
+
+    fn set_saved(&mut self, history: SavedHistory) {
+        self.saved = history;
+    }
+
+    fn floored_history(&self, extra: &mut dyn FnMut(&[SavedEdit]) -> bool) -> SavedHistory {
+        self.floored(extra)
+    }
+
+    fn finish(
+        &self,
+        extra: &mut dyn FnMut(&[SavedEdit]) -> bool,
+    ) -> Option<(SavedHistory, SavedHistory)> {
+        let history = self.floored(extra);
+        if !self.made && history == self.saved {
+            return None;
+        }
+        Some((history, self.saved.clone()))
+    }
+}
+
 impl Repair {
     /// A repair that started with `saved` as the history.
     pub(super) fn new(saved: SavedHistory) -> Self {
@@ -206,30 +263,6 @@ impl Repair {
             edit,
             HostEdit::Connect { .. } | HostEdit::ConnectFeedback { .. }
         );
-    }
-
-    /// Notes that a group started in the repair.
-    pub(super) fn begin_group(&mut self) {
-        self.groups.push(self.clashes.clone());
-    }
-
-    /// Notes that the innermost group ended.
-    pub(super) fn end_group(&mut self) {
-        self.groups.pop();
-    }
-
-    /// Notes that the innermost group was abandoned, taking back its edits, so the saved steps
-    /// can touch what they named again.
-    pub(super) fn abandon_group(&mut self) {
-        if let Some(clashes) = self.groups.pop() {
-            self.clashes = clashes;
-        }
-    }
-
-    /// Replaces the history to put back, when the graph's history is set in the repair: a
-    /// check of the settings versions or a failed abandon drops it.
-    pub(super) fn set_saved(&mut self, history: SavedHistory) {
-        self.saved = history;
     }
 
     /// Whether `step` might not apply on top of the repair: one of its edits names something
