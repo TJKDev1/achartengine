@@ -11,7 +11,7 @@ use crate::{
     CandleStyle, MarkerStyle, OhlcStyle, ProfileStyle, candles, markers, ohlc_bars, volume_profile,
 };
 use achart_core::NodeDescription;
-use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, Recomputed, StrValues, Timestamp};
+use achart_core::{Column, ColumnValues, Dataset, Graph, NodeId, StrValues, Timestamp};
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_indicators::{Ema, Sma};
@@ -253,7 +253,7 @@ fn the_volume_profile_gives_the_same_bits_everywhere() {
         describe("walk"),
     );
     let profile = VolumeProfile::new(0.5).unwrap();
-    let profile = graph.add_node(Box::new(Recomputed::new(profile)), describe("profile"));
+    let profile = graph.add_node(Box::new(profile), describe("profile"));
     graph.connect(walk.output(0), profile.input(0)).unwrap();
     for minute in 1..=300 {
         graph.wake(walk);
