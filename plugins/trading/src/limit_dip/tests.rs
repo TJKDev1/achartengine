@@ -2066,10 +2066,7 @@ impl FeedbackHarness {
         let mut graph = Graph::new();
         let bars = graph.add_node(script(bar_batches), describe("bars"));
         let strategy = graph.add_node(strategy_node, describe("strategy"));
-        let broker = graph.add_node(
-            Box::new(Recomputed::new(BacktestBroker::new())),
-            describe("broker"),
-        );
+        let broker = graph.add_node(Box::new(BacktestBroker::new()), describe("broker"));
         let probe = Probe::default();
         let seen = Rc::clone(&probe.seen);
         let probe = graph.add_node(Box::new(probe), describe("probe"));

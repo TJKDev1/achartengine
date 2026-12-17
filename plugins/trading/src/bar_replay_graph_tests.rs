@@ -8,7 +8,7 @@ use crate::test_support::{describe, times};
 use crate::{BacktestBroker, MaCross};
 use achart_core::{
     Change, ColumnSpec, ColumnType, Context, Dataset, Graph, Input, Node, NodeDescription,
-    NodeError, NodeId, Recomputed, Schema, Timestamp,
+    NodeError, NodeId, Schema, Timestamp,
 };
 use achart_indicators::{Ema, Sma};
 use achart_sources::CsvBars;
@@ -71,7 +71,7 @@ fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
         "profile" => Box::new(VolumeProfile::new(5.0).unwrap()),
         // Trades one unit on the crossings of the fast and the slow `sma`.
         "ma_cross" => Box::new(MaCross::new("sma", "sma", 1.0).unwrap()),
-        "broker" => Box::new(Recomputed::new(BacktestBroker::new())),
+        "broker" => Box::new(BacktestBroker::new()),
         other => {
             return Err(NodeError {
                 message: format!("no node kind {other}"),
