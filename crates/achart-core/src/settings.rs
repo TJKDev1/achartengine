@@ -5,9 +5,9 @@
 //! its schema and read its settings without the ABI's encoding (ADR 0073). `achart-abi`
 //! encodes and decodes both.
 
-use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 
 mod schema;
@@ -27,7 +27,9 @@ pub use schema::{
 /// return an error that names the setting, and `?` turns it into the plugin's `String` error.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
-    values: BTreeMap<String, Setting>,
+    /// Kept sorted by name in byte order. A node or series has a handful of settings, so a sorted
+    /// list stays O(log n) without a `BTreeMap` instantiation in the lite `.wasm` (#527).
+    values: Vec<(String, Setting)>,
 }
 
 /// One setting's value.
@@ -53,8 +55,22 @@ impl Settings {
     /// These settings with `name` set to `value`, replacing any value it had.
     #[must_use]
     pub fn with(mut self, name: impl Into<String>, value: impl Into<Setting>) -> Self {
-        self.values.insert(name.into(), value.into());
+        self.set(name.into(), value.into());
         self
+    }
+
+    fn set(&mut self, name: String, value: Setting) {
+        match self
+            .values
+            .binary_search_by(|(key, _)| key.as_str().cmp(name.as_str()))
+        {
+            Ok(index) => {
+                if let Some((_, slot)) = self.values.get_mut(index) {
+                    *slot = value;
+                }
+            }
+            Err(index) => self.values.insert(index, (name, value)),
+        }
     }
 
     /// How many settings are set.
@@ -72,7 +88,11 @@ impl Settings {
     /// The value of `name`, if it is set.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Setting> {
-        self.values.get(name)
+        let index = self
+            .values
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()?;
+        self.values.get(index).map(|(_, value)| value)
     }
 
     /// Every setting, by name in byte order, the order they are encoded in.
