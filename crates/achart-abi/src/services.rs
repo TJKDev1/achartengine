@@ -387,5 +387,14 @@ const fn needs_name(needs: &[StaticNeeded], name: &str) -> bool {
     false
 }
 
+/// Whether a caret range on `ours` takes `version`, and the other way round: the same major
+/// version, and below 1.0 the same minor.
+pub(crate) const fn compatible(version: &str, ours: &str) -> bool {
+    let (Some(provided), Some(ours)) = (Version::parse(version), Version::parse(ours)) else {
+        return false;
+    };
+    provided.major == ours.major && (ours.major > 0 || provided.minor == ours.minor)
+}
+
 #[cfg(test)]
 mod tests;

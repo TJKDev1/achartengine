@@ -64,12 +64,17 @@ pub(crate) fn write_settings(writer: &mut Writer, settings: &Settings) {
     writer.map(settings.len());
     for (name, value) in settings.iter() {
         writer.str(name);
-        match value {
-            Setting::Bool(value) => writer.bool(*value),
-            Setting::Int(value) => writer.int(*value),
-            Setting::F64(value) => writer.f64(canonical(*value)),
-            Setting::Str(value) => writer.str(value),
-        }
+        write_setting(writer, value);
+    }
+}
+
+/// Writes one setting value, with every NaN turned into the same NaN.
+pub(crate) fn write_setting(writer: &mut Writer, value: &Setting) {
+    match value {
+        Setting::Bool(value) => writer.bool(*value),
+        Setting::Int(value) => writer.int(*value),
+        Setting::F64(value) => writer.f64(canonical(*value)),
+        Setting::Str(value) => writer.str(value),
     }
 }
 

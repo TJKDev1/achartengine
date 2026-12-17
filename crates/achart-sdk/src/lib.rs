@@ -311,6 +311,9 @@ pub mod services {
 /// ```
 pub use achart_abi::catalog;
 
+/// The `palette.search` and `palette.ask` contracts for command palette providers (ADR 0075).
+pub use achart_abi::palette;
+
 /// The commands a plugin offers the app, with the keybindings it suggests for them and the
 /// context menus they go in, which it declares in [`compute_plugin!`] so the app can list them
 /// before it runs anything (ADR 0052). Its [`host::command`] calls take the commands the app

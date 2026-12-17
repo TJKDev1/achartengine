@@ -75,6 +75,9 @@
 //! catalog: it answers with no ports and gets Updates as a node does, in which it serves the
 //! [`catalog`] contract, the list of what the source can load (ADR 0067).
 //!
+//! A plugin that provides the [`palette`] contracts (`palette.search` or `palette.ask`) answers
+//! **`InitPalette`** in the same way, outside the graph (ADR 0075).
+//!
 //! Only changes cross the boundary. A plugin keeps its own copy of each input by applying them,
 //! the way the graph keeps its copy of each output.
 //!
@@ -127,6 +130,7 @@
 //! | Save request | `[16]` |
 //! | Keyboard target | `[0]` the shell, `[1, chart]` or `[2, node]` |
 //! | `InitCatalog` request | `[17, abi_version, settings: bin]` |
+//! | `InitPalette` request | `[18, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
 //! | Changes response | `[1, outputs: [changes, ...], rng]` |
@@ -227,7 +231,8 @@
 //!
 //! A panel's Input is `[11, nil, event]` and the shell's `[11, window, event, chart or nil]`,
 //! and both answer `[12, handled, redraw, wake, cursor]`, where wake is always false for a
-//! shell. `InitCatalog` keeps request tag 17, after these.
+//! shell. `InitCatalog` keeps request tag 17 and `InitPalette` keeps request tag 18, after
+//! these.
 //!
 //! Column values are raw little-endian arrays in a `bin`, so a column crosses as one copy:
 //! 8 bytes a row for `f64`, `i64` and timestamps, and a byte of 0 or 1 a row for `bool`. A `str`
@@ -265,6 +270,7 @@ mod data;
 mod host_call;
 pub mod manifest;
 mod message;
+pub mod palette;
 pub mod panel;
 mod read;
 mod series;
@@ -285,8 +291,8 @@ pub use host_call::{
 pub use manifest::{Manifest, ManifestError};
 pub use message::{
     ABI_VERSION, Request, Response, encode_bind, encode_create, encode_drag, encode_draw,
-    encode_draw_series, encode_feed, encode_init, encode_init_catalog, encode_outputs_for,
-    encode_update,
+    encode_draw_series, encode_feed, encode_init, encode_init_catalog, encode_init_palette,
+    encode_outputs_for, encode_update,
 };
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings, SettingsCodec};

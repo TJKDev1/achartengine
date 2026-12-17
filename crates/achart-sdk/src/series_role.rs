@@ -77,7 +77,8 @@ fn answer(
         | Request::Create { .. }
         | Request::Drag { .. }
         | Request::Draw { .. }
-        | Request::InitCatalog { .. } => {
+        | Request::InitCatalog { .. }
+        | Request::InitPalette { .. } => {
             Err("a series plugin answers only Bind, Feed and Draw series".into())
         }
     }

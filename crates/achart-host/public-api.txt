@@ -35,6 +35,7 @@ pub use achart_host::Version
 pub use achart_host::VersionRange
 pub use achart_host::catalog
 pub use achart_host::manifest
+pub use achart_host::palette
 pub use achart_host::panel
 pub use achart_host::settings_schema
 pub use achart_host::shell

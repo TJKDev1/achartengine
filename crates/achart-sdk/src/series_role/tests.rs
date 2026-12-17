@@ -1,6 +1,6 @@
 use achart_abi::{
     Request, Response, Settings, SettingsCodec, encode_bind, encode_create, encode_draw_series,
-    encode_feed, encode_init_catalog, encode_outputs_for,
+    encode_feed, encode_init_catalog, encode_init_palette, encode_outputs_for,
 };
 use achart_core::settings::StaticSettingsSchema;
 use achart_core::{
@@ -207,6 +207,7 @@ fn a_series_answers_no_other_request() {
         encode_create(Point::new(1.0, 2.0), &frame()).unwrap(),
         encode_outputs_for(&[]).unwrap(),
         encode_init_catalog(&[]).unwrap(),
+        encode_init_palette(&[]).unwrap(),
         Request::Init {
             abi_version: 11,
             settings: Vec::new(),

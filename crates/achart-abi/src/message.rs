@@ -41,6 +41,8 @@ const FEED: u64 = 7;
 const DRAW_SERIES: u64 = 8;
 /// After the series, panel and shell roles' tags (ADR 0067).
 const INIT_CATALOG: u64 = 17;
+/// A palette provider instance, outside the graph (ADR 0075).
+const INIT_PALETTE: u64 = 18;
 
 // The panel role's requests and responses, 9 to 11 and 10 to 12, are the `panel` module's
 // `PanelRequest` and `PanelResponse`, so a plugin of another role doesn't link their codec
@@ -160,6 +162,17 @@ pub enum Request {
         /// (ADR 0062), in the encoding of Init.
         settings: Vec<u8>,
     },
+    /// Sets the plugin up as a command palette provider, outside the graph, serving
+    /// `palette.search` or `palette.ask` (ADR 0075). The plugin answers with [`Response::Ports`]
+    /// and no ports, then gets Updates as a node does. Only a plugin that lists either contract
+    /// gets it, so [`ABI_VERSION`] stays as it is.
+    InitPalette {
+        /// The [`ABI_VERSION`] of the host.
+        abi_version: u32,
+        /// The plugin's settings from the layers a catalog reads (ADR 0062), in the encoding of
+        /// Init.
+        settings: Vec<u8>,
+    },
 }
 
 impl Request {
@@ -201,7 +214,11 @@ impl Request {
             Self::InitCatalog {
                 abi_version,
                 settings,
-            } => encode_init_catalog_with(*abi_version, settings),
+            } => encode_init_service(INIT_CATALOG, *abi_version, settings),
+            Self::InitPalette {
+                abi_version,
+                settings,
+            } => encode_init_service(INIT_PALETTE, *abi_version, settings),
         }
     }
 
@@ -213,21 +230,10 @@ impl Request {
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
         let fields = reader.array("a request: an array")?;
-        let tag = reader.uint("a request's tag: 0 to 8 or 17")?;
+        let tag = reader.uint("a request's tag: 0 to 8, 17 or 18")?;
         let request = match (tag, fields) {
-            (INIT, 4) => Self::Init {
-                abi_version: read_abi_version(&mut reader)?,
-                settings: reader.bin("settings: a bin")?.to_vec(),
-                orders: read_granted_orders(&mut reader)?,
-            },
-            (UPDATE, 7) => Self::Update {
-                now: Timestamp(reader.int("a time: an integer")?),
-                starting_over: reader.bool("whether the node starts over: a bool")?,
-                load_older: read_load_older(&mut reader)?,
-                rng: read_rng(&mut reader)?,
-                inputs: read_port_changes(&mut reader)?,
-                results: read_results(&mut reader)?,
-            },
+            (INIT, 4) => read_init(&mut reader)?,
+            (UPDATE, 7) => read_update(&mut reader)?,
             (OUTPUTS_FOR, 2) => Self::OutputsFor {
                 inputs: read_schemas(&mut reader)?,
             },
@@ -255,13 +261,23 @@ impl Request {
                 settings: reader.bin("settings: a bin")?.to_vec(),
                 frame: read_frame(&mut reader)?,
             },
-            (INIT_CATALOG, 3) => Self::InitCatalog {
-                abi_version: read_abi_version(&mut reader)?,
-                settings: reader.bin("settings: a bin")?.to_vec(),
-            },
+            (INIT_CATALOG, 3) => {
+                let (abi_version, settings) = read_init_service(&mut reader)?;
+                Self::InitCatalog {
+                    abi_version,
+                    settings,
+                }
+            }
+            (INIT_PALETTE, 3) => {
+                let (abi_version, settings) = read_init_service(&mut reader)?;
+                Self::InitPalette {
+                    abi_version,
+                    settings,
+                }
+            }
             _ => {
                 return Err(DecodeError::Malformed {
-                    expected: "a request: tag 0 to 8 or 17, with its fields",
+                    expected: "a request: tag 0 to 8, 17 or 18, with its fields",
                     at: 0,
                 });
             }
@@ -306,16 +322,51 @@ fn encode_init_with(
 ///
 /// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
 pub fn encode_init_catalog(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
-    encode_init_catalog_with(ABI_VERSION, settings)
+    encode_init_service(INIT_CATALOG, ABI_VERSION, settings)
 }
 
-fn encode_init_catalog_with(abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+/// Encodes an `InitPalette` request with the current [`ABI_VERSION`], without copying the
+/// settings into a [`Request`] first (ADR 0075).
+///
+/// # Errors
+///
+/// [`TooLarge`] if the settings are longer than `u32::MAX` bytes.
+pub fn encode_init_palette(settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
+    encode_init_service(INIT_PALETTE, ABI_VERSION, settings)
+}
+
+fn encode_init_service(tag: u64, abi_version: u32, settings: &[u8]) -> Result<Vec<u8>, TooLarge> {
     let mut writer = Writer::new();
     writer.array(3);
-    writer.uint(INIT_CATALOG);
+    writer.uint(tag);
     writer.uint(abi_version.into());
     write_bin(&mut writer, settings);
     writer.finish()
+}
+
+fn read_init(reader: &mut Reader<'_>) -> Result<Request, DecodeError> {
+    Ok(Request::Init {
+        abi_version: read_abi_version(reader)?,
+        settings: reader.bin("settings: a bin")?.to_vec(),
+        orders: read_granted_orders(reader)?,
+    })
+}
+
+fn read_update(reader: &mut Reader<'_>) -> Result<Request, DecodeError> {
+    Ok(Request::Update {
+        now: Timestamp(reader.int("a time: an integer")?),
+        starting_over: reader.bool("whether the node starts over: a bool")?,
+        load_older: read_load_older(reader)?,
+        rng: read_rng(reader)?,
+        inputs: read_port_changes(reader)?,
+        results: read_results(reader)?,
+    })
+}
+
+fn read_init_service(reader: &mut Reader<'_>) -> Result<(u32, Vec<u8>), DecodeError> {
+    let abi_version = read_abi_version(reader)?;
+    let settings = reader.bin("settings: a bin")?.to_vec();
+    Ok((abi_version, settings))
 }
 
 /// Init's granted orders: nil without the permission, or whether they're live, the bool the

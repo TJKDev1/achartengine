@@ -178,7 +178,8 @@ impl PanelPlugin {
             compute @ (Request::Init { .. }
             | Request::Update { .. }
             | Request::OutputsFor { .. }
-            | Request::InitCatalog { .. }) => self.state.answer_request(compute),
+            | Request::InitCatalog { .. }
+            | Request::InitPalette { .. }) => self.state.answer_request(compute),
         }
     }
 }

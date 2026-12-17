@@ -366,6 +366,8 @@ These change a public API or the plugin ABI. Only code written against `main` is
   and `clear_user_changes` handle the bundled default and clearing `theme.toml` without touching
   user themes, `Appearance::reset` clears the saved appearance settings in one save, and
   `appearance_fields` builds the appearance group for a custom default theme.
+- **abi:** `Request` has an `InitPalette` variant (tag 18), so exhaustive matches on it need a
+  new arm (#494, ADR 0075).
 
 ### Added
 
@@ -861,6 +863,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Session::clear_measure_cache`, `Session::draw_measured` draws with a caller's `Measure`,
   `Engine.clearMeasureCache` exports it to JavaScript, and the wrapper clears the cache before
   redrawing when `document.fonts` fires `loadingdone` (#528, ADR 0068).
+- **abi, host, sdk:** `achart_abi::palette` (re-exported by `achart-host` and `achart-sdk`)
+  defines the `palette.search` (`0.1.0`) and `palette.ask` (`0.1.0`) contracts, palette scopes
+  (`Scope`), `SearchRequest`/`SearchAnswer`/`Row`/`RowAction`,
+  `AskRequest`/`ChartContext`/`ContextNode`/`TimeRange`/`AskAnswer`/`PlanStep`/`PanePlace`,
+  `Declaration`/`check_declaration`, every contract limit enforced on both encode and decode,
+  and `encode_init_palette` for `Request::InitPalette` (#494, ADR 0075).
 
 ### Changed
 
