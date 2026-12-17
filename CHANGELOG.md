@@ -804,6 +804,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `achart-workspace` so the developer control channel can share them without linking the
   workspace format. `achart-workspace` uses it and re-exports `SyntaxError`, with no change to
   what it reads or writes (#513, ADR 0074).
+- **web:** TypeScript wrapper in `web/src/` over the lite `wasm-bindgen` engine (`createChart`,
+  `Chart`, `ChartError`, feeds, indicators, series, panes, theme layers, locale and time-zone
+  probing, DOM input and resize observers, and `scripts/build-web.sh` compiling it into
+  `web/dist/`), with unit tests and a browser test page (#347, ADR 0068).
 
 ### Changed
 

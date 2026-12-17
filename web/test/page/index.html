@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AChart lite test page</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        display: grid;
+        gap: 12px;
+      }
+      #controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      #chart {
+        height: 480px;
+        border: 1px solid #8884;
+        resize: both;
+        overflow: hidden;
+      }
+      #chart.narrow {
+        width: 60%;
+        height: 320px;
+      }
+      #log {
+        font: 12px ui-monospace, monospace;
+        height: 7.5em;
+        overflow: auto;
+        margin: 0;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="controls">
+      <label>
+        Theme
+        <select id="theme">
+          <option value="default">default</option>
+          <option value="color-blind">color-blind</option>
+          <option value="stone">Stone (object)</option>
+          <option value="night">Night (file text, dark only)</option>
+        </select>
+      </label>
+      <label>
+        Mode
+        <select id="mode">
+          <option value="system">system</option>
+          <option value="light">light</option>
+          <option value="dark">dark</option>
+        </select>
+      </label>
+      <button id="append">Append a bar</button>
+      <button id="resize">Resize</button>
+      <button id="all">Show all</button>
+      <button id="rtl">Toggle rtl</button>
+      <button id="recreate">Destroy and recreate</button>
+    </div>
+    <div id="chart"></div>
+    <pre id="log"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

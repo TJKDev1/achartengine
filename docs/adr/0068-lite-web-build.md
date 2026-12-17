@@ -1,10 +1,14 @@
 # 0068: A lite web build of the engine, drawn with Canvas2D, that grows into the full engine
 
-- Status: accepted, amended by [ADR 0070](0070-performance-budgets.md) (the crosshair is drawn on a
-  canvas of its own), and by #345, which built the session: the feeds' key column, older rows that
-  overlap, the click's value, theme layer names and kinds the package lacks, and by #346, which built
-  the package: the text placement set on every frame, the wasm-opt step, settings checked against
-  each kind's schema, and a series' columns checked when it is added
+- Status: accepted
+- Amended by:
+  - [ADR 0070](0070-performance-budgets.md): the crosshair is drawn on a canvas of its own
+  - #345 (session): the feeds' key column, older rows that overlap, the click's value, and theme
+    layer names and kinds the package lacks
+  - #346 (package): text placement set on every frame, the `wasm-opt` step, settings checked
+    against each kind's schema, and a series' columns checked when it is added
+  - #347 (wrapper): how a theme layer is named, the backing store's size under device emulation,
+    and backing-aligned logical sizes with `devicePixelRatio`
 - Date: 2026-12-12
 - Issue: #228, and #227 for the way up
 - Work: #341 to #349 build the lite build (milestone M6), #350 to #355 the way up and the npm
@@ -279,10 +283,15 @@ Modifier keys come from the event's `shiftKey`, `ctrlKey`, `altKey` and `metaKey
 `createChart(container)` adds a canvas that fills the container, so the page sizes the chart with
 CSS. A `ResizeObserver` on the canvas reads `devicePixelContentBoxSize` where the browser has it,
 which gives the backing store's exact size in device pixels, and otherwise
-`round(contentRect × devicePixelRatio)`. A `matchMedia("(resolution: <ratio>dppx)")` listener
-catches a ratio that changes without a resize, as when a window moves to another screen or the
-user zooms the page. Either one sets the canvas's width and height and draws at once, inside the
-observer's callback, so the browser never shows a stretched frame.
+`round(contentRect × devicePixelRatio)`. Chromium's device emulation, which DevTools' device
+toolbar and Playwright use, scales `devicePixelRatio` but not `devicePixelContentBoxSize`, so the
+wrapper takes the rounded size when the exact one differs from `contentRect × devicePixelRatio` by
+more than 2 pixels and more than 2 %, keeping exact counts under sub-pixel layout rounding and
+browser-zoom ratio quantization. A `matchMedia` resolution-range listener catches a ratio that
+changes without a resize, as when a window moves to another screen or the user zooms the page,
+without stalling on fractional ratios. Either one sets the canvas's backing size, gives the engine
+the backing-aligned logical size (`device / ratio`) and `ratio`, and draws at once inside the
+callback so the browser never shows a stretched frame.
 
 Everything else marks the chart dirty and asks for one `requestAnimationFrame`. A frame draws only
 if something changed, so an idle chart costs nothing, and a burst of `append` calls draws once.
@@ -335,7 +344,9 @@ caller names each layer: the session takes `ThemeText { name, text }`, and the w
 a `ThemeInput` gets its name (#346). The bottom layer's `base`, `default` without one, picks the
 built-in theme the stack lies on. A higher layer's `base` must name that built-in theme or a
 layer lower in the array; a different built-in theme partway up the stack is refused, as is a
-name the stack doesn't hold. The topmost layer that gives `modes` fixes the mode, as the desktop's
+name the stack doesn't hold. The wrapper calls a layer by its place in the array, `"0"` at the
+bottom, unless the page passes it as `{ name, theme }`, so `{ base: "brand" }` can build on
+`{ name: "brand", theme: … }`. The topmost layer that gives `modes` fixes the mode, as the desktop's
 chain does. `setTheme` returns `Theme::warnings()` as an array of `{ layer, token, message }`, with
 `layer` counted in the page's array.
 
@@ -374,7 +385,7 @@ export interface ChartOptions {
 export type Time = number;                   // milliseconds since the Unix epoch, UTC
 export interface Bar { time: Time; open: number; high: number; low: number; close: number; volume?: number | null }
 export interface Point { time: Time; value: number | null }
-export type Columns<Row> = { [K in keyof Row]-?: Float64Array | number[] };
+export type Columns<Row> = { [K in keyof Row]-?: Float64Array | Row[K][] };
 export type ThemeInput = string | ThemeObject;
 export type Input = Feed<Bar> | Feed<Point> | Indicator | Source;
 

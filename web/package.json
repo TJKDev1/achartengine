@@ -1,0 +1,24 @@
+{
+  "name": "achart",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "bash ../scripts/build-web.sh",
+    "check": "tsc --noEmit",
+    "test": "node --test test/unit/",
+    "dev:test": "tsc -p tsconfig.build.json && vite --config test/page/vite.config.js"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vite": "8.4.3"
+  }
+}
