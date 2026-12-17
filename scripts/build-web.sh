@@ -5,11 +5,13 @@
 #
 # Four steps: cargo builds the package crate with the `web` profile, the wasm-bindgen CLI writes
 # the glue, wasm-opt shrinks the module, and tsc compiles the TypeScript wrapper beside them.
-# rust-toolchain.toml pins cargo, and this script checks
-# the CLI against Cargo.lock: the CLI must be the version of the `wasm-bindgen` crate there to the
-# patch, or the glue won't match the module; install it with
-# `cargo install --locked wasm-bindgen-cli --version <that version>`. wasm-opt is whatever
-# binaryen is installed, and versions differ by a few hundred bytes.
+# rust-toolchain.toml pins cargo, and this script checks both tool versions:
+# - the wasm-bindgen CLI must match the `wasm-bindgen` crate in Cargo.lock to the patch, or the
+#   glue won't match the module; install it with
+#   `cargo install --locked wasm-bindgen-cli --version <that version>`.
+# - wasm-opt must match the pinned binaryen release, since different releases (for example 120 and
+#   134) produce different `.wasm` sizes; install it with `scripts/install-binaryen.sh` or set
+#   `ALLOW_BINARYEN_MISMATCH=1` for a local override.
 #
 # The wrapper is compiled with the TypeScript that web/package-lock.json pins, so run `npm ci` in
 # web/ first.
@@ -22,6 +24,8 @@ cd "$(dirname "$0")/.."
 
 dist=web/dist
 target=wasm32-unknown-unknown
+# Keep in sync with scripts/install-binaryen.sh.
+binaryen_version=134
 
 for tool in cargo wasm-bindgen wasm-opt gzip jq; do
   if ! command -v "$tool" >/dev/null; then
@@ -52,6 +56,19 @@ if [ "$cli" != "$locked" ]; then
   exit 1
 fi
 
+# Binaryen prints `wasm-opt version 134` (Homebrew) or `wasm-opt version 134 (version_134.a)`
+# (GitHub release); field 3 is the release number in both.
+wasm_opt=$(wasm-opt --version | tr -d '\r' | awk '{ print $3 }')
+if [ -z "$wasm_opt" ]; then
+  echo "build-web: couldn't read wasm-opt's version" >&2
+  exit 1
+fi
+if [ "$wasm_opt" != "$binaryen_version" ] && [ "${ALLOW_BINARYEN_MISMATCH:-}" != 1 ]; then
+  echo "build-web: wasm-opt is binaryen $wasm_opt, but the build pins $binaryen_version." >&2
+  echo "Install binaryen $binaryen_version (bash scripts/install-binaryen.sh DIR), or set ALLOW_BINARYEN_MISMATCH=1." >&2
+  exit 1
+fi
+
 # The WebAssembly features rustc's wasm32-unknown-unknown target turns on, named one by one.
 # `--all-features` would let wasm-opt use features some browsers lack.
 wasm_features=(
@@ -67,6 +84,7 @@ wasm_features=(
 target_dir=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory | tr -d '\r')
 
 mkdir -p "$dist"
+trap 'rm -f "$dist"/*_bg.opt.wasm' EXIT
 
 # Builds the package with `features` (empty for none) into $dist/<name>_bg.wasm and its glue.
 # The full build (#227) will call it again with `full` and the name `achart_full`, after the lite
@@ -80,13 +98,15 @@ build_module() {
   # Unrestricted one-caller inlining shrinks the raw module but compresses much worse gzipped.
   # Capping it at 20 instructions, converging, and stripping custom metadata sections keeps the
   # gzipped module smallest while staying on the explicit feature list above (#527).
+  # Write to a separate file first so Windows never holds input and output open together.
   wasm-opt -Oz --one-caller-inline-max-function-size 20 --converge \
     --strip-debug --strip-producers --strip-target-features \
     "${wasm_features[@]}" \
-    "$dist/${name}_bg.wasm" -o "$dist/${name}_bg.wasm"
+    "$dist/${name}_bg.wasm" -o "$dist/${name}_bg.opt.wasm"
+  mv -f "$dist/${name}_bg.opt.wasm" "$dist/${name}_bg.wasm"
   local size gzipped
-  size=$(wc -c <"$dist/${name}_bg.wasm" | tr -d ' ')
-  gzipped=$(gzip -9c "$dist/${name}_bg.wasm" | wc -c | tr -d ' ')
+  size=$(wc -c <"$dist/${name}_bg.wasm" | tr -d '[:space:]')
+  gzipped=$(gzip -9 -c "$dist/${name}_bg.wasm" | wc -c | tr -d '[:space:]')
   echo "build-web: $dist/${name}_bg.wasm is $size bytes, $gzipped gzipped"
 }
 

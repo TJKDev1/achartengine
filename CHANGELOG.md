@@ -1044,3 +1044,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `bench/budgets.toml` lists every time and memory budget, and `scripts/check-budgets.sh`
   compares criterion's medians with them before a release. `scripts/public-api.sh` leaves out
   crates with `publish = false` (#408, #409, #410).
+- **web CI:** `scripts/build-web.sh` checks `wasm-opt` against pinned binaryen 134
+  (`scripts/install-binaryen.sh`), and `scripts/check-web-size.sh` enforces ADR 0068's lite
+  `.wasm` (157,000 bytes gzipped) and esbuild-bundled lite JS (12,000 bytes gzipped) budgets.
+  Playwright smoke tests run across Chromium, Firefox and WebKit at 2× DPR, gated by new `web`
+  and `web-windows` CI jobs in `required`, and Dependabot watches `web/` for npm updates (#348,
+  ADR 0068).

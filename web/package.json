@@ -9,15 +9,20 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "sideEffects": false,
   "scripts": {
     "build": "bash ../scripts/build-web.sh",
     "check": "tsc --noEmit",
     "test": "node --test test/unit/",
+    "test:browser": "playwright test",
     "dev:test": "tsc -p tsconfig.build.json && vite --config test/page/vite.config.js"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "vite": "8.4.3"
   }

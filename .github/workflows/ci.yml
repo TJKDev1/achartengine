@@ -125,6 +125,97 @@ jobs:
       # Run their tests as WASM too (wasmtime is the runner, see .cargo/config.toml).
       - run: cargo test -p achart-core -p achart-abi -p achart-host -p achart-sources -p achart-indicators -p achart-transforms -p achart-draw -p achart-ui -p achart-palette -p achart-view -p achart-series -p achart-tools -p achart-market-series -p achart-json -p achart-workspace -p achart-chart --target wasm32-wasip1 --locked
 
+  # Lite web build, size budgets (ADR 0068), TypeScript checks, unit tests and Playwright smoke
+  # tests across Chromium, Firefox and WebKit at 2x DPR.
+  web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          target: wasm32-unknown-unknown
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - id: wasm-bindgen
+        run: |
+          version=$(awk '
+            { sub(/\r$/, "") }
+            $0 == "name = \"wasm-bindgen\"" { found = 1; next }
+            found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "Cargo.lock has no wasm-bindgen crate" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: bash scripts/install-binaryen.sh "$HOME/.cargo/bin"
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium firefox webkit
+        working-directory: web
+      - run: bash scripts/build-web.sh
+      - run: bash scripts/check-web-size.sh
+      - run: npm run check
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npm run test:browser
+        working-directory: web
+
+  # Verifies that scripts/build-web.sh, the size check and the wrapper tests work under Windows
+  # Git Bash as well as Linux (#346, #348).
+  web-windows:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          target: wasm32-unknown-unknown
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - id: wasm-bindgen
+        run: |
+          version=$(awk '
+            { sub(/\r$/, "") }
+            $0 == "name = \"wasm-bindgen\"" { found = 1; next }
+            found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "Cargo.lock has no wasm-bindgen crate" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - run: bash scripts/install-binaryen.sh "$HOME/.cargo/bin"
+      - run: npm ci
+        working-directory: web
+      - run: bash scripts/build-web.sh
+      - run: bash scripts/check-web-size.sh
+      - run: npm run check
+        working-directory: web
+      - run: npm test
+        working-directory: web
+
   docs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -222,7 +313,7 @@ jobs:
   #
   # Each mutant is a rebuild and a test run, so one job took six hours for a large change. The
   # shards split the mutants round-robin and run side by side. 12 of them keep a large change's
-  # shard under an hour. With the other 15 jobs that is more than the 20 jobs GitHub's free plan
+  # shard under an hour. With the other 17 jobs that is more than the 20 jobs GitHub's free plan
   # runs at once, so a few shards wait, but most of the other jobs take minutes.
   mutants-shard:
     name: mutants shard ${{ matrix.shard }}
@@ -300,6 +391,8 @@ jobs:
       - clippy
       - test
       - wasm32
+      - web
+      - web-windows
       - docs
       - book
       - deny
