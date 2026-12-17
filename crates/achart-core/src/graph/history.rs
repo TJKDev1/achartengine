@@ -1024,7 +1024,7 @@ impl History {
         let step = |step: &Vec<SavedEdit>| step.iter().map(InverseEdit::from_saved).collect();
         self.undo = saved.undo.iter().map(step).collect();
         self.redo = saved.redo.iter().map(step).collect();
-        self.group = Inverse::default();
+        let _dropped = self.clear_group();
         self.trim();
     }
 
@@ -1083,18 +1083,22 @@ impl History {
     fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
-        self.group = Inverse::default();
+        let _dropped = self.clear_group();
+    }
+
+    /// Empties the open group's edit buffer and resets every open group's offset into it so a
+    /// later abandon takes back edits made after this point.
+    fn clear_group(&mut self) -> Inverse {
+        for start in &mut self.group_starts {
+            start.inverses = 0;
+        }
+        mem::take(&mut self.group)
     }
 
     /// Puts the open group's edits so far on the undo stack, unless there are none. The group
     /// stays open, if one is.
     fn close_group(&mut self) {
-        let group = mem::take(&mut self.group);
-        // Any group still open now starts from the empty buffer, so a later abandon takes back
-        // the edits made in it after this undo.
-        for start in &mut self.group_starts {
-            start.inverses = 0;
-        }
+        let group = self.clear_group();
         self.push_undo(group.finish());
     }
 
@@ -1123,7 +1127,7 @@ impl History {
         let excess = self.redo.len().saturating_sub(self.limit);
         self.redo.drain(..excess);
         if self.limit == 0 {
-            self.group = Inverse::default();
+            let _dropped = self.clear_group();
         }
     }
 }

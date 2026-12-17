@@ -571,10 +571,17 @@ fn abandoning_with_app_edits_journals_and_replays_alike() {
     assert_eq!(replayed.outputs_hash(), graph.outputs_hash());
     assert_eq!(replayed.save(), graph.save());
     assert_eq!(replayed.journal(), graph.journal());
-    assert_eq!(redo(&mut replayed), redo(&mut graph));
-    assert_eq!(undo(&mut replayed), undo(&mut graph));
-    assert_eq!(undo(&mut replayed), undo(&mut graph));
-    assert_eq!(undo(&mut replayed), undo(&mut graph));
+    assert_eq!(redo(&mut replayed), vec![bytes("after")], "redoes after");
+    assert_eq!(redo(&mut graph), vec![bytes("after")]);
+    let expected = [
+        vec![bytes("undo after")],
+        vec![bytes("undo before")],
+        vec![],
+    ];
+    for step in expected {
+        assert_eq!(undo(&mut replayed), step, "replayed undo matches step");
+        assert_eq!(undo(&mut graph), step, "live undo matches step");
+    }
     assert_eq!(
         replayed.undo(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Nothing)
@@ -614,4 +621,77 @@ fn abandoning_app_edits_with_no_history_or_broken_factory_fails_cleanly() {
         "undo takes back both the remove and the app edit"
     );
     assert!(graph.description(walk).is_some(), "walk is back");
+}
+
+#[test]
+fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
+    // 1. `History::set` (via `set_history`) resets open group offsets so inner abandons take back
+    // edits made afterwards instead of skipping past them.
+    let mut after_set = Graph::new();
+    after_set.begin_group();
+    after_set.app_edit(app_edit("outer", "undo outer"));
+    after_set.begin_group();
+    after_set.set_history(crate::SavedHistory::default());
+    after_set.app_edit(app_edit("inner pane", "remove inner pane"));
+    assert_eq!(
+        abandon(&mut after_set),
+        Ok(Walked::Step {
+            app_edits: vec![bytes("remove inner pane")],
+        }),
+        "inner abandon takes back app edits made after set_history"
+    );
+    after_set.end_group();
+    assert_eq!(
+        after_set.undo(&mut factory(RandomWalk::new(100.0))),
+        Ok(Walked::Nothing),
+        "abandoned inner edit did not leak into the outer group"
+    );
+
+    // 2. `History::trim` at limit 0 resets open group offsets so re-enabling history and adding
+    // edits in the inner group still lets abandon take them back.
+    let mut after_trim = Graph::new();
+    after_trim.begin_group();
+    after_trim.app_edit(app_edit("outer", "undo outer"));
+    after_trim.begin_group();
+    after_trim.set_undo_limit(0);
+    after_trim.set_undo_limit(100);
+    after_trim.app_edit(app_edit("inner pane", "remove inner pane"));
+    assert_eq!(
+        abandon(&mut after_trim),
+        Ok(Walked::Step {
+            app_edits: vec![bytes("remove inner pane")],
+        }),
+        "inner abandon takes back app edits made after limit 0 -> 100"
+    );
+    after_trim.end_group();
+
+    // 3. `History::clear` (via a mismatched `AbandonGroup` during replay) resets remaining open
+    // group offsets so a subsequent abandon in the enclosing group still works.
+    let tampered_step = crate::journal::JournalStep {
+        now: Timestamp(10),
+        edits: vec![
+            HostEdit::BeginGroup,
+            HostEdit::App(app_edit("outer", "undo outer")),
+            HostEdit::BeginGroup,
+            HostEdit::BeginGroup,
+            // Mismatched inverse for empty innermost group forces `History::clear`.
+            HostEdit::AbandonGroup {
+                edits: vec![HostEdit::App(app_edit("wrong", "inverse"))],
+            },
+            HostEdit::App(app_edit("middle pane", "remove middle pane")),
+        ],
+        entries: Vec::new(),
+    };
+    let mut replayed = Graph::new();
+    replayed
+        .replay(&tampered_step, &mut factory(RandomWalk::new(100.0)))
+        .expect("tampered replay clears history cleanly");
+    assert_eq!(
+        abandon(&mut replayed),
+        Ok(Walked::Step {
+            app_edits: vec![bytes("remove middle pane")],
+        }),
+        "middle abandon takes back app edit made after replay_abandon cleared history"
+    );
+    replayed.end_group();
 }

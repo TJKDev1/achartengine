@@ -8,14 +8,15 @@ use super::series_tests::{BTC, ETH, line, on, two_charts};
 use super::settings_version_tests::{removed_jitter, upgraded};
 use super::undo_tests::chain;
 use super::{
-    Connection, Graph, NodeId, RepairError, Repaired, SavedEdit, SavedGraph, SavedHistory,
-    SavedNode,
+    AbandonError, AppEdit, Connection, Graph, Node, NodeError, NodeId, RepairError, Repaired,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, UndoError, Walked,
 };
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::drawing::DrawingId;
 use crate::journal::HostEdit;
 use crate::layer::{LayerScope, SettingsLayer};
 use crate::series::SeriesId;
+use crate::{NodeDescription, Timestamp};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -340,7 +341,7 @@ fn a_group_abandoned_in_a_repair_takes_back_only_its_edits() {
     graph.add_series(line(9, None, &[on(ADA, 0)])).unwrap();
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
-        Ok(super::Walked::Step {
+        Ok(Walked::Step {
             app_edits: Vec::new()
         })
     );
@@ -626,7 +627,7 @@ fn a_step_is_dropped_if_it_names_what_the_repair_named_or_removes_what_it_needs(
         ),
         (
             "an app edit names nothing",
-            HostEdit::App(super::AppEdit::default()),
+            HostEdit::App(AppEdit::default()),
             SavedEdit::Remove { node },
             false,
         ),
@@ -830,7 +831,7 @@ fn an_abandoned_group_in_a_repair_drops_no_step_for_its_edits() {
         .unwrap();
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
-        Ok(super::Walked::Step {
+        Ok(Walked::Step {
             app_edits: Vec::new()
         })
     );
@@ -862,12 +863,12 @@ fn the_steps_the_undo_limit_trims_count_as_dropped() {
 #[test]
 fn a_step_closes_the_repair_window() {
     let mut graph = load(&saved());
-    graph.step(crate::Timestamp(1)).unwrap();
+    graph.step(Timestamp(1)).unwrap();
     assert_eq!(graph.begin_repair(), Err(RepairError::Edited));
 
     let mut repairing = load(&saved());
     repairing.begin_repair().unwrap();
-    repairing.step(crate::Timestamp(1)).unwrap();
+    repairing.step(Timestamp(1)).unwrap();
     assert!(repairing.add_window(WindowId(1)), "the open repair goes on");
     repairing.end_repair();
     assert_eq!(repairing.begin_repair(), Err(RepairError::Edited));
@@ -883,7 +884,7 @@ fn an_abandoned_outer_group_takes_back_what_its_inner_groups_named() {
     graph.end_group();
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
-        Ok(super::Walked::Step {
+        Ok(Walked::Step {
             app_edits: Vec::new()
         })
     );
@@ -900,20 +901,20 @@ fn an_abandoned_group_in_a_repair_returns_its_app_edits_and_replays_alike() {
     let mut graph = load(&saved());
     graph.begin_repair().unwrap();
     graph.begin_group();
-    graph.app_edit(super::AppEdit {
+    graph.app_edit(AppEdit {
         apply: b"add pane".to_vec(),
         take_back: b"remove pane".to_vec(),
     });
     graph
         .add_series(line(9, Some(Owner::Chart(ETH)), &[on(ETH, 0)]))
         .unwrap();
-    graph.app_edit(super::AppEdit {
+    graph.app_edit(AppEdit {
         apply: b"place".to_vec(),
         take_back: b"unplace".to_vec(),
     });
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
-        Ok(super::Walked::Step {
+        Ok(Walked::Step {
             app_edits: vec![b"unplace".to_vec(), b"remove pane".to_vec()]
         }),
         "app edits come back in reverse order inside a repair"
@@ -924,7 +925,7 @@ fn an_abandoned_group_in_a_repair_returns_its_app_edits_and_replays_alike() {
         "abandoned edits drop no saved step"
     );
     assert_eq!(graph.save().history, saved().history);
-    graph.step(crate::Timestamp(10)).unwrap();
+    graph.step(Timestamp(10)).unwrap();
     let (replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
     assert!(results.iter().all(Result::is_ok), "{results:?}");
     assert_eq!(replayed.save(), graph.save());
@@ -937,16 +938,15 @@ fn a_failed_abandon_in_a_repair_keeps_its_clashes() {
     loaded.begin_repair().unwrap();
     loaded.begin_group();
     assert!(loaded.remove(walk), "removed walk inside repair group");
-    let mut broken =
-        |_: &crate::NodeDescription| -> Result<Box<dyn super::Node>, super::NodeError> {
-            Err(super::NodeError {
-                message: "out of memory".to_owned(),
-            })
-        };
+    let mut broken = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Err(NodeError {
+            message: "out of memory".to_owned(),
+        })
+    };
     assert!(
         matches!(
             loaded.abandon_group(&mut broken),
-            Err(super::AbandonError::Undo(super::UndoError::Build { .. }))
+            Err(AbandonError::Undo(UndoError::Build { .. }))
         ),
         "failed abandon leaves the remove made"
     );
