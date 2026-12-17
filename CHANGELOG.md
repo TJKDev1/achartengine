@@ -808,6 +808,9 @@ These change a public API or the plugin ABI. Only code written against `main` is
   `Chart`, `ChartError`, feeds, indicators, series, panes, theme layers, locale and time-zone
   probing, DOM input and resize observers, and `scripts/build-web.sh` compiling it into
   `web/dist/`), with unit tests and a browser test page (#347, ADR 0068).
+- **json:** `write_compact` formats a `Json` value on one line with no trailing newline, keeping
+  object members in insertion order and escaping line breaks and control characters in strings and
+  member names, for line-delimited messages on the developer control channel (#514, ADR 0074).
 
 ### Changed
 

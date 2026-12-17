@@ -7,16 +7,18 @@
 //!
 //! [`parse`] reads one value from UTF-8 text (skipping a leading byte-order mark), nested at
 //! most [`MAX_DEPTH`] levels deep, and refuses duplicate keys in an object. [`write()`] formats a
-//! value with two spaces of indent per level and a trailing newline.
+//! value with two spaces of indent per level and a trailing newline, and [`write_compact`] puts a
+//! value on one line with no trailing newline.
 //!
 //! ```
-//! use achart_json::{parse, write};
+//! use achart_json::{parse, write, write_compact};
 //!
 //! let value = parse(r#"{"version": 1, "tags": ["a", "b"]}"#)?;
 //! assert_eq!(
 //!     write(&value),
 //!     "{\n  \"version\": 1,\n  \"tags\": [\"a\", \"b\"]\n}\n"
 //! );
+//! assert_eq!(write_compact(&value), r#"{"version":1,"tags":["a","b"]}"#);
 //! # Ok::<(), achart_json::SyntaxError>(())
 //! ```
 //!
@@ -34,7 +36,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 pub use parse::{MAX_DEPTH, parse};
-pub use write::write;
+pub use write::{write, write_compact};
 
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq, Eq)]
