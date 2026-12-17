@@ -7,7 +7,6 @@ use achart_core::{
 use achart_series::{Bound, Drawn, Series, Unfit};
 use achart_view::Frame;
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -208,7 +207,9 @@ pub type Clock = Rc<dyn Fn() -> u64>;
 /// each frame, after every window drew, with [`end_frame`](Self::end_frame).
 #[derive(Default)]
 pub struct SeriesInstances {
-    running: BTreeMap<SeriesId, Running>,
+    /// Running series kept sorted by id. A workspace has at most a few dozen series, so a sorted
+    /// list stays O(log n) without a `BTreeMap` instantiation in the lite `.wasm` (#527).
+    running: RunningMap,
     /// The version the next change gets: above every version handed out, so a draw list kept
     /// for a removed series never matches the version of one an undo puts back.
     next_version: u64,
@@ -275,7 +276,7 @@ impl SeriesInstances {
         charts: &[ChartId],
     ) {
         let ids: Vec<SeriesId> = graph.series_in_order().map(|(id, _)| id).collect();
-        self.running.retain(|id, _| ids.contains(id));
+        self.running.entries.retain(|(id, _)| ids.contains(id));
         for &id in &ids {
             self.sync(graph, kinds, id);
             self.feed(graph, charts, id);
@@ -286,7 +287,7 @@ impl SeriesInstances {
     /// [`release`](Self::release) or [`cancel_drag`](Self::cancel_drag). The next
     /// [`before_frame`](Self::before_frame) binds it with them.
     pub fn drag(&mut self, id: SeriesId, settings: Vec<u8>) {
-        if let Some(running) = self.running.get_mut(&id) {
+        if let Some(running) = self.running.get_mut(id) {
             running.draft = Some(settings);
         }
     }
@@ -304,7 +305,7 @@ impl SeriesInstances {
     ) -> Result<bool, achart_core::SeriesError> {
         let draft = self
             .running
-            .get_mut(&id)
+            .get_mut(id)
             .and_then(|running| running.draft.take());
         let (Some(settings), Some(series)) = (draft, graph.series(id)) else {
             return Ok(false);
@@ -318,7 +319,7 @@ impl SeriesInstances {
     /// Ends a settings drag of series `id` without changing the graph, so it draws with its own
     /// settings again.
     pub fn cancel_drag(&mut self, id: SeriesId) {
-        if let Some(running) = self.running.get_mut(&id) {
+        if let Some(running) = self.running.get_mut(id) {
             running.draft = None;
         }
     }
@@ -326,7 +327,7 @@ impl SeriesInstances {
     /// What series `id` reads, if its latest Bind worked and its outputs fit.
     #[must_use]
     pub fn bound(&self, id: SeriesId) -> Option<&Bound> {
-        let running = self.running.get(&id)?;
+        let running = self.running.get(id)?;
         running.fits.then_some(running.bound.as_ref()).flatten()
     }
 
@@ -338,7 +339,7 @@ impl SeriesInstances {
     /// A number that changes whenever series `id`'s settings, outputs or rows do, so a chart
     /// draws it again only then. `None` if the host doesn't run it.
     pub(crate) fn version(&self, id: SeriesId) -> Option<u64> {
-        self.running.get(&id).map(|running| running.version)
+        self.running.get(id).map(|running| running.version)
     }
 
     /// Draws series `id` on `frame` from the graph's datasets, timed with the clock. `None` if
@@ -349,7 +350,7 @@ impl SeriesInstances {
         id: SeriesId,
         frame: &Frame,
     ) -> Option<Result<Drawn, String>> {
-        let running = self.running.get_mut(&id)?;
+        let running = self.running.get_mut(id)?;
         if !running.fits || running.bound.is_none() {
             return None;
         }
@@ -384,7 +385,7 @@ impl SeriesInstances {
     /// that drew in it, and reports a series that has now been over its budget for
     /// [`FRAMES_OVER_BUDGET`] frames running.
     pub fn end_frame(&mut self) {
-        for (&id, running) in &mut self.running {
+        for &mut (id, ref mut running) in &mut self.running.entries {
             let Some(ticks) = running.slowest.take() else {
                 continue;
             };
@@ -408,7 +409,7 @@ impl SeriesInstances {
         let Some(series) = graph.series(id) else {
             return;
         };
-        let Some(running) = self.running.get_mut(&id) else {
+        let Some(running) = self.running.get_mut(id) else {
             return;
         };
         let mut problems = Vec::new();
@@ -440,7 +441,7 @@ impl SeriesInstances {
         };
         let same = self
             .running
-            .get(&id)
+            .get(id)
             .is_some_and(|running| running.kind == series.kind);
         if same {
             return;
@@ -469,7 +470,7 @@ impl SeriesInstances {
     /// Takes series `id`'s changes and feeds them, if it is placed on one of `charts` and
     /// ready to be drawn, or drops them if it is native.
     fn feed(&mut self, graph: &mut Graph, charts: &[ChartId], id: SeriesId) {
-        let Some(running) = self.running.get_mut(&id) else {
+        let Some(running) = self.running.get_mut(id) else {
             return;
         };
         let Some(instance) = running.instance.as_mut() else {
@@ -506,6 +507,41 @@ impl SeriesInstances {
                 series: id,
                 kind: Problem::Feed(message),
             });
+        }
+    }
+}
+
+/// Running series indexed by [`SeriesId`], kept in id order in a sorted `Vec`.
+#[derive(Default)]
+struct RunningMap {
+    entries: Vec<(SeriesId, Running)>,
+}
+
+impl RunningMap {
+    fn get(&self, id: SeriesId) -> Option<&Running> {
+        let index = self
+            .entries
+            .binary_search_by_key(&id, |&(key, _)| key)
+            .ok()?;
+        self.entries.get(index).map(|(_, running)| running)
+    }
+
+    fn get_mut(&mut self, id: SeriesId) -> Option<&mut Running> {
+        let index = self
+            .entries
+            .binary_search_by_key(&id, |&(key, _)| key)
+            .ok()?;
+        self.entries.get_mut(index).map(|(_, running)| running)
+    }
+
+    fn insert(&mut self, id: SeriesId, running: Running) {
+        match self.entries.binary_search_by_key(&id, |&(key, _)| key) {
+            Ok(index) => {
+                if let Some((_, slot)) = self.entries.get_mut(index) {
+                    *slot = running;
+                }
+            }
+            Err(index) => self.entries.insert(index, (id, running)),
         }
     }
 }
@@ -621,13 +657,22 @@ impl Running {
 
 impl fmt::Debug for SeriesInstances {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let kinds: BTreeMap<SeriesId, &str> = self
-            .running
-            .iter()
-            .map(|(&id, running)| (id, running.kind.as_str()))
-            .collect();
+        struct Kinds<'a>(&'a [(SeriesId, Running)]);
+
+        impl fmt::Debug for Kinds<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_map()
+                    .entries(
+                        self.0
+                            .iter()
+                            .map(|(id, running)| (id, running.kind.as_str())),
+                    )
+                    .finish()
+            }
+        }
+
         f.debug_struct("SeriesInstances")
-            .field("series", &kinds)
+            .field("series", &Kinds(&self.running.entries))
             .field("budget", &self.budget)
             .field("problems", &self.problems)
             .finish_non_exhaustive()
