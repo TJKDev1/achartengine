@@ -4,20 +4,22 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use achart_abi::{Settings, SettingsCodec};
 use achart_chart::SeriesInstances;
-use achart_core::{Graph, Journal, NodeDescription, NodeId, Rng, Timestamp};
+use achart_core::{Graph, Journal, NodeDescription, NodeId, Owner, Rng, Timestamp, WindowId};
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Commands, Logs, Runtime, Services, Unreached, read_commands, read_manifest, read_services,
-    read_settings_schema,
+    Bus, Commands, Grants, Logs, NodeLink, Runtime, Services, Unreached, read_commands,
+    read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 pub use catalog::CatalogFailed;
 pub use series::decode_settings;
 pub use shell::CommandRun;
+pub(crate) use shell::{ShellBridge, WasmShell};
 
 use crate::DesktopError;
 use crate::folder_dialog::FolderDialogs;
@@ -363,6 +365,79 @@ impl Host {
     #[must_use]
     pub fn manifest(&self, plugin: &str) -> Option<&Manifest> {
         self.plugins.get(plugin).map(|loaded| &loaded.manifest)
+    }
+
+    /// The permissions the loaded plugin `plugin` runs with: those its manifest asks for and the
+    /// user approved. `None` if no plugin with that id is loaded.
+    #[must_use]
+    pub fn grants(&self, plugin: &str) -> Option<Grants> {
+        let loaded = self.plugins.get(plugin)?;
+        Some(Grants::new(&loaded.manifest, &loaded.approved))
+    }
+
+    /// Whether `node` is a live panel node in the graph.
+    pub(crate) fn is_panel(&self, node: NodeId) -> bool {
+        self.links
+            .get(&node)
+            .is_some_and(|linked| linked.is_alive() && linked.panel.is_some())
+    }
+
+    /// The link of the live plugin node `node`, for routing a targeted command invocation to it.
+    pub(crate) fn node_link(&self, node: NodeId) -> Option<&NodeLink> {
+        self.links
+            .get(&node)
+            .filter(|linked| linked.is_alive())
+            .map(|linked| &linked.link)
+    }
+
+    /// Opens a panel of `plugin` in `window`, resolving its initial settings from its settings
+    /// stack if it declares a schema, or using empty settings if it declares none.
+    pub(crate) fn open_panel_resolved(
+        &mut self,
+        plugin: &str,
+        window: WindowId,
+    ) -> Result<NodeId, DesktopError> {
+        let loaded = self
+            .plugins
+            .get(plugin)
+            .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
+        if loaded.role != Role::Panel {
+            return Err(DesktopError::NotAPanel(plugin.to_owned()));
+        }
+        if loaded.schema.is_some() {
+            return self.add_resolved(plugin, Some(Owner::Window(window)));
+        }
+        let settings = Settings::new()
+            .encode()
+            .map_err(|_too_large| StackError::Unencodable)?;
+        self.add_panel(plugin, settings, window)
+    }
+
+    /// An empty placeholder sharing this host's lightweight handles, used while the real host is
+    /// temporarily moved into the shell's [`ShellBridge`] during a synchronous WASM call.
+    pub(crate) fn placeholder(&self) -> Self {
+        Self {
+            graph: Graph::with_seed(0),
+            runtime: self.runtime.clone(),
+            bus: self.bus.clone(),
+            logs: self.logs.clone(),
+            storage: Rc::clone(&self.storage),
+            catalog_storage: Rc::clone(&self.catalog_storage),
+            network: Rc::clone(&self.network),
+            plugins: BTreeMap::new(),
+            catalogs: BTreeMap::new(),
+            catalog_seeds: Rng::new(0),
+            links: BTreeMap::new(),
+            left_out: LeftOut::default(),
+            unreached: Vec::new(),
+            series_kinds: BTreeMap::new(),
+            series: SeriesInstances::new(),
+            measurer: None,
+            view_watch: None,
+            folder_dialogs: FolderDialogs::default(),
+            trust_mark: None,
+            shell: None,
+        }
     }
 
     /// The settings schema of each loaded plugin that declares one, by id in byte order, for

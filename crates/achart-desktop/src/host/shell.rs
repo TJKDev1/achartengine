@@ -6,10 +6,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use achart_abi::commands::MenuContext;
+#[cfg(test)]
+use achart_abi::panel::Event;
 use achart_abi::panel::{Cursor, Handled};
 use achart_abi::shell::{
-    Installed, InstalledCommand, PanelPlugin, ShellCommand, ShellInput, ShellViewed, WindowView,
+    Installed, InstalledCommand, PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput,
+    ShellViewed, WindowView,
 };
+use achart_abi::{ErrorKind, HostError};
 use achart_core::WindowId;
 use achart_draw::theme::Theme;
 use achart_frontend_wgpu::TextMeasurer;
@@ -24,11 +28,81 @@ use super::panel::{PanelTheme, ViewWatch};
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner};
+use crate::windows::{Windows, act_shell_call};
+
+/// The running shell's `PluginShell` type.
+pub(crate) type WasmShell = PluginShell<WasmtimePlugin<HostServices>>;
+
+/// Temporarily owns the live [`Host`] and [`Windows`] while a WASM shell message executes so
+/// synchronous host calls (`17..=32`) can mutate both without `unsafe`.
+#[derive(Debug)]
+struct ActiveShell {
+    host: Host,
+    windows: Windows,
+    /// Whether any shell host call succeeded during this message.
+    acted: bool,
+}
+
+/// The desktop host's [`ShellActions`] bridge wired into a shell started without custom actions.
+///
+/// [`Windows`] moves itself and [`Host`] in before an Input or Command runs, and restores both
+/// via a drop guard as soon as it returns, keeping every committed call even if the shell traps.
+#[derive(Debug, Default)]
+pub(crate) struct ShellBridge {
+    active: Option<ActiveShell>,
+}
+
+impl ShellBridge {
+    /// Installs `host` and `windows` so synchronous shell host calls act on them.
+    pub(crate) fn attach(&mut self, host: Host, windows: Windows) {
+        self.active = Some(ActiveShell {
+            host,
+            windows,
+            acted: false,
+        });
+    }
+
+    /// Takes back the mutated `host` and `windows`, and whether any host call succeeded.
+    pub(crate) fn detach(&mut self) -> Option<(Host, Windows, bool)> {
+        self.active
+            .take()
+            .map(|active| (active.host, active.windows, active.acted))
+    }
+}
+
+impl ShellActions for ShellBridge {
+    fn act(&mut self, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
+        let Some(active) = self.active.as_mut() else {
+            return Err(HostError {
+                kind: ErrorKind::Failed,
+                message: "the app takes no shell calls without its windows".into(),
+            });
+        };
+        let answer = act_shell_call(&mut active.windows, &mut active.host, call)?;
+        active.acted = true;
+        Ok(answer)
+    }
+}
 
 /// The running shell, as the host keeps it.
 #[derive(Debug)]
 pub(crate) struct HostedShell {
-    shell: PluginShell<WasmtimePlugin<HostServices>>,
+    /// The WASM instance, temporarily `None` while [`Windows`] runs a message through the
+    /// [`ShellBridge`] so [`Host`] itself can be moved into the bridge.
+    shell: Option<WasmShell>,
+    /// Mirrored from `shell.failed()` so [`Host::shell_failure`] and [`Host::running_shell`]
+    /// stay accurate while `shell` is temporarily taken.
+    failed: Option<ShellFailure>,
+    /// The desktop bridge wired into `HostServices::with_shell` when `start_shell` got `None`.
+    bridge: Option<Rc<RefCell<ShellBridge>>>,
+    /// Focus events generated while the shell was executing (such as from `KeyboardTarget`),
+    /// drained after the outer message returns.
+    pending_focus: Vec<ShellInput>,
+    /// One of the shell's own commands requested via `RunCommand` while handling Input, drained
+    /// after the outer Input returns (at most one per Input so a single event can't amplify fuel).
+    pending_command: Option<ShellCommand>,
+    /// True while a shell Command is currently executing, preventing recursive self-commands.
+    in_command: bool,
     /// The plugin's id.
     plugin: String,
     /// What the shell was last sent as a Theme.
@@ -48,7 +122,7 @@ pub(crate) struct HostedShell {
     generation: u64,
     /// The events the shell was sent as Inputs, for tests of where input goes.
     #[cfg(test)]
-    sent: Vec<achart_abi::panel::Event>,
+    sent: Vec<Event>,
 }
 
 /// A window's last View and what the shell answered.
@@ -95,9 +169,9 @@ impl Host {
     /// state it saved last in the workspace or `None`, then a Theme of `theme`. Send Installed
     /// right after with [`shell_installed`](Self::shell_installed).
     ///
-    /// The shell's calls that change the app go to `actions`, and only while it handles a
-    /// press, a key, typed text or one of its commands. Without `actions` each call fails.
-    /// [`ShellActions`] lists what `actions` must refuse itself.
+    /// The shell's calls that change the app go to `actions`, or to [`Windows`](crate::Windows)
+    /// when `actions` is `None`, and only while it handles a press, a release, a key, typed text
+    /// or one of its commands. [`ShellActions`] lists what custom `actions` must refuse itself.
     ///
     /// A shell that fails, here or later, stays the app's shell until another starts, and
     /// [`shell_failure`](Self::shell_failure) says why; [`Windows`](crate::Windows) then lays
@@ -126,20 +200,7 @@ impl Host {
         if !loaded.manifest.roles.contains(&Role::Shell) {
             return Err(DesktopError::NotAShell(plugin.to_owned()));
         }
-        // A shell may hold no permission (ADR 0064), so it gets no grants, storage, network or
-        // bus: what it sees of the user's work it can't send anywhere.
-        let services = HostServices::new(self.logs.clone(), Grants::new(&loaded.manifest, &[]));
-        let services = match &self.measurer {
-            Some(measurer) => {
-                let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
-                services.with_measure(measure)
-            }
-            None => services,
-        };
-        let services = match actions {
-            Some(actions) => services.with_shell(actions),
-            None => services,
-        };
+        let (services, bridge) = self.shell_services(loaded, actions);
         let link = services.link();
         let limits = Limits {
             fuel: FUEL_PER_REQUEST,
@@ -152,7 +213,12 @@ impl Host {
             .as_ref()
             .map_or((0, 0), |old| (old.version, old.generation));
         let mut hosted = HostedShell {
-            shell: PluginShell::new(instance, link, FUEL_PER_REQUEST),
+            shell: Some(PluginShell::new(instance, link, FUEL_PER_REQUEST)),
+            failed: None,
+            bridge,
+            pending_focus: Vec::new(),
+            pending_command: None,
+            in_command: false,
             plugin: plugin.to_owned(),
             themed: None,
             installed: None,
@@ -164,14 +230,44 @@ impl Host {
             sent: Vec::new(),
         };
         // A failed Start leaves the shell failed, which `shell_failure` reports.
-        if hosted.shell.start(state).is_ok() {
-            send_theme(
-                &mut hosted,
-                &PanelTheme::of(theme, self.measure_generation()),
-            );
+        if let Some(shell) = hosted.shell.as_mut() {
+            let started = shell.start(state).is_ok();
+            hosted.failed = shell.failed().cloned();
+            if started {
+                send_theme(
+                    &mut hosted,
+                    &PanelTheme::of(theme, self.measure_generation()),
+                );
+            }
         }
         self.shell = Some(hosted);
         Ok(())
+    }
+
+    /// Builds [`HostServices`] for the shell `loaded`, wiring either custom `actions` or a fresh
+    /// desktop [`ShellBridge`].
+    fn shell_services(
+        &self,
+        loaded: &super::Loaded,
+        actions: Option<Rc<RefCell<dyn ShellActions>>>,
+    ) -> (HostServices, Option<Rc<RefCell<ShellBridge>>>) {
+        // A shell may hold no permission (ADR 0064), so it gets no grants, storage, network or
+        // bus: what it sees of the user's work it can't send anywhere.
+        let services = HostServices::new(self.logs.clone(), Grants::new(&loaded.manifest, &[]));
+        let services = match &self.measurer {
+            Some(measurer) => {
+                let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
+                services.with_measure(measure)
+            }
+            None => services,
+        };
+        if let Some(actions) = actions {
+            (services.with_shell(actions), None)
+        } else {
+            let bridge = Rc::new(RefCell::new(ShellBridge::default()));
+            let actions: Rc<RefCell<dyn ShellActions>> = Rc::<RefCell<ShellBridge>>::clone(&bridge);
+            (services.with_shell(actions), Some(bridge))
+        }
     }
 
     /// The id of the app's shell, which may have failed, or `None` if no shell was started.
@@ -185,7 +281,7 @@ impl Host {
     /// decode (ADR 0064). Its windows are then laid out as without a shell.
     #[must_use]
     pub fn shell_failure(&self) -> Option<&ShellFailure> {
-        self.shell.as_ref()?.shell.failed()
+        self.shell.as_ref()?.failed.as_ref()
     }
 
     /// Sends the shell the installed panel plugins and every command it may offer, as
@@ -203,11 +299,15 @@ impl Host {
         let Some(hosted) = self.shell.as_mut() else {
             return;
         };
-        if hosted.installed.as_ref() == Some(&installed) || hosted.shell.failed().is_some() {
+        if hosted.installed.as_ref() == Some(&installed) || hosted.failed.is_some() {
             return;
         }
+        let Some(shell) = hosted.shell.as_mut() else {
+            return;
+        };
         // An error answer fails the shell, which `shell_failure` reports.
-        let _sent = hosted.shell.installed(installed.clone());
+        let _sent = shell.installed(installed.clone());
+        hosted.failed = shell.failed().cloned();
         hosted.installed = Some(installed);
         hosted.invalidate();
     }
@@ -257,19 +357,24 @@ impl Host {
     /// windows should draw again, which they do after a command the shell carried out or one
     /// that failed it. An error answer fails only the command. Without a running shell, nothing
     /// runs.
+    ///
+    /// When the shell was started without custom [`ShellActions`], prefer
+    /// [`Windows::shell_command`](crate::Windows::shell_command) so host calls made during the
+    /// command act on the app's windows.
     pub fn shell_command(&mut self, window: WindowId, command: &str) -> bool {
-        let Some(hosted) = self
-            .shell
-            .as_mut()
-            .filter(|hosted| hosted.shell.failed().is_none())
-        else {
+        let Some(hosted) = self.shell.as_mut().filter(|hosted| hosted.failed.is_none()) else {
+            return false;
+        };
+        let Some(shell) = hosted.shell.as_mut() else {
             return false;
         };
         let command = ShellCommand {
             command: command.to_owned(),
             window,
         };
-        match hosted.shell.command(command) {
+        let result = shell.command(command);
+        hosted.failed = shell.failed().cloned();
+        match result {
             Ok(()) => {
                 hosted.invalidate();
                 true
@@ -281,8 +386,11 @@ impl Host {
     /// Runs `command`, which the user pressed or picked in the window `window`: the shell's own
     /// in the shell, with [`shell_command`](Self::shell_command), and another plugin's on the
     /// bus with no point on a chart, as [`Keymap::press`] does. The app's command is left for the
-    /// app to run. An app routes a key the [`Keymap`] binds, and a command the shell asks to run,
-    /// through here.
+    /// app to run.
+    ///
+    /// When the shell was started without custom [`ShellActions`], prefer
+    /// [`Windows::run_command`](crate::Windows::run_command) so host calls made during the shell's
+    /// own commands act on the app's windows.
     ///
     /// # Errors
     ///
@@ -318,7 +426,7 @@ impl Host {
     /// The events sent to the shell as Inputs since the last call, for tests of where input
     /// goes.
     #[cfg(test)]
-    pub(crate) fn take_shell_inputs(&mut self) -> Vec<achart_abi::panel::Event> {
+    pub(crate) fn take_shell_inputs(&mut self) -> Vec<Event> {
         self.shell
             .as_mut()
             .map(|hosted| std::mem::take(&mut hosted.sent))
@@ -331,8 +439,93 @@ impl Host {
     pub(crate) fn running_shell(&self) -> Option<u64> {
         self.shell
             .as_ref()
-            .filter(|hosted| hosted.shell.failed().is_none())
+            .filter(|hosted| hosted.failed.is_none())
             .map(|hosted| hosted.generation)
+    }
+
+    /// What the host last sent the shell as `Installed`, if any.
+    pub(crate) fn shell_installed_snapshot(&self) -> Option<&Installed> {
+        self.shell.as_ref()?.installed.as_ref()
+    }
+
+    /// Takes the running shell instance and its bridge out so [`Windows`] can execute a message
+    /// while moving [`Host`] and [`Windows`] into the bridge.
+    pub(crate) fn take_shell(&mut self) -> Option<(WasmShell, Option<Rc<RefCell<ShellBridge>>>)> {
+        let hosted = self
+            .shell
+            .as_mut()
+            .filter(|hosted| hosted.failed.is_none())?;
+        let shell = hosted.shell.take()?;
+        Some((shell, hosted.bridge.clone()))
+    }
+
+    /// Restores the shell instance taken by [`take_shell`](Self::take_shell) and mirrors any new
+    /// failure.
+    pub(crate) fn restore_shell(&mut self, shell: WasmShell) {
+        if let Some(hosted) = self.shell.as_mut() {
+            hosted.failed = shell.failed().cloned();
+            hosted.shell = Some(shell);
+        }
+    }
+
+    /// Forgets every window's cached shell View, so each asks the shell again before drawing.
+    pub(crate) fn invalidate_shell_views(&mut self) {
+        if let Some(hosted) = self.shell.as_mut() {
+            hosted.invalidate();
+        }
+    }
+
+    /// Whether the shell is currently running a Command message.
+    pub(crate) fn shell_in_command(&self) -> bool {
+        self.shell.as_ref().is_some_and(|hosted| hosted.in_command)
+    }
+
+    /// Marks whether the shell is currently running a Command message.
+    pub(crate) fn set_shell_in_command(&mut self, in_command: bool) {
+        if let Some(hosted) = self.shell.as_mut() {
+            hosted.in_command = in_command;
+        }
+    }
+
+    /// Whether the shell instance is currently taken out on the stack executing WASM.
+    pub(crate) fn shell_busy(&self) -> bool {
+        self.shell
+            .as_ref()
+            .is_some_and(|hosted| hosted.failed.is_none() && hosted.shell.is_none())
+    }
+
+    /// Queues one of the shell's own commands requested via `RunCommand` during an Input.
+    /// Returns `false` if a self-command is already queued for this Input.
+    pub(crate) fn queue_shell_command(&mut self, command: ShellCommand) -> bool {
+        let Some(hosted) = self.shell.as_mut() else {
+            return false;
+        };
+        if hosted.pending_command.is_some() {
+            return false;
+        }
+        hosted.pending_command = Some(command);
+        true
+    }
+
+    /// Takes focus events generated while the shell was executing.
+    pub(crate) fn take_pending_shell_focus(&mut self) -> Vec<ShellInput> {
+        self.shell
+            .as_mut()
+            .map(|hosted| std::mem::take(&mut hosted.pending_focus))
+            .unwrap_or_default()
+    }
+
+    /// Takes any self-command queued during an Input.
+    pub(crate) fn take_pending_shell_command(&mut self) -> Option<ShellCommand> {
+        self.shell.as_mut()?.pending_command.take()
+    }
+
+    /// Notes an input event sent to the shell through [`Windows`], for tests.
+    #[cfg(test)]
+    pub(crate) fn note_shell_input(&mut self, event: &Event) {
+        if let Some(hosted) = self.shell.as_mut() {
+            hosted.sent.push(event.clone());
+        }
     }
 
     /// The window `view.window`'s items: the last the shell gave if it has seen this `view`
@@ -345,15 +538,16 @@ impl Host {
     ) -> Option<ShellFrame<'_>> {
         let watch = self.view_watch.as_ref();
         let hosted = self.shell.as_mut()?;
-        if hosted.shell.failed().is_some() {
+        if hosted.failed.is_some() {
             return None;
         }
         if hosted.themed.as_ref() != Some(theme) {
             send_theme(hosted, theme);
         }
+        let shell = hosted.shell.as_mut()?;
         if watch.is_some() && !hosted.watched {
             // Every View then stops at the first tick of the watch after its call starts.
-            hosted.watched = hosted.shell.set_view_deadline(1).is_ok();
+            hosted.watched = shell.set_view_deadline(1).is_ok();
         }
         let window = view.window;
         let fresh = hosted
@@ -363,8 +557,9 @@ impl Host {
         if !fresh {
             let answer = {
                 let _armed = watch.filter(|_| hosted.watched).map(ViewWatch::arm);
-                hosted.shell.view(view.clone())
+                shell.view(view.clone())
             };
+            hosted.failed = shell.failed().cloned();
             // An error answer to a View fails the shell, so there is no last list to keep.
             let viewed = answer.ok()?;
             hosted.version = hosted.version.wrapping_add(1);
@@ -389,14 +584,23 @@ impl Host {
     /// window ask for a View before it draws again. An error answer counts as an event the
     /// shell didn't use; a failure too, and it asks for a redraw so the windows lose the
     /// shell's arrangement. `None` if no shell runs or it failed before.
+    ///
+    /// If the shell is currently executing a message (for example when `KeyboardTarget` triggers
+    /// a focus event), the event is queued and drained as soon as the outer call returns.
     pub(crate) fn shell_input(&mut self, input: ShellInput) -> Option<Handled> {
         let hosted = self.shell.as_mut()?;
-        if hosted.shell.failed().is_some() {
+        if hosted.failed.is_some() {
             return None;
         }
+        let Some(shell) = hosted.shell.as_mut() else {
+            hosted.pending_focus.push(input);
+            return Some(Handled::default());
+        };
         #[cfg(test)]
         hosted.sent.push(input.event.clone());
-        let handled = match hosted.shell.input(input) {
+        let result = shell.input(input);
+        hosted.failed = shell.failed().cloned();
+        let handled = match result {
             Ok(handled) => handled,
             // A failure asks for a redraw, so the windows lose the shell's items.
             Err(error) => Handled {
@@ -415,8 +619,12 @@ impl Host {
 
 /// Sends `hosted` a Theme of `theme`, after which every window asks for a View again.
 fn send_theme(hosted: &mut HostedShell, theme: &PanelTheme) {
+    let Some(shell) = hosted.shell.as_mut() else {
+        return;
+    };
     // An error answer fails the shell, which `shell_failure` reports.
-    let _sent = hosted.shell.theme(theme.values().clone());
+    let _sent = shell.theme(theme.values().clone());
+    hosted.failed = shell.failed().cloned();
     hosted.themed = Some(theme.clone());
     hosted.invalidate();
 }

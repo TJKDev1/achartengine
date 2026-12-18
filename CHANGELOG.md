@@ -461,6 +461,21 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **desktop, host-wasmtime:** answer the shell's host calls 17 to 32 in `achart-desktop` and mark
+  hidden privileged panels (#332, ADR 0064). Starting a shell with `actions: None` wires a
+  desktop `ShellActions` bridge into `Windows` so calls during an acting `Input` or `Command`
+  mutate windows, panels, charts, symbols, timeframes and link groups synchronously, keeping
+  committed calls if the shell traps mid-Input while refusing calls during pointer moves, wheel
+  events and non-acting messages. `Windows` gains `move_panel`, `set_timeframe`, `set_link_group`,
+  `shell_command`, `run_command`, `take_shell_effects` (`ShellEffect`), `hidden_privileged_panels`
+  (`HiddenPanel`) and `hidden_panels_open`; `Host` gains `grants`; and `WasmtimeRuntime` derives
+  `Clone`. Closing a window groups the window, its charts and its panels in one undo step;
+  splitting, removing and moving charts pair ADR 0062's typed host edits with `#317`'s layout app
+  edits; windows holding only panels stay open; link-group changes and divider drags (one app edit
+  on release) go into the undo history; chart-plot `RunCommand` points come from the host's last
+  secondary-button press; non-panel nodes, unreachable settings targets and missing windows or
+  charts are refused; and hidden panels holding approved permissions show host-drawn title-bar
+  marks with a clickable permissions list.
 - **ui:** overflowing `List` and `Scroll` widgets scroll on touch drag once the active finger moves
   8 px past its start point, cancelling the press on any child widget underneath so releasing emits
   no message (#464). Short taps under the threshold still press and select, horizontal drags on

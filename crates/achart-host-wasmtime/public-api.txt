@@ -83,6 +83,8 @@ pub type achart_host_wasmtime::WasmtimeRuntime::Module = wasmtime::runtime::modu
 pub type achart_host_wasmtime::WasmtimeRuntime::Plugin<H: achart_host::runtime::HostCall + 'static> = achart_host_wasmtime::WasmtimePlugin<H>
 pub fn achart_host_wasmtime::WasmtimeRuntime::instantiate<H: achart_host::runtime::HostCall + 'static>(&self, &wasmtime::runtime::module::Module, achart_host::runtime::Limits, H) -> core::result::Result<achart_host_wasmtime::WasmtimePlugin<H>, achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::WasmtimeRuntime::load(&self, &[u8]) -> core::result::Result<wasmtime::runtime::module::Module, achart_host::runtime::PluginError>
+impl core::clone::Clone for achart_host_wasmtime::WasmtimeRuntime
+pub fn achart_host_wasmtime::WasmtimeRuntime::clone(&self) -> Self
 impl core::fmt::Debug for achart_host_wasmtime::WasmtimeRuntime
 pub fn achart_host_wasmtime::WasmtimeRuntime::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_host_wasmtime::WasmtimeRuntime

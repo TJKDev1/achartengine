@@ -20,8 +20,10 @@ use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_view::{Area, Span};
 use winit::dpi::PhysicalSize;
 
-use super::shell::{Arranged, ContextPress, ShellState, Target, is_paste, send_to_shell};
-use super::{ChartWindow, WindowError, WindowKey, Windows, holds_nothing};
+use super::shell::{
+    Arranged, ContextPress, HiddenMarks, ShellSend, ShellState, Target, is_paste, send_to_shell,
+};
+use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
 use crate::{DesktopError, Host};
 
@@ -80,11 +82,11 @@ pub(super) struct PanelState {
     /// The panel under the pointer.
     pointer: Option<NodeId>,
     /// What a press captured the pointer for, until the release.
-    captured: Option<Captor>,
+    pub(super) captured: Option<Captor>,
     /// What each finger touching the window captured, from its start to its end.
     touches: BTreeMap<u64, Captor>,
     /// The cursor the pointer shows.
-    cursor: Cursor,
+    pub(super) cursor: Cursor,
     /// Where each failed panel's notice put its buttons at the last draw, in its pixels.
     notices: BTreeMap<NodeId, NoticeButtons>,
     /// The Theme the window's panels were last sent, and what it was made from.
@@ -93,6 +95,8 @@ pub(super) struct PanelState {
     drawn: BTreeMap<NodeId, Drawn>,
     /// The shell's items and its part of the pointer and the keyboard (ADR 0064).
     pub(super) shell: ShellState,
+    /// Host-drawn title-bar marks and dropdown list for hidden privileged panels (ADR 0064).
+    pub(super) hidden_marks: HiddenMarks,
 }
 
 /// The Theme a window sends its panels, and the theme and measurer it was made from.
@@ -151,6 +155,7 @@ impl PanelState {
             self.captured = None;
         }
         self.notices.retain(|node, _| panels.contains(node));
+        self.hidden_marks.keep(panels);
     }
 }
 
@@ -286,6 +291,7 @@ impl Windows {
             .ok_or(WindowError::NoSuchWindow(key))?;
         window.panel_state.placement = placement;
         let shown = window.shown_panels();
+        window.panel_state.hidden_marks.hide_only(&shown);
         if let Some(focus) = window.panel_state.focus
             && !is_shown(&shown, focus)
         {
@@ -310,9 +316,15 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
+        let mut ended_drag = false;
+        if !focused {
+            ended_drag = end_divider_drag(window, key, host.graph_mut());
+            window.panel_state.captured = None;
+            window.panel_state.cursor = Cursor::Arrow;
+        }
         let state = &mut window.panel_state;
         if state.inactive != focused {
-            return false;
+            return ended_drag;
         }
         state.inactive = !focused;
         let event = if focused {
@@ -326,7 +338,7 @@ impl Windows {
             return true;
         }
         let Some(node) = state.focus else {
-            return false;
+            return ended_drag;
         };
         let _handled = host.panel_input(node, Event::Text(event));
         true
@@ -452,16 +464,23 @@ impl Windows {
     pub fn text(&mut self, host: &mut Host, key: WindowKey, event: TextEvent) -> Routed {
         self.sync_shell(host.running_shell(), None);
         let mut routed = Routed::default();
-        let Some(window) = self.open.get_mut(&key) else {
-            return routed;
-        };
-        if window.panel_state.shell.keys {
-            let routed = send_to_shell(host, key, Event::Text(event), None)
-                .map(|(routed, _)| routed)
-                .unwrap_or_default();
+        let shell_keys = self
+            .open
+            .get(&key)
+            .is_some_and(|window| window.panel_state.shell.keys);
+        if shell_keys {
+            let send = ShellSend {
+                event: Event::Text(event),
+                chart: None,
+                pointing: false,
+            };
+            self.send_shell(host, key, send, &mut routed);
             self.sync_shell(host.running_shell(), None);
             return routed;
         }
+        let Some(window) = self.open.get_mut(&key) else {
+            return routed;
+        };
         let shown = window.shown_panels();
         let focused = window.panel_state.focus;
         if let Some(node) = focused.filter(|&node| is_shown(&shown, node))
@@ -584,36 +603,47 @@ impl Windows {
         routed: &mut Routed,
     ) -> ForCharts {
         self.sync_shell(host.running_shell(), None);
-        let Some(window) = self.open.get_mut(&key) else {
-            return ForCharts::Nothing;
+        let (for_charts, pressed, shell_send) = {
+            let Some(window) = self.open.get_mut(&key) else {
+                return ForCharts::Nothing;
+            };
+            let shown = window.shown_panels();
+            let popover = window.popover(host, &shown);
+            let pointing = match input {
+                Input::Pointer(event) => {
+                    Some(Pointing::of(window, host, &shown, popover, (event, size)))
+                }
+                Input::Wheel(event) => Some(Pointing::at(window, &shown, popover, event.point)),
+                Input::Touch(event) => Some(Pointing::at(window, &shown, popover, event.point)),
+                Input::Key(_) => None,
+            };
+            let text_field = window.arranged().is_some_and(Arranged::has_text_area);
+            let mut routing = Routing {
+                host,
+                key,
+                state: &mut window.panel_state,
+                shown: &shown,
+                routed,
+                shell_send: None,
+            };
+            let (for_charts, pressed) = match (input, pointing) {
+                (Input::Pointer(event), Some(pointing)) => routing.pointer(pointing, event),
+                (Input::Wheel(_), Some(pointing)) => {
+                    (routing.send_at(pointing.target, input), None)
+                }
+                (Input::Touch(event), Some(pointing)) => {
+                    (routing.touch(pointing.target, event, input), None)
+                }
+                (Input::Key(_), _) => (routing.key(input, text_field), None),
+                (Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_), None) => {
+                    (ForCharts::All, None)
+                }
+            };
+            (for_charts, pressed, routing.shell_send)
         };
-        let shown = window.shown_panels();
-        let popover = window.popover(host, &shown);
-        let pointing = match input {
-            Input::Pointer(event) => {
-                Some(Pointing::of(window, host, &shown, popover, (event, size)))
-            }
-            Input::Wheel(event) => Some(Pointing::at(window, &shown, popover, event.point)),
-            Input::Touch(event) => Some(Pointing::at(window, &shown, popover, event.point)),
-            Input::Key(_) => None,
-        };
-        let text_field = window.arranged().is_some_and(Arranged::has_text_area);
-        let mut routing = Routing {
-            host,
-            key,
-            state: &mut window.panel_state,
-            shown: &shown,
-            routed,
-        };
-        let (for_charts, pressed) = match (input, pointing) {
-            (Input::Pointer(event), Some(pointing)) => routing.pointer(pointing, event),
-            (Input::Wheel(_), Some(pointing)) => (routing.send_at(pointing.target, input), None),
-            (Input::Touch(event), Some(pointing)) => {
-                (routing.touch(pointing.target, event, input), None)
-            }
-            (Input::Key(_), _) => (routing.key(input, text_field), None),
-            (Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_), None) => (ForCharts::All, None),
-        };
+        if let Some(send) = shell_send {
+            self.send_shell(host, key, send, routed);
+        }
         if let Some((node, button)) = pressed {
             routed.redraw = true;
             match button {
@@ -654,8 +684,9 @@ struct Pointing {
     target: Target,
     /// Whether the point is on the title bar where the shell claims no region.
     bare_title_bar: bool,
-    /// The chart under a secondary-button press, while the shell arranges the window.
-    context: Option<ContextPress>,
+    /// The chart under a secondary-button press and its area, while the shell arranges the
+    /// window.
+    context: Option<(ContextPress, Area)>,
 }
 
 impl Pointing {
@@ -679,7 +710,7 @@ impl Pointing {
             && pointing.target == Target::Charts
             && let Some((chart, area)) = window.chart_at(event.point, size)
         {
-            pointing.context = Some(ContextPress {
+            let press = ContextPress {
                 chart,
                 point: event.point,
                 // The pointer moved over the chart before it pressed, so the chart's crosshair
@@ -688,7 +719,8 @@ impl Pointing {
                     .crosshair_time(host.graph(), chart, area)
                     .ok()
                     .flatten(),
-            });
+            };
+            pointing.context = Some((press, area));
         }
         pointing
     }
@@ -725,6 +757,8 @@ struct Routing<'a> {
     /// The panels the window shows, bottom first.
     shown: &'a [PlacedPanel],
     routed: &'a mut Routed,
+    /// Event deferred to send to the shell once `Routing` releases its borrow on `Windows::open`.
+    shell_send: Option<ShellSend>,
 }
 
 impl Routing<'_> {
@@ -752,10 +786,11 @@ impl Routing<'_> {
             return (leave, None);
         }
         if captured.is_none()
-            && let Some(context) = pointing.context
+            && let Some((context, area)) = pointing.context
         {
             // The release goes to the shell too, which opens its menu on one or the other.
             self.state.shell.context = Some(context);
+            self.state.shell.context_area = Some(area);
             self.state.captured = Some(Captor::Shell);
             let event = Event::Input(Input::Pointer(*event));
             self.send_shell(event, Some(context.chart));
@@ -958,18 +993,15 @@ impl Routing<'_> {
         ForCharts::Nothing
     }
 
-    /// Sends `event` to the shell, with the chart a secondary-button press landed on, and notes
-    /// its answer and the cursor it asks for. An event the shell can't take, because it failed,
-    /// is lost.
+    /// Schedules `event` to be sent to the shell once `Routing` drops its borrow on `Windows`,
+    /// with the chart a secondary-button press landed on.
     fn send_shell(&mut self, event: Event, chart: Option<ChartId>) {
         let pointing = matches!(event, Event::Input(Input::Pointer(_)));
-        if let Some((routed, cursor)) = send_to_shell(self.host, self.key, event, chart) {
-            self.routed.redraw |= routed.redraw;
-            self.routed.used |= routed.used;
-            if pointing {
-                self.state.cursor = cursor;
-            }
-        }
+        self.shell_send = Some(ShellSend {
+            event,
+            chart,
+            pointing,
+        });
     }
 
     /// Sends `event` to the panel `node` and notes its answer, and the cursor it asks for if

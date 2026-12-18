@@ -36,6 +36,7 @@ pub mod testing;
 const TABLE_ELEMENTS: usize = 1 << 20;
 
 /// Runs plugins on wasmtime, compiling them with Cranelift.
+#[derive(Clone)]
 pub struct WasmtimeRuntime {
     /// Compiles modules on this runtime's engine, through its cache if it has one.
     compiler: ModuleCompiler,

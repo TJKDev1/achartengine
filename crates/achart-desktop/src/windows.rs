@@ -9,34 +9,47 @@ mod panels;
 mod shell;
 
 pub use panels::{PlacedPanel, Placement, Routed};
-pub use shell::ContextPress;
+pub(crate) use shell::act_shell_call;
+pub use shell::{ContextPress, HiddenPanel, ShellEffect};
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
+use achart_abi::panel::{Cursor, Event};
 use achart_chart::{ChartView, SeriesInstances, Size};
 use achart_core::{AppEdit, ChartState, Graph, NodeId, Owner, Timestamp, WindowId};
-use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
+use achart_draw::input::{
+    Button, Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
+};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener, MAX_LAYER_BYTES};
-use achart_view::{Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, LinkGroup};
+use achart_view::{
+    Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
+    LinkGroup, SplitId,
+};
 use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, check_windows,
 };
 use panels::{ForCharts, PanelState};
+use shell::hidden_marks_input;
 use winit::dpi::PhysicalSize;
 
 use crate::theme::saved::ThemeLayer;
-use crate::{DesktopError, Host, StackError, ThemeStack};
+use crate::{DesktopError, Host, StackError, Subject, ThemeStack};
 
 const DIVIDER_STROKE: Stroke = Stroke {
     color: Paint::Token(ColorToken::Border),
     width: Length::Token(LengthToken::ThinLineWidth),
     dash: Dash::SOLID,
 };
+
+/// How close to a chart divider the pointer must be to hover or grab it, in pixels.
+const DIVIDER_TOLERANCE: f64 = 4.0;
+/// The smallest width or height a chart keeps while dragging a divider, in pixels.
+const MIN_CHART_SIZE: f64 = 40.0;
 
 /// Names a window of [`Windows`], and the graph's window with the same id (ADR 0062).
 /// [`Windows::open`] doesn't hand a key out again while the `Windows` lives, so a key of a
@@ -77,7 +90,7 @@ pub struct SymbolChanged {
 pub enum WindowError {
     /// No window is open with this key.
     NoSuchWindow(WindowKey),
-    /// A chart moves between two windows, and this is both.
+    /// A chart or panel moves between two windows, and this is both.
     SameWindow(WindowKey),
     /// The window's layout refused the edit, or has no such chart.
     Layout(ChartLayoutError),
@@ -184,6 +197,19 @@ pub struct Windows {
     symbols: Listener,
     /// The theme the windows' and charts' layers lie on, once the app gives one.
     stack: Option<ThemeStack>,
+    /// Actions the shell asked the app to perform during host calls, until the app takes them.
+    effects: Vec<ShellEffect>,
+}
+
+/// An active drag of one of a window's chart dividers, recorded as one app edit on release.
+#[derive(Clone, Debug)]
+struct DividerDrag {
+    divider: Divider,
+    direction: Direction,
+    /// Where the primary press began the drag.
+    start: Point,
+    /// The window's layout before the drag began.
+    before: ChartLayout,
 }
 
 /// One window's charts: their layout and what each draws.
@@ -212,6 +238,8 @@ pub struct ChartWindow {
     themed: Themed,
     /// Where its panels are, and which has the keyboard and the pointer (ADR 0063).
     panel_state: PanelState,
+    /// Active drag of a divider between two charts in `layout`, if any.
+    divider_drag: Option<DividerDrag>,
 }
 
 /// A window's themes, resolved from the app's [`ThemeStack`] and the window's layers.
@@ -280,6 +308,7 @@ impl ChartWindow {
             chart_themes: BTreeMap::new(),
             themed: Themed::default(),
             panel_state: PanelState::default(),
+            divider_drag: None,
         }
     }
 
@@ -365,6 +394,7 @@ impl ChartWindow {
         let state = without(&mut self.layout, chart)?;
         self.views.remove(&chart);
         self.chart_themes.remove(&chart);
+        self.divider_drag = None;
         self.settle();
         Ok((state, view))
     }
@@ -380,6 +410,7 @@ impl ChartWindow {
     ) -> Result<(), WindowError> {
         with(&mut self.layout, id, chart, beside)?;
         self.views.insert(id, view);
+        self.divider_drag = None;
         self.settle();
         Ok(())
     }
@@ -399,6 +430,10 @@ impl ChartWindow {
         }
         if !has(self.hovered) {
             self.hovered = None;
+        }
+        if !has(self.panel_state.shell.context.map(|press| press.chart)) {
+            self.panel_state.shell.context = None;
+            self.panel_state.shell.context_area = None;
         }
     }
 
@@ -492,7 +527,45 @@ impl Windows {
             crosshairs: bus.listen(Crosshair::TOPIC),
             symbols: bus.listen(SymbolChange::TOPIC),
             stack: None,
+            effects: Vec::new(),
         }
+    }
+
+    /// Takes the [`ShellEffect`]s recorded by shell host calls since the last call, in order.
+    pub fn take_shell_effects(&mut self) -> Vec<ShellEffect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    /// An empty placeholder on a private bus (leaving the real bus untouched), used while the
+    /// real `Windows` is temporarily moved into [`Host`]'s shell bridge during a WASM call.
+    pub(crate) fn placeholder() -> Self {
+        let bus = Bus::new();
+        Self {
+            open: BTreeMap::new(),
+            next_key: 0,
+            focused: None,
+            crosshairs: bus.listen(Crosshair::TOPIC),
+            symbols: bus.listen(SymbolChange::TOPIC),
+            bus,
+            stack: None,
+            effects: Vec::new(),
+        }
+    }
+
+    /// The open window holding `chart`, if any.
+    pub(crate) fn chart_window(&self, chart: ChartId) -> Option<WindowKey> {
+        self.open
+            .iter()
+            .find(|(_, window)| window.views.contains_key(&chart))
+            .map(|(&key, _)| key)
+    }
+
+    /// The open window holding panel `node`, if any.
+    pub(crate) fn panel_window(&self, node: NodeId) -> Option<WindowKey> {
+        self.open
+            .iter()
+            .find(|(_, window)| window.panels.contains(&node))
+            .map(|(&key, _)| key)
     }
 
     /// Puts the windows' and charts' theme layers on `stack` from now on, as when the app
@@ -885,6 +958,7 @@ impl Windows {
                 window.views.insert(id, shown);
             }
             window.layout = layout;
+            window.divider_drag = None;
             window.settle();
         }
     }
@@ -1065,6 +1139,130 @@ impl Windows {
         Ok(closed)
     }
 
+    /// Moves the panel `node` from the open window that owns it to the open window `to`
+    /// (ADR 0062, #326), settling its settings for `to`'s layers in one undo group, and returns
+    /// the key of the window it left if that closed because it held nothing else.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if `to` isn't open, [`WindowError::NoSuchPanel`] if no open
+    /// window holds `node`, [`WindowError::SameWindow`] if `node` is in `to` already, and
+    /// [`WindowError::Edit`] if the host refuses the owner change. Nothing changes then.
+    pub fn move_panel(
+        &mut self,
+        host: &mut Host,
+        node: NodeId,
+        to: WindowKey,
+    ) -> Result<Option<WindowKey>, WindowError> {
+        if !self.open.contains_key(&to) {
+            return Err(WindowError::NoSuchWindow(to));
+        }
+        let from = self
+            .panel_window(node)
+            .ok_or(WindowError::NoSuchPanel(node))?;
+        if from == to {
+            return Err(WindowError::SameWindow(from));
+        }
+        let had_focus = self
+            .open
+            .get(&from)
+            .is_some_and(|window| window.panel_state.focus == Some(node));
+        host.graph_mut().begin_group();
+        if let Err(error) = host.set_owner(Subject::Node(node), Some(Owner::Window(WindowId(to.0))))
+        {
+            return Err(abandon(host, error.into()));
+        }
+        let from_id = WindowId(from.0);
+        let closed = if holds_nothing(host.graph(), from_id) {
+            host.graph_mut().remove_window(from_id);
+            true
+        } else {
+            false
+        };
+        host.graph_mut().end_group();
+        if had_focus {
+            let _handled = host.panel_input(node, Event::Text(TextEvent::FocusLost));
+        }
+        self.follow_graph(host.graph());
+        Ok(closed.then_some(from))
+    }
+
+    /// Sets the timeframe of the chart `chart` in the window `key` through the host
+    /// ([`Host::set_chart_timeframe`]), in one undo group, and returns its previous timeframe if
+    /// it changed.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, [`WindowError::Layout`] if it has
+    /// no such chart, and [`WindowError::Edit`] if the host refuses the timeframe change.
+    pub fn set_timeframe(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        chart: ChartId,
+        timeframe: &str,
+    ) -> Result<Option<String>, WindowError> {
+        let window = self.open.get(&key).ok_or(WindowError::NoSuchWindow(key))?;
+        if window.chart(chart).is_none() {
+            return Err(ChartLayoutError::NoSuchChart(chart).into());
+        }
+        let old = host
+            .graph()
+            .chart(chart)
+            .map(|state| state.timeframe.clone());
+        if old.as_deref() == Some(timeframe) {
+            return Ok(None);
+        }
+        host.set_chart_timeframe(chart, timeframe.to_owned())?;
+        Ok(old)
+    }
+
+    /// Puts the chart `chart` of the window `key` in `group`, or removes it from its link group
+    /// with `None`, recording a layout app edit in the graph's undo history, and returns whether
+    /// its group changed (ADR 0064).
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::NoSuchWindow`] if the window isn't open, and [`WindowError::Layout`] if it
+    /// has no such chart.
+    pub fn set_link_group(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        chart: ChartId,
+        group: Option<LinkGroup>,
+    ) -> Result<bool, WindowError> {
+        let window = self
+            .open
+            .get_mut(&key)
+            .ok_or(WindowError::NoSuchWindow(key))?;
+        let old = window
+            .chart(chart)
+            .ok_or(ChartLayoutError::NoSuchChart(chart))?
+            .link;
+        if old == group {
+            return Ok(false);
+        }
+        let before = window.layout.clone();
+        if window.hovered == Some(chart) {
+            follow_in_window(window, chart, None);
+            publish_crosshair(&self.bus, key, old, None);
+        }
+        if let Some(state) = window
+            .layout
+            .as_mut()
+            .and_then(|layout| layout.chart_mut(chart))
+        {
+            state.link = group;
+        }
+        window.divider_drag = None;
+        record(
+            host.graph_mut(),
+            &[Relaid::new(key, before, window.layout.as_ref())],
+        );
+        Ok(true)
+    }
+
     /// Acts on `input` in the window `key`, of `size`, and says whether the windows should draw
     /// again and whether a chart or a panel used it. Other windows may have changed too, once
     /// the bus delivers the crosshair this publishes and [`receive`](Self::receive) applies it.
@@ -1091,35 +1289,97 @@ impl Windows {
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
+        if let Some(routed) = self.intercept_hidden_marks(key, input) {
+            return Ok(routed);
+        }
+        if let Input::Pointer(event) = input
+            && let Some(routed) = self.active_divider_input(host, (key, size), event)
+        {
+            return Ok(routed);
+        }
+        let was_captured = self
+            .open
+            .get(&key)
+            .is_some_and(|window| window.panel_state.captured.is_some());
         let mut routed = Routed::default();
         let (to_charts, taken) = match self.route_to_panel(host, (key, size), input, &mut routed) {
             ForCharts::Nothing => return Ok(routed),
             ForCharts::Leave(event) => (Input::Pointer(event), true),
             ForCharts::All => (input.clone(), false),
         };
-        let graph = host.graph();
-        let Some(window) = self.open.get_mut(&key) else {
+        if !taken
+            && !was_captured
+            && let Input::Pointer(event) = &to_charts
+            && self.divider_input(host, (key, size), event, &mut routed)?
+        {
             return Ok(routed);
+        }
+        self.charts_input(host.graph(), (key, size), (&to_charts, taken), &mut routed)?;
+        Ok(routed)
+    }
+
+    /// Continues or finishes an active divider drag before panel/shell routing so moving over or
+    /// releasing another button over a panel or shell cannot orphan the drag.
+    fn active_divider_input(
+        &mut self,
+        host: &mut Host,
+        (key, size): (WindowKey, PhysicalSize<u32>),
+        event: &PointerEvent,
+    ) -> Option<Routed> {
+        let window = self.open.get_mut(&key)?;
+        window.divider_drag.as_ref()?;
+        let (changed, commit) = drag_divider(window, key, event, size);
+        if let Some(relaid) = commit {
+            record(host.graph_mut(), &[relaid]);
+        }
+        Some(Routed {
+            redraw: changed,
+            used: true,
+            paste: false,
+        })
+    }
+
+    fn intercept_hidden_marks(&mut self, key: WindowKey, input: &Input) -> Option<Routed> {
+        let window = self.open.get_mut(&key)?;
+        if window.panel_state.captured.is_some() || window.divider_drag.is_some() {
+            return None;
+        }
+        hidden_marks_input(
+            &mut window.panel_state.hidden_marks,
+            &mut window.panel_state.cursor,
+            input,
+        )
+    }
+
+    fn charts_input(
+        &mut self,
+        graph: &Graph,
+        (key, size): (WindowKey, PhysicalSize<u32>),
+        (to_charts, taken): (&Input, bool),
+        routed: &mut Routed,
+    ) -> Result<(), DesktopError> {
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(());
         };
-        let moves = match &to_charts {
+        let moves = match to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
                 let Some((id, _)) = window.chart_at(event.point, size) else {
-                    return Ok(routed);
+                    return Ok(());
                 };
-                view_moved(window, graph, id, &to_charts, size)?
+                view_moved(window, graph, id, to_charts, size)?
             }
             Input::Touch(event) => {
                 let Some(id) = touched_chart(window, event, size) else {
-                    return Ok(routed);
+                    return Ok(());
                 };
-                view_moved(window, graph, id, &to_charts, size)?
+                view_moved(window, graph, id, to_charts, size)?
             }
             Input::Key(_) => {
                 let Some(focus) = window.focus else {
-                    return Ok(routed);
+                    return Ok(());
                 };
-                view_moved(window, graph, focus, &to_charts, size)?
+                view_moved(window, graph, focus, to_charts, size)?
             }
         };
         for (chart, time) in moves.moved {
@@ -1129,7 +1389,45 @@ impl Windows {
         if !taken {
             routed.used = moves.changed;
         }
-        Ok(routed)
+        Ok(())
+    }
+
+    /// Handles hovering and grabbing a chart layout divider in window `key`: shows a resize
+    /// cursor while over one and starts a drag on a primary press (ADR 0064). Active drags are
+    /// handled before panel routing by [`active_divider_input`](Self::active_divider_input).
+    fn divider_input(
+        &mut self,
+        host: &mut Host,
+        (key, size): (WindowKey, PhysicalSize<u32>),
+        event: &PointerEvent,
+        routed: &mut Routed,
+    ) -> Result<bool, DesktopError> {
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(false);
+        };
+        let Some((divider, direction)) = hit_divider(window, event, size) else {
+            return Ok(false);
+        };
+        window.panel_state.cursor = divider_cursor(direction);
+        let left_chart = clear_hovered_chart(window, host.graph(), event, size)?;
+        if event.action == PointerAction::Pressed(Button::Primary) {
+            if let Some(before) = window.layout.clone() {
+                window.divider_drag = Some(DividerDrag {
+                    divider,
+                    direction,
+                    start: event.point,
+                    before,
+                });
+                // The divider now owns the grab rather than the charts.
+                window.panel_state.captured = None;
+            }
+            routed.used = true;
+        }
+        if let Some((left, changed)) = left_chart {
+            routed.redraw |= changed;
+            self.share_crosshair(key, left, None);
+        }
+        Ok(true)
     }
 
     /// Shows `symbol` on the chart `chart` of the window `key` and on every chart linked to it
@@ -1676,6 +1974,151 @@ fn divider_line(area: Area) -> [Point; 2] {
         Point::new(area.x.min() as f32, area.y.min() as f32),
         Point::new(area.x.max() as f32, area.y.max() as f32),
     ]
+}
+
+/// The divider under `event` in `window` of `size`, when hovering or pressing primary and no
+/// chart is shown alone.
+fn hit_divider(
+    window: &ChartWindow,
+    event: &PointerEvent,
+    size: PhysicalSize<u32>,
+) -> Option<(Divider, Direction)> {
+    if !matches!(
+        event.action,
+        PointerAction::Moved | PointerAction::Pressed(Button::Primary)
+    ) {
+        return None;
+    }
+    let (whole, None) = window.charts_shown(size)? else {
+        return None;
+    };
+    let layout = window.layout.as_ref()?;
+    let divider = layout.divider_at(
+        f64::from(event.point.x),
+        f64::from(event.point.y),
+        whole,
+        DIVIDER_TOLERANCE,
+    )?;
+    Some((divider, split_direction(layout.root(), divider.split)?))
+}
+
+/// Continues or finishes an active divider drag in `window`, returning whether the layout
+/// redrew and the one layout app edit to record on release if shares changed.
+fn drag_divider(
+    window: &mut ChartWindow,
+    key: WindowKey,
+    event: &PointerEvent,
+    size: PhysicalSize<u32>,
+) -> (bool, Option<Relaid>) {
+    match event.action {
+        PointerAction::Moved => {
+            let Some(drag) = window.divider_drag.clone() else {
+                return (false, None);
+            };
+            window.panel_state.cursor = divider_cursor(drag.direction);
+            let delta = match drag.direction {
+                Direction::LeftToRight => f64::from(event.point.x - drag.start.x),
+                Direction::TopToBottom => f64::from(event.point.y - drag.start.y),
+            };
+            let Some((whole, None)) = window.charts_shown(size) else {
+                return (false, None);
+            };
+            let mut next = drag.before;
+            let _moved = next.move_divider(drag.divider, delta, whole, MIN_CHART_SIZE);
+            let changed = window.layout.as_ref() != Some(&next);
+            if changed {
+                window.layout = Some(next);
+            }
+            (changed, None)
+        }
+        PointerAction::Released(Button::Primary) | PointerAction::Left => {
+            let Some(drag) = window.divider_drag.take() else {
+                return (false, None);
+            };
+            window.panel_state.cursor = if event.action == PointerAction::Left {
+                Cursor::Arrow
+            } else {
+                hit_divider(
+                    window,
+                    &PointerEvent {
+                        action: PointerAction::Moved,
+                        ..*event
+                    },
+                    size,
+                )
+                .map_or(Cursor::Arrow, |(_, direction)| divider_cursor(direction))
+            };
+            let commit = finish_divider_drag(window, key, drag);
+            (false, commit)
+        }
+        PointerAction::Pressed(_) | PointerAction::Released(_) => (false, None),
+    }
+}
+
+/// Finishes any active divider drag on `window` (recording one app edit if shares changed),
+/// returning whether a drag was active.
+pub(super) fn end_divider_drag(
+    window: &mut ChartWindow,
+    key: WindowKey,
+    graph: &mut Graph,
+) -> bool {
+    let Some(drag) = window.divider_drag.take() else {
+        return false;
+    };
+    if let Some(relaid) = finish_divider_drag(window, key, drag) {
+        record(graph, &[relaid]);
+    }
+    true
+}
+
+/// Returns the one layout app edit to record for a finished `drag` if shares changed.
+fn finish_divider_drag(window: &ChartWindow, key: WindowKey, drag: DividerDrag) -> Option<Relaid> {
+    let changed = window
+        .layout
+        .as_ref()
+        .is_some_and(|after| *after != drag.before);
+    changed.then(|| Relaid::new(key, Some(drag.before), window.layout.as_ref()))
+}
+
+/// Sends [`PointerAction::Left`] to any hovered chart in `window` and clears its crosshair.
+fn clear_hovered_chart(
+    window: &mut ChartWindow,
+    graph: &Graph,
+    event: &PointerEvent,
+    size: PhysicalSize<u32>,
+) -> Result<Option<(ChartId, bool)>, DesktopError> {
+    let Some(left) = window.hovered.take() else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    if let Some(area) = window.area(left, size) {
+        let leave = Input::Pointer(PointerEvent {
+            action: PointerAction::Left,
+            ..*event
+        });
+        changed |= view_input(window, graph, left, &leave, area)?;
+        changed |= follow_in_window(window, left, None);
+    }
+    Ok(Some((left, changed)))
+}
+
+/// The split direction of split `target` inside `node`, if present.
+fn split_direction(node: &LayoutNode, target: SplitId) -> Option<Direction> {
+    match node {
+        LayoutNode::Chart { .. } => None,
+        LayoutNode::Split(split) if split.id == target => Some(split.direction),
+        LayoutNode::Split(split) => split
+            .children
+            .iter()
+            .find_map(|child| split_direction(&child.node, target)),
+    }
+}
+
+const fn divider_cursor(direction: Direction) -> Cursor {
+    match direction {
+        Direction::LeftToRight => Cursor::ResizeLeftRight,
+        Direction::TopToBottom => Cursor::ResizeUpDown,
+    }
 }
 
 #[cfg(test)]

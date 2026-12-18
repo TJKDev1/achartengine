@@ -4,22 +4,36 @@
 //! A window takes its arrangement from the shell's last View while a shell runs, and from its
 //! [`Placement`](super::Placement) otherwise, as when no shell was started or it failed.
 
-use achart_abi::panel::{Cursor, Event, TextArea};
+mod actions;
+mod hidden;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use achart_abi::commands::ChartPoint;
+use achart_abi::panel::{Cursor, Event, Handled, TextArea};
 use achart_abi::shell::{
-    Item, KeyboardTarget, ShellInput, ShellViewed, WindowChart, WindowPanel, WindowView,
+    Item, KeyboardTarget, ShellCommand, ShellInput, ShellViewed, WindowChart, WindowPanel,
+    WindowView,
 };
 use achart_core::{ChartId, NodeId, Timestamp, WindowId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, TextEvent};
 use achart_draw::theme::{Layer, Mode, Theme};
 use achart_draw::{Command, Point, Rect};
-use achart_view::ChartLayoutError;
+use achart_host::{Invocation, InvokeError, ShellCallError};
+use achart_view::{Area, ChartLayoutError};
 use winit::dpi::PhysicalSize;
+
+pub use actions::ShellEffect;
+pub(crate) use actions::act_shell_call;
+pub use hidden::HiddenPanel;
+pub(crate) use hidden::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 
 use super::panels::{contains, has_area, move_focus, pixels};
 use super::{ChartWindow, PlacedPanel, Routed, WindowError, WindowKey, Windows, window_area};
-use crate::host::PanelTheme;
-use crate::keymap::PrimaryModifier;
-use crate::{DesktopError, Host};
+use crate::host::{PanelTheme, ShellBridge, WasmShell};
+use crate::keymap::{CommandRef, Owner, PrimaryModifier};
+use crate::{CommandRun, DesktopError, Host};
 
 /// The point and chart of the latest secondary-button press on a chart in a window, which went
 /// to the shell so it could open the chart's context menu (ADR 0064). A command the user picks
@@ -58,6 +72,9 @@ pub(super) struct ShellState {
     pub(super) title_bar_press: bool,
     /// The latest secondary-button press on a chart.
     pub(super) context: Option<ContextPress>,
+    /// The area of `context.chart` when the secondary-button press landed, so `RunCommand`
+    /// resolves the chart point on that chart's scale.
+    pub(super) context_area: Option<Area>,
     /// Whether this window forgot a shell since it last drew or
     /// [`Windows::follow_shell`] reported it.
     pub(super) redraw: ShellRedraw,
@@ -451,11 +468,189 @@ impl Windows {
         if !keys {
             return Routed::default();
         }
-        let routed = send_to_shell(host, key, Event::Text(TextEvent::Commit(text)), None)
-            .map(|(routed, _)| routed)
-            .unwrap_or_default();
+        let mut routed = Routed::default();
+        let send = ShellSend {
+            event: Event::Text(TextEvent::Commit(text)),
+            chart: None,
+            pointing: false,
+        };
+        self.send_shell(host, key, send, &mut routed);
         self.sync_shell(host.running_shell(), None);
         routed
+    }
+
+    /// Runs the shell's own command `command` in the window `key`, answering any host calls
+    /// (`17..=32`) the shell makes against `host` and `self` (ADR 0064). Returns whether the
+    /// windows should draw again, which they do after a command the shell carried out, one that
+    /// made a host call, or one that failed the shell.
+    pub fn shell_command(&mut self, host: &mut Host, key: WindowKey, command: &str) -> bool {
+        self.sync_shell(host.running_shell(), None);
+        let request = ShellCommand {
+            command: command.to_owned(),
+            window: WindowId(key.0),
+        };
+        host.set_shell_in_command(true);
+        let executed = self.with_shell_bridge(host, |shell| shell.command(request));
+        host.set_shell_in_command(false);
+        let Some((result, acted)) = executed else {
+            return false;
+        };
+        let redraw = match result {
+            Ok(()) => {
+                host.invalidate_shell_views();
+                true
+            }
+            Err(error) => acted || matches!(error, ShellCallError::Failed(_)),
+        };
+        drain_shell_focus(host);
+        self.sync_shell(host.running_shell(), None);
+        redraw
+    }
+
+    /// Runs `command`, which the user pressed or picked in the window `key`: the shell's own
+    /// in the shell with [`shell_command`](Self::shell_command) so its host calls act on these
+    /// windows, and another plugin's on the bus with no point on a chart. The app's command is
+    /// left for the app to run.
+    ///
+    /// # Errors
+    ///
+    /// The [`InvokeError`] from [`Bus::invoke`](achart_host::Bus::invoke) if the bus refused a
+    /// plugin's command.
+    pub fn run_command(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        command: &CommandRef,
+    ) -> Result<CommandRun, InvokeError> {
+        let Owner::Plugin(plugin) = &command.owner else {
+            return Ok(CommandRun::App);
+        };
+        if host.shell() == Some(plugin.as_str()) {
+            let redraw = self.shell_command(host, key, &command.command);
+            return Ok(CommandRun::Shell { redraw });
+        }
+        let invocation = Invocation {
+            command: command.command.clone(),
+            point: None,
+            arguments: None,
+        };
+        host.bus().invoke(plugin, &invocation)?;
+        Ok(CommandRun::Queued)
+    }
+
+    /// Sends one event to the shell with the desktop's [`ShellBridge`] attached so any host
+    /// calls made during an acting Input mutate `host` and `self` synchronously, then drains
+    /// focus events and self-commands queued during the call.
+    pub(super) fn send_shell(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        send: ShellSend,
+        routed: &mut Routed,
+    ) {
+        #[cfg(test)]
+        host.note_shell_input(&send.event);
+        let input = ShellInput {
+            window: WindowId(key.0),
+            event: send.event,
+            chart: send.chart,
+        };
+        let Some((result, acted)) = self.with_shell_bridge(host, |shell| shell.input(input)) else {
+            return;
+        };
+        let handled = match result {
+            Ok(handled) => handled,
+            Err(error) => Handled {
+                used: false,
+                redraw: matches!(error, ShellCallError::Failed(_)),
+                wake: false,
+                cursor: Cursor::default(),
+            },
+        };
+        if handled.redraw || acted {
+            host.invalidate_shell_views();
+        }
+        routed.redraw |= handled.redraw || acted;
+        routed.used |= handled.used;
+        if send.pointing
+            && let Some(window) = self.open.get_mut(&key)
+        {
+            window.panel_state.cursor = handled.cursor;
+        }
+        drain_shell_focus(host);
+        self.drain_shell_commands(host);
+    }
+
+    /// Moves `host` and `self` into the shell's [`ShellBridge`] for the duration of `run`,
+    /// restoring both through a drop guard even if `run` unwinds, and keeping every committed
+    /// host call if the shell traps.
+    fn with_shell_bridge<R>(
+        &mut self,
+        host: &mut Host,
+        run: impl FnOnce(&mut WasmShell) -> R,
+    ) -> Option<(R, bool)> {
+        let (mut shell, bridge) = host.take_shell()?;
+        let (result, acted) = match bridge {
+            Some(bridge) => {
+                let moved_host = std::mem::replace(host, host.placeholder());
+                let moved_windows = std::mem::replace(self, Self::placeholder());
+                bridge.borrow_mut().attach(moved_host, moved_windows);
+                let mut acted = false;
+                let result = {
+                    let _guard = RestoreGuard {
+                        host,
+                        windows: self,
+                        bridge: Rc::clone(&bridge),
+                        acted: &mut acted,
+                    };
+                    run(&mut shell)
+                };
+                (result, acted)
+            }
+            None => (run(&mut shell), false),
+        };
+        host.restore_shell(shell);
+        Some((result, acted))
+    }
+
+    /// Runs the shell's own command requested via `RunCommand` during an Input, if any, unless
+    /// the shell has since failed or the window was closed.
+    fn drain_shell_commands(&mut self, host: &mut Host) {
+        let Some(command) = host.take_pending_shell_command() else {
+            return;
+        };
+        let key = WindowKey(command.window.0);
+        if self.open.contains_key(&key) {
+            let _redraw = self.shell_command(host, key, &command.command);
+        }
+    }
+
+    /// The [`ChartPoint`] of the latest secondary-button press on a chart in window `key`,
+    /// resolved on that chart's scale after updating its series. Never comes from the shell.
+    pub(super) fn context_chart_point(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+    ) -> Option<ChartPoint> {
+        let (context, area) = {
+            let window = self.open.get(&key)?;
+            let context = window.panel_state.shell.context?;
+            let area = window.panel_state.shell.context_area?;
+            window.chart(context.chart)?;
+            (context, area)
+        };
+        host.before_frame(&[context.chart]);
+        let window = self.open.get(&key)?;
+        let chart = window.chart(context.chart)?;
+        let view = window.views.get(&context.chart)?;
+        let (graph, series) = host.draw_parts();
+        let plot = view
+            .point_at((graph, series), (context.chart, chart), area, context.point)
+            .ok()??;
+        Some(ChartPoint {
+            time: plot.time,
+            price: plot.value?,
+        })
     }
 
     /// The draw list for the window `key`, of `size`, with `theme`, the app's theme under the
@@ -490,38 +685,31 @@ impl Windows {
             self.draw_measured((graph, series), key, size, (theme, measure))?
         };
         let (panels, popover) = self.panel_lists(host, key, size, theme);
+        let hidden = self.hidden_privileged_panels(host, key);
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
-        let Some(arranged) = window.panel_state.shell.arranged.as_ref() else {
-            let mut commands = charts;
-            commands.extend(panels.into_iter().map(|(_, panel)| panel));
-            commands.extend(popover);
-            return Ok(commands);
-        };
-        // The app's theme, whose lengths the shell's Theme carried, so the drawings line up
-        // with how it laid them out, whatever the window's own layer sets (ADR 0064).
-        let drawn = drawn_shell(&mut window.panel_state.shell.drawn, arranged, theme);
-        let mut charts = Some(charts);
-        let mut panels: Vec<Option<(NodeId, Command)>> = panels.into_iter().map(Some).collect();
-        let mut commands = Vec::new();
-        for (item, resolved) in arranged.items.iter().zip(&drawn.items) {
-            match item {
-                Item::Drawing { .. } => commands.extend(resolved.iter().flatten().cloned()),
-                Item::Charts { area, .. } => commands.push(Command::Clip {
-                    offset: Point::new(0.0, 0.0),
-                    rect: *area,
-                    commands: charts.take().unwrap_or_default(),
-                }),
-                Item::Panel { node, .. } => {
-                    let panel = panels
-                        .iter_mut()
-                        .find_map(|panel| panel.take_if(|(shown, _)| node_number(*shown) == *node));
-                    commands.extend(panel.map(|(_, list)| list));
-                }
+        let mut commands = match window.panel_state.shell.arranged.as_ref() {
+            None => {
+                let mut commands = charts;
+                commands.extend(panels.into_iter().map(|(_, panel)| panel));
+                commands.extend(popover);
+                commands
             }
-        }
-        commands.extend(popover);
+            Some(arranged) => {
+                // The app's theme, whose lengths the shell's Theme carried, so the drawings line up
+                // with how it laid them out, whatever the window's own layer sets (ADR 0064).
+                let drawn = drawn_shell(&mut window.panel_state.shell.drawn, arranged, theme);
+                compose_arranged(arranged, drawn, charts, panels, popover)
+            }
+        };
+        let title_bar = window.panel_state.shell.title_bar;
+        commands.extend(draw_hidden_marks(
+            &hidden,
+            (title_bar, size),
+            (theme, host.measurer()),
+            &mut window.panel_state.hidden_marks,
+        ));
         Ok(commands)
     }
 
@@ -567,8 +755,10 @@ impl Windows {
             return;
         }
         state.arranged = Some(Arranged::new(viewed, version, frame));
-        // A focused panel the items hide loses the keyboard to the charts.
+        // A focused panel the items hide loses the keyboard to the charts, and panels now shown
+        // immediately drop their title-bar hidden marks.
         let shown = window.shown_panels();
+        window.panel_state.hidden_marks.hide_only(&shown);
         if let Some(focus) = window.panel_state.focus
             && !shown.iter().any(|placed| placed.node == focus)
         {
@@ -693,6 +883,71 @@ fn drawn_shell<'a>(
     }))
 }
 
+/// An input event queued to be sent to the shell once the borrow on `Windows::open` drops.
+#[derive(Clone, Debug)]
+pub(super) struct ShellSend {
+    pub(super) event: Event,
+    pub(super) chart: Option<ChartId>,
+    pub(super) pointing: bool,
+}
+
+/// Restores `host` and `windows` from `bridge` on drop, even if a call panics.
+struct RestoreGuard<'a> {
+    host: &'a mut Host,
+    windows: &'a mut Windows,
+    bridge: Rc<RefCell<ShellBridge>>,
+    acted: &'a mut bool,
+}
+
+impl Drop for RestoreGuard<'_> {
+    fn drop(&mut self) {
+        if let Some((host, windows, acted)) = self.bridge.borrow_mut().detach() {
+            *self.host = host;
+            *self.windows = windows;
+            *self.acted = acted;
+        }
+    }
+}
+
+/// Sends any focus events queued while the shell was executing WASM (for example by
+/// `KeyboardTarget`).
+fn drain_shell_focus(host: &mut Host) {
+    for focus in host.take_pending_shell_focus() {
+        let _handled = host.shell_input(focus);
+    }
+}
+
+/// Assembles a shell-arranged window's draw list in item order, with `popover` on top.
+fn compose_arranged(
+    arranged: &Arranged,
+    drawn: &DrawnShell,
+    charts: Vec<Command>,
+    panels: Vec<(NodeId, Command)>,
+    popover: Option<Command>,
+) -> Vec<Command> {
+    let mut charts = Some(charts);
+    let mut panels: Vec<Option<(NodeId, Command)>> = panels.into_iter().map(Some).collect();
+    let mut commands = Vec::new();
+    for (item, resolved) in arranged.items.iter().zip(&drawn.items) {
+        match item {
+            Item::Drawing { .. } => commands.extend(resolved.iter().flatten().cloned()),
+            Item::Charts { area, .. } => commands.push(Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect: *area,
+                commands: charts.take().unwrap_or_default(),
+            }),
+            Item::Panel { node, .. } => {
+                let panel = panels
+                    .iter_mut()
+                    .find_map(|panel| panel.take_if(|(shown, _)| node_number(*shown) == *node));
+                commands.extend(panel.map(|(_, list)| list));
+            }
+        }
+    }
+    commands.extend(popover);
+    commands
+}
+
 /// Gives the shell the window's keyboard, with [`TextEvent::FocusGained`].
 fn give_shell_keys(host: &mut Host, window: WindowId, chart_window: &mut ChartWindow) {
     let state = &mut chart_window.panel_state;
@@ -704,8 +959,8 @@ fn give_shell_keys(host: &mut Host, window: WindowId, chart_window: &mut ChartWi
     });
 }
 
-/// Sends `event` in the window `key` to the shell, with the chart a secondary-button press
-/// landed on, and returns what it did and the cursor it asks for. `None` if no shell runs.
+/// Sends a non-acting event (such as `PointerAction::Left` or `FocusLost`) in the window `key`
+/// to the shell, without attaching the [`ShellBridge`]. `None` if no shell runs.
 pub(super) fn send_to_shell(
     host: &mut Host,
     key: WindowKey,
