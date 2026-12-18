@@ -233,6 +233,19 @@ impl Session {
         self.restyle()
     }
 
+    /// Whether the chart draws each pane's top-left value legend. Defaults to `true`.
+    #[must_use]
+    pub const fn legend(&self) -> bool {
+        self.view.show_legend()
+    }
+
+    /// Shows or hides each pane's top-left value legend from now on, and says whether it changed.
+    ///
+    /// Hiding the legend leaves crosshair events unchanged.
+    pub fn set_legend(&mut self, show: bool) -> bool {
+        self.view.set_show_legend(show)
+    }
+
     /// The theme to draw with, which resolves the tokens of the draw lists.
     #[must_use]
     pub fn theme(&self) -> &Theme {

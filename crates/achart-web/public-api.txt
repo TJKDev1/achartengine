@@ -289,8 +289,10 @@ pub fn achart_web::Session::clear_measure_cache(&mut self)
 pub fn achart_web::Session::draw(&mut self) -> achart_web::Redraw
 pub fn achart_web::Session::draw_measured(&mut self, &dyn achart_draw::text::Measure) -> achart_web::Redraw
 pub fn achart_web::Session::feed_schema(&self, achart_core::graph::NodeId) -> core::option::Option<achart_web::FeedSchema>
+pub const fn achart_web::Session::legend(&self) -> bool
 pub fn achart_web::Session::new(alloc::boxed::Box<dyn achart_core::description::NodeFactory>, alloc::boxed::Box<dyn achart_chart::series::SeriesKinds>, alloc::boxed::Box<dyn achart_web::SettingsSchemas>) -> core::result::Result<Self, achart_web::WebError>
 pub fn achart_web::Session::paint(&mut self, &mut impl achart_frontend_canvas::Canvas2d, f64) -> alloc::vec::Vec<achart_web::Event>
+pub fn achart_web::Session::set_legend(&mut self, bool) -> bool
 pub fn achart_web::Session::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_web::Session::set_mode(&mut self, achart_draw::theme::Mode) -> alloc::vec::Vec<achart_web::ThemeWarning>
 pub fn achart_web::Session::set_range(&mut self, core::option::Option<achart_web::TimeRange>) -> core::result::Result<alloc::vec::Vec<achart_web::Event>, achart_web::WebError>

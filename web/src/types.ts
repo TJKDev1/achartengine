@@ -81,6 +81,8 @@ export interface ChartOptions {
   timeZone?: "local" | "utc";
   /** When the chart takes the mouse wheel; default `"focused"`. */
   wheel?: "focused" | "always" | "never";
+  /** Whether to draw each pane's top-left value legend; default `true`. */
+  legend?: boolean;
   /** The canvas's `aria-label`. */
   label?: string;
   /** Default `"lite"`. `"full"` starts on the plugin host, which isn't built yet (#227). */

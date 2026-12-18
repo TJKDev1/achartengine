@@ -266,6 +266,11 @@ impl Chart {
         value::warnings(&self.session.set_reduced_motion(reduced))
     }
 
+    /// Shows or hides each pane's top-left value legend.
+    pub(crate) fn set_legend(&mut self, show: bool) {
+        self.session.set_legend(show);
+    }
+
     /// Acts on a pointer event, as [`input::pointer`] reads it, and returns
     /// `[redraw, events]`.
     pub(crate) fn pointer(

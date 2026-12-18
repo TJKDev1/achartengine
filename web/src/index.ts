@@ -17,11 +17,11 @@ let wasmModule: Promise<unknown> | null = null;
  * A chart in a canvas that fills `container`, which the page sizes with CSS.
  *
  * @throws ChartError (as a rejection) for `engine: "full"` (#227), an invalid `mode`,
- *   `timeZone`, `wheel`, `engine`, `locale` or `theme`, a module load failure, or a canvas
- *   without a 2D context.
+ *   `timeZone`, `wheel`, `legend`, `engine`, `locale` or `theme`, a module load failure, or a
+ *   canvas without a 2D context.
  */
 export async function createChart(container: HTMLElement, options: ChartOptions = {}): Promise<Chart> {
-  const { mode, timeZone, wheel } = checkOptions(options);
+  const { mode, timeZone, wheel, legend } = checkOptions(options);
   const locale = localeOf(options.locale ?? (navigator.language || "en"));
   const [layout] = await Promise.all([keyboardLayout(), loadModule()]);
   const canvas = createCanvas(container, options.label);
@@ -38,7 +38,7 @@ export async function createChart(container: HTMLElement, options: ChartOptions 
     throw asChartError(thrown) ?? thrown;
   }
   return mountChart(
-    { engine, canvas, context, locale, timeZone, mode, wheel, layout },
+    { engine, canvas, context, locale, timeZone, mode, wheel, legend, layout },
     options.theme,
   );
 }

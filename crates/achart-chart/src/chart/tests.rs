@@ -3126,3 +3126,144 @@ fn measured_legend_falls_back_on_non_positive_or_non_finite_measure() {
         "last piece width is not required to place earlier pieces"
     );
 }
+
+#[test]
+fn hiding_the_legend_omits_it_while_keeping_plot_and_readout() {
+    let (mut graph, mut chart, _) = shown(10, &["close", "half"]);
+    assert!(chart.view.show_legend(), "legend is shown by default");
+
+    let initial = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        legend(&initial),
+        ["close 10", "half 5"],
+        "default draw includes the legend"
+    );
+
+    assert!(
+        !chart.view.set_show_legend(true),
+        "setting show_legend to its current value reports no change"
+    );
+    assert!(
+        chart.view.set_show_legend(false),
+        "changing show_legend to false reports change"
+    );
+    assert!(
+        !chart.view.set_show_legend(false),
+        "setting show_legend to false again reports no change"
+    );
+    assert!(!chart.view.show_legend(), "show_legend reflects false");
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+
+    let hidden = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&hidden), Vec::<&str>::new(), "draw omits legend");
+    assert_eq!(lines(&hidden).len(), 2, "draw still draws series");
+    assert!(!labels(&hidden).is_empty(), "draw still draws axis labels");
+    assert!(crosshair(&hidden).is_some(), "draw still draws crosshair");
+    assert_eq!(
+        chart.readout(&graph, SIZE).as_deref(),
+        Some("3"),
+        "readout still reports crosshair value when legend is hidden"
+    );
+
+    assert!(
+        chart.view.set_show_legend(true),
+        "restoring show_legend reports change"
+    );
+    assert!(chart.view.show_legend(), "show_legend reflects true again");
+    let restored = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        legend(&restored),
+        ["close 3", "half 1.5"],
+        "restoring show_legend draws the legend again"
+    );
+}
+
+#[test]
+fn hiding_the_legend_omits_measured_legend_and_restores_it() {
+    let theme = Theme::default();
+    let mut ohlc = ohlc_harness();
+    assert!(
+        !legend_items(&ohlc.draw_measured(SIZE, &theme, &TEN_PX)).is_empty(),
+        "default measured draw includes multi-value legend"
+    );
+
+    ohlc.view.set_show_legend(false);
+    let hidden = ohlc.draw_measured(SIZE, &theme, &TEN_PX);
+    assert_eq!(
+        legend_items(&hidden),
+        [],
+        "measured draw omits multi-value legend when hidden"
+    );
+    assert!(
+        !labels(&hidden).is_empty(),
+        "measured draw still draws axis labels when legend is hidden"
+    );
+
+    ohlc.view.set_show_legend(true);
+    let restored = ohlc.draw_measured(SIZE, &theme, &TEN_PX);
+    assert_eq!(
+        legend_items(&restored).len(),
+        4,
+        "restoring show_legend emits measured legend pieces again"
+    );
+}
+
+#[test]
+fn hiding_the_legend_omits_it_without_data_in_small_areas_and_across_panes() {
+    let theme = Theme::default();
+    let (mut empty_graph, empty_rows) = graph(10, false).unwrap();
+    let (empty_id, _) = chart(&mut empty_graph, empty_rows, &["close"]).unwrap();
+    let mut empty = ShownChart::new(empty_id);
+    empty.view.set_show_legend(false);
+    let empty_draw = empty.draw(&mut empty_graph, SIZE).unwrap();
+    assert_eq!(
+        empty_draw.len(),
+        1,
+        "no-data draw emits only background when legend is hidden: {empty_draw:?}"
+    );
+    assert_eq!(
+        empty.readout(&empty_graph, SIZE).as_deref(),
+        Some("—"),
+        "no-data readout still works when legend is hidden"
+    );
+
+    let (mut small_graph, mut small, _) = shown(10, &["close"]);
+    small.view.set_show_legend(false);
+    for size in [Size::new(80, 148), Size::new(280, 48)] {
+        let drawn = small.draw(&mut small_graph, size).unwrap();
+        assert_eq!(drawn.len(), 1, "{size:?} draw omits legend: {drawn:?}");
+    }
+    for size in [Size::new(40, 148), Size::new(280, 48)] {
+        let measured = small
+            .draw_measured(&mut small_graph, size, &theme, &TEN_PX)
+            .unwrap();
+        assert_eq!(
+            measured.len(),
+            1,
+            "{size:?} measured draw omits legend: {measured:?}"
+        );
+    }
+
+    let (mut multi_graph, multi_rows) = graph(10, true).unwrap();
+    let mut panes = PaneLayout::default();
+    let (lower, lower_axis) = panes.add_pane(1, 1.0).unwrap();
+    let (multi_id, _) = chart(&mut multi_graph, multi_rows, &["close"]).unwrap();
+    let mut half = line(multi_rows, "half", multi_id);
+    half.placements = vec![Placement {
+        chart: multi_id,
+        pane: lower,
+        axis: lower_axis,
+    }];
+    multi_graph.add_series(half).unwrap();
+    let mut multi = ShownChart::with_panes(multi_id, panes);
+    multi.view.set_show_legend(false);
+    let multi_draw = multi.draw(&mut multi_graph, SIZE).unwrap();
+    assert_eq!(
+        legend(&multi_draw),
+        Vec::<&str>::new(),
+        "multi-pane draw omits legends in every pane"
+    );
+    assert_eq!(lines(&multi_draw).len(), 2, "both panes still draw series");
+}

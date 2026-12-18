@@ -3,9 +3,10 @@ use achart_core::{
     Change, Context, Input as NodeInput, Node, NodeDescription, NodeError, NodeFactory, NodeId,
     PaneId, Schema, Settings, Timestamp,
 };
+use achart_draw::input::{Input, Modifiers, PointerAction, PointerEvent};
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::{ColorToken, Mode, MotionToken};
-use achart_draw::{Color, Command, Paint};
+use achart_draw::{Color, Command, Paint, Point};
 use achart_frontend_canvas::{Call, Recorder, Surface, TextSize};
 use achart_indicators::Sma;
 use achart_market_series::Candles;
@@ -14,8 +15,8 @@ use achart_view::{LayoutError, Locale, ZoneOffsets};
 
 use super::Session;
 use crate::{
-    Event, FeedError, FeedSchema, Rows, SettingsSchema, SettingsSchemas, ThemeError, ThemeText,
-    ToSchema as _, WebError, decode_settings,
+    CrosshairAt, Event, FeedError, FeedSchema, Rows, SettingsSchema, SettingsSchemas, ThemeError,
+    ThemeText, ToSchema as _, WebError, decode_settings,
 };
 
 mod input;
@@ -1226,5 +1227,79 @@ fn a_node_tells_its_output_columns() {
         session.output_columns(gone),
         Err(WebError::NoSuchNode(gone)),
         "a removed feed"
+    );
+}
+
+/// The non-axis text commands in `commands`, which are the panes' legend lines.
+fn legend_texts(commands: &[Command]) -> Vec<&str> {
+    commands
+        .iter()
+        .filter_map(|command| {
+            let Command::Text { content, color, .. } = command else {
+                return None;
+            };
+            (*color != ColorToken::AxisText.into()).then_some(content.as_str())
+        })
+        .collect()
+}
+
+#[test]
+fn set_legend_hides_and_restores_legend_while_keeping_crosshair_events() {
+    let (mut session, _, _) = candles_and_sma();
+    let ids: Vec<_> = session.graph.series_in_order().map(|(id, _)| id).collect();
+    assert!(session.legend(), "legend defaults to true");
+    assert!(
+        !legend_texts(&session.draw().commands).is_empty(),
+        "default draw includes legend text"
+    );
+
+    assert!(
+        !session.set_legend(true),
+        "setting legend to its current value reports no change"
+    );
+    assert!(session.set_legend(false), "hiding legend reports change");
+    assert!(
+        !session.set_legend(false),
+        "hiding legend twice reports no change"
+    );
+    assert!(!session.legend(), "legend reflects false");
+    let hidden = session.draw();
+    assert_eq!(hidden.events, [], "no draw errors");
+    assert_eq!(
+        legend_texts(&hidden.commands),
+        Vec::<&str>::new(),
+        "draw omits legend text when hidden"
+    );
+    assert!(
+        leaves(&hidden.commands)
+            .iter()
+            .any(|command| matches!(command, Command::Polyline { .. })),
+        "series still draw when legend is hidden"
+    );
+
+    let bar_12_x = 24.0 + 320.0 * 12.0 / 29.0;
+    let moved = session.input(&Input::Pointer(PointerEvent {
+        action: PointerAction::Moved,
+        point: Point::new(bar_12_x, 150.0),
+        modifiers: Modifiers::default(),
+    }));
+    let average = (18.5 + 18.5 + 20.5 + 20.5 + 22.5) / 5.0;
+    assert_eq!(
+        moved.events,
+        [Event::Crosshair(Some(CrosshairAt {
+            time: 12.0 * MINUTE,
+            values: vec![
+                (*ids.first().unwrap(), Some(22.5)),
+                (*ids.get(1).unwrap(), Some(average)),
+            ],
+        }))],
+        "crosshair events still report live values when legend is hidden"
+    );
+
+    assert!(session.set_legend(true), "restoring legend reports change");
+    assert!(session.legend(), "legend reflects true again");
+    assert!(
+        !legend_texts(&session.draw().commands).is_empty(),
+        "restoring legend emits legend text again"
     );
 }

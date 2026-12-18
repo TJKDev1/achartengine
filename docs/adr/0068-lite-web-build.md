@@ -381,6 +381,7 @@ export interface ChartOptions {
   locale?: string;                           // default navigator.language
   timeZone?: "local" | "utc";                // default "local"
   wheel?: "focused" | "always" | "never";    // default "focused"
+  legend?: boolean;                          // default true
   label?: string;                            // the canvas's aria-label
   engine?: "lite" | "full";                  // default "lite"; "full" starts on the plugin host
 }
@@ -599,7 +600,7 @@ page wrote for the lite build changes.
    each feed's rows, as one `Float64Array` per column. `workspace.json`, the desktop's save
    format, holds neither the feeds' rows nor the theme (the desktop keeps themes in its
    settings), so the wrapper passes the rows and its copy of the options alongside it: the theme
-   layers, mode, locale, time zone and the pointer's last position.
+   layers, mode, locale, time zone, legend and the pointer's last position.
 3. Build a full engine on the same canvas from that state. Its factory builds the same native
    kinds, each feed starts with a `reset` of its rows, and the graph steps once. `Graph::load`
    gives each node and series its saved id and the layout keeps its pane ids, so the wrapper's
