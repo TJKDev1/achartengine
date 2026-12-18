@@ -2214,7 +2214,8 @@ fn a_measured_draw_sizes_axes_and_aligns_labels_to_the_measure() {
     let theme = Theme::default();
 
     // Right labels are "5.00" and "10.00" (5 chars); left label is "5" (1 char).
-    // At 15px/char: right gutter = 75 + 12 = 87, left gutter = 15 + 12 = 27. Plot: 27..193.
+    // At 15px/char: right 75 + 12 = 87 -> stepped 88, left 15 + 12 = 27 -> stepped 32.
+    // Plot: 32..192 (width 160).
     let narrow = FixedMeasure {
         char_width: 15.0,
         ascent: 9.0,
@@ -2225,24 +2226,24 @@ fn a_measured_draw_sizes_axes_and_aligns_labels_to_the_measure() {
         .unwrap();
     let clip_rect = clips(&commands).first().expect("a series clip").0;
     assert!(
-        (clip_rect.x - 27.0).abs() < 1e-3 && (clip_rect.width - 166.0).abs() < 1e-3,
+        (clip_rect.x - 32.0).abs() < 1e-3 && (clip_rect.width - 160.0).abs() < 1e-3,
         "plot x follows measured left and right axes: {clip_rect:?}"
     );
     let right_ten = label_origin(&commands, "10.00");
     assert!(
-        (right_ten.x - 199.0).abs() < 1e-3 && (right_ten.y - 27.0).abs() < 1e-3,
+        (right_ten.x - 198.0).abs() < 1e-3 && (right_ten.y - 27.0).abs() < 1e-3,
         "right label sits LABEL_GAP past plot edge, centred by ascent/descent: {right_ten:?}"
     );
     let left_five = label_origin(&commands, "5");
     assert!(
-        (left_five.x - 6.0).abs() < 1e-3,
+        (left_five.x - 11.0).abs() < 1e-3,
         "left label right-aligns to plot edge: {left_five:?}"
     );
     let first_time = placed_labels(&commands)
         .into_iter()
         .find(|&(_, origin)| (origin.y - 139.0).abs() < 1e-3)
         .expect("first time label");
-    let expected_time_x = 27.0 - text_width(first_time.0, 15.0) / 2.0;
+    let expected_time_x = 32.0 - text_width(first_time.0, 15.0) / 2.0;
     assert!(
         (first_time.1.x - expected_time_x).abs() < 1e-3,
         "time label centres on its tick: {first_time:?}"
@@ -2373,8 +2374,8 @@ fn time_label_overlap_checks_exact_label_gap() {
 fn measured_axis_widths_apply_to_input_crosshair_and_point_at() {
     let (mut graph, mut chart, _) = shown(10, &["close"]);
     let theme = Theme::default();
-    // Right labels are "5" and "10" (2 chars). At 35px/char -> 70px -> right gutter 82px, so the
-    // plot spans 24..198 (instead of unmeasured 24..224).
+    // Right labels are "5" and "10" (2 chars). At 35px/char -> 70 + 12 = 82 -> stepped 88px, so
+    // the plot spans 24..192 (instead of unmeasured 24..224).
     let wide = FixedMeasure {
         char_width: 35.0,
         ascent: 9.0,
@@ -2384,7 +2385,7 @@ fn measured_axis_widths_apply_to_input_crosshair_and_point_at() {
         .draw_measured(&mut graph, SIZE, &theme, &wide)
         .unwrap();
 
-    // x = 210 is inside unmeasured 24..224, but over the widened right axis 198..280.
+    // x = 210 is inside unmeasured 24..224, but over the widened right axis 192..280.
     chart
         .input(&graph, &pointer(PointerAction::Moved, 210.0, 60.0), SIZE)
         .unwrap();
@@ -2402,9 +2403,9 @@ fn measured_axis_widths_apply_to_input_crosshair_and_point_at() {
         "point over widened right axis is outside the plot"
     );
 
-    // x = 198 is the right edge of the measured plot -> last row at 90 ns.
+    // x = 192 is the right edge of the measured plot -> last row at 90 ns.
     chart
-        .input(&graph, &pointer(PointerAction::Moved, 198.0, 60.0), SIZE)
+        .input(&graph, &pointer(PointerAction::Moved, 192.0, 60.0), SIZE)
         .unwrap();
     assert_eq!(
         chart
@@ -2415,7 +2416,7 @@ fn measured_axis_widths_apply_to_input_crosshair_and_point_at() {
         "right edge of measured plot snaps to last row"
     );
     assert_eq!(
-        point_at(&graph, &chart, 198.0, 60.0).map(|found| found.time),
+        point_at(&graph, &chart, 192.0, 60.0).map(|found| found.time),
         Some(Timestamp(90)),
         "point_at at measured right edge reads last row"
     );
@@ -2520,19 +2521,27 @@ fn measured_labels_use_the_themes_resolved_label_size() {
     layer.set(LengthToken::TextXs, Value::parse("20").unwrap());
     let large_theme = Theme::default().with(layer);
 
-    // "10" (2 chars): at TextXs = 10 -> 20px -> right gutter 32px -> plot width 280 - 24 - 32 = 224.
+    // "10" (2 chars): at TextXs = 10 -> 20 + 12 = 32 -> plot width 280 - 24 - 32 = 224.
     let default_cmds = chart
         .draw_measured(&mut graph, SIZE, &default_theme, &EmSquare)
         .unwrap();
-    // "10" (2 chars): at TextXs = 20 -> 40px -> right gutter 52px -> plot width 280 - 24 - 52 = 204.
+    // "10" (2 chars): at TextXs = 20 -> 40 + 12 = 52 -> stepped 56 -> plot width 280 - 24 - 56 = 200.
     let large_cmds = chart
         .draw_measured(&mut graph, SIZE, &large_theme, &EmSquare)
         .unwrap();
+    // Switching back to TextXs = 10 re-fits immediately without waiting for the shrink delay.
+    let restored_cmds = chart
+        .draw_measured(&mut graph, SIZE, &default_theme, &EmSquare)
+        .unwrap();
     let default_clip = clips(&default_cmds).first().expect("default clip").0;
     let large_clip = clips(&large_cmds).first().expect("large clip").0;
+    let restored_clip = clips(&restored_cmds).first().expect("restored clip").0;
     assert!(
-        (default_clip.width - 224.0).abs() < 1e-3 && (large_clip.width - 204.0).abs() < 1e-3,
-        "axis width scales with theme TextXs: default={default_clip:?}, large={large_clip:?}"
+        (default_clip.width - 224.0).abs() < 1e-3
+            && (large_clip.width - 200.0).abs() < 1e-3
+            && (restored_clip.width - 224.0).abs() < 1e-3,
+        "axis width scales with theme TextXs and re-fits on theme shrink: \
+         default={default_clip:?}, large={large_clip:?}, restored={restored_clip:?}"
     );
 }
 
@@ -3266,4 +3275,562 @@ fn hiding_the_legend_omits_it_without_data_in_small_areas_and_across_panes() {
         "multi-pane draw omits legends in every pane"
     );
     assert_eq!(lines(&multi_draw).len(), 2, "both panes still draw series");
+}
+
+/// Measures each character as `char_width` pixels wide at an explicit `generation`.
+struct GenMeasure {
+    char_width: f32,
+    generation: u64,
+}
+
+impl Measure for GenMeasure {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test label lengths are short and fit an f32 exactly"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: run.content.chars().count() as f32 * self.char_width,
+            ascent: 9.0,
+            descent: 3.0,
+            boundaries: Vec::new(),
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+/// A chart with a single `close` series whose rows hold `(time_ns, close)` pairs.
+fn close_series_chart(points: &[(i64, f64)]) -> (Graph, ShownChart) {
+    let times = points.iter().map(|&(t, _)| Timestamp(t)).collect();
+    let closes = points.iter().map(|&(_, v)| v).collect();
+    let dataset = Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes)),
+        ],
+        Some("time"),
+    )
+    .unwrap();
+    let mut graph = Graph::new();
+    let desc = NodeDescription {
+        kind: "fixed".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let node = graph.add_node(Box::new(FixedDataset(dataset)), desc);
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    (graph, ShownChart::new(chart_id))
+}
+
+/// A `Theme` whose `size.text-xs` resolves to `pixels`.
+fn theme_with_text_xs(pixels: &str) -> Theme {
+    let mut layer = Layer::new("text-xs");
+    layer.set(LengthToken::TextXs, Value::parse(pixels).unwrap());
+    Theme::default().with(layer)
+}
+
+/// Plot right edge (`x + width`) from the first series clip in `commands`.
+fn plot_right(commands: &[Command]) -> f32 {
+    let rect = clips(commands).first().expect("a series clip").0;
+    rect.x + rect.width
+}
+
+#[test]
+fn round_up_step_and_fallback_width_cover_boundaries() {
+    let cases = [
+        (24.0, 24.0, "exact MARGIN"),
+        (24.1, 32.0, "just above 24"),
+        (27.0, 32.0, "mid step"),
+        (32.0, 32.0, "exact 32"),
+        (56.0, 56.0, "exact AXIS_WIDTH"),
+        (87.0, 88.0, "just below 88"),
+    ];
+    for (input, expected, case) in cases {
+        assert!(
+            (super::round_up_step(input) - expected).abs() < 1e-9,
+            "{case}: got {}",
+            super::round_up_step(input)
+        );
+    }
+    let huge = super::round_up_step(f64::from(f32::MAX));
+    assert!(huge.is_finite() && huge > 1e9, "huge finite width: {huge}");
+
+    let fallbacks = [
+        (10.0, 56.0, "base 10px matches AXIS_WIDTH"),
+        (20.0, 112.0, "2x text scales fallback to 112"),
+        (12.0, 72.0, "12px scales to 67.2 and steps up to 72"),
+        (2.0, 24.0, "tiny text clamps at MARGIN"),
+        (0.0, 56.0, "zero falls back to AXIS_WIDTH"),
+        (-5.0, 56.0, "negative falls back to AXIS_WIDTH"),
+        (f32::NAN, 56.0, "NaN falls back to AXIS_WIDTH"),
+        (f32::INFINITY, 56.0, "inf falls back to AXIS_WIDTH"),
+    ];
+    for (size, expected, case) in fallbacks {
+        assert!(
+            (super::fallback_axis_width(size) - expected).abs() < 1e-9,
+            "{case}: got {}",
+            super::fallback_axis_width(size)
+        );
+    }
+}
+
+#[test]
+fn long_labels_widen_immediately_and_short_labels_stay_compact() {
+    let (mut graph, mut chart) =
+        close_series_chart(&[(0, 1.0), (10, 5.0), (20, 1_000_000.0), (30, 1_200_000.0)]);
+    let theme = Theme::default();
+    let measure = FixedMeasure {
+        char_width: 8.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+
+    // Short labels ("1", "5", 1 char = 8px -> 20px -> clamped to MARGIN = 24px, below 56px).
+    chart.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(10)).unwrap());
+    let short_cmds = chart
+        .draw_measured(&mut graph, SIZE, &theme, &measure)
+        .unwrap();
+    assert!(
+        (plot_right(&short_cmds) - 256.0).abs() < 1e-3,
+        "short labels reserve 24px instead of 56px: right={}",
+        plot_right(&short_cmds)
+    );
+
+    // Pan to long labels ("1,000,000" / "1,200,000", 9 chars = 72px -> 84px -> stepped 88px).
+    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(30)).unwrap());
+    let long_cmds = chart
+        .draw_measured(&mut graph, SIZE, &theme, &measure)
+        .unwrap();
+    let right = plot_right(&long_cmds);
+    assert!(
+        (right - 192.0).abs() < 1e-3,
+        "long labels widen gutter to 88px on the first frame: right={right}"
+    );
+    for (text, origin) in placed_labels(&long_cmds) {
+        if origin.y < 130.0 {
+            assert!(
+                origin.x >= right + super::LABEL_GAP - 1e-3
+                    && origin.x + text_width(text, 8.0) <= 280.0 - super::LABEL_GAP + 1e-3,
+                "label {text:?} fits inside right gutter without overflow: {origin:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn panning_across_varying_label_widths_does_not_jump_and_aligns_input() {
+    // Region A (0..10): "900".."990" (3 chars * 10 = 30 -> 42 -> stepped 48px).
+    // Region B (20..30): "1,000".."1,200" (5 chars * 10 = 50 -> 62 -> stepped 64px).
+    let (mut graph, mut chart) =
+        close_series_chart(&[(0, 900.0), (10, 990.0), (20, 1_000.0), (30, 1_200.0)]);
+    let theme = Theme::default();
+    let narrow_view = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
+    let wide_view = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
+    let expected_right = 280.0 - 64.0;
+
+    // Oscillate between narrow and wide regions: gutter stays locked at 64px (plot right = 216).
+    for cycle in 0..4 {
+        chart.chart.viewport = Some(wide_view);
+        let wide_cmds = chart
+            .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+            .unwrap();
+        assert!(
+            (plot_right(&wide_cmds) - expected_right).abs() < 1e-3,
+            "cycle {cycle} wide pan stays steady at 64px: right={}",
+            plot_right(&wide_cmds)
+        );
+        chart.chart.viewport = Some(narrow_view);
+        for _ in 0..10 {
+            let narrow_cmds = chart
+                .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+                .unwrap();
+            assert!(
+                (plot_right(&narrow_cmds) - expected_right).abs() < 1e-3,
+                "cycle {cycle} narrow pan holds steady at 64px: right={}",
+                plot_right(&narrow_cmds)
+            );
+        }
+    }
+
+    // While held at 64px in the narrow region, input, hit, crosshair and point_at match 24..216.
+    assert_eq!(
+        point_at(&graph, &chart, 220.0, 60.0),
+        None,
+        "point in held gutter is outside the plot"
+    );
+    assert_eq!(
+        point_at(&graph, &chart, 216.0, 60.0).map(|found| found.time),
+        Some(Timestamp(10)),
+        "point at held right edge snaps to last visible row"
+    );
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 216.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        chart
+            .view
+            .crosshair_time(&graph, (chart.id, &chart.chart), SIZE.area())
+            .unwrap(),
+        Some(Timestamp(10)),
+        "crosshair aligns with held gutter"
+    );
+    assert!(
+        chart.view.hit(Point::new(216.0, 24.0)).is_some(),
+        "hit-testing matches drawn series at held right edge"
+    );
+}
+
+#[test]
+fn gutter_shrinks_after_sustained_narrower_frames_to_window_max() {
+    // 0..10: "1".."5" (1 char -> 24px); 20..30: "900".."990" (3 chars -> 48px);
+    // 40..50: "100,000".."120,000" (7 chars -> 70 + 12 = 82 -> 88px).
+    let (mut graph, mut chart) = close_series_chart(&[
+        (0, 1.0),
+        (10, 5.0),
+        (20, 900.0),
+        (30, 990.0),
+        (40, 100_000.0),
+        (50, 120_000.0),
+    ]);
+    let theme = Theme::default();
+    let tiny = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
+    let mid = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
+    let wide = Viewport::new(Timestamp(40), Timestamp(50)).unwrap();
+
+    chart.chart.viewport = Some(wide);
+    let cmds = chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+    assert!(
+        (plot_right(&cmds) - 192.0).abs() < 1e-3,
+        "starts at 88px gutter"
+    );
+
+    // 29 narrower frames mixing `mid` (48px) and `tiny` (24px): stays at 88px.
+    for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
+        chart.chart.viewport = Some(if frame == 5 { mid } else { tiny });
+        let cmds = chart
+            .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+            .unwrap();
+        assert!(
+            (plot_right(&cmds) - 192.0).abs() < 1e-3,
+            "frame {frame} stays at 88px before threshold"
+        );
+    }
+    // 30th narrower frame (`tiny`) shrinks to window max `mid` (48px -> right 232), not 24px.
+    chart.chart.viewport = Some(tiny);
+    let shrunk = chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+    assert!(
+        (plot_right(&shrunk) - 232.0).abs() < 1e-3,
+        "shrinks to window maximum 48px: right={}",
+        plot_right(&shrunk)
+    );
+
+    // 30 more consecutive `tiny` frames shrink from 48px to 24px (right 256).
+    for _ in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
+        let cmds = chart
+            .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+            .unwrap();
+        assert!(
+            (plot_right(&cmds) - 232.0).abs() < 1e-3,
+            "holds 48px until second threshold"
+        );
+    }
+    let compact = chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+    assert!(
+        (plot_right(&compact) - 256.0).abs() < 1e-3,
+        "settles at compact 24px: right={}",
+        plot_right(&compact)
+    );
+}
+
+#[test]
+fn matching_current_gutter_resets_the_shrink_countdown() {
+    let (mut graph, mut chart) =
+        close_series_chart(&[(0, 1.0), (10, 5.0), (20, 100_000.0), (30, 120_000.0)]);
+    let theme = Theme::default();
+    let tiny = Viewport::new(Timestamp(0), Timestamp(10)).unwrap();
+    let wide = Viewport::new(Timestamp(20), Timestamp(30)).unwrap();
+
+    chart.chart.viewport = Some(wide);
+    chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+
+    // 15 narrow frames, 1 frame back at current (88px), then 29 narrow frames -> still 88px.
+    chart.chart.viewport = Some(tiny);
+    for _ in 0..15 {
+        chart
+            .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+            .unwrap();
+    }
+    chart.chart.viewport = Some(wide);
+    chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+    chart.chart.viewport = Some(tiny);
+    for frame in 0..(super::GUTTER_SHRINK_FRAMES - 1) {
+        let cmds = chart
+            .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+            .unwrap();
+        assert!(
+            (plot_right(&cmds) - 192.0).abs() < 1e-3,
+            "frame {frame} after reset still holds 88px"
+        );
+    }
+    let shrunk = chart
+        .draw_measured(&mut graph, SIZE, &theme, &TEN_PX)
+        .unwrap();
+    assert!(
+        (plot_right(&shrunk) - 256.0).abs() < 1e-3,
+        "30th frame after reset shrinks cleanly to 24px: right={}",
+        plot_right(&shrunk)
+    );
+}
+
+#[test]
+fn measure_generation_change_refits_gutter_immediately() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let theme = Theme::default();
+    // "10" (2 chars): 35px/char -> 88px gutter (right 192); 10px/char -> 32px gutter (right 248).
+    let wide_gen0 = GenMeasure {
+        char_width: 35.0,
+        generation: 0,
+    };
+    let narrow_gen0 = GenMeasure {
+        char_width: 10.0,
+        generation: 0,
+    };
+    let narrow_gen1 = GenMeasure {
+        char_width: 10.0,
+        generation: 1,
+    };
+
+    let first = chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide_gen0)
+        .unwrap();
+    assert!(
+        (plot_right(&first) - 192.0).abs() < 1e-3,
+        "wide font sets 88px gutter"
+    );
+    let same_gen = chart
+        .draw_measured(&mut graph, SIZE, &theme, &narrow_gen0)
+        .unwrap();
+    assert!(
+        (plot_right(&same_gen) - 192.0).abs() < 1e-3,
+        "same generation holds 88px during shrink wait"
+    );
+    let new_gen = chart
+        .draw_measured(&mut graph, SIZE, &theme, &narrow_gen1)
+        .unwrap();
+    assert!(
+        (plot_right(&new_gen) - 248.0).abs() < 1e-3,
+        "new generation re-fits immediately to 32px: right={}",
+        plot_right(&new_gen)
+    );
+}
+
+#[test]
+fn panning_past_data_holds_measured_gutters() {
+    let (mut graph, mut chart) = both_axes_chart();
+    let theme = Theme::default();
+    let wide = FixedMeasure {
+        char_width: 30.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+
+    // Left "5" = 30 + 12 = 42 -> 48px; right "10.00" = 150 + 12 = 162 -> 168px.
+    let both = chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+    let both_clip = clips(&both).first().expect("both axes clip").0;
+    assert!(
+        (both_clip.x - 48.0).abs() < 1e-3 && (both_clip.x + both_clip.width - 112.0).abs() < 1e-3,
+        "both axes measured: {both_clip:?}"
+    );
+
+    // Pan past all rows: no value ticks draw, yet gutters stay held instead of jumping to 56px.
+    chart.chart.viewport = Some(Viewport::new(Timestamp(200), Timestamp(300)).unwrap());
+    chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+    assert_eq!(
+        point_at(&graph, &chart, 48.0, 60.0).map(|p| p.time),
+        Some(Timestamp(200)),
+        "held left gutter stays 48px when panned past data"
+    );
+    assert_eq!(
+        point_at(&graph, &chart, 112.0, 60.0).map(|p| p.time),
+        Some(Timestamp(300)),
+        "held right gutter stays 168px when panned past data"
+    );
+}
+
+#[test]
+fn hiding_and_reshowing_an_axis_resets_its_gutter() {
+    let (mut graph, mut chart) = both_axes_chart();
+    let theme = Theme::default();
+    let wide = FixedMeasure {
+        char_width: 30.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let narrow = FixedMeasure {
+        char_width: 6.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+
+    // Hide left axis: left side immediately returns to MARGIN (24px) and forgets 48px.
+    let left_axis = chart.chart.panes.panes()[0].axes[1];
+    chart
+        .chart
+        .panes
+        .set_axis(YAxis {
+            side: AxisSide::Hidden,
+            ..left_axis
+        })
+        .unwrap();
+    let hidden = chart
+        .draw_measured(&mut graph, SIZE, &theme, &wide)
+        .unwrap();
+    let hidden_clip = clips(&hidden).first().expect("hidden left clip").0;
+    assert!(
+        (hidden_clip.x - 24.0).abs() < 1e-3,
+        "hiding left axis returns left edge to MARGIN: {hidden_clip:?}"
+    );
+
+    // Re-showing left axis with a narrow measure starts compact instead of keeping 48px.
+    chart
+        .chart
+        .panes
+        .set_axis(YAxis {
+            side: AxisSide::Left,
+            ..left_axis
+        })
+        .unwrap();
+    let reshown = chart
+        .draw_measured(&mut graph, SIZE, &theme, &narrow)
+        .unwrap();
+    let reshown_clip = clips(&reshown).first().expect("reshown left clip").0;
+    assert!(
+        (reshown_clip.x - 24.0).abs() < 1e-3,
+        "re-added left axis starts fresh at 24px: {reshown_clip:?}"
+    );
+}
+
+#[test]
+fn measured_fallback_scales_with_theme_when_unmeasured_or_empty() {
+    let (mut broken_graph, mut broken_chart, _) = shown(10, &["close"]);
+    let large_theme = theme_with_text_xs("20");
+    let broken = FixedMeasure {
+        char_width: 0.0,
+        ascent: 0.0,
+        descent: 0.0,
+    };
+
+    // With TextXs = 20 and broken measurer, fallback is 112px (plot 24..168, width 144).
+    let cmds = broken_chart
+        .draw_measured(&mut broken_graph, SIZE, &large_theme, &broken)
+        .unwrap();
+    let rect = clips(&cmds).first().expect("scaled fallback clip").0;
+    assert!(
+        (rect.width - 144.0).abs() < 1e-3,
+        "broken measurer uses theme-scaled fallback 112px: {rect:?}"
+    );
+
+    // Empty chart with left axis places legend past theme-scaled fallback (112 + 4 = 116).
+    let (mut empty_graph, empty_rows) = graph(10, false).unwrap();
+    let (empty_id, _) = chart(&mut empty_graph, empty_rows, &["close"]).unwrap();
+    let mut panes = PaneLayout::default();
+    let axis = panes.panes()[0].axes[0];
+    panes
+        .set_axis(YAxis {
+            side: AxisSide::Left,
+            ..axis
+        })
+        .unwrap();
+    let mut empty = ShownChart::with_panes(empty_id, panes);
+    let empty_cmds = empty
+        .draw_measured(&mut empty_graph, SIZE, &large_theme, &TEN_PX)
+        .unwrap();
+    let legend_x = legend_items(&empty_cmds)[0].2.x;
+    assert!(
+        (legend_x - 116.0).abs() < 1e-3,
+        "empty chart with left axis uses theme-scaled fallback 112px: x={legend_x}"
+    );
+}
+
+#[test]
+fn clearing_chart_data_resets_kept_gutters() {
+    let (mut reset_graph, mut reset_chart, ids) = shown(10, &["close"]);
+    let wide = FixedMeasure {
+        char_width: 35.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    reset_chart
+        .draw_measured(&mut reset_graph, SIZE, &Theme::default(), &wide)
+        .unwrap();
+    reset_graph.remove_series(ids[0]).unwrap();
+    reset_chart
+        .draw_measured(&mut reset_graph, SIZE, &Theme::default(), &wide)
+        .unwrap();
+    assert!(
+        point_at(&reset_graph, &reset_chart, 200.0, 60.0).is_none(),
+        "empty chart has no plot"
+    );
+    let fresh_rows = rows(&mut reset_graph, (0..10).map(|row| row * 10).collect()).unwrap();
+    reset_graph.step(Timestamp(0)).unwrap();
+    reset_graph
+        .add_series(line(fresh_rows, "close", reset_chart.id))
+        .unwrap();
+    let compact = reset_chart
+        .draw_measured(&mut reset_graph, SIZE, &Theme::default(), &TEN_PX)
+        .unwrap();
+    assert!(
+        (plot_right(&compact) - 248.0).abs() < 1e-3,
+        "cleared chart forgets old 88px gutter and fits new data at 32px: right={}",
+        plot_right(&compact)
+    );
+}
+
+#[test]
+fn short_vertical_area_skips_measuring_ticks() {
+    struct CountingMeasure(RefCell<usize>);
+    impl Measure for CountingMeasure {
+        fn measure(&self, _run: &Run<'_>) -> Metrics {
+            *self.0.borrow_mut() += 1;
+            Metrics {
+                advance: 40.0,
+                ascent: 9.0,
+                descent: 3.0,
+                boundaries: Vec::new(),
+            }
+        }
+    }
+
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let counter = CountingMeasure(RefCell::new(0));
+    // Height 48 == 2 * MARGIN -> plot_y.end == plot_y.start -> must skip tick measurement.
+    chart
+        .draw_measured(&mut graph, Size::new(280, 48), &Theme::default(), &counter)
+        .unwrap();
+    assert_eq!(
+        *counter.0.borrow(),
+        0,
+        "zero-height plot measures no axis ticks"
+    );
 }

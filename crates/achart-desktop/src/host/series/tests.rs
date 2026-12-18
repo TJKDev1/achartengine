@@ -3,6 +3,8 @@ use achart_chart::testing::{AXIS, PANE, rows};
 use achart_chart::{ChartView, Problem};
 use achart_core::{ChartId, ChartState, Placement, Series, SeriesId, Timestamp, WindowId};
 use achart_draw::Command;
+use achart_draw::text::Run;
+use achart_draw::theme::{FontToken, WeightToken};
 use achart_series::Histogram;
 use achart_view::{Chart, PaneLayout};
 
@@ -225,5 +227,32 @@ fn a_plugin_series_draws_once_its_outputs_fit() {
         clipped(&commands).len(),
         1,
         "and the plugin draws: {commands:?}"
+    );
+}
+
+#[test]
+fn measured_draw_parts_uses_measurer_and_falls_back_to_estimate() {
+    let mut host = host(&empty_folder("measured-draw-parts-fallback"));
+    let run = Run {
+        content: "10",
+        size: 10.0,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Text.into(),
+    };
+    let loaded = {
+        let (_, _, measure) = host.measured_draw_parts();
+        measure.measure(&run).advance
+    };
+    assert!(loaded > 0.0, "loaded measurer reports positive advance");
+
+    host.measurer = None;
+    let estimated = {
+        let (_, _, measure) = host.measured_draw_parts();
+        measure.measure(&run).advance
+    };
+    // Estimate is 0.6 * run.size per char: 2 chars * 6.0 = 12.0.
+    assert!(
+        (estimated - 12.0).abs() < 1e-3,
+        "missing measurer falls back to Estimate: {estimated}"
     );
 }

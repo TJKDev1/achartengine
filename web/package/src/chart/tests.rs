@@ -734,10 +734,10 @@ fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
     let mut narrow = recorder_of(8.0, 9.0, 3.0);
     chart.draw(&mut narrow, 1.0);
     assert!(measure_calls(&narrow) > 0, "first draw measures labels");
-    // "40" at 8px/char = 16px -> gutter max(24, 28) = 28 -> plot.x.max = 372 -> x = 378.
+    // "40" at 8px/char = 16px -> 28 -> stepped 32 -> plot.x.max = 368 -> x = 374.
     let narrow_x = fill_text_x(&narrow, "40");
     assert!(
-        (narrow_x - 378.0).abs() < 1e-3,
+        (narrow_x - 374.0).abs() < 1e-3,
         "label x reflects narrow canvas font: {narrow_x}"
     );
 
@@ -756,10 +756,10 @@ fn clear_measure_cache_triggers_fresh_measurement_and_updates_label_layout() {
         measure_calls(&wide) > 0,
         "clearing cache forces fresh measurement"
     );
-    // "40" at 25px/char = 50px -> gutter 62 -> plot.x.max = 338 -> x = 344.
+    // "40" at 25px/char = 50px -> 62 -> stepped 64 -> plot.x.max = 336 -> x = 342.
     let wide_x = fill_text_x(&wide, "40");
     assert!(
-        (wide_x - 344.0).abs() < 1e-3,
+        (wide_x - 342.0).abs() < 1e-3,
         "label shifts left for wider loaded font: {wide_x}"
     );
 }

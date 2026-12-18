@@ -29,8 +29,17 @@ mod fingers;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
-/// Pixels beside the plot on a side with axis labels.
+/// Pixels beside the plot on a side with axis labels when labels aren't measured.
 const AXIS_WIDTH: f64 = 56.0;
+/// Width step, in pixels, that measured y-axis gutters round up to so small glyph differences
+/// don't nudge the plot. Divides [`MARGIN`] (24 px) and [`AXIS_WIDTH`] (56 px) evenly.
+const GUTTER_STEP: f64 = 8.0;
+/// Consecutive narrower measured frames before a y-axis gutter shrinks: half a second at 60 Hz,
+/// so panning past shorter labels keeps the plot steady.
+const GUTTER_SHRINK_FRAMES: u32 = 30;
+/// Base pixel size of [`LABEL_SIZE`] (`size.text-xs`), used to scale [`AXIS_WIDTH`] when a
+/// measured draw has no positive label measurements yet.
+const BASE_LABEL_SIZE: f64 = 10.0;
 /// How much one notch of the wheel, or `+`/`=`/`-`, widens or narrows the visible range. Less
 /// one, it must stay a power of two; `wheel` relies on that.
 const ZOOM_STEP: f64 = 1.25;
@@ -156,11 +165,121 @@ struct Kept {
     drawn: Option<Drawn>,
 }
 
-/// The y-axis widths measured on a measured draw; `None` on a side falls back to [`AXIS_WIDTH`].
+/// What changes how a measured draw sizes axis labels: the measurer's generation (which moves on
+/// when fonts or display scale change) and the theme's resolved label size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MeasureContext {
+    generation: u64,
+    label_size_bits: u32,
+}
+
+impl MeasureContext {
+    fn of(labels: LabelMeasure<'_>) -> Self {
+        Self {
+            generation: labels.measure.generation(),
+            label_size_bits: labels.theme.pixels(LABEL_SIZE).to_bits(),
+        }
+    }
+}
+
+/// What one measured frame observed for all visible axes on a side.
+#[derive(Clone, Copy)]
+enum SideMeasure {
+    /// At least one tick measured positively; value is the stepped gutter width needed.
+    Measured(f64),
+    /// At least one tick was formatted, but none measured positively.
+    Unmeasured,
+    /// A visible axis exists on this side, but it produced no ticks on this frame (such as when
+    /// panned past the data).
+    NoTicks,
+    /// No pane has a visible axis on this side.
+    NoAxis,
+}
+
+/// Stabilized measured width of one y-axis side.
+///
+/// The gutter grows as soon as a wider label appears and waits [`GUTTER_SHRINK_FRAMES`] narrower
+/// frames before shrinking to the widest width needed during that wait, so panning past shorter
+/// labels doesn't jump the plot.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct AxisGutter {
+    width: Option<f64>,
+    narrower_frames: u32,
+    pending_max: f64,
+}
+
+impl AxisGutter {
+    /// Updates the gutter for one measured frame's observation on this side.
+    fn update(&mut self, observed: SideMeasure) {
+        let needed = match observed {
+            SideMeasure::Measured(width) => width,
+            SideMeasure::NoAxis | SideMeasure::Unmeasured => {
+                *self = Self::default();
+                return;
+            }
+            SideMeasure::NoTicks => return,
+        };
+        let Some(current) = self.width else {
+            self.width = Some(needed);
+            return;
+        };
+        if needed >= current {
+            self.width = Some(needed);
+            self.narrower_frames = 0;
+            self.pending_max = 0.0;
+            return;
+        }
+        self.narrower_frames += 1;
+        self.pending_max = self.pending_max.max(needed);
+        if self.narrower_frames == GUTTER_SHRINK_FRAMES {
+            self.width = Some(self.pending_max);
+            self.narrower_frames = 0;
+            self.pending_max = 0.0;
+        }
+    }
+}
+
+/// Stabilized y-axis widths from the last measured draw, with the context they were measured in
+/// and the theme-scaled fallback width for sides without positive label measurements.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct AxisWidths {
-    left: Option<f64>,
-    right: Option<f64>,
+    context: Option<MeasureContext>,
+    fallback: f64,
+    left: AxisGutter,
+    right: AxisGutter,
+}
+
+impl Default for AxisWidths {
+    fn default() -> Self {
+        Self {
+            context: None,
+            fallback: AXIS_WIDTH,
+            left: AxisGutter::default(),
+            right: AxisGutter::default(),
+        }
+    }
+}
+
+impl AxisWidths {
+    /// Resets kept gutters and updates the fallback width when the measurer generation or resolved
+    /// label size changes.
+    fn sync_context(&mut self, labels: LabelMeasure<'_>) {
+        let context = MeasureContext::of(labels);
+        if self.context != Some(context) {
+            *self = Self {
+                context: Some(context),
+                fallback: fallback_axis_width(labels.theme.pixels(LABEL_SIZE)),
+                left: AxisGutter::default(),
+                right: AxisGutter::default(),
+            };
+        }
+    }
+
+    /// Clears stabilized side gutters while keeping the current measure context and fallback.
+    fn clear_gutters(&mut self) {
+        self.left = AxisGutter::default();
+        self.right = AxisGutter::default();
+    }
 }
 
 /// How a measured draw measures chart labels: `theme` resolves the label size and `measure` gives
@@ -513,7 +632,13 @@ impl ChartView {
     /// label size so y-axis widths, label positions and per-value legend paints follow the
     /// frontend's fonts (ADR 0068).
     ///
-    /// The view remembers the measured axis widths so subsequent [`input`](Self::input),
+    /// Each y-axis gutter rounds up to an 8-pixel step, grows at once when a wider label appears,
+    /// and waits 30 consecutive narrower frames before shrinking so panning doesn't jump the plot.
+    /// Changing the theme's label size or `measure.generation()` re-fits the gutters at once.
+    /// Without measurable labels on a side, the gutter falls back to 56 pixels scaled with the
+    /// theme's `size.text-xs` (at least 24 pixels).
+    ///
+    /// The view remembers the stabilized axis widths so subsequent [`input`](Self::input),
     /// [`crosshair_time`](Self::crosshair_time) and [`point_at`](Self::point_at) calls line up
     /// with the plot that was drawn.
     ///
@@ -605,7 +730,7 @@ impl ChartView {
 
     /// Computes pane y-scales and measures y-axis tick labels before `plot.x` is laid out,
     /// updating `self.axis_widths` from the widest labels or resetting them when unmeasured or
-    /// without a viewport or vertical room.
+    /// without a viewport.
     fn prepare_measured<'a>(
         &mut self,
         reading: Reading<'_>,
@@ -613,22 +738,26 @@ impl ChartView {
         plot_y: Span,
         labels: Option<LabelMeasure<'_>>,
     ) -> Option<Vec<PreparedPane<'a>>> {
+        let Some(labels) = labels else {
+            self.axis_widths = AxisWidths::default();
+            return None;
+        };
+        self.axis_widths.sync_context(labels);
         let graph_chart = GraphChart {
             graph: reading.graph,
             chart: reading.chart,
         };
-        let (Some(labels), Some(viewport)) =
-            (labels, Self::current_viewport(graph_chart, chart.viewport))
-        else {
-            self.axis_widths = AxisWidths::default();
+        let Some(viewport) = Self::current_viewport(graph_chart, chart.viewport) else {
+            self.axis_widths.clear_gutters();
             return None;
         };
         if plot_y.end <= plot_y.start {
-            self.axis_widths = AxisWidths::default();
             return None;
         }
         let prepared = self.prepare_panes(reading, chart, (plot_y, &viewport), Some(labels));
-        self.axis_widths = widths_of(&prepared);
+        let (left, right) = side_measures(chart.panes.panes(), &prepared);
+        self.axis_widths.left.update(left);
+        self.axis_widths.right.update(right);
         Some(prepared)
     }
 
@@ -742,21 +871,18 @@ impl ChartView {
     }
 
     /// The width reserved on `wanted` side of the plot: [`MARGIN`] without a visible axis on that
-    /// side, or the last measured width (falling back to [`AXIS_WIDTH`]) with one.
+    /// side, or the stabilized measured width (falling back to the theme-scaled [`AXIS_WIDTH`])
+    /// with one.
     fn axis_side_width(&self, panes: &[Pane], wanted: AxisSide) -> f64 {
-        let labelled = panes
-            .iter()
-            .flat_map(|pane| &pane.axes)
-            .any(|axis| axis.side == wanted);
-        if !labelled {
+        if !has_axis(panes, wanted) {
             return MARGIN;
         }
         let measured = match wanted {
-            AxisSide::Left => self.axis_widths.left,
-            AxisSide::Right => self.axis_widths.right,
+            AxisSide::Left => self.axis_widths.left.width,
+            AxisSide::Right => self.axis_widths.right.width,
             AxisSide::Hidden => None,
         };
-        measured.unwrap_or(AXIS_WIDTH)
+        measured.unwrap_or(self.axis_widths.fallback)
     }
 
     /// The plot's pixels across and down in `area`: inside the margins, and the room for the
@@ -1758,39 +1884,100 @@ fn measure_tick(tick: Tick<f64>, labels: Option<LabelMeasure<'_>>) -> (Tick<f64>
     (tick, metrics)
 }
 
-/// The left and right y-axis widths needed for the widest measured label on each side across all
-/// panes, or `None` on a side with no positive measured width.
-fn widths_of(prepared: &[PreparedPane<'_>]) -> AxisWidths {
-    let mut max_left = 0.0_f64;
-    let mut max_right = 0.0_f64;
-    for pane in prepared {
-        for axis in &pane.axis_ticks {
-            let mut widest = 0.0_f64;
-            for (_, metrics) in &axis.ticks {
-                if let Some(advance) = metrics
-                    .as_ref()
-                    .and_then(|metrics| positive_finite(metrics.advance))
-                {
-                    widest = widest.max(f64::from(advance));
-                }
-            }
-            match axis.side {
-                AxisSide::Left => max_left = max_left.max(widest),
-                AxisSide::Right => max_right = max_right.max(widest),
-                AxisSide::Hidden => {}
-            }
+/// Accumulates tick measurements across all panes on one side of the plot.
+struct SideAcc {
+    has_axis: bool,
+    saw_ticks: bool,
+    widest: f64,
+}
+
+impl SideAcc {
+    const fn new(has_axis: bool) -> Self {
+        Self {
+            has_axis,
+            saw_ticks: false,
+            widest: 0.0,
         }
     }
-    AxisWidths {
-        left: axis_width(max_left),
-        right: axis_width(max_right),
+
+    fn observe(&mut self, metrics: Option<&Metrics>) {
+        self.saw_ticks = true;
+        if let Some(advance) = metrics.and_then(|metrics| positive_finite(metrics.advance)) {
+            self.widest = self.widest.max(f64::from(advance));
+        }
+    }
+
+    fn finish(self) -> SideMeasure {
+        if !self.has_axis {
+            SideMeasure::NoAxis
+        } else if self.widest > 0.0 {
+            SideMeasure::Measured(stepped_gutter(self.widest))
+        } else if self.saw_ticks {
+            SideMeasure::Unmeasured
+        } else {
+            SideMeasure::NoTicks
+        }
     }
 }
 
-/// The axis gutter width for a widest measured label of `widest` pixels, at least [`MARGIN`], or
-/// `None` if nothing measured positively.
-fn axis_width(widest: f64) -> Option<f64> {
-    (widest > 0.0).then(|| MARGIN.max(widest + 2.0 * f64::from(LABEL_GAP)))
+/// Whether any pane in `panes` has a visible axis on `wanted` side.
+fn has_axis(panes: &[Pane], wanted: AxisSide) -> bool {
+    panes
+        .iter()
+        .flat_map(|pane| &pane.axes)
+        .any(|axis| axis.side == wanted)
+}
+
+/// Summarizes the widest measured label width on each side across all panes.
+fn side_measures(panes: &[Pane], prepared: &[PreparedPane<'_>]) -> (SideMeasure, SideMeasure) {
+    let mut left = SideAcc::new(has_axis(panes, AxisSide::Left));
+    let mut right = SideAcc::new(has_axis(panes, AxisSide::Right));
+    for pane in prepared {
+        for axis in &pane.axis_ticks {
+            let acc = match axis.side {
+                AxisSide::Left => &mut left,
+                AxisSide::Right => &mut right,
+                AxisSide::Hidden => continue,
+            };
+            for (_, metrics) in &axis.ticks {
+                acc.observe(metrics.as_ref());
+            }
+        }
+    }
+    (left.finish(), right.finish())
+}
+
+/// The stepped axis gutter width for a widest measured label of `widest` pixels: at least
+/// [`MARGIN`], rounded up to [`GUTTER_STEP`].
+fn stepped_gutter(widest: f64) -> f64 {
+    round_up_step(MARGIN.max(widest + 2.0 * f64::from(LABEL_GAP)))
+}
+
+/// Fallback y-axis gutter width when a measured draw has no positive label measurements yet:
+/// [`AXIS_WIDTH`] scaled with `label_size` relative to [`BASE_LABEL_SIZE`], at least [`MARGIN`],
+/// rounded up to [`GUTTER_STEP`].
+fn fallback_axis_width(label_size: f32) -> f64 {
+    let Some(size) = positive_finite(label_size) else {
+        return AXIS_WIDTH;
+    };
+    round_up_step(MARGIN.max(AXIS_WIDTH * (f64::from(size) / BASE_LABEL_SIZE)))
+}
+
+/// Rounds a positive finite pixel width up to a multiple of [`GUTTER_STEP`].
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "capped at u32::MAX steps; wider gutters exceed any chart area"
+)]
+fn round_up_step(width: f64) -> f64 {
+    let steps = width / GUTTER_STEP;
+    let whole = steps as u32;
+    let rounded = if steps > f64::from(whole) {
+        whole.saturating_add(1)
+    } else {
+        whole
+    };
+    f64::from(rounded) * GUTTER_STEP
 }
 
 /// The draw commands for a pane's value-axis labels, placed using `plot` and each label's measured

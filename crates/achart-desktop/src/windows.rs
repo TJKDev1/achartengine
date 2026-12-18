@@ -18,6 +18,7 @@ use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
 use achart_chart::{ChartView, SeriesInstances, Size};
 use achart_core::{AppEdit, ChartState, Graph, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{Input, PointerAction, PointerEvent, TouchEvent, TouchPhase};
+use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
 use achart_host::{Bus, Listener, MAX_LAYER_BYTES};
@@ -1252,6 +1253,35 @@ impl Windows {
         key: WindowKey,
         size: PhysicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
+        self.draw_charts((graph, series), key, size, None)
+    }
+
+    /// As [`draw`](Self::draw), measuring axis and legend text through `measure` in each chart's
+    /// effective theme (its own layer over the window's layer over `theme`) so y-axis gutters,
+    /// label placement and per-value legend paints follow the renderer's fonts.
+    ///
+    /// # Errors
+    ///
+    /// As [`ChartView::draw_measured`].
+    pub fn draw_measured(
+        &mut self,
+        (graph, series): (&Graph, &mut SeriesInstances),
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) -> Result<Vec<Command>, DesktopError> {
+        self.draw_charts((graph, series), key, size, Some((theme, measure)))
+    }
+
+    /// Builds the draw list for the window `key`'s charts, optionally measuring labels with
+    /// `measured`.
+    fn draw_charts(
+        &mut self,
+        (graph, series): (&Graph, &mut SeriesInstances),
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        measured: Option<(&Theme, &dyn Measure)>,
+    ) -> Result<Vec<Command>, DesktopError> {
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
@@ -1263,8 +1293,17 @@ impl Windows {
         let mut commands = Vec::new();
         for (id, area) in window.chart_areas(size) {
             if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
-                let mut drawn = view.draw_in(graph, series, (id, chart), area)?;
-                if let Some(theme) = window.themed.charts.get(&id) {
+                let chart_theme = window.themed.charts.get(&id);
+                let mut drawn = match measured {
+                    Some((app_theme, measure)) => {
+                        let theme = chart_theme
+                            .or(window.themed.window.as_ref())
+                            .unwrap_or(app_theme);
+                        view.draw_in_measured((graph, series), (id, chart), area, (theme, measure))?
+                    }
+                    None => view.draw_in(graph, series, (id, chart), area)?,
+                };
+                if let Some(theme) = chart_theme {
                     theme.resolve_tokens(&mut drawn, Theme::BACKGROUND_STEP);
                 }
                 commands.extend(drawn);

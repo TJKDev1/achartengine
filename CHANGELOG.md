@@ -1041,6 +1041,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **chart and desktop:** `ChartView::draw_measured` and `draw_in_measured` round measured y-axis
+  gutters up to 8-pixel steps, expand at once for wider labels, and wait 30 consecutive narrower
+  frames before shrinking to the widest label seen during that wait so panning doesn't jump the
+  plot (#442). Gutters re-fit at once when `Measure::generation` or the theme's `size.text-xs`
+  changes, stay steady when panned past the data, reset when an axis side is removed or data is
+  cleared, and fall back to 56 pixels scaled with `size.text-xs` (at least 24 pixels) when no
+  labels measure positively. `achart-desktop` adds `Windows::draw_measured`, and
+  `Windows::draw_window` measures chart axis and legend labels with the host's measurer in each
+  chart's effective theme.
 - **plugins and series:** the SMA and EMA plugins mark `period` as primary with unit `"bars"`,
   the alert sink marks `webhook` as `.local()` and `text` as `.not_local()`, and the native
   series (`achart-series` and `achart-market-series`) mark their `Style` groups with

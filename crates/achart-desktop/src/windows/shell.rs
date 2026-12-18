@@ -471,7 +471,7 @@ impl Windows {
     /// in the order of the items, and the focused panel's popover above them all. A chart or
     /// panel the items leave out is hidden and keeps running. Without a shell, or once it
     /// failed, the window draws as its [`Placement`](super::Placement) says, as
-    /// [`draw`](Self::draw) and then [`draw_panels`](Self::draw_panels) do.
+    /// [`draw_measured`](Self::draw_measured) and then [`draw_panels`](Self::draw_panels) do.
     ///
     /// # Errors
     ///
@@ -486,8 +486,8 @@ impl Windows {
         host.before_frame(&self.shown_charts(key));
         self.arrange(host, key, size, theme);
         let charts = {
-            let (graph, series) = host.draw_parts();
-            self.draw(graph, series, key, size)?
+            let (graph, series, measure) = host.measured_draw_parts();
+            self.draw_measured((graph, series), key, size, (theme, measure))?
         };
         let (panels, popover) = self.panel_lists(host, key, size, theme);
         let Some(window) = self.open.get_mut(&key) else {
