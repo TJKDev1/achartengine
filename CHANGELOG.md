@@ -12,6 +12,11 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **abi:** `Response::Changes` gains an `update_again: bool` field, encoding as the 3-field
+  `[1, outputs, rng]` when `false` and as `[1, outputs, rng, true]` when `true` so existing
+  ABI version 11 plugins still decode with `update_again = false` (#459). Struct literals and
+  exhaustive matches on `Response::Changes` need the new field.
+
 - **draw and palette:** `ColorToken` gains `PaletteSurface`, `PaletteSelectedRow` and
   `PaletteText`, and `LengthToken` gains `PaletteRadius`, `PaletteWidth` and `PaletteRowHeight`,
   so exhaustive matches on either enum need new arms (#508, ADR 0075). `PaletteStyle` replaces
@@ -422,6 +427,16 @@ These change a public API or the plugin ABI. Only code written against `main` is
   arm (#277).
 
 ### Added
+
+- **core, abi, sdk, host:** a node can call `Context::update_again` during `Node::update` to
+  make itself due in the next `Graph::step` without a host wake, so a node computing history in
+  pieces can send a `Change::Reset` first and then `Change::Revise`s at the end across steps
+  (ADR 0037) (#459). `Context::wants_update_again` exposes the flag to `achart-sdk` and plugin
+  hosts, `Graph::feedback_waiting` returns `true` while either a feedback edge or an
+  `update_again` node is waiting, the journal records nothing for the continuation so a replay
+  that runs the node again makes the same request, and failing, removing, replacing, restarting
+  or disconnecting the node clears the pending request. `achart-sdk` encodes the flag in
+  `Response::Changes` and `achart-host`'s `PluginNode` forwards it into `achart-core`.
 
 - **chart, web:** `ChartView::show_legend` and `ChartView::set_show_legend`, `Session::legend`
   and `Session::set_legend`, `Engine.setLegend`, and `ChartOptions.legend` (default `true`) let

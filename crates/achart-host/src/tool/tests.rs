@@ -212,6 +212,7 @@ fn an_answer_of_the_wrong_kind_is_an_error() {
             Response::Changes {
                 outputs: Vec::new(),
                 rng: achart_core::Rng::new(1),
+                update_again: false,
             },
         ],
         FUEL,

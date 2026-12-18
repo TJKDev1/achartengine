@@ -504,6 +504,7 @@ fn text_isnt_measured_outside_a_panel_message() {
     let changes = Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let mut fixture = Fixture::new(&[n(&changes), p(&PanelResponse::Viewed(viewed()))], 20);
     fixture.calls(vec![vec![measure_call()]]);
@@ -570,6 +571,7 @@ fn an_input_lends_the_licence_of_what_the_node_read() {
     let changes = Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let mut fixture = networked(&[
         p(&PanelResponse::Handled(handled())),

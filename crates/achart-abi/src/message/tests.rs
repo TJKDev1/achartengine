@@ -129,7 +129,7 @@ fn tagged_schema() -> Schema {
     }
 }
 
-fn responses() -> [Response; 9] {
+fn responses() -> [Response; 10] {
     [
         Response::Ports {
             inputs: vec![Schema {
@@ -148,10 +148,17 @@ fn responses() -> [Response; 9] {
                 Vec::new(),
             ],
             rng: Rng::new(4),
+            update_again: false,
         },
         Response::Changes {
             outputs: Vec::new(),
             rng: Rng::new(5),
+            update_again: false,
+        },
+        Response::Changes {
+            outputs: vec![vec![Change::Reset(closes(&[1.0]))]],
+            rng: Rng::new(6),
+            update_again: true,
         },
         Response::Error("the period must be positive".into()),
         Response::Outputs(vec![closes(&[]).schema(), tagged_schema()]),
@@ -375,6 +382,19 @@ fn the_layout_is_fixed() {
             0x94, 6, 1, 2, 0xa2, b'n', b'o', // a failure, too large
         ]
     );
+    let keyless = Schema::default();
+    let outputs_for = Request::OutputsFor {
+        inputs: vec![keyless],
+    };
+    assert_eq!(
+        outputs_for.encode().unwrap(),
+        [0x92, 2, 0x91, 0x93, 0x90, 0xc0, 0x90]
+    );
+}
+
+#[test]
+fn the_response_layout_is_fixed() {
+    let rng = Rng::from_state([1, 2, 3, 0x80]).unwrap();
     let error = Response::Error("no".into()).encode();
     assert_eq!(error.unwrap(), [0x92, 2, 0xa2, b'n', b'o']);
     let ports = Response::Ports {
@@ -385,24 +405,13 @@ fn the_layout_is_fixed() {
     let changes = Response::Changes {
         outputs: vec![Vec::new()],
         rng,
+        update_again: false,
     };
     assert_eq!(
         changes.encode().unwrap(),
         [0x93, 1, 0x91, 0x90, 0x94, 1, 2, 3, 0xcc, 0x80]
     );
-    let keyless = Schema {
-        columns: Vec::new(),
-        key: None,
-        tags: Vec::new(),
-    };
-    let outputs_for = Request::OutputsFor {
-        inputs: vec![keyless.clone()],
-    };
-    assert_eq!(
-        outputs_for.encode().unwrap(),
-        [0x92, 2, 0x91, 0x93, 0x90, 0xc0, 0x90]
-    );
-    let outputs = Response::Outputs(vec![keyless]).encode();
+    let outputs = Response::Outputs(vec![Schema::default()]).encode();
     assert_eq!(outputs.unwrap(), [0x92, 3, 0x91, 0x93, 0x90, 0xc0, 0x90]);
 }
 
@@ -438,15 +447,16 @@ fn unknown_messages_are_refused() {
         );
     }
     for bytes in [
-        &[0x92, 10, 0x90][..],  // tag 10
-        &[0x92, 7, 0x90],       // bound of 2 fields
-        &[0x92, 8, 0x90],       // fed of 2 fields
-        &[0x92, 9, 0x90],       // series drawn of 2 fields
-        &[0x92, 6, 0x90],       // drawn of 2 fields
-        &[0x93, 3, 0x90, 0x90], // outputs of 3 fields
-        &[0x93, 2, 0, 0],       // an error of 3 fields
-        &[0x92, 0, 0x90],       // ports of 2 fields
-        &[0x92, 1, 0x90],       // changes of 2 fields
+        &[0x92, 10, 0x90][..],                       // tag 10
+        &[0x92, 7, 0x90],                            // bound of 2 fields
+        &[0x92, 8, 0x90],                            // fed of 2 fields
+        &[0x92, 9, 0x90],                            // series drawn of 2 fields
+        &[0x92, 6, 0x90],                            // drawn of 2 fields
+        &[0x93, 3, 0x90, 0x90],                      // outputs of 3 fields
+        &[0x93, 2, 0, 0],                            // an error of 3 fields
+        &[0x92, 0, 0x90],                            // ports of 2 fields
+        &[0x92, 1, 0x90],                            // changes of 2 fields
+        &[0x95, 1, 0x90, 0x94, 1, 2, 3, 4, 0xc3, 0], // changes of 5 fields
     ] {
         assert!(
             matches!(
@@ -689,4 +699,57 @@ fn a_panel_or_shell_tag_isnt_a_compute_message() {
             "response {tag}, which PanelResponse or ShellResponse decodes"
         );
     }
+}
+
+#[test]
+fn changes_update_again_is_an_optional_trailing_bool() {
+    let rng = Rng::from_state([1, 2, 3, 4]).unwrap();
+    let old_three_fields = [0x93, 1, 0x90, 0x94, 1, 2, 3, 4];
+    let four_fields_false = [0x94, 1, 0x90, 0x94, 1, 2, 3, 4, 0xc2];
+    let four_fields_true = [0x94, 1, 0x90, 0x94, 1, 2, 3, 4, 0xc3];
+    let quiet = Response::Changes {
+        outputs: Vec::new(),
+        rng: rng.clone(),
+        update_again: false,
+    };
+    let again = Response::Changes {
+        outputs: Vec::new(),
+        rng,
+        update_again: true,
+    };
+    assert_eq!(
+        quiet.encode().unwrap(),
+        old_three_fields,
+        "update_again = false keeps the 3-field layout"
+    );
+    assert_eq!(
+        again.encode().unwrap(),
+        four_fields_true,
+        "update_again = true writes the 4th bool field"
+    );
+    assert_eq!(
+        Response::decode(&old_three_fields),
+        Ok(quiet.clone()),
+        "3-field Changes decodes with update_again = false"
+    );
+    assert_eq!(
+        Response::decode(&four_fields_false),
+        Ok(quiet),
+        "4-field Changes with false decodes with update_again = false"
+    );
+    assert_eq!(
+        Response::decode(&four_fields_true),
+        Ok(again),
+        "4-field Changes with true decodes with update_again = true"
+    );
+
+    let non_bool = [0x94, 1, 0x90, 0x94, 1, 2, 3, 4, 0];
+    assert_eq!(
+        Response::decode(&non_bool),
+        Err(DecodeError::Malformed {
+            expected: "whether the node updates again: a bool",
+            at: 8,
+        }),
+        "non-bool 4th field is refused"
+    );
 }

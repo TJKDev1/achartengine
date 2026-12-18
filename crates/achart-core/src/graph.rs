@@ -55,8 +55,8 @@ pub use history::{AbandonError, AppEdit, Walked};
 use history::{Direction, History, InverseEdit};
 pub use repair::{RepairError, Repaired};
 use run::{
-    Failure, Inbox, Key, Plan, Update, appends_history, brings_stale_rows, feedback_brings_history,
-    input_datasets, keeps_live_rows, key_at, plan, resets,
+    Failure, Inbox, Key, Plan, Ran, Update, appends_history, brings_stale_rows,
+    feedback_brings_history, input_datasets, keeps_live_rows, key_at, plan, resets,
 };
 pub use saved::{
     DroppedDrawing, HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit,
@@ -182,6 +182,7 @@ pub struct Context<'a> {
     starting_over: bool,
     read_licence: Option<Licence>,
     load_older: Option<Timestamp>,
+    update_again: bool,
 }
 
 impl<'a> Context<'a> {
@@ -197,6 +198,7 @@ impl<'a> Context<'a> {
             starting_over,
             read_licence: None,
             load_older: None,
+            update_again: false,
         }
     }
 
@@ -268,6 +270,30 @@ impl Context<'_> {
     #[must_use]
     pub fn load_older(&self) -> Option<Timestamp> {
         self.load_older
+    }
+
+    /// Asks the graph to make this node due in the next [`Graph::step`], even if its inputs
+    /// don't change and the host doesn't wake it.
+    ///
+    /// A node that works through history in pieces calls this until it finishes, sending a
+    /// [`Change::Reset`] with the first rows and then [`Change::Revise`]s that add rows at the
+    /// end, never appends (ADR 0037). While a node is waiting to update again,
+    /// [`Graph::feedback_waiting`] returns `true` so the host knows to step again.
+    ///
+    /// The graph honours the request only if the update succeeds and publishes cleanly. Because
+    /// it follows from the node's own update, the journal doesn't record it, and a replay that
+    /// runs the node again makes the same request.
+    pub fn update_again(&mut self) {
+        self.update_again = true;
+    }
+
+    /// Whether the node called [`update_again`](Self::update_again) during this update.
+    ///
+    /// Starts as `false`. A plugin host or SDK reads this after [`Node::update`] returns to
+    /// carry the request across the plugin ABI.
+    #[must_use]
+    pub fn wants_update_again(&self) -> bool {
+        self.update_again
     }
 }
 
@@ -661,10 +687,11 @@ impl Graph {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// Whether a feedback edge holds changes for the next step, which makes its node due then.
+    /// Whether a feedback edge holds changes for the next step, or a node asked to
+    /// [update again](Context::update_again), which makes it due then.
     ///
     /// A host that steps only when it wakes a node should also step while this is `true`, or
-    /// a strategy never sees its last fills.
+    /// a strategy never sees its last fills and a node working in pieces never finishes.
     #[must_use]
     pub fn feedback_waiting(&self) -> bool {
         self.inboxes.iter().any(Inbox::has_next_step)
@@ -879,18 +906,14 @@ impl Graph {
         connections
     }
 
-    /// Drops the changes input `port` holds for the next step, once nothing feeds it over the
-    /// edge that brought them.
+    /// Drops the changes input `port` holds for the next step, and any pending
+    /// [`Context::update_again`] request on its node, once nothing feeds `port`.
     ///
-    /// Its flag in [`Inbox::next_step_history`] can stay: the port is unconnected, so the node
-    /// waits and drops it, or it's connected again and the node starts over.
+    /// Its flag in [`NextStep::history`](run::NextStep) can stay: the port is unconnected, so
+    /// the node waits and drops it, or it's connected again and the node starts over.
     fn drop_next_step(&mut self, port: InputPort) {
-        if let Some(changes) = self
-            .inboxes
-            .get_mut(port.node.0)
-            .and_then(|inbox| inbox.next_step.get_mut(port.port))
-        {
-            changes.clear();
+        if let Some(inbox) = self.inboxes.get_mut(port.node.0) {
+            inbox.drop_next_step(port.port);
         }
     }
 
@@ -1380,54 +1403,15 @@ impl Graph {
         let mut errors = Vec::new();
         let mut entries = Vec::new();
         for inbox in &mut self.inboxes {
-            inbox.deliver_feedback();
+            inbox.deliver_next_step();
         }
         for id in self.order() {
-            let due = self.inboxes.get(id.0).is_some_and(Inbox::is_due);
-            let replayed = match plan(id, self.is_journaled(id), recorded) {
-                Plan::Live if due => None,
-                Plan::Recorded(result) => Some(result),
-                // Live, a due node only goes unrecorded when it had to wait for an input.
-                Plan::NotRecorded if due => {
-                    self.wait_for_reset(id);
-                    continue;
-                }
-                Plan::Live | Plan::NotRecorded => continue,
-            };
-            let (result, starting_over, from_history) = match self.update_node(id, now, replayed) {
-                Update::Waiting => {
-                    self.wait_for_reset(id);
-                    continue;
-                }
-                Update::Ran {
-                    result,
-                    starting_over,
-                    from_history,
-                } => (result, starting_over, from_history),
-            };
-            if starting_over && let Some(started) = self.started_at.get_mut(id.0) {
-                *started = Some(now);
+            let (entry, error) = self.step_node(id, now, recorded);
+            if let Some(entry) = entry {
+                entries.push(entry);
             }
-            let published = match &result {
-                Ok(produced) => self
-                    .check_answer(id, produced, starting_over)
-                    .and_then(|()| self.publish(id, now, produced, from_history)),
-                Err(error) => Err(Failure::before_publishing(RunError::Node {
-                    node: id,
-                    error: error.clone(),
-                })),
-            };
-            if self.is_journaled(id) {
-                entries.push(JournalEntry { node: id, result });
-            }
-            if let Err(failure) = published {
-                self.wait_for_reset(id);
-                // Not when it was already starting over: a node that always fails the same way
-                // would otherwise be woken, and reset its consumers, after every failure.
-                if failure.published_some && !starting_over {
-                    self.wake_inbox(id);
-                }
-                errors.push(failure.error);
+            if let Some(error) = error {
+                errors.push(error);
             }
         }
         self.journal.steps.push(JournalStep {
@@ -1440,6 +1424,69 @@ impl Graph {
         } else {
             Err(errors)
         }
+    }
+
+    /// Runs one node inside [`run_step`](Self::run_step), returning its journal entry if it is
+    /// journaled and its error if it failed.
+    fn step_node(
+        &mut self,
+        id: NodeId,
+        now: Timestamp,
+        recorded: Option<&JournalStep>,
+    ) -> (Option<JournalEntry>, Option<RunError>) {
+        let due = self.inboxes.get(id.0).is_some_and(Inbox::is_due);
+        let replayed = match plan(id, self.is_journaled(id), recorded) {
+            Plan::Live if due => None,
+            Plan::Recorded(result) => Some(result),
+            // Live, a due node only goes unrecorded when it had to wait for an input.
+            Plan::NotRecorded if due => {
+                self.wait_for_reset(id);
+                return (None, None);
+            }
+            Plan::Live | Plan::NotRecorded => return (None, None),
+        };
+        let Update::Ran(ran) = self.update_node(id, now, replayed) else {
+            self.wait_for_reset(id);
+            return (None, None);
+        };
+        if ran.starting_over
+            && let Some(started) = self.started_at.get_mut(id.0)
+        {
+            *started = Some(now);
+        }
+        let published = match &ran.result {
+            Ok(produced) => self
+                .check_answer(id, produced, ran.starting_over)
+                .and_then(|()| self.publish(id, now, produced, ran.from_history)),
+            Err(error) => Err(Failure::before_publishing(RunError::Node {
+                node: id,
+                error: error.clone(),
+            })),
+        };
+        let entry = self.is_journaled(id).then_some(JournalEntry {
+            node: id,
+            result: ran.result,
+        });
+        let error = match published {
+            Ok(()) => {
+                if ran.update_again
+                    && let Some(inbox) = self.inboxes.get_mut(id.0)
+                {
+                    inbox.next.update_again = true;
+                }
+                None
+            }
+            Err(failure) => {
+                self.wait_for_reset(id);
+                // Not when it was already starting over: a node that always fails the same way
+                // would otherwise be woken, and reset its consumers, after every failure.
+                if failure.published_some && !ran.starting_over {
+                    self.wake_inbox(id);
+                }
+                Some(failure.error)
+            }
+        };
+        (entry, error)
     }
 
     /// Calls node `id`'s [`Node::update`] with the changes queued on its inputs, or resets if
@@ -1488,31 +1535,33 @@ impl Graph {
         let licence = handed_licence(read, ports, id, &sent);
         tighten(read, ports, id, licence);
         if let Some(result) = replayed {
-            return Update::Ran {
+            return Update::Ran(Ran {
                 result: result.clone(),
                 starting_over,
                 from_history,
-            };
-        }
-        let mut inputs = Vec::with_capacity(datasets.len());
-        for (&dataset, port_changes) in datasets.iter().zip(&sent) {
-            inputs.push(Input {
-                dataset,
-                changes: port_changes,
+                update_again: false,
             });
         }
+        let inputs: Vec<Input<'_>> = datasets
+            .iter()
+            .zip(&sent)
+            .map(|(&dataset, changes)| Input { dataset, changes })
+            .collect();
         let mut context = Context {
             now,
             rng,
             starting_over,
             read_licence: Some(read.get(id.0).copied().unwrap_or_default()),
             load_older: taken.load_older,
+            update_again: false,
         };
-        Update::Ran {
-            result: node.update(&mut context, &inputs),
+        let result = node.update(&mut context, &inputs);
+        Update::Ran(Ran {
+            result,
             starting_over,
             from_history,
-        }
+            update_again: context.wants_update_again(),
+        })
     }
 
     /// Checks that what node `id` returned has one list of changes per output port, and, when
@@ -1809,9 +1858,9 @@ impl Graph {
                     Some(&mut inbox.inputs_carry_history),
                 ),
                 Edge::Feedback => (
-                    &mut inbox.next_step,
+                    &mut inbox.next.changes,
                     history.own,
-                    inbox.next_step_history.get_mut(consumer.port),
+                    inbox.next.history.get_mut(consumer.port),
                 ),
             };
             if let (Some(queued), Some(flag)) = (queue.get_mut(consumer.port), flag) {
@@ -2037,3 +2086,6 @@ mod series_queue_tests;
 mod series_tests;
 #[cfg(test)]
 mod settings_version_tests;
+
+#[cfg(test)]
+mod update_again_tests;

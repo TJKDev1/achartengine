@@ -261,8 +261,15 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         // Before `response?`, so a failed update is recorded too.
         meter.record(context.now(), started_at_tick, spent);
         match response? {
-            Response::Changes { outputs, rng } => {
+            Response::Changes {
+                outputs,
+                rng,
+                update_again,
+            } => {
                 *context.rng() = rng;
+                if update_again {
+                    context.update_again();
+                }
                 Ok(outputs)
             }
             Response::Error(message) => Err(NodeError { message }),

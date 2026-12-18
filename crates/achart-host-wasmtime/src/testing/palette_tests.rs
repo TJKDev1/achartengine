@@ -306,6 +306,7 @@ fn empty_changes(seed: u64) -> Vec<u8> {
     Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(seed),
+        update_again: false,
     }
     .encode()
     .unwrap()

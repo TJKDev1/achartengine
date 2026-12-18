@@ -595,6 +595,9 @@ pub enum Response {
         outputs: Vec<Vec<Change>>,
         /// The generator from the request, after the plugin drew from it.
         rng: Rng,
+        /// Whether the node asks to update again in the next step
+        /// ([`Context::update_again`](achart_core::Context::update_again)).
+        update_again: bool,
     },
     /// Why the plugin couldn't do what the request asked.
     Error(String),
@@ -630,12 +633,11 @@ impl Response {
                 write_schemas(&mut writer, inputs);
                 write_schemas(&mut writer, outputs);
             }
-            Self::Changes { outputs, rng } => {
-                writer.array(3);
-                writer.uint(CHANGES);
-                write_port_changes(&mut writer, outputs);
-                write_rng(&mut writer, rng);
-            }
+            Self::Changes {
+                outputs,
+                rng,
+                update_again,
+            } => write_changes(&mut writer, outputs, rng, *update_again),
             Self::Error(message) => {
                 writer.array(2);
                 writer.uint(ERROR);
@@ -696,6 +698,12 @@ impl Response {
             (CHANGES, 3) => Self::Changes {
                 outputs: read_port_changes(&mut reader)?,
                 rng: read_rng(&mut reader)?,
+                update_again: false,
+            },
+            (CHANGES, 4) => Self::Changes {
+                outputs: read_port_changes(&mut reader)?,
+                rng: read_rng(&mut reader)?,
+                update_again: reader.bool("whether the node updates again: a bool")?,
             },
             (ERROR, 2) => Self::Error(reader.str("an error message: a str")?.into()),
             (OUTPUTS, 2) => Self::Outputs(read_schemas(&mut reader)?),
@@ -714,6 +722,16 @@ impl Response {
         };
         reader.end()?;
         Ok(response)
+    }
+}
+
+fn write_changes(writer: &mut Writer, outputs: &[Vec<Change>], rng: &Rng, update_again: bool) {
+    writer.array(if update_again { 4 } else { 3 });
+    writer.uint(CHANGES);
+    write_port_changes(writer, outputs);
+    write_rng(writer, rng);
+    if update_again {
+        writer.bool(true);
     }
 }
 

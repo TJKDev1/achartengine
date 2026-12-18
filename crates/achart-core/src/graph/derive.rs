@@ -101,6 +101,7 @@ impl Graph {
                 }
                 if !self.fits(connection) {
                     wiring::disconnect(&mut self.ports, connection.to);
+                    self.drop_next_step(connection.to);
                     dropped.push(connection);
                 }
             }

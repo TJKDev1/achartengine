@@ -839,3 +839,5 @@ impl Node for Script {
 mod palette_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod update_again_tests;

@@ -147,6 +147,7 @@ fn answer(fills: Change) -> Vec<u8> {
     let response = Response::Changes {
         outputs: vec![vec![fills]],
         rng: Rng::new(0),
+        update_again: false,
     };
     response.encode().unwrap()
 }

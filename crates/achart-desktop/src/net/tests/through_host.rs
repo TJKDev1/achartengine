@@ -120,6 +120,7 @@ impl StandIn {
                 Ok(Response::Changes {
                     outputs: Vec::new(),
                     rng: rng.clone(),
+                    update_again: false,
                 })
             }
             Request::OutputsFor { .. } => Ok(Response::Outputs(Vec::new())),
