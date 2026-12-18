@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use achart_draw::semantic::Node;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths};
-use achart_draw::{Command, Rect};
+use achart_draw::{Command, Point, Rect};
 
 use crate::Key;
 use crate::draw::{Look, draw, popover};
@@ -45,6 +45,7 @@ pub struct Ui {
     pub(crate) hover: Option<Hover>,
     pub(crate) pressed: Option<Key>,
     pub(crate) open: Option<Open>,
+    pub(crate) touch: Option<Touch>,
     pub(crate) area: Area,
     pub(crate) cursor: Cursor,
 }
@@ -181,6 +182,38 @@ pub(crate) enum Spot {
 pub(crate) struct Open {
     pub(crate) key: Key,
     pub(crate) highlight: usize,
+}
+
+/// The active touch finger and how it is acting on the tree.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Touch {
+    pub(crate) finger: u64,
+    pub(crate) mode: TouchMode,
+}
+
+/// What the active touch finger is doing.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum TouchMode {
+    /// Acting as the main mouse button.
+    Press,
+    /// Started inside one or more overflowing scrollables, below the drag threshold.
+    Pending(PendingTouch),
+    /// Dragging to scroll `targets` (innermost first) without momentum.
+    Scrolling { last_y: f32, targets: Vec<Key> },
+    /// Held until lift after its pending scrollables left the tree, so a replacement widget
+    /// isn't pressed and no second finger takes over.
+    Ignored,
+}
+
+/// A touch that started inside an overflowing list or scroll area and hasn't moved past the drag
+/// threshold yet.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PendingTouch {
+    pub(crate) start: Point,
+    /// Overflowing scrollable keys under `start`, innermost first.
+    pub(crate) targets: Vec<Key>,
+    /// Whether `start` landed on an enabled text or number field's text box.
+    pub(crate) on_field_text: bool,
 }
 
 impl<M> Response<M> {
@@ -321,6 +354,20 @@ impl Ui {
         }
         if self.open.is_some_and(|open| !present(open.key)) {
             self.open = None;
+        }
+        if let Some(touch) = &mut self.touch {
+            match &mut touch.mode {
+                TouchMode::Press | TouchMode::Ignored => {}
+                TouchMode::Pending(pending) => {
+                    pending.targets.retain(|&key| present(key));
+                    if pending.targets.is_empty() {
+                        touch.mode = TouchMode::Ignored;
+                    }
+                }
+                TouchMode::Scrolling { targets, .. } => {
+                    targets.retain(|&key| present(key));
+                }
+            }
         }
     }
 

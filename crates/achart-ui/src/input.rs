@@ -24,8 +24,14 @@ use crate::history::{EditKind, Snapshot};
 use crate::layout::{Ctx, FieldPart, Laid, Part, fits, float};
 use crate::number;
 use crate::state::Preedit;
-use crate::ui::{Cursor, Hover, Open, Response, Spot, Ui, field_box};
+use crate::ui::{
+    Cursor, Hover, Open, PendingTouch, Response, Spot, Touch, TouchMode, Ui, field_box,
+};
 use crate::widget::{Button, Choices, NumberField, Swatch, Widget};
+
+/// Pixels a finger must travel before a touch inside an overflowing list or scroll area switches
+/// from a pending press to drag-scrolling (or horizontal text selection on a field).
+const TOUCH_SCROLL_THRESHOLD: f32 = 8.0;
 
 impl Ui {
     /// Handles a pointer, wheel, key or touch event in the panel's pixels, laying `root` out as
@@ -130,13 +136,221 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
     }
 
-    /// A finger acts as the main mouse button.
+    /// A finger presses like the main mouse button, except inside an overflowing list or scroll
+    /// area where moving past [`TOUCH_SCROLL_THRESHOLD`] cancels the press and drags to scroll.
     fn touch(&mut self, touch: &TouchEvent) {
         match touch.phase {
-            TouchPhase::Started => self.pressed(touch.point, false),
-            TouchPhase::Moved => self.moved(touch.point),
-            TouchPhase::Ended => self.released(touch.point),
-            TouchPhase::Cancelled => self.ui.pressed = None,
+            TouchPhase::Started => self.touch_started(touch.finger, touch.point),
+            TouchPhase::Moved => self.touch_moved(touch.finger, touch.point),
+            TouchPhase::Ended => self.touch_ended(touch.finger, touch.point),
+            TouchPhase::Cancelled => self.touch_cancelled(touch.finger),
+        }
+    }
+
+    fn touch_started(&mut self, finger: u64, point: Point) {
+        if let Some(active) = &self.ui.touch {
+            if active.finger != finger {
+                return;
+            }
+            if matches!(active.mode, TouchMode::Press) {
+                self.ui.pressed = None;
+            }
+        }
+        // An open dropdown's popover floats over scroll areas, so a touch on it picks directly.
+        let on_popover = self
+            .ui
+            .open
+            .is_some_and(|open| self.popover_row(open.key, point).is_some());
+        let targets = if on_popover {
+            Vec::new()
+        } else {
+            self.scroll_targets(point)
+        };
+        if targets.is_empty() {
+            self.ui.touch = Some(Touch {
+                finger,
+                mode: TouchMode::Press,
+            });
+            self.pressed(point, false);
+            return;
+        }
+        // A touch inside an overflowing area still ends any active IME composition immediately,
+        // matching `pressed` even if the gesture becomes a drag-scroll.
+        self.end_composing();
+        let on_field_text =
+            hit(self.laid, point, self.ctx.row_height()).is_some_and(|(laid, spot)| {
+                laid.widget.takes_focus()
+                    && matches!(
+                        (laid.widget, spot),
+                        (Widget::TextField(_) | Widget::NumberField(_), Spot::Text)
+                    )
+            });
+        self.ui.touch = Some(Touch {
+            finger,
+            mode: TouchMode::Pending(PendingTouch {
+                start: point,
+                targets,
+                on_field_text,
+            }),
+        });
+        self.out.used = true;
+    }
+
+    fn touch_moved(&mut self, finger: u64, point: Point) {
+        let Some(active) = self.take_touch(finger) else {
+            return;
+        };
+        let mode = match active.mode {
+            TouchMode::Press => {
+                self.moved(point);
+                TouchMode::Press
+            }
+            TouchMode::Pending(pending) => self.touch_pending_moved(pending, point),
+            TouchMode::Scrolling { last_y, targets } => {
+                self.touch_scroll_moved(last_y, targets, point)
+            }
+            TouchMode::Ignored => {
+                self.out.used = true;
+                TouchMode::Ignored
+            }
+        };
+        self.ui.touch = Some(Touch { finger, mode });
+    }
+
+    fn touch_pending_moved(&mut self, pending: PendingTouch, point: Point) -> TouchMode {
+        if !is_finite_point(point) {
+            return TouchMode::Pending(pending);
+        }
+        self.out.used = true;
+        let dx = point.x - pending.start.x;
+        let dy = point.y - pending.start.y;
+        if !crossed_touch_threshold(dx, dy) {
+            return TouchMode::Pending(pending);
+        }
+        if pending.on_field_text && dx.abs() > dy.abs() {
+            self.pressed(pending.start, false);
+            self.moved(point);
+            return TouchMode::Press;
+        }
+        self.begin_touch_scroll(&pending.targets, pending.start.y - point.y);
+        TouchMode::Scrolling {
+            last_y: point.y,
+            targets: pending.targets,
+        }
+    }
+
+    fn touch_scroll_moved(&mut self, last_y: f32, targets: Vec<Key>, point: Point) -> TouchMode {
+        if !is_finite_point(point) {
+            return TouchMode::Scrolling { last_y, targets };
+        }
+        self.out.used = true;
+        self.scroll_by(&targets, last_y - point.y);
+        TouchMode::Scrolling {
+            last_y: point.y,
+            targets,
+        }
+    }
+
+    fn touch_ended(&mut self, finger: u64, point: Point) {
+        let Some(active) = self.take_touch(finger) else {
+            return;
+        };
+        match active.mode {
+            TouchMode::Press => self.released(point),
+            TouchMode::Pending(pending) => self.touch_pending_ended(&pending, point),
+            TouchMode::Scrolling { .. } | TouchMode::Ignored => {
+                self.out.used = true;
+            }
+        }
+    }
+
+    fn touch_pending_ended(&mut self, pending: &PendingTouch, point: Point) {
+        if !is_finite_point(point) {
+            return;
+        }
+        let dx = point.x - pending.start.x;
+        let dy = point.y - pending.start.y;
+        if crossed_touch_threshold(dx, dy) {
+            if pending.on_field_text && dx.abs() > dy.abs() {
+                let prior = self.ui.pressed.take();
+                self.pressed(pending.start, false);
+                self.moved(point);
+                self.released(point);
+                self.ui.pressed = prior;
+            } else {
+                self.out.used = true;
+                self.begin_touch_scroll(&pending.targets, pending.start.y - point.y);
+            }
+            return;
+        }
+        let prior = self.ui.pressed.take();
+        self.pressed(pending.start, false);
+        self.released(point);
+        self.ui.pressed = prior;
+    }
+
+    fn touch_cancelled(&mut self, finger: u64) {
+        if let Some(active) = self.take_touch(finger)
+            && matches!(active.mode, TouchMode::Press)
+        {
+            self.ui.pressed = None;
+        }
+    }
+
+    /// Clears hover, resets the cursor, closes any open dropdown popover, and applies the first
+    /// scroll step when a pending touch enters drag-scroll.
+    fn begin_touch_scroll(&mut self, targets: &[Key], delta: f32) {
+        self.set_hover(None);
+        self.out.cursor = Cursor::Arrow;
+        if self.ui.open.take().is_some() {
+            self.out.redraw = true;
+        }
+        self.scroll_by(targets, delta);
+    }
+
+    /// Ends composing across every field, requesting a redraw when the focused field showed
+    /// preedit text.
+    fn end_composing(&mut self) {
+        if self
+            .focused_field()
+            .is_some_and(|(_, _, part)| part.preedit.is_some())
+        {
+            self.out.redraw = true;
+        }
+        self.ui.state.end_composing();
+    }
+
+    /// Takes the active touch if it belongs to `finger`.
+    fn take_touch(&mut self, finger: u64) -> Option<Touch> {
+        self.ui.touch.take_if(|active| active.finger == finger)
+    }
+
+    /// Overflowing scrollable widgets containing `point`, innermost first.
+    fn scroll_targets(&self, point: Point) -> Vec<Key> {
+        let mut path = Vec::new();
+        under(self.laid, point, &mut path);
+        path.into_iter()
+            .rev()
+            .filter_map(|laid| scrolls(laid, self.ctx))
+            .filter(|area| area.most > 0.0)
+            .map(|area| area.key)
+            .collect()
+    }
+
+    /// Scrolls the innermost widget in `targets` that can move by `delta` pixels; positive moves
+    /// down through the content, matching an upward finger drag.
+    fn scroll_by(&mut self, targets: &[Key], delta: f32) {
+        for &key in targets {
+            let Some(laid) = self.laid.find(key) else {
+                continue;
+            };
+            let Some(area) = scrolls(laid, self.ctx) else {
+                continue;
+            };
+            let to = (area.offset + delta).clamp(0.0, area.most);
+            if self.scroll_to(area.key, area.offset, to) {
+                return;
+            }
         }
     }
 
@@ -160,7 +374,16 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             && let Part::Field(part) = &field.part
         {
             let offset = self.offset_at(field.rect, part, point);
-            self.set_caret(key, part.caret_moved(offset, true));
+            let anchor = self
+                .ui
+                .state
+                .field(key)
+                .map_or(part.caret.anchor, |state| state.caret.anchor);
+            let caret = Caret {
+                anchor,
+                ..part.caret_moved(offset, false)
+            };
+            self.set_caret(key, caret);
             self.out.cursor = Cursor::Text;
             self.out.used = true;
             return;
@@ -174,13 +397,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
 
     fn pressed(&mut self, point: Point, shift: bool) {
         // A press ends composing, as a click away from the text does on every platform.
-        if self
-            .focused_field()
-            .is_some_and(|(_, _, part)| part.preedit.is_some())
-        {
-            self.out.redraw = true;
-        }
-        self.ui.state.end_composing();
+        self.end_composing();
         let hit = hit(self.laid, point, self.ctx.row_height());
         if let Some(open) = self.ui.open {
             if let Some(row) = self.popover_row(open.key, point) {
@@ -652,6 +869,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 self.ui.state.end_composing();
                 self.ui.open = None;
                 self.ui.pressed = None;
+                self.ui.touch = None;
                 self.used();
             }
             TextEvent::Preedit { text, cursor } => self.preedit(text, *cursor),
@@ -1202,6 +1420,14 @@ fn reveal(view: Rect, target: Rect, offset: f32) -> f32 {
     let top = target.y - view.y;
     let bottom = target.y + target.height - (view.y + view.height);
     offset + bottom.max(0.0).min(top)
+}
+
+fn crossed_touch_threshold(dx: f32, dy: f32) -> bool {
+    dx * dx + dy * dy >= TOUCH_SCROLL_THRESHOLD * TOUCH_SCROLL_THRESHOLD
+}
+
+fn is_finite_point(point: Point) -> bool {
+    point.x.is_finite() && point.y.is_finite()
 }
 
 fn contains(rect: Rect, point: Point) -> bool {
