@@ -285,7 +285,8 @@ fn an_undone_remove_starts_the_series_from_a_reset() {
     assert_eq!(
         undone,
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     assert_eq!(

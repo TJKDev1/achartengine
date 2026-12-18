@@ -891,7 +891,7 @@ fn an_edit_of_something_missing_makes_no_edit() {
     assert!(
         edits.iter().all(|edit| !matches!(
             edit,
-            HostEdit::BeginGroup | HostEdit::EndGroup | HostEdit::Replace { .. }
+            HostEdit::BeginGroup { .. } | HostEdit::EndGroup | HostEdit::Replace { .. }
         )),
         "no group was opened: {edits:?}"
     );

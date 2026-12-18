@@ -59,7 +59,7 @@ pub struct SavedGraph {
     pub history: SavedHistory,
 }
 
-/// An undo history as a workspace stores it: the edits that take back each step, and those
+/// An undo history as a workspace stores it: the steps that take back each edit, and those
 /// that make each undone step again.
 ///
 /// It doesn't keep the ports each node it puts back declared, as the live history does, so
@@ -68,10 +68,20 @@ pub struct SavedGraph {
 /// replay does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedHistory {
-    /// The edits that take back each step, in order, the latest step last.
-    pub undo: Vec<Vec<SavedEdit>>,
-    /// The edits that make each undone step again, in order, the latest undone step last.
-    pub redo: Vec<Vec<SavedEdit>>,
+    /// The steps to undo, in order, the latest step last.
+    pub undo: Vec<SavedStep>,
+    /// The steps to redo, in order, the latest undone step last.
+    pub redo: Vec<SavedStep>,
+}
+
+/// One step of a [`SavedHistory`]: the edits that walk it and its optional group label (#511).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SavedStep {
+    /// The edits that take the step back, for a step to undo, or make it again, for a step
+    /// to redo, in order.
+    pub edits: Vec<SavedEdit>,
+    /// The label the host gave the group this step came from, if any.
+    pub label: Option<String>,
 }
 
 /// An edit in a step of a [`SavedHistory`].
@@ -864,9 +874,9 @@ impl Graph {
     /// It doesn't check the wiring or the positions of series: an edit that fails when it is
     /// undone clears the history then ([`UndoError::Diverged`](super::UndoError::Diverged)).
     fn fitting_history(&self, history: &SavedHistory) -> (SavedHistory, Option<HistoryDropped>) {
-        let cut_from = |steps: &[Vec<SavedEdit>]| {
+        let cut_from = |steps: &[SavedStep]| {
             let cut = steps.len().saturating_sub(self.steps_that_fit(steps));
-            let kept: Vec<Vec<SavedEdit>> = steps.iter().skip(cut).cloned().collect();
+            let kept: Vec<SavedStep> = steps.iter().skip(cut).cloned().collect();
             (kept, cut)
         };
         let (undo, undo_cut) = cut_from(&history.undo);
@@ -881,7 +891,7 @@ impl Graph {
 
     /// How many of `steps`, made latest first from the present graph, fit it in a row from the
     /// latest, as [`fitting_history`](Self::fitting_history) says.
-    fn steps_that_fit(&self, steps: &[Vec<SavedEdit>]) -> usize {
+    fn steps_that_fit(&self, steps: &[SavedStep]) -> usize {
         // Whether each node, drawing, chart, window or layer the edits so far have removed or
         // put back is there now.
         let mut presence: BTreeMap<Named, bool> = BTreeMap::new();
@@ -890,7 +900,7 @@ impl Graph {
         let mut put_back: BTreeMap<DrawingId, ChartId> = BTreeMap::new();
         let mut fit = 0;
         for step in steps.iter().rev() {
-            for edit in step {
+            for edit in &step.edits {
                 if !self.edit_fits(edit, &presence, &put_back) {
                     return fit;
                 }
@@ -1197,7 +1207,12 @@ impl SavedHistory {
 
     /// The history with each drawing id an edit names changed to its number in `numbers`.
     fn with_drawings_numbered(mut self, numbers: &BTreeMap<DrawingId, DrawingId>) -> Self {
-        for edit in self.undo.iter_mut().chain(&mut self.redo).flatten() {
+        for edit in self
+            .undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .flat_map(|step| &mut step.edits)
+        {
             if let Some(id) = edit.drawing_id_mut()
                 && let Some(number) = numbers.get(id)
             {
@@ -1209,7 +1224,10 @@ impl SavedHistory {
 
     /// Every edit, of the steps to undo and then of the steps to redo.
     fn edits(&self) -> impl Iterator<Item = &SavedEdit> {
-        self.undo.iter().chain(&self.redo).flatten()
+        self.undo
+            .iter()
+            .chain(&self.redo)
+            .flat_map(|step| &step.edits)
     }
 
     /// Every node description an edit builds a node from, with repeats.

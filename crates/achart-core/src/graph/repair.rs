@@ -19,7 +19,7 @@ use core::fmt;
 
 use super::Graph;
 use super::history::InverseEdit;
-use super::saved::{Named, SavedEdit, SavedHistory};
+use super::saved::{Named, SavedEdit, SavedHistory, SavedStep};
 use super::table::SortedSet;
 use crate::journal::HostEdit;
 
@@ -290,11 +290,11 @@ impl Repair {
     /// that clashes with the repair or that `extra` says clashes, and from the next step to
     /// redo up to the first such one.
     pub(super) fn floored(&self, extra: &mut dyn FnMut(&[SavedEdit]) -> bool) -> SavedHistory {
-        let mut kept = |steps: &[Vec<SavedEdit>]| -> Vec<Vec<SavedEdit>> {
+        let mut kept = |steps: &[SavedStep]| -> Vec<SavedStep> {
             let clean = steps
                 .iter()
                 .rev()
-                .take_while(|step| !self.clashes(step) && !extra(step))
+                .take_while(|step| !self.clashes(&step.edits) && !extra(&step.edits))
                 .count();
             steps
                 .get(steps.len().saturating_sub(clean)..)
@@ -352,7 +352,7 @@ fn touched(edit: &HostEdit) -> (Vec<Named>, Vec<Named>) {
         | HostEdit::Wake { .. }
         | HostEdit::LoadOlder { .. }
         | HostEdit::Reserve { .. }
-        | HostEdit::BeginGroup
+        | HostEdit::BeginGroup { .. }
         | HostEdit::EndGroup
         | HostEdit::AbandonGroup { .. }
         | HostEdit::Undo { .. }

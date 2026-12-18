@@ -681,7 +681,7 @@ fn a_session_survives_a_save_and_a_load() {
                 .undo
                 .iter()
                 .chain(&saved.history.redo)
-                .flatten()
+                .flat_map(|step| &step.edits)
                 .map(edit_kind),
         );
         let workspace = laid_out(seed, &saved);
@@ -877,7 +877,12 @@ fn comparable(graph: &Graph) -> SavedGraph {
         )
     });
     let history = &mut saved.history;
-    for edit in history.undo.iter_mut().chain(&mut history.redo).flatten() {
+    for edit in history
+        .undo
+        .iter_mut()
+        .chain(&mut history.redo)
+        .flat_map(|step| &mut step.edits)
+    {
         if let SavedEdit::AddDrawing { id, .. }
         | SavedEdit::SetDrawing { id, .. }
         | SavedEdit::RemoveDrawing { id } = edit
@@ -991,7 +996,7 @@ fn the_written_workspace_has_every_part() {
         .undo
         .iter()
         .chain(&history.redo)
-        .flatten()
+        .flat_map(|step| &step.edits)
         .map(edit_kind)
         .collect();
     assert_eq!(kinds.len(), 22, "every kind of edit: {kinds:?}");

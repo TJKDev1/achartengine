@@ -351,7 +351,7 @@ impl App {
     }
 
     fn walked(&mut self, walked: Walked) {
-        let Walked::Step { app_edits } = walked else {
+        let Walked::Step { app_edits, .. } = walked else {
             panic!("nothing to walk");
         };
         let others = self

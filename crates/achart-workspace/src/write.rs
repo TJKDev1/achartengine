@@ -10,7 +10,7 @@ use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, Edge, LayerScope,
     NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
-    SavedSeries, Series, SeriesId, SettingsLayer, WindowId,
+    SavedSeries, SavedStep, Series, SeriesId, SettingsLayer, WindowId,
 };
 use achart_json::Json;
 use achart_view::{
@@ -263,18 +263,42 @@ fn connection(connection: &Connection) -> Json {
 }
 
 fn history(history: &SavedHistory) -> Json {
-    let steps = |steps: &[Vec<SavedEdit>]| {
+    let steps = |steps: &[SavedStep]| {
         Json::Array(
             steps
                 .iter()
-                .map(|step| Json::Array(step.iter().map(saved_edit).collect()))
+                .map(|step| Json::Array(step.edits.iter().map(saved_edit).collect()))
                 .collect(),
         )
     };
-    object([
+    let mut written = members([
         ("undo", steps(&history.undo)),
         ("redo", steps(&history.redo)),
-    ])
+    ]);
+    if let Some(labels) = step_labels(&history.undo) {
+        written.push((String::from("undo_labels"), labels));
+    }
+    if let Some(labels) = step_labels(&history.redo) {
+        written.push((String::from("redo_labels"), labels));
+    }
+    Json::Object(written)
+}
+
+/// The labels of `steps` as a JSON array of strings and `null`s, or `None` if no step has a
+/// label, so unlabeled histories write the same JSON as before (#511).
+fn step_labels(steps: &[SavedStep]) -> Option<Json> {
+    if steps.iter().all(|step| step.label.is_none()) {
+        return None;
+    }
+    Some(Json::Array(
+        steps
+            .iter()
+            .map(|step| match &step.label {
+                Some(label) => text(label),
+                None => Json::Null,
+            })
+            .collect(),
+    ))
 }
 
 /// An edit of the undo history: an object with the kind of edit in `edit`, and the members

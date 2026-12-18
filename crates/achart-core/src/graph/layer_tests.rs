@@ -4,7 +4,8 @@
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::{
-    Graph, LoadError, NodeId, ReplayError, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt,
+    Graph, LoadError, NodeId, ReplayError, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedStep, Unbuilt,
 };
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::column::Timestamp;
@@ -189,7 +190,7 @@ fn removing_a_node_takes_its_layers_in_the_same_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: key("node2") },
             HostEdit::Remove { node: NodeId(2) },
             HostEdit::EndGroup,
@@ -200,7 +201,7 @@ fn removing_a_node_takes_its_layers_in_the_same_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: key("node0") },
             HostEdit::SetOwner {
                 node: NodeId(0),
@@ -233,7 +234,7 @@ fn removing_a_chart_takes_its_layers_and_its_nodes() {
     );
     let made: Vec<HostEdit> = edits(&mut graph)
         .into_iter()
-        .filter(|edit| !matches!(edit, HostEdit::BeginGroup | HostEdit::EndGroup))
+        .filter(|edit| !matches!(edit, HostEdit::BeginGroup { .. } | HostEdit::EndGroup))
         .collect();
     assert_eq!(
         made,
@@ -264,7 +265,7 @@ fn a_chart_with_only_layers_is_removed_in_a_group() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: key("btc") },
             HostEdit::RemoveChart { id: BTC },
             HostEdit::EndGroup,
@@ -285,7 +286,7 @@ fn removing_a_window_takes_every_layer_in_it() {
     );
     let made: Vec<HostEdit> = edits(&mut graph)
         .into_iter()
-        .filter(|edit| !matches!(edit, HostEdit::BeginGroup | HostEdit::EndGroup))
+        .filter(|edit| !matches!(edit, HostEdit::BeginGroup { .. } | HostEdit::EndGroup))
         .collect();
     assert_eq!(
         made,
@@ -315,7 +316,7 @@ fn removing_a_window_takes_every_layer_in_it() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: key("left") },
             HostEdit::RemoveWindow { id: LEFT },
             HostEdit::EndGroup,
@@ -572,7 +573,7 @@ fn a_scope_with_two_layers_removes_them_in_key_order() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: key("btc") },
             HostEdit::RemoveLayer { key: key("btc2") },
             HostEdit::RemoveChart { id: BTC },
@@ -647,7 +648,10 @@ fn left_and_walk(undo: Vec<SavedEdit>) -> SavedGraph {
         windows: [LEFT].into(),
         layers: [(key("left"), layer(LayerScope::Window(LEFT), b""))].into(),
         history: SavedHistory {
-            undo: vec![undo],
+            undo: vec![SavedStep {
+                edits: undo,
+                label: None,
+            }],
             redo: Vec::new(),
         },
         ..SavedGraph::default()

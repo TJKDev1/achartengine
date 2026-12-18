@@ -7,7 +7,7 @@ use super::replay_tests::{RandomWalk, factory, replay_all};
 use super::series_tests::{BTC, ETH, two_charts};
 use super::{
     AppEdit, DroppedDrawing, Graph, HistoryDropped, Missing, ReplayError, SavedEdit, SavedGraph,
-    SavedHistory,
+    SavedHistory, SavedStep,
 };
 use crate::chart::ChartId;
 use crate::column::Timestamp;
@@ -102,7 +102,7 @@ fn removing_a_chart_takes_its_drawings_in_the_same_step() {
     assert_eq!(
         edits(&mut graph),
         [
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveDrawing { id: DrawingId(0) },
             HostEdit::RemoveDrawing { id: DrawingId(1) },
             HostEdit::RemoveDrawing { id: DrawingId(3) },
@@ -151,7 +151,7 @@ fn removing_a_pane_takes_its_drawings_with_the_apps_edit() {
     assert_eq!(
         edits(&mut graph),
         [
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveDrawing { id: DrawingId(0) },
             HostEdit::RemoveDrawing { id: DrawingId(3) },
             HostEdit::App(removal),
@@ -244,10 +244,13 @@ fn a_load_with_every_chart_drops_no_drawing() {
 #[test]
 fn a_history_that_names_a_dropped_drawing_is_dropped_and_one_that_does_not_is_renumbered() {
     let mut saved = saved_without_eth();
-    saved.history.undo = vec![vec![SavedEdit::SetDrawing {
-        id: DrawingId(2),
-        state: vec![9],
-    }]];
+    saved.history.undo = vec![SavedStep {
+        edits: vec![SavedEdit::SetDrawing {
+            id: DrawingId(2),
+            state: vec![9],
+        }],
+        label: None,
+    }];
     let loaded = Graph::load(&saved, &mut factory(RandomWalk::new(100.0))).unwrap();
     assert_eq!(
         loaded.history_dropped,
@@ -255,10 +258,13 @@ fn a_history_that_names_a_dropped_drawing_is_dropped_and_one_that_does_not_is_re
         "the step names ETH's drawing"
     );
 
-    saved.history.undo = vec![vec![SavedEdit::SetDrawing {
-        id: DrawingId(3),
-        state: vec![9],
-    }]];
+    saved.history.undo = vec![SavedStep {
+        edits: vec![SavedEdit::SetDrawing {
+            id: DrawingId(3),
+            state: vec![9],
+        }],
+        label: None,
+    }];
     let mut graph = Graph::load(&saved, &mut factory(RandomWalk::new(100.0)))
         .unwrap()
         .graph;
@@ -277,16 +283,25 @@ fn taking_drawings_numbers_the_history_after_the_ones_kept() {
     let put_back = on(BTC, 0, &[4]);
     saved.history = SavedHistory {
         undo: vec![
-            vec![SavedEdit::AddDrawing {
-                id: DrawingId(4),
-                drawing: put_back.clone(),
-            }],
-            vec![SavedEdit::SetDrawing {
-                id: DrawingId(1),
-                state: vec![7],
-            }],
+            SavedStep {
+                edits: vec![SavedEdit::AddDrawing {
+                    id: DrawingId(4),
+                    drawing: put_back.clone(),
+                }],
+                label: None,
+            },
+            SavedStep {
+                edits: vec![SavedEdit::SetDrawing {
+                    id: DrawingId(1),
+                    state: vec![7],
+                }],
+                label: None,
+            },
         ],
-        redo: vec![vec![SavedEdit::RemoveDrawing { id: DrawingId(3) }]],
+        redo: vec![SavedStep {
+            edits: vec![SavedEdit::RemoveDrawing { id: DrawingId(3) }],
+            label: None,
+        }],
     };
     let taken = saved.take_drawings(|drawing| drawing.placement.pane == PaneId(1));
     assert_eq!(taken, [on(BTC, 1, &[1])], "the drawing on pane 1");
@@ -299,16 +314,25 @@ fn taking_drawings_numbers_the_history_after_the_ones_kept() {
         saved.history,
         SavedHistory {
             undo: vec![
-                vec![SavedEdit::AddDrawing {
-                    id: DrawingId(3),
-                    drawing: put_back,
-                }],
-                vec![SavedEdit::SetDrawing {
-                    id: DrawingId(4),
-                    state: vec![7],
-                }],
+                SavedStep {
+                    edits: vec![SavedEdit::AddDrawing {
+                        id: DrawingId(3),
+                        drawing: put_back,
+                    }],
+                    label: None,
+                },
+                SavedStep {
+                    edits: vec![SavedEdit::SetDrawing {
+                        id: DrawingId(4),
+                        state: vec![7],
+                    }],
+                    label: None,
+                },
             ],
-            redo: vec![vec![SavedEdit::RemoveDrawing { id: DrawingId(2) }]],
+            redo: vec![SavedStep {
+                edits: vec![SavedEdit::RemoveDrawing { id: DrawingId(2) }],
+                label: None,
+            }],
         },
         "kept drawings by their new numbers, the history's next and the taken one last"
     );
@@ -321,7 +345,10 @@ fn taking_drawings_numbers_the_history_after_the_ones_kept() {
 fn saved_with_undo(undo: Vec<Vec<SavedEdit>>) -> SavedGraph {
     let mut saved = four_drawings().save();
     saved.history = SavedHistory {
-        undo,
+        undo: undo
+            .into_iter()
+            .map(|edits| SavedStep { edits, label: None })
+            .collect(),
         redo: Vec::new(),
     };
     saved

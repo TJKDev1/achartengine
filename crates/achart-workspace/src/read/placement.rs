@@ -79,7 +79,12 @@ fn visit_drawings(graph: &mut SavedGraph, mut visit: impl FnMut(&mut Drawing)) {
         visit(drawing);
     }
     let history = &mut graph.history;
-    for edit in history.undo.iter_mut().chain(&mut history.redo).flatten() {
+    for edit in history
+        .undo
+        .iter_mut()
+        .chain(&mut history.redo)
+        .flat_map(|step| &mut step.edits)
+    {
         if let SavedEdit::AddDrawing { drawing, .. } = edit {
             visit(drawing);
         }
@@ -118,7 +123,7 @@ fn chart_for_drawings(
         .undo
         .iter()
         .chain(&graph.history.redo)
-        .flatten();
+        .flat_map(|step| &step.edits);
     let top = graph
         .windows
         .iter()
@@ -182,25 +187,25 @@ fn chart_for_drawings(
 /// fit, such as one that puts a drawing back while `chart` is gone, fails the check a load
 /// makes, which cuts it with the steps past it and says so.
 fn remove_drawings_first(
-    steps: &mut [Vec<SavedEdit>],
+    steps: &mut [achart_core::SavedStep],
     chart: ChartId,
     there: &BTreeSet<DrawingId>,
 ) {
     let mut there = there.clone();
     for step in steps.iter_mut().rev() {
-        for edit in core::mem::take(step) {
+        for edit in core::mem::take(&mut step.edits) {
             if let SavedEdit::AddDrawing { id, .. } = &edit {
                 there.insert(*id);
             } else if let SavedEdit::RemoveDrawing { id } = &edit {
                 there.remove(id);
             } else if edit == (SavedEdit::RemoveChart { id: chart }) {
-                step.extend(
+                step.edits.extend(
                     core::mem::take(&mut there)
                         .into_iter()
                         .map(|id| SavedEdit::RemoveDrawing { id }),
                 );
             }
-            step.push(edit);
+            step.edits.push(edit);
         }
     }
 }

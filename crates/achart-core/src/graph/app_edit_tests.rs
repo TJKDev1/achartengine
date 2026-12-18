@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 /// The app edits `walked` hands back, which must be a step.
 fn app_edits(walked: Result<Walked, UndoError>) -> Vec<Vec<u8>> {
     match walked {
-        Ok(Walked::Step { app_edits }) => app_edits,
+        Ok(Walked::Step { app_edits, .. }) => app_edits,
         other => panic!("not a step: {other:?}"),
     }
 }
@@ -91,7 +91,8 @@ fn a_step_without_app_edits_hands_back_a_step_with_none() {
     assert_eq!(
         graph.undo(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
 }
@@ -169,10 +170,15 @@ fn a_save_keeps_app_edits_in_the_history() {
     let graph = with_rsi();
     let saved = graph.save();
     assert!(
-        saved.history.undo.iter().flatten().any(|edit| matches!(
-            edit,
-            SavedEdit::App(edit) if *edit == app_edit("remove pane", "add pane")
-        )),
+        saved
+            .history
+            .undo
+            .iter()
+            .flat_map(|step| &step.edits)
+            .any(|edit| matches!(
+                edit,
+                SavedEdit::App(edit) if *edit == app_edit("remove pane", "add pane")
+            )),
         "the step keeps what takes the pane back"
     );
     let mut nodes = factory(RandomWalk::new(100.0));
@@ -212,7 +218,8 @@ fn app_edits_in_nested_groups_are_one_step() {
     assert_eq!(
         graph.undo(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: vec![bytes("undo c"), bytes("undo b"), bytes("undo a")]
+            app_edits: vec![bytes("undo c"), bytes("undo b"), bytes("undo a")],
+            label: None,
         }),
         "the inner group is no step of its own"
     );
@@ -307,7 +314,8 @@ fn abandoning_a_group_returns_app_edits_in_reverse_order() {
     assert_eq!(
         abandon(&mut graph),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         }),
         "zero app edits returns an empty step"
     );
@@ -317,7 +325,8 @@ fn abandoning_a_group_returns_app_edits_in_reverse_order() {
     assert_eq!(
         abandon(&mut graph),
         Ok(Walked::Step {
-            app_edits: vec![bytes("remove pane")]
+            app_edits: vec![bytes("remove pane")],
+            label: None,
         }),
         "one app edit returns its take_back"
     );
@@ -339,7 +348,8 @@ fn abandoning_a_group_returns_app_edits_in_reverse_order() {
     assert_eq!(
         abandoned,
         Ok(Walked::Step {
-            app_edits: vec![bytes("undo c"), bytes("undo b"), bytes("undo a")]
+            app_edits: vec![bytes("undo c"), bytes("undo b"), bytes("undo a")],
+            label: None,
         }),
         "multiple app edits return latest first"
     );
@@ -399,7 +409,8 @@ fn abandoning_a_mixed_group_restores_graph_and_returns_app_edits() {
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: vec![bytes("unplace series"), bytes("remove pane")]
+            app_edits: vec![bytes("unplace series"), bytes("remove pane")],
+            label: None,
         }),
         "both app edits come back in reverse order"
     );
@@ -471,7 +482,8 @@ fn abandoning_a_nested_group_returns_only_its_app_edits() {
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: vec![bytes("undo inner 2"), bytes("undo inner 1")]
+            app_edits: vec![bytes("undo inner 2"), bytes("undo inner 1")],
+            label: None,
         }),
         "only the inner group's app edits come back"
     );
@@ -514,7 +526,8 @@ fn abandoning_after_undo_in_a_nested_group_takes_back_new_app_edits() {
     assert_eq!(
         abandon(&mut graph),
         Ok(Walked::Step {
-            app_edits: vec![bytes("undo after")]
+            app_edits: vec![bytes("undo after")],
+            label: None,
         }),
         "the edit made after the undo is taken back"
     );
@@ -544,7 +557,8 @@ fn abandoning_with_app_edits_journals_and_replays_alike() {
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: vec![bytes("unplace"), bytes("remove pane")]
+            app_edits: vec![bytes("unplace"), bytes("remove pane")],
+            label: None,
         })
     );
     graph.app_edit(app_edit("after", "undo after"));
@@ -625,6 +639,12 @@ fn abandoning_app_edits_with_no_history_or_broken_factory_fails_cleanly() {
 
 #[test]
 fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
+    let step = |edit: &str| {
+        Ok(Walked::Step {
+            app_edits: vec![bytes(edit)],
+            label: None,
+        })
+    };
     // 1. `History::set` (via `set_history`) resets open group offsets so inner abandons take back
     // edits made afterwards instead of skipping past them.
     let mut after_set = Graph::new();
@@ -635,9 +655,7 @@ fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
     after_set.app_edit(app_edit("inner pane", "remove inner pane"));
     assert_eq!(
         abandon(&mut after_set),
-        Ok(Walked::Step {
-            app_edits: vec![bytes("remove inner pane")],
-        }),
+        step("remove inner pane"),
         "inner abandon takes back app edits made after set_history"
     );
     after_set.end_group();
@@ -658,9 +676,7 @@ fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
     after_trim.app_edit(app_edit("inner pane", "remove inner pane"));
     assert_eq!(
         abandon(&mut after_trim),
-        Ok(Walked::Step {
-            app_edits: vec![bytes("remove inner pane")],
-        }),
+        step("remove inner pane"),
         "inner abandon takes back app edits made after limit 0 -> 100"
     );
     after_trim.end_group();
@@ -670,10 +686,10 @@ fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
     let tampered_step = crate::journal::JournalStep {
         now: Timestamp(10),
         edits: vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::App(app_edit("outer", "undo outer")),
-            HostEdit::BeginGroup,
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
+            HostEdit::BeginGroup { label: None },
             // Mismatched inverse for empty innermost group forces `History::clear`.
             HostEdit::AbandonGroup {
                 edits: vec![HostEdit::App(app_edit("wrong", "inverse"))],
@@ -688,9 +704,7 @@ fn nested_abandon_works_after_set_history_limit_zero_and_mismatched_replay() {
         .expect("tampered replay clears history cleanly");
     assert_eq!(
         abandon(&mut replayed),
-        Ok(Walked::Step {
-            app_edits: vec![bytes("remove middle pane")],
-        }),
+        step("remove middle pane"),
         "middle abandon takes back app edit made after replay_abandon cleared history"
     );
     replayed.end_group();

@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use core::{fmt, mem};
 
 use super::repair::OpenRepair;
-use super::saved::{SavedEdit, SavedHistory, SavedNode};
+use super::saved::{SavedEdit, SavedHistory, SavedNode, SavedStep};
 use super::wiring::{Built, Connection, Signature};
 use super::{Graph, NodeError, NodeId, Rebuild, ReplayError, UndoError, connect_edit};
 use crate::InputPort;
@@ -45,17 +45,42 @@ use crate::series::{Series, SeriesId};
 const DEFAULT_UNDO_LIMIT: usize = 1000;
 
 impl Graph {
-    /// Starts a group: the edits made until the matching [`end_group`](Self::end_group) are
-    /// undone and redone as one step, such as every move of a dragged handle. The graph can
-    /// [`step`](Self::step) while it is open.
+    /// Starts an unlabeled group: the edits made until the matching
+    /// [`end_group`](Self::end_group) are undone and redone as one step, such as every move of a
+    /// dragged handle. The graph can [`step`](Self::step) while it is open.
     ///
     /// Groups nest: a group started inside another is part of it, and the step ends with the
-    /// outermost group.
+    /// outermost group. To attach a short human-readable label to the step (such as
+    /// `"RSI period 34"`), use [`begin_group_with_label`](Self::begin_group_with_label).
     pub fn begin_group(&mut self) {
+        self.start_group(None);
+    }
+
+    /// Starts a group with a short human-readable `label`, such as `"RSI period 34"`, kept with
+    /// the step across undo, redo, reload, repair and replay (#511).
+    ///
+    /// Leading and trailing whitespace is trimmed, and an empty or whitespace-only `label` is
+    /// treated as unlabeled (`None`).
+    ///
+    /// Groups nest as with [`begin_group`](Self::begin_group): every nested group flattens into
+    /// one undo step, and the outermost group's label wins — even when the outermost group is
+    /// unlabeled and an inner group carries a label. A group closed with no edits leaves no step.
+    pub fn begin_group_with_label(&mut self, label: impl Into<String>) {
+        self.start_group(normalize_label(&label.into()));
+    }
+
+    /// Replays a [`HostEdit::BeginGroup`] with its optional `label`.
+    pub(super) fn replay_begin_group(&mut self, label: Option<&str>) {
+        self.start_group(label.and_then(normalize_label));
+    }
+
+    /// Opens a group with normalized `label` and journals it.
+    fn start_group(&mut self, label: Option<String>) {
         self.history.group_depth = self.history.group_depth.saturating_add(1);
         let start = GroupStart {
             inverses: self.history.group.len(),
             recorded: self.history.recorded,
+            label: label.clone(),
         };
         self.history.group_starts.push(start);
         // So an edit in the group can't be folded into one made before it, which an abandon
@@ -65,17 +90,22 @@ impl Graph {
         if let Some(repair) = &mut self.history.repair {
             repair.begin_group();
         }
-        self.edits.push(HostEdit::BeginGroup);
+        self.edits.push(HostEdit::BeginGroup { label });
     }
 
-    /// Ends the group the latest [`begin_group`](Self::begin_group) started. A group with no
-    /// edits leaves no step.
+    /// Ends the group the latest [`begin_group`](Self::begin_group) or
+    /// [`begin_group_with_label`](Self::begin_group_with_label) started. A group with no edits
+    /// leaves no step.
     pub fn end_group(&mut self) {
-        self.history.group_starts.pop();
+        let label = self
+            .history
+            .group_starts
+            .pop()
+            .and_then(|start| start.label);
         if let Some(repair) = &mut self.history.repair {
             repair.end_group();
         }
-        self.finish_group();
+        self.finish_group(label);
         self.edits.push(HostEdit::EndGroup);
     }
 
@@ -116,7 +146,7 @@ impl Graph {
     /// edits.
     fn take_back_group(&mut self, factory: &mut dyn NodeFactory) -> Result<Walked, AbandonError> {
         let Some(start) = self.history.group_starts.pop() else {
-            self.finish_group();
+            self.finish_group(None);
             self.edits.push(HostEdit::EndGroup);
             return Ok(Walked::Nothing);
         };
@@ -130,7 +160,7 @@ impl Graph {
         let built = match built {
             Ok(built) => built,
             Err(error) => {
-                self.finish_group();
+                self.finish_group(start.label);
                 self.edits.push(HostEdit::EndGroup);
                 return Err(error);
             }
@@ -150,6 +180,7 @@ impl Graph {
             } else {
                 Walked::Step {
                     app_edits: app_edits(&taken),
+                    label: start.label,
                 }
             }
         })
@@ -181,7 +212,7 @@ impl Graph {
         if made.is_err() {
             self.set_history(SavedHistory::default());
         }
-        self.finish_group();
+        self.finish_group(None);
         let made_edits: Vec<HostEdit> = self.edits.drain(start.min(self.edits.len())..).collect();
         self.edits
             .push(HostEdit::AbandonGroup { edits: made_edits });
@@ -217,15 +248,16 @@ impl Graph {
             .map_err(|(_, _, error)| error)
     }
 
-    /// Ends the innermost group, without journaling it: the step ends with the outermost.
-    fn finish_group(&mut self) {
+    /// Ends the innermost group, without journaling it: the step ends with the outermost,
+    /// carrying `label` if the outermost group was opened with one.
+    fn finish_group(&mut self, label: Option<String>) {
         self.history.group_depth = self.history.group_depth.saturating_sub(1);
         if self.history.group_depth == 0 {
             // Closing a group with edits can push the oldest step past the limit.
             if !self.history.group.is_empty() {
                 self.revised();
             }
-            self.history.close_group();
+            self.history.close_group(label);
         }
     }
 
@@ -299,6 +331,31 @@ impl Graph {
         self.history.repair.is_none() && !self.history.redo.is_empty()
     }
 
+    /// The label of the step [`undo`](Self::undo) will take back next, or `None` if there is
+    /// nothing to undo, a [repair](Self::begin_repair) is open, or that step has no label
+    /// (#511).
+    ///
+    /// An open group with edits is the next step to undo, so this returns the outermost open
+    /// group's label then; an open group with no edits leaves the step below it visible.
+    #[must_use]
+    pub fn undo_label(&self) -> Option<&str> {
+        if self.history.repair.is_some() {
+            return None;
+        }
+        self.history.next_label(Direction::Undo)
+    }
+
+    /// The label of the step [`redo`](Self::redo) will make again next, or `None` if there is
+    /// nothing to redo, a [repair](Self::begin_repair) is open, or that step has no label
+    /// (#511).
+    #[must_use]
+    pub fn redo_label(&self) -> Option<&str> {
+        if self.history.repair.is_some() {
+            return None;
+        }
+        self.history.next_label(Direction::Redo)
+    }
+
     /// Keeps at most `limit` steps to undo and `limit` to redo, dropping the ones furthest
     /// from the present. The default is 1000. With 0 nothing is recorded, and nothing can be
     /// undone.
@@ -342,10 +399,17 @@ impl Graph {
         let Some(step) = self.history.pop(direction) else {
             return Ok(Walked::Nothing);
         };
-        let inverse = self.apply_step(&step, built, direction)?;
-        self.history.push_inverse(direction, inverse);
+        let inverse = self.apply_step(&step.edits, built, direction)?;
+        self.history.push_inverse(
+            direction,
+            HistoryStep {
+                edits: inverse,
+                label: step.label.clone(),
+            },
+        );
         Ok(Walked::Step {
-            app_edits: app_edits(&step),
+            app_edits: app_edits(&step.edits),
+            label: step.label,
         })
     }
 
@@ -424,18 +488,32 @@ impl Graph {
             return Err(ReplayError::Diverged { edit: edit.clone() });
         }
         self.history.close_group_for(direction);
-        if let Some(step) = self.history.pop(direction)
-            && !step
-                .iter()
-                .map(InverseEdit::to_edit)
-                .eq(edits.iter().cloned())
-        {
-            self.history.clear();
-        }
+        let label = match self.history.pop(direction) {
+            Some(step)
+                if step
+                    .edits
+                    .iter()
+                    .map(InverseEdit::to_edit)
+                    .eq(edits.iter().cloned()) =>
+            {
+                step.label
+            }
+            Some(_) => {
+                self.history.clear();
+                None
+            }
+            None => None,
+        };
         let inverse = self
             .make_step(edits, build, direction)
             .map_err(|(_, _, error)| error)?;
-        self.history.push_inverse(direction, inverse);
+        self.history.push_inverse(
+            direction,
+            HistoryStep {
+                edits: inverse,
+                label,
+            },
+        );
         Ok(())
     }
 
@@ -508,7 +586,7 @@ pub struct AppEdit {
 /// # use achart_core::{Graph, NodeFactory, UndoError, Walked};
 /// # fn apply(_: &[u8]) {}
 /// fn undo(graph: &mut Graph, factory: &mut dyn NodeFactory) -> Result<(), UndoError> {
-///     if let Walked::Step { app_edits } = graph.undo(factory)? {
+///     if let Walked::Step { app_edits, .. } = graph.undo(factory)? {
 ///         for bytes in &app_edits {
 ///             apply(bytes);
 ///         }
@@ -546,6 +624,8 @@ pub enum Walked {
         /// `take_back` for an undo or an abandoned group, latest first, and each one's `apply`
         /// for a redo, in the order they were made.
         app_edits: Vec<Vec<u8>>,
+        /// The label the host gave the group this step came from, if any (#511).
+        label: Option<String>,
     },
 }
 
@@ -554,6 +634,15 @@ impl Walked {
     #[must_use]
     pub fn is_step(&self) -> bool {
         matches!(self, Self::Step { .. })
+    }
+
+    /// The walked step's label, or `None` if nothing was walked or the step has no label.
+    #[must_use]
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::Nothing => None,
+            Self::Step { label, .. } => label.as_deref(),
+        }
     }
 }
 
@@ -898,13 +987,28 @@ impl InverseEdit {
     }
 }
 
-/// Where the open group's edits stood when a group started.
-#[derive(Clone, Copy, Debug)]
+/// Trims `label`, turning empty or whitespace-only text into `None`.
+fn normalize_label(label: &str) -> Option<String> {
+    let trimmed = label.trim();
+    (!trimmed.is_empty()).then(|| String::from(trimmed))
+}
+
+/// One step on the undo or redo stack: the edits that walk it and its optional group label.
+#[derive(Debug)]
+struct HistoryStep {
+    edits: Vec<InverseEdit>,
+    label: Option<String>,
+}
+
+/// Where the open group's edits stood when a group started, and the label it was opened with.
+#[derive(Debug)]
 struct GroupStart {
     /// How many edits `History::group` held.
     inverses: usize,
     /// `History::recorded` then.
     recorded: u64,
+    /// The normalized label this group was opened with, if any.
+    label: Option<String>,
 }
 
 /// Why [`Graph::abandon_group`] couldn't take the group's edits back. The group ended, and its
@@ -934,9 +1038,9 @@ impl core::error::Error for AbandonError {}
 #[derive(Debug)]
 pub(super) struct History {
     /// What takes back each step, the latest last. At most `limit` long.
-    undo: Vec<Vec<InverseEdit>>,
+    undo: Vec<HistoryStep>,
     /// What makes each undone step again, the latest undone last. At most `limit` long.
-    redo: Vec<Vec<InverseEdit>>,
+    redo: Vec<HistoryStep>,
     /// What takes back the open group's edits so far. Empty when no group is open.
     group: Inverse,
     /// How many groups are open, counting the ones inside others.
@@ -1014,14 +1118,20 @@ impl History {
         if self.group_depth > 0 {
             self.group.add(inverse);
         } else {
-            self.push_undo(inverse);
+            self.push_undo(HistoryStep {
+                edits: inverse,
+                label: None,
+            });
         }
     }
 
     /// Replaces the steps with `saved`'s, keeping the limit, and drops the open group's edits
     /// so far.
     fn set(&mut self, saved: &SavedHistory) {
-        let step = |step: &Vec<SavedEdit>| step.iter().map(InverseEdit::from_saved).collect();
+        let step = |step: &SavedStep| HistoryStep {
+            edits: step.edits.iter().map(InverseEdit::from_saved).collect(),
+            label: step.label.as_deref().and_then(normalize_label),
+        };
         self.undo = saved.undo.iter().map(step).collect();
         self.redo = saved.redo.iter().map(step).collect();
         let _dropped = self.clear_group();
@@ -1031,14 +1141,20 @@ impl History {
     /// The steps as a workspace stores them, with the open group's edits so far as the latest
     /// step to undo.
     pub(super) fn save(&self) -> SavedHistory {
-        let step = |step: &[InverseEdit]| step.iter().map(InverseEdit::to_saved).collect();
-        let mut undo: Vec<Vec<SavedEdit>> = self.undo.iter().map(|edits| step(edits)).collect();
+        let save_step = |step: &HistoryStep| SavedStep {
+            edits: step.edits.iter().map(InverseEdit::to_saved).collect(),
+            label: step.label.clone(),
+        };
+        let mut undo: Vec<SavedStep> = self.undo.iter().map(save_step).collect();
         if !self.group.is_empty() {
-            undo.push(self.group.edits().map(InverseEdit::to_saved).collect());
+            undo.push(SavedStep {
+                edits: self.group.edits().map(InverseEdit::to_saved).collect(),
+                label: self.open_group_label().map(String::from),
+            });
         }
         SavedHistory {
             undo,
-            redo: self.redo.iter().map(|edits| step(edits)).collect(),
+            redo: self.redo.iter().map(save_step).collect(),
         }
     }
 
@@ -1047,9 +1163,26 @@ impl History {
     fn next_step(&self, direction: Direction) -> Option<Vec<&InverseEdit>> {
         match direction {
             Direction::Undo if !self.group.is_empty() => Some(self.group.edits().collect()),
-            Direction::Undo => self.undo.last().map(|step| step.iter().collect()),
-            Direction::Redo => self.redo.last().map(|step| step.iter().collect()),
+            Direction::Undo => self.undo.last().map(|step| step.edits.iter().collect()),
+            Direction::Redo => self.redo.last().map(|step| step.edits.iter().collect()),
         }
+    }
+
+    /// The label of the step an undo or a redo takes next, without taking it: for an undo, the
+    /// outermost open group's label when the open group has edits, or else the latest step's.
+    fn next_label(&self, direction: Direction) -> Option<&str> {
+        match direction {
+            Direction::Undo if !self.group.is_empty() => self.open_group_label(),
+            Direction::Undo => self.undo.last().and_then(|step| step.label.as_deref()),
+            Direction::Redo => self.redo.last().and_then(|step| step.label.as_deref()),
+        }
+    }
+
+    /// The outermost open group's label, if a group is open and has one.
+    fn open_group_label(&self) -> Option<&str> {
+        self.group_starts
+            .first()
+            .and_then(|start| start.label.as_deref())
     }
 
     /// Before an undo, makes an open group's edits so far a step, which is the one the undo
@@ -1057,13 +1190,16 @@ impl History {
     /// step to redo an open group has no edits.
     fn close_group_for(&mut self, direction: Direction) {
         match direction {
-            Direction::Undo => self.close_group(),
+            Direction::Undo => {
+                let label = self.open_group_label().map(String::from);
+                self.close_group(label);
+            }
             Direction::Redo => {}
         }
     }
 
     /// Takes the latest step off the stack `direction` takes steps from.
-    fn pop(&mut self, direction: Direction) -> Option<Vec<InverseEdit>> {
+    fn pop(&mut self, direction: Direction) -> Option<HistoryStep> {
         match direction {
             Direction::Undo => self.undo.pop(),
             Direction::Redo => self.redo.pop(),
@@ -1071,7 +1207,7 @@ impl History {
     }
 
     /// Puts `step`, which takes back an undo or a redo, on the other stack.
-    fn push_inverse(&mut self, direction: Direction, step: Vec<InverseEdit>) {
+    fn push_inverse(&mut self, direction: Direction, step: HistoryStep) {
         match direction {
             Direction::Undo => self.push_redo(step),
             Direction::Redo => self.push_undo(step),
@@ -1095,17 +1231,20 @@ impl History {
         mem::take(&mut self.group)
     }
 
-    /// Puts the open group's edits so far on the undo stack, unless there are none. The group
-    /// stays open, if one is.
-    fn close_group(&mut self) {
+    /// Puts the open group's edits so far on the undo stack with `label`, unless there are
+    /// none. The group stays open, if one is.
+    fn close_group(&mut self, label: Option<String>) {
         let group = self.clear_group();
-        self.push_undo(group.finish());
+        self.push_undo(HistoryStep {
+            edits: group.finish(),
+            label,
+        });
     }
 
-    /// Puts `step` on top of the undo stack, unless it is empty, and drops the oldest step if
-    /// that makes too many.
-    fn push_undo(&mut self, step: Vec<InverseEdit>) {
-        if !step.is_empty() {
+    /// Puts `step` on top of the undo stack, unless it has no edits, and drops the oldest step
+    /// if that makes too many.
+    fn push_undo(&mut self, step: HistoryStep) {
+        if !step.edits.is_empty() {
             self.undo.push(step);
             self.trim();
         }
@@ -1113,7 +1252,7 @@ impl History {
 
     /// Puts `step` on top of the redo stack, and drops the first undone step if that makes
     /// too many.
-    fn push_redo(&mut self, step: Vec<InverseEdit>) {
+    fn push_redo(&mut self, step: HistoryStep) {
         self.redo.push(step);
         self.trim();
     }

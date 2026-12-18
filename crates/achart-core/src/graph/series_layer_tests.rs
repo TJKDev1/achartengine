@@ -3,7 +3,7 @@
 
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, factory, replay_all};
-use super::{Graph, LoadError, SavedEdit, SavedGraph, SavedHistory};
+use super::{Graph, LoadError, SavedEdit, SavedGraph, SavedHistory, SavedStep};
 use crate::chart::{ChartId, Owner};
 use crate::journal::HostEdit;
 use crate::layer::{LayerError, LayerScope, SettingsLayer};
@@ -120,7 +120,7 @@ fn removing_a_series_takes_its_layers_in_the_same_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveLayer { key: b"a".to_vec() },
             HostEdit::RemoveLayer { key: b"b".to_vec() },
             HostEdit::RemoveSeries { id: SeriesId(0) },
@@ -222,7 +222,10 @@ fn a_load_keeps_a_history_only_if_its_series_layers_fit() {
     let keeps = |step: Vec<SavedEdit>| {
         let saved = SavedGraph {
             history: SavedHistory {
-                undo: vec![step],
+                undo: vec![SavedStep {
+                    edits: step,
+                    label: None,
+                }],
                 redo: Vec::new(),
             },
             ..layered().save()

@@ -575,7 +575,7 @@ fn undo_after_a_reload_takes_back_a_feedback_connection() {
     fed.graph.disconnect(fed.counter.input(1));
     let saved = fed.graph.save();
     assert_eq!(
-        saved.history.undo.last(),
+        saved.history.undo.last().map(|step| &step.edits),
         Some(&vec![SavedEdit::Connect(Connection::feedback(
             fed.mirror.output(0),
             fed.counter.input(1),

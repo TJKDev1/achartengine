@@ -6,7 +6,7 @@ use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::undo_tests::{NodeShape, broken, chain, shape};
 use super::{
     Connection, Graph, HistoryDropped, MAX_LOADED_ID, Node, NodeError, NodeId, ReplayError,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, UndoError,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedStep, UndoError,
 };
 use crate::chart::ChartId;
 use crate::column::Timestamp;
@@ -312,7 +312,7 @@ fn a_replayed_undo_makes_only_edits_an_undo_can() {
         node: NodeId(0),
         description: describe("walk"),
     };
-    for edit in [HostEdit::BeginGroup, add] {
+    for edit in [HostEdit::BeginGroup { label: None }, add] {
         let directions = [
             HostEdit::Undo {
                 edits: vec![edit.clone()],
@@ -471,6 +471,10 @@ fn the_step_that_doesnt_fit_is_cut_with_the_steps_past_it() {
     // In each case the oldest step, the one an undo or a redo runs last, doesn't fit, and a
     // step before it does if there is one.
     for (case, steps) in misfits().into_iter().chain(more_misfits()) {
+        let steps: Vec<SavedStep> = steps
+            .into_iter()
+            .map(|edits| SavedStep { edits, label: None })
+            .collect();
         let kept = steps.len() - 1;
         let cases = [
             (
@@ -489,7 +493,7 @@ fn the_step_that_doesnt_fit_is_cut_with_the_steps_past_it() {
             ),
         ];
         for (history, cut) in cases {
-            let latest: Vec<Vec<SavedEdit>> = steps.iter().skip(1).cloned().collect();
+            let latest: Vec<SavedStep> = steps.iter().skip(1).cloned().collect();
             let expected = SavedHistory {
                 undo: if history.undo.is_empty() {
                     Vec::new()
@@ -521,19 +525,20 @@ fn the_step_that_doesnt_fit_is_cut_with_the_steps_past_it() {
 fn a_cut_keeps_the_latest_steps_that_fit_and_they_undo() {
     // Oldest first. The node above the bound makes the middle step not fit, so the oldest
     // goes with it, though it would fit on its own.
-    let fits = vec![SavedEdit::Remove { node: NodeId(1) }];
+    let step = |edits| SavedStep { edits, label: None };
+    let fits = step(vec![SavedEdit::Remove { node: NodeId(1) }]);
     let history = SavedHistory {
         undo: vec![
             fits.clone(),
-            vec![SavedEdit::Remove {
+            step(vec![SavedEdit::Remove {
                 node: NodeId(MAX_LOADED_ID + 1),
-            }],
-            vec![SavedEdit::Restore {
+            }]),
+            step(vec![SavedEdit::Restore {
                 node: saved_walk(1),
-            }],
-            vec![SavedEdit::Remove { node: NodeId(1) }],
+            }]),
+            step(vec![SavedEdit::Remove { node: NodeId(1) }]),
         ],
-        redo: vec![vec![SavedEdit::Remove { node: NodeId(9) }], fits],
+        redo: vec![step(vec![SavedEdit::Remove { node: NodeId(9) }]), fits],
     };
     let loaded = Graph::load(&chain_with(history), &mut nodes()).unwrap();
     assert_eq!(
@@ -597,7 +602,10 @@ fn a_history_that_fits_is_kept() {
     ];
     for (case, steps) in cases {
         let history = SavedHistory {
-            undo: steps,
+            undo: steps
+                .into_iter()
+                .map(|edits| SavedStep { edits, label: None })
+                .collect(),
             redo: Vec::new(),
         };
         let loaded = Graph::load(&chain_with(history.clone()), &mut nodes()).unwrap();
@@ -609,7 +617,10 @@ fn a_history_that_fits_is_kept() {
 #[test]
 fn a_load_that_isnt_whole_drops_the_history() {
     let history = SavedHistory {
-        undo: vec![vec![SavedEdit::Remove { node: NodeId(0) }]],
+        undo: vec![SavedStep {
+            edits: vec![SavedEdit::Remove { node: NodeId(0) }],
+            label: None,
+        }],
         redo: Vec::new(),
     };
     let mut unbuilt = chain_with(history.clone());
@@ -674,15 +685,24 @@ fn a_diverged_undo_journals_the_cleared_history() {
 #[test]
 fn history_marks_display_as_sentences() {
     let history = SavedHistory {
-        undo: vec![Vec::new(), Vec::new()],
-        redo: vec![Vec::new()],
+        undo: vec![SavedStep::default(), SavedStep::default()],
+        redo: vec![SavedStep::default()],
     };
     let messages = [
-        (HostEdit::BeginGroup, "start a group of edits"),
+        (
+            HostEdit::BeginGroup { label: None },
+            "start a group of edits",
+        ),
+        (
+            HostEdit::BeginGroup {
+                label: Some(alloc::string::String::from("RSI period 34")),
+            },
+            "start a group of edits: RSI period 34",
+        ),
         (HostEdit::EndGroup, "end a group of edits"),
         (
             HostEdit::Undo {
-                edits: vec![HostEdit::BeginGroup],
+                edits: vec![HostEdit::BeginGroup { label: None }],
             },
             "undo the latest step",
         ),
@@ -760,7 +780,7 @@ fn a_save_numbers_the_drawings_its_history_puts_back_after_the_graphs() {
     graph.remove_drawing(removed);
     let saved = graph.save();
     assert_eq!(
-        saved.history.undo.last(),
+        saved.history.undo.last().map(|step| &step.edits),
         Some(&vec![SavedEdit::AddDrawing {
             id: DrawingId(2),
             drawing: line(&[2]),
@@ -816,7 +836,10 @@ fn a_replay_of_a_reloaded_graph_repeats_its_drawing_undos() {
 #[test]
 fn a_history_that_names_a_drawing_where_it_isnt_is_dropped() {
     let one = |edit: SavedEdit| SavedHistory {
-        undo: vec![vec![edit]],
+        undo: vec![SavedStep {
+            edits: vec![edit],
+            label: None,
+        }],
         redo: Vec::new(),
     };
     let mut drawn_once = charted_chain().save();

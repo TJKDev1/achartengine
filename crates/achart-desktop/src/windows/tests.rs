@@ -158,7 +158,7 @@ impl App {
     }
 
     fn walked(&mut self, walked: Walked) -> Vec<Vec<u8>> {
-        let Walked::Step { app_edits } = walked else {
+        let Walked::Step { app_edits, .. } = walked else {
             panic!("nothing to walk");
         };
         self.windows
@@ -682,6 +682,7 @@ fn a_chart_s_app_edit_holds_no_viewport() {
     let saved = app.host.graph().save();
     let step = saved.history.undo.last().unwrap();
     let app_edit = step
+        .edits
         .iter()
         .find_map(|edit| {
             if let achart_core::SavedEdit::App(edit) = edit {

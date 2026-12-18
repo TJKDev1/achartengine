@@ -86,7 +86,12 @@ fn a_load_drops_a_history_at_another_settings_version() {
     }
     // A factory that knows no version skips the check, even for a description at version 2.
     let mut at_2 = saved;
-    for edit in at_2.history.undo.iter_mut().flatten() {
+    for edit in at_2
+        .history
+        .undo
+        .iter_mut()
+        .flat_map(|step| &mut step.edits)
+    {
         if let SavedEdit::Restore { node } = edit {
             node.description.settings_version = 2;
         }
@@ -113,7 +118,12 @@ fn every_description_in_the_history_is_checked() {
         .unwrap();
     assert!(graph.undo(&mut nodes).unwrap().is_step());
     let to_redo = graph.save();
-    let redo_edits: Vec<&SavedEdit> = to_redo.history.redo.iter().flatten().collect();
+    let redo_edits: Vec<&SavedEdit> = to_redo
+        .history
+        .redo
+        .iter()
+        .flat_map(|step| &step.edits)
+        .collect();
     assert!(
         matches!(redo_edits.as_slice(), [SavedEdit::Replace { .. }]),
         "a replace to redo"
@@ -125,7 +135,7 @@ fn every_description_in_the_history_is_checked() {
             .history
             .undo
             .iter()
-            .flatten()
+            .flat_map(|step| &step.edits)
             .any(|edit| matches!(edit, SavedEdit::Restart { .. })),
         "a restart to undo"
     );

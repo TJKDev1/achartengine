@@ -7,13 +7,15 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{
     AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, Edge, InputPort,
     LayerScope, NodeDescription, NodeId, OutputPort, Owner, Placement, SavedEdit, SavedGraph,
-    SavedHistory, SavedNode, SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
+    SavedHistory, SavedNode, SavedSeries, SavedStep, Series, SeriesId, SettingsLayer, Timestamp,
+    WindowId,
 };
 use achart_json::Json;
 use achart_view::{
@@ -205,10 +207,10 @@ impl ReadWindow {
 /// so a later removal needs no edit. Edits of the layer itself, which only a history written
 /// after #458 holds, count too. A step this doesn't fit fails the check a load makes, which
 /// cuts it with the steps past it and says so ([`HistoryDropped`](achart_core::HistoryDropped)).
-fn remove_layer_first(steps: &mut [Vec<SavedEdit>], scope: ThemeScope, key: &[u8]) {
+fn remove_layer_first(steps: &mut [SavedStep], scope: ThemeScope, key: &[u8]) {
     let mut there = true;
     for step in steps.iter_mut().rev() {
-        for edit in core::mem::take(step) {
+        for edit in core::mem::take(&mut step.edits) {
             if let SavedEdit::SetLayer { key: edited, .. } = &edit
                 && edited.as_slice() == key
             {
@@ -218,10 +220,11 @@ fn remove_layer_first(steps: &mut [Vec<SavedEdit>], scope: ThemeScope, key: &[u8
             {
                 there = false;
             } else if there && removes(&edit, scope) {
-                step.push(SavedEdit::RemoveLayer { key: key.to_vec() });
+                step.edits
+                    .push(SavedEdit::RemoveLayer { key: key.to_vec() });
                 there = false;
             }
-            step.push(edit);
+            step.edits.push(edit);
         }
     }
 }
@@ -1237,11 +1240,65 @@ fn direction(json: &Json) -> Option<Direction> {
 
 fn history(json: &Json, path: String, format: Format) -> Result<SavedHistory, ReadError> {
     let history = Object::new(json, path)?;
-    let step = |json: &Json, path| step(json, path, format);
+    let undo_edits = history.items("undo", |json, path| step(json, path, format))?;
+    let redo_edits = history.items("redo", |json, path| step(json, path, format))?;
+    let undo_labels = optional_labels(&history, "undo_labels", undo_edits.len(), format)?;
+    let redo_labels = optional_labels(&history, "redo_labels", redo_edits.len(), format)?;
     Ok(SavedHistory {
-        undo: history.items("undo", step)?,
-        redo: history.items("redo", step)?,
+        undo: zip_steps(undo_edits, undo_labels),
+        redo: zip_steps(redo_edits, redo_labels),
     })
+}
+
+/// Optional step labels parallel to `undo` or `redo`, read from version 7 on (#511).
+fn optional_labels(
+    history: &Object<'_>,
+    name: &str,
+    expected_len: usize,
+    format: Format,
+) -> Result<Vec<Option<String>>, ReadError> {
+    let json = match (format, history.get(name)) {
+        (Format::Seven, Some(json)) => json,
+        (Format::Seven, None) | (Format::BeforeSix | Format::Six, _) => {
+            return Ok(vec![None; expected_len]);
+        }
+    };
+    let path = history.path(name);
+    let Json::Array(items) = json else {
+        return Err(ReadError::Field {
+            path,
+            expected: "an array of strings or null",
+        });
+    };
+    if items.len() != expected_len {
+        return Err(ReadError::Field {
+            path,
+            expected: "one label per step",
+        });
+    }
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            Json::Null => Ok(None),
+            Json::Str(text) => Ok(Some(text.clone())),
+            Json::Bool(_) | Json::Number(_) | Json::Array(_) | Json::Object(_) => {
+                Err(ReadError::Field {
+                    path: format!("{path}[{i}]"),
+                    expected: "a string or null",
+                })
+            }
+        })
+        .collect()
+}
+
+/// Pairs each step's edits with its optional label.
+fn zip_steps(edits: Vec<Vec<SavedEdit>>, labels: Vec<Option<String>>) -> Vec<SavedStep> {
+    edits
+        .into_iter()
+        .zip(labels)
+        .map(|(edits, label)| SavedStep { edits, label })
+        .collect()
 }
 
 /// A step of the undo history: an array of edits.

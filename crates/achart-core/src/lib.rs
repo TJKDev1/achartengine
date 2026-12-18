@@ -114,8 +114,8 @@ pub use graph::{
     AbandonError, AppEdit, ConnectError, Connection, Context, DroppedDrawing, Edge, Graph,
     HistoryDropped, Input, InputPort, LoadError, Loaded, MAX_LOADED_ID, Missing, Node, NodeError,
     NodeId, OutputPort, RepairError, Repaired, ReplaceError, ReplayError, RestartError, RunError,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected, UndoError,
-    Unplaced, Walked,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, SavedStep, Unbuilt, Unconnected,
+    UndoError, Unplaced, Walked,
 };
 pub use journal::{HostEdit, Journal, JournalEntry, JournalStep};
 pub use layer::{LayerError, LayerScope, SettingsLayer};

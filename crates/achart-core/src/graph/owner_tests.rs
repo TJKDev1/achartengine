@@ -4,7 +4,8 @@
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::{
-    Connection, Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedNode, Unbuilt,
+    Connection, Graph, LoadError, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedNode,
+    SavedStep, Unbuilt,
 };
 use crate::chart::{AddOwnedError, ChartId, Owner, OwnerError, WindowId};
 use crate::journal::HostEdit;
@@ -68,7 +69,7 @@ fn an_owned_add_is_one_step_with_its_owner() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::Add {
                 node,
                 description: describe("walk"),
@@ -171,7 +172,7 @@ fn removing_an_owned_node_drops_its_owner_in_the_same_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::SetOwner { node, owner: None },
             HostEdit::Remove { node },
             HostEdit::EndGroup,
@@ -211,13 +212,13 @@ fn removing_a_chart_removes_the_nodes_it_owns() {
     );
     let remove = |node| {
         [
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::SetOwner { node, owner: None },
             HostEdit::Remove { node },
             HostEdit::EndGroup,
         ]
     };
-    let mut expected = vec![HostEdit::BeginGroup];
+    let mut expected = vec![HostEdit::BeginGroup { label: None }];
     expected.extend(remove(NodeId(0)));
     expected.extend(remove(second));
     expected.extend([HostEdit::RemoveChart { id: BTC }, HostEdit::EndGroup]);
@@ -252,7 +253,7 @@ fn removing_a_window_removes_its_charts_and_what_they_and_it_own() {
     let journaled = edits(&mut graph);
     let made: Vec<&HostEdit> = journaled
         .iter()
-        .filter(|edit| !matches!(edit, HostEdit::BeginGroup | HostEdit::EndGroup))
+        .filter(|edit| !matches!(edit, HostEdit::BeginGroup { .. } | HostEdit::EndGroup))
         .collect();
     assert_eq!(
         made,
@@ -287,7 +288,7 @@ fn a_window_that_owns_only_nodes_is_removed_in_a_group() {
     assert!(!graph.exists(panel), "its panel went");
     assert_eq!(
         edits(&mut graph).first(),
-        Some(&HostEdit::BeginGroup),
+        Some(&HostEdit::BeginGroup { label: None }),
         "in a group"
     );
     undo(&mut graph);
@@ -597,7 +598,7 @@ fn a_described_owned_add_is_one_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::Add {
                 node,
                 description: describe("walk"),
@@ -646,7 +647,10 @@ fn btc_and_walk(undo: Vec<Vec<SavedEdit>>) -> SavedGraph {
         windows: [LEFT].into(),
         charts: [(BTC, hourly("BTC", LEFT))].into(),
         history: SavedHistory {
-            undo,
+            undo: undo
+                .into_iter()
+                .map(|edits| SavedStep { edits, label: None })
+                .collect(),
             redo: Vec::new(),
         },
         ..SavedGraph::default()

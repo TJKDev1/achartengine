@@ -8,7 +8,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use achart_core::{
-    ChartState, Drawing, DrawingId, DrawingPlacement, Graph, HistoryDropped, SavedEdit, WindowId,
+    ChartState, Drawing, DrawingId, DrawingPlacement, Graph, HistoryDropped, SavedEdit, SavedStep,
+    WindowId,
 };
 use achart_view::{ChartId, PaneId};
 
@@ -95,17 +96,26 @@ fn a_redo_that_closes_the_chart_takes_its_drawings_first_and_an_undo_is_cut() {
     assert_eq!(
         read.graph.history.undo,
         [
-            close_taking(&[]),
-            vec![SavedEdit::AddDrawing {
-                id: DrawingId(2),
-                drawing: drawing(3),
-            }]
+            SavedStep {
+                edits: close_taking(&[]),
+                label: None,
+            },
+            SavedStep {
+                edits: vec![SavedEdit::AddDrawing {
+                    id: DrawingId(2),
+                    drawing: drawing(3),
+                }],
+                label: None,
+            }
         ],
         "the steps to undo are left as they are"
     );
     assert_eq!(
         read.graph.history.redo,
-        [close_taking(&[0, 1])],
+        [SavedStep {
+            edits: close_taking(&[0, 1]),
+            label: None,
+        }],
         "the redo closes the chart, so it takes the two drawings first"
     );
 
@@ -156,7 +166,10 @@ fn a_redo_that_puts_a_drawing_back_on_a_closed_chart_is_cut_at_the_load() {
     assert_eq!(graph.drawings().count(), 2, "the drawings load");
     assert_eq!(
         graph.save().history.redo,
-        [close_taking(&[0, 1])],
+        [SavedStep {
+            edits: close_taking(&[0, 1]),
+            label: None,
+        }],
         "the close before it is kept"
     );
 }

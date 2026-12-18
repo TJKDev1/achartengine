@@ -107,7 +107,7 @@ fn own(node: NodeId) -> LayerTarget {
 }
 
 fn undo(host: &mut Host) -> Vec<Vec<u8>> {
-    let Walked::Step { app_edits } = host.undo().unwrap() else {
+    let Walked::Step { app_edits, .. } = host.undo().unwrap() else {
         panic!("a step to undo");
     };
     app_edits
