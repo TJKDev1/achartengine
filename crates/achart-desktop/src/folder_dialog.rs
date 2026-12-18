@@ -15,11 +15,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::task::{Context, Poll, Waker};
 use std::{error, fmt, fs, thread};
 
-use achart_workspace::{FORMAT_VERSION, ReadError, Workspace};
+use achart_workspace::{ReadError, Workspace};
 use winit::window::Window;
 
 use crate::net::Wake;
 use crate::windows::WindowKey;
+use crate::workspace::newer_version;
 use crate::{Host, WORKSPACE_FILE};
 
 /// What a folder dialog is for, which decides what [`FolderAnswer`] says about the folder.
@@ -400,20 +401,6 @@ fn check_save_into(folder: PathBuf) -> FolderAnswer {
             path: folder,
             error,
         },
-    }
-}
-
-/// The version of a workspace above the one this engine reads, or `None` for any other error.
-/// A damaged file has none: a save may replace it.
-fn newer_version(error: &ReadError) -> Option<u64> {
-    match *error {
-        ReadError::UnknownVersion { version } if version > FORMAT_VERSION => Some(version),
-        ReadError::Syntax(_)
-        | ReadError::UnknownVersion { .. }
-        | ReadError::Field { .. }
-        | ReadError::Panes(_)
-        | ReadError::Layout(_)
-        | ReadError::Windows(_) => None,
     }
 }
 

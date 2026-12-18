@@ -986,6 +986,8 @@ pub achart_desktop::WorkspaceError::Io
 pub achart_desktop::WorkspaceError::Io::error: core::io::error::Error
 pub achart_desktop::WorkspaceError::Io::path: std::path::PathBuf
 pub achart_desktop::WorkspaceError::Load(achart_core::graph::saved::LoadError)
+pub achart_desktop::WorkspaceError::Newer
+pub achart_desktop::WorkspaceError::Newer::version: u64
 pub achart_desktop::WorkspaceError::Read(achart_workspace::ReadError)
 pub achart_desktop::WorkspaceError::Windows(achart_workspace::WindowsError)
 impl core::error::Error for achart_desktop::WorkspaceError
