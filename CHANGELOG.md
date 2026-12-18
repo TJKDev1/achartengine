@@ -12,6 +12,12 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **desktop:** `WorkspaceError` gains `Newer { version: u64 }`, returned by `Host::open_workspace`
+  when `workspace.json` has a format version above `FORMAT_VERSION` (#479). Version 0, missing or
+  non-integer versions, and non-JSON files stay `WorkspaceError::Read`, so apps can leave a newer
+  workspace folder untouched and set a damaged file aside. Exhaustive matches on `WorkspaceError`
+  need the new arm.
+
 - **abi, sdk:** manifests may carry an optional short display name as a 6th field in
   `achart.manifest` (`[abi_version, id, version, roles, permissions, name: str]`), while unnamed
   manifests keep the 5-field encoding under ABI version 11 (#444, ADR 0012). `Manifest` gains

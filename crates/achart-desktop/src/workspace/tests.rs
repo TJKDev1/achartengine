@@ -13,11 +13,11 @@ use achart_core::{
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{
-    MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, ThemeScope, ViewportProblem,
-    WindowsError, Workspace,
+    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, ReadWarning, SavedTheme, SavedWindow, ThemeScope,
+    ViewportProblem, WindowsError, Workspace,
 };
 
-use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
+use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::Host;
 use crate::host::tests::{add, f64s, host, i64s, wasm};
 use crate::storage::FileStorage;
@@ -496,6 +496,165 @@ fn errors_explain_themselves() {
             "{error} has a source"
         );
     }
+    let newer = WorkspaceError::Newer {
+        version: FORMAT_VERSION + 1,
+    };
+    assert_eq!(
+        newer.to_string(),
+        format!(
+            "workspace.json has format version {}, and this engine reads format versions up to \
+             {FORMAT_VERSION}",
+            FORMAT_VERSION + 1
+        ),
+        "newer error names both the file's version and the engine's maximum"
+    );
+    assert!(newer.source().is_none(), "newer error has no inner error");
+}
+
+#[test]
+fn a_newer_workspace_returns_newer_and_leaves_file_and_host_untouched() {
+    let stores = empty_folder("workspace-newer-stores");
+    let folder = empty_folder("workspace-newer");
+    fs::create_dir_all(&folder).unwrap();
+    let mut host = host(&stores);
+    let walk = add(&mut host, PLUGINS[0]);
+    let path = folder.join(WORKSPACE_FILE);
+
+    for version in [FORMAT_VERSION + 1, 99, u64::MAX] {
+        let text = format!(r#"{{"version": {version}, "future": true}}"#);
+        fs::write(&path, &text).unwrap();
+        let error = host.open_workspace(&folder).unwrap_err();
+        assert!(
+            matches!(error, WorkspaceError::Newer { version: got } if got == version),
+            "version {version}: expected Newer, got {error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "workspace.json has format version {version}, and this engine reads format \
+                 versions up to {FORMAT_VERSION}"
+            ),
+            "version {version}: display text"
+        );
+        assert!(
+            error.source().is_none(),
+            "version {version}: newer has no source"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text,
+            "version {version}: workspace.json stays untouched"
+        );
+        assert_eq!(
+            host.storage.borrow().folder(),
+            stores,
+            "version {version}: stores stay where they were"
+        );
+        assert_eq!(
+            host.graph()
+                .descriptions()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+            [walk],
+            "version {version}: host keeps running its graph"
+        );
+    }
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn version_zero_and_malformed_versions_are_read_errors() {
+    let stores = empty_folder("workspace-bad-version-stores");
+    let folder = empty_folder("workspace-bad-version");
+    fs::create_dir_all(&folder).unwrap();
+    let mut host = host(&stores);
+    let walk = add(&mut host, PLUGINS[0]);
+    let path = folder.join(WORKSPACE_FILE);
+
+    let zero = r#"{"version": 0}"#;
+    fs::write(&path, zero).unwrap();
+    let error = host.open_workspace(&folder).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            WorkspaceError::Read(ReadError::UnknownVersion { version: 0 })
+        ),
+        "version 0 stays Read(UnknownVersion), got {error:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        zero,
+        "version 0: workspace.json stays untouched"
+    );
+
+    let cases = [
+        ("negative", r#"{"version": -1}"#),
+        ("float", r#"{"version": 8.5}"#),
+        ("string", r#"{"version": "8"}"#),
+        ("above u64::MAX", r#"{"version": 18446744073709551616}"#),
+        ("missing version", "{}"),
+        ("non-JSON garbage", "not json"),
+    ];
+    for (case, text) in cases {
+        fs::write(&path, text).unwrap();
+        let error = host.open_workspace(&folder).unwrap_err();
+        assert!(
+            matches!(error, WorkspaceError::Read(_)),
+            "{case}: expected Read, got {error:?}"
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            text,
+            "{case}: workspace.json stays untouched"
+        );
+    }
+    assert_eq!(host.storage.borrow().folder(), stores, "stores unchanged");
+    assert_eq!(
+        host.graph()
+            .descriptions()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>(),
+        [walk],
+        "host keeps running its graph"
+    );
+    fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn the_current_format_version_opens_and_is_not_classified_as_newer() {
+    let folder = empty_folder("workspace-current-version");
+    let mut host = reopening_host(&empty_folder("workspace-current-version-stores"), &[]);
+    host.save_workspace(&folder, &[]).unwrap();
+    let text = fs::read_to_string(folder.join(WORKSPACE_FILE)).unwrap();
+    assert!(
+        text.contains(&format!("\"version\": {FORMAT_VERSION}")),
+        "saved workspace carries FORMAT_VERSION"
+    );
+    let mut reopened = reopening_host(&empty_folder("workspace-current-version-other"), &[]);
+    reopened
+        .open_workspace(&folder)
+        .expect("FORMAT_VERSION opens");
+
+    assert!(
+        matches!(
+            read_error(ReadError::UnknownVersion {
+                version: FORMAT_VERSION,
+            }),
+            WorkspaceError::Read(ReadError::UnknownVersion { version })
+                if version == FORMAT_VERSION
+        ),
+        "FORMAT_VERSION boundary stays Read"
+    );
+    assert!(
+        matches!(
+            read_error(ReadError::UnknownVersion {
+                version: FORMAT_VERSION + 1,
+            }),
+            WorkspaceError::Newer { version } if version == FORMAT_VERSION + 1
+        ),
+        "FORMAT_VERSION + 1 maps to Newer"
+    );
+    fs::remove_dir_all(&folder).unwrap();
 }
 
 #[test]

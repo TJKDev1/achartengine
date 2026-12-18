@@ -11,8 +11,8 @@ use achart_core::{
     ChartId, DroppedDrawing, HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced,
 };
 use achart_workspace::{
-    MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError, Workspace,
-    check_workspace,
+    FORMAT_VERSION, MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError,
+    Workspace, check_workspace,
 };
 
 use crate::Host;
@@ -68,7 +68,16 @@ pub enum WorkspaceError {
         /// What the system reported.
         error: io::Error,
     },
-    /// `workspace.json` isn't a workspace this engine reads.
+    /// `workspace.json` has a format version above [`FORMAT_VERSION`], written by a newer engine.
+    /// Leave the file and its folder untouched and don't save into it: saving would overwrite
+    /// `workspace.json` with what this engine reads and drop stores of plugins this session
+    /// doesn't run.
+    Newer {
+        /// The format version the file has.
+        version: u64,
+    },
+    /// `workspace.json` is damaged: it isn't JSON, its format version is 0, or a field or layout
+    /// doesn't fit.
     Read(ReadError),
     /// The saved graph's node ids are out of order or too high, or a chart is in a window it
     /// doesn't have.
@@ -82,6 +91,11 @@ impl fmt::Display for WorkspaceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            Self::Newer { version } => write!(
+                f,
+                "workspace.json has format version {version}, and this engine reads format \
+                 versions up to {FORMAT_VERSION}"
+            ),
             Self::Read(error) => write!(f, "{error}"),
             Self::Load(error) => write!(f, "can't load the graph: {error}"),
             Self::Windows(error) => write!(f, "can't save the windows: {error}"),
@@ -93,6 +107,7 @@ impl error::Error for WorkspaceError {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
             Self::Io { error, .. } => Some(error),
+            Self::Newer { .. } => None,
             Self::Read(error) => Some(error),
             Self::Load(error) => Some(error),
             Self::Windows(error) => Some(error),
@@ -128,10 +143,15 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`WorkspaceError::Io`] if `workspace.json` can't be read, [`WorkspaceError::Read`] if
-    /// it isn't a workspace of a format version this engine reads, and
-    /// [`WorkspaceError::Load`] if its node ids are out of order or too high. The host then
-    /// runs the graph it ran before, with the stores it had.
+    /// [`WorkspaceError::Io`] if `workspace.json` can't be read, [`WorkspaceError::Newer`] if
+    /// `workspace.json` has a format version above [`FORMAT_VERSION`], [`WorkspaceError::Read`]
+    /// if `workspace.json` is damaged (including bad JSON, version 0, or a missing or malformed
+    /// field), and [`WorkspaceError::Load`] if its node ids are out of order or too high.
+    ///
+    /// On any error, the host keeps running the graph it ran before, with the stores it had, and
+    /// leaves `folder` untouched. When opening returns [`WorkspaceError::Newer`], leave the file
+    /// and its folder as they are and don't save into it: saving would overwrite `workspace.json`
+    /// with what this engine understands and drop stores of plugins this session doesn't run.
     ///
     /// A series' placement whose chart or pane is gone is dropped and listed in
     /// [`Opened::unplaced`] (ADR 0065, ADR 0066), and a drawing whose chart or pane is gone in
@@ -145,7 +165,7 @@ impl Host {
         let ReadWorkspace {
             mut workspace,
             warnings,
-        } = Workspace::from_json(&text).map_err(WorkspaceError::Read)?;
+        } = Workspace::from_json(&text).map_err(read_error)?;
         let MissingPanes {
             placements: mut unplaced,
             drawings: mut dropped_drawings,
@@ -251,6 +271,29 @@ impl Host {
             }
         }
         Ok(())
+    }
+}
+
+/// Turns a `workspace.json` read error into [`WorkspaceError::Newer`] if its version is above
+/// [`FORMAT_VERSION`], or [`WorkspaceError::Read`] otherwise.
+fn read_error(error: ReadError) -> WorkspaceError {
+    match newer_version(&error) {
+        Some(version) => WorkspaceError::Newer { version },
+        None => WorkspaceError::Read(error),
+    }
+}
+
+/// The version of a workspace above [`FORMAT_VERSION`], or `None` for any other error. A damaged
+/// file, including version 0, has none.
+pub(crate) fn newer_version(error: &ReadError) -> Option<u64> {
+    match *error {
+        ReadError::UnknownVersion { version } if version > FORMAT_VERSION => Some(version),
+        ReadError::Syntax(_)
+        | ReadError::UnknownVersion { .. }
+        | ReadError::Field { .. }
+        | ReadError::Panes(_)
+        | ReadError::Layout(_)
+        | ReadError::Windows(_) => None,
     }
 }
 
