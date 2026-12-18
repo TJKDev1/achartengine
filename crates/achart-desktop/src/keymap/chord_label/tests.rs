@@ -29,6 +29,10 @@ fn labels_follow_each_platforms_convention() {
             ["⇧⇟", "Shift+Page Down", "Shift+Page Down"],
         ),
         ("primary+meta", ["⌘⌘", "Ctrl+Win", "Ctrl+Super"]),
+        (
+            "control+shift+f12",
+            ["⌃⇧F12", "Ctrl+Shift+F12", "Ctrl+Shift+F12"],
+        ),
     ];
     let platforms = [Platform::MacOs, Platform::Windows, Platform::Other];
     for (text, labels) in cases {
@@ -62,6 +66,18 @@ fn every_named_key_has_a_label() {
         (NamedKey::Shift, "⇧", "Shift"),
         (NamedKey::Control, "⌃", "Ctrl"),
         (NamedKey::Alt, "⌥", "Alt"),
+        (NamedKey::F1, "F1", "F1"),
+        (NamedKey::F2, "F2", "F2"),
+        (NamedKey::F3, "F3", "F3"),
+        (NamedKey::F4, "F4", "F4"),
+        (NamedKey::F5, "F5", "F5"),
+        (NamedKey::F6, "F6", "F6"),
+        (NamedKey::F7, "F7", "F7"),
+        (NamedKey::F8, "F8", "F8"),
+        (NamedKey::F9, "F9", "F9"),
+        (NamedKey::F10, "F10", "F10"),
+        (NamedKey::F11, "F11", "F11"),
+        (NamedKey::F12, "F12", "F12"),
     ];
     for (key, mac, other) in cases {
         let chord = Chord {

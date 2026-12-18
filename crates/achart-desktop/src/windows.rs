@@ -20,12 +20,12 @@ use achart_abi::panel::{Cursor, Event};
 use achart_chart::{ChartView, SeriesInstances, Size};
 use achart_core::{AppEdit, ChartState, Graph, NodeId, Owner, Timestamp, WindowId};
 use achart_draw::input::{
-    Button, Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
+    Button, Input, KeyState, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
 };
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Theme};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
-use achart_host::{Bus, Listener, MAX_LAYER_BYTES};
+use achart_host::{Bus, Chord, Listener, MAX_LAYER_BYTES};
 use achart_view::{
     Area, Beside, Chart, ChartId, ChartLayout, ChartLayoutError, Direction, Divider, LayoutNode,
     LinkGroup, SplitId,
@@ -34,9 +34,10 @@ use achart_workspace::{
     MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, check_windows,
 };
 use panels::{ForCharts, PanelState};
-use shell::hidden_marks_input;
+use shell::{PlainInputOutcome, hidden_marks_input};
 use winit::dpi::PhysicalSize;
 
+use crate::keymap::{PrimaryModifier, ReservedAction, ReservedChords};
 use crate::theme::saved::ThemeLayer;
 use crate::{DesktopError, Host, StackError, Subject, ThemeStack};
 
@@ -199,6 +200,12 @@ pub struct Windows {
     stack: Option<ThemeStack>,
     /// Actions the shell asked the app to perform during host calls, until the app takes them.
     effects: Vec<ShellEffect>,
+    /// Chords the host intercepts before any shell receives key input (ADR 0064).
+    reserved_chords: ReservedChords,
+    /// Primary modifier used when resolving [`reserved_chords`](Self::reserved_chords).
+    primary: PrimaryModifier,
+    /// Shell generation temporarily hidden behind the plain-window escape hatch, if active.
+    escape_generation: Option<u64>,
 }
 
 /// An active drag of one of a window's chart dividers, recorded as one app edit on release.
@@ -528,10 +535,36 @@ impl Windows {
             symbols: bus.listen(SymbolChange::TOPIC),
             stack: None,
             effects: Vec::new(),
+            reserved_chords: ReservedChords::default(),
+            primary: PrimaryModifier::of_this_platform(),
+            escape_generation: None,
         }
     }
 
-    /// Takes the [`ShellEffect`]s recorded by shell host calls since the last call, in order.
+    /// Sets the host-reserved chords intercepted before any shell sees key input (ADR 0064).
+    pub fn set_reserved_chords(&mut self, chords: ReservedChords) {
+        self.reserved_chords = chords;
+    }
+
+    /// The host-reserved chords currently configured.
+    #[must_use]
+    pub const fn reserved_chords(&self) -> &ReservedChords {
+        &self.reserved_chords
+    }
+
+    /// Replaces the chord that opens the plain window with its `Shells` menu open (default
+    /// `Ctrl+Shift+F12`, ADR 0064).
+    pub fn set_shell_chord(&mut self, chord: Chord) {
+        self.reserved_chords.shells = chord;
+    }
+
+    /// Sets the primary modifier used when resolving `primary` in host-reserved chords.
+    pub fn set_primary_modifier(&mut self, primary: PrimaryModifier) {
+        self.primary = primary;
+    }
+
+    /// Takes the [`ShellEffect`]s recorded by shell host calls, the plain window, or
+    /// host-reserved chords since the last call, in order.
     pub fn take_shell_effects(&mut self) -> Vec<ShellEffect> {
         std::mem::take(&mut self.effects)
     }
@@ -549,6 +582,9 @@ impl Windows {
             bus,
             stack: None,
             effects: Vec::new(),
+            reserved_chords: ReservedChords::default(),
+            primary: PrimaryModifier::of_this_platform(),
+            escape_generation: None,
         }
     }
 
@@ -1267,15 +1303,17 @@ impl Windows {
     /// again and whether a chart or a panel used it. Other windows may have changed too, once
     /// the bus delivers the crosshair this publishes and [`receive`](Self::receive) applies it.
     ///
-    /// Panels get it first (ADR 0063): a pointer event goes to the panel that captured the
-    /// pointer with a press, else to the focused panel's popover if it holds the point, else to
-    /// the topmost [placed](Self::place) panel under it, and the panel or chart it left gets
+    /// Host-reserved chords ([`set_reserved_chords`](Self::set_reserved_chords)), the plain
+    /// window's host bar / open dropdown, the title-bar `Shells` entry, and hidden privileged
+    /// panel marks are intercepted first, before any shell, panel or chart sees the event
+    /// (ADR 0064). Panels and any running shell get remaining input next (ADR 0063): a pointer
+    /// event goes to what captured the pointer with a press, else to the focused panel's popover
+    /// if it holds the point, else to the topmost item under it, and what it left gets
     /// [`PointerAction::Left`]. A press moves the window's keyboard to the panel or the chart it
     /// lands on, which closes a popover elsewhere. A press on a failed panel's notice restarts
-    /// or closes the panel. A key goes to the panel with the keyboard, if one has it, and to the
-    /// focused chart otherwise. The app checks the chords it reserves before calling this, and
-    /// runs the [`Keymap`](crate::Keymap) for a key nothing used, so a text field gets the
-    /// letters a command is bound to.
+    /// or closes the panel. A key goes to the shell or panel with the keyboard, if one has it,
+    /// and to the focused chart otherwise; the app runs the [`Keymap`](crate::Keymap) for a key
+    /// nothing used, so a text field gets the letters a command is bound to.
     ///
     /// A panel's answer may wake its node, which runs at the next step.
     ///
@@ -1289,19 +1327,32 @@ impl Windows {
         input: &Input,
         size: PhysicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
-        if let Some(routed) = self.intercept_hidden_marks(key, input) {
+        self.sync_shell_state(host, None);
+        if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
+            return Ok(routed);
+        }
+        let bar_left_redraw = match self.intercept_plain_input(host, (key, size), input) {
+            PlainInputOutcome::Handled(routed) => return Ok(routed),
+            PlainInputOutcome::PassThrough { redraw } => redraw,
+        };
+        if let Some(mut routed) = self.intercept_hidden_marks(key, input) {
+            routed.redraw |= bar_left_redraw;
             return Ok(routed);
         }
         if let Input::Pointer(event) = input
-            && let Some(routed) = self.active_divider_input(host, (key, size), event)
+            && let Some(mut routed) = self.active_divider_input(host, (key, size), event)
         {
+            routed.redraw |= bar_left_redraw;
             return Ok(routed);
         }
         let was_captured = self
             .open
             .get(&key)
             .is_some_and(|window| window.panel_state.captured.is_some());
-        let mut routed = Routed::default();
+        let mut routed = Routed {
+            redraw: bar_left_redraw,
+            ..Routed::default()
+        };
         let (to_charts, taken) = match self.route_to_panel(host, (key, size), input, &mut routed) {
             ForCharts::Nothing => return Ok(routed),
             ForCharts::Leave(event) => (Input::Pointer(event), true),
@@ -1316,6 +1367,46 @@ impl Windows {
         }
         self.charts_input(host.graph(), (key, size), (&to_charts, taken), &mut routed)?;
         Ok(routed)
+    }
+
+    /// Intercepts host-reserved chords (save, settings, panic, shell escape hatch) before any
+    /// shell, panel or chart receives key input (ADR 0064).
+    fn intercept_reserved_chord(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        input: &Input,
+    ) -> Option<Routed> {
+        let Input::Key(event) = input else {
+            return None;
+        };
+        let action = self.reserved_chords.matches(event, self.primary)?;
+        match action {
+            ReservedAction::Shells => {
+                if !host.uses_shells() {
+                    return None;
+                }
+                let redraw = event.state == KeyState::Pressed && self.open_shells_menu(host, key);
+                Some(Routed {
+                    redraw,
+                    used: true,
+                    paste: false,
+                })
+            }
+            ReservedAction::Save | ReservedAction::Settings | ReservedAction::Panic => {
+                if event.state == KeyState::Pressed {
+                    self.effects.push(ShellEffect::Reserved {
+                        window: key,
+                        action,
+                    });
+                }
+                Some(Routed {
+                    redraw: false,
+                    used: true,
+                    paste: false,
+                })
+            }
+        }
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or
@@ -1628,7 +1719,7 @@ impl Windows {
 
     /// Publishes the crosshair of the chart `chart` in the window `key`, if it's in a link
     /// group, after the window's own linked charts followed it.
-    fn share_crosshair(&self, key: WindowKey, chart: ChartId, time: Option<Timestamp>) {
+    pub(super) fn share_crosshair(&self, key: WindowKey, chart: ChartId, time: Option<Timestamp>) {
         let link = self
             .open
             .get(&key)
@@ -2081,7 +2172,7 @@ fn finish_divider_drag(window: &ChartWindow, key: WindowKey, drag: DividerDrag) 
 }
 
 /// Sends [`PointerAction::Left`] to any hovered chart in `window` and clears its crosshair.
-fn clear_hovered_chart(
+pub(super) fn clear_hovered_chart(
     window: &mut ChartWindow,
     graph: &Graph,
     event: &PointerEvent,

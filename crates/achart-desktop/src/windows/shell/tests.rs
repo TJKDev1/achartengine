@@ -275,15 +275,24 @@ fn paste_chord_on(primary: PrimaryModifier) -> Input {
     })
 }
 
-/// Each text `commands` draw, inside clips too, with its origin.
+/// Each text `commands` draw, inside clips too, with its origin in window pixels.
 fn labels(commands: &[Command]) -> Vec<(String, Point)> {
+    labels_at(commands, Point::new(0.0, 0.0))
+}
+
+fn labels_at(commands: &[Command], base: Point) -> Vec<(String, Point)> {
     commands
         .iter()
         .flat_map(|command| match command {
             Command::Text {
                 content, origin, ..
-            } => vec![(content.clone(), *origin)],
-            Command::Clip { commands, .. } => labels(commands),
+            } => vec![(
+                content.clone(),
+                Point::new(base.x + origin.x, base.y + origin.y),
+            )],
+            Command::Clip {
+                offset, commands, ..
+            } => labels_at(commands, Point::new(base.x + offset.x, base.y + offset.y)),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -752,15 +761,33 @@ fn the_title_bar_moves_the_window_where_the_shell_claims_no_region() {
     let commands = app.draw(key);
     let content = rect(0.0, 30.0, 800.0, 370.0);
     let bar = bar(&app.theme);
-    let clips: Vec<Rect> = commands.iter().map(|command| clip(command).1).collect();
+    let shells_btn = app.windows.title_bar_shells_rect(key).unwrap();
+    assert!(
+        shells_btn.x >= title_bar.x + title_bar.width,
+        "host title-bar Shells entry sits outside the shell's title bar: {shells_btn:?}"
+    );
+    let clips: Vec<(Point, Rect)> = commands
+        .iter()
+        .map(|command| {
+            let (offset, local, _) = clip(command);
+            (offset, local)
+        })
+        .collect();
     assert_eq!(
         clips,
         vec![
-            content,
-            title_bar,
-            rect(0.0, 30.0 + bar, 800.0, 370.0 - bar)
+            (Point::new(0.0, 0.0), content),
+            (Point::new(0.0, 0.0), title_bar),
+            (
+                Point::new(0.0, 0.0),
+                rect(0.0, 30.0 + bar, 800.0, 370.0 - bar)
+            ),
+            (
+                Point::new(shells_btn.x, shells_btn.y),
+                rect(0.0, 0.0, shells_btn.width, shells_btn.height),
+            ),
         ],
-        "the bar in the content and the title bar, then the charts"
+        "the bar in the content and the title bar, then the charts, then the host Shells entry"
     );
     let _pressed = app.input(key, &press(400.0, 10.0));
     assert!(app.windows.take_title_bar_press(key));
@@ -991,7 +1018,19 @@ fn a_shell_that_fails_leaves_each_window_to_its_placement() {
         let (graph, series) = app.host.draw_parts();
         app.windows.draw(graph, series, key, SIZE).unwrap()
     };
-    assert_eq!(commands, charts, "the charts fill the window");
+    assert_eq!(
+        &commands[..charts.len()],
+        charts.as_slice(),
+        "the charts fill the content area below the host bar"
+    );
+    let labels = texts(&commands);
+    assert!(labels.contains(&"Charts".to_owned()), "{labels:?}");
+    assert!(
+        labels.contains(&format!("{SHELL} stopped")),
+        "names the failed shell: {labels:?}"
+    );
+    assert!(labels.contains(&"Restart".to_owned()), "{labels:?}");
+    assert!(labels.contains(&"Reset layout".to_owned()), "{labels:?}");
     assert_eq!(app.windows.text_area(&app.host, key), None);
     let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
     assert_ne!(
@@ -999,8 +1038,12 @@ fn a_shell_that_fails_leaves_each_window_to_its_placement() {
         KeyboardTarget::Shell,
         "the charts took its keys"
     );
-    let _pressed = app.input(key, &press(600.0, 10.0));
-    assert_eq!(app.focus(key), Some(right), "the charts take the pointer");
+    let _pressed = app.input(key, &press(600.0, 200.0));
+    assert_eq!(
+        app.focus(key),
+        Some(right),
+        "the charts below the bar take the pointer"
+    );
     assert!(!app.host.shell_command(window, "split"));
 }
 
@@ -1370,11 +1413,11 @@ fn a_shell_that_fails_in_one_window_fails_in_every_window() {
         None,
         "failing in one window clears every other window at once"
     );
-    let _pressed = app.input(key, &press(600.0, 10.0));
+    let _pressed = app.input(key, &press(600.0, 200.0));
     assert_eq!(
         app.focus(key),
         Some(right),
-        "the charts take the press the shell captured and its bar held"
+        "the charts below the host bar take the press after the shell failed"
     );
     let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
     assert_eq!(view.keyboard, KeyboardTarget::Chart(right));
@@ -1423,18 +1466,26 @@ fn a_shell_that_fails_clears_its_title_bar_press_cursor_and_touch_captures() {
     app.draw(other);
     assert!(!app.windows.take_title_bar_press(third));
     assert_eq!(app.windows.cursor(third), Cursor::Arrow);
+    app.draw(third);
     app.inputs(node);
+    // Switching to plain-window mode clears stale touches and shows the Charts tab until the
+    // panel's tab is selected.
     let _finger_1 = app.input(third, &touch(TouchPhase::Started, 1, 700.0, 200.0));
     assert_eq!(
         app.inputs(node),
-        1,
-        "the shell's touch capture ended, so the finger lands on the panel"
+        0,
+        "Charts tab is active in the plain window"
     );
-    let _finger_2 = app.input(third, &touch(TouchPhase::Moved, 2, 100.0, 200.0));
+    let panel_tab = app.label(third, "Clicks");
+    let _pick_panel = app.input(third, &press(panel_tab.x, panel_tab.y));
+    let _release_panel = app.input(third, &release(panel_tab.x, panel_tab.y));
+    app.draw(third);
+    app.inputs(node);
+    let _finger_2 = app.input(third, &touch(TouchPhase::Started, 2, 100.0, 200.0));
     assert_eq!(
         app.inputs(node),
         1,
-        "a panel's own touch capture stays when the shell fails"
+        "the panel tab receives touch input across the content area"
     );
 }
 
@@ -1621,3 +1672,5 @@ fn a_panel_and_the_charts_stay_in_the_content_and_title_bar_areas() {
 mod calls;
 mod dividers;
 mod hidden;
+mod plain;
+mod swap;

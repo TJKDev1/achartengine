@@ -21,7 +21,8 @@ use achart_view::{Area, Span};
 use winit::dpi::PhysicalSize;
 
 use super::shell::{
-    Arranged, ContextPress, HiddenMarks, ShellSend, ShellState, Target, is_paste, send_to_shell,
+    Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellSend, ShellState, Target,
+    is_paste, send_to_shell,
 };
 use super::{ChartWindow, WindowError, WindowKey, Windows, end_divider_drag, holds_nothing};
 use crate::host::{PanelFrame, PanelTheme};
@@ -80,11 +81,11 @@ pub(super) struct PanelState {
     /// draws and takes text as a panel without it until the window has the keyboard again.
     pub(super) inactive: bool,
     /// The panel under the pointer.
-    pointer: Option<NodeId>,
+    pub(super) pointer: Option<NodeId>,
     /// What a press captured the pointer for, until the release.
     pub(super) captured: Option<Captor>,
     /// What each finger touching the window captured, from its start to its end.
-    touches: BTreeMap<u64, Captor>,
+    pub(super) touches: BTreeMap<u64, Captor>,
     /// The cursor the pointer shows.
     pub(super) cursor: Cursor,
     /// Where each failed panel's notice put its buttons at the last draw, in its pixels.
@@ -97,6 +98,8 @@ pub(super) struct PanelState {
     pub(super) shell: ShellState,
     /// Host-drawn title-bar marks and dropdown list for hidden privileged panels (ADR 0064).
     pub(super) hidden_marks: HiddenMarks,
+    /// Host-drawn plain window bar, active tab and title-bar `Shells` entry (ADR 0064).
+    pub(super) plain: PlainState,
 }
 
 /// The Theme a window sends its panels, and the theme and measurer it was made from.
@@ -156,6 +159,7 @@ impl PanelState {
         }
         self.notices.retain(|node, _| panels.contains(node));
         self.hidden_marks.keep(panels);
+        self.plain.keep(panels);
     }
 }
 
@@ -190,9 +194,25 @@ impl PanelState {
     }
 
     /// Whether the shell `running`, as [`Host::running_shell`] gives it, has the window's
-    /// keyboard: one that failed or was replaced since it took it has nothing.
+    /// keyboard: one that failed, was replaced or is hidden behind the plain window has nothing.
     pub(super) fn shell_keys(&self, running: Option<u64>) -> bool {
-        self.shell.keys && self.shell.generation == running
+        !self.plain.is_active() && self.shell.keys && self.shell.generation == running
+    }
+
+    /// Transitions the window into or out of plain-window mode, clearing transient captures and
+    /// hover state when the mode changes.
+    pub(super) fn follow_plain(&mut self, plain_active: bool) -> bool {
+        if !self.plain.follow(plain_active) {
+            return false;
+        }
+        self.captured = None;
+        self.touches.clear();
+        self.pointer = None;
+        self.shell.pointer = false;
+        self.shell.title_bar_press = false;
+        self.cursor = Cursor::Arrow;
+        self.hidden_marks.clear();
+        true
     }
 
     /// Forgets the shell's items and its part of the pointer and the keyboard, with what it
@@ -207,6 +227,8 @@ impl PanelState {
             self.cursor = Cursor::Arrow;
         }
         self.shell.forget(running);
+        self.hidden_marks.clear();
+        self.plain.close_dropdown();
         if self.captured == Some(Captor::Shell) {
             self.captured = None;
         }
@@ -229,12 +251,25 @@ impl ChartWindow {
     }
 
     /// Where the window shows its charts in a window of `size`: the area, and the chart shown
-    /// alone there, or `None` for the whole layout. `None` if the shell's items hide them.
+    /// alone there, or `None` for the whole layout. `None` if the shell's items or a plain-window
+    /// panel tab hide them.
     pub(super) fn charts_shown(&self, size: PhysicalSize<u32>) -> Option<(Area, Option<ChartId>)> {
         let area = |rect: Rect| Area {
             x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
             y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
         };
+        if self.panel_state.plain.is_active() {
+            return match self.panel_state.plain.tab() {
+                PlainTab::Charts => {
+                    let rect = self
+                        .panel_state
+                        .plain
+                        .content_rect(size, self.panel_state.shell.title_bar);
+                    has_area(rect).then(|| (area(rect), None))
+                }
+                PlainTab::Panel(_) => None,
+            };
+        }
         if let Some(arranged) = self.arranged() {
             let (rect, alone) = arranged.charts().filter(|&(rect, _)| has_area(rect))?;
             return Some((area(rect), alone));
@@ -245,9 +280,12 @@ impl ChartWindow {
         })
     }
 
-    /// The panels the window shows, bottom first: those the shell's items or the placement
-    /// place that it owns, with an area.
+    /// The panels the window shows, bottom first: the active panel tab in plain-window mode, or
+    /// those the shell's items or the placement place that it owns, with an area.
     pub(super) fn shown_panels(&self) -> Vec<PlacedPanel> {
+        if self.panel_state.plain.is_active() {
+            return self.panel_state.plain.shown_panel(&self.panels);
+        }
         let placed = match self.arranged() {
             Some(arranged) => arranged.panels(&self.panels),
             None => self.panel_state.placement.panels.clone(),
@@ -284,7 +322,7 @@ impl Windows {
         key: WindowKey,
         placement: Placement,
     ) -> Result<(), WindowError> {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let window = self
             .open
             .get_mut(&key)
@@ -296,7 +334,7 @@ impl Windows {
             && !is_shown(&shown, focus)
         {
             move_focus(host, WindowId(key.0), &mut window.panel_state, None);
-            self.sync_shell(host.running_shell(), None);
+            self.sync_shell_state(host, None);
         }
         Ok(())
     }
@@ -312,7 +350,7 @@ impl Windows {
         } else if self.focused == Some(key) {
             self.focused = None;
         }
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
@@ -321,6 +359,7 @@ impl Windows {
             ended_drag = end_divider_drag(window, key, host.graph_mut());
             window.panel_state.captured = None;
             window.panel_state.cursor = Cursor::Arrow;
+            window.panel_state.plain.close_dropdown();
         }
         let state = &mut window.panel_state;
         if state.inactive != focused {
@@ -332,9 +371,9 @@ impl Windows {
         } else {
             TextEvent::FocusLost
         };
-        if state.shell.keys {
+        if !state.plain.is_active() && state.shell.keys {
             let _sent = send_to_shell(host, key, Event::Text(event), None);
-            self.sync_shell(host.running_shell(), None);
+            self.sync_shell_state(host, None);
             return true;
         }
         let Some(node) = state.focus else {
@@ -443,7 +482,7 @@ impl Windows {
         key: WindowKey,
         node: Option<NodeId>,
     ) -> Result<bool, WindowError> {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let window = self
             .open
             .get_mut(&key)
@@ -454,7 +493,7 @@ impl Windows {
             return Err(WindowError::NoSuchPanel(node));
         }
         let moved = move_focus(host, WindowId(key.0), &mut window.panel_state, node);
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         Ok(moved)
     }
 
@@ -462,12 +501,12 @@ impl Windows {
     /// `key`'s keyboard, in place of the keys it typed (ADR 0009). Nothing uses it if neither
     /// the shell nor a shown panel has the keyboard.
     pub fn text(&mut self, host: &mut Host, key: WindowKey, event: TextEvent) -> Routed {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let mut routed = Routed::default();
         let shell_keys = self
             .open
             .get(&key)
-            .is_some_and(|window| window.panel_state.shell.keys);
+            .is_some_and(|window| window.panel_state.shell_keys(host.running_shell()));
         if shell_keys {
             let send = ShellSend {
                 event: Event::Text(event),
@@ -475,12 +514,19 @@ impl Windows {
                 pointing: false,
             };
             self.send_shell(host, key, send, &mut routed);
-            self.sync_shell(host.running_shell(), None);
+            self.sync_shell_state(host, None);
             return routed;
         }
         let Some(window) = self.open.get_mut(&key) else {
             return routed;
         };
+        if window.panel_state.plain.blocks_panel_text() {
+            return Routed {
+                redraw: false,
+                used: true,
+                paste: false,
+            };
+        }
         let shown = window.shown_panels();
         let focused = window.panel_state.focus;
         if let Some(node) = focused.filter(|&node| is_shown(&shown, node))
@@ -510,6 +556,9 @@ impl Windows {
         let window = self.open.get(&key)?;
         if window.panel_state.shell_keys(host.running_shell()) {
             return self.shell_text_area(key);
+        }
+        if window.panel_state.plain.blocks_panel_text() {
+            return None;
         }
         let node = window.panel_state.focus?;
         if !window.panel_state.has_keyboard(node) {
@@ -602,7 +651,7 @@ impl Windows {
         input: &Input,
         routed: &mut Routed,
     ) -> ForCharts {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let (for_charts, pressed, shell_send) = {
             let Some(window) = self.open.get_mut(&key) else {
                 return ForCharts::Nothing;
@@ -657,7 +706,7 @@ impl Windows {
                 }
             }
         }
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         for_charts
     }
 }
@@ -824,7 +873,7 @@ impl Routing<'_> {
     /// charts otherwise. The paste chord while the shell has a focused `text_field` asks the
     /// app for the clipboard instead.
     fn key(&mut self, input: &Input, text_field: bool) -> ForCharts {
-        if self.state.shell.keys {
+        if !self.state.plain.is_active() && self.state.shell.keys {
             if text_field && is_paste(input) {
                 self.routed.paste = true;
                 self.routed.used = true;

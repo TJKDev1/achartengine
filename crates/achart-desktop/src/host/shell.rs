@@ -28,7 +28,74 @@ use super::panel::{PanelTheme, ViewWatch};
 use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner};
+use crate::shell::{ShellChoice, ShellContext};
 use crate::windows::{Windows, act_shell_call};
+
+/// A freshly instantiated shell and its optional desktop bridge.
+type PreparedShell = (WasmShell, Option<Rc<RefCell<ShellBridge>>>);
+
+/// The host's shell slot (ADR 0064).
+#[derive(Debug, Default)]
+pub(crate) enum ShellSlot {
+    /// The app has not enabled shells: plain window without the host bar (`Placement` mode).
+    #[default]
+    Unused,
+    /// The user chose `"None"` (or the app stopped the shell): plain window with the host bar
+    /// and no failure notice.
+    None,
+    /// A shell plugin was started (may be running or failed).
+    Active(Box<HostedShell>),
+}
+
+impl ShellSlot {
+    pub(crate) fn as_ref(&self) -> Option<&HostedShell> {
+        match self {
+            Self::Active(hosted) => Some(hosted),
+            Self::Unused | Self::None => None,
+        }
+    }
+
+    pub(crate) fn as_mut(&mut self) -> Option<&mut HostedShell> {
+        match self {
+            Self::Active(hosted) => Some(hosted),
+            Self::Unused | Self::None => None,
+        }
+    }
+}
+
+/// Which plain-window host bar to draw, if any (ADR 0064).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlainBarMode<'a> {
+    /// User picked `"None"`: tabs and `Shells`, no failure notice.
+    None,
+    /// Shell failed: tabs, notice naming the shell, `Restart`, `Reset layout`, and `Shells`.
+    Failed(&'a str),
+    /// Shell is running, user opened the escape hatch: tabs, `Return`, and `Shells` open.
+    Escape(&'a str),
+}
+
+/// Parameters for starting a prepared shell instance.
+struct ShellLaunch<'a> {
+    plugin: &'a str,
+    state: Option<Vec<u8>>,
+    theme: &'a PanelTheme,
+    installed: Option<&'a Installed>,
+    actions: Option<Rc<RefCell<dyn ShellActions>>>,
+}
+
+/// Environment needed to start or swap a shell: its theme, installed list and host actions.
+struct ShellEnv {
+    theme: PanelTheme,
+    installed: Option<Installed>,
+    actions: Option<Rc<RefCell<dyn ShellActions>>>,
+}
+
+/// Whether relaunching the active shell restores its saved state or starts fresh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RelaunchState {
+    Saved,
+    Reset,
+}
 
 /// The running shell's `PluginShell` type.
 pub(crate) type WasmShell = PluginShell<WasmtimePlugin<HostServices>>;
@@ -114,9 +181,6 @@ pub(crate) struct HostedShell {
     /// Each window's last View and its answer. A Theme, an Installed, a command and an Input
     /// answered with redraw empty it, since one instance arranges every window.
     views: BTreeMap<WindowId, CachedView>,
-    /// Moves on with each answer to a View, so a window resolves its items again only when they
-    /// changed. A shell started later goes on from the last one's, so no two Views share one.
-    version: u64,
     /// Counts the shells started, so a window knows when the shell it kept items and input of
     /// was replaced.
     generation: u64,
@@ -174,9 +238,10 @@ impl Host {
     /// or one of its commands. [`ShellActions`] lists what custom `actions` must refuse itself.
     ///
     /// A shell that fails, here or later, stays the app's shell until another starts, and
-    /// [`shell_failure`](Self::shell_failure) says why; [`Windows`](crate::Windows) then lays
-    /// out each window as it would without a shell. Starting a shell again, the same or
-    /// another, makes each window forget the items and input of the one before.
+    /// [`shell_failure`](Self::shell_failure) says why; [`Windows`](crate::Windows) then draws
+    /// the plain window with its host bar. Starting a shell again, the same or another, makes
+    /// each window forget the items and input of the one before. When `state` is `Some`, it is
+    /// also stored in the session's shell-state map so restarting the shell uses it.
     ///
     /// Each View stops after 16 ms, besides its fuel, once the app has called
     /// [`watch_views`](Self::watch_views), as [`run_windows`](crate::run_windows) does.
@@ -193,6 +258,239 @@ impl Host {
         theme: &Theme,
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
     ) -> Result<(), DesktopError> {
+        let prepared = self.prepare_shell_instance(plugin, actions.clone())?;
+        if let Some(bytes) = state.as_ref() {
+            self.shell_states.insert(plugin.to_owned(), bytes.clone());
+        }
+        let panel_theme = PanelTheme::of(theme, self.measure_generation());
+        self.start_prepared(
+            prepared,
+            ShellLaunch {
+                plugin,
+                state,
+                theme: &panel_theme,
+                installed: None,
+                actions,
+            },
+        );
+        Ok(())
+    }
+
+    /// Switches to `choice`: asks any running shell for Save and stores the answer in the
+    /// session's shell-state map (keeping the previous state if Save fails or traps), stops the
+    /// old shell, and starts the chosen shell with its state from the map (or `None`), sending
+    /// Theme and Installed (ADR 0064).
+    ///
+    /// Picking [`ShellChoice::None`] stops any running shell and enters plain-window mode with
+    /// the host bar and no failure notice.
+    ///
+    /// # Errors
+    ///
+    /// [`DesktopError::UnknownPlugin`], [`DesktopError::NotAShell`] or [`DesktopError::Plugin`]
+    /// if the chosen shell isn't loaded, has no shell role or can't be instantiated. The shell
+    /// that ran before keeps running then.
+    pub fn swap_shell(
+        &mut self,
+        choice: &ShellChoice,
+        context: &ShellContext<'_>,
+    ) -> Result<(), DesktopError> {
+        let env = self.env_from_context(context);
+        self.swap_shell_with(choice, env)
+    }
+
+    /// Saves any running shell's state into the session map, stops it, and enters plain-window
+    /// mode with the host bar and no failure notice (ADR 0064).
+    pub fn stop_shell(&mut self) {
+        let _saved = self.save_shell_state();
+        self.shell = ShellSlot::None;
+    }
+
+    /// Restarts the active shell (failed or running) with its last saved state from the session
+    /// map, sending Theme and Installed (ADR 0064). Returns `false` if no shell is active.
+    ///
+    /// # Errors
+    ///
+    /// As [`start_shell`](Self::start_shell).
+    pub fn restart_shell(&mut self, context: &ShellContext<'_>) -> Result<bool, DesktopError> {
+        self.relaunch_shell(context, RelaunchState::Saved)
+    }
+
+    /// Restarts the active shell with no saved state (`None`), leaving its old state untouched
+    /// in the session map until the next save (ADR 0064). Returns `false` if no shell is active.
+    ///
+    /// # Errors
+    ///
+    /// As [`start_shell`](Self::start_shell).
+    pub fn reset_shell_layout(&mut self, context: &ShellContext<'_>) -> Result<bool, DesktopError> {
+        self.relaunch_shell(context, RelaunchState::Reset)
+    }
+
+    /// Asks the running shell for Save and stores the returned bytes in the session map under
+    /// its plugin id (ADR 0064, #309). If no shell is running, or Save errors, traps, runs out
+    /// of fuel or exceeds the state size limit, the previous state in the map stays untouched
+    /// and this returns `false`.
+    pub fn save_shell_state(&mut self) -> bool {
+        let ShellSlot::Active(hosted) = &mut self.shell else {
+            return false;
+        };
+        if hosted.failed.is_some() {
+            return false;
+        }
+        let Some(shell) = hosted.shell.as_mut() else {
+            return false;
+        };
+        let result = shell.save();
+        hosted.failed = shell.failed().cloned();
+        let Ok(bytes) = result else {
+            return false;
+        };
+        let plugin = hosted.plugin.clone();
+        self.shell_states.insert(plugin, bytes);
+        true
+    }
+
+    /// Loaded plugins that carry the shell role, in byte order.
+    #[must_use]
+    pub fn installed_shells(&self) -> Vec<String> {
+        self.plugins
+            .iter()
+            .filter(|(_, loaded)| loaded.manifest.roles.contains(&Role::Shell))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// The session's saved shell states, by plugin id (#309, ADR 0064).
+    #[must_use]
+    pub fn shell_states(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.shell_states
+    }
+
+    /// The session's saved state for `plugin`, if any.
+    #[must_use]
+    pub fn shell_state(&self, plugin: &str) -> Option<&[u8]> {
+        self.shell_states.get(plugin).map(Vec::as_slice)
+    }
+
+    /// Replaces the session's saved shell-state map, as when opening a workspace (#309).
+    pub fn set_shell_states(&mut self, states: BTreeMap<String, Vec<u8>>) {
+        self.shell_states = states;
+    }
+
+    /// Sets or removes `plugin`'s saved state in the session map (#309).
+    pub fn set_shell_state(&mut self, plugin: impl Into<String>, state: Option<Vec<u8>>) {
+        let plugin = plugin.into();
+        match state {
+            Some(bytes) => {
+                self.shell_states.insert(plugin, bytes);
+            }
+            None => {
+                self.shell_states.remove(&plugin);
+            }
+        }
+    }
+
+    /// The current shell choice: [`ShellChoice::Plugin`] when a shell is active (running or
+    /// failed), or [`ShellChoice::None`] otherwise.
+    #[must_use]
+    pub fn shell_choice(&self) -> ShellChoice {
+        match &self.shell {
+            ShellSlot::Active(hosted) => ShellChoice::Plugin(hosted.plugin.clone()),
+            ShellSlot::Unused | ShellSlot::None => ShellChoice::None,
+        }
+    }
+
+    /// Whether the app has enabled shell management (by starting, swapping or stopping a shell).
+    /// Apps that never touch shells keep the plain window without the host bar (ADR 0064).
+    #[must_use]
+    pub const fn uses_shells(&self) -> bool {
+        !matches!(self.shell, ShellSlot::Unused)
+    }
+
+    fn env_from_context(&self, context: &ShellContext<'_>) -> ShellEnv {
+        ShellEnv {
+            theme: PanelTheme::of(context.theme, self.measure_generation()),
+            installed: Some(self.installed(context.app, context.keymap, context.reserved)),
+            actions: context.actions.clone(),
+        }
+    }
+
+    fn cached_shell_env(&self) -> ShellEnv {
+        ShellEnv {
+            theme: self.cached_shell_theme(),
+            installed: self.last_shell_installed.clone(),
+            actions: self.last_shell_actions.clone(),
+        }
+    }
+
+    fn swap_shell_with(&mut self, choice: &ShellChoice, env: ShellEnv) -> Result<(), DesktopError> {
+        match choice {
+            ShellChoice::None => {
+                self.stop_shell();
+                self.last_shell_theme = Some(env.theme);
+                if let Some(installed) = env.installed {
+                    self.last_shell_installed = Some(installed);
+                }
+                self.last_shell_actions = env.actions;
+                Ok(())
+            }
+            ShellChoice::Plugin(plugin) => {
+                let prepared = self.prepare_shell_instance(plugin, env.actions.clone())?;
+                let _saved = self.save_shell_state();
+                let state = self.shell_states.get(plugin).cloned();
+                self.start_prepared(
+                    prepared,
+                    ShellLaunch {
+                        plugin,
+                        state,
+                        theme: &env.theme,
+                        installed: env.installed.as_ref(),
+                        actions: env.actions,
+                    },
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn relaunch_shell(
+        &mut self,
+        context: &ShellContext<'_>,
+        mode: RelaunchState,
+    ) -> Result<bool, DesktopError> {
+        if self.shell.as_ref().is_none() {
+            return Ok(false);
+        }
+        let env = self.env_from_context(context);
+        self.relaunch_with(mode, env)
+    }
+
+    fn relaunch_with(&mut self, mode: RelaunchState, env: ShellEnv) -> Result<bool, DesktopError> {
+        let Some(plugin) = self.shell.as_ref().map(|hosted| hosted.plugin.clone()) else {
+            return Ok(false);
+        };
+        let prepared = self.prepare_shell_instance(&plugin, env.actions.clone())?;
+        let state = match mode {
+            RelaunchState::Saved => self.shell_states.get(&plugin).cloned(),
+            RelaunchState::Reset => None,
+        };
+        self.start_prepared(
+            prepared,
+            ShellLaunch {
+                plugin: &plugin,
+                state,
+                theme: &env.theme,
+                installed: env.installed.as_ref(),
+                actions: env.actions,
+            },
+        );
+        Ok(true)
+    }
+
+    fn prepare_shell_instance(
+        &self,
+        plugin: &str,
+        actions: Option<Rc<RefCell<dyn ShellActions>>>,
+    ) -> Result<PreparedShell, DesktopError> {
         let loaded = self
             .plugins
             .get(plugin)
@@ -208,40 +506,90 @@ impl Host {
             deadline_ticks: None,
         };
         let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let (version, generation) = self
-            .shell
-            .as_ref()
-            .map_or((0, 0), |old| (old.version, old.generation));
+        Ok((PluginShell::new(instance, link, FUEL_PER_REQUEST), bridge))
+    }
+
+    fn start_prepared(&mut self, (shell, bridge): PreparedShell, launch: ShellLaunch<'_>) {
+        self.shell_generation = self.shell_generation.wrapping_add(1);
         let mut hosted = HostedShell {
-            shell: Some(PluginShell::new(instance, link, FUEL_PER_REQUEST)),
+            shell: Some(shell),
             failed: None,
             bridge,
             pending_focus: Vec::new(),
             pending_command: None,
             in_command: false,
-            plugin: plugin.to_owned(),
+            plugin: launch.plugin.to_owned(),
             themed: None,
             installed: None,
             watched: false,
             views: BTreeMap::new(),
-            version,
-            generation: generation.wrapping_add(1),
+            generation: self.shell_generation,
             #[cfg(test)]
             sent: Vec::new(),
         };
-        // A failed Start leaves the shell failed, which `shell_failure` reports.
         if let Some(shell) = hosted.shell.as_mut() {
-            let started = shell.start(state).is_ok();
+            let _started = shell.start(launch.state);
             hosted.failed = shell.failed().cloned();
-            if started {
-                send_theme(
-                    &mut hosted,
-                    &PanelTheme::of(theme, self.measure_generation()),
-                );
+            if hosted.failed.is_none() {
+                send_theme(&mut hosted, launch.theme);
+            }
+            if hosted.failed.is_none()
+                && let Some(installed) = launch.installed
+            {
+                send_installed(&mut hosted, installed.clone());
             }
         }
-        self.shell = Some(hosted);
-        Ok(())
+        self.last_shell_theme = Some(launch.theme.clone());
+        if let Some(installed) = launch.installed {
+            self.last_shell_installed = Some(installed.clone());
+        }
+        self.last_shell_actions = launch.actions;
+        self.shell = ShellSlot::Active(Box::new(hosted));
+    }
+
+    fn cached_shell_theme(&self) -> PanelTheme {
+        self.last_shell_theme
+            .clone()
+            .unwrap_or_else(|| PanelTheme::of(&Theme::default(), self.measure_generation()))
+    }
+
+    /// Remembers the theme drawn with so plain-window Restart/Reset/Swap sends an up-to-date Theme.
+    pub(crate) fn record_shell_theme(&mut self, theme: &Theme) {
+        self.last_shell_theme = Some(PanelTheme::of(theme, self.measure_generation()));
+    }
+
+    /// Which plain-window host bar mode applies, or `None` when no host bar should be drawn.
+    pub(crate) fn shell_bar_mode(&self, escape: bool) -> Option<PlainBarMode<'_>> {
+        match &self.shell {
+            ShellSlot::Unused => None,
+            ShellSlot::None => Some(PlainBarMode::None),
+            ShellSlot::Active(hosted) => match &hosted.failed {
+                Some(_) => Some(PlainBarMode::Failed(hosted.plugin.as_str())),
+                None if escape => Some(PlainBarMode::Escape(hosted.plugin.as_str())),
+                None => None,
+            },
+        }
+    }
+
+    /// Restarts the active shell from the plain window bar using cached Theme/Installed/Actions.
+    pub(crate) fn restart_shell_in_place(&mut self) -> bool {
+        self.relaunch_in_place(RelaunchState::Saved)
+    }
+
+    /// Resets the active shell's layout (`state = None`) from the plain window bar.
+    pub(crate) fn reset_shell_layout_in_place(&mut self) -> bool {
+        self.relaunch_in_place(RelaunchState::Reset)
+    }
+
+    /// Swaps to `choice` from the plain window bar using cached Theme/Installed/Actions.
+    pub(crate) fn swap_shell_in_place(&mut self, choice: &ShellChoice) -> bool {
+        let env = self.cached_shell_env();
+        self.swap_shell_with(choice, env).is_ok()
+    }
+
+    fn relaunch_in_place(&mut self, mode: RelaunchState) -> bool {
+        let env = self.cached_shell_env();
+        self.relaunch_with(mode, env).unwrap_or(false)
     }
 
     /// Builds [`HostServices`] for the shell `loaded`, wiring either custom `actions` or a fresh
@@ -270,7 +618,8 @@ impl Host {
         }
     }
 
-    /// The id of the app's shell, which may have failed, or `None` if no shell was started.
+    /// The id of the app's shell, which may have failed, or `None` if no shell is active
+    /// (never started, stopped, or switched to [`ShellChoice::None`]).
     #[must_use]
     pub fn shell(&self) -> Option<&str> {
         self.shell.as_ref().map(|hosted| hosted.plugin.as_str())
@@ -278,7 +627,8 @@ impl Host {
 
     /// Why the app's shell failed, if it has: a trap, running out of fuel or past a View's
     /// deadline, an error answer to Start, Theme, Installed or View, or an answer that doesn't
-    /// decode (ADR 0064). Its windows are then laid out as without a shell.
+    /// decode (ADR 0064). Its windows then draw as the plain window with the host bar and
+    /// recovery controls.
     #[must_use]
     pub fn shell_failure(&self) -> Option<&ShellFailure> {
         self.shell.as_ref()?.failed.as_ref()
@@ -296,20 +646,14 @@ impl Host {
     /// no panel and run no command.
     pub fn shell_installed(&mut self, app: &Commands, keymap: &Keymap, reserved: &[&str]) {
         let installed = self.installed(app, keymap, reserved);
+        self.last_shell_installed = Some(installed.clone());
         let Some(hosted) = self.shell.as_mut() else {
             return;
         };
         if hosted.installed.as_ref() == Some(&installed) || hosted.failed.is_some() {
             return;
         }
-        let Some(shell) = hosted.shell.as_mut() else {
-            return;
-        };
-        // An error answer fails the shell, which `shell_failure` reports.
-        let _sent = shell.installed(installed.clone());
-        hosted.failed = shell.failed().cloned();
-        hosted.installed = Some(installed);
-        hosted.invalidate();
+        send_installed(hosted, installed);
     }
 
     /// What Installed tells the shell: each loaded plugin with the panel role, and each command
@@ -419,8 +763,8 @@ impl Host {
 
     /// How many Views the shells have answered, for tests that check when a window asks again.
     #[cfg(test)]
-    pub(crate) fn shell_views(&self) -> u64 {
-        self.shell.as_ref().map_or(0, |hosted| hosted.version)
+    pub(crate) const fn shell_views(&self) -> u64 {
+        self.shell_version
     }
 
     /// The events sent to the shell as Inputs since the last call, for tests of where input
@@ -536,6 +880,7 @@ impl Host {
         theme: &PanelTheme,
         view: WindowView,
     ) -> Option<ShellFrame<'_>> {
+        self.last_shell_theme = Some(theme.clone());
         let watch = self.view_watch.as_ref();
         let hosted = self.shell.as_mut()?;
         if hosted.failed.is_some() {
@@ -543,6 +888,9 @@ impl Host {
         }
         if hosted.themed.as_ref() != Some(theme) {
             send_theme(hosted, theme);
+        }
+        if hosted.failed.is_some() {
+            return None;
         }
         let shell = hosted.shell.as_mut()?;
         if watch.is_some() && !hosted.watched {
@@ -562,8 +910,8 @@ impl Host {
             hosted.failed = shell.failed().cloned();
             // An error answer to a View fails the shell, so there is no last list to keep.
             let viewed = answer.ok()?;
-            hosted.version = hosted.version.wrapping_add(1);
-            let version = hosted.version;
+            self.shell_version = self.shell_version.wrapping_add(1);
+            let version = self.shell_version;
             hosted.views.insert(
                 window,
                 CachedView {
@@ -626,6 +974,18 @@ fn send_theme(hosted: &mut HostedShell, theme: &PanelTheme) {
     let _sent = shell.theme(theme.values().clone());
     hosted.failed = shell.failed().cloned();
     hosted.themed = Some(theme.clone());
+    hosted.invalidate();
+}
+
+/// Sends `hosted` an Installed snapshot, after which every window asks for a View again.
+fn send_installed(hosted: &mut HostedShell, installed: Installed) {
+    let Some(shell) = hosted.shell.as_mut() else {
+        return;
+    };
+    // An error answer fails the shell, which `shell_failure` reports.
+    let _sent = shell.installed(installed.clone());
+    hosted.failed = shell.failed().cloned();
+    hosted.installed = Some(installed);
     hosted.invalidate();
 }
 

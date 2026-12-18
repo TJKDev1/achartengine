@@ -18,13 +18,15 @@ use achart_host::{Invocation, View};
 use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
 
 use super::node_number;
+use crate::keymap::ReservedAction;
+use crate::shell::ShellChoice;
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant};
 
-/// Something the shell asked the app to do, or a chart edit the app may wire series or sources
-/// for, while [`Windows::input`], [`Windows::text`], [`Windows::paste`],
-/// [`Windows::shell_command`] or [`Windows::run_command`] carried out the shell's host calls
-/// (ADR 0064).
+/// Something the app should act on — recorded by a shell's host calls, by the plain window's
+/// `Shells` menu ([`ShellEffect::ShellChanged`]), or by a host-reserved chord
+/// ([`ShellEffect::Reserved`]) — while [`Windows::input`], [`Windows::text`], [`Windows::paste`],
+/// [`Windows::shell_command`] or [`Windows::run_command`] ran (ADR 0064).
 ///
 /// The app takes them with [`Windows::take_shell_effects`] after each call.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +85,17 @@ pub enum ShellEffect {
     PluginManager,
     /// The shell asked to open the host's install flow (`Install`), with no arguments.
     Install,
+    /// The user changed the shell setting from the plain window's `Shells` menu (ADR 0064).
+    /// The host already swapped to this choice; the app saves it into [`Preferences`](crate::Preferences).
+    ShellChanged(ShellChoice),
+    /// A host-reserved chord (`Save`, `Settings` or `Panic`) was pressed and intercepted before
+    /// any shell saw it (ADR 0064).
+    Reserved {
+        /// The window that received the key press.
+        window: WindowKey,
+        /// Which reserved action was triggered.
+        action: ReservedAction,
+    },
 }
 
 /// Carries out one [`ShellCall`] against `windows` and `host`, enforcing the desktop host's

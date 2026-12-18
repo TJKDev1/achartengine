@@ -996,7 +996,19 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | NamedKey::Shift
             | NamedKey::Control
             | NamedKey::Alt
-            | NamedKey::Meta => return,
+            | NamedKey::Meta
+            | NamedKey::F1
+            | NamedKey::F2
+            | NamedKey::F3
+            | NamedKey::F4
+            | NamedKey::F5
+            | NamedKey::F6
+            | NamedKey::F7
+            | NamedKey::F8
+            | NamedKey::F9
+            | NamedKey::F10
+            | NamedKey::F11
+            | NamedKey::F12 => return,
         };
         self.out.used = true;
         if to != choices.selected {
@@ -1356,7 +1368,19 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | NamedKey::Shift
             | NamedKey::Control
             | NamedKey::Alt
-            | NamedKey::Meta => return false,
+            | NamedKey::Meta
+            | NamedKey::F1
+            | NamedKey::F2
+            | NamedKey::F3
+            | NamedKey::F4
+            | NamedKey::F5
+            | NamedKey::F6
+            | NamedKey::F7
+            | NamedKey::F8
+            | NamedKey::F9
+            | NamedKey::F10
+            | NamedKey::F11
+            | NamedKey::F12 => return false,
         };
         self.ui.open = Some(Open::Dropdown { key, highlight });
         self.used();
@@ -1375,12 +1399,12 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         let KeyName::Named(named) = event.key else {
             return MenuKey::Ignored;
         };
-        if let MenuMove::Highlight(next) = menu_nav_target(menu, highlight, named) {
-            self.set_menu_highlight(open, next);
-            return MenuKey::Handled;
-        }
-        match named {
-            NamedKey::Enter | NamedKey::Space => {
+        match menu_key_action(menu, highlight, named) {
+            MenuKeyAction::Highlight(next) => {
+                self.set_menu_highlight(open, next);
+                MenuKey::Handled
+            }
+            MenuKeyAction::Activate => {
                 self.out.used = true;
                 if event.state == KeyState::Pressed
                     && let Some(index) = highlight
@@ -1389,31 +1413,17 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 }
                 MenuKey::Handled
             }
-            NamedKey::Escape => {
+            MenuKeyAction::Close => {
                 self.close_menu();
                 MenuKey::Handled
             }
-            NamedKey::Tab
+            MenuKeyAction::Tab
                 if !(event.modifiers.control || event.modifiers.alt || event.modifiers.meta) =>
             {
                 self.close_menu();
                 MenuKey::Tab
             }
-            NamedKey::Tab
-            | NamedKey::ArrowDown
-            | NamedKey::ArrowUp
-            | NamedKey::Home
-            | NamedKey::End
-            | NamedKey::Backspace
-            | NamedKey::Delete
-            | NamedKey::ArrowLeft
-            | NamedKey::ArrowRight
-            | NamedKey::PageUp
-            | NamedKey::PageDown
-            | NamedKey::Shift
-            | NamedKey::Control
-            | NamedKey::Alt
-            | NamedKey::Meta => MenuKey::Ignored,
+            MenuKeyAction::Tab | MenuKeyAction::Ignored => MenuKey::Ignored,
         }
     }
 
@@ -1736,22 +1746,28 @@ fn is_list_nav_key(named: NamedKey) -> bool {
     )
 }
 
-enum MenuMove {
+enum MenuKeyAction {
     Highlight(Option<usize>),
-    Other,
+    Activate,
+    Close,
+    Tab,
+    Ignored,
 }
 
-fn menu_nav_target<M>(menu: &Menu<'_, M>, highlight: Option<usize>, named: NamedKey) -> MenuMove {
+fn menu_key_action<M>(
+    menu: &Menu<'_, M>,
+    highlight: Option<usize>,
+    named: NamedKey,
+) -> MenuKeyAction {
     match named {
-        NamedKey::ArrowDown => MenuMove::Highlight(menu.next_enabled(highlight)),
-        NamedKey::ArrowUp => MenuMove::Highlight(menu.prev_enabled(highlight)),
-        NamedKey::Home => MenuMove::Highlight(menu.first_enabled()),
-        NamedKey::End => MenuMove::Highlight(menu.last_enabled()),
-        NamedKey::Enter
-        | NamedKey::Escape
-        | NamedKey::Tab
-        | NamedKey::Space
-        | NamedKey::Backspace
+        NamedKey::ArrowDown => MenuKeyAction::Highlight(menu.next_enabled(highlight)),
+        NamedKey::ArrowUp => MenuKeyAction::Highlight(menu.prev_enabled(highlight)),
+        NamedKey::Home => MenuKeyAction::Highlight(menu.first_enabled()),
+        NamedKey::End => MenuKeyAction::Highlight(menu.last_enabled()),
+        NamedKey::Enter | NamedKey::Space => MenuKeyAction::Activate,
+        NamedKey::Escape => MenuKeyAction::Close,
+        NamedKey::Tab => MenuKeyAction::Tab,
+        NamedKey::Backspace
         | NamedKey::Delete
         | NamedKey::ArrowLeft
         | NamedKey::ArrowRight
@@ -1760,7 +1776,19 @@ fn menu_nav_target<M>(menu: &Menu<'_, M>, highlight: Option<usize>, named: Named
         | NamedKey::Shift
         | NamedKey::Control
         | NamedKey::Alt
-        | NamedKey::Meta => MenuMove::Other,
+        | NamedKey::Meta
+        | NamedKey::F1
+        | NamedKey::F2
+        | NamedKey::F3
+        | NamedKey::F4
+        | NamedKey::F5
+        | NamedKey::F6
+        | NamedKey::F7
+        | NamedKey::F8
+        | NamedKey::F9
+        | NamedKey::F10
+        | NamedKey::F11
+        | NamedKey::F12 => MenuKeyAction::Ignored,
     }
 }
 

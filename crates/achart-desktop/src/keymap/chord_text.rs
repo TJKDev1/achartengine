@@ -22,7 +22,7 @@ const MODIFIERS: [(&str, Held); 5] = [
 ];
 
 /// Each named key's name.
-const NAMED_KEYS: [(&str, NamedKey); 18] = [
+const NAMED_KEYS: [(&str, NamedKey); 30] = [
     ("enter", NamedKey::Enter),
     ("escape", NamedKey::Escape),
     ("tab", NamedKey::Tab),
@@ -41,6 +41,18 @@ const NAMED_KEYS: [(&str, NamedKey); 18] = [
     ("control", NamedKey::Control),
     ("alt", NamedKey::Alt),
     ("meta", NamedKey::Meta),
+    ("f1", NamedKey::F1),
+    ("f2", NamedKey::F2),
+    ("f3", NamedKey::F3),
+    ("f4", NamedKey::F4),
+    ("f5", NamedKey::F5),
+    ("f6", NamedKey::F6),
+    ("f7", NamedKey::F7),
+    ("f8", NamedKey::F8),
+    ("f9", NamedKey::F9),
+    ("f10", NamedKey::F10),
+    ("f11", NamedKey::F11),
+    ("f12", NamedKey::F12),
 ];
 
 /// `chord` as text: the modifiers held, in the order `primary`, `control`, `alt`, `shift`,
@@ -148,6 +160,18 @@ fn named_key_name(key: NamedKey) -> &'static str {
         NamedKey::Control => "control",
         NamedKey::Alt => "alt",
         NamedKey::Meta => "meta",
+        NamedKey::F1 => "f1",
+        NamedKey::F2 => "f2",
+        NamedKey::F3 => "f3",
+        NamedKey::F4 => "f4",
+        NamedKey::F5 => "f5",
+        NamedKey::F6 => "f6",
+        NamedKey::F7 => "f7",
+        NamedKey::F8 => "f8",
+        NamedKey::F9 => "f9",
+        NamedKey::F10 => "f10",
+        NamedKey::F11 => "f11",
+        NamedKey::F12 => "f12",
     }
 }
 
@@ -237,6 +261,10 @@ mod tests {
             (
                 primary(Modifiers::NONE, ChordKey::Named(NamedKey::Control)),
                 "primary+control",
+            ),
+            (
+                chord(control_shift, ChordKey::Named(NamedKey::F12)),
+                "control+shift+f12",
             ),
         ];
         for (chord, text) in cases {

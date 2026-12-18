@@ -332,7 +332,12 @@ fn hidden_marks_exact_badge_geometry() {
     let mut state = HiddenMarks::default();
     let bar = rect(100.0, 4.0, 400.0, 30.0);
     let size = PhysicalSize::new(800, 400);
-    let cmds = draw_hidden_marks(&hidden, (Some(bar), size), (&theme, &Estimate), &mut state);
+    let cmds = draw_hidden_marks(
+        &hidden,
+        (Some(bar), size, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     assert_eq!(state.marks().len(), 2, "two badges laid out");
     let w = pad + dot + pad + (5.0 * 0.6 * font) + pad;
     let x2 = 800.0 - pad - w;
@@ -375,14 +380,24 @@ fn hidden_marks_exact_list_geometry() {
     let mut state = HiddenMarks::default();
     let bar = rect(100.0, 4.0, 400.0, 30.0);
     let size = PhysicalSize::new(800, 400);
-    let _cmds = draw_hidden_marks(&hidden, (Some(bar), size), (&theme, &Estimate), &mut state);
+    let _cmds = draw_hidden_marks(
+        &hidden,
+        (Some(bar), size, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     let mut cursor = Cursor::Arrow;
     let r0 = state.marks()[0].1;
     assert!(
         hidden_marks_input(&mut state, &mut cursor, &press(r0.x + 2.0, r0.y + 2.0)).is_some(),
         "opened"
     );
-    let cmds = draw_hidden_marks(&hidden, (Some(bar), size), (&theme, &Estimate), &mut state);
+    let cmds = draw_hidden_marks(
+        &hidden,
+        (Some(bar), size, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     let list_r = state.list_rect().unwrap();
     let lpad = pad * 2.0;
     let line_h = font + pad;
@@ -429,7 +444,12 @@ fn hidden_marks_no_title_bar_narrow_clamp_and_input_guards() {
     }];
     let mut state = HiddenMarks::default();
     let narrow = PhysicalSize::new(100, 300);
-    let _cmds = draw_hidden_marks(&hidden, (None, narrow), (&theme, &Estimate), &mut state);
+    let _cmds = draw_hidden_marks(
+        &hidden,
+        (None, narrow, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     approx(state.marks()[0].1.y, pad, "no title bar centers badge");
     let mut cursor = Cursor::Arrow;
     let esc = key_press(Key::Named(NamedKey::Escape));
@@ -453,7 +473,12 @@ fn hidden_marks_no_title_bar_narrow_clamp_and_input_guards() {
     let left = achart_chart::testing::pointer(PointerAction::Left, at.x, at.y);
     assert_eq!(hidden_marks_input(&mut state, &mut cursor, &left), None);
     hidden_marks_input(&mut state, &mut cursor, &press(at.x, at.y));
-    let _cmds = draw_hidden_marks(&hidden, (None, narrow), (&theme, &Estimate), &mut state);
+    let _cmds = draw_hidden_marks(
+        &hidden,
+        (None, narrow, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     let list_r = state.list_rect().unwrap();
     approx(list_r.width, 100.0 - 2.0 * pad, "narrow list width clamped");
     approx(list_r.y, badge_h + 3.0 * pad, "list y below default strip");
@@ -477,7 +502,12 @@ fn long_badge_title_is_clamped_and_clipped_to_window_width() {
     }];
     let mut state = HiddenMarks::default();
     let narrow = PhysicalSize::new(120, 300);
-    let cmds = draw_hidden_marks(&hidden, (None, narrow), (&theme, &Estimate), &mut state);
+    let cmds = draw_hidden_marks(
+        &hidden,
+        (None, narrow, None),
+        (&theme, &Estimate),
+        &mut state,
+    );
     let badge = state.marks()[0].1;
     approx(badge.width, 120.0 - 2.0 * pad, "badge clamped to window");
     approx(badge.x, pad, "badge starts at left pad");
@@ -692,4 +722,68 @@ fn hidden_marks_skip_non_panel_window_nodes_and_active_drags() {
         "divider drag not intercepted"
     );
     app.input(key, &release(at.x, at.y));
+}
+
+fn marks_with_reserved(
+    hidden: &[HiddenPanel],
+    bar: Rect,
+    size: PhysicalSize<u32>,
+    reserved: Option<Rect>,
+    theme: &Theme,
+) -> Vec<(NodeId, Rect)> {
+    let mut state = HiddenMarks::default();
+    drop(draw_hidden_marks(
+        hidden,
+        (Some(bar), size, reserved),
+        (theme, &Estimate),
+        &mut state,
+    ));
+    state.marks().to_vec()
+}
+
+#[test]
+fn hidden_marks_stay_strictly_clear_of_reserved_shells_rect() {
+    let theme = Theme::new(Mode::Dark);
+    let pad = theme.length(LengthToken::SmallSpace);
+    let hidden = sample_hidden();
+    let bar = rect(0.0, 0.0, 800.0, 30.0);
+    let size = PhysicalSize::new(800, 400);
+
+    // Reserved rect at right edge shifts BOTH badges left without jumping the second badge back.
+    let right_res = rect(740.0, 7.0, 56.0, 16.0);
+    let shifted = marks_with_reserved(&hidden, bar, size, Some(right_res), &theme);
+    assert!(shifted[0].1.x + shifted[0].1.width <= shifted[1].1.x - pad + 1e-3);
+    for &(_, mark) in &shifted {
+        assert!(mark.x + mark.width <= right_res.x - pad + 1e-3);
+    }
+
+    // Exact boundary at `res.x + res.width + gap`: touching stays right, 1px closer shifts left.
+    let baseline = marks_with_reserved(&hidden[..1], bar, size, None, &theme);
+    let b0 = baseline[0].1;
+    let exact_res = rect(b0.x - pad - 56.0, 7.0, 56.0, 16.0);
+    assert_eq!(
+        marks_with_reserved(&hidden[..1], bar, size, Some(exact_res), &theme),
+        baseline
+    );
+    let closer_res = rect(b0.x - pad - 55.0, 7.0, 56.0, 16.0);
+    let moved = marks_with_reserved(&hidden[..1], bar, size, Some(closer_res), &theme);
+    assert!(moved[0].1.x + moved[0].1.width <= closer_res.x - pad + 1e-3);
+
+    // Narrow window clamps badge width to available space left of `reserved`.
+    let narrow = PhysicalSize::new(100, 300);
+    let narrow_res = rect(40.0, 7.0, 56.0, 16.0);
+    let clamped = marks_with_reserved(
+        &hidden[..1],
+        rect(0.0, 0.0, 100.0, 30.0),
+        narrow,
+        Some(narrow_res),
+        &theme,
+    )[0]
+    .1;
+    approx(clamped.x, 0.0, "clamped badge x");
+    approx(
+        clamped.width,
+        narrow_res.x - pad,
+        "clamped badge stops before reserved",
+    );
 }

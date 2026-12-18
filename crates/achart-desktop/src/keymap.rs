@@ -21,7 +21,7 @@ mod chord_text;
 
 use std::collections::BTreeSet;
 
-use achart_draw::input::{Key, KeyEvent, KeyState};
+use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_host::{Bus, Chord, ChordKey, Commands, Invocation, InvokeError, PluginCommands};
 
 pub use chord_label::{Platform, chord_label};
@@ -376,6 +376,91 @@ fn declared(owner: Owner, commands: &Commands) -> impl Iterator<Item = Binding> 
         },
         bound_by: BoundBy::Declared,
     })
+}
+
+/// A chord action the host reserves before any shell sees key input (ADR 0064).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ReservedAction {
+    /// Save the workspace.
+    Save,
+    /// Open the host's settings screen.
+    Settings,
+    /// Trigger the app's panic key.
+    Panic,
+    /// Open the plain window with its Shells menu open.
+    Shells,
+}
+
+/// The default host-reserved chord that opens the plain window with its Shells menu open:
+/// `Ctrl+Shift+F12` (ADR 0064).
+#[must_use]
+pub const fn default_shell_chord() -> Chord {
+    Chord {
+        modifiers: Modifiers {
+            shift: true,
+            control: true,
+            alt: false,
+            meta: false,
+        },
+        primary: false,
+        key: ChordKey::Named(NamedKey::F12),
+    }
+}
+
+/// The chords the host keeps to itself before any shell receives key input (ADR 0064).
+///
+/// [`shells`](Self::shells) defaults to `Ctrl+Shift+F12` ([`default_shell_chord`]); the app
+/// may pick another chord for it and configure its save, settings-screen and panic-key chords.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReservedChords {
+    /// The save chord, if reserved here.
+    pub save: Option<Chord>,
+    /// The settings-screen chord, if reserved here.
+    pub settings: Option<Chord>,
+    /// The panic-key chord, if reserved here.
+    pub panic: Option<Chord>,
+    /// The chord that opens the plain window with its Shells menu open.
+    pub shells: Chord,
+}
+
+impl Default for ReservedChords {
+    fn default() -> Self {
+        Self {
+            save: None,
+            settings: None,
+            panic: None,
+            shells: default_shell_chord(),
+        }
+    }
+}
+
+impl ReservedChords {
+    /// The reserved action whose chord `event` matches, whether pressed, repeated or released.
+    /// Checking this keeps even repeats and releases of reserved chords from reaching a shell
+    /// (ADR 0064).
+    #[must_use]
+    pub fn matches(&self, event: &KeyEvent, primary: PrimaryModifier) -> Option<ReservedAction> {
+        let pairs = [
+            (self.save.as_ref(), ReservedAction::Save),
+            (self.settings.as_ref(), ReservedAction::Settings),
+            (self.panic.as_ref(), ReservedAction::Panic),
+            (Some(&self.shells), ReservedAction::Shells),
+        ];
+        pairs.into_iter().find_map(|(chord, action)| {
+            let chord = chord?;
+            matches(&primary.resolve(chord), event).then_some(action)
+        })
+    }
+
+    /// The reserved action triggered by the key going down in `event`, if any. Repeats and
+    /// releases return `None`.
+    #[must_use]
+    pub fn action_for(&self, event: &KeyEvent, primary: PrimaryModifier) -> Option<ReservedAction> {
+        if event.state != KeyState::Pressed {
+            return None;
+        }
+        self.matches(event, primary)
+    }
 }
 
 /// Whether `event` presses `chord`.

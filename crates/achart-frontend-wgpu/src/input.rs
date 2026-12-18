@@ -244,6 +244,18 @@ fn named_key_of(key: keyboard::NamedKey) -> Option<NamedKey> {
         Winit::Control => NamedKey::Control,
         Winit::Alt => NamedKey::Alt,
         Winit::Super | Winit::Meta => NamedKey::Meta,
+        Winit::F1 => NamedKey::F1,
+        Winit::F2 => NamedKey::F2,
+        Winit::F3 => NamedKey::F3,
+        Winit::F4 => NamedKey::F4,
+        Winit::F5 => NamedKey::F5,
+        Winit::F6 => NamedKey::F6,
+        Winit::F7 => NamedKey::F7,
+        Winit::F8 => NamedKey::F8,
+        Winit::F9 => NamedKey::F9,
+        Winit::F10 => NamedKey::F10,
+        Winit::F11 => NamedKey::F11,
+        Winit::F12 => NamedKey::F12,
         _ => return None,
     })
 }

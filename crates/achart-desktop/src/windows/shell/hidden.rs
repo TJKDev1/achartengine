@@ -240,9 +240,12 @@ const fn consumed(redraw: bool) -> Routed {
 
 /// Draws one title-bar mark for each panel in `hidden`, and the list of all of them with their
 /// permissions while `state` is open, after every shell item so no shell drawing covers them.
+///
+/// `reserved`, if `Some`, is a host title-bar control rectangle (such as the `Shells` entry)
+/// that badges must stay strictly clear of.
 pub(crate) fn draw_hidden_marks(
     hidden: &[HiddenPanel],
-    (title_bar, size): (Option<Rect>, PhysicalSize<u32>),
+    (title_bar, size, reserved): (Option<Rect>, PhysicalSize<u32>, Option<Rect>),
     (theme, measure): (&Theme, &dyn Measure),
     state: &mut HiddenMarks,
 ) -> Vec<Command> {
@@ -260,7 +263,7 @@ pub(crate) fn draw_hidden_marks(
     let mut commands = Vec::new();
     state.marks = draw_badges(
         hidden,
-        (width, strip_y, strip_h),
+        (width, strip_y, strip_h, reserved),
         metrics,
         measure,
         &mut commands,
@@ -307,11 +310,12 @@ impl Metrics {
     }
 }
 
-/// Places one mark badge per panel in `hidden`, right-aligned in the host's title-bar strip,
-/// returning each panel's hit rectangle in `hidden`'s order.
+/// Places one mark badge per panel in `hidden`, right-aligned in the host's title-bar strip
+/// and clear of any `reserved` host control, returning each panel's hit rectangle in `hidden`'s
+/// order.
 fn draw_badges(
     hidden: &[HiddenPanel],
-    (window_width, strip_y, strip_h): (f32, f32, f32),
+    (window_width, strip_y, strip_h, reserved): (f32, f32, f32, Option<Rect>),
     metrics: Metrics,
     measure: &dyn Measure,
     commands: &mut Vec<Command>,
@@ -319,15 +323,24 @@ fn draw_badges(
     let badge_y = strip_y + ((strip_h - metrics.badge_height) * 0.5).max(0.0);
     let max_badge_w = (window_width - 2.0 * metrics.padding).max(0.0);
     let mut right = window_width - metrics.padding;
+    let mut skipped_reserved = false;
     let mut rects = Vec::with_capacity(hidden.len());
     // Lay out right-to-left from the right edge of the host title bar, then reverse so `marks`
     // stays in `hidden`'s order.
     for panel in hidden.iter().rev() {
         let label = badge_label(panel);
         let measured = measure.measure(&run(label, metrics.font_size));
-        let badge_w =
+        let mut badge_w =
             (metrics.padding + metrics.dot + metrics.gap + measured.advance + metrics.padding)
                 .min(max_badge_w);
+        if !skipped_reserved
+            && let Some(res) = reserved
+            && right - badge_w < res.x + res.width + metrics.gap
+        {
+            skipped_reserved = true;
+            right = (res.x - metrics.gap).max(0.0);
+            badge_w = badge_w.min(right);
+        }
         let x = (right - badge_w).max(0.0);
         let rect = Rect {
             x,

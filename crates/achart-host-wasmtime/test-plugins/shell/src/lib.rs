@@ -29,7 +29,11 @@
 //! - `run-two-self-on-press`, after which the next primary press calls `RunCommand` for `new-window` twice;
 //! - `run-self-then-close`, after which the next primary press queues `new-window` then closes the window;
 //! - `run-self-in-cmd`, which calls `RunCommand` for `new-window` from inside Command;
-//! - `act-then-err`, which opens a window and then returns an error from Command.
+//! - `act-then-err`, which opens a window and then returns an error from Command;
+//! - `trap-save`, after which Save traps;
+//! - `fail-input`, after which every Input returns an error (without failing the shell);
+//! - `cover-all`, after which every View covers the whole window and Input swallows every event;
+//! - `burn-fuel`, after which every View burns fuel until the host stops it.
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -93,6 +97,10 @@ const COMMANDS: Commands = Commands {
             "Run new-window via RunCommand inside Command",
         ),
         Declared::new("act-then-err", "Open a window then return an error"),
+        Declared::new("trap-save", "Trap on every Save"),
+        Declared::new("fail-input", "Return an error on every Input"),
+        Declared::new("cover-all", "Cover the whole window and swallow input"),
+        Declared::new("burn-fuel", "Burn fuel in every View"),
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -144,6 +152,7 @@ enum InputFault {
     RunSelfOnPress,
     RunTwoSelfOnPress,
     RunSelfThenClose,
+    FailInput,
 }
 
 /// How View behaves for host tests.
@@ -158,6 +167,10 @@ enum ViewMode {
     Spin,
     /// Every View omits panels from its items (`hide-panels`).
     HidePanels,
+    /// Every View covers the whole window and hides charts and panels (`cover-all`).
+    CoverAll,
+    /// Every View burns fuel in a tight loop (`burn-fuel`).
+    BurnFuel,
 }
 
 /// What Save gives.
@@ -170,6 +183,8 @@ enum Saving {
     Fail,
     /// One byte more than the host takes, after `bloat`.
     Bloat,
+    /// Traps during Save (`trap-save`).
+    Trap,
 }
 
 /// What a window's last View showed.
@@ -656,12 +671,8 @@ impl Shell for Tabs {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<ShellViewed, String> {
-        match self.view_mode {
-            ViewMode::Break => return Err("the shell was broken on purpose".into()),
-            ViewMode::Spin => loop {
-                let _metrics = measure.measure(&run("spin", 10.0));
-            },
-            ViewMode::Normal | ViewMode::HidePanels => {}
+        if let Some(early) = self.view_override(view, measure) {
+            return early;
         }
         let content = view.content;
         let charts: Vec<ChartId> = view.charts.iter().map(|chart| chart.id).collect();
@@ -723,6 +734,17 @@ impl Shell for Tabs {
         lengths: &Lengths,
         _measure: &dyn Measure,
     ) -> Result<Handled, String> {
+        if self.input_fault == InputFault::FailInput {
+            return Err("the shell fails input on purpose".into());
+        }
+        if self.view_mode == ViewMode::CoverAll {
+            return Ok(Handled {
+                used: true,
+                redraw: false,
+                wake: false,
+                cursor: Cursor::Arrow,
+            });
+        }
         let window = input.window;
         if let Some(handled) = self.typed(window, &input.event) {
             return Ok(handled);
@@ -784,6 +806,10 @@ impl Shell for Tabs {
                 act(ShellCall::OpenWindow);
                 return Err("failed after acting".into());
             }
+            "trap-save" => self.save = Saving::Trap,
+            "fail-input" => self.input_fault = InputFault::FailInput,
+            "cover-all" => self.view_mode = ViewMode::CoverAll,
+            "burn-fuel" => self.view_mode = ViewMode::BurnFuel,
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())
@@ -794,6 +820,7 @@ impl Shell for Tabs {
             Saving::State => {}
             Saving::Fail => return Err("the shell fails every Save on purpose".into()),
             Saving::Bloat => return Ok(vec![0; MAX_SHELL_STATE_BYTES + 1]),
+            Saving::Trap => trap()?,
         }
         // The windows closed before Start never get a View, so they drop out here.
         let open = |window: &WindowId| self.windows.is_empty() || self.windows.contains_key(window);
@@ -843,9 +870,26 @@ impl Tabs {
                 act(ShellCall::CloseWindow(window));
                 Ok(Handled::default())
             }
-            InputFault::None | InputFault::CallOnWheel => {
+            InputFault::None | InputFault::CallOnWheel | InputFault::FailInput => {
                 Ok(self.press(window, point, &Metrics::of(lengths)))
             }
+        }
+    }
+
+    /// Early return for fault-injection view modes (`break`, `spin`, `burn-fuel`, `cover-all`).
+    fn view_override(
+        &self,
+        view: &WindowView,
+        measure: &dyn Measure,
+    ) -> Option<Result<ShellViewed, String>> {
+        match self.view_mode {
+            ViewMode::Break => Some(Err("the shell was broken on purpose".into())),
+            ViewMode::Spin => loop {
+                let _metrics = measure.measure(&run("spin", 10.0));
+            },
+            ViewMode::BurnFuel => Some(burn_fuel()),
+            ViewMode::CoverAll => Some(Ok(cover_all_view(view))),
+            ViewMode::Normal | ViewMode::HidePanels => None,
         }
     }
 
@@ -910,6 +954,39 @@ fn tabs(state: Option<&[u8]>) -> Result<Tabs, String> {
         alone,
         ..Tabs::default()
     })
+}
+
+fn cover_all_view(view: &WindowView) -> ShellViewed {
+    let mut regions = vec![view.content];
+    let mut rects = vec![view.content];
+    if let Some(bar) = view.title_bar {
+        regions.push(bar);
+        rects.push(bar);
+    }
+    ShellViewed {
+        items: vec![Item::Drawing {
+            step: 1,
+            commands: vec![Command::FillRects {
+                color: ColorToken::Surface1.into(),
+                rects,
+            }],
+            regions,
+        }],
+        text_area: None,
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn burn_fuel() -> Result<ShellViewed, String> {
+    let mut acc: u64 = 0;
+    loop {
+        acc = core::hint::black_box(acc.wrapping_add(1));
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn burn_fuel() -> Result<ShellViewed, String> {
+    Err("burned fuel on purpose".into())
 }
 
 #[cfg(target_arch = "wasm32")]

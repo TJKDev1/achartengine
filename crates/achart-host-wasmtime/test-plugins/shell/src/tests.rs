@@ -1116,3 +1116,77 @@ fn self_run_command_act_then_err_and_trap_after_open() {
     ));
     assert_eq!(shells.calls(), ["OpenWindow"]);
 }
+
+#[test]
+fn cover_all_and_fail_input() {
+    let mut pair = shells();
+    pair.start(None);
+    assert_eq!(pair.command("cover-all"), ShellResponse::Done);
+    let view = WindowView {
+        title_bar: Some(Rect {
+            x: 100.0,
+            y: 0.0,
+            width: 400.0,
+            height: 30.0,
+        }),
+        ..window(0)
+    };
+    let ShellResponse::Viewed(viewed) = pair.both(&ShellRequest::View(view)) else {
+        panic!("expected Viewed");
+    };
+    assert_eq!(viewed.items.len(), 1);
+    let press_event = pointer(
+        PointerAction::Pressed(Button::Primary),
+        Point::new(10.0, 10.0),
+    );
+    assert_eq!(
+        pair.input(press_event.clone(), None),
+        Handled {
+            used: true,
+            redraw: false,
+            wake: false,
+            cursor: Cursor::Arrow,
+        }
+    );
+    assert_eq!(pair.command("fail-input"), ShellResponse::Done);
+    let req = ShellInput {
+        window: WINDOW,
+        event: press_event,
+        chart: None,
+    };
+    assert_eq!(
+        pair.both(&ShellRequest::Input(req)),
+        ShellResponse::Error("the shell fails input on purpose".into())
+    );
+    assert_eq!(pair.wasm.failed(), None);
+}
+
+#[test]
+fn trap_save_and_burn_fuel() {
+    let mut pair = shells();
+    pair.start(None);
+    assert_eq!(pair.command("trap-save"), ShellResponse::Done);
+    assert_eq!(
+        pair.native.answer_shell(ShellRequest::Save),
+        ShellResponse::Error("trapped on purpose".into())
+    );
+    assert!(matches!(
+        pair.wasm.save(),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
+    ));
+
+    let mut fuel_shells = shells();
+    fuel_shells.start(None);
+    let view = window(0);
+    assert_eq!(fuel_shells.command("burn-fuel"), ShellResponse::Done);
+    assert_eq!(
+        fuel_shells
+            .native
+            .answer_shell(ShellRequest::View(view.clone())),
+        ShellResponse::Error("burned fuel on purpose".into())
+    );
+    assert!(matches!(
+        fuel_shells.wasm.view(view),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
+    ));
+}

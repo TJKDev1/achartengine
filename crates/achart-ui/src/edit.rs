@@ -188,19 +188,7 @@ fn named_key(
         NamedKey::Home => moved(caret, 0),
         NamedKey::End => moved(caret, text.len()),
         NamedKey::Backspace | NamedKey::Delete => {
-            let had_selection = caret.has_selection();
-            if !had_selection {
-                let forward = named == NamedKey::Delete;
-                *caret = caret.moved(step(forward), true);
-            }
-            let kind = if had_selection {
-                EditKind::Replace
-            } else if named == NamedKey::Backspace {
-                EditKind::Backspace
-            } else {
-                EditKind::Delete
-            };
-            delete_selection(text, caret, kind)
+            delete_key(text, stops, caret, named == NamedKey::Delete, by_word)
         }
         NamedKey::Enter
         | NamedKey::Escape
@@ -213,8 +201,42 @@ fn named_key(
         | NamedKey::Shift
         | NamedKey::Control
         | NamedKey::Alt
-        | NamedKey::Meta => Edited::default(),
+        | NamedKey::Meta
+        | NamedKey::F1
+        | NamedKey::F2
+        | NamedKey::F3
+        | NamedKey::F4
+        | NamedKey::F5
+        | NamedKey::F6
+        | NamedKey::F7
+        | NamedKey::F8
+        | NamedKey::F9
+        | NamedKey::F10
+        | NamedKey::F11
+        | NamedKey::F12 => Edited::default(),
     }
+}
+
+fn delete_key(
+    text: &str,
+    stops: &[usize],
+    caret: &mut Caret,
+    forward: bool,
+    by_word: bool,
+) -> Edited {
+    let had_selection = caret.has_selection();
+    if !had_selection {
+        let next = step(text, stops, caret.caret, forward, by_word);
+        *caret = caret.moved(next, true);
+    }
+    let kind = if had_selection {
+        EditKind::Replace
+    } else if forward {
+        EditKind::Delete
+    } else {
+        EditKind::Backspace
+    };
+    delete_selection(text, caret, kind)
 }
 
 /// Select all, copy and cut, by the key's letter on a layout without modifiers.

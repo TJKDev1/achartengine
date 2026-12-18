@@ -12,6 +12,27 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **draw, abi, desktop:** add shell swapping, the plain-window host bar, and host-reserved chords
+  (#333, ADR 0056, ADR 0064). `achart_draw::input::NamedKey` gains `F1` through `F12` (encoded on
+  wire tags `18` to `29` in `achart-abi`, mapped in `achart-frontend-wgpu`, `achart-desktop` and
+  `web/package`), and `achart_desktop::ShellEffect` gains `ShellChanged(ShellChoice)` and
+  `Reserved { window, action }`; exhaustive matches on `NamedKey` or `ShellEffect` need the new
+  arms. `achart-desktop` adds `SHELL`, `SHELL_SETTING`, `shell_field`, `ShellChoice`,
+  `ShellContext`, `ReservedAction`, `ReservedChords`, `default_shell_chord`, `Host::swap_shell`,
+  `Host::stop_shell`, `Host::restart_shell`, `Host::reset_shell_layout`, `Host::save_shell_state`,
+  `Host::installed_shells`, `Host::shell_choice`, `Host::uses_shells`, `Host::shell_states`,
+  `Host::shell_state`, `Host::set_shell_states`, `Host::set_shell_state`,
+  `Windows::set_reserved_chords`, `Windows::reserved_chords`, `Windows::set_shell_chord`,
+  `Windows::set_primary_modifier`, `Windows::open_shells_menu`, `Windows::shells_menu_open` and
+  `Windows::title_bar_shells_rect`. Swapping shells saves the running shell's state into the
+  session map, stops it, and starts the chosen shell with its saved state or `None`, then sends
+  Theme and Installed. A failed shell, `"None"` picked by the user, or the escape hatch
+  (`Ctrl+Shift+F12` by default, the title-bar `Shells` entry, or `open_shells_menu`) shows the
+  plain window with its `achart-ui` host bar on surface step 1 (tabs for charts and each panel,
+  recovery actions when failed, and a `Shells` menu); apps that never enable shells keep the plain
+  window without the bar. Save, settings, panic and shell escape chords are intercepted before any
+  shell sees key input.
+
 - **desktop:** `WorkspaceError` gains `Newer { version: u64 }`, returned by `Host::open_workspace`
   when `workspace.json` has a format version above `FORMAT_VERSION` (#479). Version 0, missing or
   non-integer versions, and non-JSON files stay `WorkspaceError::Read`, so apps can leave a newer

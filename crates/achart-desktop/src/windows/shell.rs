@@ -1,11 +1,14 @@
 //! A window arranged by the app's shell (ADR 0064): the View the host sends it, the items it
 //! answers with, drawing them in order, and where the pointer and the keys go among them.
 //!
-//! A window takes its arrangement from the shell's last View while a shell runs, and from its
-//! [`Placement`](super::Placement) otherwise, as when no shell was started or it failed.
+//! While a shell runs and the escape hatch isn't open, a window takes its arrangement from the
+//! shell's last View. When shells are enabled and the shell failed, was set to `"None"`, or the
+//! escape hatch is open, the window draws as the plain window with its host bar. Apps that never
+//! enable shells use [`Placement`](super::Placement) directly without the host bar.
 
 mod actions;
 mod hidden;
+mod plain;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,9 +31,16 @@ pub use actions::ShellEffect;
 pub(crate) use actions::act_shell_call;
 pub use hidden::HiddenPanel;
 pub(crate) use hidden::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
+pub(crate) use plain::{
+    PlainInputOutcome, PlainState, PlainTab, draw_plain_bar, draw_title_bar_shells,
+    prepare_plain_layout,
+};
 
 use super::panels::{contains, has_area, move_focus, pixels};
-use super::{ChartWindow, PlacedPanel, Routed, WindowError, WindowKey, Windows, window_area};
+use super::{
+    ChartWindow, PlacedPanel, Routed, WindowError, WindowKey, Windows, end_divider_drag,
+    window_area,
+};
 use crate::host::{PanelTheme, ShellBridge, WasmShell};
 use crate::keymap::{CommandRef, Owner, PrimaryModifier};
 use crate::{CommandRun, DesktopError, Host};
@@ -295,9 +305,11 @@ pub(super) fn node_number(node: NodeId) -> u64 {
 }
 
 impl ChartWindow {
-    /// Whether the shell arranges the window.
+    /// Whether the shell arranges the window (false while the plain window is active).
     pub(super) fn arranged(&self) -> Option<&Arranged> {
-        self.panel_state.shell.arranged.as_ref()
+        (!self.panel_state.plain.is_active())
+            .then_some(self.panel_state.shell.arranged.as_ref())
+            .flatten()
     }
 
     /// The window's content area and title-bar area in a window of `size`: the title-bar area
@@ -332,31 +344,50 @@ impl ChartWindow {
 }
 
 impl Windows {
-    /// Makes every window forget the items and the input of a shell that no longer runs,
-    /// because it failed or another started, and returns whether any window hasn't drawn since,
+    /// Makes every window forget the items and the input of a shell that no longer runs, or
+    /// follow a plain-window mode transition, and returns whether any window hasn't drawn since,
     /// so the app draws them all again. A View that fails the shell while one window draws
     /// clears every window at once, and this still reports the windows that haven't drawn yet,
     /// as in [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered).
     pub fn follow_shell(&mut self, host: &Host) -> bool {
         let running = host.running_shell();
+        if self.escape_generation != running {
+            self.escape_generation = None;
+        }
+        let plain_active = self.plain_bar_mode(host).is_some();
         let mut changed = false;
         for window in self.open.values_mut() {
             let forgot = window.panel_state.follow_shell(running);
+            let mode_changed = window.panel_state.follow_plain(plain_active);
+            if forgot || mode_changed {
+                window.divider_drag = None;
+            }
             let stale = std::mem::take(&mut window.panel_state.shell.redraw) == ShellRedraw::Stale;
-            changed |= forgot || stale;
+            changed |= forgot || mode_changed || stale;
         }
         changed
     }
 
-    /// Brings every open window in line with `running`, the shell running now as
-    /// [`Host::running_shell`] gives it. A window other than `drawing`, which is drawing now,
-    /// that forgot a shell is marked stale so [`follow_shell`](Self::follow_shell) asks the
-    /// app to draw it again.
-    pub(super) fn sync_shell(&mut self, running: Option<u64>, drawing: Option<WindowKey>) {
+    /// Brings every open window in line with `host`'s running shell and plain-window mode. A
+    /// window other than `drawing`, which is drawing now, that forgot a shell or switched mode
+    /// is marked stale so [`follow_shell`](Self::follow_shell) asks the app to draw it again.
+    pub(super) fn sync_shell_state(&mut self, host: &mut Host, drawing: Option<WindowKey>) {
+        let running = host.running_shell();
+        if self.escape_generation != running {
+            self.escape_generation = None;
+        }
+        let plain_active = self.plain_bar_mode(host).is_some();
         for (&key, window) in &mut self.open {
             let forgot = window.panel_state.follow_shell(running);
-            if forgot && drawing != Some(key) {
-                window.panel_state.shell.redraw = ShellRedraw::Stale;
+            let mode_changed = window.panel_state.follow_plain(plain_active);
+            if forgot || mode_changed {
+                let _ended = end_divider_drag(window, key, host.graph_mut());
+                if plain_active {
+                    sync_plain_focus(host, key, window);
+                }
+                if drawing != Some(key) {
+                    window.panel_state.shell.redraw = ShellRedraw::Stale;
+                }
             }
         }
     }
@@ -375,7 +406,10 @@ impl Windows {
             .open
             .get_mut(&key)
             .ok_or(WindowError::NoSuchWindow(key))?;
-        window.panel_state.shell.title_bar = area;
+        if window.panel_state.shell.title_bar != area {
+            window.panel_state.shell.title_bar = area;
+            window.panel_state.plain.clear_title_bar_shells();
+        }
         Ok(())
     }
 
@@ -414,7 +448,8 @@ impl Windows {
         target: KeyboardTarget,
     ) -> Result<bool, WindowError> {
         let running = host.running_shell();
-        self.sync_shell(running, None);
+        self.sync_shell_state(host, None);
+        let plain_active = self.plain_bar_mode(host).is_some();
         let window = self
             .open
             .get_mut(&key)
@@ -422,7 +457,7 @@ impl Windows {
         let id = WindowId(key.0);
         let changed = match target {
             KeyboardTarget::Shell => {
-                if running.is_none() || window.panel_state.shell.keys {
+                if running.is_none() || plain_active || window.panel_state.shell.keys {
                     return Ok(false);
                 }
                 move_focus(host, id, &mut window.panel_state, None);
@@ -450,7 +485,7 @@ impl Windows {
                 moved || refocused
             }
         };
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         Ok(changed)
     }
 
@@ -460,11 +495,11 @@ impl Windows {
     /// of it, and can't write it (ADR 0064). Nothing uses it unless the shell still has the
     /// window's keyboard.
     pub fn paste(&mut self, host: &mut Host, key: WindowKey, text: String) -> Routed {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let keys = self
             .open
             .get(&key)
-            .is_some_and(|window| window.panel_state.shell.keys);
+            .is_some_and(|window| window.panel_state.shell_keys(host.running_shell()));
         if !keys {
             return Routed::default();
         }
@@ -475,7 +510,7 @@ impl Windows {
             pointing: false,
         };
         self.send_shell(host, key, send, &mut routed);
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         routed
     }
 
@@ -484,7 +519,7 @@ impl Windows {
     /// windows should draw again, which they do after a command the shell carried out, one that
     /// made a host call, or one that failed the shell.
     pub fn shell_command(&mut self, host: &mut Host, key: WindowKey, command: &str) -> bool {
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         let request = ShellCommand {
             command: command.to_owned(),
             window: WindowId(key.0),
@@ -503,7 +538,7 @@ impl Windows {
             Err(error) => acted || matches!(error, ShellCallError::Failed(_)),
         };
         drain_shell_focus(host);
-        self.sync_shell(host.running_shell(), None);
+        self.sync_shell_state(host, None);
         redraw
     }
 
@@ -664,8 +699,10 @@ impl Windows {
     /// redraw: each drawing in a clip to the content and title-bar areas, the charts in their
     /// area, the whole layout with its dividers or one chart alone, and each panel in its area,
     /// in the order of the items, and the focused panel's popover above them all. A chart or
-    /// panel the items leave out is hidden and keeps running. Without a shell, or once it
-    /// failed, the window draws as its [`Placement`](super::Placement) says, as
+    /// panel the items leave out is hidden and keeps running. When shells are enabled and the
+    /// shell failed, was set to `"None"`, or the escape hatch is open, the window draws as the
+    /// plain window with its host bar above the charts or active panel tab. Apps that never
+    /// enable shells draw as [`Placement`](super::Placement) says, as
     /// [`draw_measured`](Self::draw_measured) and then [`draw_panels`](Self::draw_panels) do.
     ///
     /// # Errors
@@ -678,14 +715,24 @@ impl Windows {
         size: PhysicalSize<u32>,
         theme: &Theme,
     ) -> Result<Vec<Command>, DesktopError> {
+        host.record_shell_theme(theme);
+        self.sync_shell_state(host, Some(key));
         host.before_frame(&self.shown_charts(key));
-        self.arrange(host, key, size, theme);
+        if self.plain_bar_mode(host).is_none() {
+            self.arrange(host, key, size, theme);
+        } else if let Some(window) = self.open.get_mut(&key) {
+            window.panel_state.shell.redraw = ShellRedraw::Drawn;
+        }
+        if self.plain_bar_mode(host).is_some() {
+            return self.draw_plain_window(host, key, size, theme);
+        }
         let charts = {
             let (graph, series, measure) = host.measured_draw_parts();
             self.draw_measured((graph, series), key, size, (theme, measure))?
         };
         let (panels, popover) = self.panel_lists(host, key, size, theme);
         let hidden = self.hidden_privileged_panels(host, key);
+        let shell_running = host.running_shell().is_some();
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
@@ -704,12 +751,64 @@ impl Windows {
             }
         };
         let title_bar = window.panel_state.shell.title_bar;
+        let shells_cmd = if shell_running && let Some(bar) = title_bar {
+            draw_title_bar_shells(
+                bar,
+                size,
+                (theme, host.measurer()),
+                &mut window.panel_state.plain,
+            )
+        } else {
+            window.panel_state.plain.clear_title_bar_shells();
+            None
+        };
+        let reserved = window.panel_state.plain.title_bar_shells_rect();
         commands.extend(draw_hidden_marks(
             &hidden,
-            (title_bar, size),
+            (title_bar, size, reserved),
             (theme, host.measurer()),
             &mut window.panel_state.hidden_marks,
         ));
+        commands.extend(shells_cmd);
+        Ok(commands)
+    }
+
+    /// Draws the plain window: content area below the host bar (charts or active panel tab),
+    /// then the host bar on surface step 1, and its open dropdown popover on step 2.
+    fn draw_plain_window(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: PhysicalSize<u32>,
+        theme: &Theme,
+    ) -> Result<Vec<Command>, DesktopError> {
+        let prepared = {
+            let Some(mode) = self.plain_bar_mode(host) else {
+                return Ok(Vec::new());
+            };
+            let Some(window) = self.open.get_mut(&key) else {
+                return Ok(Vec::new());
+            };
+            window.panel_state.hidden_marks.clear();
+            prepare_plain_layout(window, host, mode, size, theme)
+        };
+        let charts = {
+            let (graph, series, measure) = host.measured_draw_parts();
+            self.draw_measured((graph, series), key, size, (theme, measure))?
+        };
+        let (panels, panel_popover) = self.panel_lists(host, key, size, theme);
+        let Some(mode) = self.plain_bar_mode(host) else {
+            return Ok(Vec::new());
+        };
+        let Some(window) = self.open.get_mut(&key) else {
+            return Ok(Vec::new());
+        };
+        let (bar_cmd, dropdown_popover) = draw_plain_bar(window, host, mode, &prepared, theme);
+        let mut commands = charts;
+        commands.extend(panels.into_iter().map(|(_, panel)| panel));
+        commands.extend(panel_popover);
+        commands.push(bar_cmd);
+        commands.extend(dropdown_popover);
         Ok(commands)
     }
 
@@ -719,7 +818,7 @@ impl Windows {
     /// what it kept of the shell.
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: PhysicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
-        self.sync_shell(running, Some(key));
+        self.sync_shell_state(host, Some(key));
         let Some(window) = self.open.get_mut(&key) else {
             return;
         };
@@ -739,7 +838,7 @@ impl Windows {
                 Some((shell.viewed.clone(), shell.version, frame))
             });
         // A View that failed the shell, or the FocusGained before it, fails it in every window.
-        self.sync_shell(host.running_shell(), Some(key));
+        self.sync_shell_state(host, Some(key));
         let Some(window) = self.open.get_mut(&key) else {
             return;
         };
@@ -946,6 +1045,15 @@ fn compose_arranged(
     }
     commands.extend(popover);
     commands
+}
+
+/// Moves panel focus to the active plain-window tab's panel (or none for `Charts`) when entering
+/// plain-window mode, so hidden panels receive `FocusLost` right away.
+fn sync_plain_focus(host: &mut Host, key: WindowKey, window: &mut ChartWindow) {
+    let target = window.panel_state.plain.tab().panel();
+    if window.panel_state.focus != target {
+        let _moved = move_focus(host, WindowId(key.0), &mut window.panel_state, target);
+    }
 }
 
 /// Gives the shell the window's keyboard, with [`TextEvent::FocusGained`].

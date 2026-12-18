@@ -52,6 +52,7 @@ mod keymap;
 mod net;
 mod palette_history;
 mod settings;
+mod shell;
 mod storage;
 mod theme;
 mod trust;
@@ -95,13 +96,15 @@ pub use install::{
 };
 pub use keymap::{
     Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, Platform,
-    PrimaryModifier, chord_from_text, chord_label, chord_text,
+    PrimaryModifier, ReservedAction, ReservedChords, chord_from_text, chord_label, chord_text,
+    default_shell_chord,
 };
 pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,
     PaletteHistoryFile, palette_history_enabled, palette_history_field,
 };
 pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
+pub use shell::{SHELL, SHELL_SETTING, ShellChoice, ShellContext, shell_field};
 pub use storage::FileStorage;
 pub use theme::{
     APPEARANCE, Appearance, BundledThemes, FileProblem, FolderProblem, ListedTheme, MAX_BASES,

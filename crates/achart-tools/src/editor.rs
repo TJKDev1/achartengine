@@ -486,7 +486,19 @@ impl Editor {
             | NamedKey::Shift
             | NamedKey::Control
             | NamedKey::Alt
-            | NamedKey::Meta => false,
+            | NamedKey::Meta
+            | NamedKey::F1
+            | NamedKey::F2
+            | NamedKey::F3
+            | NamedKey::F4
+            | NamedKey::F5
+            | NamedKey::F6
+            | NamedKey::F7
+            | NamedKey::F8
+            | NamedKey::F9
+            | NamedKey::F10
+            | NamedKey::F11
+            | NamedKey::F12 => false,
         })
     }
 }

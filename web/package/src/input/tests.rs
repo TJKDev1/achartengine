@@ -160,6 +160,18 @@ fn dom_key_values_name_keys_or_give_text() {
         ("Control", NamedKey::Control),
         ("Alt", NamedKey::Alt),
         ("Meta", NamedKey::Meta),
+        ("F1", NamedKey::F1),
+        ("F2", NamedKey::F2),
+        ("F3", NamedKey::F3),
+        ("F4", NamedKey::F4),
+        ("F5", NamedKey::F5),
+        ("F6", NamedKey::F6),
+        ("F7", NamedKey::F7),
+        ("F8", NamedKey::F8),
+        ("F9", NamedKey::F9),
+        ("F10", NamedKey::F10),
+        ("F11", NamedKey::F11),
+        ("F12", NamedKey::F12),
     ];
     for (value, expected) in named {
         assert_eq!(key_of(value), Key::Named(expected), "{value:?}");
@@ -173,7 +185,7 @@ fn dom_key_values_name_keys_or_give_text() {
         ("1", Key::Character("1".into())),
         ("é", Key::Character("é".into())),
         ("ß", Key::Character("ß".into())),
-        ("F1", Key::Other),
+        ("F13", Key::Other),
         ("Unidentified", Key::Other),
         ("", Key::Other),
     ];
