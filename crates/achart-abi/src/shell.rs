@@ -455,7 +455,7 @@ pub enum Item {
         area: Rect,
         /// The chart shown alone, or `None` for the whole layout.
         chart: Option<ChartId>,
-        /// Where each chart's legend starts, from the top-left of its plot, or `None` where
+        /// Where each chart's legend starts, from the top-left of its area, or `None` where
         /// the chart puts it. A shell that draws over the corner, such as a large price, moves
         /// the legend below what it draws: `x` is the left edge of the legend in every pane,
         /// and `y` the top of its first line in the top pane (`ChartView::set_legend_origin`).

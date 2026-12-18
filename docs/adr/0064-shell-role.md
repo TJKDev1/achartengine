@@ -458,12 +458,14 @@ chart's top-left corner. The chart draws each pane's legend there too, so the tw
 neither knew the other was there.
 
 A Charts item now says where the legends start, as `[1, area, chart or nil, legend or nil]`,
-with the legend as `[x, y]` from the top-left of each chart's plot. `x` is the left edge of the
-legend in every pane, so the legend lines up under what the shell draws, and `y` is the top of
-the first line in the top pane. Lower panes keep their legend at their top, since the corner a
-shell draws over is in the top pane. Nil leaves each chart's legend where the chart puts it,
-4 pixels in at the top. The host refuses a coordinate that is negative or not finite, and the
-plain window ignores the field, since it draws nothing over the corner.
+with the legend as `[x, y]` from the top-left of each chart's area, which is what the shell lays
+out against: the plot sits inside it, behind margins the shell doesn't know. `x` is the left
+edge of the legend in every pane, so the legend lines up under what the shell draws, and `y` is
+the top of the first line in the top pane. Lower panes keep their legend at the top of their
+plot, since the corner a shell draws over is in the top pane. Nil leaves each chart's legend
+where the chart puts it, 4 pixels into the plot at its top. The host refuses a coordinate that
+is negative or not finite, and the plain window ignores the field, since it draws nothing over
+the corner.
 
 - **The shell says where, not how much it covers.** Saying only how tall its drawing is would
   leave the legend at the chart's own left margin, out of line with the shell's drawing, and

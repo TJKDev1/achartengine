@@ -320,17 +320,18 @@ fn each_pane_has_a_legend_at_its_corner() {
 
 #[test]
 fn a_moved_legend_starts_at_its_origin_and_only_the_top_pane_moves_down() {
+    // The chart's area starts at the window's corner; its plot 24 pixels in.
     let moved = two_panes_with_legend_at(Some(Point::new(16.0, 40.0)));
     assert_eq!(
         legend_corners(&moved),
-        [Point::new(40.0, 77.0), Point::new(40.0, 87.0)],
-        "every pane's legend moves right; the top pane's also moves down"
+        [Point::new(16.0, 53.0), Point::new(16.0, 87.0)],
+        "every pane's legend starts at x; only the top pane's moves to y"
     );
-    let back = two_panes_with_legend_at(Some(Point::new(4.0, 0.0)));
+    let default = two_panes_with_legend_at(Some(Point::new(28.0, 24.0)));
     assert_eq!(
-        legend_corners(&back),
+        legend_corners(&default),
         legend_corners(&two_panes()),
-        "the default origin is 4 pixels in, at the top"
+        "the chart's own place is 4 pixels into the plot, at its top"
     );
 }
 

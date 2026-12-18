@@ -54,8 +54,8 @@ const PIXELS_PER_NOTCH: f64 = 100.0;
 const MIN_PINCH_SPREAD: f32 = 16.0;
 /// How far from a shape, in pixels, the pointer still hits it.
 const HIT_TOLERANCE: f64 = 4.0;
-/// Where a pane's legend starts by default, from the pane's top-left corner: the left edge and
-/// the top of its first line. [`ChartView::set_legend_origin`] moves it.
+/// Where a pane's legend starts by default, from the top-left corner of the pane's plot: the
+/// left edge and the top of its first line. [`ChartView::set_legend_origin`] moves it.
 const LEGEND_ORIGIN: Point = Point::new(4.0, 0.0);
 /// How far below the top of a legend line its text's baseline is, and how far apart the lines
 /// are.
@@ -599,16 +599,18 @@ impl ChartView {
         changed
     }
 
-    /// Where the legend starts, or `None` where the chart puts it: 4 pixels in, at the top.
+    /// Where the legend starts, from the top-left of the chart's area, or `None` where the
+    /// chart puts it: 4 pixels into each pane's plot, at its top.
     #[must_use]
     pub const fn legend_origin(&self) -> Option<Point> {
         self.legend_origin
     }
 
     /// Moves the legend from now on, and says whether it changed. `origin` is measured from
-    /// the top-left of the plot: its `x` is the left edge of the legend's lines in every pane,
-    /// and its `y` the top of the first line in the top pane, whose lines are 14 pixels apart.
-    /// Lower panes keep their legend at their top. `None` puts it back where the chart puts it.
+    /// the top-left of the area the chart is drawn in, which the plot sits inside of: its `x`
+    /// is the left edge of the legend's lines in every pane, and its `y` the top of the first
+    /// line in the top pane, whose lines are 14 pixels apart. Lower panes keep their legend at
+    /// the top of their plot. `None` puts it back where the chart puts it.
     ///
     /// A shell that draws over the chart's corner, such as a large price, moves the legend
     /// below what it draws (ADR 0064). The next draw writes the legends again and calls no
@@ -865,13 +867,22 @@ impl ChartView {
             chart: id,
         };
         let spans = chart.panes.pane_spans(pixels.1);
-        let origin = self.legend_origin.unwrap_or(LEGEND_ORIGIN);
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
-            // Only the top pane's legend moves down: what a shell draws over the corner sits
-            // in the top pane.
-            let top = if index == 0 { origin.y } else { 0.0 };
             let corner = point(pixels.0.start, span.min());
-            let first = Point::new(corner.x + origin.x, corner.y + top);
+            let first = match self.legend_origin {
+                None => Point::new(corner.x + LEGEND_ORIGIN.x, corner.y + LEGEND_ORIGIN.y),
+                // Only the top pane's legend moves down: what a shell draws over the corner
+                // sits in the top pane.
+                Some(origin) => {
+                    let area_corner = point(area.x.min(), area.y.min());
+                    let top = if index == 0 {
+                        area_corner.y + origin.y
+                    } else {
+                        corner.y
+                    };
+                    Point::new(area_corner.x + origin.x, top)
+                }
+            };
             commands.extend(self.legend(reading, pane.id, first, legend));
         }
         Ok(commands)
