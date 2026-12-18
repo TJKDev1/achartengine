@@ -1173,6 +1173,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Fixed
 
+- **desktop:** `Preferences` no longer overwrites hand edits made to `preferences.toml` while open
+  or shares one `preferences.toml.partial` file across processes. Each save checks whether the file
+  changed on disk since it was last read or written, re-reads it to apply the change on top (leaving
+  the file alone if it changed to damaged lines, another version or a file past `MAX_BYTES`), and
+  writes through a unique `<name>.<pid>.<n>.partial` file created with `create_new` that is removed
+  if the write or rename fails (#483, ADR 0056).
 - **market-series:** `markers` and `Markers` measure the last bar's length and each event's
   distance past it in session time on a session-time frame, using the frame's sessions, so closed
   periods such as nights and weekends don't end the last bar early (#433).
