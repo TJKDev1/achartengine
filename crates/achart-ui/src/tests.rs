@@ -21,7 +21,9 @@ mod focus;
 mod keys;
 mod looks;
 mod measuring;
+mod menu;
 mod roles;
+mod table;
 mod touch;
 mod undo;
 
@@ -86,7 +88,7 @@ fn apply(state: &mut Form, message: Message) {
         Message::Toggled(bands) => state.bands = bands,
         Message::Chose(timeframe) => state.timeframe = timeframe,
         Message::Selected(source) => state.source = source,
-        Message::Pressed(_) | Message::Submitted => {}
+        Message::Pressed(_) | Message::Submitted | Message::Sorted(_) | Message::Resized(..) => {}
     }
 }
 

@@ -115,12 +115,17 @@ impl Form {
             used: response.used,
             redraw: response.redraw,
             wake,
-            cursor: match response.cursor {
-                achart_ui::Cursor::Arrow => Cursor::Arrow,
-                achart_ui::Cursor::Hand => Cursor::Hand,
-                achart_ui::Cursor::Text => Cursor::Text,
-            },
+            cursor: abi_cursor(response.cursor),
         }
+    }
+}
+
+fn abi_cursor(cursor: achart_ui::Cursor) -> Cursor {
+    match cursor {
+        achart_ui::Cursor::Arrow => Cursor::Arrow,
+        achart_ui::Cursor::Hand => Cursor::Hand,
+        achart_ui::Cursor::Text => Cursor::Text,
+        achart_ui::Cursor::ResizeLeftRight => Cursor::ResizeLeftRight,
     }
 }
 

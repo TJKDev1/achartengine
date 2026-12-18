@@ -303,6 +303,11 @@ fn the_cursor_follows_the_widget_under_the_pointer() {
         Cursor::Arrow,
         "a label"
     );
+    assert_eq!(
+        super::abi_cursor(achart_ui::Cursor::ResizeLeftRight),
+        Cursor::ResizeLeftRight,
+        "column resize cursor"
+    );
 }
 
 #[test]

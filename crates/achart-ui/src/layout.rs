@@ -21,14 +21,16 @@ use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
 use crate::widget::{
-    Axis, CheckLook, Checkbox, Choices, Gap, Grid, List, NumberField, Scroll, Stack, Text,
-    TextField, TextStyle, Widget,
+    Axis, CheckLook, Checkbox, Choices, Gap, Grid, List, Menu, MenuTrigger, NumberField, Scroll,
+    Stack, Table, Text, TextField, TextStyle, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
 const FIELD_EMS: f32 = 12.0;
 /// How many text sizes wide a number field's text asks to be.
 const NUMBER_EMS: f32 = 5.0;
+/// Upper limit on a table column's width, in pixels.
+pub(crate) const MAX_COLUMN_WIDTH: f32 = 4096.0;
 
 /// The theme's lengths, the measurer and its cache, which every part of layout reads.
 #[derive(Clone, Copy)]
@@ -74,6 +76,13 @@ pub(crate) enum Part {
     /// The first row a list shows, and how far the list has scrolled. Only the rows it shows
     /// are read and measured, when they are drawn.
     Rows { first: usize, offset: f32 },
+    /// A table's clamped column widths, pinned header height, first visible row and scroll offset.
+    Table {
+        widths: Vec<f32>,
+        header_height: f32,
+        first: usize,
+        offset: f32,
+    },
     /// How far a scroll area has scrolled, and how tall its content is with its padding.
     Scroll { offset: f32, content: f32 },
 }
@@ -226,6 +235,58 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Minimum width of a table column, in pixels: horizontal padding plus one text line height.
+pub(crate) fn min_column_width(ctx: Ctx<'_>) -> f32 {
+    let width = 2.0 * ctx.pad_x().max(0.0) + ctx.line_height().max(0.0);
+    if width.is_finite() && width > 0.0 {
+        width
+    } else {
+        1.0
+    }
+}
+
+/// Clamps a table column width into `[min, MAX_COLUMN_WIDTH]`, turning `NaN` into `min`.
+pub(crate) fn clamp_column_width(width: f32, min: f32) -> f32 {
+    let low = if min.is_finite() && min > 0.0 {
+        min
+    } else {
+        1.0
+    };
+    let high = MAX_COLUMN_WIDTH.max(low);
+    if width.is_nan() {
+        low
+    } else {
+        width.clamp(low, high)
+    }
+}
+
+/// Height of a separator row inside a menu popover, in pixels.
+pub(crate) fn menu_separator_height(ctx: Ctx<'_>) -> f32 {
+    let height = 2.0 * ctx.pad_y().max(0.0) + ctx.length(LengthToken::ThinLineWidth).max(0.0);
+    if height.is_finite() && height > 0.0 {
+        height
+    } else {
+        1.0
+    }
+}
+
+/// The rectangle of column `column`'s heading inside a laid table.
+pub(crate) fn table_header_rect(
+    table_rect: Rect,
+    widths: &[f32],
+    header_height: f32,
+    column: usize,
+) -> Option<Rect> {
+    let &width = widths.get(column)?;
+    let x = table_rect.x + widths.get(..column)?.iter().sum::<f32>();
+    Some(Rect {
+        x,
+        y: table_rect.y,
+        width,
+        height: header_height,
+    })
+}
+
 /// The size and weight of text in `style`.
 pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
     match style {
@@ -266,34 +327,18 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
                 children: alloc::vec![child],
             }
         }
-        Widget::Stack(stack) => {
-            let children: Vec<Wants> = stack
-                .children
-                .iter()
-                .map(|child| wants(ctx, child))
-                .collect();
-            let widths = children.iter().map(|child| child.width);
-            let inner = match stack.axis {
-                Axis::Row => widths.sum::<f32>() + gaps(ctx.space(stack.gap), children.len()),
-                Axis::Column => widths.fold(0.0, f32::max),
-            };
-            Wants {
-                width: inner + 2.0 * ctx.space(stack.padding),
-                children,
+        Widget::Stack(stack) => stack_wants(ctx, stack),
+        Widget::Grid(grid) => grid_wants(ctx, grid),
+        Widget::Menu(menu) => match &menu.trigger {
+            MenuTrigger::Button { .. } => leaf(leaf_width(ctx, widget)),
+            MenuTrigger::Context(child) => {
+                let child = wants(ctx, child);
+                Wants {
+                    width: child.width,
+                    children: alloc::vec![child],
+                }
             }
-        }
-        Widget::Grid(grid) => {
-            let children: Vec<Wants> = grid
-                .children
-                .iter()
-                .map(|child| wants(ctx, child))
-                .collect();
-            let widths = column_widths(grid.columns, &children);
-            Wants {
-                width: widths.iter().sum::<f32>() + gaps(ctx.space(grid.gap), widths.len()),
-                children,
-            }
-        }
+        },
         Widget::Text(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
@@ -303,8 +348,39 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Dropdown(_)
         | Widget::Swatch(_)
         | Widget::List(_)
+        | Widget::Table(_)
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
+    }
+}
+
+fn stack_wants<M>(ctx: Ctx<'_>, stack: &Stack<'_, M>) -> Wants {
+    let children: Vec<Wants> = stack
+        .children
+        .iter()
+        .map(|child| wants(ctx, child))
+        .collect();
+    let widths = children.iter().map(|child| child.width);
+    let inner = match stack.axis {
+        Axis::Row => widths.sum::<f32>() + gaps(ctx.space(stack.gap), children.len()),
+        Axis::Column => widths.fold(0.0, f32::max),
+    };
+    Wants {
+        width: inner + 2.0 * ctx.space(stack.padding),
+        children,
+    }
+}
+
+fn grid_wants<M>(ctx: Ctx<'_>, grid: &Grid<'_, M>) -> Wants {
+    let children: Vec<Wants> = grid
+        .children
+        .iter()
+        .map(|child| wants(ctx, child))
+        .collect();
+    let widths = column_widths(grid.columns, &children);
+    Wants {
+        width: widths.iter().sum::<f32>() + gaps(ctx.space(grid.gap), widths.len()),
+        children,
     }
 }
 
@@ -319,6 +395,24 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             ctx.mark_width(checkbox.look) + ctx.space(Gap::Small) + label(&checkbox.label)
         }
         Widget::TextField(_) | Widget::List(_) => FIELD_EMS * ctx.length(LengthToken::TextMd),
+        Widget::Table(table) => {
+            if table.columns.is_empty() {
+                FIELD_EMS * ctx.length(LengthToken::TextMd)
+            } else {
+                let min = min_column_width(ctx);
+                table
+                    .columns
+                    .iter()
+                    .map(|col| clamp_column_width(col.width, min))
+                    .sum()
+            }
+        }
+        Widget::Menu(menu) => match &menu.trigger {
+            MenuTrigger::Button { label: text, .. } => {
+                label(text) + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
+            }
+            MenuTrigger::Context(_) => 0.0,
+        },
         Widget::NumberField(field) => {
             NUMBER_EMS * ctx.length(LengthToken::TextMd)
                 + 2.0 * ctx.control_height()
@@ -455,6 +549,8 @@ impl Placer<'_, '_> {
                 )
             }
             Widget::List(list) => self.list(widget, list, slot),
+            Widget::Table(table) => self.table(widget, table, slot),
+            Widget::Menu(menu) => self.menu(widget, menu, wants, slot),
             Widget::Scroll(scroll) => self.scroll(widget, scroll, wants, slot),
             Widget::Stack(stack) => self.stack(widget, stack, wants, slot),
             Widget::Grid(grid) => self.grid(widget, grid, wants, slot),
@@ -574,6 +670,77 @@ impl Placer<'_, '_> {
             .clamp(0.0, (content - height).max(0.0));
         let first = fits(offset, row);
         laid(widget, slot.rect(height), Part::Rows { first, offset })
+    }
+
+    fn table<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        table: &Table<'_, M>,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        let min = min_column_width(self.ctx);
+        let widths: Vec<f32> = table
+            .columns
+            .iter()
+            .map(|col| clamp_column_width(col.width, min))
+            .collect();
+        let header_height = if widths.is_empty() {
+            0.0
+        } else {
+            self.ctx.control_height()
+        };
+        let row = self.ctx.row_height();
+        let body_height = row * float(table.shown);
+        let content = row * float(table.rows.len());
+        let max_offset = if widths.is_empty() || table.shown == 0 {
+            0.0
+        } else {
+            (content - body_height).max(0.0)
+        };
+        let offset = self.state.scroll(table.key).clamp(0.0, max_offset);
+        let first = fits(offset, row);
+        laid(
+            widget,
+            slot.rect(header_height + body_height),
+            Part::Table {
+                widths,
+                header_height,
+                first,
+                offset,
+            },
+        )
+    }
+
+    fn menu<'w, M>(
+        &self,
+        widget: &'w Widget<'w, M>,
+        menu: &'w Menu<'w, M>,
+        wants: &Wants,
+        slot: Slot,
+    ) -> Laid<'w, M> {
+        match &menu.trigger {
+            MenuTrigger::Button { label, .. } => {
+                let natural = Slot {
+                    width: wants.width.min(slot.width),
+                    ..slot
+                };
+                laid(
+                    widget,
+                    natural.rect(self.ctx.control_height()),
+                    Part::Label(self.ctx.measure(label, TextStyle::Body).advance),
+                )
+            }
+            MenuTrigger::Context(child) => {
+                let Some(child_wants) = wants.children.first() else {
+                    return laid(widget, slot.rect(0.0), Part::None);
+                };
+                let placed = self.place(child, child_wants, slot);
+                let rect = placed.rect;
+                let mut node = laid(widget, rect, Part::None);
+                node.children.push(placed);
+                node
+            }
+        }
     }
 
     fn scroll<'w, M>(
@@ -765,7 +932,15 @@ fn options<M>(ctx: Ctx<'_>, choices: &Choices<'_, M>) -> Part {
 /// Whether a row gives `widget` a share of its spare width.
 fn grows<M>(widget: &Widget<'_, M>) -> bool {
     match widget {
-        Widget::TextField(_) | Widget::List(_) | Widget::Scroll(_) | Widget::Fill => true,
+        Widget::TextField(_)
+        | Widget::List(_)
+        | Widget::Table(_)
+        | Widget::Scroll(_)
+        | Widget::Fill => true,
+        Widget::Menu(menu) => match &menu.trigger {
+            MenuTrigger::Button { .. } => false,
+            MenuTrigger::Context(child) => grows(child),
+        },
         Widget::Text(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
@@ -784,6 +959,10 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
 fn wraps<M>(widget: &Widget<'_, M>) -> bool {
     match widget {
         Widget::Text(_) | Widget::Checkbox(_) => true,
+        Widget::Menu(menu) => match &menu.trigger {
+            MenuTrigger::Button { .. } => false,
+            MenuTrigger::Context(child) => wraps(child),
+        },
         Widget::Button(_)
         | Widget::TextField(_)
         | Widget::NumberField(_)
@@ -791,6 +970,7 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Dropdown(_)
         | Widget::Swatch(_)
         | Widget::List(_)
+        | Widget::Table(_)
         | Widget::Scroll(_)
         | Widget::Stack(_)
         | Widget::Grid(_)

@@ -10,24 +10,28 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use achart_draw::semantic::Sort;
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
 use crate::Key;
-use crate::layout::{Ctx, FieldPart, Laid, Part, float, text_look, x_at};
-use crate::ui::{Hover, Open, Popover, Roles, Spot, field_box};
+use crate::layout::{
+    Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_look, x_at,
+};
+use crate::ui::{Area, Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
-    Button, ButtonKind, CheckLook, Checkbox, Choices, List, NumberField, Swatch, Text, TextField,
-    TextStyle, Widget,
+    Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, List, Menu, MenuAction, MenuItem,
+    MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
 };
 
 /// What drawing needs of `Ui`'s state: what has focus while the panel has it, what the pointer
-/// is over, and the open dropdown.
+/// is over, the open popover and any active column resize drag.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Look {
     pub(crate) focus: Option<Key>,
     pub(crate) hover: Option<Hover>,
     pub(crate) open: Option<Open>,
+    pub(crate) resizing: Option<(Key, usize)>,
     pub(crate) roles: Roles,
 }
 
@@ -55,12 +59,31 @@ pub(crate) fn draw<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>) -> Vec<Comm
     out
 }
 
-/// The open dropdown's options as a popover under it, or above it when they don't fit below
-/// the panel's `height` and do fit above. `None` for a dropdown with no options.
+/// The open dropdown or menu as a popover on surface step 2.
 pub(crate) fn popover<M>(
     ctx: Ctx<'_>,
     look: &Look,
-    (dropdown, highlight): (&Laid<'_, M>, usize),
+    laid: &Laid<'_, M>,
+    open: Open,
+    area: Area,
+) -> Option<Popover> {
+    match open {
+        Open::Dropdown { highlight, .. } => {
+            dropdown_popover(ctx, look, laid, highlight, area.height)
+        }
+        Open::Menu {
+            anchor, highlight, ..
+        } => menu_popover(ctx, look, laid, (anchor, highlight), area),
+    }
+}
+
+/// The open dropdown's options as a popover under it, or above it when they don't fit below
+/// the panel's `height` and do fit above. `None` for a dropdown with no options.
+fn dropdown_popover<M>(
+    ctx: Ctx<'_>,
+    look: &Look,
+    dropdown: &Laid<'_, M>,
+    highlight: usize,
     height: f32,
 ) -> Option<Popover> {
     let Widget::Dropdown(choices) = dropdown.widget else {
@@ -105,6 +128,150 @@ pub(crate) fn popover<M>(
     })
 }
 
+/// The open menu's entries as a popover on surface step 2, clamped to `area`.
+fn menu_popover<M>(
+    ctx: Ctx<'_>,
+    look: &Look,
+    laid: &Laid<'_, M>,
+    (anchor, highlight): (MenuAnchor, Option<usize>),
+    area: Area,
+) -> Option<Popover> {
+    let Widget::Menu(menu) = laid.widget else {
+        return None;
+    };
+    let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, area)?;
+    let mut out = vec![
+        fill(Paint::Surface(0), rect),
+        outline(ColorToken::Border, LengthToken::ThinLineWidth, rect),
+    ];
+    let mut painter = Painter {
+        ctx,
+        look,
+        out: &mut out,
+    };
+    let mut y = rect.y;
+    for (i, item) in menu.items.iter().enumerate() {
+        let height = menu_item_height(ctx, item);
+        let item_rect = Rect { y, height, ..rect };
+        match item {
+            MenuItem::Separator => {
+                let mid = y + height / 2.0;
+                let line = [
+                    Point::new(rect.x, mid),
+                    Point::new(rect.x + rect.width, mid),
+                ];
+                painter.push(segments(ColorToken::Divider, vec![line]));
+            }
+            MenuItem::Action(action) => {
+                painter.menu_action(action, item_rect, highlight == Some(i));
+            }
+        }
+        y += height;
+    }
+    Some(Popover {
+        rect,
+        commands: out,
+    })
+}
+
+/// The height of one entry in a menu popover.
+pub(crate) fn menu_item_height<M>(ctx: Ctx<'_>, item: &MenuItem<'_, M>) -> f32 {
+    match item {
+        MenuItem::Action(_) => ctx.control_height(),
+        MenuItem::Separator => menu_separator_height(ctx),
+    }
+}
+
+/// Where `menu`'s popover opens inside `area`, clamped so it stays within the panel viewport.
+pub(crate) fn menu_popover_rect<M>(
+    ctx: Ctx<'_>,
+    menu: &Menu<'_, M>,
+    anchor_rect: Rect,
+    anchor: MenuAnchor,
+    area: Area,
+) -> Option<Rect> {
+    if menu.items.is_empty() {
+        return None;
+    }
+    let pad = ctx.pad_x();
+    let gap = ctx.space(Gap::Large);
+    let mut natural_width = match anchor {
+        MenuAnchor::Widget => anchor_rect.width.max(0.0),
+        MenuAnchor::Point(_) => 2.0 * pad,
+    };
+    let mut height = 0.0;
+    for item in &menu.items {
+        height += menu_item_height(ctx, item);
+        if let MenuItem::Action(action) = item {
+            let label = ctx.measure(&action.label, TextStyle::Body).advance;
+            let shortcut = if action.shortcut.is_empty() {
+                0.0
+            } else {
+                gap + ctx.measure(&action.shortcut, TextStyle::Muted).advance
+            };
+            natural_width = natural_width.max(label + shortcut + 2.0 * pad);
+        }
+    }
+    let panel_w = finite_non_neg(area.width);
+    let panel_h = finite_non_neg(area.height);
+    let width = natural_width.min(panel_w);
+    let (x, y) = menu_popover_origin(anchor, anchor_rect, (width, height), (panel_w, panel_h));
+    Some(Rect {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+fn menu_popover_origin(
+    anchor: MenuAnchor,
+    anchor_rect: Rect,
+    (width, height): (f32, f32),
+    (panel_w, panel_h): (f32, f32),
+) -> (f32, f32) {
+    match anchor {
+        MenuAnchor::Widget => (
+            place_axis(
+                anchor_rect.x,
+                anchor_rect.x + anchor_rect.width - width,
+                width,
+                panel_w,
+            ),
+            place_axis(
+                anchor_rect.y + anchor_rect.height,
+                anchor_rect.y - height,
+                height,
+                panel_h,
+            ),
+        ),
+        MenuAnchor::Point(point) => (
+            place_axis(point.x, point.x - width, width, panel_w),
+            place_axis(point.y, point.y - height, height, panel_h),
+        ),
+    }
+}
+
+fn place_axis(primary: f32, fallback: f32, size: f32, limit: f32) -> f32 {
+    let max = (limit - size).max(0.0);
+    let raw = if primary + size <= limit {
+        primary
+    } else if fallback >= 0.0 {
+        fallback
+    } else {
+        max
+    };
+    raw.clamp(0.0, max)
+}
+
+fn finite_non_neg(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 /// Where a dropdown at `field` shows `count` options, in a panel `height` pixels tall.
 pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, height: f32) -> Rect {
     let total = ctx.control_height() * float(count);
@@ -139,63 +306,70 @@ impl Painter<'_, '_> {
 
     fn laid<M>(&mut self, laid: &Laid<'_, M>) {
         let rect = laid.rect;
-        match (laid.widget, &laid.part) {
-            (
-                Widget::Text(text),
-                Part::Lines {
-                    lines,
-                    ascent,
-                    line,
-                },
-            ) => {
-                self.text(text, rect, lines, (*ascent, *line));
+        match laid.widget {
+            Widget::Text(text) => self.text_part(text, rect, &laid.part),
+            Widget::Button(button) => {
+                if let Part::Label(label) = laid.part {
+                    self.button(button, rect, label);
+                }
             }
-            (Widget::Button(button), Part::Label(label)) => {
-                self.button(button, rect, *label);
+            Widget::Checkbox(checkbox) => self.checkbox(checkbox, rect, &laid.part),
+            Widget::Swatch(swatch) => self.swatch(swatch, rect),
+            Widget::Segmented(choices) => {
+                if let Part::Options(widths) = &laid.part {
+                    self.segmented(choices, rect, widths);
+                }
             }
-            (Widget::Checkbox(checkbox), part @ Part::Lines { .. }) => {
-                self.checkbox(checkbox, rect, part);
+            Widget::Dropdown(choices) => self.dropdown(choices, rect),
+            Widget::TextField(field) => {
+                if let Part::Field(part) = &laid.part {
+                    self.text_field(field, rect, part);
+                }
             }
-            (Widget::Swatch(swatch), Part::None) => self.swatch(swatch, rect),
-            (Widget::Segmented(choices), Part::Options(widths)) => {
-                self.segmented(choices, rect, widths);
+            Widget::NumberField(field) => {
+                if let Part::Field(part) = &laid.part {
+                    self.number_field(field, rect, part);
+                }
             }
-            (Widget::Dropdown(choices), Part::Label(_)) => self.dropdown(choices, rect),
-            (Widget::TextField(field), Part::Field(part)) => self.text_field(field, rect, part),
-            (Widget::NumberField(field), Part::Field(part)) => {
-                self.number_field(field, rect, part);
+            Widget::List(list) => {
+                if let Part::Rows { first, offset } = laid.part {
+                    self.list(list, rect, first, offset);
+                }
             }
-            (Widget::List(list), Part::Rows { first, offset, .. }) => {
-                self.list(list, rect, *first, *offset);
+            Widget::Table(table) => self.table(table, rect, &laid.part),
+            Widget::Menu(menu) => match &menu.trigger {
+                MenuTrigger::Button { .. } => self.menu_button(menu, rect),
+                MenuTrigger::Context(_) => self.children(&laid.children),
+            },
+            Widget::Scroll(_) => {
+                if let Part::Scroll { offset, content } = laid.part {
+                    self.scroll(laid, offset, content);
+                }
             }
-            (Widget::Scroll(_), Part::Scroll { offset, content }) => {
-                self.scroll(laid, *offset, *content);
-            }
-            (Widget::Divider, _) => {
+            Widget::Divider => {
                 let y = rect.y + rect.height / 2.0;
                 let line = [Point::new(rect.x, y), Point::new(rect.x + rect.width, y)];
                 self.push(segments(ColorToken::Divider, vec![line]));
             }
-            (Widget::Stack(_) | Widget::Grid(_), _) => {
-                for child in &laid.children {
-                    self.laid(child);
-                }
-            }
-            // A widget never gets another widget's part, and a fill draws nothing.
-            (
-                Widget::Text(_)
-                | Widget::Button(_)
-                | Widget::Checkbox(_)
-                | Widget::Swatch(_)
-                | Widget::Segmented(_)
-                | Widget::Dropdown(_)
-                | Widget::TextField(_)
-                | Widget::NumberField(_)
-                | Widget::List(_)
-                | Widget::Scroll(_)
-                | Widget::Fill,
-                _,
-            ) => {}
+            Widget::Stack(_) | Widget::Grid(_) => self.children(&laid.children),
+            Widget::Fill => {}
+        }
+    }
+
+    fn text_part(&mut self, text: &Text<'_>, rect: Rect, part: &Part) {
+        if let Part::Lines {
+            lines,
+            ascent,
+            line,
+        } = part
+        {
+            self.text(text, rect, lines, (*ascent, *line));
+        }
+    }
+
+    fn children<M>(&mut self, children: &[Laid<'_, M>]) {
+        for child in children {
+            self.laid(child);
         }
     }
 
@@ -235,13 +409,26 @@ impl Painter<'_, '_> {
     fn button<M>(&mut self, button: &Button<'_, M>, rect: Rect, advance: f32) {
         let enabled = button.on_press.is_some();
         let hovered = enabled && self.look.hovered(button.key).is_some();
-        let text = match (button.kind, enabled) {
+        let text = self.button_chrome(button.kind, enabled, hovered, rect);
+        let indent = ((rect.width - advance) / 2.0).max(0.0);
+        self.label(&button.label, rect, indent, (text, WeightToken::Text));
+        self.ring(button.key, rect);
+    }
+
+    fn button_chrome(
+        &mut self,
+        kind: ButtonKind,
+        enabled: bool,
+        hovered: bool,
+        rect: Rect,
+    ) -> ColorToken {
+        let text = match (kind, enabled) {
             (_, false) => ColorToken::TextFaint,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
             (ButtonKind::Secondary | ButtonKind::Quiet, true) => self.look.roles.text,
             (ButtonKind::Destructive, true) => ColorToken::DownText,
         };
-        match (button.kind, enabled) {
+        match (kind, enabled) {
             (ButtonKind::Primary, true) => {
                 let color = if hovered {
                     ColorToken::AccentHover
@@ -271,9 +458,7 @@ impl Painter<'_, '_> {
             }
             (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
         }
-        let indent = ((rect.width - advance) / 2.0).max(0.0);
-        self.label(&button.label, rect, indent, (text, WeightToken::Text));
-        self.ring(button.key, rect);
+        text
     }
 
     /// A checkbox's mark beside the first line of its label, and the label's lines from the
@@ -299,7 +484,7 @@ impl Painter<'_, '_> {
             CheckLook::Box => self.tick_box(mark, checkbox.checked, enabled),
             CheckLook::Switch => self.switch(mark, checkbox.checked, enabled),
         }
-        let x = rect.x + mark.width + self.ctx.space(crate::Gap::Small);
+        let x = rect.x + mark.width + self.ctx.space(Gap::Small);
         let size = self.ctx.length(LengthToken::TextMd);
         let mut top = rect.y;
         for (content, _) in lines {
@@ -380,7 +565,7 @@ impl Painter<'_, '_> {
             LengthToken::ThinLineWidth,
             square,
         ));
-        let indent = side + self.ctx.space(crate::Gap::Small);
+        let indent = side + self.ctx.space(Gap::Small);
         self.label(
             &swatch.label,
             rect,
@@ -500,7 +685,7 @@ impl Painter<'_, '_> {
             self.sign(button, spot == Spot::Up, enabled);
         }
         if !field.unit.is_empty() {
-            let indent = text_box.width + 2.0 * side + self.ctx.space(crate::Gap::Small);
+            let indent = text_box.width + 2.0 * side + self.ctx.space(Gap::Small);
             self.label(
                 &field.unit,
                 rect,
@@ -647,6 +832,344 @@ impl Painter<'_, '_> {
             commands: inside,
         });
         self.ring(list.key, rect);
+    }
+
+    fn table<M>(&mut self, table: &Table<'_, M>, rect: Rect, part: &Part) {
+        let Part::Table {
+            widths,
+            header_height,
+            first,
+            offset,
+        } = part
+        else {
+            return;
+        };
+        let (header_height, first, offset) = (*header_height, *first, *offset);
+        let clip_rect = Rect {
+            width: rect.width.max(0.0),
+            ..rect
+        };
+        if !widths.is_empty() {
+            let header_rect = Rect {
+                height: header_height,
+                ..clip_rect
+            };
+            let inside = self.table_header(table, header_rect, widths);
+            self.push(Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect: header_rect,
+                commands: inside,
+            });
+        }
+        let body_rect = Rect {
+            y: clip_rect.y + header_height,
+            height: (clip_rect.height - header_height).max(0.0),
+            ..clip_rect
+        };
+        let inside = self.table_body(table, body_rect, widths, (first, offset));
+        self.push(Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: body_rect,
+            commands: inside,
+        });
+        self.ring(table.key, rect);
+        for column in 0..widths.len() {
+            let key = table.header_key(column);
+            let Some(cell) = self
+                .look
+                .focused(key)
+                .then(|| table_header_rect(rect, widths, header_height, column))
+                .flatten()
+            else {
+                continue;
+            };
+            let right = (cell.x + cell.width).min(clip_rect.x + clip_rect.width);
+            if right > cell.x {
+                self.ring(
+                    key,
+                    Rect {
+                        width: right - cell.x,
+                        ..cell
+                    },
+                );
+            }
+        }
+    }
+
+    fn table_header<M>(
+        &self,
+        table: &Table<'_, M>,
+        header_rect: Rect,
+        widths: &[f32],
+    ) -> Vec<Command> {
+        let mut inside = Vec::new();
+        let mut painter = Painter {
+            ctx: self.ctx,
+            look: self.look,
+            out: &mut inside,
+        };
+        let mut x = header_rect.x;
+        let mut dividers = Vec::new();
+        let mut active_dividers = Vec::new();
+        for (column, &col_w) in widths.iter().enumerate() {
+            let cell = Rect {
+                x,
+                y: header_rect.y,
+                width: col_w,
+                height: header_rect.height,
+            };
+            x += col_w;
+            painter.table_header_cell(table, column, cell);
+            let edge = [
+                Point::new(cell.x + cell.width, header_rect.y),
+                Point::new(cell.x + cell.width, header_rect.y + header_rect.height),
+            ];
+            let resizing = table.column_resizable(column)
+                && (self.look.hovered(table.key) == Some(Spot::Resize(column))
+                    || self.look.resizing == Some((table.key, column)));
+            if resizing {
+                active_dividers.push(edge);
+            } else {
+                dividers.push(edge);
+            }
+        }
+        if !dividers.is_empty() {
+            painter.push(segments(ColorToken::Divider, dividers));
+        }
+        if !active_dividers.is_empty() {
+            painter.push(segments(ColorToken::Accent, active_dividers));
+        }
+        let bottom = header_rect.y + header_rect.height;
+        painter.push(segments(
+            ColorToken::Border,
+            vec![[
+                Point::new(header_rect.x, bottom),
+                Point::new(header_rect.x + header_rect.width, bottom),
+            ]],
+        ));
+        inside
+    }
+
+    fn table_header_cell<M>(&mut self, table: &Table<'_, M>, column: usize, cell: Rect) {
+        let Some(col) = table.columns.get(column) else {
+            return;
+        };
+        let sortable = table.column_sortable(column);
+        self.hover_fill(
+            sortable && self.look.hovered(table.key) == Some(Spot::Header(column)),
+            cell,
+        );
+        let pad = self.ctx.pad_x();
+        let reserve = if col.sort == Sort::None {
+            0.0
+        } else {
+            self.ctx.space(Gap::Small) + self.ctx.chevron()
+        };
+        self.clipped_label(
+            &col.heading,
+            cell,
+            (pad, (cell.width - 2.0 * pad - reserve).max(0.0)),
+            (self.look.roles.text, WeightToken::Strong),
+        );
+        if col.sort != Sort::None {
+            self.sort_chevron(cell, col.sort);
+        }
+    }
+
+    fn table_body<M>(
+        &self,
+        table: &Table<'_, M>,
+        body_rect: Rect,
+        widths: &[f32],
+        (first, offset): (usize, f32),
+    ) -> Vec<Command> {
+        let mut inside = Vec::new();
+        let mut painter = Painter {
+            ctx: self.ctx,
+            look: self.look,
+            out: &mut inside,
+        };
+        let row = self.ctx.row_height();
+        let mut rules = Vec::new();
+        for i in table.shown_rows(first) {
+            let row_rect = Rect {
+                y: body_rect.y + row * float(i) - offset,
+                height: row,
+                ..body_rect
+            };
+            painter.table_row(table, i, row_rect, widths);
+            let bottom = row_rect.y + row;
+            rules.push([
+                Point::new(body_rect.x, bottom),
+                Point::new(body_rect.x + body_rect.width, bottom),
+            ]);
+        }
+        if !rules.is_empty() {
+            painter.push(segments(ColorToken::ListRule, rules));
+        }
+        inside
+    }
+
+    fn table_row<M>(&mut self, table: &Table<'_, M>, index: usize, row_rect: Rect, widths: &[f32]) {
+        let selectable = table.on_select.is_some();
+        let interactive =
+            selectable || table.has_sortable_columns() || table.has_resizable_columns();
+        let selected = table.selected == Some(index);
+        if selected {
+            self.push(fill(self.look.roles.selected_row, row_rect));
+            let mark = self.ctx.length(LengthToken::SelectedRowMarkWidth);
+            if mark > 0.0 {
+                self.push(fill(
+                    ColorToken::SelectedRowMark,
+                    Rect {
+                        width: mark,
+                        ..row_rect
+                    },
+                ));
+            }
+        } else {
+            let hovered = self.look.hovered(table.key);
+            let over =
+                matches!(hovered, Some(Spot::Row { key, .. }) if key == table.row_key(index));
+            self.hover_fill(selectable && over, row_rect);
+        }
+        let ink = match (selected, interactive) {
+            (_, false) => (ColorToken::TextFaint, WeightToken::Text),
+            (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
+            (false, true) => (self.look.roles.text, WeightToken::Text),
+        };
+        let pad = self.ctx.pad_x();
+        let mut x = row_rect.x;
+        for (column, &col_w) in widths.iter().enumerate() {
+            let content = table.rows.cell(index, column);
+            let cell = Rect {
+                x,
+                y: row_rect.y,
+                width: col_w,
+                height: row_rect.height,
+            };
+            self.clipped_label(&content, cell, (pad, (col_w - 2.0 * pad).max(0.0)), ink);
+            x += col_w;
+        }
+    }
+
+    fn sort_chevron(&mut self, cell: Rect, sort: Sort) {
+        let size = self.ctx.chevron();
+        let right = cell.x + cell.width - self.ctx.pad_x();
+        let middle = cell.y + cell.height / 2.0;
+        let (outer_y, tip_y) = match sort {
+            Sort::Ascending => (middle + size / 4.0, middle - size / 4.0),
+            Sort::Descending => (middle - size / 4.0, middle + size / 4.0),
+            Sort::None => return,
+        };
+        let chevron = Command::Polyline {
+            stroke: stroke(self.look.roles.text, LengthToken::ThinLineWidth),
+            points: vec![
+                Point::new(right - size, outer_y),
+                Point::new(right - size / 2.0, tip_y),
+                Point::new(right, outer_y),
+            ],
+        };
+        self.push(Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: cell,
+            commands: vec![chevron],
+        });
+    }
+
+    fn menu_button<M>(&mut self, menu: &Menu<'_, M>, rect: Rect) {
+        let MenuTrigger::Button { label, kind } = &menu.trigger else {
+            return;
+        };
+        let enabled = !menu.items.is_empty();
+        let hovered = enabled && self.look.hovered(menu.key).is_some();
+        let text = self.button_chrome(*kind, enabled, hovered, rect);
+        let pad = self.ctx.pad_x();
+        self.label(label, rect, pad, (text, WeightToken::Text));
+        let size = self.ctx.chevron();
+        let right = rect.x + rect.width - pad;
+        let middle = rect.y + rect.height / 2.0;
+        let chevron_color = match (*kind, enabled) {
+            (_, false) => ColorToken::TextFaint,
+            (ButtonKind::Primary, true) => ColorToken::OnAccent,
+            (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Destructive, true) => {
+                ColorToken::TextMuted
+            }
+        };
+        self.push(Command::Polyline {
+            stroke: stroke(chevron_color, LengthToken::ThinLineWidth),
+            points: vec![
+                Point::new(right - size, middle - size / 4.0),
+                Point::new(right - size / 2.0, middle + size / 4.0),
+                Point::new(right, middle - size / 4.0),
+            ],
+        });
+        self.ring(menu.key, rect);
+    }
+
+    fn menu_action<M>(&mut self, action: &MenuAction<'_, M>, rect: Rect, highlighted: bool) {
+        let enabled = action.on_select.is_some();
+        self.hover_fill(enabled && highlighted, rect);
+        let pad = self.ctx.pad_x();
+        let shortcut_w = if action.shortcut.is_empty() {
+            0.0
+        } else {
+            self.ctx.measure(&action.shortcut, TextStyle::Muted).advance
+        };
+        let reserve = if action.shortcut.is_empty() {
+            0.0
+        } else {
+            self.ctx.space(Gap::Large) + shortcut_w
+        };
+        let label_clip_w = (rect.width - 2.0 * pad - reserve).max(0.0);
+        self.clipped_label(
+            &action.label,
+            rect,
+            (pad, label_clip_w),
+            (self.text_color(enabled), WeightToken::Text),
+        );
+        if !action.shortcut.is_empty() {
+            let shortcut_color = if enabled {
+                ColorToken::TextMuted
+            } else {
+                ColorToken::TextFaint
+            };
+            let indent = (rect.width - pad - shortcut_w).max(pad);
+            self.clipped_label(
+                &action.shortcut,
+                rect,
+                (indent, (rect.width - pad - indent).max(0.0)),
+                (shortcut_color, WeightToken::Text),
+            );
+        }
+    }
+
+    /// Draws `content` inside `rect` starting at `indent` and clipped to `clip_width` pixels.
+    fn clipped_label(
+        &mut self,
+        content: &str,
+        rect: Rect,
+        (indent, clip_width): (f32, f32),
+        ink: Ink,
+    ) {
+        let mut inside = Vec::new();
+        let mut painter = Painter {
+            ctx: self.ctx,
+            look: self.look,
+            out: &mut inside,
+        };
+        painter.label(content, rect, indent, ink);
+        let clip_x = rect.x + indent.max(0.0);
+        self.push(Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: Rect {
+                x: clip_x,
+                y: rect.y,
+                width: clip_width.max(0.0),
+                height: rect.height.max(0.0),
+            },
+            commands: inside,
+        });
     }
 
     fn scroll<M>(&mut self, laid: &Laid<'_, M>, offset: f32, content: f32) {

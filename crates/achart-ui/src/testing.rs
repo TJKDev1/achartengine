@@ -68,6 +68,10 @@ pub(crate) fn press(x: f32, y: f32) -> Input {
     pointer(PointerAction::Pressed(Button::Primary), x, y)
 }
 
+pub(crate) fn right_press(x: f32, y: f32) -> Input {
+    pointer(PointerAction::Pressed(Button::Secondary), x, y)
+}
+
 pub(crate) fn release(x: f32, y: f32) -> Input {
     pointer(PointerAction::Released(Button::Primary), x, y)
 }
@@ -128,6 +132,8 @@ pub(crate) enum Message {
     Number(f64),
     Chose(usize),
     Selected(usize),
+    Sorted(usize),
+    Resized(usize, f32),
 }
 
 /// How a test panel builds its tree from its state.

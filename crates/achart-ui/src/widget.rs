@@ -17,6 +17,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use achart_draw::Paint;
+use achart_draw::semantic::Sort;
 
 use crate::Key;
 
@@ -64,6 +65,10 @@ pub enum Widget<'a, M> {
     Swatch(Swatch<'a, M>),
     /// A list of rows, one of which may be selected.
     List(List<'a, M>),
+    /// A table of columns and rows, with optional sorting, resizing and row selection.
+    Table(Table<'a, M>),
+    /// A menu of actions drawn as the panel's popover, opened from a button or a secondary click.
+    Menu(Menu<'a, M>),
     /// An area of a fixed height whose content scrolls.
     Scroll(Scroll<'a, M>),
     /// Widgets in a row or a column.
@@ -361,6 +366,339 @@ impl<M> List<'_, M> {
     }
 }
 
+/// One column of a [`Table`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Column<'a> {
+    /// The column's heading.
+    pub heading: Cow<'a, str>,
+    /// The column's width, in pixels. Non-finite or very small widths are clamped during layout.
+    pub width: f32,
+    /// How the table is sorted by this column, drawn in the heading and reported in the semantic
+    /// tree.
+    pub sort: Sort,
+    /// Whether pressing this heading sends [`Table::on_sort`].
+    pub sortable: bool,
+    /// Whether dragging this column's right edge sends [`Table::on_resize`].
+    pub resizable: bool,
+}
+
+impl<'a> Column<'a> {
+    /// A sortable, resizable, unsorted column with `heading` and `width`.
+    #[must_use]
+    pub fn new(heading: impl Into<Cow<'a, str>>, width: f32) -> Self {
+        Self {
+            heading: heading.into(),
+            width,
+            sort: Sort::None,
+            sortable: true,
+            resizable: true,
+        }
+    }
+}
+
+/// A table with a pinned header row and a scrollable body of virtualized rows.
+///
+/// Only the visible rows are read from [`rows`](Self::rows) and drawn, as in [`List`]. Pressing a
+/// sortable column heading sends [`on_sort`](Self::on_sort), dragging a resizable column's right
+/// edge sends [`on_resize`](Self::on_resize), and selecting a row sends
+/// [`on_select`](Self::on_select).
+pub struct Table<'a, M> {
+    /// The table's key.
+    pub key: Key,
+    /// The columns, in left-to-right order.
+    pub columns: Vec<Column<'a>>,
+    /// The rows, read cell by cell only while visible.
+    pub rows: &'a dyn TableRows,
+    /// The selected row, if any.
+    pub selected: Option<usize>,
+    /// How many body rows it shows at once; it scrolls through the rest.
+    pub shown: usize,
+    /// What a screen reader calls the table.
+    pub label: Cow<'a, str>,
+    /// Makes the message for selecting a row from its index, or `None` to disable row selection.
+    pub on_select: Option<Handler<'a, usize, M>>,
+    /// Makes the message for pressing a sortable column heading from its column index, or `None`
+    /// to disable sorting.
+    pub on_sort: Option<Handler<'a, usize, M>>,
+    /// Makes the message for dragging a resizable column edge from `(column, new_width)`, or
+    /// `None` to disable resizing.
+    pub on_resize: Option<Handler<'a, (usize, f32), M>>,
+}
+
+/// The rows of a [`Table`], read one cell at a time. Only visible rows are read, so a panel can
+/// implement this directly over its own data without copying it.
+pub trait TableRows {
+    /// How many rows there are.
+    fn len(&self) -> usize;
+
+    /// Whether there are none.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The text of cell `(row, column)`, where `row` is below [`len`](Self::len).
+    fn cell(&self, row: usize, column: usize) -> Cow<'_, str>;
+
+    /// The key of row `index`, naming the row rather than its place, such as by its symbol, so
+    /// its hover stays on it when rows above it change. `None`, the default, keys a row by its
+    /// index under the table's key.
+    fn key(&self, index: usize) -> Option<Key> {
+        let _ = index;
+        None
+    }
+}
+
+impl<S: AsRef<str>, const COLS: usize, const ROWS: usize> TableRows for [[S; COLS]; ROWS] {
+    fn len(&self) -> usize {
+        ROWS
+    }
+
+    fn cell(&self, row: usize, column: usize) -> Cow<'_, str> {
+        self.get(row)
+            .and_then(|cells| cells.get(column))
+            .map_or(Cow::Borrowed(""), |cell| Cow::Borrowed(cell.as_ref()))
+    }
+}
+
+impl<S: AsRef<str>, const COLS: usize> TableRows for Vec<[S; COLS]> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn cell(&self, row: usize, column: usize) -> Cow<'_, str> {
+        self.get(row)
+            .and_then(|cells| cells.get(column))
+            .map_or(Cow::Borrowed(""), |cell| Cow::Borrowed(cell.as_ref()))
+    }
+}
+
+impl<S: AsRef<str>> TableRows for Vec<Vec<S>> {
+    fn len(&self) -> usize {
+        Vec::len(self)
+    }
+
+    fn cell(&self, row: usize, column: usize) -> Cow<'_, str> {
+        self.get(row)
+            .and_then(|cells| cells.get(column))
+            .map_or(Cow::Borrowed(""), |cell| Cow::Borrowed(cell.as_ref()))
+    }
+}
+
+impl<M> fmt::Debug for Table<'_, M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Table")
+            .field("key", &self.key)
+            .field("columns", &self.columns)
+            .field("rows", &self.rows.len())
+            .field("selected", &self.selected)
+            .field("shown", &self.shown)
+            .field("label", &self.label)
+            .field("on_select", &self.on_select)
+            .field("on_sort", &self.on_sort)
+            .field("on_resize", &self.on_resize)
+            .finish()
+    }
+}
+
+impl<M> Table<'_, M> {
+    /// The body rows a table scrolled to `first` shows: as many as it shows at once and the next,
+    /// which may show in part, or empty when there are no columns or `shown` is 0.
+    pub(crate) fn shown_rows(&self, first: usize) -> core::ops::Range<usize> {
+        if self.columns.is_empty() || self.shown == 0 {
+            return 0..0;
+        }
+        let len = self.rows.len();
+        let start = first.min(len);
+        let end = start.saturating_add(self.shown).saturating_add(1).min(len);
+        start..end
+    }
+
+    /// The key of body row `index`: the one [`TableRows::key`] gives, or one derived from the
+    /// table's key.
+    #[must_use]
+    pub fn row_key(&self, index: usize) -> Key {
+        self.rows
+            .key(index)
+            .unwrap_or_else(|| self.key.child(index as u64))
+    }
+
+    /// The key of column heading `column`, used for keyboard focus and its semantic node.
+    #[must_use]
+    pub const fn header_key(&self, column: usize) -> Key {
+        self.key.child(u64::MAX - 1).child(column as u64)
+    }
+
+    /// The semantic id of the header row node.
+    pub(crate) const fn header_row_key(&self) -> Key {
+        self.key.child(u64::MAX - 2)
+    }
+
+    /// Whether column `column` can be sorted.
+    pub(crate) fn column_sortable(&self, column: usize) -> bool {
+        self.on_sort.is_some() && self.columns.get(column).is_some_and(|col| col.sortable)
+    }
+
+    /// Whether column `column`'s right edge can be dragged to resize it.
+    pub(crate) fn column_resizable(&self, column: usize) -> bool {
+        self.on_resize.is_some() && self.columns.get(column).is_some_and(|col| col.resizable)
+    }
+
+    /// Whether any column heading can be sorted.
+    pub(crate) fn has_sortable_columns(&self) -> bool {
+        self.on_sort.is_some() && self.columns.iter().any(|col| col.sortable)
+    }
+
+    /// Whether any column can be resized.
+    pub(crate) fn has_resizable_columns(&self) -> bool {
+        self.on_resize.is_some() && self.columns.iter().any(|col| col.resizable)
+    }
+
+    /// Whether the table body itself takes keyboard focus for row navigation.
+    pub(crate) fn body_takes_focus(&self) -> bool {
+        !self.columns.is_empty()
+            && self.shown > 0
+            && self.on_select.is_some()
+            && !self.rows.is_empty()
+    }
+}
+
+/// A menu of actions drawn as the panel's popover on surface step 2, opened either from a button
+/// or from a secondary click on a wrapped child widget.
+#[derive(Debug)]
+pub struct Menu<'a, M> {
+    /// The menu's key.
+    pub key: Key,
+    /// What a screen reader calls the menu.
+    pub label: Cow<'a, str>,
+    /// What opens the menu and renders in the widget tree.
+    pub trigger: MenuTrigger<'a, M>,
+    /// The entries shown when the menu is open.
+    pub items: Vec<MenuItem<'a, M>>,
+}
+
+/// How a [`Menu`] renders in the tree and opens its popover.
+#[derive(Debug)]
+pub enum MenuTrigger<'a, M> {
+    /// A button that opens the menu anchored to it on a primary press, Enter or Space.
+    Button {
+        /// The button's label.
+        label: Cow<'a, str>,
+        /// How much the button stands out.
+        kind: ButtonKind,
+    },
+    /// Wraps a child widget so a secondary click inside it opens the menu at the pointer.
+    Context(Box<Widget<'a, M>>),
+}
+
+/// One entry in a [`Menu`].
+#[derive(Debug)]
+pub enum MenuItem<'a, M> {
+    /// An action the user can pick.
+    Action(MenuAction<'a, M>),
+    /// A horizontal divider separating groups of actions.
+    Separator,
+}
+
+/// One actionable entry in a [`Menu`].
+#[derive(Debug)]
+pub struct MenuAction<'a, M> {
+    /// The item's label.
+    pub label: Cow<'a, str>,
+    /// Optional shortcut hint drawn muted on the right, or empty for none.
+    pub shortcut: Cow<'a, str>,
+    /// The message sent when picked, or `None` to disable the item.
+    pub on_select: Option<M>,
+}
+
+impl<'a, M> MenuItem<'a, M> {
+    /// An enabled action with `label` that sends `on_select`.
+    #[must_use]
+    pub fn action(label: impl Into<Cow<'a, str>>, on_select: M) -> Self {
+        Self::Action(MenuAction {
+            label: label.into(),
+            shortcut: Cow::Borrowed(""),
+            on_select: Some(on_select),
+        })
+    }
+
+    /// An enabled action with `label` and right-aligned `shortcut` that sends `on_select`.
+    #[must_use]
+    pub fn with_shortcut(
+        label: impl Into<Cow<'a, str>>,
+        shortcut: impl Into<Cow<'a, str>>,
+        on_select: M,
+    ) -> Self {
+        Self::Action(MenuAction {
+            label: label.into(),
+            shortcut: shortcut.into(),
+            on_select: Some(on_select),
+        })
+    }
+
+    /// A disabled action with `label`.
+    #[must_use]
+    pub fn disabled(label: impl Into<Cow<'a, str>>) -> Self {
+        Self::Action(MenuAction {
+            label: label.into(),
+            shortcut: Cow::Borrowed(""),
+            on_select: None,
+        })
+    }
+
+    /// A horizontal separator between groups of items.
+    #[must_use]
+    pub const fn separator() -> Self {
+        Self::Separator
+    }
+
+    /// Whether the entry is an enabled action that can be highlighted and activated.
+    pub(crate) const fn is_enabled(&self) -> bool {
+        matches!(
+            self,
+            Self::Action(MenuAction {
+                on_select: Some(_),
+                ..
+            })
+        )
+    }
+}
+
+impl<M> Menu<'_, M> {
+    /// The index of the first enabled item, if any.
+    pub(crate) fn first_enabled(&self) -> Option<usize> {
+        self.items.iter().position(MenuItem::is_enabled)
+    }
+
+    /// The index of the last enabled item, if any.
+    pub(crate) fn last_enabled(&self) -> Option<usize> {
+        self.items.iter().rposition(MenuItem::is_enabled)
+    }
+
+    /// The next enabled item after `from`, stopping at the last enabled item.
+    pub(crate) fn next_enabled(&self, from: Option<usize>) -> Option<usize> {
+        let Some(index) = from else {
+            return self.first_enabled();
+        };
+        let start = index.saturating_add(1);
+        self.items
+            .get(start..)
+            .and_then(|rest| rest.iter().position(MenuItem::is_enabled))
+            .map(|offset| start + offset)
+            .or(from)
+    }
+
+    /// The previous enabled item before `from`, stopping at the first enabled item.
+    pub(crate) fn prev_enabled(&self, from: Option<usize>) -> Option<usize> {
+        let Some(index) = from else {
+            return self.last_enabled();
+        };
+        self.items
+            .get(..index.min(self.items.len()))
+            .and_then(|head| head.iter().rposition(MenuItem::is_enabled))
+            .or(from)
+    }
+}
+
 /// An area of a fixed height whose content scrolls with the wheel or a touch drag, and scrolls
 /// on its own to show the widget that gets focus.
 #[derive(Debug)]
@@ -569,6 +907,64 @@ impl<'a, M> Widget<'a, M> {
         })
     }
 
+    /// A table of `columns` and `rows` showing eight body rows at once, that sends
+    /// `on_select(index)` when a row is chosen.
+    #[must_use]
+    pub fn table(
+        key: Key,
+        label: impl Into<Cow<'a, str>>,
+        columns: Vec<Column<'a>>,
+        rows: &'a dyn TableRows,
+        on_select: impl Fn(usize) -> M + 'a,
+    ) -> Self {
+        Self::Table(Table {
+            key,
+            columns,
+            rows,
+            selected: None,
+            shown: 8,
+            label: label.into(),
+            on_select: Some(Handler::new(on_select)),
+            on_sort: None,
+            on_resize: None,
+        })
+    }
+
+    /// A secondary button that opens `items` as a menu popover.
+    #[must_use]
+    pub fn menu_button(
+        key: Key,
+        label: impl Into<Cow<'a, str>>,
+        items: Vec<MenuItem<'a, M>>,
+    ) -> Self {
+        let label = label.into();
+        Self::Menu(Menu {
+            key,
+            label: label.clone(),
+            trigger: MenuTrigger::Button {
+                label,
+                kind: ButtonKind::Secondary,
+            },
+            items,
+        })
+    }
+
+    /// Wraps `child` so a secondary click inside it opens `items` as a menu popover.
+    #[must_use]
+    pub fn context_menu(
+        key: Key,
+        label: impl Into<Cow<'a, str>>,
+        child: Self,
+        items: Vec<MenuItem<'a, M>>,
+    ) -> Self {
+        Self::Menu(Menu {
+            key,
+            label: label.into(),
+            trigger: MenuTrigger::Context(Box::new(child)),
+            items,
+        })
+    }
+
     /// A swatch of `paint`, named `label`, that sends `on_press`.
     #[must_use]
     pub fn swatch(key: Key, label: impl Into<Cow<'a, str>>, paint: Paint, on_press: M) -> Self {
@@ -633,6 +1029,8 @@ impl<'a, M> Widget<'a, M> {
             | Self::Dropdown(Choices { key, .. })
             | Self::Swatch(Swatch { key, .. })
             | Self::List(List { key, .. })
+            | Self::Table(Table { key, .. })
+            | Self::Menu(Menu { key, .. })
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
             Self::Text(_) | Self::Stack(_) | Self::Grid(_) | Self::Fill | Self::Divider => None,
         }
@@ -649,6 +1047,11 @@ impl<'a, M> Widget<'a, M> {
             Self::Segmented(choices) | Self::Dropdown(choices) => choices.on_select.is_some(),
             Self::Swatch(swatch) => swatch.on_press.is_some(),
             Self::List(list) => list.on_select.is_some() && !list.rows.is_empty(),
+            Self::Table(table) => table.body_takes_focus() || table.has_sortable_columns(),
+            Self::Menu(menu) => match &menu.trigger {
+                MenuTrigger::Button { .. } => !menu.items.is_empty(),
+                MenuTrigger::Context(_) => false,
+            },
             Self::Text(_)
             | Self::Scroll(_)
             | Self::Stack(_)
