@@ -219,3 +219,106 @@ fn a_series_answers_no_other_request() {
         assert_eq!(answer(&Line, &mut inputs, &request), refused);
     }
 }
+
+fn synthetic_closes(from: i64, count: usize, bias: f64) -> Dataset {
+    let vals: Vec<f64> = (0..count)
+        .map(|i| bias + f64::from(u32::try_from((i * 11) % 23 + 1).unwrap()))
+        .collect();
+    closes(from, &vals)
+}
+
+fn multi_block_edits() -> (Dataset, Vec<Change>) {
+    use achart_core::BLOCK_SIZE;
+
+    let initial = synthetic_closes(1_000, BLOCK_SIZE * 2 + 5, 10.0);
+    let mut native = initial.clone();
+    let append_at = 1_000 + i64::try_from(initial.row_count()).unwrap();
+    let append_rows = synthetic_closes(append_at, BLOCK_SIZE + 3, 20.0);
+    let last_t = append_at + i64::try_from(append_rows.row_count() - 1).unwrap();
+    let changes = vec![
+        Change::Reset(initial.clone()),
+        Change::Append(append_rows),
+        Change::UpdateLast(synthetic_closes(last_t, 1, 85.0)),
+        Change::Revise {
+            rows: BLOCK_SIZE - 2..BLOCK_SIZE + 3,
+            with: synthetic_closes(1_000 + i64::try_from(BLOCK_SIZE - 2).unwrap(), 5, 40.0),
+        },
+        Change::Revise {
+            rows: 0..0,
+            with: synthetic_closes(500, 40, 5.0),
+        },
+        Change::Revise {
+            rows: 20..80,
+            with: initial.copy_rows(0..0).unwrap(),
+        },
+    ];
+    for change in &changes {
+        change.apply(&mut native).unwrap();
+    }
+    (native, changes)
+}
+
+#[test]
+fn multi_block_plugin_series_stays_bit_identical_through_feed_edits() {
+    use achart_view::LogScale;
+
+    let mut inputs = SeriesInputs::new();
+    let encoded_settings = settings();
+    let decoded = Settings::decode(&encoded_settings).unwrap();
+    assert!(
+        matches!(
+            answer(&Line, &mut inputs, &encode_bind(&encoded_settings).unwrap()),
+            Response::Bound(_)
+        ),
+        "bind line plugin"
+    );
+    let (native, changes) = multi_block_edits();
+    assert_eq!(
+        answer(&Line, &mut inputs, &encode_feed(&[&changes]).unwrap()),
+        Response::Fed,
+        "feed all edits into plugin copy"
+    );
+    assert_eq!(
+        inputs.get(0),
+        Some(&native),
+        "plugin copy equals native dataset"
+    );
+
+    let x = XScale::Time(
+        TimeScale::new(Timestamp(500), Timestamp(1_300), Span::new(0.0, 5.0)).unwrap(),
+    );
+    let frames = [
+        (
+            "linear",
+            Frame {
+                x: x.clone(),
+                y: YScale::Linear(
+                    LinearScale::new(Span::new(0.0, 120.0), Span::new(100.0, 0.0)).unwrap(),
+                ),
+            },
+        ),
+        (
+            "log",
+            Frame {
+                x,
+                y: YScale::Log(
+                    LogScale::new(Span::new(1.0, 120.0), Span::new(100.0, 0.0)).unwrap(),
+                ),
+            },
+        ),
+    ];
+    for (name, f) in &frames {
+        let plugin_bytes = answer_series(
+            &Line,
+            &mut inputs,
+            &encode_draw_series(&encoded_settings, f).unwrap(),
+        );
+        let native_bytes = Response::SeriesDrawn(Line.draw(&decoded, &[&native], f).unwrap())
+            .encode()
+            .unwrap();
+        assert_eq!(
+            plugin_bytes, native_bytes,
+            "{name}: plugin Drawn bytes match native"
+        );
+    }
+}

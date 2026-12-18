@@ -82,6 +82,7 @@
 
 extern crate alloc;
 
+mod blocks;
 pub mod calendar;
 mod change;
 mod chart;
@@ -101,6 +102,7 @@ mod series;
 pub mod settings;
 mod validity;
 
+pub use blocks::{BLOCK_SIZE, F64Block, F64Blocks, RowExtremes};
 pub use change::{Change, SentEnd, changes_from_row, first_changed_row};
 pub use chart::{
     AddOwnedError, ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, Owner, OwnerError,

@@ -7,7 +7,7 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::bars::{DrawableScale, Ohlc, bar_shape, bind_bars, merged_bars};
+use crate::bars::{DrawableScale, Ohlc, bar_shape, bind_bars, merge_column};
 use achart_series::rows::{Columns, bar_width, input, to_f32};
 use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
@@ -158,7 +158,7 @@ impl Series for Candles {
 
 /// [`candles()`]' commands. With `shapes`, it adds the hit shape of each candle; the plain
 /// function passes none, so it builds no shapes.
-fn candles_drawn<S: ValueScale>(
+pub(crate) fn candles_drawn<S: ValueScale>(
     bars: &Dataset,
     x: &XScale,
     y: &DrawableScale<'_, S>,
@@ -172,7 +172,10 @@ fn candles_drawn<S: ValueScale>(
         shapes.reserve(columns.rows().len());
     }
     let body_width = bar_width(columns.spacing(), style.body_fraction);
-    for bar in merged_bars(&ohlc, &columns, x, y) {
+    for column in columns.rows() {
+        let Some(bar) = merge_column(&ohlc, column.clone(), x, y) else {
+            continue;
+        };
         let group = if bar.up { &mut up } else { &mut down };
         group.add(bar.center, body_width, bar.pixels);
         if let Some(shapes) = shapes.as_deref_mut() {
@@ -222,23 +225,26 @@ fn draw_list(up: CandleGroup, down: CandleGroup, style: CandleStyle) -> Vec<Comm
         dash: Dash::SOLID,
     };
     let mut commands = Vec::new();
-    for (segments, colors) in [(up.wicks, style.up), (down.wicks, style.down)] {
+    for (segments, wick) in [(up.wicks, style.up.wick), (down.wicks, style.down.wick)] {
         if !segments.is_empty() {
-            let stroke = stroke_in(colors.wick);
+            let stroke = stroke_in(wick);
             commands.push(Command::Segments { stroke, segments });
         }
     }
-    for (rects, colors) in [(&up.bodies, style.up), (&down.bodies, style.down)] {
+    for (rects, body) in [(&up.bodies, style.up.body), (&down.bodies, style.down.body)] {
         if !rects.is_empty() {
             commands.push(Command::FillRects {
-                color: colors.body,
+                color: body,
                 rects: rects.clone(),
             });
         }
     }
-    for (rects, colors) in [(up.bodies, style.up), (down.bodies, style.down)] {
+    for (rects, border) in [
+        (up.bodies, style.up.border),
+        (down.bodies, style.down.border),
+    ] {
         if !rects.is_empty() {
-            let stroke = stroke_in(colors.border);
+            let stroke = stroke_in(border);
             commands.push(Command::StrokeRects { stroke, rects });
         }
     }

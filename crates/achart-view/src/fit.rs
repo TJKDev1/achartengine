@@ -9,7 +9,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use achart_core::{Column, ColumnValues, Dataset};
+use achart_core::{BLOCK_SIZE, Column, ColumnValues, Dataset, F64Blocks};
 
 use crate::viewport::Viewport;
 
@@ -94,7 +94,13 @@ impl SeriesFit<'_> {
                 continue;
             };
             let rows = rows_in_view(dataset, viewport);
-            extend_column_bounds(column, rows, floor, &mut bounds);
+            extend_column_bounds(
+                column,
+                dataset.f64_blocks(&fitted.column),
+                rows,
+                floor,
+                &mut bounds,
+            );
         }
         extend_f64_slice(&self.fit.include, floor, &mut bounds);
         (bounds.0 <= bounds.1).then_some(bounds)
@@ -111,9 +117,49 @@ impl AxisScale {
     }
 }
 
-/// Extends `bounds` with the drawable finite numbers of `column` in `rows`, taking a tight slice
-/// scan for dense `f64` columns and sharing one fallback loop for validity bitmaps and integers.
-fn extend_column_bounds(column: &Column, rows: Range<usize>, floor: f64, bounds: &mut (f64, f64)) {
+/// Extends `bounds` with the drawable finite numbers of `column` in `rows`, skipping interior
+/// [`F64Blocks`] when their summary lies above `floor` and falling back to a tight slice scan for
+/// dense `f64` edges or a shared loop for validity bitmaps and integers.
+fn extend_column_bounds(
+    column: &Column,
+    blocks: Option<F64Blocks<'_>>,
+    rows: Range<usize>,
+    floor: f64,
+    bounds: &mut (f64, f64),
+) {
+    let Some(blocks) = blocks else {
+        extend_column_rows(column, rows, floor, bounds);
+        return;
+    };
+    let first = rows.start.div_ceil(BLOCK_SIZE);
+    let end = (rows.end / BLOCK_SIZE).min(blocks.len());
+    if first >= end {
+        extend_column_rows(column, rows, floor, bounds);
+        return;
+    }
+    extend_column_rows(column, rows.start..first * BLOCK_SIZE, floor, bounds);
+    for block_index in first..end {
+        let Some(block) = blocks.get(block_index) else {
+            continue;
+        };
+        if block.max > floor {
+            if block.min > floor {
+                if block.min < bounds.0 {
+                    bounds.0 = block.min;
+                }
+                if block.max > bounds.1 {
+                    bounds.1 = block.max;
+                }
+            } else {
+                let start = block_index * BLOCK_SIZE;
+                extend_column_rows(column, start..start + BLOCK_SIZE, floor, bounds);
+            }
+        }
+    }
+    extend_column_rows(column, end * BLOCK_SIZE..rows.end, floor, bounds);
+}
+
+fn extend_column_rows(column: &Column, rows: Range<usize>, floor: f64, bounds: &mut (f64, f64)) {
     if column.validity.is_none()
         && let ColumnValues::F64(numbers) = &column.values
     {
@@ -129,8 +175,12 @@ fn extend_f64_slice(slice: &[f64], floor: f64, bounds: &mut (f64, f64)) {
     let (mut lo, mut hi) = *bounds;
     for &value in slice {
         if value > floor && value < f64::INFINITY {
-            lo = lo.min(value);
-            hi = hi.max(value);
+            if value < lo {
+                lo = value;
+            }
+            if value > hi {
+                hi = value;
+            }
         }
     }
     *bounds = (lo, hi);
@@ -155,8 +205,12 @@ fn extend_column_slow(column: &Column, rows: Range<usize>, floor: f64, bounds: &
             && value > floor
             && value < f64::INFINITY
         {
-            lo = lo.min(value);
-            hi = hi.max(value);
+            if value < lo {
+                lo = value;
+            }
+            if value > hi {
+                hi = value;
+            }
         }
     }
     *bounds = (lo, hi);

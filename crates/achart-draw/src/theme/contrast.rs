@@ -318,14 +318,7 @@ pub(super) fn contrast(a: Color, b: Color) -> f64 {
 
 /// WCAG 2's relative luminance of an sRGB colour, from 0 (black) to 1 (white).
 fn luminance(color: Color) -> f64 {
-    let linear = |channel: u8| {
-        let c = f64::from(channel) / 255.0;
-        if c <= 0.040_45 {
-            c / 12.92
-        } else {
-            libm::pow((c + 0.055) / 1.055, 2.4)
-        }
-    };
+    let linear = crate::oklch::linear_from_byte;
     0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
 }
 

@@ -1876,6 +1876,7 @@ pub fn achart_core::Dataset::append(&mut self, &Self) -> core::result::Result<()
 pub fn achart_core::Dataset::column(&self, &str) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::columns(&self) -> &[achart_core::Column]
 pub fn achart_core::Dataset::copy_rows(&self, core::ops::range::Range<usize>) -> core::option::Option<Self>
+pub fn achart_core::Dataset::f64_blocks(&self, &str) -> core::option::Option<achart_core::F64Blocks<'_>>
 pub fn achart_core::Dataset::key(&self) -> core::option::Option<&achart_core::Column>
 pub fn achart_core::Dataset::licence(&self) -> achart_core::Licence
 pub fn achart_core::Dataset::new(alloc::vec::Vec<achart_core::Column>, core::option::Option<&str>) -> core::result::Result<Self, achart_core::DatasetError>
@@ -1890,7 +1891,6 @@ impl core::cmp::PartialEq for achart_core::Dataset
 pub fn achart_core::Dataset::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_core::Dataset
 pub fn achart_core::Dataset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_core::Dataset
 impl core::marker::Forget for achart_core::Dataset
 impl core::marker::Freeze for achart_core::Dataset
 impl core::marker::Move for achart_core::Dataset
@@ -1998,6 +1998,52 @@ impl core::marker::Unpin for achart_core::DroppedDrawing
 impl core::marker::UnsafeUnpin for achart_core::DroppedDrawing
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::DroppedDrawing
 impl core::panic::unwind_safe::UnwindSafe for achart_core::DroppedDrawing
+pub struct achart_core::F64Block
+pub achart_core::F64Block::all_finite: bool
+pub achart_core::F64Block::max: f64
+pub achart_core::F64Block::max_offset: u8
+pub achart_core::F64Block::min: f64
+pub achart_core::F64Block::min_offset: u8
+impl achart_core::F64Block
+pub fn achart_core::F64Block::all_in_range(self, &core::ops::range::Range<f64>) -> bool
+impl core::clone::Clone for achart_core::F64Block
+pub fn achart_core::F64Block::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::F64Block
+pub fn achart_core::F64Block::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::F64Block
+pub fn achart_core::F64Block::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::F64Block
+impl core::marker::StructuralPartialEq for achart_core::F64Block
+impl core::marker::Forget for achart_core::F64Block
+impl core::marker::Freeze for achart_core::F64Block
+impl core::marker::Move for achart_core::F64Block
+impl core::marker::Send for achart_core::F64Block
+impl core::marker::Sync for achart_core::F64Block
+impl core::marker::Unpin for achart_core::F64Block
+impl core::marker::UnsafeUnpin for achart_core::F64Block
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::F64Block
+impl core::panic::unwind_safe::UnwindSafe for achart_core::F64Block
+pub struct achart_core::F64Blocks<'a>
+impl achart_core::F64Blocks<'_>
+pub fn achart_core::F64Blocks<'_>::all_in_range(self, core::ops::range::Range<usize>, &core::ops::range::Range<f64>) -> bool
+pub fn achart_core::F64Blocks<'_>::extremes_in_range(self, &[f64], core::ops::range::Range<usize>, &core::ops::range::Range<f64>) -> core::option::Option<achart_core::RowExtremes>
+pub fn achart_core::F64Blocks<'_>::get(self, usize) -> core::option::Option<achart_core::F64Block>
+pub const fn achart_core::F64Blocks<'_>::is_empty(self) -> bool
+pub const fn achart_core::F64Blocks<'_>::len(self) -> usize
+impl<'a> core::clone::Clone for achart_core::F64Blocks<'a>
+pub fn achart_core::F64Blocks<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_core::F64Blocks<'a>
+pub fn achart_core::F64Blocks<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Forget for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Freeze for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Move for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Send for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Sync for achart_core::F64Blocks<'a>
+impl<'a> core::marker::Unpin for achart_core::F64Blocks<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_core::F64Blocks<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_core::F64Blocks<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_core::F64Blocks<'a>
 pub struct achart_core::Graph
 impl achart_core::Graph
 pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::AbandonError>
@@ -2505,6 +2551,28 @@ impl core::marker::Unpin for achart_core::Rng
 impl core::marker::UnsafeUnpin for achart_core::Rng
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::Rng
 impl core::panic::unwind_safe::UnwindSafe for achart_core::Rng
+pub struct achart_core::RowExtremes
+pub achart_core::RowExtremes::max: f64
+pub achart_core::RowExtremes::max_row: usize
+pub achart_core::RowExtremes::min: f64
+pub achart_core::RowExtremes::min_row: usize
+impl core::clone::Clone for achart_core::RowExtremes
+pub fn achart_core::RowExtremes::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_core::RowExtremes
+pub fn achart_core::RowExtremes::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_core::RowExtremes
+pub fn achart_core::RowExtremes::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_core::RowExtremes
+impl core::marker::StructuralPartialEq for achart_core::RowExtremes
+impl core::marker::Forget for achart_core::RowExtremes
+impl core::marker::Freeze for achart_core::RowExtremes
+impl core::marker::Move for achart_core::RowExtremes
+impl core::marker::Send for achart_core::RowExtremes
+impl core::marker::Sync for achart_core::RowExtremes
+impl core::marker::Unpin for achart_core::RowExtremes
+impl core::marker::UnsafeUnpin for achart_core::RowExtremes
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::RowExtremes
+impl core::panic::unwind_safe::UnwindSafe for achart_core::RowExtremes
 pub struct achart_core::SavedGraph
 pub achart_core::SavedGraph::charts: alloc::collections::btree::map::BTreeMap<achart_core::ChartId, achart_core::ChartState>
 pub achart_core::SavedGraph::connections: alloc::vec::Vec<achart_core::Connection>
@@ -2974,6 +3042,7 @@ impl core::marker::Unpin for achart_core::WindowId
 impl core::marker::UnsafeUnpin for achart_core::WindowId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::WindowId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::WindowId
+pub const achart_core::BLOCK_SIZE: usize
 pub const achart_core::MAX_CHART_ID: u64
 pub const achart_core::MAX_LOADED_ID: usize
 pub const achart_core::MAX_SERIES_ID: u64

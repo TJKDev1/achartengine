@@ -134,6 +134,8 @@ impl fmt::Display for SeriesError {
 impl core::error::Error for SeriesError {}
 
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod determinism_tests;
 #[cfg(test)]
 mod series_tests;

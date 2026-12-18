@@ -593,3 +593,380 @@ fn a_log_axis_ticks_at_round_values() {
         "301 powers of ten, every 61st"
     );
 }
+
+fn reference_extent(
+    dataset: &Dataset,
+    columns: &[&str],
+    include: &[f64],
+    viewport: &Viewport,
+    scale: AxisScale,
+) -> Option<(f64, f64)> {
+    let ColumnValues::Timestamp(times) = &dataset.key()?.values else {
+        return None;
+    };
+    let rows = viewport.visible_rows(times);
+    if rows.is_empty() {
+        return None;
+    }
+    let floor = match scale {
+        AxisScale::Linear => f64::NEG_INFINITY,
+        AxisScale::Log => 0.0,
+    };
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    let mut include_value = |value: f64| {
+        if value > floor && value < f64::INFINITY {
+            if value < lo {
+                lo = value;
+            }
+            if value > hi {
+                hi = value;
+            }
+        }
+    };
+    for &name in columns {
+        let Some(column) = dataset.column(name) else {
+            continue;
+        };
+        if let ColumnValues::F64(values) = &column.values {
+            for row in rows.clone() {
+                if column.is_valid(row) {
+                    include_value(values[row]);
+                }
+            }
+        }
+    }
+    for &value in include {
+        include_value(value);
+    }
+    (lo <= hi).then_some((lo, hi))
+}
+
+fn assert_extent_bits_eq(actual: Option<(f64, f64)>, expected: Option<(f64, f64)>, context: &str) {
+    assert_eq!(actual, expected, "{context}");
+    assert_eq!(
+        actual.map(|(lo, hi)| (lo.to_bits(), hi.to_bits())),
+        expected.map(|(lo, hi)| (lo.to_bits(), hi.to_bits())),
+        "{context}: f64 bit-exact extent"
+    );
+}
+
+fn build_fit_dataset(values: &[f64], missing: &[usize]) -> Dataset {
+    let times: Vec<Timestamp> = (0..values.len())
+        .map(|i| Timestamp(i64::try_from(i * 10).unwrap()))
+        .collect();
+    let col = if missing.is_empty() {
+        Column::new("v", ColumnValues::F64(values.to_vec()))
+    } else {
+        let mut bits = vec![true; values.len()];
+        for &idx in missing {
+            if idx < bits.len() {
+                bits[idx] = false;
+            }
+        }
+        Column::with_validity(
+            "v",
+            ColumnValues::F64(values.to_vec()),
+            Validity::from_bools(bits),
+        )
+    };
+    Dataset::new(
+        vec![Column::new("t", ColumnValues::Timestamp(times)), col],
+        Some("t"),
+    )
+    .unwrap()
+}
+
+fn check_fit_cuts(ds: &Dataset, cuts: &[usize], label: &str) {
+    let declared = fit(&["v"], &[]);
+    let inputs = [Some(ds)];
+    let sf = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    let last_idx = ds.row_count().saturating_sub(1);
+    for &a in cuts {
+        if a > last_idx {
+            continue;
+        }
+        for &b in cuts {
+            if b <= a || b > last_idx {
+                continue;
+            }
+            let vp = view(
+                i64::try_from(a * 10).unwrap(),
+                i64::try_from(b * 10).unwrap(),
+            );
+            for scale in [AxisScale::Linear, AxisScale::Log] {
+                assert_extent_bits_eq(
+                    sf.extent(&vp, scale),
+                    reference_extent(ds, &["v"], &[], &vp, scale),
+                    &alloc::format!("{label}: rows {a}..={b} scale {scale:?}"),
+                );
+            }
+        }
+    }
+}
+
+fn five_regime_dataset() -> (Dataset, Vec<usize>) {
+    use achart_core::BLOCK_SIZE;
+
+    // 5 full blocks + partial tail: positive+subnormal, all-NaN, straddling-0, all-<=0, mixed.
+    let len = BLOCK_SIZE * 5 + 9;
+    let mut values = vec![10.0; len];
+    values[0] = 5.0;
+    values[3] = f64::from_bits(1);
+    values[BLOCK_SIZE - 1] = 250.0;
+    for slot in &mut values[BLOCK_SIZE..BLOCK_SIZE * 2] {
+        *slot = f64::NAN;
+    }
+    for (k, slot) in values[BLOCK_SIZE * 2..BLOCK_SIZE * 3]
+        .iter_mut()
+        .enumerate()
+    {
+        *slot = match k {
+            0 => 0.0,
+            1 => -0.0,
+            2 => -50.0,
+            3 => 0.25,
+            _ => 12.0,
+        };
+    }
+    for (k, slot) in values[BLOCK_SIZE * 3..BLOCK_SIZE * 4]
+        .iter_mut()
+        .enumerate()
+    {
+        *slot = if k % 2 == 0 {
+            0.0
+        } else {
+            -f64::from(u32::try_from(k).unwrap())
+        };
+    }
+    values[BLOCK_SIZE * 4 + 2] = -9999.0; // marked missing
+    values[BLOCK_SIZE * 4 + 5] = f64::INFINITY;
+    values[BLOCK_SIZE * 4 + 6] = f64::NEG_INFINITY;
+    values[BLOCK_SIZE * 4 + 10] = 0.5;
+    values[BLOCK_SIZE * 4 + 11] = 500.0;
+    let cuts = vec![
+        0,
+        1,
+        BLOCK_SIZE - 1,
+        BLOCK_SIZE,
+        BLOCK_SIZE + 1,
+        BLOCK_SIZE * 2 - 1,
+        BLOCK_SIZE * 2,
+        BLOCK_SIZE * 3,
+        BLOCK_SIZE * 4,
+        BLOCK_SIZE * 5,
+        len - 1,
+    ];
+    (build_fit_dataset(&values, &[BLOCK_SIZE * 4 + 2]), cuts)
+}
+
+#[test]
+fn block_accelerated_extent_matches_row_scan_across_regimes_and_edits() {
+    use achart_core::BLOCK_SIZE;
+
+    let (mut dataset, cuts) = five_regime_dataset();
+    check_fit_cuts(&dataset, &cuts, "initial");
+
+    let patch_start = BLOCK_SIZE + 4;
+    let patch_end = BLOCK_SIZE + 8;
+    let patch = Dataset::new(
+        vec![
+            Column::new(
+                "t",
+                ColumnValues::Timestamp(
+                    (patch_start..patch_end)
+                        .map(|i| Timestamp(i64::try_from(i * 10).unwrap()))
+                        .collect(),
+                ),
+            ),
+            Column::new("v", ColumnValues::F64(vec![0.0, 0.125, 800.0, -75.0])),
+        ],
+        Some("t"),
+    )
+    .unwrap();
+    dataset.replace(patch_start..patch_end, &patch).unwrap();
+    check_fit_cuts(&dataset, &cuts, "after in-place revise");
+
+    let append_start = dataset.row_count();
+    let extra = BLOCK_SIZE + 3;
+    let appended = Dataset::new(
+        vec![
+            Column::new(
+                "t",
+                ColumnValues::Timestamp(
+                    (append_start..append_start + extra)
+                        .map(|i| Timestamp(i64::try_from(i * 10).unwrap()))
+                        .collect(),
+                ),
+            ),
+            Column::new("v", ColumnValues::F64(vec![1200.0; extra])),
+        ],
+        Some("t"),
+    )
+    .unwrap();
+    dataset.append(&appended).unwrap();
+    check_fit_cuts(&dataset, &cuts, "after append");
+
+    let empty = dataset.copy_rows(0..0).unwrap();
+    dataset
+        .replace(BLOCK_SIZE..BLOCK_SIZE + 20, &empty)
+        .unwrap();
+    let vp_all = view(0, i64::try_from(dataset.row_count() * 20).unwrap());
+    let declared = fit(&["v"], &[]);
+    let inputs = [Some(&dataset)];
+    let sf = SeriesFit {
+        fit: &declared,
+        inputs: &inputs,
+    };
+    for scale in [AxisScale::Linear, AxisScale::Log] {
+        assert_extent_bits_eq(
+            sf.extent(&vp_all, scale),
+            reference_extent(&dataset, &["v"], &[], &vp_all, scale),
+            &alloc::format!("after shrinking revise {scale:?}"),
+        );
+    }
+}
+
+#[test]
+fn block_accelerated_extent_matches_row_scan_at_boundary_lengths() {
+    use achart_core::BLOCK_SIZE;
+
+    let declared = fit(&["v"], &[]);
+    for n in [
+        0,
+        1,
+        BLOCK_SIZE - 1,
+        BLOCK_SIZE,
+        BLOCK_SIZE + 1,
+        BLOCK_SIZE * 2 - 1,
+        BLOCK_SIZE * 2,
+        BLOCK_SIZE * 2 + 1,
+    ] {
+        let vals: Vec<f64> = (0..n)
+            .map(|i| f64::from(u32::try_from(i % 17).unwrap()) - 4.0)
+            .collect();
+        let ds = build_fit_dataset(&vals, &[]);
+        let inputs = [Some(&ds)];
+        let sf = SeriesFit {
+            fit: &declared,
+            inputs: &inputs,
+        };
+        let vp = view(0, i64::try_from(n.max(1) * 10).unwrap());
+        for scale in [AxisScale::Linear, AxisScale::Log] {
+            assert_extent_bits_eq(
+                sf.extent(&vp, scale),
+                reference_extent(&ds, &["v"], &[], &vp, scale),
+                &alloc::format!("length {n} scale {scale:?}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn extend_column_bounds_uses_block_summaries_without_scanning_interior_rows() {
+    use achart_core::BLOCK_SIZE;
+
+    // Distinct underlying rows [50.0; BLOCK_SIZE] prove whether extend_column_bounds read the
+    // summary or fell back to scanning the rows.
+    let sentinel = build_fit_dataset(&vec![50.0; BLOCK_SIZE], &[]);
+    let sentinel_col = sentinel.column("v").unwrap();
+
+    // Case 1: block min > floor (1.0..10.0 on Log floor=0.0) uses O(1) summary, not sentinel 50.0.
+    let mut positive = vec![5.0; BLOCK_SIZE];
+    positive[0] = 1.0;
+    positive[1] = 10.0;
+    let pos_ds = build_fit_dataset(&positive, &[]);
+    let mut bounds = (f64::INFINITY, f64::NEG_INFINITY);
+    super::extend_column_bounds(
+        sentinel_col,
+        pos_ds.f64_blocks("v"),
+        0..BLOCK_SIZE,
+        0.0,
+        &mut bounds,
+    );
+    assert_eq!(bounds, (1.0, 10.0), "positive block uses summary in O(1)");
+
+    // Case 2: block max == floor (-5.0..0.0 on Log floor=0.0) skips block without reading rows.
+    let mut non_pos = vec![-5.0; BLOCK_SIZE];
+    non_pos[0] = 0.0;
+    let non_pos_ds = build_fit_dataset(&non_pos, &[]);
+    let mut skipped = (f64::INFINITY, f64::NEG_INFINITY);
+    super::extend_column_bounds(
+        sentinel_col,
+        non_pos_ds.f64_blocks("v"),
+        0..BLOCK_SIZE,
+        0.0,
+        &mut skipped,
+    );
+    assert_eq!(
+        skipped,
+        (f64::INFINITY, f64::NEG_INFINITY),
+        "max == floor block is skipped"
+    );
+
+    // Case 3: block min == floor < max (0.0..10.0 on Log floor=0.0) scans rows and skips 0.0.
+    let mut straddle = vec![10.0; BLOCK_SIZE];
+    straddle[0] = 0.0;
+    straddle[1] = 2.0;
+    let straddle_ds = build_fit_dataset(&straddle, &[]);
+    let mut scanned = (f64::INFINITY, f64::NEG_INFINITY);
+    super::extend_column_bounds(
+        straddle_ds.column("v").unwrap(),
+        straddle_ds.f64_blocks("v"),
+        0..BLOCK_SIZE,
+        0.0,
+        &mut scanned,
+    );
+    assert_eq!(
+        scanned,
+        (2.0, 10.0),
+        "min == floor < max scans rows to exclude 0.0"
+    );
+}
+
+#[test]
+fn extent_preserves_signed_zero_bits_across_blocks_slices_and_validity() {
+    use achart_core::BLOCK_SIZE;
+
+    let declared = fit(&["v"], &[]);
+    // Leading -0.0 followed by +0.0 across two blocks keeps -0.0 in both lo and hi, and leading
+    // +0.0 followed by -0.0 keeps +0.0, whether scanned via blocks, dense slices or validity.
+    for (first, second, label) in [
+        (-0.0_f64, 0.0_f64, "neg-then-pos"),
+        (0.0, -0.0, "pos-then-neg"),
+    ] {
+        let mut vals = vec![second; BLOCK_SIZE * 2 + 4];
+        vals[0] = first;
+        vals[BLOCK_SIZE * 2] = first;
+        // Block 0 holds `first` while block 1 holds only `second`, so interior-block updates in
+        // `extend_column_bounds` must use strict `<`/`>` to keep block 0's zero sign bit.
+        for (missing, mode) in [(&[][..], "dense"), (&[BLOCK_SIZE * 2 + 1][..], "validity")] {
+            let ds = build_fit_dataset(&vals, missing);
+            let inputs = [Some(&ds)];
+            let sf = SeriesFit {
+                fit: &declared,
+                inputs: &inputs,
+            };
+            // Full view (head + 2 full blocks + tail) and sub-block views exercise all three paths.
+            for (lo_t, hi_t, span_name) in [
+                (0, i64::try_from((vals.len() - 1) * 10).unwrap(), "full"),
+                (0, 30, "sub-block"),
+                (
+                    i64::try_from(BLOCK_SIZE * 2 * 10).unwrap(),
+                    i64::try_from((BLOCK_SIZE * 2 + 3) * 10).unwrap(),
+                    "validity-tail",
+                ),
+            ] {
+                let vp = view(lo_t, hi_t);
+                assert_extent_bits_eq(
+                    sf.extent(&vp, AxisScale::Linear),
+                    reference_extent(&ds, &["v"], &[], &vp, AxisScale::Linear),
+                    &alloc::format!("{label} {mode} {span_name}"),
+                );
+            }
+        }
+    }
+}

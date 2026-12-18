@@ -155,7 +155,7 @@ impl Oklab {
                 alpha: self.alpha,
             };
         }
-        let degrees = libm::atan2(self.b, self.a) * 180.0 / PI;
+        let degrees = atan2_rad(self.b, self.a) * 180.0 / PI;
         let hue = if degrees > 0.0 {
             degrees
         } else {
@@ -301,7 +301,7 @@ fn largest_fitting_chroma(chroma: f64, fits: impl Fn(f64) -> bool) -> f64 {
 }
 
 /// The linear light of an sRGB channel, from 0 to 1.
-fn linear_from_byte(byte: u8) -> f64 {
+pub(crate) fn linear_from_byte(byte: u8) -> f64 {
     let c = f64::from(byte) / 255.0;
     if c <= 0.040_45 {
         c / 12.92
@@ -402,6 +402,32 @@ fn sin_cos_deg(hue: f64) -> (f64, f64) {
     } else {
         (sin_pos, cos_pos)
     }
+}
+
+/// `atan2(y, x)` in radians to full `f64` precision for finite `(x, y)` not both zero, avoiding
+/// `libm::atan2` + `libm::atan` in the lite `.wasm` (#527).
+fn atan2_rad(y: f64, x: f64) -> f64 {
+    const ATAN_COEFFS: [f64; 5] = [1.0 / 9.0, -1.0 / 7.0, 1.0 / 5.0, -1.0 / 3.0, 1.0];
+    let (ax, ay) = (x.abs(), y.abs());
+    let direct = ax >= ay;
+    let mut u = if direct { ay / ax } else { ax / ay };
+    // Five half-angle steps reduce r in [0, 1] to u <= tan(pi/128) < 0.025, so five odd terms
+    // reach full f64 precision.
+    for _ in 0..5 {
+        u /= 1.0 + libm::sqrt(1.0 + u * u);
+    }
+    let reduced = 32.0 * u * horner(u * u, &ATAN_COEFFS);
+    let octant = if direct {
+        reduced
+    } else {
+        core::f64::consts::FRAC_PI_2 - reduced
+    };
+    let angle = if x.is_sign_negative() {
+        PI - octant
+    } else {
+        octant
+    };
+    if y.is_sign_negative() { -angle } else { angle }
 }
 
 /// Evaluates a polynomial with coefficients ordered from highest degree down to the constant term.

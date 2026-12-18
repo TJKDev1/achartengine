@@ -518,3 +518,17 @@ fn pow_unit_matches_libm_to_full_precision() {
         }
     }
 }
+
+#[test]
+fn atan2_rad_matches_libm_across_all_octants() {
+    for &x in &[-1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0] {
+        for &y in &[-1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0] {
+            if x == 0.0 && y == 0.0 {
+                continue;
+            }
+            let got = super::atan2_rad(y, x);
+            let expected = libm::atan2(y, x);
+            assert_near(got, expected, 1e-15, &alloc::format!("atan2({y}, {x})"));
+        }
+    }
+}

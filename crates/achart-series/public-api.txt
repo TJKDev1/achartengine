@@ -60,6 +60,7 @@ pub fn achart_series::rows::bar_width(f32, f32) -> f32
 pub fn achart_series::rows::f64_column<'a>(&'a achart_core::dataset::Dataset, &str) -> core::result::Result<achart_series::rows::F64Column<'a>, achart_series::SeriesError>
 pub fn achart_series::rows::fit(usize, &[&str], &[f64]) -> achart_view::fit::AxisFit
 pub fn achart_series::rows::input<'a>(&[&'a achart_core::dataset::Dataset], usize) -> core::result::Result<&'a achart_core::dataset::Dataset, achart_series::SeriesError>
+pub fn achart_series::rows::safe_y_range(&achart_view::frame::YScale) -> core::option::Option<core::ops::range::Range<f64>>
 pub fn achart_series::rows::str_column<'a>(&'a achart_core::dataset::Dataset, &str) -> core::result::Result<achart_series::rows::StrColumn<'a>, achart_series::SeriesError>
 pub fn achart_series::rows::time_key(&achart_core::dataset::Dataset) -> core::result::Result<&[achart_core::column::Timestamp], achart_series::SeriesError>
 pub fn achart_series::rows::time_keyed(&[&str]) -> achart_core::schema::Schema
