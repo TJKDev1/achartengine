@@ -21,6 +21,7 @@ mod focus;
 mod keys;
 mod looks;
 mod measuring;
+mod roles;
 mod undo;
 
 /// The state of [`form`].

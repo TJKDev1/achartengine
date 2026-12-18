@@ -121,12 +121,14 @@ const fn base_pixels(token: LengthToken) -> f32 {
         | LengthToken::SelectedRowMarkWidth
         | LengthToken::SmallRadius => 2.0,
         LengthToken::SmallSpace | LengthToken::MediumRadius => 4.0,
-        LengthToken::MediumSpace | LengthToken::LargeRadius => 8.0,
+        LengthToken::MediumSpace | LengthToken::LargeRadius | LengthToken::PaletteRadius => 8.0,
         LengthToken::TextXs => 10.0,
         LengthToken::TextSm => 11.0,
         LengthToken::TextMd => 12.0,
         LengthToken::TextLg => 14.0,
         LengthToken::TextXl | LengthToken::LargeSpace => 16.0,
+        LengthToken::PaletteRowHeight => 24.0,
+        LengthToken::PaletteWidth => 560.0,
     }
 }
 

@@ -1708,8 +1708,12 @@ pub struct achart_palette::view::PaletteStyle
 pub achart_palette::view::PaletteStyle::border: achart_draw::theme::tokens::ColorToken
 pub achart_palette::view::PaletteStyle::max_group_rows: usize
 pub achart_palette::view::PaletteStyle::max_height: f32
+pub achart_palette::view::PaletteStyle::radius: achart_draw::theme::tokens::LengthToken
+pub achart_palette::view::PaletteStyle::row_height: achart_draw::theme::tokens::LengthToken
+pub achart_palette::view::PaletteStyle::selected_row: achart_draw::theme::tokens::ColorToken
 pub achart_palette::view::PaletteStyle::surface: achart_draw::theme::tokens::ColorToken
-pub achart_palette::view::PaletteStyle::width: f32
+pub achart_palette::view::PaletteStyle::text: achart_draw::theme::tokens::ColorToken
+pub achart_palette::view::PaletteStyle::width: achart_draw::theme::tokens::LengthToken
 impl core::clone::Clone for achart_palette::view::PaletteStyle
 pub fn achart_palette::view::PaletteStyle::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::view::PaletteStyle
@@ -3367,8 +3371,12 @@ pub struct achart_palette::PaletteStyle
 pub achart_palette::PaletteStyle::border: achart_draw::theme::tokens::ColorToken
 pub achart_palette::PaletteStyle::max_group_rows: usize
 pub achart_palette::PaletteStyle::max_height: f32
+pub achart_palette::PaletteStyle::radius: achart_draw::theme::tokens::LengthToken
+pub achart_palette::PaletteStyle::row_height: achart_draw::theme::tokens::LengthToken
+pub achart_palette::PaletteStyle::selected_row: achart_draw::theme::tokens::ColorToken
 pub achart_palette::PaletteStyle::surface: achart_draw::theme::tokens::ColorToken
-pub achart_palette::PaletteStyle::width: f32
+pub achart_palette::PaletteStyle::text: achart_draw::theme::tokens::ColorToken
+pub achart_palette::PaletteStyle::width: achart_draw::theme::tokens::LengthToken
 impl core::clone::Clone for achart_palette::view::PaletteStyle
 pub fn achart_palette::view::PaletteStyle::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::view::PaletteStyle

@@ -410,6 +410,31 @@ impl<M> core::marker::Unpin for achart_ui::Response<M> where alloc::vec::Vec<M>:
 impl<M> core::marker::UnsafeUnpin for achart_ui::Response<M> where alloc::vec::Vec<M>: core::marker::UnsafeUnpin
 impl<M> core::panic::unwind_safe::RefUnwindSafe for achart_ui::Response<M> where alloc::vec::Vec<M>: core::panic::unwind_safe::RefUnwindSafe
 impl<M> core::panic::unwind_safe::UnwindSafe for achart_ui::Response<M> where alloc::vec::Vec<M>: core::panic::unwind_safe::UnwindSafe
+pub struct achart_ui::Roles
+pub achart_ui::Roles::row_height: core::option::Option<achart_draw::theme::tokens::LengthToken>
+pub achart_ui::Roles::selected_row: achart_draw::theme::tokens::ColorToken
+pub achart_ui::Roles::selected_row_text: achart_draw::theme::tokens::ColorToken
+pub achart_ui::Roles::text: achart_draw::theme::tokens::ColorToken
+impl core::clone::Clone for achart_ui::Roles
+pub fn achart_ui::Roles::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::Roles
+impl core::cmp::PartialEq for achart_ui::Roles
+pub fn achart_ui::Roles::eq(&self, &Self) -> bool
+impl core::default::Default for achart_ui::Roles
+pub fn achart_ui::Roles::default() -> Self
+impl core::fmt::Debug for achart_ui::Roles
+pub fn achart_ui::Roles::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::Roles
+impl core::marker::StructuralPartialEq for achart_ui::Roles
+impl core::marker::Forget for achart_ui::Roles
+impl core::marker::Freeze for achart_ui::Roles
+impl core::marker::Move for achart_ui::Roles
+impl core::marker::Send for achart_ui::Roles
+impl core::marker::Sync for achart_ui::Roles
+impl core::marker::Unpin for achart_ui::Roles
+impl core::marker::UnsafeUnpin for achart_ui::Roles
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Roles
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::Roles
 pub struct achart_ui::Scroll<'a, M>
 pub achart_ui::Scroll::child: alloc::boxed::Box<achart_ui::Widget<'a, M>>
 pub achart_ui::Scroll::height: f32
@@ -519,7 +544,9 @@ impl achart_ui::Ui
 pub fn achart_ui::Ui::focus(&self) -> core::option::Option<achart_ui::Key>
 pub fn achart_ui::Ui::forget_measures(&mut self)
 pub fn achart_ui::Ui::new() -> Self
+pub const fn achart_ui::Ui::roles(&self) -> achart_ui::Roles
 pub fn achart_ui::Ui::set_focus(&mut self, core::option::Option<achart_ui::Key>)
+pub fn achart_ui::Ui::set_roles(&mut self, achart_ui::Roles)
 pub fn achart_ui::Ui::set_semantic_tree(&mut self, bool)
 pub fn achart_ui::Ui::view<M>(&mut self, &achart_ui::Widget<'_, M>, achart_ui::Area, &achart_draw::theme::lengths::Lengths, &dyn achart_draw::text::Measure) -> achart_ui::Frame
 impl achart_ui::Ui

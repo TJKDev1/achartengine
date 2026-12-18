@@ -387,13 +387,14 @@ fn values_list_the_names_they_refer_to() {
 }
 
 #[test]
-fn the_base_has_five_surface_relative_colours() {
+fn the_base_has_six_surface_relative_colours() {
     let relative = [
         ColorToken::Divider,
         ColorToken::Track,
         ColorToken::SelectedRow,
         ColorToken::SelectedOption,
         ColorToken::HeadingRule,
+        ColorToken::PaletteSelectedRow,
     ];
     for mode in Mode::ALL {
         let theme = Theme::new(mode);
@@ -413,6 +414,11 @@ fn the_base_has_five_surface_relative_colours() {
             theme.paint(Paint::Token(ColorToken::SelectedRow), 2),
             surface(&theme, 3),
             "{mode}: a selected row is a step up"
+        );
+        assert_eq!(
+            theme.paint(Paint::Token(ColorToken::PaletteSelectedRow), 1),
+            surface(&theme, 2),
+            "{mode}: the palette's selected row is a step up"
         );
         assert_eq!(
             theme.paint(Paint::Token(ColorToken::SelectedOption), 2),

@@ -274,9 +274,7 @@ impl Palette {
         {
             return self.clear_scope(ctx);
         }
-        if named == Some(NamedKey::Enter)
-            && matches!(self.ui.focus(), Some(QUERY_FIELD | PALETTE_LIST) | None)
-        {
+        if named == Some(NamedKey::Enter) && self.is_search_enter_focus() {
             return self.handle_search_enter(event.state, ctx);
         }
         if self.state.wait.is_waiting() && is_wait_cancelling_key(event) {
@@ -285,6 +283,15 @@ impl Palette {
         let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
         out.used = true;
         out
+    }
+
+    fn is_search_enter_focus(&self) -> bool {
+        match self.ui.focus() {
+            None | Some(QUERY_FIELD | PALETTE_LIST) => true,
+            Some(focused) => {
+                (0..self.state.groups.len()).any(|i| super::tree::group_list_key(i) == focused)
+            }
+        }
     }
 
     fn handle_search_enter(&mut self, state: KeyState, ctx: &QueryContext<'_>) -> PaletteResponse {
@@ -465,9 +472,6 @@ impl Palette {
                 effects.extend(cleared.effects);
             }
             UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, kind),
-            UiMessage::RowButtonActivated(index) => {
-                self.on_row_button_activated(index, ctx, effects);
-            }
             UiMessage::DisableSearchAsYouType(plugin) => {
                 self.ui.set_focus(Some(QUERY_FIELD));
                 effects.push(PaletteEffect::DisableSearchAsYouType { plugin });
@@ -553,20 +557,6 @@ impl Palette {
             width: local.width,
             height: local.height,
         })
-    }
-
-    fn on_row_button_activated(
-        &mut self,
-        index: usize,
-        ctx: &QueryContext<'_>,
-        effects: &mut Vec<PaletteEffect>,
-    ) {
-        let _cancelled = self.state.wait.cancel();
-        if let Some(row) = self.state.rows.get(index) {
-            self.state.selected_id = Some(row.id.clone());
-            self.state.user_moved_selection = true;
-            effects.extend(self.activate_row_index(index, ctx));
-        }
     }
 
     fn on_form_message(

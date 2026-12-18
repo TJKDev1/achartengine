@@ -96,14 +96,12 @@ fn count_label(node: &SemanticNode, exact: &str) -> usize {
         .sum::<usize>()
 }
 
-fn count_accent_fills(commands: &[Command]) -> usize {
+fn count_token_fills(commands: &[Command], token: ColorToken) -> usize {
     commands
         .iter()
         .map(|cmd| match cmd {
-            Command::FillRects { color, rects } if *color == Paint::Token(ColorToken::Accent) => {
-                rects.len()
-            }
-            Command::Clip { commands, .. } => count_accent_fills(commands),
+            Command::FillRects { color, rects } if *color == Paint::Token(token) => rects.len(),
+            Command::Clip { commands, .. } => count_token_fills(commands, token),
             Command::FillRects { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -174,12 +172,13 @@ fn draw_ctx(theme: &Theme) -> DrawContext<'_> {
 #[test]
 fn palette_rect_positions_centred_and_anchored() {
     let style = PaletteStyle::default();
+    let width = dark_theme().length(style.width);
     let p_center = Placement {
         window_width: 1200.0,
         window_height: 800.0,
         anchor: None,
     };
-    let c = palette_rect(p_center, style.width, style.max_height, 16.0);
+    let c = palette_rect(p_center, width, style.max_height, 16.0);
     assert!(
         (c.x - 320.0).abs() < 0.01 && (c.y - 16.0).abs() < 0.01,
         "exact centred"
@@ -200,7 +199,7 @@ fn palette_rect_positions_centred_and_anchored() {
         window_height: 800.0,
         anchor,
     };
-    let a = palette_rect(p_anchor, style.width, style.max_height, 10.0);
+    let a = palette_rect(p_anchor, width, style.max_height, 10.0);
     assert!(
         (a.y - 73.0).abs() < 0.01 && (a.x - 100.0).abs() < 0.01,
         "anchored gap"
@@ -210,6 +209,7 @@ fn palette_rect_positions_centred_and_anchored() {
 #[test]
 fn palette_rect_clamps_small_and_tiny_windows() {
     let style = PaletteStyle::default();
+    let width = dark_theme().length(style.width);
     let corner = Some(Rect {
         x: 380.0,
         y: 280.0,
@@ -221,7 +221,7 @@ fn palette_rect_clamps_small_and_tiny_windows() {
         window_height: 300.0,
         anchor: corner,
     };
-    let clamped = palette_rect(p_small, style.width, style.max_height, 16.0);
+    let clamped = palette_rect(p_small, width, style.max_height, 16.0);
     assert!(
         (clamped.width - 368.0).abs() < 0.01 && (clamped.height - 268.0).abs() < 0.01,
         "small window shrinks box by double margin"
@@ -1079,8 +1079,7 @@ fn wait_footer_and_wait_cancelling_key_distinction() {
     );
 }
 
-#[test]
-fn multi_group_buttons_headings_accent_and_secondary_click() {
+fn multi_group_sources() -> (Vec<AppCommand>, Vec<crate::rows::AddPlugin>) {
     let app_cmds = vec![
         AppCommand {
             shortcut: Some(String::from("G")),
@@ -1095,6 +1094,12 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
         vec![],
         PanePlace::New,
     )];
+    (app_cmds, adds)
+}
+
+#[test]
+fn multi_group_lists_headings_selection_and_secondary_click() {
+    let (app_cmds, adds) = multi_group_sources();
     let sources = Sources {
         app_commands: &app_cmds,
         add_plugins: &adds,
@@ -1117,9 +1122,13 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
     assert!(has_toggle && has_hint, "formatted toggle, shortcut, hint");
     let counts = (count_label(sem, "Commands"), count_label(sem, "Add"));
     assert_eq!(counts, (1, 1), "each group heading appears once");
-    assert_eq!(count_accent_fills(&frame.commands), 1, "one Accent fill");
+    assert_eq!(
+        count_token_fills(&frame.commands, ColorToken::PaletteSelectedRow),
+        1,
+        "one PaletteSelectedRow fill"
+    );
     let h = find_role(sem, Role::ScrollArea)
-        .expect("ScrollArea")
+        .expect("Scroll")
         .rect
         .height;
     assert!(h > 200.0 && h < 400.0, "search_tree scroll height");
@@ -1141,7 +1150,7 @@ fn multi_group_buttons_headings_accent_and_secondary_click() {
     };
     assert!(
         btn.effects.contains(&PaletteEffect::Activate(act)),
-        "clicking multi-group row button activates command"
+        "clicking multi-group row activates command"
     );
 }
 
@@ -1995,13 +2004,14 @@ fn clicking_controls_restores_search_box_focus_for_typing() {
 #[test]
 fn palette_rect_treats_non_finite_anchor_fields_as_unanchored() {
     let style = PaletteStyle::default();
+    let width = dark_theme().length(style.width);
     let centred = palette_rect(
         Placement {
             window_width: 1000.0,
             window_height: 800.0,
             anchor: None,
         },
-        style.width,
+        width,
         style.max_height,
         16.0,
     );
@@ -2038,7 +2048,7 @@ fn palette_rect_treats_non_finite_anchor_fields_as_unanchored() {
                 window_height: 800.0,
                 anchor: Some(anchor),
             },
-            style.width,
+            width,
             style.max_height,
             16.0,
         );
@@ -2205,5 +2215,597 @@ fn touch_started_inside_palette_clears_ime_composing_state() {
     assert!(
         !palette.is_open(),
         "Escape closes palette because TouchPhase::Started cleared stale IME composing state"
+    );
+}
+
+fn find_filled_rects(commands: &[Command], token: ColorToken) -> Vec<Rect> {
+    let mut out = Vec::new();
+    for cmd in commands {
+        match cmd {
+            Command::FillRects { color, rects } if *color == Paint::Token(token) => {
+                out.extend(rects.iter().copied());
+            }
+            Command::Clip { commands, .. } => out.extend(find_filled_rects(commands, token)),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. } => {}
+        }
+    }
+    out
+}
+
+fn has_text_with_token(commands: &[Command], needle: &str, token: ColorToken) -> bool {
+    commands.iter().any(|cmd| match cmd {
+        Command::Text { content, color, .. } => {
+            content.contains(needle) && *color == Paint::Token(token)
+        }
+        Command::Clip { commands, .. } => has_text_with_token(commands, needle, token),
+        Command::FillRects { .. }
+        | Command::FillTriangles { .. }
+        | Command::Segments { .. }
+        | Command::Polyline { .. }
+        | Command::StrokeRects { .. } => false,
+    })
+}
+
+fn themed_with(text: &str) -> Theme {
+    let file = achart_draw::theme::ThemeFile::parse("palette-custom", text)
+        .expect("custom palette theme parses");
+    Theme::from_layers(achart_draw::theme::Mode::Dark, vec![file.layer])
+}
+
+#[test]
+fn palette_draws_with_palette_theme_tokens_in_single_and_multi_group() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let adds = vec![add_plugin(
+        "achart.grid",
+        "Grid Ind",
+        vec![],
+        PanePlace::New,
+    )];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    for scope in [Some(Scope::Commands), None] {
+        let mut palette = Palette::new();
+        palette.open(scope, &ctx);
+        drop(palette.draw(placement(), &draw));
+        drop(commit(&mut palette, "grid", &ctx, &draw));
+        let frame = palette.draw(placement(), &draw);
+        assert!(
+            (frame.rect.width - 560.0).abs() < 0.01,
+            "default width.palette"
+        );
+        assert!(
+            matches!(
+                frame.commands.first(),
+                Some(Command::FillTriangles { color, triangles })
+                    if *color == Paint::Token(ColorToken::PaletteSurface) && triangles.len() == 20
+            ),
+            "default radius.palette (8px) fills rounded surface with PaletteSurface"
+        );
+        assert!(
+            matches!(
+                frame.commands.get(1),
+                Some(Command::Polyline { stroke, points })
+                    if stroke.color == Paint::Token(ColorToken::Border) && points.len() == 21
+            ),
+            "default rounded border uses Border token in a closed 21-point loop"
+        );
+        let selected = find_filled_rects(&frame.commands, ColorToken::PaletteSelectedRow);
+        assert_eq!(selected.len(), 1, "selected row uses PaletteSelectedRow");
+        assert!(
+            (selected[0].height - 24.0).abs() < 0.01,
+            "default height.palette-row is 24px"
+        );
+        assert!(
+            has_text_with_token(&frame.commands, "Grid Toggle", ColorToken::PaletteText),
+            "row label uses PaletteText"
+        );
+    }
+}
+
+fn assert_rounded_outline(rect: Rect, points: &[Point], expected_radius: f32) {
+    assert_eq!(points.len(), 21, "4 corners * 5 samples + closing point");
+    assert_eq!(points.first(), points.last(), "outline polyline closes");
+    let eps = 1e-3;
+    let (l, t, r, b) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    for pt in points {
+        assert!(
+            pt.x >= l - eps && pt.x <= r + eps && pt.y >= t - eps && pt.y <= b + eps,
+            "point {pt:?} lies inside {rect:?}"
+        );
+    }
+    let inset = expected_radius * (1.0 - 0.707_106_77);
+    let checks = [
+        (0, l, t + expected_radius, "TL start"),
+        (2, l + inset, t + inset, "TL 45deg"),
+        (4, l + expected_radius, t, "TL end"),
+        (5, r - expected_radius, t, "TR start"),
+        (7, r - inset, t + inset, "TR 45deg"),
+        (9, r, t + expected_radius, "TR end"),
+        (10, r, b - expected_radius, "BR start"),
+        (12, r - inset, b - inset, "BR 45deg"),
+        (14, r - expected_radius, b, "BR end"),
+        (15, l + expected_radius, b, "BL start"),
+        (17, l + inset, b - inset, "BL 45deg"),
+        (19, l, b - expected_radius, "BL end"),
+    ];
+    for (idx, ex, ey, label) in checks {
+        assert!(
+            (points[idx].x - ex).abs() < eps && (points[idx].y - ey).abs() < eps,
+            "{label}: expected ({ex}, {ey}), got {:?}",
+            points[idx]
+        );
+    }
+}
+
+#[test]
+fn overriding_palette_length_tokens_updates_width_row_height_and_radius() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let adds = vec![add_plugin(
+        "achart.grid",
+        "Grid Ind",
+        vec![],
+        PanePlace::New,
+    )];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let wide = themed_with("width.palette = 640\nheight.palette-row = 36\nradius.palette = 16\n");
+    let draw = draw_ctx(&wide);
+
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    assert!(
+        (frame.rect.width - 640.0).abs() < 0.01,
+        "custom width.palette"
+    );
+    let selected = find_filled_rects(&frame.commands, ColorToken::PaletteSelectedRow);
+    assert_eq!(selected.len(), 1, "one selected row fill");
+    assert!(
+        (selected[0].height - 36.0).abs() < 0.01,
+        "custom height.palette-row"
+    );
+    let Some(Command::Polyline { points, .. }) = frame.commands.get(1) else {
+        panic!("expected rounded border polyline");
+    };
+    assert_rounded_outline(frame.rect, points, 16.0);
+    let Some(Command::FillTriangles { triangles, .. }) = frame.commands.first() else {
+        panic!("expected rounded surface triangles");
+    };
+    assert_eq!(triangles.len(), 20, "20 fan triangles cover the perimeter");
+    let center = Point::new(
+        frame.rect.x + frame.rect.width / 2.0,
+        frame.rect.y + frame.rect.height / 2.0,
+    );
+    assert_eq!(triangles[0][0], center, "fan radiates from box center");
+    assert_eq!(
+        triangles[19][1], points[19],
+        "closing triangle ends on last point"
+    );
+    assert_eq!(
+        triangles[19][2], points[0],
+        "closing triangle wraps to first point"
+    );
+}
+
+#[test]
+fn zero_huge_and_empty_box_radius_cases_render_safely() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    let sharp = themed_with("radius.palette = 0\n");
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    let sharp_frame = palette.draw(placement(), &draw_ctx(&sharp));
+    assert!(
+        matches!(
+            sharp_frame.commands.first(),
+            Some(Command::FillRects { color, rects })
+                if *color == Paint::Token(ColorToken::PaletteSurface) && rects == &[sharp_frame.rect]
+        ),
+        "radius 0 uses FillRects"
+    );
+    assert!(
+        matches!(
+            sharp_frame.commands.get(1),
+            Some(Command::StrokeRects { stroke, rects })
+                if stroke.color == Paint::Token(ColorToken::Border) && rects == &[sharp_frame.rect]
+        ),
+        "radius 0 uses StrokeRects"
+    );
+
+    let huge = themed_with("radius.palette = 999\n");
+    let huge_frame = palette.draw(placement(), &draw_ctx(&huge));
+    let Some(Command::Polyline { points, .. }) = huge_frame.commands.get(1) else {
+        panic!("huge radius clamps to rounded outline");
+    };
+    let max_r = huge_frame.rect.width.min(huge_frame.rect.height) / 2.0;
+    assert_rounded_outline(huge_frame.rect, points, max_r);
+
+    let zero_area = Placement {
+        window_width: 0.0,
+        window_height: 0.0,
+        anchor: None,
+    };
+    let empty_frame = palette.draw(zero_area, &draw_ctx(&huge));
+    assert!(
+        matches!(
+            empty_frame.commands.first(),
+            Some(Command::FillRects { .. })
+        ),
+        "zero-area box falls back to FillRects"
+    );
+}
+
+#[test]
+fn multi_group_drag_off_keeps_enter_activation_and_group_rows_handle_bounds() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let adds = vec![
+        add_plugin("achart.grid", "Grid Alpha", vec![], PanePlace::New),
+        add_plugin("achart.grid2", "Grid Beta", vec![], PanePlace::New),
+    ];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let pt_beta = label_center(&frame, "Grid Beta");
+    let pt_cmd = label_center(&frame, "Grid Toggle");
+    // Press second row of group 1 (start=1, local=1 -> global 2), then drag off to cancel click.
+    drop(palette.input(
+        &pointer(
+            PointerAction::Pressed(MouseButton::Primary),
+            pt_beta.0,
+            pt_beta.1,
+        ),
+        &ctx,
+        &draw,
+    ));
+    let cancelled = palette.input(
+        &pointer(
+            PointerAction::Released(MouseButton::Primary),
+            pt_cmd.0,
+            pt_cmd.1,
+        ),
+        &ctx,
+        &draw,
+    );
+    assert!(cancelled.effects.is_empty(), "drag-off cancels activation");
+    // Pressing Enter while group 1's List has focus activates "Grid Beta" (not index 0).
+    let enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        enter.used
+            && matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Grid Beta"),
+        "Enter activates the second row in group 1"
+    );
+    let groups = tree::build_groups(&build_rows(None, "grid", &ctx).rows);
+    assert_eq!(groups[0].row(99), "", "out-of-bounds GroupRows::row");
+    assert_eq!(groups[0].key(99), None, "out-of-bounds GroupRows::key");
+    assert_eq!(
+        groups[0].local_selected(Some(groups[0].items.len())),
+        None,
+        "boundary index belongs to the next group, not group 0"
+    );
+}
+
+#[test]
+fn enter_does_not_activate_row_when_scope_clear_button_has_focus() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    drop(palette.draw(placement(), &draw));
+    let shift_tab = Input::Key(KeyEvent {
+        key: KeyName::Named(NamedKey::Tab),
+        unmodified: KeyName::Named(NamedKey::Tab),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::SHIFT,
+    });
+    drop(palette.input(&shift_tab, &ctx, &draw));
+    let enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(
+        palette.is_open()
+            && palette.scope().is_none()
+            && !enter
+                .effects
+                .iter()
+                .any(|e| matches!(e, PaletteEffect::Activate(_))),
+        "Enter on the focused ClearScope button clears scope instead of activating a search row"
+    );
+}
+
+fn collect_roles<'a>(node: &'a SemanticNode, role: Role, out: &mut Vec<&'a SemanticNode>) {
+    if node.role == role {
+        out.push(node);
+    }
+    for child in &node.children {
+        collect_roles(child, role, out);
+    }
+}
+
+fn find_filled_rects_window(commands: &[Command], token: ColorToken) -> Vec<Rect> {
+    fn walk(commands: &[Command], token: ColorToken, dx: f32, dy: f32, out: &mut Vec<Rect>) {
+        for cmd in commands {
+            match cmd {
+                Command::FillRects { color, rects } if *color == Paint::Token(token) => {
+                    out.extend(rects.iter().map(|r| Rect {
+                        x: r.x + dx,
+                        y: r.y + dy,
+                        ..*r
+                    }));
+                }
+                Command::Clip {
+                    offset, commands, ..
+                } => walk(commands, token, dx + offset.x, dy + offset.y, out),
+                Command::FillRects { .. }
+                | Command::FillTriangles { .. }
+                | Command::Segments { .. }
+                | Command::Polyline { .. }
+                | Command::StrokeRects { .. }
+                | Command::Text { .. } => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(commands, token, 0.0, 0.0, &mut out);
+    out
+}
+
+fn click_point(
+    palette: &mut Palette,
+    pt: (f32, f32),
+    ctx: &QueryContext<'_>,
+    draw: &DrawContext<'_>,
+) -> PaletteResponse {
+    drop(palette.input(
+        &pointer(PointerAction::Pressed(MouseButton::Primary), pt.0, pt.1),
+        ctx,
+        draw,
+    ));
+    palette.input(
+        &pointer(PointerAction::Released(MouseButton::Primary), pt.0, pt.1),
+        ctx,
+        draw,
+    )
+}
+
+#[test]
+fn overflowing_multi_group_row_click_activates_when_group0_overflows() {
+    let small_style = PaletteStyle {
+        max_height: 220.0,
+        ..PaletteStyle::default()
+    };
+    let cmds: Vec<AppCommand> = (0..8)
+        .map(|i| app_cmd(&format!("cmd.g0_{i}"), &format!("Grid Cmd {i}")))
+        .collect();
+    let adds = vec![
+        add_plugin("achart.g1_0", "Grid Add 0", vec![], PanePlace::New),
+        add_plugin("achart.g1_1", "Grid Add 1", vec![], PanePlace::New),
+    ];
+    let sources = Sources {
+        app_commands: &cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let mut palette = Palette::with_style(small_style);
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    let scroll = find_role(sem, Role::ScrollArea).expect("RESULTS_SCROLL present");
+    let mut lists = Vec::new();
+    collect_roles(sem, Role::List, &mut lists);
+    assert!(
+        lists.len() == 2 && lists[0].rect.height > scroll.rect.height,
+        "Group 0 List overflows RESULTS_SCROLL"
+    );
+    let row1_pt = label_center(&frame, "Grid Cmd 1");
+    assert!(
+        row1_pt.1 > scroll.rect.y && row1_pt.1 < scroll.rect.y + scroll.rect.height,
+        "Group 0 row 1 is visible inside RESULTS_SCROLL"
+    );
+    let activated = click_point(&mut palette, row1_pt, &ctx, &draw);
+    let expected = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.g0_1"),
+        arguments: None,
+    });
+    assert!(
+        activated.effects.contains(&expected) && !palette.is_open(),
+        "clicking visible row in overflowing Group 0 List activates: {:?}",
+        activated.effects
+    );
+}
+
+#[test]
+fn overflowing_multi_group_row_click_activates_when_group1_overflows() {
+    let small_style = PaletteStyle {
+        max_height: 220.0,
+        ..PaletteStyle::default()
+    };
+    let cmds = vec![
+        app_cmd("cmd.g0_0", "Grid Cmd 0"),
+        app_cmd("cmd.g0_1", "Grid Cmd 1"),
+    ];
+    let adds: Vec<crate::rows::AddPlugin> = (0..6)
+        .map(|i| {
+            add_plugin(
+                &format!("achart.g1_{i}"),
+                &format!("Grid Add {i}"),
+                vec![],
+                PanePlace::New,
+            )
+        })
+        .collect();
+    let sources = Sources {
+        app_commands: &cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let mut palette = Palette::with_style(small_style);
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+    let frame = palette.draw(placement(), &draw);
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    let scroll = find_role(sem, Role::ScrollArea).expect("RESULTS_SCROLL present");
+    let mut lists = Vec::new();
+    collect_roles(sem, Role::List, &mut lists);
+    assert!(
+        lists.len() == 2
+            && lists[1].rect.y + lists[1].rect.height > scroll.rect.y + scroll.rect.height,
+        "Group 1 List extends past bottom of RESULTS_SCROLL"
+    );
+    let add0_pt = label_center(&frame, "Grid Add 0");
+    assert!(
+        add0_pt.1 > scroll.rect.y && add0_pt.1 < scroll.rect.y + scroll.rect.height,
+        "Group 1 row 0 is visible inside RESULTS_SCROLL"
+    );
+    let activated = click_point(&mut palette, add0_pt, &ctx, &draw);
+    assert!(
+        activated.used
+            && matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Grid Add 0"),
+        "clicking visible row in overflowing Group 1 List activates: {:?}",
+        palette.level()
+    );
+}
+
+#[test]
+fn multi_group_direct_click_and_arrow_down_cross_group_boundaries() {
+    let app_cmds = vec![
+        app_cmd("cmd.grid_toggle", "Grid Toggle"),
+        app_cmd("cmd.grid_reset", "Grid Reset"),
+    ];
+    let adds = vec![
+        add_plugin("achart.grid_alpha", "Grid Alpha", vec![], PanePlace::New),
+        add_plugin("achart.grid_beta", "Grid Beta", vec![], PanePlace::New),
+    ];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "grid", &ctx, &draw));
+
+    // Step through Group 0 into Group 1 with ArrowDown, checking PaletteSelectedRow moves to each row.
+    for expected in ["Grid Reset", "Grid Toggle", "Grid Alpha", "Grid Beta"] {
+        let frame = palette.draw(placement(), &draw);
+        assert_eq!(
+            palette.selected_row().map(|row| row.title.as_str()),
+            Some(expected),
+            "selected row matches {expected}"
+        );
+        let sem = frame.semantic.as_ref().expect("semantic tree present");
+        let row_rect = find_label(sem, expected)
+            .expect("expected row present")
+            .rect;
+        let selected_fills =
+            find_filled_rects_window(&frame.commands, ColorToken::PaletteSelectedRow);
+        assert_eq!(
+            selected_fills,
+            vec![row_rect],
+            "PaletteSelectedRow highlights exact row rect for {expected}"
+        );
+        drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
+    }
+
+    // Direct press + release click on a Group 1 row activates it immediately.
+    let mut direct = Palette::new();
+    direct.open(None, &ctx);
+    drop(direct.draw(placement(), &draw));
+    drop(commit(&mut direct, "grid", &ctx, &draw));
+    let frame = direct.draw(placement(), &draw);
+    let beta_pt = label_center(&frame, "Grid Beta");
+    let clicked = click_point(&mut direct, beta_pt, &ctx, &draw);
+    assert!(
+        clicked.used
+            && matches!(direct.level(), PaletteLevel::Form { state, .. } if state.title() == "Grid Beta"),
+        "direct click on Group 1 row opens Grid Beta form"
+    );
+}
+
+#[test]
+fn box_commands_falls_back_to_rects_for_non_finite_rect_or_radius() {
+    let style = PaletteStyle::default();
+    let rect_wh = |width, height| Rect {
+        x: 10.0,
+        y: 20.0,
+        width,
+        height,
+    };
+    let bad_cases = [
+        (rect_wh(f32::NAN, 100.0), 8.0, "NaN width"),
+        (rect_wh(f32::INFINITY, 100.0), 8.0, "Inf width"),
+        (rect_wh(100.0, f32::NAN), 8.0, "NaN height"),
+        (rect_wh(100.0, f32::INFINITY), 8.0, "Inf height"),
+        (rect_wh(100.0, 100.0), f32::NAN, "NaN radius"),
+        (rect_wh(100.0, 100.0), f32::INFINITY, "+Inf radius"),
+        (rect_wh(100.0, 100.0), f32::NEG_INFINITY, "-Inf radius"),
+        (rect_wh(100.0, 100.0), -4.0, "negative radius"),
+        (rect_wh(-10.0, 100.0), 8.0, "negative width"),
+    ];
+    for (rect, radius, label) in bad_cases {
+        let [surface, border] = box_commands(style, rect, radius);
+        assert!(
+            matches!(surface, Command::FillRects { .. })
+                && matches!(border, Command::StrokeRects { .. }),
+            "{label}: expected FillRects + StrokeRects fallback"
+        );
+    }
+    let [surface, border] = box_commands(style, rect_wh(100.0, 100.0), 8.0);
+    assert!(
+        matches!(surface, Command::FillTriangles { .. })
+            && matches!(border, Command::Polyline { .. }),
+        "finite positive rect and radius use rounded geometry"
     );
 }

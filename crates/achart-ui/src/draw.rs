@@ -15,7 +15,7 @@ use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weigh
 
 use crate::Key;
 use crate::layout::{Ctx, FieldPart, Laid, Part, float, text_look, x_at};
-use crate::ui::{Hover, Open, Popover, Spot, field_box};
+use crate::ui::{Hover, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
     Button, ButtonKind, CheckLook, Checkbox, Choices, List, NumberField, Swatch, Text, TextField,
     TextStyle, Widget,
@@ -28,6 +28,7 @@ pub(crate) struct Look {
     pub(crate) focus: Option<Key>,
     pub(crate) hover: Option<Hover>,
     pub(crate) open: Option<Open>,
+    pub(crate) roles: Roles,
 }
 
 impl Look {
@@ -87,14 +88,14 @@ pub(crate) fn popover<M>(
         };
         let selected = i == choices.selected;
         if selected {
-            painter.push(fill(ColorToken::SelectedRow, option_rect));
+            painter.push(fill(look.roles.selected_row, option_rect));
         } else if i == highlight {
             painter.push(fill(ColorToken::Hover, option_rect));
         }
         let (color, weight) = if selected {
-            (ColorToken::SelectedRowText, WeightToken::Selected)
+            (look.roles.selected_row_text, WeightToken::Selected)
         } else {
-            (ColorToken::Text, WeightToken::Text)
+            (look.roles.text, WeightToken::Text)
         };
         painter.label(option, option_rect, ctx.pad_x(), (color, weight));
     }
@@ -207,7 +208,7 @@ impl Painter<'_, '_> {
         (ascent, line): (f32, f32),
     ) {
         let color = match text.style {
-            TextStyle::Body | TextStyle::Heading => ColorToken::Text,
+            TextStyle::Body | TextStyle::Heading => self.look.roles.text,
             TextStyle::Muted => ColorToken::TextMuted,
             TextStyle::Warning => ColorToken::DownText,
         };
@@ -237,7 +238,7 @@ impl Painter<'_, '_> {
         let text = match (button.kind, enabled) {
             (_, false) => ColorToken::TextFaint,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
-            (ButtonKind::Secondary | ButtonKind::Quiet, true) => ColorToken::Text,
+            (ButtonKind::Secondary | ButtonKind::Quiet, true) => self.look.roles.text,
             (ButtonKind::Destructive, true) => ColorToken::DownText,
         };
         match (button.kind, enabled) {
@@ -303,7 +304,7 @@ impl Painter<'_, '_> {
         let mut top = rect.y;
         for (content, _) in lines {
             let origin = Point::new(x, top + ascent);
-            let ink = (text_color(enabled), WeightToken::Text);
+            let ink = (self.text_color(enabled), WeightToken::Text);
             self.push(text_command(content, origin, size, ink));
             top += line;
         }
@@ -384,7 +385,7 @@ impl Painter<'_, '_> {
             &swatch.label,
             rect,
             indent,
-            (text_color(enabled), WeightToken::Text),
+            (self.text_color(enabled), WeightToken::Text),
         );
         self.ring(swatch.key, rect);
     }
@@ -407,7 +408,7 @@ impl Painter<'_, '_> {
                 option,
                 option_rect,
                 pad,
-                (text_color(enabled), WeightToken::Text),
+                (self.text_color(enabled), WeightToken::Text),
             );
         }
         self.ring(choices.key, rect);
@@ -451,7 +452,12 @@ impl Painter<'_, '_> {
         self.push(outline(edge, LengthToken::ThinLineWidth, rect));
         if let Some(chosen) = choices.options.get(choices.selected) {
             let pad = self.ctx.pad_x();
-            self.label(chosen, rect, pad, (text_color(enabled), WeightToken::Text));
+            self.label(
+                chosen,
+                rect,
+                pad,
+                (self.text_color(enabled), WeightToken::Text),
+            );
         }
         let size = self.ctx.chevron();
         let right = rect.x + rect.width - self.ctx.pad_x();
@@ -517,7 +523,7 @@ impl Painter<'_, '_> {
             lines.push([Point::new(cx, cy - arm), Point::new(cx, cy + arm)]);
         }
         self.push(Command::Segments {
-            stroke: stroke(text_color(enabled), LengthToken::ThinLineWidth),
+            stroke: stroke(self.text_color(enabled), LengthToken::ThinLineWidth),
             segments: lines,
         });
     }
@@ -561,11 +567,11 @@ impl Painter<'_, '_> {
                 width: x(end) - x(start),
                 height: line,
             };
-            inside.push(fill(ColorToken::SelectedRow, highlight));
+            inside.push(fill(self.look.roles.selected_row, highlight));
         }
         let origin = Point::new(left, top + part.metrics.ascent);
         let size = self.ctx.length(LengthToken::TextMd);
-        let ink = (text_color(enabled), WeightToken::Text);
+        let ink = (self.text_color(enabled), WeightToken::Text);
         inside.push(text_command(&part.shown, origin, size, ink));
         if let Some(composing) = part.preedit {
             let y = top + line;
@@ -573,7 +579,7 @@ impl Painter<'_, '_> {
                 Point::new(x(composing.start), y),
                 Point::new(x(composing.end), y),
             ];
-            inside.push(segments(ColorToken::Text, vec![underline]));
+            inside.push(segments(self.look.roles.text, vec![underline]));
         }
         if focused {
             let caret = Rect {
@@ -582,14 +588,14 @@ impl Painter<'_, '_> {
                 width: self.ctx.length(LengthToken::ThinLineWidth),
                 height: line,
             };
-            inside.push(fill(ColorToken::Text, caret));
+            inside.push(fill(self.look.roles.text, caret));
         }
         inside
     }
 
     fn list<M>(&mut self, list: &List<'_, M>, rect: Rect, first: usize, offset: f32) {
         let enabled = list.on_select.is_some();
-        let row = self.ctx.control_height();
+        let row = self.ctx.row_height();
         let hovered = self.look.hovered(list.key);
         let mark = self.ctx.length(LengthToken::SelectedRowMarkWidth);
         let mut inside = Vec::new();
@@ -608,7 +614,7 @@ impl Painter<'_, '_> {
                 out: &mut inside,
             };
             if selected {
-                painter.push(fill(ColorToken::SelectedRow, row_rect));
+                painter.push(fill(self.look.roles.selected_row, row_rect));
                 if mark > 0.0 {
                     painter.push(fill(
                         ColorToken::SelectedRowMark,
@@ -624,8 +630,8 @@ impl Painter<'_, '_> {
             }
             let (color, weight) = match (selected, enabled) {
                 (_, false) => (ColorToken::TextFaint, WeightToken::Text),
-                (true, true) => (ColorToken::SelectedRowText, WeightToken::Selected),
-                (false, true) => (ColorToken::Text, WeightToken::Text),
+                (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
+                (false, true) => (self.look.roles.text, WeightToken::Text),
             };
             painter.label(&content, row_rect, self.ctx.pad_x(), (color, weight));
             let bottom = row_rect.y + row;
@@ -700,13 +706,13 @@ impl Painter<'_, '_> {
         };
         self.push(outline(ColorToken::Focus, LengthToken::FocusWidth, around));
     }
-}
 
-fn text_color(enabled: bool) -> ColorToken {
-    if enabled {
-        ColorToken::Text
-    } else {
-        ColorToken::TextFaint
+    fn text_color(&self, enabled: bool) -> ColorToken {
+        if enabled {
+            self.look.roles.text
+        } else {
+            ColorToken::TextFaint
+        }
     }
 }
 

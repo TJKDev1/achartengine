@@ -38,6 +38,8 @@ pub(crate) struct Ctx<'a> {
     measures: &'a Measures,
     /// The height of a line of control text, measured once.
     line: f32,
+    /// Optional length token for [`List`] row height.
+    row_height: Option<LengthToken>,
 }
 
 /// A widget with its place, and the places of the widgets inside it.
@@ -116,10 +118,20 @@ pub(crate) struct Wants {
 }
 
 impl<'a> Ctx<'a> {
+    #[cfg(test)]
     pub(crate) fn new(
         lengths: &'a Lengths,
         measure: &'a dyn Measure,
         measures: &'a Measures,
+    ) -> Self {
+        Self::with_row_height(lengths, measure, measures, None)
+    }
+
+    pub(crate) fn with_row_height(
+        lengths: &'a Lengths,
+        measure: &'a dyn Measure,
+        measures: &'a Measures,
+        row_height: Option<LengthToken>,
     ) -> Self {
         let size = lengths.length(LengthToken::TextMd);
         let line = measures.get(measure, "", size, WeightToken::Text).height();
@@ -128,6 +140,7 @@ impl<'a> Ctx<'a> {
             measure,
             measures,
             line,
+            row_height,
         }
     }
 
@@ -183,6 +196,15 @@ impl<'a> Ctx<'a> {
     /// How tall a control is: a line and the padding above and below it.
     pub(crate) fn control_height(&self) -> f32 {
         self.line + 2.0 * self.pad_y()
+    }
+
+    /// How tall a [`List`] row is: the resolved [`Roles::row_height`](crate::Roles::row_height)
+    /// token when finite and positive, or [`control_height`](Self::control_height).
+    pub(crate) fn row_height(&self) -> f32 {
+        self.row_height
+            .map(|token| self.length(token))
+            .filter(|pixels| pixels.is_finite() && *pixels > 0.0)
+            .unwrap_or_else(|| self.control_height())
     }
 
     /// The side of a checkbox's box, a swatch's square, and the height of a switch.
@@ -543,7 +565,7 @@ impl Placer<'_, '_> {
         list: &List<'_, M>,
         slot: Slot,
     ) -> Laid<'w, M> {
-        let row = self.ctx.control_height();
+        let row = self.ctx.row_height();
         let height = row * float(list.shown);
         let content = row * float(list.rows.len());
         let offset = self

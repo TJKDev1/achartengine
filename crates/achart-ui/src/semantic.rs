@@ -48,7 +48,7 @@ impl Walk<'_, '_> {
     /// The node for `laid`, the `index`th widget in `parent`, or `None` for a fill or a divider.
     fn node<M>(&self, laid: &Laid<'_, M>, parent: Key, index: u64) -> Option<Node> {
         let id = laid.widget.key().unwrap_or_else(|| parent.child(index));
-        let mut node = node(laid, id)?;
+        let mut node = node(self.ctx, laid, id)?;
         node.states.focused = self.look.focused(id);
         if self.look.open.is_some_and(|open| open.key == id) {
             node.states.expanded = true;
@@ -89,7 +89,7 @@ impl Walk<'_, '_> {
     }
 }
 
-fn node<M>(laid: &Laid<'_, M>, id: Key) -> Option<Node> {
+fn node<M>(ctx: Ctx<'_>, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
     let rect = laid.rect;
     let new = |role: Role, name: &str| Node::new(id.0, role, name, rect);
     let mut node = match laid.widget {
@@ -124,7 +124,7 @@ fn node<M>(laid: &Laid<'_, M>, id: Key) -> Option<Node> {
             }
             node
         }
-        Widget::List(list) => rows(new(Role::List, &list.label), list, laid),
+        Widget::List(list) => rows(new(Role::List, &list.label), list, laid, ctx.row_height()),
         Widget::Scroll(_) => new(Role::ScrollArea, ""),
         Widget::Stack(_) | Widget::Grid(_) => new(Role::Group, ""),
         Widget::Fill | Widget::Divider => return None,
@@ -165,12 +165,11 @@ fn number_value<M>(field: &NumberField<'_, M>) -> String {
 }
 
 /// A list's node with a node for each row it shows, by its row key.
-fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>) -> Node {
+fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> Node {
     let Part::Rows { first, offset } = laid.part else {
         return node;
     };
     let rect = laid.rect;
-    let row = rect.height / float(list.shown.max(1));
     for i in list.shown_rows(first) {
         let row_rect = Rect {
             y: rect.y + row * float(i) - offset,
