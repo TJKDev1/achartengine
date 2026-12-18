@@ -499,6 +499,7 @@ version = "0.0.0"
 dependencies = [
  "achart-abi",
  "achart-core",
+ "achart-draw",
  "achart-json",
  "achart-view",
 ]

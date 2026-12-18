@@ -8,7 +8,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use achart_abi::Settings;
-use achart_draw::theme::{BuiltIn, FileError, Layer, Mode, Modes, Theme, ThemeFile};
+use achart_draw::theme::{
+    BuiltIn, FileError, Layer, Mode, Modes, Problem, Theme, ThemeFile, Token, Value,
+};
+use achart_workspace::share::{MAX_SHARE_BYTES, ShareBody, ShareError, ShareFile, ShareWarning};
 
 use super::list::ThemeOrigin;
 use super::{Appearance, ModeSetting};
@@ -356,7 +359,7 @@ impl ThemeStack {
                 self.report(source, FileProblem::Missing);
                 None
             }
-            Scope::Any => match read(&files.themes.join(file_name), name) {
+            Scope::Any => match read_share(&files.themes.join(file_name), name) {
                 Ok(mut file) => {
                     file.layer.trusted = ThemeOrigin::User.is_trusted();
                     Some((file, ThemeOrigin::User))
@@ -373,9 +376,15 @@ impl ThemeStack {
     /// The user's changes may set the host-only tokens, and a workspace's, which may come from
     /// someone else, may not (ADR 0061).
     fn read_changes(&mut self, source: ThemeSource, path: &Path, name: &str) {
-        match read(path, name) {
+        let trusted = matches!(source, ThemeSource::User);
+        let loaded = if trusted {
+            read(path, name)
+        } else {
+            read_share(path, name)
+        };
+        match loaded {
             Ok(mut file) => {
-                file.layer.trusted = matches!(source, ThemeSource::User);
+                file.layer.trusted = trusted;
                 self.layers.push(file.layer);
             }
             Err(FileProblem::Missing) => {}
@@ -433,20 +442,124 @@ fn is_color_blind(name: &str) -> bool {
     name == BuiltIn::ColorBlind.name()
 }
 
-/// The theme file at `path`, read into a layer called `name`, at most
+/// The trusted theme file at `path`, read into a layer called `name`, at most
 /// [`ThemeFile::MAX_SIZE`] bytes of it.
 pub(super) fn read(path: &Path, name: &str) -> Result<ThemeFile, FileProblem> {
     let limit = u64::try_from(ThemeFile::MAX_SIZE).unwrap_or(u64::MAX);
-    let bytes = match read_at_most(path, limit) {
-        Ok(Some(bytes)) => bytes,
-        Ok(None) => return Err(FileProblem::TooLarge),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return Err(FileProblem::Missing);
-        }
-        Err(error) => return Err(FileProblem::Io(error.kind())),
-    };
+    let bytes = read_bounded(path, limit)?;
     let text = String::from_utf8(bytes).map_err(|_not_utf8| FileProblem::NotText)?;
     ThemeFile::parse(name, &text).map_err(FileProblem::Invalid)
+}
+
+/// The untrusted theme or overlay share file at `path`, read via [`ShareFile::from_bytes`] up to
+/// [`MAX_SHARE_BYTES`] bytes (ADR 0062).
+pub(super) fn read_share(path: &Path, name: &str) -> Result<ThemeFile, FileProblem> {
+    let limit = u64::try_from(MAX_SHARE_BYTES).unwrap_or(u64::MAX);
+    let bytes = read_bounded(path, limit)?;
+    let parsed = ShareFile::from_bytes(name, &bytes)
+        .map_err(|error| share_error_to_problem(name, &bytes, error))?;
+    let mut theme = match parsed.file.body {
+        ShareBody::Theme(theme) | ShareBody::Overlay(theme) => theme,
+        ShareBody::Preset(_)
+        | ShareBody::Defaults(_)
+        | ShareBody::StudySet(_)
+        | ShareBody::Layout(_)
+        | ShareBody::Setup(_) => {
+            return Err(FileProblem::Invalid(FileError {
+                line: 0,
+                problem: Problem::UnknownSection(format!(
+                    "about.kind = \"{}\"",
+                    parsed.file.kind()
+                )),
+            }));
+        }
+    };
+    theme.layer.trusted = false;
+    restore_host_only_for_warning(&mut theme, &parsed.warnings);
+    Ok(theme)
+}
+
+fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, FileProblem> {
+    match read_at_most(path, limit) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(FileProblem::TooLarge),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(FileProblem::Missing),
+        Err(error) => Err(FileProblem::Io(error.kind())),
+    }
+}
+
+fn restore_host_only_for_warning(theme: &mut ThemeFile, warnings: &[ShareWarning]) {
+    for warning in warnings {
+        let ShareWarning::HostOnlyToken { token, .. } = warning else {
+            continue;
+        };
+        if let Some(tok) = Token::from_name(token)
+            && let Ok(placeholder) = Value::parse_for(tok.kind(), "#000000")
+        {
+            theme.layer.values.entry(tok).or_insert(placeholder);
+        }
+    }
+}
+
+fn share_error_to_problem(name: &str, bytes: &[u8], error: ShareError) -> FileProblem {
+    match error {
+        ShareError::TooLarge { .. } => FileProblem::TooLarge,
+        ShareError::NotUtf8 { .. } => FileProblem::NotText,
+        ShareError::InvalidThemeValue {
+            line, value, error, ..
+        } => FileProblem::Invalid(FileError {
+            line,
+            problem: Problem::BadValue(value, error),
+        }),
+        ShareError::DuplicateKey { line, key: dup }
+        | ShareError::DuplicateSection { line, section: dup } => FileProblem::Invalid(FileError {
+            line,
+            problem: Problem::Repeated(dup),
+        }),
+        ShareError::InvalidField {
+            line,
+            field,
+            expected,
+        } => {
+            let problem = if expected == "before the first section" {
+                Problem::InSection(field)
+            } else if field == "base" {
+                Problem::BadBase(field)
+            } else if field == "modes" {
+                Problem::BadModes(field)
+            } else {
+                Problem::NotAssignment
+            };
+            FileProblem::Invalid(FileError { line, problem })
+        }
+        ShareError::Syntax { line } => {
+            if bytes.len() <= ThemeFile::MAX_SIZE
+                && let Ok(text) = core::str::from_utf8(bytes)
+                && let Err(file_error) = ThemeFile::parse(name, text)
+            {
+                return FileProblem::Invalid(file_error);
+            }
+            FileProblem::Invalid(FileError {
+                line,
+                problem: Problem::NotAssignment,
+            })
+        }
+        ShareError::UnsupportedFormat { line, .. }
+        | ShareError::UnknownKind { line, .. }
+        | ShareError::InvalidPluginId { line, .. }
+        | ShareError::InvalidVersionRange { line, .. }
+        | ShareError::MultiplePluginsInPreset { line, .. }
+        | ShareError::InvalidPath { line, .. } => FileProblem::Invalid(FileError {
+            line,
+            problem: Problem::NotAssignment,
+        }),
+        ShareError::MissingField { .. }
+        | ShareError::UnknownStudyNode { .. }
+        | ShareError::StudySetCycle { .. } => FileProblem::Invalid(FileError {
+            line: 0,
+            problem: Problem::NotAssignment,
+        }),
+    }
 }
 
 /// A theme file the stack left out, and why ([`ThemeStack::problems`]).
@@ -498,7 +611,8 @@ pub enum FileProblem {
     Missing,
     /// The file couldn't be read.
     Io(io::ErrorKind),
-    /// The file is larger than [`ThemeFile::MAX_SIZE`].
+    /// The file is larger than the theme size limit ([`MAX_SHARE_BYTES`] for shared themes,
+    /// [`ThemeFile::MAX_SIZE`] for bundled and user-changes theme files).
     TooLarge,
     /// The file isn't UTF-8 text.
     NotText,
@@ -519,7 +633,7 @@ impl fmt::Display for FileProblem {
             Self::BadName => f.write_str("isn't a name a theme file can have"),
             Self::Missing => f.write_str("there's no such file"),
             Self::Io(kind) => write!(f, "couldn't be read: {kind}"),
-            Self::TooLarge => write!(f, "is larger than {} bytes", ThemeFile::MAX_SIZE),
+            Self::TooLarge => write!(f, "is larger than {MAX_SHARE_BYTES} bytes"),
             Self::NotText => f.write_str("isn't UTF-8 text"),
             Self::Invalid(error) => write!(f, "{error}"),
             Self::Repeated => f.write_str("is already a base of the theme, so it's left out"),

@@ -469,7 +469,7 @@ impl Host {
 
     /// `stack` resolved as `pending` leaves it, with the values in `top` over it, as a new
     /// node's own layer, which has no id yet.
-    fn resolve_over(
+    pub(super) fn resolve_over(
         &self,
         schema: &SettingsSchema,
         stack: &[LayerTarget],

@@ -414,6 +414,31 @@ impl core::marker::Unpin for achart_desktop::FormEdit
 impl core::marker::UnsafeUnpin for achart_desktop::FormEdit
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormEdit
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FormEdit
+pub enum achart_desktop::ImportTarget
+pub achart_desktop::ImportTarget::Chart
+pub achart_desktop::ImportTarget::Chart::chart: achart_core::chart::ChartId
+pub achart_desktop::ImportTarget::Chart::source: core::option::Option<achart_core::graph::NodeId>
+pub achart_desktop::ImportTarget::FolderOnly
+pub achart_desktop::ImportTarget::Layer(achart_desktop::LayerTarget)
+pub achart_desktop::ImportTarget::WorkspaceDefaults
+pub achart_desktop::ImportTarget::WorkspaceLayout
+impl core::clone::Clone for achart_desktop::ImportTarget
+pub fn achart_desktop::ImportTarget::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ImportTarget
+impl core::cmp::PartialEq for achart_desktop::ImportTarget
+pub fn achart_desktop::ImportTarget::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ImportTarget
+pub fn achart_desktop::ImportTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ImportTarget
+impl core::marker::Forget for achart_desktop::ImportTarget
+impl core::marker::Freeze for achart_desktop::ImportTarget
+impl core::marker::Move for achart_desktop::ImportTarget
+impl core::marker::Send for achart_desktop::ImportTarget
+impl core::marker::Sync for achart_desktop::ImportTarget
+impl core::marker::Unpin for achart_desktop::ImportTarget
+impl core::marker::UnsafeUnpin for achart_desktop::ImportTarget
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ImportTarget
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ImportTarget
 pub enum achart_desktop::InstallError
 pub achart_desktop::InstallError::Grants(achart_desktop::DamagedGrants)
 pub achart_desktop::InstallError::Host(alloc::string::String)
@@ -487,6 +512,34 @@ impl core::marker::Unpin for achart_desktop::ManagerStage
 impl core::marker::UnsafeUnpin for achart_desktop::ManagerStage
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ManagerStage
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ManagerStage
+pub enum achart_desktop::MigrationNote
+pub achart_desktop::MigrationNote::Dropped
+pub achart_desktop::MigrationNote::Dropped::dropped: alloc::vec::Vec<achart_host::settings_stack::migrate::Dropped>
+pub achart_desktop::MigrationNote::Dropped::from_version: u32
+pub achart_desktop::MigrationNote::Dropped::layer: alloc::string::String
+pub achart_desktop::MigrationNote::Dropped::plugin: alloc::string::String
+pub achart_desktop::MigrationNote::Dropped::to_version: u32
+pub achart_desktop::MigrationNote::NewerSettings
+pub achart_desktop::MigrationNote::NewerSettings::file_version: u32
+pub achart_desktop::MigrationNote::NewerSettings::installed_version: u32
+pub achart_desktop::MigrationNote::NewerSettings::layer: alloc::string::String
+pub achart_desktop::MigrationNote::NewerSettings::plugin: alloc::string::String
+impl core::clone::Clone for achart_desktop::MigrationNote
+pub fn achart_desktop::MigrationNote::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::MigrationNote
+pub fn achart_desktop::MigrationNote::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::MigrationNote
+pub fn achart_desktop::MigrationNote::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::MigrationNote
+impl core::marker::Forget for achart_desktop::MigrationNote
+impl core::marker::Freeze for achart_desktop::MigrationNote
+impl core::marker::Move for achart_desktop::MigrationNote
+impl core::marker::Send for achart_desktop::MigrationNote
+impl core::marker::Sync for achart_desktop::MigrationNote
+impl core::marker::Unpin for achart_desktop::MigrationNote
+impl core::marker::UnsafeUnpin for achart_desktop::MigrationNote
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::MigrationNote
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::MigrationNote
 pub enum achart_desktop::ModeSetting
 pub achart_desktop::ModeSetting::Dark
 pub achart_desktop::ModeSetting::Light
@@ -593,6 +646,31 @@ impl core::marker::Unpin for achart_desktop::Platform
 impl core::marker::UnsafeUnpin for achart_desktop::Platform
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Platform
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Platform
+pub enum achart_desktop::PluginIssue
+pub achart_desktop::PluginIssue::Missing
+pub achart_desktop::PluginIssue::Missing::needed: core::option::Option<achart_abi::services::version::VersionRange>
+pub achart_desktop::PluginIssue::Missing::plugin: alloc::string::String
+pub achart_desktop::PluginIssue::VersionOutOfRange
+pub achart_desktop::PluginIssue::VersionOutOfRange::installed: alloc::string::String
+pub achart_desktop::PluginIssue::VersionOutOfRange::needed: achart_abi::services::version::VersionRange
+pub achart_desktop::PluginIssue::VersionOutOfRange::plugin: alloc::string::String
+impl core::clone::Clone for achart_desktop::PluginIssue
+pub fn achart_desktop::PluginIssue::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PluginIssue
+impl core::cmp::PartialEq for achart_desktop::PluginIssue
+pub fn achart_desktop::PluginIssue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PluginIssue
+pub fn achart_desktop::PluginIssue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PluginIssue
+impl core::marker::Forget for achart_desktop::PluginIssue
+impl core::marker::Freeze for achart_desktop::PluginIssue
+impl core::marker::Move for achart_desktop::PluginIssue
+impl core::marker::Send for achart_desktop::PluginIssue
+impl core::marker::Sync for achart_desktop::PluginIssue
+impl core::marker::Unpin for achart_desktop::PluginIssue
+impl core::marker::UnsafeUnpin for achart_desktop::PluginIssue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginIssue
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginIssue
 pub enum achart_desktop::PreferencesError
 pub achart_desktop::PreferencesError::Invalid(achart_abi::settings_schema::InvalidSettings)
 pub achart_desktop::PreferencesError::InvalidChord(achart_abi::commands::chord::Chord)
@@ -744,6 +822,36 @@ impl core::marker::Unpin for achart_desktop::ReservedAction
 impl core::marker::UnsafeUnpin for achart_desktop::ReservedAction
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReservedAction
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReservedAction
+pub enum achart_desktop::RiskMark
+pub achart_desktop::RiskMark::NetworkStrField
+pub achart_desktop::RiskMark::NetworkStrField::field: alloc::string::String
+pub achart_desktop::RiskMark::NetworkStrField::layer: alloc::string::String
+pub achart_desktop::RiskMark::NetworkStrField::plugin: alloc::string::String
+pub achart_desktop::RiskMark::PermissionedStudyNode
+pub achart_desktop::RiskMark::PermissionedStudyNode::node: alloc::string::String
+pub achart_desktop::RiskMark::PermissionedStudyNode::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
+pub achart_desktop::RiskMark::PermissionedStudyNode::plugin: alloc::string::String
+pub achart_desktop::RiskMark::UpstreamOfLiveBroker
+pub achart_desktop::RiskMark::UpstreamOfLiveBroker::brokers: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::RiskMark::UpstreamOfLiveBroker::node: achart_core::graph::NodeId
+pub achart_desktop::RiskMark::UpstreamOfLiveBroker::plugin: alloc::string::String
+impl core::clone::Clone for achart_desktop::RiskMark
+pub fn achart_desktop::RiskMark::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::RiskMark
+impl core::cmp::PartialEq for achart_desktop::RiskMark
+pub fn achart_desktop::RiskMark::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::RiskMark
+pub fn achart_desktop::RiskMark::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::RiskMark
+impl core::marker::Forget for achart_desktop::RiskMark
+impl core::marker::Freeze for achart_desktop::RiskMark
+impl core::marker::Move for achart_desktop::RiskMark
+impl core::marker::Send for achart_desktop::RiskMark
+impl core::marker::Sync for achart_desktop::RiskMark
+impl core::marker::Unpin for achart_desktop::RiskMark
+impl core::marker::UnsafeUnpin for achart_desktop::RiskMark
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RiskMark
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RiskMark
 pub enum achart_desktop::RowState
 pub achart_desktop::RowState::Ready
 pub achart_desktop::RowState::Ready::decided: bool
@@ -769,6 +877,159 @@ impl core::marker::Unpin for achart_desktop::RowState
 impl core::marker::UnsafeUnpin for achart_desktop::RowState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RowState
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RowState
+pub enum achart_desktop::SetupError
+pub achart_desktop::SetupError::FileTooLarge(alloc::string::String)
+pub achart_desktop::SetupError::Io
+pub achart_desktop::SetupError::Io::error: core::io::error::Error
+pub achart_desktop::SetupError::Io::path: std::path::PathBuf
+pub achart_desktop::SetupError::ManifestWrongKind(achart_workspace::share::ShareKind)
+pub achart_desktop::SetupError::MissingManifest
+pub achart_desktop::SetupError::MissingReferencedFile(alloc::string::String)
+pub achart_desktop::SetupError::NotAFolder(std::path::PathBuf)
+pub achart_desktop::SetupError::Parse
+pub achart_desktop::SetupError::Parse::error: achart_workspace::share::ShareError
+pub achart_desktop::SetupError::Parse::path: alloc::string::String
+pub achart_desktop::SetupError::Symlink(alloc::string::String)
+pub achart_desktop::SetupError::TooDeep(alloc::string::String)
+pub achart_desktop::SetupError::TooLarge
+pub achart_desktop::SetupError::TooLarge::bytes: u64
+pub achart_desktop::SetupError::TooManyFiles
+pub achart_desktop::SetupError::WrongReferencedKind
+pub achart_desktop::SetupError::WrongReferencedKind::expected: &'static str
+pub achart_desktop::SetupError::WrongReferencedKind::found: achart_workspace::share::ShareKind
+pub achart_desktop::SetupError::WrongReferencedKind::path: alloc::string::String
+impl core::error::Error for achart_desktop::SetupError
+pub fn achart_desktop::SetupError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::SetupError
+pub fn achart_desktop::SetupError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::SetupError
+pub fn achart_desktop::SetupError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::SetupError
+impl core::marker::Freeze for achart_desktop::SetupError
+impl core::marker::Move for achart_desktop::SetupError
+impl core::marker::Send for achart_desktop::SetupError
+impl core::marker::Sync for achart_desktop::SetupError
+impl core::marker::Unpin for achart_desktop::SetupError
+impl core::marker::UnsafeUnpin for achart_desktop::SetupError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupError
+pub enum achart_desktop::SetupWarning
+pub achart_desktop::SetupWarning::Share
+pub achart_desktop::SetupWarning::Share::path: alloc::string::String
+pub achart_desktop::SetupWarning::Share::warning: achart_workspace::share::ShareWarning
+pub achart_desktop::SetupWarning::SkippedNonShareFile
+pub achart_desktop::SetupWarning::SkippedNonShareFile::path: alloc::string::String
+pub achart_desktop::SetupWarning::SkippedSymlink
+pub achart_desktop::SetupWarning::SkippedSymlink::path: alloc::string::String
+pub achart_desktop::SetupWarning::SkippedWasm
+pub achart_desktop::SetupWarning::SkippedWasm::path: alloc::string::String
+pub achart_desktop::SetupWarning::UnreferencedFile
+pub achart_desktop::SetupWarning::UnreferencedFile::path: alloc::string::String
+impl core::clone::Clone for achart_desktop::SetupWarning
+pub fn achart_desktop::SetupWarning::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::SetupWarning
+impl core::cmp::PartialEq for achart_desktop::SetupWarning
+pub fn achart_desktop::SetupWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::SetupWarning
+pub fn achart_desktop::SetupWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::SetupWarning
+pub fn achart_desktop::SetupWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SetupWarning
+impl core::marker::Forget for achart_desktop::SetupWarning
+impl core::marker::Freeze for achart_desktop::SetupWarning
+impl core::marker::Move for achart_desktop::SetupWarning
+impl core::marker::Send for achart_desktop::SetupWarning
+impl core::marker::Sync for achart_desktop::SetupWarning
+impl core::marker::Unpin for achart_desktop::SetupWarning
+impl core::marker::UnsafeUnpin for achart_desktop::SetupWarning
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupWarning
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupWarning
+pub enum achart_desktop::ShareExportError
+pub achart_desktop::ShareExportError::DuplicateName(alloc::string::String)
+pub achart_desktop::ShareExportError::DuplicateNode(achart_core::graph::NodeId)
+pub achart_desktop::ShareExportError::InvalidName(alloc::string::String)
+pub achart_desktop::ShareExportError::NoSuchNode(achart_core::graph::NodeId)
+impl core::clone::Clone for achart_desktop::ShareExportError
+pub fn achart_desktop::ShareExportError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ShareExportError
+impl core::cmp::PartialEq for achart_desktop::ShareExportError
+pub fn achart_desktop::ShareExportError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::ShareExportError
+impl core::fmt::Debug for achart_desktop::ShareExportError
+pub fn achart_desktop::ShareExportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::ShareExportError
+pub fn achart_desktop::ShareExportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ShareExportError
+impl core::marker::Forget for achart_desktop::ShareExportError
+impl core::marker::Freeze for achart_desktop::ShareExportError
+impl core::marker::Move for achart_desktop::ShareExportError
+impl core::marker::Send for achart_desktop::ShareExportError
+impl core::marker::Sync for achart_desktop::ShareExportError
+impl core::marker::Unpin for achart_desktop::ShareExportError
+impl core::marker::UnsafeUnpin for achart_desktop::ShareExportError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareExportError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareExportError
+pub enum achart_desktop::ShareFileError
+pub achart_desktop::ShareFileError::InvalidName(alloc::string::String)
+pub achart_desktop::ShareFileError::Io
+pub achart_desktop::ShareFileError::Io::error: core::io::error::Error
+pub achart_desktop::ShareFileError::Io::path: std::path::PathBuf
+pub achart_desktop::ShareFileError::Parse(achart_workspace::share::ShareError)
+pub achart_desktop::ShareFileError::Symlink(std::path::PathBuf)
+pub achart_desktop::ShareFileError::TooLarge(std::path::PathBuf)
+pub achart_desktop::ShareFileError::UnsupportedCopyKind(achart_workspace::share::ShareKind)
+impl core::error::Error for achart_desktop::ShareFileError
+pub fn achart_desktop::ShareFileError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::ShareFileError
+pub fn achart_desktop::ShareFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::ShareFileError
+pub fn achart_desktop::ShareFileError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::ShareFileError
+impl core::marker::Freeze for achart_desktop::ShareFileError
+impl core::marker::Move for achart_desktop::ShareFileError
+impl core::marker::Send for achart_desktop::ShareFileError
+impl core::marker::Sync for achart_desktop::ShareFileError
+impl core::marker::Unpin for achart_desktop::ShareFileError
+impl core::marker::UnsafeUnpin for achart_desktop::ShareFileError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareFileError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareFileError
+pub enum achart_desktop::ShareImportError
+pub achart_desktop::ShareImportError::AddNode
+pub achart_desktop::ShareImportError::AddNode::error: alloc::boxed::Box<achart_desktop::DesktopError>
+pub achart_desktop::ShareImportError::AddNode::node: alloc::string::String
+pub achart_desktop::ShareImportError::Chart(achart_core::chart::ChartError)
+pub achart_desktop::ShareImportError::Connect
+pub achart_desktop::ShareImportError::Connect::error: achart_core::graph::error::ConnectError
+pub achart_desktop::ShareImportError::Connect::node: alloc::string::String
+pub achart_desktop::ShareImportError::Connect::port: usize
+pub achart_desktop::ShareImportError::Copy(achart_desktop::ShareFileError)
+pub achart_desktop::ShareImportError::NoChartSource(achart_core::chart::ChartId)
+pub achart_desktop::ShareImportError::NoSuchChart(achart_core::chart::ChartId)
+pub achart_desktop::ShareImportError::NotTakenBack
+pub achart_desktop::ShareImportError::NotTakenBack::edit: alloc::boxed::Box<Self>
+pub achart_desktop::ShareImportError::NotTakenBack::undo: alloc::boxed::Box<achart_core::graph::history::AbandonError>
+pub achart_desktop::ShareImportError::Stack(achart_desktop::StackError)
+pub achart_desktop::ShareImportError::TargetMismatch
+pub achart_desktop::ShareImportError::TargetMismatch::expected: &'static str
+pub achart_desktop::ShareImportError::TargetMismatch::kind: achart_workspace::share::ShareKind
+pub achart_desktop::ShareImportError::WrongPlugin
+pub achart_desktop::ShareImportError::WrongPlugin::preset: alloc::string::String
+pub achart_desktop::ShareImportError::WrongPlugin::target: alloc::string::String
+impl core::error::Error for achart_desktop::ShareImportError
+pub fn achart_desktop::ShareImportError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::ShareImportError
+pub fn achart_desktop::ShareImportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::ShareImportError
+pub fn achart_desktop::ShareImportError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::ShareImportError
+impl core::marker::Freeze for achart_desktop::ShareImportError
+impl core::marker::Move for achart_desktop::ShareImportError
+impl core::marker::Send for achart_desktop::ShareImportError
+impl core::marker::Sync for achart_desktop::ShareImportError
+impl core::marker::Unpin for achart_desktop::ShareImportError
+impl core::marker::UnsafeUnpin for achart_desktop::ShareImportError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareImportError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareImportError
 pub enum achart_desktop::ShellChoice
 pub achart_desktop::ShellChoice::None
 pub achart_desktop::ShellChoice::Plugin(alloc::string::String)
@@ -1766,6 +2027,13 @@ pub fn achart_desktop::Host::open_catalog(&mut self, &str, achart_desktop::YourD
 pub fn achart_desktop::Host::open_catalogs(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn achart_desktop::Host::step_catalogs(&mut self, achart_core::column::Timestamp) -> alloc::vec::Vec<achart_desktop::CatalogFailed>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::export_defaults(&self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginDefaults>, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
+pub fn achart_desktop::Host::export_preset(&self, &str, &achart_core::settings::Settings, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
+pub fn achart_desktop::Host::export_study_set(&self, achart_core::chart::ChartId, &[(alloc::string::String, achart_core::graph::NodeId)], core::option::Option<achart_core::graph::NodeId>, achart_draw::theme::file::About) -> core::result::Result<achart_workspace::share::ShareFile, achart_desktop::ShareExportError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::import_setup(&mut self, &str, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::SetupImportOutcome, achart_desktop::ShareImportError>
+pub fn achart_desktop::Host::import_share(&mut self, &str, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::ImportOutcome, achart_desktop::ShareImportError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::installed(&self, &achart_abi::commands::Commands, &achart_desktop::Keymap, &[&str]) -> achart_abi::shell::Installed
 pub fn achart_desktop::Host::installed_shells(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_desktop::Host::reset_shell_layout(&mut self, &achart_desktop::ShellContext<'_>) -> core::result::Result<bool, achart_desktop::DesktopError>
@@ -1791,6 +2059,9 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
+pub fn achart_desktop::Host::preview_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget) -> achart_desktop::ImportPreview
+impl achart_desktop::Host
 pub fn achart_desktop::Host::redo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::replace(&mut self, achart_core::graph::NodeId, achart_core::description::NodeDescription) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalStep) -> core::result::Result<(), achart_core::graph::error::ReplayError>
@@ -1812,6 +2083,78 @@ impl core::marker::Unpin for achart_desktop::Host
 impl core::marker::UnsafeUnpin for achart_desktop::Host
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Host
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::Host
+pub struct achart_desktop::IgnoredLocal
+pub achart_desktop::IgnoredLocal::field: alloc::string::String
+pub achart_desktop::IgnoredLocal::layer: alloc::string::String
+pub achart_desktop::IgnoredLocal::plugin: alloc::string::String
+impl core::clone::Clone for achart_desktop::IgnoredLocal
+pub fn achart_desktop::IgnoredLocal::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::IgnoredLocal
+impl core::cmp::PartialEq for achart_desktop::IgnoredLocal
+pub fn achart_desktop::IgnoredLocal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::IgnoredLocal
+pub fn achart_desktop::IgnoredLocal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::IgnoredLocal
+impl core::marker::Forget for achart_desktop::IgnoredLocal
+impl core::marker::Freeze for achart_desktop::IgnoredLocal
+impl core::marker::Move for achart_desktop::IgnoredLocal
+impl core::marker::Send for achart_desktop::IgnoredLocal
+impl core::marker::Sync for achart_desktop::IgnoredLocal
+impl core::marker::Unpin for achart_desktop::IgnoredLocal
+impl core::marker::UnsafeUnpin for achart_desktop::IgnoredLocal
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::IgnoredLocal
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::IgnoredLocal
+pub struct achart_desktop::ImportOutcome
+pub achart_desktop::ImportOutcome::added_charts: alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), achart_core::chart::ChartId>
+pub achart_desktop::ImportOutcome::added_nodes: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_core::graph::NodeId>
+pub achart_desktop::ImportOutcome::copied_to: core::option::Option<std::path::PathBuf>
+pub achart_desktop::ImportOutcome::preview: achart_desktop::ImportPreview
+pub achart_desktop::ImportOutcome::replaced_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::ImportOutcome::skipped_nodes: alloc::vec::Vec<alloc::string::String>
+pub achart_desktop::ImportOutcome::waiting_plugins: alloc::vec::Vec<achart_desktop::PluginIssue>
+impl core::clone::Clone for achart_desktop::ImportOutcome
+pub fn achart_desktop::ImportOutcome::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ImportOutcome
+pub fn achart_desktop::ImportOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ImportOutcome
+pub fn achart_desktop::ImportOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ImportOutcome
+impl core::marker::Forget for achart_desktop::ImportOutcome
+impl core::marker::Freeze for achart_desktop::ImportOutcome
+impl core::marker::Move for achart_desktop::ImportOutcome
+impl core::marker::Send for achart_desktop::ImportOutcome
+impl core::marker::Sync for achart_desktop::ImportOutcome
+impl core::marker::Unpin for achart_desktop::ImportOutcome
+impl core::marker::UnsafeUnpin for achart_desktop::ImportOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ImportOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ImportOutcome
+pub struct achart_desktop::ImportPreview
+pub achart_desktop::ImportPreview::added_nodes: alloc::vec::Vec<achart_desktop::PlannedNode>
+pub achart_desktop::ImportPreview::affected_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::ImportPreview::changes: alloc::vec::Vec<achart_desktop::PlannedChange>
+pub achart_desktop::ImportPreview::ignored_local: alloc::vec::Vec<achart_desktop::IgnoredLocal>
+pub achart_desktop::ImportPreview::kind: achart_workspace::share::ShareKind
+pub achart_desktop::ImportPreview::layout_charts: alloc::vec::Vec<achart_desktop::PlannedChart>
+pub achart_desktop::ImportPreview::migrations: alloc::vec::Vec<achart_desktop::MigrationNote>
+pub achart_desktop::ImportPreview::plugin_issues: alloc::vec::Vec<achart_desktop::PluginIssue>
+pub achart_desktop::ImportPreview::risks: alloc::vec::Vec<achart_desktop::RiskMark>
+pub achart_desktop::ImportPreview::theme_tokens: alloc::vec::Vec<achart_desktop::PlannedToken>
+impl core::clone::Clone for achart_desktop::ImportPreview
+pub fn achart_desktop::ImportPreview::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ImportPreview
+pub fn achart_desktop::ImportPreview::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ImportPreview
+pub fn achart_desktop::ImportPreview::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ImportPreview
+impl core::marker::Forget for achart_desktop::ImportPreview
+impl core::marker::Freeze for achart_desktop::ImportPreview
+impl core::marker::Move for achart_desktop::ImportPreview
+impl core::marker::Send for achart_desktop::ImportPreview
+impl core::marker::Sync for achart_desktop::ImportPreview
+impl core::marker::Unpin for achart_desktop::ImportPreview
+impl core::marker::UnsafeUnpin for achart_desktop::ImportPreview
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ImportPreview
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ImportPreview
 pub struct achart_desktop::InstalledPlugin
 pub achart_desktop::InstalledPlugin::approval: core::option::Option<achart_desktop::Approval>
 pub achart_desktop::InstalledPlugin::file: achart_desktop::PluginFile
@@ -2007,6 +2350,26 @@ impl core::marker::Unpin for achart_desktop::ManagerRow
 impl core::marker::UnsafeUnpin for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ManagerRow
+pub struct achart_desktop::NamedShare
+pub achart_desktop::NamedShare::file: achart_workspace::share::ShareFile
+pub achart_desktop::NamedShare::name: alloc::string::String
+pub achart_desktop::NamedShare::path: alloc::string::String
+impl core::clone::Clone for achart_desktop::NamedShare
+pub fn achart_desktop::NamedShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::NamedShare
+pub fn achart_desktop::NamedShare::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::NamedShare
+pub fn achart_desktop::NamedShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::NamedShare
+impl core::marker::Forget for achart_desktop::NamedShare
+impl core::marker::Freeze for achart_desktop::NamedShare
+impl core::marker::Move for achart_desktop::NamedShare
+impl core::marker::Send for achart_desktop::NamedShare
+impl core::marker::Sync for achart_desktop::NamedShare
+impl core::marker::Unpin for achart_desktop::NamedShare
+impl core::marker::UnsafeUnpin for achart_desktop::NamedShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::NamedShare
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::NamedShare
 pub struct achart_desktop::NewChart
 pub achart_desktop::NewChart::chart: achart_view::layout::Chart
 pub achart_desktop::NewChart::symbol: alloc::string::String
@@ -2226,6 +2589,93 @@ impl core::marker::Unpin for achart_desktop::Placement
 impl core::marker::UnsafeUnpin for achart_desktop::Placement
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Placement
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Placement
+pub struct achart_desktop::PlannedChange
+pub achart_desktop::PlannedChange::field: alloc::string::String
+pub achart_desktop::PlannedChange::layer: alloc::string::String
+pub achart_desktop::PlannedChange::next: achart_core::settings::Setting
+pub achart_desktop::PlannedChange::plugin: alloc::string::String
+pub achart_desktop::PlannedChange::previous: core::option::Option<achart_core::settings::Setting>
+impl core::clone::Clone for achart_desktop::PlannedChange
+pub fn achart_desktop::PlannedChange::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PlannedChange
+pub fn achart_desktop::PlannedChange::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PlannedChange
+pub fn achart_desktop::PlannedChange::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlannedChange
+impl core::marker::Forget for achart_desktop::PlannedChange
+impl core::marker::Freeze for achart_desktop::PlannedChange
+impl core::marker::Move for achart_desktop::PlannedChange
+impl core::marker::Send for achart_desktop::PlannedChange
+impl core::marker::Sync for achart_desktop::PlannedChange
+impl core::marker::Unpin for achart_desktop::PlannedChange
+impl core::marker::UnsafeUnpin for achart_desktop::PlannedChange
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlannedChange
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlannedChange
+pub struct achart_desktop::PlannedChart
+pub achart_desktop::PlannedChart::chart: alloc::string::String
+pub achart_desktop::PlannedChart::symbol: alloc::string::String
+pub achart_desktop::PlannedChart::timeframe: alloc::string::String
+pub achart_desktop::PlannedChart::window: alloc::string::String
+impl core::clone::Clone for achart_desktop::PlannedChart
+pub fn achart_desktop::PlannedChart::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PlannedChart
+impl core::cmp::PartialEq for achart_desktop::PlannedChart
+pub fn achart_desktop::PlannedChart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PlannedChart
+pub fn achart_desktop::PlannedChart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlannedChart
+impl core::marker::Forget for achart_desktop::PlannedChart
+impl core::marker::Freeze for achart_desktop::PlannedChart
+impl core::marker::Move for achart_desktop::PlannedChart
+impl core::marker::Send for achart_desktop::PlannedChart
+impl core::marker::Sync for achart_desktop::PlannedChart
+impl core::marker::Unpin for achart_desktop::PlannedChart
+impl core::marker::UnsafeUnpin for achart_desktop::PlannedChart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlannedChart
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlannedChart
+pub struct achart_desktop::PlannedNode
+pub achart_desktop::PlannedNode::inputs: alloc::collections::btree::map::BTreeMap<usize, achart_workspace::share::StudyInput>
+pub achart_desktop::PlannedNode::name: alloc::string::String
+pub achart_desktop::PlannedNode::plugin: alloc::string::String
+pub achart_desktop::PlannedNode::preset: core::option::Option<alloc::string::String>
+pub achart_desktop::PlannedNode::values: achart_core::settings::Settings
+impl core::clone::Clone for achart_desktop::PlannedNode
+pub fn achart_desktop::PlannedNode::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PlannedNode
+pub fn achart_desktop::PlannedNode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PlannedNode
+pub fn achart_desktop::PlannedNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlannedNode
+impl core::marker::Forget for achart_desktop::PlannedNode
+impl core::marker::Freeze for achart_desktop::PlannedNode
+impl core::marker::Move for achart_desktop::PlannedNode
+impl core::marker::Send for achart_desktop::PlannedNode
+impl core::marker::Sync for achart_desktop::PlannedNode
+impl core::marker::Unpin for achart_desktop::PlannedNode
+impl core::marker::UnsafeUnpin for achart_desktop::PlannedNode
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlannedNode
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlannedNode
+pub struct achart_desktop::PlannedToken
+pub achart_desktop::PlannedToken::mode: core::option::Option<achart_draw::theme::Mode>
+pub achart_desktop::PlannedToken::token: alloc::string::String
+pub achart_desktop::PlannedToken::value: alloc::string::String
+impl core::clone::Clone for achart_desktop::PlannedToken
+pub fn achart_desktop::PlannedToken::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PlannedToken
+impl core::cmp::PartialEq for achart_desktop::PlannedToken
+pub fn achart_desktop::PlannedToken::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PlannedToken
+pub fn achart_desktop::PlannedToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlannedToken
+impl core::marker::Forget for achart_desktop::PlannedToken
+impl core::marker::Freeze for achart_desktop::PlannedToken
+impl core::marker::Move for achart_desktop::PlannedToken
+impl core::marker::Send for achart_desktop::PlannedToken
+impl core::marker::Sync for achart_desktop::PlannedToken
+impl core::marker::Unpin for achart_desktop::PlannedToken
+impl core::marker::UnsafeUnpin for achart_desktop::PlannedToken
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlannedToken
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlannedToken
 pub struct achart_desktop::PluginFile
 impl achart_desktop::PluginFile
 pub fn achart_desktop::PluginFile::commands(&self) -> &achart_abi::commands::Commands
@@ -2354,6 +2804,31 @@ impl core::marker::Unpin for achart_desktop::PromptItem
 impl core::marker::UnsafeUnpin for achart_desktop::PromptItem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PromptItem
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PromptItem
+pub struct achart_desktop::ReadSetup
+pub achart_desktop::ReadSetup::defaults: core::option::Option<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::header: achart_workspace::share::ShareHeader
+pub achart_desktop::ReadSetup::layout: core::option::Option<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::overlays: alloc::vec::Vec<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::presets: alloc::vec::Vec<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::study_sets: alloc::vec::Vec<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::theme: core::option::Option<achart_desktop::NamedShare>
+pub achart_desktop::ReadSetup::warnings: alloc::vec::Vec<achart_desktop::SetupWarning>
+impl core::clone::Clone for achart_desktop::ReadSetup
+pub fn achart_desktop::ReadSetup::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ReadSetup
+pub fn achart_desktop::ReadSetup::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ReadSetup
+pub fn achart_desktop::ReadSetup::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ReadSetup
+impl core::marker::Forget for achart_desktop::ReadSetup
+impl core::marker::Freeze for achart_desktop::ReadSetup
+impl core::marker::Move for achart_desktop::ReadSetup
+impl core::marker::Send for achart_desktop::ReadSetup
+impl core::marker::Sync for achart_desktop::ReadSetup
+impl core::marker::Unpin for achart_desktop::ReadSetup
+impl core::marker::UnsafeUnpin for achart_desktop::ReadSetup
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReadSetup
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReadSetup
 pub struct achart_desktop::ReservedChords
 pub achart_desktop::ReservedChords::panic: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::save: core::option::Option<achart_abi::commands::chord::Chord>
@@ -2473,6 +2948,74 @@ impl core::marker::Unpin for achart_desktop::SettingsScreen
 impl core::marker::UnsafeUnpin for achart_desktop::SettingsScreen
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SettingsScreen
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::SettingsScreen
+pub struct achart_desktop::SetupImportOutcome
+pub achart_desktop::SetupImportOutcome::copied_files: alloc::vec::Vec<std::path::PathBuf>
+pub achart_desktop::SetupImportOutcome::files: alloc::vec::Vec<(alloc::string::String, achart_desktop::ImportOutcome)>
+impl core::clone::Clone for achart_desktop::SetupImportOutcome
+pub fn achart_desktop::SetupImportOutcome::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::SetupImportOutcome
+pub fn achart_desktop::SetupImportOutcome::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::SetupImportOutcome
+pub fn achart_desktop::SetupImportOutcome::default() -> Self
+impl core::fmt::Debug for achart_desktop::SetupImportOutcome
+pub fn achart_desktop::SetupImportOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SetupImportOutcome
+impl core::marker::Forget for achart_desktop::SetupImportOutcome
+impl core::marker::Freeze for achart_desktop::SetupImportOutcome
+impl core::marker::Move for achart_desktop::SetupImportOutcome
+impl core::marker::Send for achart_desktop::SetupImportOutcome
+impl core::marker::Sync for achart_desktop::SetupImportOutcome
+impl core::marker::Unpin for achart_desktop::SetupImportOutcome
+impl core::marker::UnsafeUnpin for achart_desktop::SetupImportOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupImportOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupImportOutcome
+pub struct achart_desktop::SetupImportPreview
+pub achart_desktop::SetupImportPreview::files: alloc::vec::Vec<(alloc::string::String, achart_desktop::ImportPreview)>
+pub achart_desktop::SetupImportPreview::migrations: alloc::vec::Vec<achart_desktop::MigrationNote>
+pub achart_desktop::SetupImportPreview::plugin_issues: alloc::vec::Vec<achart_desktop::PluginIssue>
+pub achart_desktop::SetupImportPreview::risks: alloc::vec::Vec<achart_desktop::RiskMark>
+pub achart_desktop::SetupImportPreview::warnings: alloc::vec::Vec<achart_desktop::SetupWarning>
+impl core::clone::Clone for achart_desktop::SetupImportPreview
+pub fn achart_desktop::SetupImportPreview::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::SetupImportPreview
+pub fn achart_desktop::SetupImportPreview::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::SetupImportPreview
+pub fn achart_desktop::SetupImportPreview::default() -> Self
+impl core::fmt::Debug for achart_desktop::SetupImportPreview
+pub fn achart_desktop::SetupImportPreview::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SetupImportPreview
+impl core::marker::Forget for achart_desktop::SetupImportPreview
+impl core::marker::Freeze for achart_desktop::SetupImportPreview
+impl core::marker::Move for achart_desktop::SetupImportPreview
+impl core::marker::Send for achart_desktop::SetupImportPreview
+impl core::marker::Sync for achart_desktop::SetupImportPreview
+impl core::marker::Unpin for achart_desktop::SetupImportPreview
+impl core::marker::UnsafeUnpin for achart_desktop::SetupImportPreview
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupImportPreview
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupImportPreview
+pub struct achart_desktop::SetupImportTarget
+pub achart_desktop::SetupImportTarget::apply_defaults: bool
+pub achart_desktop::SetupImportTarget::apply_layout: bool
+pub achart_desktop::SetupImportTarget::study_chart: core::option::Option<(achart_core::chart::ChartId, core::option::Option<achart_core::graph::NodeId>)>
+impl core::clone::Clone for achart_desktop::SetupImportTarget
+pub fn achart_desktop::SetupImportTarget::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::SetupImportTarget
+impl core::cmp::PartialEq for achart_desktop::SetupImportTarget
+pub fn achart_desktop::SetupImportTarget::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::SetupImportTarget
+pub fn achart_desktop::SetupImportTarget::default() -> Self
+impl core::fmt::Debug for achart_desktop::SetupImportTarget
+pub fn achart_desktop::SetupImportTarget::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SetupImportTarget
+impl core::marker::Forget for achart_desktop::SetupImportTarget
+impl core::marker::Freeze for achart_desktop::SetupImportTarget
+impl core::marker::Move for achart_desktop::SetupImportTarget
+impl core::marker::Send for achart_desktop::SetupImportTarget
+impl core::marker::Sync for achart_desktop::SetupImportTarget
+impl core::marker::Unpin for achart_desktop::SetupImportTarget
+impl core::marker::UnsafeUnpin for achart_desktop::SetupImportTarget
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupImportTarget
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupImportTarget
 pub struct achart_desktop::ShellContext<'a>
 pub achart_desktop::ShellContext::actions: core::option::Option<alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::shell_role::ShellActions>>>
 pub achart_desktop::ShellContext::app: &'a achart_abi::commands::Commands
@@ -2687,6 +3230,30 @@ impl core::marker::Unpin for achart_desktop::Unloaded
 impl core::marker::UnsafeUnpin for achart_desktop::Unloaded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Unloaded
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Unloaded
+pub struct achart_desktop::UserShareFolders
+pub achart_desktop::UserShareFolders::defaults: std::path::PathBuf
+pub achart_desktop::UserShareFolders::presets: std::path::PathBuf
+pub achart_desktop::UserShareFolders::themes: std::path::PathBuf
+impl achart_desktop::UserShareFolders
+pub fn achart_desktop::UserShareFolders::beside(&std::path::Path) -> Self
+pub fn achart_desktop::UserShareFolders::copy_share<'a>(&self, &str, &achart_workspace::share::ShareFile, impl core::ops::function::Fn(&str) -> core::option::Option<&'a achart_abi::settings_schema::SettingsSchema>) -> core::result::Result<std::path::PathBuf, achart_desktop::ShareFileError>
+impl core::clone::Clone for achart_desktop::UserShareFolders
+pub fn achart_desktop::UserShareFolders::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::UserShareFolders
+impl core::cmp::PartialEq for achart_desktop::UserShareFolders
+pub fn achart_desktop::UserShareFolders::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::UserShareFolders
+pub fn achart_desktop::UserShareFolders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::UserShareFolders
+impl core::marker::Forget for achart_desktop::UserShareFolders
+impl core::marker::Freeze for achart_desktop::UserShareFolders
+impl core::marker::Move for achart_desktop::UserShareFolders
+impl core::marker::Send for achart_desktop::UserShareFolders
+impl core::marker::Sync for achart_desktop::UserShareFolders
+impl core::marker::Unpin for achart_desktop::UserShareFolders
+impl core::marker::UnsafeUnpin for achart_desktop::UserShareFolders
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::UserShareFolders
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::UserShareFolders
 pub struct achart_desktop::WindowIcon
 impl achart_desktop::WindowIcon
 pub fn achart_desktop::WindowIcon::from_rgba(alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>
@@ -2837,12 +3404,16 @@ impl<'a> core::marker::UnsafeUnpin for achart_desktop::YourDefaults<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::YourDefaults<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::YourDefaults<'a>
 pub const achart_desktop::APPEARANCE: achart_core::settings::schema::StaticGroup
+pub const achart_desktop::DEFAULTS_FOLDER: &str
 pub const achart_desktop::DOUBLE_CLICK: core::time::Duration
 pub const achart_desktop::FUEL_PER_REQUEST: u64
 pub const achart_desktop::MAX_BASES: usize
 pub const achart_desktop::MAX_HOST_LEN: usize
 pub const achart_desktop::MAX_OVERLAYS: usize
 pub const achart_desktop::MAX_PLUGIN_BYTES: u64
+pub const achart_desktop::MAX_SETUP_BYTES: u64
+pub const achart_desktop::MAX_SETUP_FILES: usize
+pub const achart_desktop::MAX_SHARE_FILE_BYTES: u64
 pub const achart_desktop::MAX_VERSION_LEN: usize
 pub const achart_desktop::MEMORY_BYTES: usize
 pub const achart_desktop::MODE_SETTING: &str
@@ -2851,6 +3422,8 @@ pub const achart_desktop::PALETTE_HISTORY: achart_core::settings::schema::Static
 pub const achart_desktop::PALETTE_HISTORY_FILE: &str
 pub const achart_desktop::PALETTE_HISTORY_SETTING: &str
 pub const achart_desktop::PLUGINS_FOLDER: &str
+pub const achart_desktop::PRESETS_FOLDER: &str
+pub const achart_desktop::SETUP_MANIFEST: &str
 pub const achart_desktop::SHELL: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::SHELL_SETTING: &str
 pub const achart_desktop::THEMES_FOLDER: &str
@@ -2898,15 +3471,20 @@ pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_cor
 pub const fn achart_desktop::default_shell_chord() -> achart_abi::commands::chord::Chord
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
+pub fn achart_desktop::export_overlay(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
+pub fn achart_desktop::export_theme(achart_draw::theme::file::ThemeFile, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc::vec::Vec<achart_desktop::WindowKey>>
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
 pub fn achart_desktop::palette_history_enabled(&achart_core::settings::Settings) -> bool
 pub const fn achart_desktop::palette_history_field() -> achart_core::settings::schema::StaticField
 pub fn achart_desktop::place_palette(dpi::PhysicalSize<u32>, (f32, f32), core::option::Option<achart_draw::Rect>, f32) -> achart_draw::Rect
+pub fn achart_desktop::read_setup_folder(&std::path::Path) -> core::result::Result<achart_desktop::ReadSetup, achart_desktop::SetupError>
+pub fn achart_desktop::read_share_file(&std::path::Path) -> core::result::Result<achart_workspace::share::ReadShare, achart_desktop::ShareFileError>
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub const fn achart_desktop::shell_field(&'static str) -> achart_core::settings::schema::StaticField
 pub fn achart_desktop::step_time(i64, core::option::Option<achart_core::column::Timestamp>) -> achart_core::column::Timestamp
 pub fn achart_desktop::target_label(&achart_desktop::LayerTarget) -> alloc::string::String
+pub fn achart_desktop::upstream_of_live_brokers(&achart_core::graph::Graph) -> alloc::collections::btree::map::BTreeMap<achart_core::graph::NodeId, alloc::vec::Vec<achart_core::graph::NodeId>>
 pub fn achart_desktop::valid_host(&str) -> bool
 pub fn achart_desktop::valid_version(&str) -> bool

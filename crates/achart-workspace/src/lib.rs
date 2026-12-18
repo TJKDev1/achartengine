@@ -258,7 +258,9 @@
 extern crate alloc;
 
 mod read;
+pub mod share;
 mod theme;
+pub mod toml;
 mod write;
 
 use alloc::collections::{BTreeMap, BTreeSet};

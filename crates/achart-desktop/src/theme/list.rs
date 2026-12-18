@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use achart_draw::theme::ThemeFile;
 
-use super::stack::{FileProblem, ThemeFiles, read, same_file, valid_theme_name};
+use super::stack::{FileProblem, ThemeFiles, read, read_share, same_file, valid_theme_name};
 
 /// Where a theme came from: shipped with the app, added by the user, or supplied by a plugin.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -155,7 +155,13 @@ impl Collector {
             }
         };
         for name in names {
-            let file = read(&folder.join(format!("{name}.toml")), &name).map(|mut parsed| {
+            let path = folder.join(format!("{name}.toml"));
+            let loaded = if origin.is_trusted() {
+                read(&path, &name)
+            } else {
+                read_share(&path, &name)
+            };
+            let file = loaded.map(|mut parsed| {
                 parsed.layer.trusted = origin.is_trusted();
                 parsed
             });
