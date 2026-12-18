@@ -105,6 +105,8 @@ pub struct ChartView {
     sessions: Option<Sessions>,
     locale: Locale,
     zone: ZoneOffsets,
+    /// Whether to draw each pane's top-left value legend.
+    show_legend: bool,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -302,6 +304,7 @@ impl ChartView {
             sessions: None,
             locale: Locale::default(),
             zone: ZoneOffsets::UTC,
+            show_legend: true,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
@@ -334,6 +337,22 @@ impl ChartView {
     pub fn set_zone(&mut self, zone: ZoneOffsets) -> bool {
         let changed = self.zone != zone;
         self.zone = zone;
+        changed
+    }
+
+    /// Whether the chart draws each pane's top-left value legend. Defaults to `true`.
+    #[must_use]
+    pub const fn show_legend(&self) -> bool {
+        self.show_legend
+    }
+
+    /// Shows or hides each pane's top-left value legend from now on, and says whether it changed.
+    ///
+    /// The next draw updates the legends and calls no series. Hiding the legend leaves
+    /// [`readout`](Self::readout) and crosshair tracking unchanged.
+    pub fn set_show_legend(&mut self, show: bool) -> bool {
+        let changed = self.show_legend != show;
+        self.show_legend = show;
         changed
     }
 
@@ -456,7 +475,8 @@ impl ChartView {
     /// frame, rows or settings changed since this view last drew it, and its last list is
     /// drawn otherwise. A series that isn't bound, whose outputs don't fit, or one of whose
     /// inputs has no rows, draws nothing. A window too small for the margins, or with no
-    /// visible rows, gets the legends alone.
+    /// visible rows, gets only the background, plus the legends when
+    /// [`show_legend`](Self::show_legend) is true.
     ///
     /// # Errors
     ///
@@ -566,6 +586,9 @@ impl ChartView {
             (Vec::new(), None)
         };
         self.kept = kept;
+        if !self.show_legend {
+            return Ok(commands);
+        }
         let legend = LegendDraw { crosshair, labels };
         let reading = Reading {
             graph,

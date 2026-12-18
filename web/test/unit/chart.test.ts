@@ -30,6 +30,7 @@ class FakeEngine {
   readonly draws: number[] = [];
   readonly modes: string[] = [];
   readonly reducedMotions: boolean[] = [];
+  readonly legends: boolean[] = [];
   readonly zones: { initialSeconds: number; times: number[]; offsets: number[] }[] = [];
   readonly removedNodes: number[] = [];
   readonly removedSeries: number[] = [];
@@ -65,6 +66,10 @@ class FakeEngine {
     this.onSetReducedMotion?.(reduced);
     this.reducedMotions.push(reduced);
     return [];
+  }
+
+  setLegend(show: boolean): void {
+    this.legends.push(show);
   }
 
   setSize(width: number, height: number): void {
@@ -232,6 +237,7 @@ function createFakeDom(initial: { dark?: boolean; reduced?: boolean } = {}): Fak
 interface HarnessOptions {
   mode?: Mode;
   timeZone?: "local" | "utc";
+  legend?: boolean;
   dark?: boolean;
   reduced?: boolean;
   engine?: FakeEngine;
@@ -251,6 +257,7 @@ function createHarness(options: HarnessOptions = {}) {
     timeZone: options.timeZone ?? "utc",
     mode: options.mode ?? "system",
     wheel: "focused",
+    legend: options.legend ?? true,
     layout: null,
     bind: options.bind ?? dom.binder,
   };
@@ -519,7 +526,11 @@ test("initial media preferences apply in constructor, and colorScheme only rebui
   const { chart, engine, dom } = createHarness({ mode: "light", dark: true, reduced: true });
   assert.deepEqual(engine.modes, ["light"], "initial light mode applied in constructor");
   assert.deepEqual(engine.reducedMotions, [true], "initial reducedMotion applied in constructor");
+  assert.deepEqual(engine.legends, [true], "default legend=true applied in constructor");
   assert.equal(dom.framesRequested, 0, "constructor doesn't schedule a redundant frame");
+
+  const hidden = createHarness({ legend: false });
+  assert.deepEqual(hidden.engine.legends, [false], "legend=false applied in constructor");
 
   // colorScheme changes while mode is explicit "light" -> no setMode call, no frame requested.
   dom.target?.colorScheme(false);
@@ -587,13 +598,30 @@ test("setRange covers local time zone offsets for the requested span", () => {
   assert.equal(engine.zones.length, 2, "outside covered range probes again");
 });
 
-test("checkOptions validates engine, mode, timeZone and wheel upfront", () => {
-  assert.deepEqual(checkOptions({}), { mode: "system", timeZone: "local", wheel: "focused" }, "defaults");
+test("checkOptions validates engine, mode, timeZone, wheel and legend upfront", () => {
+  assert.deepEqual(
+    checkOptions({}),
+    { mode: "system", timeZone: "local", wheel: "focused", legend: true },
+    "defaults",
+  );
+  assert.deepEqual(
+    checkOptions({ legend: false }),
+    { mode: "system", timeZone: "local", wheel: "focused", legend: false },
+    "legend: false",
+  );
+  assert.deepEqual(
+    checkOptions({ legend: true }),
+    { mode: "system", timeZone: "local", wheel: "focused", legend: true },
+    "legend: true",
+  );
   assert.throws(() => checkOptions({ engine: "full" }), ChartError, "full engine");
   assert.throws(() => checkOptions({ engine: "other" as "lite" }), ChartError, "bad engine");
   assert.throws(() => checkOptions({ mode: "auto" as Mode }), ChartError, "bad mode");
   assert.throws(() => checkOptions({ timeZone: "EST" as "utc" }), ChartError, "bad timeZone");
   assert.throws(() => checkOptions({ wheel: "sometimes" as "focused" }), ChartError, "bad wheel");
+  assert.throws(() => checkOptions({ legend: "false" as unknown as boolean }), ChartError, "string legend");
+  assert.throws(() => checkOptions({ legend: 0 as unknown as boolean }), ChartError, "number legend");
+  assert.throws(() => checkOptions({ legend: null as unknown as boolean }), ChartError, "null legend");
 });
 
 test("mountChart cleans up engine, canvas and listeners if construction or setTheme fails", () => {
@@ -607,6 +635,7 @@ test("mountChart cleans up engine, canvas and listeners if construction or setTh
       timeZone: "utc",
       mode: "system",
       wheel: "focused",
+      legend: true,
       layout: null,
       bind: bind ?? dom.binder,
     };

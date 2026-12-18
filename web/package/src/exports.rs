@@ -345,6 +345,12 @@ impl Engine {
         to_js(self.chart.set_reduced_motion(reduced))
     }
 
+    /// Shows or hides each pane's top-left value legend.
+    #[wasm_bindgen(js_name = setLegend)]
+    pub fn set_legend(&mut self, show: bool) {
+        self.chart.set_legend(show);
+    }
+
     /// Acts on a mouse's or a pen's pointer event at `x`, `y`: `button` is the DOM's `button`,
     /// and `modifiers` holds 1 for Shift, 2 for Control, 4 for Alt and 8 for Meta.
     ///

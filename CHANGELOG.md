@@ -423,6 +423,10 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **chart, web:** `ChartView::show_legend` and `ChartView::set_show_legend`, `Session::legend`
+  and `Session::set_legend`, `Engine.setLegend`, and `ChartOptions.legend` (default `true`) let
+  embedders hide each pane's top-left value legend while keeping `ChartView::readout` and
+  `crosshair` events active (ADR 0068).
 - **draw, ui and palette:** command palette theme tokens (#508, ADR 0075): `color.palette-surface`
   (`{color.surface-1}`), `color.palette-selected-row` (`{color.selected-row}`), `color.palette-text`
   (`{color.text}`), `radius.palette` (`{radius.large}`), `width.palette` (`560`) and

@@ -55,6 +55,7 @@ export interface ChartSetup {
   timeZone: "local" | "utc";
   mode: Mode;
   wheel: WheelPolicy;
+  legend: boolean;
   layout: KeyLayout | null;
   bind?: DomBinder;
 }
@@ -64,6 +65,7 @@ export interface CheckedOptions {
   mode: Mode;
   timeZone: "local" | "utc";
   wheel: WheelPolicy;
+  legend: boolean;
 }
 
 type Handler = (event: never) => void;
@@ -96,7 +98,11 @@ export function checkOptions(options: ChartOptions): CheckedOptions {
   if (wheel !== "focused" && wheel !== "always" && wheel !== "never") {
     throw new ChartError(`a wheel policy is focused, always or never, not ${String(wheel)}`);
   }
-  return { mode, timeZone, wheel };
+  const legend = options.legend === undefined ? true : options.legend;
+  if (typeof legend !== "boolean") {
+    throw new ChartError(`legend is true or false, not ${String(legend)}`);
+  }
+  return { mode, timeZone, wheel, legend };
 }
 
 /**
@@ -183,6 +189,7 @@ export class LiteChart implements Chart {
     try {
       setup.engine.setMode(resolveMode(this.#mode, this.#systemDark));
       setup.engine.setReducedMotion(dom.reduced);
+      setup.engine.setLegend(setup.legend);
     } catch (thrown) {
       this.#detachDom();
       throw asChartError(thrown) ?? thrown;

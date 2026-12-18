@@ -71,7 +71,9 @@ pub fn achart_chart::ChartView::readout(&self, (&achart_core::graph::Graph, &ach
 pub fn achart_chart::ChartView::sessions(&self) -> core::option::Option<&achart_view::session::Sessions>
 pub fn achart_chart::ChartView::set_locale(&mut self, achart_view::format::Locale) -> bool
 pub fn achart_chart::ChartView::set_sessions(&mut self, alloc::vec::Vec<achart_view::session::Session>) -> core::result::Result<(), achart_view::session::SessionError>
+pub fn achart_chart::ChartView::set_show_legend(&mut self, bool) -> bool
 pub fn achart_chart::ChartView::set_zone(&mut self, achart_view::zone::ZoneOffsets) -> bool
+pub const fn achart_chart::ChartView::show_legend(&self) -> bool
 pub fn achart_chart::ChartView::snap_to(&mut self, core::option::Option<achart_core::series::SeriesId>) -> bool
 pub fn achart_chart::ChartView::touched(&self) -> bool
 impl core::clone::Clone for achart_chart::ChartView

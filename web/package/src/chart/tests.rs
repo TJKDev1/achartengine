@@ -880,3 +880,31 @@ fn a_series_of_a_column_its_input_lacks_is_refused() {
         "a node the chart lacks"
     );
 }
+
+#[test]
+fn set_legend_hides_and_restores_pane_legends() {
+    let mut chart = candles_and_sma();
+    let legend_count = |chart: &mut Chart| {
+        frame(chart)
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Text { color, .. } if *color != ColorToken::AxisText.into()
+                )
+            })
+            .count()
+    };
+    assert!(legend_count(&mut chart) > 0, "default chart draws legends");
+
+    chart.set_legend(false);
+    assert_eq!(legend_count(&mut chart), 0, "hidden legend emits no text");
+    assert_eq!(bodies(&mut chart), 30, "candles still draw");
+    assert_eq!(lines(&mut chart), [26], "SMA line still draws");
+
+    chart.set_legend(true);
+    assert!(
+        legend_count(&mut chart) > 0,
+        "re-enabling legend draws it again"
+    );
+}
