@@ -705,6 +705,47 @@ impl core::marker::Unpin for achart_desktop::RowState
 impl core::marker::UnsafeUnpin for achart_desktop::RowState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::RowState
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::RowState
+pub enum achart_desktop::ShellEffect
+pub achart_desktop::ShellEffect::ChartSplit
+pub achart_desktop::ShellEffect::ChartSplit::chart: achart_core::chart::ChartId
+pub achart_desktop::ShellEffect::ChartSplit::from: achart_core::chart::ChartId
+pub achart_desktop::ShellEffect::ChartSplit::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::Install
+pub achart_desktop::ShellEffect::OpenSettings
+pub achart_desktop::ShellEffect::OpenSettings::node: achart_core::graph::NodeId
+pub achart_desktop::ShellEffect::OpenSettings::target: achart_desktop::LayerTarget
+pub achart_desktop::ShellEffect::OpenSettings::view: achart_host::settings_form::View
+pub achart_desktop::ShellEffect::OpenSettings::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::PluginManager
+pub achart_desktop::ShellEffect::RunCommand
+pub achart_desktop::ShellEffect::RunCommand::command: alloc::string::String
+pub achart_desktop::ShellEffect::RunCommand::node: core::option::Option<achart_core::graph::NodeId>
+pub achart_desktop::ShellEffect::RunCommand::point: core::option::Option<achart_abi::commands::ChartPoint>
+pub achart_desktop::ShellEffect::RunCommand::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::SymbolChanged(achart_desktop::SymbolChanged)
+pub achart_desktop::ShellEffect::TimeframeChanged
+pub achart_desktop::ShellEffect::TimeframeChanged::chart: achart_core::chart::ChartId
+pub achart_desktop::ShellEffect::TimeframeChanged::old: alloc::string::String
+pub achart_desktop::ShellEffect::TimeframeChanged::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::WindowOpened
+pub achart_desktop::ShellEffect::WindowOpened::chart: achart_core::chart::ChartId
+pub achart_desktop::ShellEffect::WindowOpened::window: achart_desktop::WindowKey
+impl core::clone::Clone for achart_desktop::ShellEffect
+pub fn achart_desktop::ShellEffect::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::ShellEffect
+pub fn achart_desktop::ShellEffect::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ShellEffect
+pub fn achart_desktop::ShellEffect::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ShellEffect
+impl core::marker::Forget for achart_desktop::ShellEffect
+impl core::marker::Freeze for achart_desktop::ShellEffect
+impl core::marker::Move for achart_desktop::ShellEffect
+impl core::marker::Send for achart_desktop::ShellEffect
+impl core::marker::Sync for achart_desktop::ShellEffect
+impl core::marker::Unpin for achart_desktop::ShellEffect
+impl core::marker::UnsafeUnpin for achart_desktop::ShellEffect
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShellEffect
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ShellEffect
 pub enum achart_desktop::StackError
 pub achart_desktop::StackError::Build
 pub achart_desktop::StackError::Build::error: achart_core::graph::NodeError
@@ -1511,6 +1552,28 @@ impl core::marker::Unpin for achart_desktop::FormResponse
 impl core::marker::UnsafeUnpin for achart_desktop::FormResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FormResponse
+pub struct achart_desktop::HiddenPanel
+pub achart_desktop::HiddenPanel::node: achart_core::graph::NodeId
+pub achart_desktop::HiddenPanel::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
+pub achart_desktop::HiddenPanel::plugin: alloc::string::String
+pub achart_desktop::HiddenPanel::title: alloc::string::String
+impl core::clone::Clone for achart_desktop::HiddenPanel
+pub fn achart_desktop::HiddenPanel::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::HiddenPanel
+impl core::cmp::PartialEq for achart_desktop::HiddenPanel
+pub fn achart_desktop::HiddenPanel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::HiddenPanel
+pub fn achart_desktop::HiddenPanel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::HiddenPanel
+impl core::marker::Forget for achart_desktop::HiddenPanel
+impl core::marker::Freeze for achart_desktop::HiddenPanel
+impl core::marker::Move for achart_desktop::HiddenPanel
+impl core::marker::Send for achart_desktop::HiddenPanel
+impl core::marker::Sync for achart_desktop::HiddenPanel
+impl core::marker::Unpin for achart_desktop::HiddenPanel
+impl core::marker::UnsafeUnpin for achart_desktop::HiddenPanel
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HiddenPanel
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HiddenPanel
 pub struct achart_desktop::Host
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_native_series(&mut self, &str, fn() -> alloc::boxed::Box<dyn achart_series::series::Series>) -> core::result::Result<(), achart_desktop::DesktopError>
@@ -1525,6 +1588,7 @@ pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>) -> c
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
 pub fn achart_desktop::Host::compile_count(&self) -> u64
 pub fn achart_desktop::Host::deliver(&mut self)
+pub fn achart_desktop::Host::grants(&self, &str) -> core::option::Option<achart_host::grants::Grants>
 pub fn achart_desktop::Host::graph(&self) -> &achart_core::graph::Graph
 pub fn achart_desktop::Host::graph_mut(&mut self) -> &mut achart_core::graph::Graph
 pub fn achart_desktop::Host::load_plugin(&mut self, &[u8], &[achart_abi::manifest::Permission]) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
@@ -2441,17 +2505,21 @@ pub fn achart_desktop::Windows::focused(&self) -> core::option::Option<achart_de
 pub fn achart_desktop::Windows::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<achart_desktop::Routed, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::keys(&self) -> alloc::vec::Vec<achart_desktop::WindowKey>
 pub fn achart_desktop::Windows::move_chart(&mut self, &mut achart_desktop::Host, achart_core::chart::ChartId, achart_desktop::WindowKey, achart_view::layout::Beside) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::move_panel(&mut self, &mut achart_desktop::Host, achart_core::graph::NodeId, achart_desktop::WindowKey) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::new(&achart_host::bus::Bus) -> Self
 pub fn achart_desktop::Windows::open(&mut self, &mut achart_desktop::Host, achart_desktop::NewChart) -> core::result::Result<(achart_desktop::WindowKey, achart_core::chart::ChartId), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::receive(&mut self, &mut achart_desktop::Host) -> (bool, alloc::vec::Vec<achart_desktop::SymbolChanged>)
 pub fn achart_desktop::Windows::restore(&mut self, &achart_core::graph::Graph, &[achart_workspace::SavedWindow], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_chart::chart::ChartView) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::saved(&self) -> alloc::vec::Vec<achart_workspace::SavedWindow>
 pub fn achart_desktop::Windows::set_chart_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::set_link_group(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, core::option::Option<achart_view::layout::LinkGroup>) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_theme(&mut self, achart_desktop::ThemeStack)
+pub fn achart_desktop::Windows::set_timeframe(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId, &str) -> core::result::Result<core::option::Option<alloc::string::String>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_window_theme(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_draw::theme::Layer) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::shown_charts(&self, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_core::chart::ChartId>
 pub fn achart_desktop::Windows::split(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_view::layout::Beside, achart_desktop::NewChart) -> core::result::Result<achart_core::chart::ChartId, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::take_shell_effects(&mut self) -> alloc::vec::Vec<achart_desktop::ShellEffect>
 pub fn achart_desktop::Windows::theme(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_draw::theme::Theme>
 pub fn achart_desktop::Windows::walked(&mut self, &achart_core::graph::Graph, &[alloc::vec::Vec<u8>], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_chart::chart::ChartView) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
 pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_desktop::ChartWindow>
@@ -2471,9 +2539,14 @@ pub fn achart_desktop::Windows::context_press(&self, achart_desktop::WindowKey) 
 pub fn achart_desktop::Windows::draw_window(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>, &achart_draw::theme::Theme) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::follow_shell(&mut self, &achart_desktop::Host) -> bool
 pub fn achart_desktop::Windows::paste(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, alloc::string::String) -> achart_desktop::Routed
+pub fn achart_desktop::Windows::run_command(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::CommandRef) -> core::result::Result<achart_desktop::CommandRun, achart_host::bus::commands::InvokeError>
 pub fn achart_desktop::Windows::set_keyboard_target(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_abi::shell::KeyboardTarget) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_title_bar(&mut self, achart_desktop::WindowKey, core::option::Option<achart_draw::Rect>) -> core::result::Result<(), achart_desktop::WindowError>
+pub fn achart_desktop::Windows::shell_command(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &str) -> bool
 pub fn achart_desktop::Windows::take_title_bar_press(&mut self, achart_desktop::WindowKey) -> bool
+impl achart_desktop::Windows
+pub fn achart_desktop::Windows::hidden_panels_open(&self, achart_desktop::WindowKey) -> bool
+pub fn achart_desktop::Windows::hidden_privileged_panels(&self, &achart_desktop::Host, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_desktop::HiddenPanel>
 impl core::fmt::Debug for achart_desktop::Windows
 pub fn achart_desktop::Windows::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Windows

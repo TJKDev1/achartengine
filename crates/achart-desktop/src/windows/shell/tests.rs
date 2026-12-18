@@ -173,15 +173,17 @@ impl App {
         any_segments(&commands)
     }
 
-    /// Clicks the tab of the chart shown alone, which makes the shell type its symbol, and
-    /// gives the shell the window's keyboard, as its Keyboard target call will (#332).
+    /// Clicks the tab of the chart shown alone, which makes the shell type its symbol and take
+    /// the window's keyboard via its `KeyboardTarget` host call (#332).
     fn type_symbol(&mut self, key: WindowKey, tab: &str) {
         let _shown = self.click(key, tab);
         let _typing = self.click(key, tab);
         assert!(
-            self.windows
+            !self
+                .windows
                 .set_keyboard_target(&mut self.host, key, KeyboardTarget::Shell)
-                .unwrap()
+                .unwrap(),
+            "the shell already took the keyboard via KeyboardTarget"
         );
         self.draw(key);
     }
@@ -1615,3 +1617,7 @@ fn a_panel_and_the_charts_stay_in_the_content_and_title_bar_areas() {
     let panels = items.panels(&[NodeId::from_index(1)]);
     assert_eq!(panels[0].area, rect(700.0, 30.0, 100.0, 370.0));
 }
+
+mod calls;
+mod dividers;
+mod hidden;

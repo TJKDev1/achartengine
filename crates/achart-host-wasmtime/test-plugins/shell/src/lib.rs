@@ -14,15 +14,22 @@
 //! pointer would.
 //!
 //! Its commands are `new-window`, which opens a window, `split`, which splits the chart the
-//! window shows, and four that let a host's tests fail it:
+//! window shows, and fault-injection commands for host tests:
 //!
 //! - `break`, after which every View fails, which fails the shell;
 //! - `spin`, after which every View measures text until the host stops it;
 //! - `fail-save`, after which every Save fails;
-//! - `bloat`, after which Save gives one byte more than `MAX_SHELL_STATE_BYTES`.
-//!
-//! A fourth, `call-on-move`, makes it open a window on every pointer move after it, a call
-//! the host refuses, so a host's tests can check that the refusal reaches the shell.
+//! - `bloat`, after which Save gives one byte more than `MAX_SHELL_STATE_BYTES`;
+//! - `call-on-move`, after which every pointer move tries to open a window (refused by the host);
+//! - `call-on-wheel`, after which every wheel event tries to open a window (refused by the host);
+//! - `trap-after-open`, after which the next primary press opens a window and traps mid-Input;
+//! - `hide-panels`, after which every View leaves the window's panels out of its items;
+//! - `show-panels`, after which Views dock the window's panels again;
+//! - `run-self-on-press`, after which the next primary press calls `RunCommand` for `new-window`;
+//! - `run-two-self-on-press`, after which the next primary press calls `RunCommand` for `new-window` twice;
+//! - `run-self-then-close`, after which the next primary press queues `new-window` then closes the window;
+//! - `run-self-in-cmd`, which calls `RunCommand` for `new-window` from inside Command;
+//! - `act-then-err`, which opens a window and then returns an error from Command.
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -62,6 +69,30 @@ const COMMANDS: Commands = Commands {
         Declared::new("fail-save", "Fail every Save"),
         Declared::new("bloat", "Save too much"),
         Declared::new("call-on-move", "Call on every pointer move"),
+        Declared::new("call-on-wheel", "Call on every wheel event"),
+        Declared::new(
+            "trap-after-open",
+            "Open a window then trap on the next press",
+        ),
+        Declared::new("hide-panels", "Leave panels out of every View"),
+        Declared::new("show-panels", "Dock panels in every View again"),
+        Declared::new(
+            "run-self-on-press",
+            "Run new-window via RunCommand on press",
+        ),
+        Declared::new(
+            "run-two-self-on-press",
+            "Run new-window twice via RunCommand on press",
+        ),
+        Declared::new(
+            "run-self-then-close",
+            "Run new-window then close window on press",
+        ),
+        Declared::new(
+            "run-self-in-cmd",
+            "Run new-window via RunCommand inside Command",
+        ),
+        Declared::new("act-then-err", "Open a window then return an error"),
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -93,14 +124,40 @@ struct Tabs {
     menu: Option<Menu>,
     /// The symbol being typed, while the shell has the keyboard.
     typing: Option<Typing>,
-    /// Whether the `break` command ran.
-    broken: bool,
-    /// Whether the `spin` command ran.
-    spinning: bool,
+    /// How View behaves for host tests (`break`, `spin`, `hide-panels`).
+    view_mode: ViewMode,
     /// What Save does instead of giving the state, after `fail-save` or `bloat`.
     save: Saving,
     /// Whether the `call-on-move` command ran.
     call_on_move: bool,
+    /// Fault injected on the next Input for host tests.
+    input_fault: InputFault,
+}
+
+/// Fault injected on Input for host tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum InputFault {
+    #[default]
+    None,
+    CallOnWheel,
+    TrapAfterOpen,
+    RunSelfOnPress,
+    RunTwoSelfOnPress,
+    RunSelfThenClose,
+}
+
+/// How View behaves for host tests.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ViewMode {
+    /// Normal layout.
+    #[default]
+    Normal,
+    /// Every View fails (`break`).
+    Break,
+    /// Every View spins (`spin`).
+    Spin,
+    /// Every View omits panels from its items (`hide-panels`).
+    HidePanels,
 }
 
 /// What Save gives.
@@ -340,6 +397,18 @@ fn act(shell_call: ShellCall<'_>) {
     log(LogLevel::Info, &format!("{shell_call:?}: {answer:?}"));
 }
 
+/// Invokes this shell's own `new-window` command via `RunCommand`.
+fn run_new_window(window: WindowId) {
+    act(ShellCall::RunCommand {
+        window,
+        command: CommandName {
+            plugin: Some("test.shell"),
+            id: "new-window",
+        },
+        node: None,
+    });
+}
+
 /// Gives the keyboard of `window` back to `chart`.
 fn give_back(window: WindowId, chart: ChartId) {
     act(ShellCall::KeyboardTarget {
@@ -501,15 +570,20 @@ impl Drawn<'_> {
         );
     }
 
-    /// Docks the panels of `view` on the right of `below`, each under a header with its title
-    /// and a "×", and returns their items, after the charts in the rest of `below`.
-    fn dock(&mut self, below: Rect, view: &WindowView, shown: Option<ChartId>) -> Vec<Item> {
+    /// Docks `panels` on the right of `below`, each under a header with its title and a "×",
+    /// and returns their items, after the charts in the rest of `below`.
+    fn dock(
+        &mut self,
+        below: Rect,
+        panels: &[achart_sdk::shell::WindowPanel],
+        shown: Option<ChartId>,
+    ) -> Vec<Item> {
         let Metrics {
             size,
             padding,
             height,
         } = self.metrics;
-        let dock = if view.panels.is_empty() {
+        let dock = if panels.is_empty() {
             0.0
         } else {
             DOCK_WIDTH.min(below.width / 3.0)
@@ -522,8 +596,8 @@ impl Drawn<'_> {
             },
             chart: shown,
         }];
-        let each = below.height / rows(view.panels.len().max(1));
-        for (index, panel) in view.panels.iter().enumerate() {
+        let each = below.height / rows(panels.len().max(1));
+        for (index, panel) in panels.iter().enumerate() {
             let top = below.y + rows(index) * each;
             self.commands.push(Command::FillRects {
                 color: ColorToken::Surface1.into(),
@@ -582,13 +656,12 @@ impl Shell for Tabs {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<ShellViewed, String> {
-        if self.broken {
-            return Err("the shell was broken on purpose".into());
-        }
-        if self.spinning {
-            loop {
+        match self.view_mode {
+            ViewMode::Break => return Err("the shell was broken on purpose".into()),
+            ViewMode::Spin => loop {
                 let _metrics = measure.measure(&run("spin", 10.0));
-            }
+            },
+            ViewMode::Normal | ViewMode::HidePanels => {}
         }
         let content = view.content;
         let charts: Vec<ChartId> = view.charts.iter().map(|chart| chart.id).collect();
@@ -612,7 +685,8 @@ impl Shell for Tabs {
             height: (content.height - height).max(0.0),
             ..content
         };
-        let mut items = drawn.dock(below, view, shown);
+        let panels = self.visible_panels(view);
+        let mut items = drawn.dock(below, panels, shown);
         let regions = drawn
             .targets
             .iter()
@@ -654,6 +728,11 @@ impl Shell for Tabs {
             return Ok(handled);
         }
         let Event::Input(Input::Pointer(pointer)) = &input.event else {
+            if matches!(&input.event, Event::Input(Input::Wheel(_)))
+                && self.input_fault == InputFault::CallOnWheel
+            {
+                act(ShellCall::OpenWindow);
+            }
             return Ok(Handled::default());
         };
         Ok(match (pointer.action, input.chart) {
@@ -665,7 +744,7 @@ impl Shell for Tabs {
                 redrawn(Cursor::Arrow)
             }
             (PointerAction::Pressed(Button::Primary), _) => {
-                self.press(window, pointer.point, &Metrics::of(lengths))
+                self.primary_press(window, pointer.point, lengths)?
             }
             (PointerAction::Moved, _) => {
                 if self.call_on_move {
@@ -688,11 +767,23 @@ impl Shell for Tabs {
         match command.command.as_str() {
             "new-window" => act(ShellCall::OpenWindow),
             "split" => self.split(command.window),
-            "break" => self.broken = true,
-            "spin" => self.spinning = true,
+            "break" => self.view_mode = ViewMode::Break,
+            "spin" => self.view_mode = ViewMode::Spin,
             "fail-save" => self.save = Saving::Fail,
             "bloat" => self.save = Saving::Bloat,
             "call-on-move" => self.call_on_move = true,
+            "call-on-wheel" => self.input_fault = InputFault::CallOnWheel,
+            "trap-after-open" => self.input_fault = InputFault::TrapAfterOpen,
+            "hide-panels" => self.view_mode = ViewMode::HidePanels,
+            "show-panels" => self.view_mode = ViewMode::Normal,
+            "run-self-on-press" => self.input_fault = InputFault::RunSelfOnPress,
+            "run-two-self-on-press" => self.input_fault = InputFault::RunTwoSelfOnPress,
+            "run-self-then-close" => self.input_fault = InputFault::RunSelfThenClose,
+            "run-self-in-cmd" => run_new_window(command.window),
+            "act-then-err" => {
+                act(ShellCall::OpenWindow);
+                return Err("failed after acting".into());
+            }
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())
@@ -722,6 +813,51 @@ impl Shell for Tabs {
 }
 
 impl Tabs {
+    /// Handles a primary press, applying any armed input fault for host tests.
+    fn primary_press(
+        &mut self,
+        window: WindowId,
+        point: Point,
+        lengths: &Lengths,
+    ) -> Result<Handled, String> {
+        match self.input_fault {
+            InputFault::TrapAfterOpen => {
+                act(ShellCall::OpenWindow);
+                trap()?;
+                Ok(Handled::default())
+            }
+            InputFault::RunSelfOnPress => {
+                self.input_fault = InputFault::None;
+                run_new_window(window);
+                Ok(Handled::default())
+            }
+            InputFault::RunTwoSelfOnPress => {
+                self.input_fault = InputFault::None;
+                run_new_window(window);
+                run_new_window(window);
+                Ok(Handled::default())
+            }
+            InputFault::RunSelfThenClose => {
+                self.input_fault = InputFault::None;
+                run_new_window(window);
+                act(ShellCall::CloseWindow(window));
+                Ok(Handled::default())
+            }
+            InputFault::None | InputFault::CallOnWheel => {
+                Ok(self.press(window, point, &Metrics::of(lengths)))
+            }
+        }
+    }
+
+    /// The panels `view` docks, or none while `hide-panels` is active.
+    fn visible_panels<'a>(&self, view: &'a WindowView) -> &'a [achart_sdk::shell::WindowPanel] {
+        if self.view_mode == ViewMode::HidePanels {
+            &[]
+        } else {
+            &view.panels
+        }
+    }
+
     /// The open menu, drawn on step 2 at the press, a row for each entry.
     fn menu_item(&self, menu: &Menu, metrics: &Metrics) -> Item {
         let rects = self.menu_rows(menu, metrics);
@@ -774,6 +910,16 @@ fn tabs(state: Option<&[u8]>) -> Result<Tabs, String> {
         alone,
         ..Tabs::default()
     })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn trap() -> Result<(), String> {
+    core::arch::wasm32::unreachable()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn trap() -> Result<(), String> {
+    Err("trapped on purpose".into())
 }
 
 achart_sdk::shell_plugin!(tabs, id = "test.shell", commands = COMMANDS);

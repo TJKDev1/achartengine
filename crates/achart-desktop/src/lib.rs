@@ -107,8 +107,8 @@ pub use window::{
     run_windows, step_time,
 };
 pub use windows::{
-    ChartWindow, ContextPress, NewChart, PlacedPanel, Placement, Routed, SymbolChanged,
-    WindowError, WindowKey, Windows, layout_edit_windows,
+    ChartWindow, ContextPress, HiddenPanel, NewChart, PlacedPanel, Placement, Routed, ShellEffect,
+    SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows,
 };
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;

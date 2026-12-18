@@ -24,7 +24,7 @@
 //! With `--shell`, a shell plugin arranges every window (ADR 0064). The save chord, which the
 //! host keeps, runs first; then the shell gets the pointer and the keys, as the host routes
 //! them, and the demo's keymap only the keys nothing used, which may run the shell's own
-//! commands. The demo carries out none of the shell's calls yet (#332).
+//! commands. Shell host calls act on the demo's windows and host.
 //!
 //! The walk makes a bar every quarter second. Drag to pan, turn the wheel to zoom, and press Home
 //! to see every bar again. N opens another window on the same graph, and M moves the chart last
@@ -45,15 +45,15 @@ use std::time::Duration;
 use std::{env, fs};
 
 use achart_chart::{ChartView, DRAW_BUDGET_NANOS};
-use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp, WindowId};
+use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
 use achart_desktop::{
     APPEARANCE, Appearance, Beside, ChartWindow, CommandRef, CommandRun, Cursor, Decision,
     DesktopError, DialogId, FileStorage, FolderAnswer, FolderPurpose, FolderRequest, FormContext,
     FormEdit, Host, Keymap, LayerTarget, ModeSetting, MultiWindowApp, NewChart, PLUGINS_FOLDER,
     PermissionPrompt, PhysicalSize, PluginFile, PluginFolder, Preferences, SavedWindow,
-    SettingsScreen, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions, ThemeStack,
-    WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows, chord_from_text,
-    monotonic_clock, run_windows, target_label,
+    SettingsScreen, ShellEffect, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
+    ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows,
+    chord_from_text, monotonic_clock, run_windows, target_label,
 };
 use achart_draw::input::{Input, TextEvent};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
@@ -612,9 +612,11 @@ struct Demo {
     status: Option<String>,
 }
 
-/// A settings form that is open: the layers of the node's stack, the one it edits, and what
+/// A settings form that is open: the node, view, layers of its stack, the one it edits, and what
 /// the form keeps.
 struct Form {
+    node: NodeId,
+    view: View,
     stack: Vec<LayerTarget>,
     labels: Vec<String>,
     target: usize,
@@ -626,14 +628,26 @@ struct Form {
 }
 
 impl Form {
-    /// The form of `node`'s settings, editing the node's own layer.
-    fn open(host: &Host, node: NodeId) -> Result<Self, Box<dyn Error>> {
+    /// Opens the settings form for `node`, starting on `initial` if given (or the node's own
+    /// layer otherwise) and showing `view` fields.
+    fn open(
+        host: &Host,
+        node: NodeId,
+        initial: Option<&LayerTarget>,
+        view: View,
+    ) -> Result<Self, Box<dyn Error>> {
         let stack = host.settings_stack(Subject::Node(node))?;
-        let target = stack
-            .iter()
-            .rposition(|layer| matches!(layer.scope, TargetScope::Node(_)))
+        let target = initial
+            .and_then(|wanted| stack.iter().position(|layer| layer == wanted))
+            .or_else(|| {
+                stack
+                    .iter()
+                    .rposition(|layer| matches!(layer.scope, TargetScope::Node(_)))
+            })
             .unwrap_or(0);
         Ok(Self {
+            node,
+            view,
             labels: stack.iter().map(target_label).collect(),
             stack,
             target,
@@ -729,7 +743,7 @@ impl Demo {
                 }
             }
             MOVE_CHART => self.move_focused_chart(host, window),
-            EDIT_SETTINGS => match Form::open(host, self.sma) {
+            EDIT_SETTINGS => match Form::open(host, self.sma, None, View::Full) {
                 Ok(form) => self.form = Some(form),
                 Err(error) => report(&format!("couldn't open the settings: {error}")),
             },
@@ -754,7 +768,7 @@ impl Demo {
     /// the demo's own here, the shell's in the shell, and another plugin's on the bus, which
     /// hands it to the plugin's nodes at the next step.
     fn run(&mut self, host: &mut Host, window: WindowKey, command: &CommandRef) -> bool {
-        match host.run_command(WindowId(window.0), command) {
+        let redraw = match self.windows.run_command(host, window, command) {
             Ok(CommandRun::App) => self.run_command(host, window, &command.command),
             Ok(CommandRun::Shell { redraw }) => redraw,
             Ok(CommandRun::Queued) => false,
@@ -764,7 +778,42 @@ impl Demo {
                 report(&format!("couldn't run the command: {error}"));
                 false
             }
+        };
+        self.apply_shell_effects(host) || redraw
+    }
+
+    /// Applies actions the shell requested through its host calls since the last check.
+    fn apply_shell_effects(&mut self, host: &mut Host) -> bool {
+        let mut redraw = false;
+        for effect in self.windows.take_shell_effects() {
+            match effect {
+                ShellEffect::WindowOpened { chart, .. } | ShellEffect::ChartSplit { chart, .. } => {
+                    if let Err(error) = self.charts.add_series(host, chart) {
+                        report(&format!("couldn't wire the new chart: {error}"));
+                    }
+                    redraw = true;
+                }
+                ShellEffect::RunCommand {
+                    window, command, ..
+                } => {
+                    redraw |= self.run_command(host, window, &command);
+                }
+                ShellEffect::OpenSettings {
+                    node, target, view, ..
+                } => match Form::open(host, node, Some(&target), view) {
+                    Ok(form) => {
+                        self.form = Some(form);
+                        redraw = true;
+                    }
+                    Err(error) => report(&format!("couldn't open the settings: {error}")),
+                },
+                ShellEffect::SymbolChanged(_)
+                | ShellEffect::TimeframeChanged { .. }
+                | ShellEffect::PluginManager
+                | ShellEffect::Install => {}
+            }
         }
+        redraw
     }
 
     /// Saves the graph and the windows as the workspace.
@@ -947,7 +996,7 @@ impl MultiWindowApp for Demo {
                 return Ok(true);
             };
             let response = {
-                let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+                let built = host.settings_form(Subject::Node(form.node), &layer, form.view, None);
                 let built = built?;
                 let context = FormContext {
                     form: &built,
@@ -979,11 +1028,12 @@ impl MultiWindowApp for Demo {
                 return Ok(false);
             }
             let routed = self.windows.input(host, window, input, size)?;
+            let effected = self.apply_shell_effects(host);
             if routed.used {
-                return Ok(routed.redraw);
+                return Ok(routed.redraw || effected);
             }
             let pressed = self.press(host, window, input);
-            return Ok(pressed.unwrap_or(false) || routed.redraw);
+            return Ok(pressed.unwrap_or(false) || routed.redraw || effected);
         }
         if let Some(redraw) = self.press(host, window, input) {
             return Ok(redraw);
@@ -1044,7 +1094,7 @@ impl MultiWindowApp for Demo {
         if let Some(form) = &mut self.form
             && let Some(layer) = form.stack.get(form.target).cloned()
         {
-            let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+            let built = host.settings_form(Subject::Node(form.node), &layer, form.view, None);
             let built = built?;
             let context = FormContext {
                 form: &built,
@@ -1099,13 +1149,14 @@ impl MultiWindowApp for Demo {
             return Ok(false);
         }
         let Some(form) = &mut self.form else {
-            return Ok(self.windows.text(host, window, event).redraw);
+            let redraw = self.windows.text(host, window, event).redraw;
+            return Ok(self.apply_shell_effects(host) || redraw);
         };
         let Some(layer) = form.stack.get(form.target).cloned() else {
             return Ok(false);
         };
         let response = {
-            let built = host.settings_form(Subject::Node(self.sma), &layer, View::Full, None);
+            let built = host.settings_form(Subject::Node(form.node), &layer, form.view, None);
             let built = built?;
             let context = FormContext {
                 form: &built,

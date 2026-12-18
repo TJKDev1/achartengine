@@ -10,7 +10,7 @@ use achart_sdk::commands::MenuContext;
 use achart_sdk::core::{ChartId, WindowId};
 use achart_sdk::draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
-    TextEvent,
+    TextEvent, WheelDelta, WheelEvent,
 };
 use achart_sdk::draw::text::Boundary;
 use achart_sdk::draw::theme::{ColorToken, LengthToken};
@@ -995,4 +995,124 @@ fn the_dock_takes_a_third_of_a_narrow_window() {
         panic!("{viewed:?}");
     };
     assert_eq!((area.x, area.width), (400.0, 200.0));
+}
+
+#[test]
+fn hide_panels_and_call_on_wheel_faults() {
+    let mut shells = shells();
+    shells.start(None);
+    assert!(
+        shells
+            .view(1)
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Panel { .. })),
+        "normal View docks panels"
+    );
+    assert_eq!(shells.command("hide-panels"), ShellResponse::Done);
+    assert!(
+        !shells
+            .view(1)
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Panel { .. })),
+        "hide-panels leaves panels out of View"
+    );
+    assert_eq!(shells.command("show-panels"), ShellResponse::Done);
+    assert!(
+        shells
+            .view(1)
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Panel { .. })),
+        "show-panels docks panels again"
+    );
+    let wheel = Event::Input(Input::Wheel(WheelEvent {
+        point: Point::new(100.0, 100.0),
+        delta: WheelDelta::Lines { x: 0.0, y: 1.0 },
+        modifiers: Modifiers::NONE,
+    }));
+    // Wheel does nothing before call-on-wheel is armed.
+    assert_eq!(shells.input(wheel.clone(), None), Handled::default());
+    assert!(shells.host.logs.take().is_empty(), "no call before arming");
+    assert_eq!(shells.command("call-on-wheel"), ShellResponse::Done);
+    // Non-wheel input doesn't trigger CallOnWheel.
+    assert_eq!(
+        shells.input(Event::Text(TextEvent::FocusGained), None),
+        Handled::default()
+    );
+    assert!(
+        shells.host.logs.take().is_empty(),
+        "non-wheel ignores call-on-wheel"
+    );
+    assert_eq!(shells.input(wheel, None), Handled::default());
+    assert!(shells.calls().is_empty(), "host refused wheel call");
+    assert!(
+        shells
+            .host
+            .logs
+            .take()
+            .iter()
+            .any(|line| line.message.contains("Denied")),
+        "wheel call refusal logged"
+    );
+}
+
+#[test]
+fn self_run_command_act_then_err_and_trap_after_open() {
+    let mut shells = shells();
+    shells.start(None);
+    assert_eq!(
+        shells.command("act-then-err"),
+        ShellResponse::Error("failed after acting".into())
+    );
+    assert_eq!(shells.calls(), ["OpenWindow"]);
+    let ShellRequest::Installed(mut inst) = installed() else {
+        panic!("expected Installed");
+    };
+    inst.commands.push(InstalledCommand {
+        plugin: Some("test.shell".into()),
+        id: "new-window".into(),
+        title: "New window".into(),
+        chords: Vec::new(),
+        menus: Vec::new(),
+    });
+    assert_eq!(
+        shells.both(&ShellRequest::Installed(inst)),
+        ShellResponse::Done
+    );
+    assert_eq!(shells.command("run-self-in-cmd"), ShellResponse::Done);
+    let expected = r#"RunCommand { window: WindowId(1), command: CommandName { plugin: Some("test.shell"), id: "new-window" }, node: None }"#;
+    assert_eq!(shells.calls(), [expected]);
+    assert_eq!(shells.command("run-self-on-press"), ShellResponse::Done);
+    let press_event = pointer(
+        PointerAction::Pressed(Button::Primary),
+        Point::new(10.0, 10.0),
+    );
+    assert_eq!(shells.input(press_event.clone(), None), Handled::default());
+    assert_eq!(shells.calls(), [expected]);
+    assert_eq!(shells.command("run-two-self-on-press"), ShellResponse::Done);
+    assert_eq!(shells.input(press_event.clone(), None), Handled::default());
+    assert_eq!(shells.calls(), [expected, expected]);
+    assert_eq!(shells.command("run-self-then-close"), ShellResponse::Done);
+    assert_eq!(shells.input(press_event.clone(), None), Handled::default());
+    assert_eq!(shells.calls(), [expected, "CloseWindow(WindowId(1))"]);
+    // trap-after-open opens a window then traps in wasm and errors natively.
+    assert_eq!(shells.command("trap-after-open"), ShellResponse::Done);
+    let request = ShellInput {
+        window: WINDOW,
+        event: press_event,
+        chart: None,
+    };
+    assert_eq!(
+        shells
+            .native
+            .answer_shell(ShellRequest::Input(request.clone())),
+        ShellResponse::Error("trapped on purpose".into())
+    );
+    assert!(matches!(
+        shells.wasm.input(request),
+        Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
+    ));
+    assert_eq!(shells.calls(), ["OpenWindow"]);
 }

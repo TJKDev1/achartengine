@@ -1,0 +1,715 @@
+//! Answering the shell's host calls, 17 to 32 (ADR 0064).
+//!
+//! Each call runs synchronously while the shell handles an acting Input or one of its commands.
+//! Calls that change windows, panels, charts or settings go through [`Windows`] and [`Host`]
+//! using ADR 0062's typed host edits and `#317`'s layout app edits; calls that ask the app to
+//! run an app command, open a settings form, open the plugin manager or start an install record a
+//! [`ShellEffect`] for the app to take with [`Windows::take_shell_effects`].
+
+use achart_abi::commands::{ChartPoint, MenuContext};
+use achart_abi::shell::{
+    CommandName, FormView, KeyboardTarget, SettingsTarget, SettingsVariant, ShellCall,
+    ShellCallAnswer, ShellCommand,
+};
+use achart_abi::{ErrorKind, HostError};
+use achart_chart::ChartView;
+use achart_core::{ChartId, NodeId, Owner, WindowId};
+use achart_host::{Invocation, View};
+use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
+
+use super::node_number;
+use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
+use crate::{DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant};
+
+/// Something the shell asked the app to do, or a chart edit the app may wire series or sources
+/// for, while [`Windows::input`], [`Windows::text`], [`Windows::paste`],
+/// [`Windows::shell_command`] or [`Windows::run_command`] carried out the shell's host calls
+/// (ADR 0064).
+///
+/// The app takes them with [`Windows::take_shell_effects`] after each call.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShellEffect {
+    /// The shell opened a window with a new chart (`OpenWindow`).
+    WindowOpened {
+        /// The new window.
+        window: WindowKey,
+        /// The window's initial chart.
+        chart: ChartId,
+    },
+    /// The shell split a chart (`SplitChart`).
+    ChartSplit {
+        /// The window holding both charts.
+        window: WindowKey,
+        /// The new chart.
+        chart: ChartId,
+        /// The chart it was split from.
+        from: ChartId,
+    },
+    /// The shell changed a chart's symbol (`SetSymbol`), including each chart linked to it.
+    SymbolChanged(SymbolChanged),
+    /// The shell changed a chart's timeframe (`SetTimeframe`).
+    TimeframeChanged {
+        /// The window the chart is in.
+        window: WindowKey,
+        /// The chart.
+        chart: ChartId,
+        /// Its timeframe before the change.
+        old: String,
+    },
+    /// The shell ran one of the app's own commands (`RunCommand` with `plugin: None`).
+    RunCommand {
+        /// The window the command ran in.
+        window: WindowKey,
+        /// The command's id.
+        command: String,
+        /// The panel node the command targeted, for a node menu entry, or `None`.
+        node: Option<NodeId>,
+        /// The point on the chart from the host's last secondary-button press, for a chart-plot
+        /// menu entry, or `None`.
+        point: Option<ChartPoint>,
+    },
+    /// The shell asked to open the host's settings form for `node` (`OpenSettings`, ADR 0062).
+    OpenSettings {
+        /// The open window from which the user can reach `node`.
+        window: WindowKey,
+        /// The node whose settings the form edits.
+        node: NodeId,
+        /// The layer the form edits, verified to be in `node`'s stack.
+        target: LayerTarget,
+        /// Which fields the form shows: primary or full.
+        view: View,
+    },
+    /// The shell asked to open the host's plugin manager (`PluginManager`).
+    PluginManager,
+    /// The shell asked to open the host's install flow (`Install`), with no arguments.
+    Install,
+}
+
+/// Carries out one [`ShellCall`] against `windows` and `host`, enforcing the desktop host's
+/// existence and reachability checks (ADR 0064).
+pub(crate) fn act_shell_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    call: ShellCall<'_>,
+) -> Result<ShellCallAnswer, HostError> {
+    match call {
+        ShellCall::OpenWindow => open_window_call(windows, host),
+        ShellCall::CloseWindow(window) => close_window_call(windows, host, window),
+        ShellCall::KeyboardTarget { window, target } => {
+            keyboard_target_call(windows, host, window, target)
+        }
+        ShellCall::OpenPanel { window, plugin } => open_panel_call(windows, host, window, plugin),
+        ShellCall::ClosePanel { node } => close_panel_call(windows, host, node),
+        ShellCall::MovePanel { node, window } => move_panel_call(windows, host, node, window),
+        ShellCall::SplitChart {
+            chart,
+            direction,
+            place,
+        } => split_chart_call(windows, host, chart, direction, place),
+        ShellCall::RemoveChart(chart) => remove_chart_call(windows, host, chart),
+        ShellCall::MoveChart { chart, window } => move_chart_call(windows, host, chart, window),
+        ShellCall::SetSymbol { chart, symbol } => set_symbol_call(windows, host, chart, symbol),
+        ShellCall::SetTimeframe { chart, timeframe } => {
+            set_timeframe_call(windows, host, chart, timeframe)
+        }
+        ShellCall::SetLinkGroup { chart, group } => {
+            set_link_group_call(windows, host, chart, group)
+        }
+        ShellCall::RunCommand {
+            window,
+            command,
+            node,
+        } => run_command_call(windows, host, window, command, node),
+        ShellCall::OpenSettings {
+            node,
+            target,
+            variant,
+            view,
+        } => open_settings_call(windows, host, node, (target, variant, view)),
+        ShellCall::PluginManager => {
+            windows.effects.push(ShellEffect::PluginManager);
+            Ok(ShellCallAnswer::Done)
+        }
+        ShellCall::Install => {
+            windows.effects.push(ShellEffect::Install);
+            Ok(ShellCallAnswer::Done)
+        }
+    }
+}
+
+fn open_window_call(windows: &mut Windows, host: &mut Host) -> Result<ShellCallAnswer, HostError> {
+    let (key, chart) = windows
+        .open(host, empty_chart(String::new(), String::new()))
+        .map_err(|error| window_error(&error))?;
+    windows
+        .effects
+        .push(ShellEffect::WindowOpened { window: key, chart });
+    Ok(ShellCallAnswer::Window(WindowId(key.0)))
+}
+
+fn close_window_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    window: WindowId,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_window(windows, window)?;
+    let _closed = windows.close(host, key);
+    Ok(ShellCallAnswer::Done)
+}
+
+fn keyboard_target_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    window: WindowId,
+    target: KeyboardTarget,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_window(windows, window)?;
+    if let KeyboardTarget::Panel(number) = target {
+        let (panel_window, _node) = find_panel(windows, host, number)?;
+        if panel_window != key {
+            return Err(denied(format!(
+                "panel {number} isn't in window {}",
+                window.0
+            )));
+        }
+    }
+    windows
+        .set_keyboard_target(host, key, target)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn open_panel_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    window: WindowId,
+    plugin: &str,
+) -> Result<ShellCallAnswer, HostError> {
+    let _key = existing_window(windows, window)?;
+    let node = host
+        .open_panel_resolved(plugin, window)
+        .map_err(|error| match error {
+            DesktopError::NotAPanel(_) | DesktopError::UnknownPlugin(_) => {
+                denied(error.to_string())
+            }
+            DesktopError::Plugin(_)
+            | DesktopError::Node(_)
+            | DesktopError::NotANode(_)
+            | DesktopError::NotAShell(_)
+            | DesktopError::NotASeries(_)
+            | DesktopError::AlreadyLoaded(_)
+            | DesktopError::Step(_)
+            | DesktopError::Chart(_)
+            | DesktopError::Renderer(_)
+            | DesktopError::EventLoop(_)
+            | DesktopError::Window(_)
+            | DesktopError::Icon(_)
+            | DesktopError::Preferences(_)
+            | DesktopError::Invoke(_)
+            | DesktopError::Exit { .. }
+            | DesktopError::Settings(_)
+            | DesktopError::Series(_) => failed(error.to_string()),
+        })?;
+    windows.follow_graph(host.graph());
+    Ok(ShellCallAnswer::Node(node_number(node)))
+}
+
+fn close_panel_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    node: u64,
+) -> Result<ShellCallAnswer, HostError> {
+    let (key, node_id) = find_panel(windows, host, node)?;
+    windows
+        .close_panel(host, key, node_id)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn move_panel_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    node: u64,
+    window: WindowId,
+) -> Result<ShellCallAnswer, HostError> {
+    let to = existing_window(windows, window)?;
+    let (_from, node_id) = find_panel(windows, host, node)?;
+    windows
+        .move_panel(host, node_id, to)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn split_chart_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+    direction: Direction,
+    place: Place,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_chart_window(windows, chart)?;
+    let (symbol, timeframe) = host
+        .graph()
+        .chart(chart)
+        .map(|state| (state.symbol.clone(), state.timeframe.clone()))
+        .unwrap_or_default();
+    let beside = Beside {
+        next_to: chart,
+        direction,
+        place,
+    };
+    let added = windows
+        .split(host, key, beside, empty_chart(symbol, timeframe))
+        .map_err(|error| window_error(&error))?;
+    windows.effects.push(ShellEffect::ChartSplit {
+        window: key,
+        chart: added,
+        from: chart,
+    });
+    Ok(ShellCallAnswer::Chart(added))
+}
+
+fn remove_chart_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_chart_window(windows, chart)?;
+    windows
+        .close_chart(host, key, chart)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn move_chart_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+    window: WindowId,
+) -> Result<ShellCallAnswer, HostError> {
+    let to = existing_window(windows, window)?;
+    let _from = existing_chart_window(windows, chart)?;
+    let next_to = windows
+        .window(to)
+        .and_then(|target| target.layout())
+        .and_then(|layout| layout.charts().first().map(|&(id, _)| id))
+        .unwrap_or(ChartId(0));
+    let beside = Beside {
+        next_to,
+        direction: Direction::LeftToRight,
+        place: Place::After,
+    };
+    windows
+        .move_chart(host, chart, to, beside)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn set_symbol_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+    symbol: &str,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_chart_window(windows, chart)?;
+    let changed = windows
+        .set_symbol(host, key, chart, symbol)
+        .map_err(|error| window_error(&error))?;
+    windows
+        .effects
+        .extend(changed.into_iter().map(ShellEffect::SymbolChanged));
+    Ok(ShellCallAnswer::Done)
+}
+
+fn set_timeframe_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+    timeframe: &str,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_chart_window(windows, chart)?;
+    if let Some(old) = windows
+        .set_timeframe(host, key, chart, timeframe)
+        .map_err(|error| window_error(&error))?
+    {
+        windows.effects.push(ShellEffect::TimeframeChanged {
+            window: key,
+            chart,
+            old,
+        });
+    }
+    Ok(ShellCallAnswer::Done)
+}
+
+fn set_link_group_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    chart: ChartId,
+    group: Option<achart_view::LinkGroup>,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_chart_window(windows, chart)?;
+    windows
+        .set_link_group(host, key, chart, group)
+        .map_err(|error| window_error(&error))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn run_command_call(
+    windows: &mut Windows,
+    host: &mut Host,
+    window: WindowId,
+    command: CommandName<'_>,
+    node: Option<u64>,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_window(windows, window)?;
+    let target_node = match node {
+        Some(number) => Some(panel_for_command(windows, host, number, command.plugin)?),
+        None => None,
+    };
+    let menus = command_menus(host, command);
+    let point = if target_node.is_none() && menus.contains(&MenuContext::Chart) {
+        windows.context_chart_point(host, key)
+    } else {
+        None
+    };
+    dispatch_command(windows, host, key, command, (target_node, point))?;
+    Ok(ShellCallAnswer::Done)
+}
+
+fn panel_for_command(
+    windows: &Windows,
+    host: &Host,
+    number: u64,
+    plugin: Option<&str>,
+) -> Result<NodeId, HostError> {
+    let (_panel_window, node_id) = find_panel(windows, host, number)?;
+    if let Some(plugin) = plugin
+        && host
+            .graph()
+            .description(node_id)
+            .is_none_or(|description| description.kind != plugin)
+    {
+        return Err(denied(format!("panel {number} isn't a node of {plugin}")));
+    }
+    Ok(node_id)
+}
+
+fn dispatch_command(
+    windows: &mut Windows,
+    host: &mut Host,
+    key: WindowKey,
+    command: CommandName<'_>,
+    (target_node, point): (Option<NodeId>, Option<ChartPoint>),
+) -> Result<(), HostError> {
+    match command.plugin {
+        None => {
+            windows.effects.push(ShellEffect::RunCommand {
+                window: key,
+                command: command.id.to_owned(),
+                node: target_node,
+                point,
+            });
+            Ok(())
+        }
+        Some(plugin) if host.shell() == Some(plugin) => {
+            run_shell_own_command(windows, host, key, command.id, target_node)
+        }
+        Some(plugin) => {
+            let invocation = Invocation {
+                command: command.id.to_owned(),
+                point,
+                arguments: None,
+            };
+            let invoked = match target_node {
+                Some(node_id) => {
+                    let link = host
+                        .node_link(node_id)
+                        .ok_or_else(|| failed(format!("{node_id} has no live link")))?;
+                    host.bus().invoke_node(plugin, link, &invocation)
+                }
+                None => host.bus().invoke(plugin, &invocation),
+            };
+            invoked.map_err(|error| failed(error.to_string()))
+        }
+    }
+}
+
+fn run_shell_own_command(
+    windows: &mut Windows,
+    host: &mut Host,
+    key: WindowKey,
+    id: &str,
+    target_node: Option<NodeId>,
+) -> Result<(), HostError> {
+    if target_node.is_some() {
+        return Err(denied("the shell has no node".into()));
+    }
+    if host.shell_in_command() {
+        return Err(failed("the shell is already running a command".into()));
+    }
+    if host.shell_busy() {
+        let queued = host.queue_shell_command(ShellCommand {
+            command: id.to_owned(),
+            window: WindowId(key.0),
+        });
+        if !queued {
+            return Err(denied(
+                "the shell may run at most one of its own commands per Input".into(),
+            ));
+        }
+    } else {
+        let _redraw = windows.shell_command(host, key, id);
+    }
+    Ok(())
+}
+
+fn open_settings_call(
+    windows: &mut Windows,
+    host: &Host,
+    node: u64,
+    (target, variant, view): (SettingsTarget, SettingsVariant, FormView),
+) -> Result<ShellCallAnswer, HostError> {
+    let node_id = existing_node(host, node)?;
+    let (window, chart) = reachable_owner(windows, host, node_id)?;
+    let plugin = host
+        .graph()
+        .description(node_id)
+        .map(|description| description.kind.clone())
+        .ok_or_else(|| malformed(format!("no node {node} exists")))?;
+    let scope = settings_scope(node_id, window, chart, target)?;
+    let variant = settings_variant(host, chart, variant)?;
+    let layer = LayerTarget {
+        plugin,
+        scope,
+        variant,
+    };
+    let form_view = match view {
+        FormView::Primary => View::Primary,
+        FormView::Full => View::Full,
+    };
+    host.settings_form(Subject::Node(node_id), &layer, form_view, None)
+        .map_err(|error| stack_error(&error))?;
+    windows.effects.push(ShellEffect::OpenSettings {
+        window,
+        node: node_id,
+        target: layer,
+        view: form_view,
+    });
+    Ok(ShellCallAnswer::Done)
+}
+
+/// The open window (and owning chart, if any) from which the user can reach `node`.
+/// Refuses nodes with no owner or whose owning window or chart isn't in an open window.
+fn reachable_owner(
+    windows: &Windows,
+    host: &Host,
+    node: NodeId,
+) -> Result<(WindowKey, Option<ChartId>), HostError> {
+    match host.graph().owner(node) {
+        Some(Owner::Window(id)) => {
+            let key = WindowKey(id.0);
+            if windows.open.contains_key(&key) {
+                Ok((key, None))
+            } else {
+                Err(denied(format!("{node}'s window isn't open")))
+            }
+        }
+        Some(Owner::Chart(chart)) => windows
+            .chart_window(chart)
+            .map(|key| (key, Some(chart)))
+            .ok_or_else(|| denied(format!("{node}'s chart isn't in an open window"))),
+        None => Err(denied(format!("{node} isn't reachable from a window"))),
+    }
+}
+
+fn settings_scope(
+    node: NodeId,
+    window: WindowKey,
+    chart: Option<ChartId>,
+    target: SettingsTarget,
+) -> Result<TargetScope, HostError> {
+    match target {
+        SettingsTarget::Node => Ok(TargetScope::Node(node)),
+        SettingsTarget::Chart => chart
+            .map(TargetScope::Chart)
+            .ok_or_else(|| malformed(format!("{node} isn't owned by a chart"))),
+        SettingsTarget::Window => Ok(TargetScope::Window(WindowId(window.0))),
+        SettingsTarget::Workspace => Ok(TargetScope::Workspace),
+        SettingsTarget::Defaults => Ok(TargetScope::Defaults),
+        SettingsTarget::Preset => Err(failed("presets aren't supported yet".into())),
+    }
+}
+
+fn settings_variant(
+    host: &Host,
+    chart: Option<ChartId>,
+    variant: SettingsVariant,
+) -> Result<Variant, HostError> {
+    let chart_state = || {
+        chart
+            .and_then(|id| host.graph().chart(id))
+            .ok_or_else(|| malformed("symbol and timeframe variants need a chart".into()))
+    };
+    match variant {
+        SettingsVariant::All => Ok(Variant::All),
+        SettingsVariant::Symbol => {
+            let symbol = &chart_state()?.symbol;
+            if symbol.is_empty() {
+                return Err(malformed("the chart has no symbol".into()));
+            }
+            Ok(Variant::Symbol(symbol.clone()))
+        }
+        SettingsVariant::Timeframe => {
+            let timeframe = &chart_state()?.timeframe;
+            if timeframe.is_empty() {
+                return Err(malformed("the chart has no timeframe".into()));
+            }
+            Ok(Variant::Timeframe(timeframe.clone()))
+        }
+        SettingsVariant::SymbolAndTimeframe => {
+            let state = chart_state()?;
+            if state.symbol.is_empty() || state.timeframe.is_empty() {
+                return Err(malformed(
+                    "the chart needs both a symbol and a timeframe".into(),
+                ));
+            }
+            Ok(Variant::Both {
+                symbol: state.symbol.clone(),
+                timeframe: state.timeframe.clone(),
+            })
+        }
+    }
+}
+
+/// The context menus `command` appears in, from the last `Installed` sent to the shell or the
+/// bus's registered plugin commands.
+fn command_menus(host: &Host, command: CommandName<'_>) -> Vec<MenuContext> {
+    if let Some(installed) = host.shell_installed_snapshot()
+        && let Some(listed) = installed
+            .commands
+            .iter()
+            .find(|listed| listed.plugin.as_deref() == command.plugin && listed.id == command.id)
+    {
+        return listed.menus.clone();
+    }
+    let Some(plugin) = command.plugin else {
+        return Vec::new();
+    };
+    host.bus()
+        .commands()
+        .into_iter()
+        .find(|offered| offered.plugin == plugin)
+        .map(|offered| {
+            offered
+                .commands
+                .menu
+                .iter()
+                .filter(|entry| entry.command == command.id)
+                .map(|entry| entry.context)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn empty_chart(symbol: String, timeframe: String) -> NewChart {
+    NewChart {
+        view: ChartView::new(),
+        chart: Chart {
+            viewport: None,
+            panes: PaneLayout::default(),
+            link: None,
+        },
+        symbol,
+        timeframe,
+    }
+}
+
+fn existing_window(windows: &Windows, window: WindowId) -> Result<WindowKey, HostError> {
+    let key = WindowKey(window.0);
+    windows
+        .open
+        .contains_key(&key)
+        .then_some(key)
+        .ok_or_else(|| malformed(format!("no window {} is open", window.0)))
+}
+
+fn existing_chart_window(windows: &Windows, chart: ChartId) -> Result<WindowKey, HostError> {
+    windows
+        .chart_window(chart)
+        .ok_or_else(|| malformed(format!("no chart {} is open", chart.0)))
+}
+
+fn existing_node(host: &Host, number: u64) -> Result<NodeId, HostError> {
+    usize::try_from(number)
+        .ok()
+        .map(NodeId::from_index)
+        .filter(|&node| host.graph().description(node).is_some())
+        .ok_or_else(|| malformed(format!("no node {number} exists")))
+}
+
+fn find_panel(
+    windows: &Windows,
+    host: &Host,
+    number: u64,
+) -> Result<(WindowKey, NodeId), HostError> {
+    let node = existing_node(host, number)?;
+    if !host.is_panel(node) {
+        return Err(denied(format!("node {number} isn't a panel")));
+    }
+    let key = windows
+        .panel_window(node)
+        .ok_or_else(|| denied(format!("panel {number} isn't in an open window")))?;
+    Ok((key, node))
+}
+
+fn window_error(error: &WindowError) -> HostError {
+    match error {
+        WindowError::NoSuchWindow(_)
+        | WindowError::SameWindow(_)
+        | WindowError::Layout(_)
+        | WindowError::NoSuchPanel(_) => malformed(error.to_string()),
+        WindowError::Saved(_) | WindowError::Edit(_) | WindowError::Unwritable(_) => {
+            failed(error.to_string())
+        }
+    }
+}
+
+fn stack_error(error: &StackError) -> HostError {
+    match error {
+        StackError::NoSuchSubject(_)
+        | StackError::NoSchema(_)
+        | StackError::WrongPlugin(_)
+        | StackError::NotInStack(_) => malformed(error.to_string()),
+        StackError::TooLarge { .. }
+        | StackError::Unencodable
+        | StackError::Unwritable(_)
+        | StackError::Overridden { .. }
+        | StackError::Layer(_)
+        | StackError::Chart(_)
+        | StackError::Owner(_)
+        | StackError::Build { .. }
+        | StackError::Replace(_)
+        | StackError::Series(_) => failed(error.to_string()),
+    }
+}
+
+const fn denied(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Denied,
+        message,
+    }
+}
+
+const fn malformed(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Malformed,
+        message,
+    }
+}
+
+const fn failed(message: String) -> HostError {
+    HostError {
+        kind: ErrorKind::Failed,
+        message,
+    }
+}
