@@ -11,18 +11,19 @@ use achart_draw::Command;
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Font, Length, Paint, Point, Weight};
-use winit::dpi::PhysicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::window::Theme as SystemTheme;
 
 use std::collections::BTreeMap;
 
-use achart_frontend_wgpu::RendererError;
+use achart_frontend_wgpu::{InputTranslator, RendererError};
 
 use super::{
-    DrawFailure, Fonts, IconSize, ImeArea, MultiWindowApp, ONLY, OneWindow, PendingDrops,
-    SinceRebuild, attributes, cursor_icon, deliver_folder_answers, draw_failure, ending_failure,
-    fonts_changed, last_call, monotonic_now, next_step_at, system_mode_change, text_event, typed,
+    DrawFailure, Fonts, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow,
+    PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
+    deliver_folder_answers, draw_failure, ending_failure, fonts_changed, ime_update, last_call,
+    logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
     windows_to_change,
 };
 use crate::folder_dialog::{FolderPicker, Picked};
@@ -36,7 +37,7 @@ use crate::{
 #[derive(Default)]
 struct Recorder {
     steps: Vec<Timestamp>,
-    inputs: Vec<PhysicalSize<u32>>,
+    inputs: Vec<LogicalSize<u32>>,
     changed: bool,
     failed: usize,
     theme: Option<Theme>,
@@ -75,17 +76,13 @@ impl App for Recorder {
         &mut self,
         _: &mut Host,
         _: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         self.inputs.push(size);
         Ok(self.changed)
     }
 
-    fn draw(
-        &mut self,
-        _: &mut Host,
-        size: PhysicalSize<u32>,
-    ) -> Result<Vec<Command>, DesktopError> {
+    fn draw(&mut self, _: &mut Host, size: LogicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
         Ok(vec![DRAWN; size.width as usize])
     }
 
@@ -245,7 +242,7 @@ fn one_window_passes_everything_to_its_app_until_closed() {
         state: KeyState::Pressed,
         modifiers: Modifiers::default(),
     });
-    let size = PhysicalSize::new(3, 4);
+    let size = LogicalSize::new(3, 4);
     for changed in [false, true] {
         one.app.changed = changed;
         assert_eq!(one.input(&mut host, ONLY, &home, size).unwrap(), changed);
@@ -540,7 +537,7 @@ impl MultiWindowApp for MultiDefaults {
         _: &mut Host,
         _: WindowKey,
         _: &Input,
-        _: PhysicalSize<u32>,
+        _: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -553,7 +550,7 @@ impl MultiWindowApp for MultiDefaults {
         &mut self,
         _: &mut Host,
         _: WindowKey,
-        _: PhysicalSize<u32>,
+        _: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         Ok(Vec::new())
     }
@@ -576,12 +573,12 @@ impl App for Defaults {
         &mut self,
         _: &mut Host,
         _: &Input,
-        _: PhysicalSize<u32>,
+        _: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
 
-    fn draw(&mut self, _: &mut Host, _: PhysicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
+    fn draw(&mut self, _: &mut Host, _: LogicalSize<u32>) -> Result<Vec<Command>, DesktopError> {
         Ok(Vec::new())
     }
 }
@@ -1059,8 +1056,8 @@ fn the_candidate_window_keeps_clear_of_the_caret_in_whole_pixels() {
         },
         "rounded out"
     );
-    assert_eq!(area.position(), winit::dpi::PhysicalPosition::new(10, 20));
-    assert_eq!(area.size(), PhysicalSize::new(2, 15));
+    assert_eq!(area.position(), LogicalPosition::new(10, 20));
+    assert_eq!(area.size(), LogicalSize::new(2, 15));
     assert_eq!(
         ImeArea::of(caret(-3.0, 5.0, 0.0, 0.0)),
         Some(ImeArea {
@@ -1242,7 +1239,7 @@ impl MultiWindowApp for FolderApp {
         _: &mut Host,
         _: WindowKey,
         _: &Input,
-        _: PhysicalSize<u32>,
+        _: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -1266,7 +1263,7 @@ impl MultiWindowApp for FolderApp {
         &mut self,
         _: &mut Host,
         _: WindowKey,
-        _: PhysicalSize<u32>,
+        _: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         Ok(Vec::new())
     }
@@ -1527,7 +1524,7 @@ impl App for ConfirmCloseApp {
         &mut self,
         host: &mut Host,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         if self.dialogs.is_open() {
             let response = self
@@ -1550,7 +1547,7 @@ impl App for ConfirmCloseApp {
     fn draw(
         &mut self,
         host: &mut Host,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         let mut commands = vec![DRAWN];
         if self.dialogs.is_open() {
@@ -1605,7 +1602,7 @@ fn a_confirm_dialog_blocks_closing_an_app_until_confirmed() {
         },
         open: true,
     };
-    let size = PhysicalSize::new(800, 600);
+    let size = LogicalSize::new(800, 600);
     let key = |named: NamedKey| {
         Input::Key(KeyEvent {
             key: Key::Named(named),
@@ -1705,5 +1702,230 @@ fn a_second_press_on_the_title_bar_within_a_double_click_maximizes() {
         back.press(true, first, interval),
         Some(TitleBarAction::Maximize),
         "a clock that went back counts no time"
+    );
+}
+
+#[test]
+fn physical_sizes_convert_to_logical_sizes_safely() {
+    let cases = [
+        ("1x", (800, 600), 1.0, (800, 600)),
+        ("2x", (1600, 1200), 2.0, (800, 600)),
+        ("1.5x exact", (1200, 900), 1.5, (800, 600)),
+        ("1.5x rounded", (1201, 800), 1.5, (801, 533)),
+        ("0.5x", (400, 300), 0.5, (800, 600)),
+        ("zero width stays zero", (0, 600), 2.0, (0, 300)),
+        ("zero height stays zero", (800, 0), 2.0, (400, 0)),
+        ("tiny positive clamps to 1", (1, 1), 3.0, (1, 1)),
+        (
+            "overflow clamps to u32::MAX",
+            (u32::MAX, 100),
+            0.5,
+            (u32::MAX, 200),
+        ),
+        ("zero scale falls back to 1", (800, 600), 0.0, (800, 600)),
+        (
+            "negative scale falls back to 1",
+            (800, 600),
+            -2.0,
+            (800, 600),
+        ),
+        (
+            "NaN scale falls back to 1",
+            (800, 600),
+            f64::NAN,
+            (800, 600),
+        ),
+        (
+            "infinite scale falls back to 1",
+            (800, 600),
+            f64::INFINITY,
+            (800, 600),
+        ),
+        (
+            "subnormal scale falls back to 1",
+            (800, 600),
+            f64::from_bits(1),
+            (800, 600),
+        ),
+    ];
+    for (case, (pw, ph), scale, (lw, lh)) in cases {
+        assert_eq!(
+            logical_size(PhysicalSize::new(pw, ph), scale),
+            LogicalSize::new(lw, lh),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn scale_factor_changes_update_translator_and_host_measurer() {
+    use achart_draw::text::Run;
+
+    let folder = empty_folder("scale-change");
+    let host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let run_600 = Run {
+        content: "text",
+        size: 600.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    assert_eq!(host.measurer().generation(), 0, "starts at generation 0");
+    assert!(
+        host.measurer().measure(&run_600).advance > 0.0,
+        "at scale 1, 600px fits under MAX_SIZE"
+    );
+
+    let mut window_scale = 1.0;
+    let mut input = InputTranslator::with_scale_factor(window_scale);
+    let updated = apply_scale_change(&mut window_scale, &mut input, &host, 2.0);
+    assert_eq!(
+        (
+            updated.to_bits(),
+            window_scale.to_bits(),
+            input.scale_factor().to_bits()
+        ),
+        (2.0_f64.to_bits(), 2.0_f64.to_bits(), 2.0_f64.to_bits()),
+        "window, return value and translator updated to 2x"
+    );
+    assert_eq!(host.measurer().generation(), 1, "bumped once");
+    assert!(
+        host.measurer().measure(&run_600).advance.abs() < f32::EPSILON,
+        "host measurer shapes at 2x (1200 device px > MAX_SIZE)"
+    );
+
+    // A second window moving 1x -> 2x still bumps generation once even when host is at 2x.
+    let mut second_scale = 1.0;
+    let mut second_input = InputTranslator::with_scale_factor(second_scale);
+    apply_scale_change(&mut second_scale, &mut second_input, &host, 2.0);
+    assert_eq!(host.measurer().generation(), 2, "second window bumped");
+    assert_eq!(second_input.scale_factor().to_bits(), 2.0_f64.to_bits());
+
+    // Redundant scale event leaves generation untouched.
+    apply_scale_change(&mut window_scale, &mut input, &host, 2.0);
+    assert_eq!(host.measurer().generation(), 2, "unchanged scale");
+
+    // Invalid scale falls back to 1.0 and advances generation.
+    let fallback = apply_scale_change(&mut window_scale, &mut input, &host, 0.0);
+    assert_eq!(fallback.to_bits(), 1.0_f64.to_bits(), "invalid falls back");
+    assert_eq!(input.scale_factor().to_bits(), 1.0_f64.to_bits());
+    assert_eq!(host.measurer().generation(), 3, "fallback bumped");
+    assert!(
+        host.measurer().measure(&run_600).advance > 0.0,
+        "back at 1x"
+    );
+
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn mixed_dpi_scale_switching_keeps_generation_constant() {
+    use achart_draw::text::Run;
+
+    let folder = empty_folder("mixed-dpi");
+    let host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let run_600 = Run {
+        content: "text",
+        size: 600.0,
+        font: Font::Token(FontToken::Ui),
+        weight: Weight::Token(WeightToken::Text),
+    };
+    host.set_scale_factor(2.0);
+    assert_eq!(host.measure_generation(), 1, "set_scale_factor bumped");
+    host.set_scale_factor(2.0);
+    assert_eq!(host.measure_generation(), 1, "repeated scale did not bump");
+
+    // Alternating active window scales between 1x and 2x must never bump generation.
+    for _ in 0..4 {
+        host.use_scale_factor(1.0);
+        assert!(host.measurer().measure(&run_600).advance > 0.0, "1x shapes");
+        host.use_scale_factor(2.0);
+        assert!(
+            host.measurer().measure(&run_600).advance.abs() < f32::EPSILON,
+            "2x shapes"
+        );
+    }
+    assert_eq!(
+        host.measure_generation(),
+        1,
+        "switching between mixed-DPI windows kept generation constant"
+    );
+
+    // An actual ScaleFactorChanged on a 1x window still bumps generation once.
+    let mut win_a = 1.0;
+    let mut input_a = InputTranslator::with_scale_factor(win_a);
+    apply_scale_change(&mut win_a, &mut input_a, &host, 2.0);
+    assert_eq!(host.measure_generation(), 2, "scale change bumped once");
+
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn ime_update_resends_cursor_area_when_scale_factor_changes() {
+    let caret = |x| {
+        ImeArea::of(achart_draw::Rect {
+            x,
+            y: 20.0,
+            width: 2.0,
+            height: 16.0,
+        })
+        .unwrap()
+    };
+    let (a, b) = (caret(10.0), caret(40.0));
+    let off = ImeUpdate {
+        allowed: None,
+        cursor_area: None,
+        next: None,
+    };
+    assert_eq!(ime_update(None, None, 1.0), off, "staying off");
+    let opened = ime_update(None, Some(a), 1.0);
+    assert_eq!(opened.allowed, Some(true), "turns IME on");
+    assert_eq!(opened.cursor_area, Some(a), "sends initial area");
+    assert_eq!(
+        opened.next,
+        Some(SentCaret {
+            area: a,
+            scale_bits: 1.0_f64.to_bits(),
+        })
+    );
+    let unchanged = ImeUpdate {
+        allowed: None,
+        cursor_area: None,
+        next: opened.next,
+    };
+    assert_eq!(
+        ime_update(opened.next, Some(a), 1.0),
+        unchanged,
+        "unchanged"
+    );
+    assert_eq!(
+        ime_update(opened.next, Some(a), 0.0),
+        unchanged,
+        "invalid=1x"
+    );
+
+    let rescaled = ime_update(opened.next, Some(a), 2.0);
+    assert_eq!(rescaled.allowed, None, "scale change keeps IME allowed");
+    assert_eq!(rescaled.cursor_area, Some(a), "scale change re-sends area");
+
+    let moved = ime_update(rescaled.next, Some(b), 2.0);
+    assert_eq!((moved.allowed, moved.cursor_area), (None, Some(b)));
+    assert_eq!(
+        ime_update(moved.next, None, 2.0),
+        ImeUpdate {
+            allowed: Some(false),
+            cursor_area: None,
+            next: None,
+        },
+        "clearing caret turns IME off"
     );
 }

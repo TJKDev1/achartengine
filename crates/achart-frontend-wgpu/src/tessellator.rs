@@ -6,6 +6,7 @@ use achart_draw::theme::Theme;
 
 use crate::RendererError;
 use crate::mesh;
+use crate::sanitize_scale;
 use crate::text::{Atlas, Text, largest_size};
 
 /// Turns draw lists into the vertex bytes a [`WindowRenderer`](crate::WindowRenderer) uploads.
@@ -18,6 +19,8 @@ use crate::text::{Atlas, Text, largest_size};
 pub struct Tessellator {
     /// Lays out text, and holds the glyph atlas the GPU's copy is made from.
     text: Text,
+    /// Device pixels per logical pixel, always normal and positive.
+    scale_factor: f64,
 }
 
 // The atlas holds skrifa's `Font`, which has no `Debug`.
@@ -42,10 +45,26 @@ impl Tessellator {
     /// side, the device's limit.
     pub(crate) fn for_device(device_limit: u32) -> Result<Self, RendererError> {
         let text = Text::new(largest_size(device_limit)).ok_or(RendererError::FontUnreadable)?;
-        Ok(Self { text })
+        Ok(Self {
+            text,
+            scale_factor: 1.0,
+        })
     }
 
-    /// The vertex buffer that draws `commands` on a surface `width` by `height` pixels in
+    /// Sets the scale factor from logical pixels to the surface's physical pixels.
+    ///
+    /// Defaults to `1.0`. A non-positive, subnormal or non-finite value falls back to `1.0`.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.scale_factor = sanitize_scale(scale_factor);
+    }
+
+    /// The scale factor from logical pixels to physical pixels this tessellator uses.
+    #[must_use]
+    pub const fn scale_factor(&self) -> f64 {
+        self.scale_factor
+    }
+
+    /// The vertex buffer that draws `commands` on a surface `width` by `height` physical pixels in
     /// `theme`, as [`WindowRenderer::draw`](crate::WindowRenderer::draw) builds it: three
     /// vertices of 20 bytes a triangle. A surface with no area gets no bytes.
     pub fn vertex_bytes(
@@ -70,9 +89,13 @@ impl Tessellator {
         width: u32,
         height: u32,
     ) -> mesh::Triangles {
-        let (width, height) = (mesh::pixels(width), mesh::pixels(height));
+        let surface = mesh::Surface {
+            width: mesh::pixels(width),
+            height: mesh::pixels(height),
+            scale_factor: self.scale_factor,
+        };
         self.text
-            .lay_out_frame(|text| mesh::triangles(commands, theme, width, height, text))
+            .lay_out_frame(|text| mesh::triangles(commands, theme, surface, text))
     }
 
     /// The glyph atlas, whose size the renderer's texture of it takes.
@@ -162,6 +185,57 @@ mod tests {
                 .vertex_bytes(&theme, &[rect()], 100, 0)
                 .is_empty(),
             "no height"
+        );
+    }
+
+    #[test]
+    fn scale_factor_doubles_device_pixel_lengths() {
+        use achart_draw::theme::LengthToken;
+        use achart_draw::{Dash, Length, Stroke};
+
+        let mut tessellator = Tessellator::new().unwrap();
+        assert_eq!(tessellator.scale_factor().to_bits(), 1.0_f64.to_bits());
+        tessellator.set_scale_factor(0.0);
+        assert_eq!(
+            tessellator.scale_factor().to_bits(),
+            1.0_f64.to_bits(),
+            "zero falls back to 1.0"
+        );
+        tessellator.set_scale_factor(f64::NAN);
+        assert_eq!(
+            tessellator.scale_factor().to_bits(),
+            1.0_f64.to_bits(),
+            "NaN falls back to 1.0"
+        );
+
+        let theme = Theme::new(Mode::Dark);
+        let line = Command::Segments {
+            stroke: Stroke {
+                color: Paint::Token(ColorToken::Line),
+                width: Length::Token(LengthToken::LineWidth),
+                dash: Dash::SOLID,
+            },
+            segments: vec![[Point::new(10.0, 20.0), Point::new(50.0, 20.0)]],
+        };
+        let band_height = |bytes: &[u8], surface_h: f32| {
+            let ys = bytes.chunks(20).map(|vertex| {
+                let ndc_y = f32::from_le_bytes(vertex[4..8].try_into().unwrap());
+                (1.0 - ndc_y) / 2.0 * surface_h
+            });
+            let min = ys.clone().fold(f32::INFINITY, f32::min);
+            let max = ys.fold(f32::NEG_INFINITY, f32::max);
+            max - min
+        };
+        let h1 = band_height(
+            &tessellator.vertex_bytes(&theme, core::slice::from_ref(&line), 200, 100),
+            100.0,
+        );
+        tessellator.set_scale_factor(2.0);
+        assert_eq!(tessellator.scale_factor().to_bits(), 2.0_f64.to_bits());
+        let h2 = band_height(&tessellator.vertex_bytes(&theme, &[line], 400, 200), 200.0);
+        assert!(
+            (h2 - 2.0 * h1).abs() < 1e-4,
+            "theme line width is twice as many device pixels at scale 2 ({h2} vs {h1})"
         );
     }
 }

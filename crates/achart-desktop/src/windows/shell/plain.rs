@@ -21,7 +21,7 @@ use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weigh
 use achart_ui::{
     Area as UiArea, Button, ButtonKind, Frame as UiFrame, Key as UiKey, TextStyle, Ui, Widget,
 };
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::{ShellEffect, ShellRedraw, send_to_shell};
 use crate::Host;
@@ -84,7 +84,7 @@ pub(crate) struct PreparedPlainBar {
     geom: BarGeometry,
     lengths: Lengths,
     metrics: BarMetrics,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 }
 
 /// Per-window state for the plain window's host bar and the title-bar `Shells` entry.
@@ -150,7 +150,7 @@ impl PlainState {
     }
 
     /// Content area below the host bar, computing a default if no draw has run yet.
-    pub(crate) fn content_rect(&self, size: PhysicalSize<u32>, title_bar: Option<Rect>) -> Rect {
+    pub(crate) fn content_rect(&self, size: LogicalSize<u32>, title_bar: Option<Rect>) -> Rect {
         if has_area(self.content) {
             return self.content;
         }
@@ -332,7 +332,7 @@ impl Windows {
     pub(crate) fn intercept_plain_input(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         input: &Input,
     ) -> PlainInputOutcome {
         let Some(mode) = self.plain_bar_mode(host) else {
@@ -393,7 +393,7 @@ impl Windows {
     fn intercept_title_bar_shells(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         input: &Input,
     ) -> Option<Routed> {
         let rect = self.title_bar_shells_rect(key)?;
@@ -559,7 +559,7 @@ impl Windows {
     fn closed_bar_input(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         input: &Input,
         bar: &BarContext<'_>,
     ) -> PlainInputOutcome {
@@ -580,7 +580,7 @@ impl Windows {
     fn closed_bar_pointer(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         event: &PointerEvent,
         bar: &BarContext<'_>,
     ) -> PlainInputOutcome {
@@ -837,7 +837,7 @@ impl Windows {
     fn leave_content_hover(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         modifiers: Modifiers,
     ) -> bool {
         let leave = PointerEvent {
@@ -896,7 +896,7 @@ pub(crate) fn prepare_plain_layout(
     window: &mut ChartWindow,
     host: &Host,
     mode: PlainBarMode<'_>,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     theme: &Theme,
 ) -> PreparedPlainBar {
     let lengths = Lengths::from_theme(theme);
@@ -968,7 +968,7 @@ pub(crate) fn draw_plain_bar(
 /// shell drawing can cover it (ADR 0064).
 pub(crate) fn draw_title_bar_shells(
     title_bar: Rect,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     (theme, measure): (&Theme, &dyn Measure),
     state: &mut PlainState,
 ) -> Option<Command> {
@@ -1432,14 +1432,14 @@ fn bar_line_height(lengths: &Lengths, measure: &dyn Measure) -> f32 {
     measure_ui_text("", lengths.length(LengthToken::TextMd), measure).height()
 }
 
-fn inner_width(size: PhysicalSize<u32>, metrics: BarMetrics) -> f32 {
+fn inner_width(size: LogicalSize<u32>, metrics: BarMetrics) -> f32 {
     (pixels(size.width) - 2.0 * metrics.inset - 2.0 * metrics.ring).max(0.0)
 }
 
 /// Computes the plain window's bar and content rectangles for `size`, `title_bar`, `metrics` and
 /// `rows` (`1` or `2`).
 fn bar_geometry(
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     title_bar: Option<Rect>,
     metrics: BarMetrics,
     rows: u8,
@@ -1519,7 +1519,7 @@ fn build_bar_command(geom: BarGeometry, ui_commands: Vec<Command>, theme: &Theme
 
 fn title_bar_shells_rect(
     title_bar: Rect,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     (advance, text_height): (f32, f32),
     (pad_x, pad_y): (f32, f32),
 ) -> Option<Rect> {
@@ -1696,7 +1696,7 @@ mod tests {
             14.0_f32.to_bits()
         );
         let title = rect(100.0, 4.0, 300.0, 26.0);
-        let geom = bar_geometry(PhysicalSize::new(800, 600), Some(title), metrics, 1);
+        let geom = bar_geometry(LogicalSize::new(800, 600), Some(title), metrics, 1);
         let expected_h = 20.0 + 2.0 * pad_y + 2.0 * ring + 2.0 * pad_y + border;
         assert_eq!(geom.bar, rect(0.0, 30.0, 800.0, expected_h));
         assert_eq!(geom.origin, Point::new(pad_y, 30.0 + pad_y));
@@ -1712,7 +1712,7 @@ mod tests {
             geom.content,
             rect(0.0, 30.0 + expected_h, 800.0, 600.0 - (30.0 + expected_h))
         );
-        let two_row = bar_geometry(PhysicalSize::new(800, 600), Some(title), metrics, 2);
+        let two_row = bar_geometry(LogicalSize::new(800, 600), Some(title), metrics, 2);
         let two_row_height =
             2.0 * metrics.control_h() + metrics.gap + 2.0 * ring + 2.0 * pad_y + border;
         assert_eq!(two_row.bar.height.to_bits(), two_row_height.to_bits());
@@ -1720,7 +1720,7 @@ mod tests {
             two_row.content.y.to_bits(),
             (30.0 + two_row_height).to_bits()
         );
-        let tiny = bar_geometry(PhysicalSize::new(200, 40), Some(title), metrics, 1);
+        let tiny = bar_geometry(LogicalSize::new(200, 40), Some(title), metrics, 1);
         assert_eq!(tiny.bar.height.to_bits(), 10.0_f32.to_bits());
         assert_eq!(tiny.content.height.to_bits(), 0.0_f32.to_bits());
     }
@@ -1761,7 +1761,7 @@ mod tests {
 
     #[test]
     fn title_bar_shells_rect_places_right_left_edge_and_rejects_empty() {
-        let size = PhysicalSize::new(800, 600);
+        let size = LogicalSize::new(800, 600);
         let title = rect(100.0, 10.0, 400.0, 30.0);
         assert_eq!(
             title_bar_shells_rect(title, size, (40.0, 12.0), (8.0, 4.0)),
@@ -1834,7 +1834,7 @@ mod tests {
         let lengths = Lengths::base();
         let bm = BarMetrics::of(&lengths, 16.0);
         let title = rect(0.0, 0.0, 800.0, 30.0);
-        let geom = bar_geometry(PhysicalSize::new(800, 600), Some(title), bm, 1);
+        let geom = bar_geometry(LogicalSize::new(800, 600), Some(title), bm, 1);
         let Command::Clip {
             offset: bar_offset,
             rect: bar_clip,
@@ -1942,7 +1942,7 @@ mod tests {
             46.0_f32.to_bits()
         );
         assert_eq!(
-            inner_width(PhysicalSize::new(100, 50), bm).to_bits(),
+            inner_width(LogicalSize::new(100, 50), bm).to_bits(),
             86.0_f32.to_bits()
         );
         let none_model = sample_model(&["Charts"], &["None"], None, (false, false));

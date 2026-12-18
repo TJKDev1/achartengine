@@ -17,13 +17,13 @@ use super::{
     CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager, REMOVE_ANYWAY,
     RowState, row_ids,
 };
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::grants_file::Approval;
 use crate::install::fixtures::{FEED_1, FEED_2, PLAIN, TRADER, encoded, plugin};
 use crate::install::{InstallError, InstalledPlugin, Listed};
 
-fn window() -> PhysicalSize<u32> {
-    PhysicalSize::new(800, 900)
+fn window() -> LogicalSize<u32> {
+    LogicalSize::new(800, 900)
 }
 
 fn listed(manifest: &[u8], approved: Option<Vec<Permission>>, asked: Option<&[u8]>) -> Listed {
@@ -348,7 +348,7 @@ fn escape_goes_back_only_from_asking() {
 #[test]
 fn a_long_list_scrolls() {
     let theme = Theme::default();
-    let small = PhysicalSize::new(500, 300);
+    let small = LogicalSize::new(500, 300);
     let rows = vec![
         listed(&encoded!(PLAIN), Some(Vec::new()), None),
         listed(&encoded!(FEED_1), Some(Vec::new()), None),
@@ -478,7 +478,7 @@ fn trust_mark_draws_on_list_and_removal_confirmation_in_light_and_dark_themes() 
 fn trust_mark_on_manager_stays_pinned_while_scrolling_and_keeps_buttons_clickable() {
     let theme = Theme::new(Mode::Dark);
     let mark = TrustMark::new("▲", Color::rgb(0x38, 0x82, 0xf6)).unwrap();
-    let small = PhysicalSize::new(500, 300);
+    let small = LogicalSize::new(500, 300);
     let mut rows: Vec<Listed> = (0..5)
         .map(|_| listed(&encoded!(FEED_1), Some(Vec::new()), None))
         .collect();
@@ -545,7 +545,7 @@ fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_win
 
     let tiny = PluginManager::new(&[]).with_trust_mark(Some(mark)).draw(
         &theme,
-        PhysicalSize::new(100, 100),
+        LogicalSize::new(100, 100),
         measure(),
     );
     assert_eq!(

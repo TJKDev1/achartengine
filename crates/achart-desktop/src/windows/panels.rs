@@ -18,7 +18,7 @@ use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_view::{Area, Span};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::shell::{
     Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellSend, ShellState, Target,
@@ -253,7 +253,7 @@ impl ChartWindow {
     /// Where the window shows its charts in a window of `size`: the area, and the chart shown
     /// alone there, or `None` for the whole layout. `None` if the shell's items or a plain-window
     /// panel tab hide them.
-    pub(super) fn charts_shown(&self, size: PhysicalSize<u32>) -> Option<(Area, Option<ChartId>)> {
+    pub(super) fn charts_shown(&self, size: LogicalSize<u32>) -> Option<(Area, Option<ChartId>)> {
         let area = |rect: Rect| Area {
             x: Span::new(f64::from(rect.x), f64::from(rect.x + rect.width)),
             y: Span::new(f64::from(rect.y), f64::from(rect.y + rect.height)),
@@ -588,7 +588,7 @@ impl Windows {
         &mut self,
         host: &mut Host,
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         theme: &Theme,
     ) -> Vec<Command> {
         let (panels, popover) = self.panel_lists(host, key, size, theme);
@@ -603,7 +603,7 @@ impl Windows {
         &mut self,
         host: &mut Host,
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         theme: &Theme,
     ) -> (Vec<(NodeId, Command)>, Option<Command>) {
         let Some(window) = self.open.get_mut(&key) else {
@@ -647,7 +647,7 @@ impl Windows {
     pub(super) fn route_to_panel(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         input: &Input,
         routed: &mut Routed,
     ) -> ForCharts {
@@ -746,7 +746,7 @@ impl Pointing {
         host: &Host,
         shown: &[PlacedPanel],
         popover: Option<(NodeId, Rect)>,
-        (event, size): (&PointerEvent, PhysicalSize<u32>),
+        (event, size): (&PointerEvent, LogicalSize<u32>),
     ) -> Self {
         let mut pointing = Self::at(window, shown, popover, event.point);
         let Some(arranged) = window.arranged() else {
@@ -1083,7 +1083,7 @@ fn draw_panel(
     host: &mut Host,
     placed: PlacedPanel,
     (sent, theme): (&SentTheme, &Theme),
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Option<(Command, Option<Command>)> {
     let focused = state.has_keyboard(placed.node);
     let view = View {

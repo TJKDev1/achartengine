@@ -10,7 +10,7 @@ use achart_draw::theme::ColorToken;
 use achart_draw::{Command, Paint};
 use achart_host::Bus;
 use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLayout, Place};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::host::tests::cached_host;
@@ -22,9 +22,9 @@ use crate::{
 use achart_view::Beside;
 
 /// A window of two charts side by side, each 248 pixels wide, as the chart tests' window is.
-const TWO: PhysicalSize<u32> = PhysicalSize::new(496, 148);
+const TWO: LogicalSize<u32> = LogicalSize::new(496, 148);
 /// A window of one chart.
-const ONE: PhysicalSize<u32> = PhysicalSize::new(248, 148);
+const ONE: LogicalSize<u32> = LogicalSize::new(248, 148);
 
 /// A chart in `link`, for the layout.
 fn chart(link: Option<u64>) -> Chart {
@@ -110,7 +110,7 @@ impl App {
         self.windows.move_chart(&mut self.host, chart, to, beside)
     }
 
-    fn input(&mut self, key: WindowKey, input: &Input, size: PhysicalSize<u32>) -> bool {
+    fn input(&mut self, key: WindowKey, input: &Input, size: LogicalSize<u32>) -> bool {
         self.windows
             .input(&mut self.host, key, input, size)
             .unwrap()
@@ -125,7 +125,7 @@ impl App {
 
     /// The draw list for the window `key` of `size`, with the series of the charts it shows
     /// ready, as an app draws it.
-    fn draw(&mut self, key: WindowKey, size: PhysicalSize<u32>) -> Vec<Command> {
+    fn draw(&mut self, key: WindowKey, size: LogicalSize<u32>) -> Vec<Command> {
         draw(&mut self.windows, &mut self.host, key, size)
     }
 
@@ -177,7 +177,7 @@ pub(super) fn draw(
     windows: &mut Windows,
     host: &mut Host,
     key: WindowKey,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Vec<Command> {
     let mut series = SeriesInstances::new();
     series.before_frame(host.graph_mut(), &mut Kinds, &windows.shown_charts(key));

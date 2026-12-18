@@ -3,7 +3,7 @@
 use achart_draw::theme::{DashToken, Layer, Theme, Value};
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Point, Stroke};
 
-use super::{DOT, Vertex, triangles};
+use super::{DOT, Surface, Vertex, triangles};
 use crate::text::{MAX_ATLAS_SIZE, Text};
 
 /// The surface's size: 256 pixels a side, so every position below is exact in f32.
@@ -21,8 +21,11 @@ fn draw_with(theme: &Theme, commands: &[Command]) -> Vec<Vertex> {
     triangles(
         commands,
         theme,
-        SIZE,
-        SIZE,
+        Surface {
+            width: SIZE,
+            height: SIZE,
+            scale_factor: 1.0,
+        },
         &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
     )
     .vertices
@@ -167,24 +170,25 @@ fn a_dash_of_length_0_is_a_dot_as_wide_as_the_line() {
     );
     let vertices = draw(&[dash_dot]);
     assert_eq!(spans_x(&vertices[..6]), [(0.0, 6.0)], "the dash");
-    assert_eq!(pixels(&vertices[6]), (8.0, 64.0), "then the dot");
+    // A 1-pixel horizontal line snaps onto pixel row 64..65, centred at y 64.5.
+    assert_eq!(pixels(&vertices[6]), (8.0, 64.5), "then the dot");
     assert_eq!(
         spans_x(&vertices[6 + per_dot..12 + per_dot]),
         [(10.0, 16.0)],
         "then the dash again"
     );
-    assert_eq!(pixels(&vertices[12 + per_dot]), (18.0, 64.0), "and the dot");
+    assert_eq!(pixels(&vertices[12 + per_dot]), (18.0, 64.5), "and the dot");
 }
 
 #[test]
 fn dashes_finer_than_2_pixels_draw_solid() {
-    let fine = segments(stroke(0.5, &[1.0, 2.0]), &[[(0.0, 64.0), (40.0, 64.0)]]);
+    let fine = segments(stroke(1.0, &[1.0, 0.5]), &[[(0.0, 64.0), (40.0, 64.0)]]);
     assert_eq!(
         spans_x(&draw(&[fine])),
         [(0.0, 40.0)],
         "a 1.5 pixel pattern"
     );
-    let just = segments(stroke(0.5, &[1.0, 3.0]), &[[(0.0, 64.0), (40.0, 64.0)]]);
+    let just = segments(stroke(1.0, &[1.0, 1.0]), &[[(0.0, 64.0), (40.0, 64.0)]]);
     assert_eq!(draw(&[just]).len(), 6 * 20, "a 2 pixel pattern is dashed");
 }
 
@@ -361,5 +365,49 @@ fn a_clip_moves_dashes_and_limits_them() {
         spans_x(&draw(&[narrow])),
         [(0.0, 8.0), (14.0, 22.0), (28.0, 36.0), (42.0, 50.0)],
         "the dashes within 2 pixels of the clip, and one repeat past them"
+    );
+}
+
+#[test]
+fn dashes_and_dots_scale_with_scale_factor() {
+    let draw_at_2x = |commands: &[Command]| {
+        triangles(
+            commands,
+            &Theme::default(),
+            Surface {
+                width: SIZE,
+                height: SIZE,
+                scale_factor: 2.0,
+            },
+            &mut Text::new(MAX_ATLAS_SIZE).unwrap(),
+        )
+        .vertices
+    };
+    // 2 logical px -> 4 device px: dashes of 4*4=16 and gaps of 3*4=12 along 80 device px.
+    let dashed = segments(stroke(2.0, &[4.0, 3.0]), &[[(0.0, 32.0), (40.0, 32.0)]]);
+    assert_eq!(
+        spans_x(&draw_at_2x(&[dashed])),
+        [(0.0, 16.0), (28.0, 44.0), (56.0, 72.0)],
+        "dashes are twice as many device pixels at scale 2"
+    );
+    // 4 logical px dots -> 8 device px wide at scale 2.
+    let dot = segments(stroke(4.0, &[0.0, 8.0]), &[[(16.0, 32.0), (20.0, 32.0)]]);
+    let verts = draw_at_2x(&[dot]);
+    let xs = verts.iter().map(|vertex| pixels(vertex).0);
+    let left = xs.clone().fold(f32::MAX, f32::min);
+    let right = xs.fold(f32::MIN, f32::max);
+    assert_eq!((left, right), (28.0, 36.0), "8 device px dot centred at 32");
+    // MIN_PERIOD is checked in logical pixels, matching Canvas2D at scale 2.
+    let fine = segments(stroke(1.0, &[1.0, 0.5]), &[[(0.0, 32.0), (40.0, 32.0)]]);
+    assert_eq!(
+        spans_x(&draw_at_2x(&[fine])),
+        [(0.0, 80.0)],
+        "1.5 logical px repeat draws solid at scale 2"
+    );
+    let just = segments(stroke(1.0, &[1.0, 1.0]), &[[(0.0, 32.0), (40.0, 32.0)]]);
+    assert_eq!(
+        draw_at_2x(&[just]).len(),
+        6 * 20,
+        "2 logical px repeat stays dashed at scale 2"
     );
 }

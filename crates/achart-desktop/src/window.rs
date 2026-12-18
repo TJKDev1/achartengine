@@ -12,7 +12,7 @@ use achart_draw::theme::{FontToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Weight};
 use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{Ime, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
@@ -34,7 +34,8 @@ pub trait App {
     /// Whatever stops the app; [`run`] returns it.
     fn before_step(&mut self, host: &mut Host, now: Timestamp) -> Result<(), DesktopError>;
 
-    /// Acts on `input` in a window of `size`, and says whether the window should draw again.
+    /// Acts on `input` in a window of logical `size`, and says whether the window should draw
+    /// again.
     ///
     /// # Errors
     ///
@@ -43,11 +44,11 @@ pub trait App {
         &mut self,
         host: &mut Host,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError>;
 
-    /// The draw list for a window of `size`. An app that shows charts gets the host's series
-    /// ready first, with [`Host::before_frame`].
+    /// The draw list for a window of logical `size`. An app that shows charts gets the host's
+    /// series ready first, with [`Host::before_frame`].
     ///
     /// # Errors
     ///
@@ -55,7 +56,7 @@ pub trait App {
     fn draw(
         &mut self,
         host: &mut Host,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError>;
 
     /// The theme the window resolves the draw list's tokens with, read before each frame, so
@@ -173,8 +174,8 @@ pub trait MultiWindowApp {
     /// the list is empty it stops.
     fn windows(&self) -> Vec<(WindowKey, String)>;
 
-    /// Acts on `input` in the window `window`, of `size`, and says whether the windows should
-    /// draw again.
+    /// Acts on `input` in the window `window`, of logical `size`, and says whether the windows
+    /// should draw again.
     ///
     /// # Errors
     ///
@@ -184,7 +185,7 @@ pub trait MultiWindowApp {
         host: &mut Host,
         window: WindowKey,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError>;
 
     /// Runs after the bus delivered, at the end of each step and after each input, so what one
@@ -196,8 +197,8 @@ pub trait MultiWindowApp {
     /// Whatever stops the app; [`run_windows`] returns it.
     fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError>;
 
-    /// The draw list for the window `window`, of `size`. An app that shows charts gets the
-    /// host's series on them ready first, with [`Host::before_frame`] and
+    /// The draw list for the window `window`, of logical `size`. An app that shows charts gets
+    /// the host's series on them ready first, with [`Host::before_frame`] and
     /// [`Windows::shown_charts`](crate::Windows::shown_charts).
     ///
     /// # Errors
@@ -207,7 +208,7 @@ pub trait MultiWindowApp {
         &mut self,
         host: &mut Host,
         window: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError>;
 
     /// The user asked to close the window `window`. It closes once [`windows`](Self::windows)
@@ -795,7 +796,7 @@ fn cursor_icon(cursor: Cursor) -> CursorIcon {
     }
 }
 
-/// Where the input method's candidate window keeps clear of: a caret, in whole pixels.
+/// Where the input method's candidate window keeps clear of: a caret, in whole logical pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ImeArea {
     x: i32,
@@ -805,8 +806,8 @@ struct ImeArea {
 }
 
 impl ImeArea {
-    /// The area of `caret`, rounded out to whole pixels and at least one wide and high, or
-    /// `None` if it isn't finite.
+    /// The area of `caret`, rounded out to whole logical pixels and at least one wide and high,
+    /// or `None` if it isn't finite.
     #[expect(
         clippy::cast_possible_truncation,
         reason = "the values are rounded and clamped into range first"
@@ -834,13 +835,102 @@ impl ImeArea {
         })
     }
 
-    fn position(self) -> PhysicalPosition<i32> {
-        PhysicalPosition::new(self.x, self.y)
+    fn position(self) -> LogicalPosition<i32> {
+        LogicalPosition::new(self.x, self.y)
     }
 
-    fn size(self) -> PhysicalSize<u32> {
-        PhysicalSize::new(self.width, self.height)
+    fn size(self) -> LogicalSize<u32> {
+        LogicalSize::new(self.width, self.height)
     }
+}
+
+/// The IME state last sent to winit: the logical caret rectangle and the scale factor bits at
+/// which winit converted it to physical coordinates. On Windows and X11 winit converts logical
+/// coordinates eagerly at `set_ime_cursor_area` call time, so a scale change needs a fresh call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SentCaret {
+    area: ImeArea,
+    scale_bits: u64,
+}
+
+/// What winit needs updated when the app's logical caret and the window's scale factor move from
+/// the previously sent state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ImeUpdate {
+    /// `Some(allowed)` when `set_ime_allowed` needs to flip on or off.
+    allowed: Option<bool>,
+    /// `Some(area)` when `set_ime_cursor_area` needs to be sent (new area or new scale).
+    cursor_area: Option<ImeArea>,
+    /// The state to keep on the window for the next check.
+    next: Option<SentCaret>,
+}
+
+fn ime_update(previous: Option<SentCaret>, caret: Option<ImeArea>, scale_factor: f64) -> ImeUpdate {
+    let next = caret.map(|area| SentCaret {
+        area,
+        scale_bits: sanitize_scale(scale_factor).to_bits(),
+    });
+    let allowed = (previous.is_some() != next.is_some()).then_some(next.is_some());
+    let cursor_area = (previous != next).then_some(caret).flatten();
+    ImeUpdate {
+        allowed,
+        cursor_area,
+        next,
+    }
+}
+
+/// A positive normal scale factor, falling back to `1.0` for non-positive, subnormal or
+/// non-finite values.
+const fn sanitize_scale(scale_factor: f64) -> f64 {
+    if scale_factor.is_normal() && scale_factor.is_sign_positive() {
+        scale_factor
+    } else {
+        1.0
+    }
+}
+
+/// `size` in physical pixels converted to whole logical pixels at `scale_factor`.
+///
+/// Rounds each side to match `winit::dpi::PhysicalSize::to_logical::<u32>`. A non-positive,
+/// subnormal or non-finite scale falls back to `1.0`. A physical side of 0 stays 0, and any
+/// positive side stays at least 1 so a tiny window never collapses to empty.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "each side is rounded and clamped to 1..=u32::MAX before casting"
+)]
+fn logical_size(size: PhysicalSize<u32>, scale_factor: f64) -> LogicalSize<u32> {
+    let scale = sanitize_scale(scale_factor);
+    let axis = |physical: u32| {
+        if physical == 0 {
+            0
+        } else {
+            (f64::from(physical) / scale)
+                .round()
+                .clamp(1.0, f64::from(u32::MAX)) as u32
+        }
+    };
+    LogicalSize::new(axis(size.width), axis(size.height))
+}
+
+/// Updates a window's scale factor, its input translator and `host`'s measurer when the window
+/// reports `new_scale`, advancing the host's measure generation only when the window's own
+/// sanitized scale factor changed. Returns the sanitized scale factor.
+fn apply_scale_change(
+    window_scale: &mut f64,
+    input: &mut InputTranslator,
+    host: &Host,
+    new_scale: f64,
+) -> f64 {
+    let scale = sanitize_scale(new_scale);
+    let changed = window_scale.to_bits() != scale.to_bits();
+    *window_scale = scale;
+    input.set_scale_factor(scale);
+    host.use_scale_factor(scale);
+    if changed {
+        host.fonts_changed();
+    }
+    scale
 }
 
 /// A theme's font families and weights, which change how text measures.
@@ -911,7 +1001,7 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         host: &mut Host,
         _: WindowKey,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         self.app.input(host, input, size)
     }
@@ -924,7 +1014,7 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         &mut self,
         host: &mut Host,
         _: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         self.app.draw(host, size)
     }
@@ -989,10 +1079,12 @@ struct Shown {
     window: Arc<Window>,
     renderer: WindowRenderer,
     input: InputTranslator,
+    /// The window's scale factor, kept in sync on `ScaleFactorChanged`.
+    scale_factor: f64,
     /// The cursor the window was last given.
     cursor: Cursor,
-    /// The caret the input method was last placed by, or `None` while it is off.
-    caret: Option<ImeArea>,
+    /// The caret and scale the input method was last placed with, or `None` while it is off.
+    caret: Option<SentCaret>,
     /// The presses on the title bar's bare part, for a double-click.
     title_bar_clicks: TitleBarClicks,
 }
@@ -1071,14 +1163,17 @@ impl<A: MultiWindowApp> Runner<A> {
         title: String,
     ) -> Result<Shown, DesktopError> {
         let window = Arc::new(event_loop.create_window(attributes(title, &self.options))?);
+        let scale_factor = sanitize_scale(window.scale_factor());
         #[cfg(windows)]
-        self.fit_icon(&window);
-        let renderer = Self::open_renderer(event_loop, &mut self.gpu, &window)?;
+        self.fit_icon(&window, scale_factor);
+        let renderer = Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor)?;
+        self.host.use_scale_factor(scale_factor);
         self.system_theme(window.theme());
         Ok(Shown {
             window,
             renderer,
-            input: InputTranslator::new(),
+            input: InputTranslator::with_scale_factor(scale_factor),
+            scale_factor,
             cursor: Cursor::Arrow,
             caret: None,
             title_bar_clicks: TitleBarClicks::default(),
@@ -1092,9 +1187,10 @@ impl<A: MultiWindowApp> Runner<A> {
         event_loop: &ActiveEventLoop,
         gpu: &mut Option<Gpu>,
         window: &Arc<Window>,
+        scale_factor: f64,
     ) -> Result<WindowRenderer, RendererError> {
         let size = window.inner_size();
-        let renderer = match gpu {
+        let mut renderer = match gpu {
             Some(gpu) => {
                 WindowRenderer::with_gpu(gpu, Arc::clone(window), size.width, size.height)?
             }
@@ -1105,6 +1201,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 size.height,
             )?,
         };
+        renderer.set_scale_factor(scale_factor);
         if gpu.is_none() {
             *gpu = Some(renderer.gpu());
         }
@@ -1131,6 +1228,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 window,
                 renderer,
                 input,
+                scale_factor,
                 cursor,
                 caret,
                 title_bar_clicks,
@@ -1142,7 +1240,7 @@ impl<A: MultiWindowApp> Runner<A> {
             // surface while the old one lives fails, which wgpu turns into a panic. The old
             // renderer's surface goes first.
             drop(renderer);
-            match Self::open_renderer(event_loop, &mut self.gpu, &window) {
+            match Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor) {
                 Ok(renderer) => {
                     window.request_redraw();
                     self.shown.insert(
@@ -1151,6 +1249,7 @@ impl<A: MultiWindowApp> Runner<A> {
                             window,
                             renderer,
                             input,
+                            scale_factor,
                             cursor,
                             caret,
                             title_bar_clicks,
@@ -1163,13 +1262,13 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
-    /// Gives Windows the icon sizes for `window`'s scale. At 150% the title bar shows the
+    /// Gives Windows the icon sizes for `window` at `scale`. At 150% the title bar shows the
     /// small icon 24 pixels across, so the 16-pixel drawing would be scaled up.
     #[cfg(windows)]
-    fn fit_icon(&self, window: &Window) {
+    fn fit_icon(&self, window: &Window, scale: f64) {
         use winit::platform::windows::WindowExtWindows as _;
         if let Some(icon) = &self.options.icon {
-            let (small, large) = icon.windows_sizes(window.scale_factor());
+            let (small, large) = icon.windows_sizes(scale);
             window.set_window_icon(small.map(|size| size.icon.clone()));
             window.set_taskbar_icon(large.map(|size| size.icon.clone()));
         }
@@ -1224,7 +1323,9 @@ impl<A: MultiWindowApp> Runner<A> {
         let Some(shown) = self.shown.get(&key) else {
             return Ok(());
         };
-        let size = shown.window.inner_size();
+        let scale_factor = shown.scale_factor;
+        let size = logical_size(shown.window.inner_size(), scale_factor);
+        self.host.use_scale_factor(scale_factor);
         if self.app.input(&mut self.host, key, input, size)? {
             self.redraw_all();
         }
@@ -1268,6 +1369,9 @@ impl<A: MultiWindowApp> Runner<A> {
 
     /// Hands the app what the input method composed or committed in the window `key`.
     fn text(&mut self, key: WindowKey, event: TextEvent) -> Result<(), DesktopError> {
+        if let Some(shown) = self.shown.get(&key) {
+            self.host.use_scale_factor(shown.scale_factor);
+        }
         if self.app.text(&mut self.host, key, event)? {
             self.redraw_all();
         }
@@ -1277,7 +1381,8 @@ impl<A: MultiWindowApp> Runner<A> {
     }
 
     /// Shows the cursor the app asks for over the window `key`, and turns the input method on
-    /// by the caret the app gives, or off without one, when either changed.
+    /// by the caret the app gives, or off without one, when either changed (or the window's scale
+    /// changed so Win32/X11 re-convert the logical caret to physical coordinates).
     fn pointer_and_caret(&mut self, key: WindowKey) {
         let cursor = self.app.cursor(key);
         let caret = self
@@ -1291,17 +1396,16 @@ impl<A: MultiWindowApp> Runner<A> {
             shown.cursor = cursor;
             shown.window.set_cursor(cursor_icon(cursor));
         }
-        if shown.caret != caret {
-            if shown.caret.is_none() || caret.is_none() {
-                shown.window.set_ime_allowed(caret.is_some());
-            }
-            if let Some(area) = caret {
-                shown
-                    .window
-                    .set_ime_cursor_area(area.position(), area.size());
-            }
-            shown.caret = caret;
+        let update = ime_update(shown.caret, caret, shown.scale_factor);
+        if let Some(allowed) = update.allowed {
+            shown.window.set_ime_allowed(allowed);
         }
+        if let Some(area) = update.cursor_area {
+            shown
+                .window
+                .set_ime_cursor_area(area.position(), area.size());
+        }
+        shown.caret = update.next;
     }
 
     /// Moves the host's measurer on if the fonts or weights of the app's theme or a window's
@@ -1354,10 +1458,11 @@ impl<A: MultiWindowApp> Runner<A> {
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
+        let scale_factor = shown.scale_factor;
+        let size = logical_size(shown.window.inner_size(), scale_factor);
+        self.host.use_scale_factor(scale_factor);
         let shell_before = self.host.running_shell();
-        let commands = self
-            .app
-            .draw(&mut self.host, key, shown.window.inner_size())?;
+        let commands = self.app.draw(&mut self.host, key, size)?;
         if self.host.running_shell() != shell_before {
             self.redraw_all();
         }
@@ -1445,10 +1550,10 @@ impl<A: MultiWindowApp> Runner<A> {
         self.drops.add(key, event);
         // Outside the match: clippy doesn't check the wildcard of a match with a `cfg` arm.
         #[cfg(windows)]
-        if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+        if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = *event
             && let Some(shown) = self.shown.get(&key)
         {
-            self.fit_icon(&shown.window);
+            self.fit_icon(&shown.window, sanitize_scale(scale_factor));
         }
         match *event {
             WindowEvent::CloseRequested => {
@@ -1473,10 +1578,18 @@ impl<A: MultiWindowApp> Runner<A> {
                     self.text(key, text)?;
                 }
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
-                // Text shapes at another scale on the new display.
-                self.host.fonts_changed();
-                self.redraw_all();
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(shown) = self.shown.get_mut(&key) {
+                    let scale = apply_scale_change(
+                        &mut shown.scale_factor,
+                        &mut shown.input,
+                        &self.host,
+                        scale_factor,
+                    );
+                    shown.renderer.set_scale_factor(scale);
+                    shown.window.request_redraw();
+                }
+                self.pointer_and_caret(key);
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme(Some(theme)),
             _ => {}

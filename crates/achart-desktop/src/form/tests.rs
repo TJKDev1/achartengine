@@ -15,7 +15,7 @@ use achart_ui::Area;
 use super::{
     FormContext, FormEdit, Part, SettingsScreen, f64_to_int, inside, key_of, target_label, tree,
 };
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::panel_rect;
 use crate::trust::tests::{measure, outside_the_column_of};
@@ -157,8 +157,8 @@ fn plain<'a>(form: &'a SettingsForm<'a>) -> FormContext<'a> {
     }
 }
 
-fn window() -> PhysicalSize<u32> {
-    PhysicalSize::new(800, 900)
+fn window() -> LogicalSize<u32> {
+    LogicalSize::new(800, 900)
 }
 
 /// A form, its screen and what the user asked for, as an app keeps them: each edit is set in
@@ -937,8 +937,8 @@ fn the_form_sits_inside_the_panels_padding_and_its_caret_in_the_window() {
 fn the_wheel_and_a_finger_land_where_the_form_is_drawn() {
     let mut app = App::new();
     let theme = Theme::default();
-    let inner = inside(&theme, panel_rect(&theme, PhysicalSize::new(800, 300)));
-    let small = PhysicalSize::new(800, 300);
+    let inner = inside(&theme, panel_rect(&theme, LogicalSize::new(800, 300)));
+    let small = LogicalSize::new(800, 300);
     let form = SettingsForm::new(&app.schema, &app.settings, app.input.as_ref());
     let context = plain(&form);
     let before = app.screen.draw(&context, &theme, small, measure());

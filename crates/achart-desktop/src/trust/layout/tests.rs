@@ -10,7 +10,7 @@ use achart_view::{ControlId, HitShape, Shape, Target};
 
 use super::super::mark::{TrustMark, contrast_ratio};
 use super::{ButtonKind, Laid, Panel, Row, Screen, Tone, scroll_by};
-use crate::PhysicalSize;
+use crate::LogicalSize;
 
 /// The renderer's measurer, which shapes with the font the window draws with.
 static MEASURER: LazyLock<TextMeasurer> =
@@ -172,8 +172,8 @@ fn lines_of(
     }
 }
 
-fn size(width: u32, height: u32) -> PhysicalSize<u32> {
-    PhysicalSize::new(width, height)
+fn size(width: u32, height: u32) -> LogicalSize<u32> {
+    LogicalSize::new(width, height)
 }
 
 #[test]

@@ -68,6 +68,19 @@ impl TextureRenderer {
         })
     }
 
+    /// Sets the scale factor from logical pixels to the texture's physical pixels.
+    ///
+    /// Defaults to `1.0`. A non-positive, subnormal or non-finite value falls back to `1.0`.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.painter.set_scale_factor(scale_factor);
+    }
+
+    /// The scale factor from logical pixels to physical pixels this renderer draws with.
+    #[must_use]
+    pub const fn scale_factor(&self) -> f64 {
+        self.painter.scale_factor()
+    }
+
     /// Draws one frame into the texture, as [`WindowRenderer::draw`](crate::WindowRenderer::draw)
     /// draws one into a window, and returns once it is submitted to the GPU's queue. Work the GPU
     /// finished since the last frame is cleaned up first, without waiting for any.
@@ -130,6 +143,12 @@ mod tests {
                 height: 8.0,
             }],
         };
+        renderer
+            .draw(&Theme::new(Mode::Dark), core::slice::from_ref(&rect))
+            .unwrap();
+        assert_eq!(renderer.scale_factor().to_bits(), 1.0_f64.to_bits());
+        renderer.set_scale_factor(2.0);
+        assert_eq!(renderer.scale_factor().to_bits(), 2.0_f64.to_bits());
         renderer.draw(&Theme::new(Mode::Dark), &[rect]).unwrap();
         assert!(
             matches!(

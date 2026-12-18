@@ -208,11 +208,24 @@ impl WindowRenderer {
         Ok(renderer)
     }
 
-    /// Follows the window to its new size, in pixels.
+    /// Follows the window to its new size, in physical pixels.
     pub fn resize(&mut self, width: u32, height: u32) {
         self.config.width = width;
         self.config.height = height;
         self.configure();
+    }
+
+    /// Sets the scale factor from logical pixels to the surface's physical pixels.
+    ///
+    /// Defaults to `1.0`. A non-positive, subnormal or non-finite value falls back to `1.0`.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.painter.set_scale_factor(scale_factor);
+    }
+
+    /// The scale factor from logical pixels to physical pixels this renderer draws with.
+    #[must_use]
+    pub const fn scale_factor(&self) -> f64 {
+        self.painter.scale_factor()
     }
 
     /// Draws one frame: fills the window with the theme's [`ColorToken::Background`], then draws
@@ -379,7 +392,17 @@ impl Painter {
         }
     }
 
-    /// The triangles of `commands` on a target `width` by `height` pixels, with the glyphs
+    /// Sets the scale factor from logical pixels to device pixels on the tessellator.
+    pub(crate) fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.tessellator.set_scale_factor(scale_factor);
+    }
+
+    /// The scale factor from logical pixels to device pixels.
+    pub(crate) const fn scale_factor(&self) -> f64 {
+        self.tessellator.scale_factor()
+    }
+
+    /// The triangles of `commands` on a target `width` by `height` physical pixels, with the glyphs
     /// they added copied to the GPU's atlas.
     ///
     /// # Errors

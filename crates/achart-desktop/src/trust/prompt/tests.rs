@@ -17,7 +17,7 @@ use super::{
     APPROVE, BACK, CONFIRM_LIVE, Choice, Decision, PAPER_ONLY, PermissionPrompt, PromptStage,
     Purpose, REFUSE, toggle_id,
 };
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::grants_file::Approval;
 use crate::install::fixtures::{FEED_1, FEED_2, HOOK, PLAIN, TRADER, encoded, plugin};
 use crate::install::{InstalledPlugin, Replaces};
@@ -26,8 +26,8 @@ fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|&item| item.into()).collect()
 }
 
-fn window() -> PhysicalSize<u32> {
-    PhysicalSize::new(800, 900)
+fn window() -> LogicalSize<u32> {
+    LogicalSize::new(800, 900)
 }
 
 fn fresh(manifest: &[u8]) -> PermissionPrompt {
@@ -603,7 +603,7 @@ fn a_double_click_on_install_never_allows_live_orders() {
 #[test]
 fn nothing_changes_while_live_orders_are_confirmed() {
     let theme = Theme::default();
-    let small = PhysicalSize::new(500, 260);
+    let small = LogicalSize::new(500, 260);
     let mut prompt = fresh(&encoded!(FEED_2));
     prompt.choose(2, Choice::Allow);
     let wheel = Input::Wheel(WheelEvent {
@@ -733,7 +733,7 @@ fn escape_refuses_or_goes_back_and_enter_does_nothing() {
 #[test]
 fn a_long_list_scrolls_with_the_wheel() {
     let theme = Theme::default();
-    let small = PhysicalSize::new(500, 260);
+    let small = LogicalSize::new(500, 260);
     let mut prompt = fresh(&encoded!(FEED_2));
     let wheel = |y| {
         Input::Wheel(WheelEvent {
@@ -837,7 +837,7 @@ const SPRAWLING: StaticManifest = StaticManifest {
 #[test]
 fn a_long_name_and_many_permissions_stay_inside_the_panel_at_every_scroll() {
     let theme = Theme::default();
-    let small = PhysicalSize::new(520, 420);
+    let small = LogicalSize::new(520, 420);
     let mut prompt = fresh(&encoded!(SPRAWLING));
     assert_eq!(
         prompt.set_user_hosts(strs(&[
@@ -950,7 +950,7 @@ fn trust_mark_draws_on_review_and_live_confirmation_in_light_and_dark_themes() {
 fn trust_mark_on_prompt_keeps_controls_clickable_stays_pinned_and_handles_small_windows() {
     let theme = Theme::new(Mode::Light);
     let mark = TrustMark::new("★", Color::rgb(0xe8, 0x9b, 0x2d)).unwrap();
-    let small = PhysicalSize::new(520, 420);
+    let small = LogicalSize::new(520, 420);
     let mut prompt = fresh(&encoded!(SPRAWLING)).with_trust_mark(Some(mark.clone()));
 
     // Scroll all the way to the bottom and verify the mark stays visible and inside bounds.
@@ -1005,7 +1005,7 @@ fn trust_mark_on_prompt_keeps_controls_clickable_stays_pinned_and_handles_small_
     // Tiny window degrades cleanly to the resize note with no controls.
     let tiny = fresh(&encoded!(TRADER)).with_trust_mark(Some(mark)).draw(
         &theme,
-        PhysicalSize::new(100, 100),
+        LogicalSize::new(100, 100),
         measure(),
     );
     assert_eq!(

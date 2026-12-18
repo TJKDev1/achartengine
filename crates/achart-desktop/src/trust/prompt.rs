@@ -10,7 +10,7 @@ use achart_view::ControlId;
 use super::describe::{PermissionText, describe, describe_host};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
 use super::mark::TrustMark;
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::grants_file::{Approval, beyond, valid_host};
 use crate::install::{InstalledPlugin, PluginFile, Replaces};
 
@@ -383,7 +383,7 @@ impl PermissionPrompt {
         &mut self,
         input: &Input,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> bool {
         match input {
@@ -427,7 +427,7 @@ impl PermissionPrompt {
     ///
     /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
-    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+    pub fn draw(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         match self.stage {
             PromptStage::Review => self.draw_review(theme, size, measure),
             PromptStage::ConfirmLive => self.draw_confirm_live(theme, size, measure),
@@ -435,7 +435,7 @@ impl PermissionPrompt {
         }
     }
 
-    fn draw_review(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+    fn draw_review(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         let (heading, (refuse, approve)) = match &self.purpose {
             Purpose::Install(_) => (
@@ -520,7 +520,7 @@ impl PermissionPrompt {
     fn draw_confirm_live(
         &self,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> Screen {
         let mut panel = Panel::new(theme, measure, size, 0.0, self.trust_mark.as_ref());
@@ -551,7 +551,7 @@ impl PermissionPrompt {
     fn click(
         &mut self,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
         point: Point,
     ) -> bool {

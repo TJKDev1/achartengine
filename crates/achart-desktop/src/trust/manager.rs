@@ -11,7 +11,7 @@ use achart_view::ControlId;
 use super::describe::{PermissionText, describe};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
 use super::mark::TrustMark;
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::install::Listed;
 
 /// The screen that lists the installed plugins with the permissions each was granted, and lets
@@ -180,7 +180,7 @@ impl PluginManager {
         &mut self,
         input: &Input,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> ManagerResponse {
         match input {
@@ -228,7 +228,7 @@ impl PluginManager {
     ///
     /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
-    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+    pub fn draw(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         match &self.stage {
             ManagerStage::List => self.draw_list(theme, size, measure),
             ManagerStage::ConfirmRemove { id, left_without } => {
@@ -238,7 +238,7 @@ impl PluginManager {
         }
     }
 
-    fn draw_list(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+    fn draw_list(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         panel.heading("Plugins");
         if self.rows.is_empty() {
@@ -264,7 +264,7 @@ impl PluginManager {
     fn click(
         &mut self,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
         point: Point,
     ) -> ManagerResponse {

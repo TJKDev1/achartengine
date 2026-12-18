@@ -16,7 +16,7 @@ use achart_ui::{Area, CheckLook, Checkbox, Gap, Handler, Key, Stack, TextStyle, 
 use achart_view::{ControlId, HitShape, Shape, Target, hit_test};
 
 use super::mark::TrustMark;
-use crate::PhysicalSize;
+use crate::LogicalSize;
 
 /// The widest a panel gets, in pixels.
 const MAX_PANEL_WIDTH: f32 = 640.0;
@@ -164,7 +164,7 @@ impl<'t> Panel<'t> {
     pub(crate) fn new(
         theme: &'t Theme,
         measure: &'t dyn Measure,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         scroll: f32,
         trust_mark: Option<&'t TrustMark>,
     ) -> Self {
@@ -602,7 +602,7 @@ impl<'t> Panel<'t> {
 
 /// Where a panel sits in a window of `size`: centred, the theme's large space from the
 /// window's edges, and at most 640 pixels wide. The settings forms sit there too.
-pub(crate) fn panel_rect(theme: &Theme, size: PhysicalSize<u32>) -> Rect {
+pub(crate) fn panel_rect(theme: &Theme, size: LogicalSize<u32>) -> Rect {
     let margin = theme.length(LengthToken::LargeSpace);
     // Window sizes are far below where `f32` loses whole pixels.
     #[expect(clippy::cast_precision_loss, reason = "window sizes fit in f32")]

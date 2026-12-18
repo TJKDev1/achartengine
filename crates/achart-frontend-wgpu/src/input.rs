@@ -9,23 +9,38 @@ use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{self, ModifiersState};
 
-/// Turns a window's winit events into [`Input`]s, in the physical pixels the renderer draws in.
+use crate::sanitize_scale;
+
+/// Turns a window's winit events into [`Input`]s, in the logical pixels draw commands use.
 ///
 /// winit reports a button press without a position and modifier keys in an event of their own,
 /// so the translator keeps the last cursor position and modifiers and adds them to each event.
+/// Physical pointer, touch and pixel-scroll coordinates are divided by the window's scale factor
+/// (set with [`with_scale_factor`](Self::with_scale_factor) and updated with
+/// [`set_scale_factor`](Self::set_scale_factor) on `ScaleFactorChanged`).
 /// Use one translator per window and pass it every event the window gets.
 #[derive(Clone, Debug)]
 pub struct InputTranslator {
-    /// Where the cursor last moved to, or the origin before it has moved.
+    /// Where the cursor last moved to, in logical pixels, or the origin before it has moved.
     cursor: Point,
     /// The modifier keys held, as of the last `ModifiersChanged`.
     modifiers: Modifiers,
+    /// Device pixels per logical pixel, always normal and positive.
+    scale_factor: f64,
 }
 
 impl InputTranslator {
-    /// A translator that hasn't seen any events.
+    /// A translator that hasn't seen any events, at scale factor `1.0`.
     #[must_use]
     pub const fn new() -> Self {
+        Self::with_scale_factor(1.0)
+    }
+
+    /// A translator that hasn't seen any events, at `scale_factor`.
+    ///
+    /// A non-positive, subnormal or non-finite value falls back to `1.0`.
+    #[must_use]
+    pub const fn with_scale_factor(scale_factor: f64) -> Self {
         Self {
             cursor: Point::new(0.0, 0.0),
             modifiers: Modifiers {
@@ -34,11 +49,27 @@ impl InputTranslator {
                 alt: false,
                 meta: false,
             },
+            scale_factor: sanitize_scale(scale_factor),
         }
     }
 
+    /// The scale factor this translator divides physical coordinates by.
+    #[must_use]
+    pub const fn scale_factor(&self) -> f64 {
+        self.scale_factor
+    }
+
+    /// Sets the scale factor this translator divides physical coordinates by, such as when
+    /// winit reports `WindowEvent::ScaleFactorChanged`.
+    ///
+    /// A non-positive, subnormal or non-finite value falls back to `1.0`.
+    pub fn set_scale_factor(&mut self, scale_factor: f64) {
+        self.scale_factor = sanitize_scale(scale_factor);
+    }
+
     /// The [`Input`] for `event`, or `None` for an event that isn't input, such as a resize,
-    /// and for a change of modifier keys, which the translator adds to the events after it.
+    /// a change of modifier keys (added to the events after it), or a scale-factor change (which
+    /// updates the scale factor used for subsequent events).
     #[expect(
         clippy::wildcard_enum_match_arm,
         reason = "winit's `WindowEvent` has many events that aren't input, and more can come"
@@ -61,13 +92,17 @@ impl InputTranslator {
                 self.modifiers = modifiers_of(modifiers.state());
                 None
             }
-            WindowEvent::Touch(touch) => Some(touched(touch.phase, touch.id, touch.location)),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.set_scale_factor(*scale_factor);
+                None
+            }
+            WindowEvent::Touch(touch) => Some(self.touched(touch.phase, touch.id, touch.location)),
             _ => None,
         }
     }
 
     fn cursor_moved(&mut self, position: PhysicalPosition<f64>) -> Input {
-        self.cursor = point_of(position);
+        self.cursor = point_of(position, self.scale_factor);
         self.pointer(PointerAction::Moved)
     }
 
@@ -91,7 +126,7 @@ impl InputTranslator {
         let delta = match delta {
             MouseScrollDelta::LineDelta(x, y) => WheelDelta::Lines { x, y },
             MouseScrollDelta::PixelDelta(pixels) => {
-                let Point { x, y } = point_of(pixels);
+                let Point { x, y } = point_of(pixels, self.scale_factor);
                 WheelDelta::Pixels { x, y }
             }
         };
@@ -99,6 +134,21 @@ impl InputTranslator {
             point: self.cursor,
             delta,
             modifiers: self.modifiers,
+        })
+    }
+
+    /// The touch event of `finger` at `location`, translated to logical pixels. Touches don't
+    /// move the cursor.
+    fn touched(
+        &self,
+        phase: winit::event::TouchPhase,
+        finger: u64,
+        location: PhysicalPosition<f64>,
+    ) -> Input {
+        Input::Touch(TouchEvent {
+            phase: touch_phase_of(phase),
+            finger,
+            point: point_of(location, self.scale_factor),
         })
     }
 
@@ -129,22 +179,16 @@ impl Default for InputTranslator {
     }
 }
 
-/// A position in physical pixels as a draw-list point.
+/// A position or pixel delta in physical pixels converted to a logical draw-list point.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "screen positions fit an f32 to well under a pixel, as draw commands assume"
 )]
-fn point_of(position: PhysicalPosition<f64>) -> Point {
-    Point::new(position.x as f32, position.y as f32)
-}
-
-/// The touch event of `finger` at `location`. Touches don't move the cursor.
-fn touched(phase: winit::event::TouchPhase, finger: u64, location: PhysicalPosition<f64>) -> Input {
-    Input::Touch(TouchEvent {
-        phase: touch_phase_of(phase),
-        finger,
-        point: point_of(location),
-    })
+fn point_of(position: PhysicalPosition<f64>, scale_factor: f64) -> Point {
+    Point::new(
+        (position.x / scale_factor) as f32,
+        (position.y / scale_factor) as f32,
+    )
 }
 
 fn modifiers_of(state: ModifiersState) -> Modifiers {

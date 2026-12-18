@@ -9,7 +9,7 @@ use achart_draw::theme::{LengthToken, Mode, Theme};
 use achart_draw::{Command, Point, Rect};
 use achart_host::manifest::Permission;
 use achart_host::read_manifest;
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::{App, key_press, moved, press, rect, release, secondary, texts};
 use crate::host::Estimate;
@@ -331,7 +331,7 @@ fn hidden_marks_exact_badge_geometry() {
     let hidden = sample_hidden();
     let mut state = HiddenMarks::default();
     let bar = rect(100.0, 4.0, 400.0, 30.0);
-    let size = PhysicalSize::new(800, 400);
+    let size = LogicalSize::new(800, 400);
     let cmds = draw_hidden_marks(
         &hidden,
         (Some(bar), size, None),
@@ -379,7 +379,7 @@ fn hidden_marks_exact_list_geometry() {
     let hidden = sample_hidden();
     let mut state = HiddenMarks::default();
     let bar = rect(100.0, 4.0, 400.0, 30.0);
-    let size = PhysicalSize::new(800, 400);
+    let size = LogicalSize::new(800, 400);
     let _cmds = draw_hidden_marks(
         &hidden,
         (Some(bar), size, None),
@@ -443,7 +443,7 @@ fn hidden_marks_no_title_bar_narrow_clamp_and_input_guards() {
         permissions: vec![Permission::Storage],
     }];
     let mut state = HiddenMarks::default();
-    let narrow = PhysicalSize::new(100, 300);
+    let narrow = LogicalSize::new(100, 300);
     let _cmds = draw_hidden_marks(
         &hidden,
         (None, narrow, None),
@@ -501,7 +501,7 @@ fn long_badge_title_is_clamped_and_clipped_to_window_width() {
         permissions: vec![Permission::Net(vec!["example.com".into()])],
     }];
     let mut state = HiddenMarks::default();
-    let narrow = PhysicalSize::new(120, 300);
+    let narrow = LogicalSize::new(120, 300);
     let cmds = draw_hidden_marks(
         &hidden,
         (None, narrow, None),
@@ -727,7 +727,7 @@ fn hidden_marks_skip_non_panel_window_nodes_and_active_drags() {
 fn marks_with_reserved(
     hidden: &[HiddenPanel],
     bar: Rect,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     reserved: Option<Rect>,
     theme: &Theme,
 ) -> Vec<(NodeId, Rect)> {
@@ -747,7 +747,7 @@ fn hidden_marks_stay_strictly_clear_of_reserved_shells_rect() {
     let pad = theme.length(LengthToken::SmallSpace);
     let hidden = sample_hidden();
     let bar = rect(0.0, 0.0, 800.0, 30.0);
-    let size = PhysicalSize::new(800, 400);
+    let size = LogicalSize::new(800, 400);
 
     // Reserved rect at right edge shifts BOTH badges left without jumping the second badge back.
     let right_res = rect(740.0, 7.0, 56.0, 16.0);
@@ -770,7 +770,7 @@ fn hidden_marks_stay_strictly_clear_of_reserved_shells_rect() {
     assert!(moved[0].1.x + moved[0].1.width <= closer_res.x - pad + 1e-3);
 
     // Narrow window clamps badge width to available space left of `reserved`.
-    let narrow = PhysicalSize::new(100, 300);
+    let narrow = LogicalSize::new(100, 300);
     let narrow_res = rect(40.0, 7.0, 56.0, 16.0);
     let clamped = marks_with_reserved(
         &hidden[..1],
