@@ -66,10 +66,10 @@ pub use achart_abi::panel::{Cursor, TextArea};
 /// The plugin runtime and its module cache, which an app sets up and passes to
 /// [`Host::with_runtime`] (ADR 0071).
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
-/// Palette history types used by [`PaletteHistoryFile`] (ADR 0075).
+/// Palette history and scope types used by [`PaletteHistoryFile`] and [`ShellEffect`] (ADR 0075).
 pub use achart_palette::{
     History, HistoryEntry, HistoryError, HistoryWarning, MAX_HISTORY_ENTRIES, PaletteRow, RowId,
-    Sensitivity,
+    Scope, Sensitivity,
 };
 pub use achart_view::Beside;
 pub use achart_workspace::{
@@ -123,7 +123,7 @@ pub use window::{
 };
 pub use windows::{
     ChartWindow, ContextPress, HiddenPanel, NewChart, PlacedPanel, Placement, Routed, ShellEffect,
-    SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows,
+    SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows, place_palette,
 };
 /// The size of a window in pixels, which [`App`] takes.
 pub use winit::dpi::PhysicalSize;

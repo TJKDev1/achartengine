@@ -150,7 +150,8 @@ fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Optio
         | ShellCall::SetLinkGroup { .. }
         | ShellCall::OpenSettings { .. }
         | ShellCall::PluginManager
-        | ShellCall::Install => None,
+        | ShellCall::Install
+        | ShellCall::OpenPalette { .. } => None,
     }
 }
 

@@ -27,8 +27,8 @@ use achart_host::{Invocation, InvokeError, ShellCallError};
 use achart_view::{Area, ChartLayoutError};
 use winit::dpi::PhysicalSize;
 
-pub use actions::ShellEffect;
 pub(crate) use actions::act_shell_call;
+pub use actions::{ShellEffect, place_palette};
 pub use hidden::HiddenPanel;
 pub(crate) use hidden::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 pub(crate) use plain::{
@@ -515,7 +515,7 @@ impl Windows {
     }
 
     /// Runs the shell's own command `command` in the window `key`, answering any host calls
-    /// (`17..=32`) the shell makes against `host` and `self` (ADR 0064). Returns whether the
+    /// (`17..=33`) the shell makes against `host` and `self` (ADR 0064, ADR 0075). Returns whether the
     /// windows should draw again, which they do after a command the shell carried out, one that
     /// made a host call, or one that failed the shell.
     pub fn shell_command(&mut self, host: &mut Host, key: WindowKey, command: &str) -> bool {

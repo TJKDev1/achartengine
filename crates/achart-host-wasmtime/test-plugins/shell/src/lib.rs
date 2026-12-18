@@ -33,7 +33,13 @@
 //! - `trap-save`, after which Save traps;
 //! - `fail-input`, after which every Input returns an error (without failing the shell);
 //! - `cover-all`, after which every View covers the whole window and Input swallows every event;
-//! - `burn-fuel`, after which every View burns fuel until the host stops it.
+//! - `burn-fuel`, after which every View burns fuel until the host stops it;
+//! - `open-palette`, which opens the command palette unscoped and unanchored in the window;
+//! - `open-palette-scoped`, which opens the Symbols palette anchored to a fixed rect in the window;
+//! - `open-palette-on-press`, after which the next primary press opens the Commands palette anchored
+//!   at the press point;
+//! - `open-palette-on-move`, after which every pointer move tries to open the palette (denied);
+//! - `open-palette-in-view`, after which every View tries to open the palette (denied).
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -54,8 +60,9 @@ use achart_sdk::draw::input::{
 use achart_sdk::draw::text::{Measure, Run};
 use achart_sdk::draw::theme::{ColorToken, FontToken, LengthToken, Lengths, WeightToken};
 use achart_sdk::draw::{Command, Font, Length, Point, Rect, Weight};
-use achart_sdk::host::shell::call;
+use achart_sdk::host::shell::{call, open_palette};
 use achart_sdk::host::{LogLevel, log};
+use achart_sdk::palette::Scope;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea};
 use achart_sdk::shell::{
     CommandName, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
@@ -101,6 +108,20 @@ const COMMANDS: Commands = Commands {
         Declared::new("fail-input", "Return an error on every Input"),
         Declared::new("cover-all", "Cover the whole window and swallow input"),
         Declared::new("burn-fuel", "Burn fuel in every View"),
+        Declared::new("open-palette", "Open the command palette"),
+        Declared::new("open-palette-scoped", "Open the scoped command palette"),
+        Declared::new(
+            "open-palette-on-press",
+            "Open the command palette on next press",
+        ),
+        Declared::new(
+            "open-palette-on-move",
+            "Try opening the command palette on move",
+        ),
+        Declared::new(
+            "open-palette-in-view",
+            "Try opening the command palette in View",
+        ),
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -138,6 +159,8 @@ struct Tabs {
     save: Saving,
     /// Whether the `call-on-move` command ran.
     call_on_move: bool,
+    /// Whether the `open-palette-on-move` command ran.
+    open_palette_on_move: bool,
     /// Fault injected on the next Input for host tests.
     input_fault: InputFault,
 }
@@ -152,6 +175,7 @@ enum InputFault {
     RunSelfOnPress,
     RunTwoSelfOnPress,
     RunSelfThenClose,
+    OpenPaletteOnPress,
     FailInput,
 }
 
@@ -171,6 +195,8 @@ enum ViewMode {
     CoverAll,
     /// Every View burns fuel in a tight loop (`burn-fuel`).
     BurnFuel,
+    /// Every View tries to call `OpenPalette` before laying out normally (`open-palette-in-view`).
+    OpenPaletteInView,
 }
 
 /// What Save gives.
@@ -409,6 +435,17 @@ impl Tabs {
 /// Makes `call` and logs it with the host's answer.
 fn act(shell_call: ShellCall<'_>) {
     let answer = call(shell_call);
+    log(LogLevel::Info, &format!("{shell_call:?}: {answer:?}"));
+}
+
+/// Opens the host's command palette through `host::shell::open_palette` and logs the answer.
+fn act_open_palette(window: WindowId, scope: Option<Scope>, anchor: Option<Rect>) {
+    let shell_call = ShellCall::OpenPalette {
+        window,
+        scope,
+        anchor,
+    };
+    let answer = open_palette(window, scope, anchor);
     log(LogLevel::Info, &format!("{shell_call:?}: {answer:?}"));
 }
 
@@ -768,15 +805,7 @@ impl Shell for Tabs {
             (PointerAction::Pressed(Button::Primary), _) => {
                 self.primary_press(window, pointer.point, lengths)?
             }
-            (PointerAction::Moved, _) => {
-                if self.call_on_move {
-                    act(ShellCall::OpenWindow);
-                }
-                Handled {
-                    cursor: self.hover(window, pointer.point).unwrap_or_default(),
-                    ..Handled::default()
-                }
-            }
+            (PointerAction::Moved, _) => self.pointer_moved(window, pointer.point),
             (PointerAction::Left, _) => Handled {
                 redraw: true,
                 ..Handled::default()
@@ -810,6 +839,20 @@ impl Shell for Tabs {
             "fail-input" => self.input_fault = InputFault::FailInput,
             "cover-all" => self.view_mode = ViewMode::CoverAll,
             "burn-fuel" => self.view_mode = ViewMode::BurnFuel,
+            "open-palette" => act_open_palette(command.window, None, None),
+            "open-palette-scoped" => act_open_palette(
+                command.window,
+                Some(Scope::Symbols),
+                Some(Rect {
+                    x: 16.0,
+                    y: 24.0,
+                    width: 200.0,
+                    height: 28.0,
+                }),
+            ),
+            "open-palette-on-press" => self.input_fault = InputFault::OpenPaletteOnPress,
+            "open-palette-on-move" => self.open_palette_on_move = true,
+            "open-palette-in-view" => self.view_mode = ViewMode::OpenPaletteInView,
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())
@@ -870,13 +913,42 @@ impl Tabs {
                 act(ShellCall::CloseWindow(window));
                 Ok(Handled::default())
             }
+            InputFault::OpenPaletteOnPress => {
+                self.input_fault = InputFault::None;
+                act_open_palette(
+                    window,
+                    Some(Scope::Commands),
+                    Some(Rect {
+                        x: point.x,
+                        y: point.y,
+                        width: 120.0,
+                        height: 24.0,
+                    }),
+                );
+                Ok(Handled::default())
+            }
             InputFault::None | InputFault::CallOnWheel | InputFault::FailInput => {
                 Ok(self.press(window, point, &Metrics::of(lengths)))
             }
         }
     }
 
-    /// Early return for fault-injection view modes (`break`, `spin`, `burn-fuel`, `cover-all`).
+    /// Handles a pointer move, triggering any move-time fault checks.
+    fn pointer_moved(&self, window: WindowId, point: Point) -> Handled {
+        if self.call_on_move {
+            act(ShellCall::OpenWindow);
+        }
+        if self.open_palette_on_move {
+            act_open_palette(window, None, None);
+        }
+        Handled {
+            cursor: self.hover(window, point).unwrap_or_default(),
+            ..Handled::default()
+        }
+    }
+
+    /// Early return for fault-injection view modes (`break`, `spin`, `burn-fuel`, `cover-all`,
+    /// `open-palette-in-view`).
     fn view_override(
         &self,
         view: &WindowView,
@@ -889,6 +961,10 @@ impl Tabs {
             },
             ViewMode::BurnFuel => Some(burn_fuel()),
             ViewMode::CoverAll => Some(Ok(cover_all_view(view))),
+            ViewMode::OpenPaletteInView => {
+                act_open_palette(view.window, None, None);
+                None
+            }
             ViewMode::Normal | ViewMode::HidePanels => None,
         }
     }

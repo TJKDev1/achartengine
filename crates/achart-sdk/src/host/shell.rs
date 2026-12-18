@@ -1,5 +1,5 @@
 //! The calls a shell changes the app with: windows, panels, charts, commands and the host's
-//! screens (ADR 0064).
+//! screens (ADR 0064, ADR 0075).
 //!
 //! The host takes them only from the shell, while it handles a button press or release, a key
 //! press, typed text or one of its own commands, and answers each at once. During any other
@@ -19,8 +19,10 @@
 //! ```
 
 use achart_abi::HostRequest;
+use achart_abi::palette::Scope;
 use achart_abi::shell::{ShellCall, ShellCallAnswer};
 use achart_core::{ChartId, WindowId};
+use achart_draw::Rect;
 
 use super::{HostError, value};
 
@@ -49,4 +51,38 @@ pub fn call(call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
             value::<u64>(&request).map(|id| ShellCallAnswer::Chart(ChartId(id)))
         }
     }
+}
+
+/// Opens the host's command palette in `window`, optionally on `scope` and anchored below
+/// `anchor` (ADR 0075).
+///
+/// With `anchor: None`, the palette opens centred at the top of the window; with an anchor
+/// rectangle in the window's pixels, it opens below the anchor, clamped whole inside the window.
+/// The call carries no text.
+///
+/// ```
+/// use achart_sdk::core::WindowId;
+/// use achart_sdk::draw::Rect;
+/// use achart_sdk::host::shell::open_palette;
+/// use achart_sdk::palette::Scope;
+///
+/// let search_box = Rect { x: 16.0, y: 8.0, width: 220.0, height: 28.0 };
+/// let _result = open_palette(WindowId(1), Some(Scope::Commands), Some(search_box));
+/// ```
+///
+/// # Errors
+///
+/// As [`call`], including [`ErrorKind::Malformed`] if `window` isn't open or `anchor` has a
+/// non-finite field or negative size.
+pub fn open_palette(
+    window: WindowId,
+    scope: Option<Scope>,
+    anchor: Option<Rect>,
+) -> Result<(), HostError> {
+    call(ShellCall::OpenPalette {
+        window,
+        scope,
+        anchor,
+    })
+    .map(|_done| ())
 }

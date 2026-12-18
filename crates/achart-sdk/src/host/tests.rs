@@ -3,12 +3,13 @@ use core::marker::PhantomData;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use achart_abi::palette::Scope;
 use achart_abi::shell::ShellCall;
 use achart_abi::{CallResult, CallValue, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
 use achart_draw::text::{Metrics, Run};
 use achart_draw::theme::{FontToken, WeightToken};
-use achart_draw::{Font, Weight};
+use achart_draw::{Font, Rect, Weight};
 use achart_view::{Direction, Place};
 
 use super::{
@@ -637,9 +638,92 @@ fn natively_shell_calls_fail_whatever_they_answer() {
             place: Place::After,
         },
         ShellCall::PluginManager,
+        ShellCall::OpenPalette {
+            window: WindowId(1),
+            scope: Some(Scope::Commands),
+            anchor: None,
+        },
     ] {
         assert_eq!(shell::call(call), Err(no_host.clone()), "{call:?}");
     }
+    assert_eq!(
+        shell::open_palette(WindowId(1), None, None),
+        Err(no_host),
+        "open_palette fails natively without a host"
+    );
+}
+
+#[test]
+fn open_palette_sends_tag_33_to_host() {
+    let anchor = Rect {
+        x: 24.0,
+        y: 12.0,
+        width: 180.0,
+        height: 28.0,
+    };
+    let seen = Rc::new(RefCell::new(
+        Vec::<(WindowId, Option<Scope>, Option<Rect>)>::new(),
+    ));
+    let seen_in = Rc::clone(&seen);
+    with_native_host(
+        move |raw| {
+            let HostRequest::Shell(ShellCall::OpenPalette {
+                window,
+                scope,
+                anchor,
+            }) = HostRequest::decode(raw)?
+            else {
+                panic!("expected OpenPalette host call");
+            };
+            seen_in.borrow_mut().push((window, scope, anchor));
+            Ok(HostResponse::Value(().encode().unwrap()).encode().unwrap())
+        },
+        || {
+            assert_eq!(
+                shell::open_palette(WindowId(3), Some(Scope::Symbols), Some(anchor)),
+                Ok(()),
+                "anchored scoped open_palette"
+            );
+            assert_eq!(
+                shell::open_palette(WindowId(4), None, None),
+                Ok(()),
+                "unanchored unscoped open_palette"
+            );
+        },
+    );
+    assert_eq!(
+        *seen.borrow(),
+        vec![
+            (WindowId(3), Some(Scope::Symbols), Some(anchor)),
+            (WindowId(4), None, None),
+        ],
+        "both OpenPalette calls reached the host intact"
+    );
+}
+
+#[test]
+fn open_palette_reports_host_refusal_and_bad_reply() {
+    let denied = HostError {
+        kind: ErrorKind::Denied,
+        message: "not acting".into(),
+    };
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(denied.clone()).encode().unwrap(),
+            || { shell::open_palette(WindowId(1), None, None) }
+        ),
+        Err(denied),
+        "host refusal propagates"
+    );
+    assert_eq!(
+        with_reply(HostResponse::Done.encode().unwrap(), || {
+            shell::open_palette(WindowId(1), None, None)
+        })
+        .unwrap_err()
+        .kind,
+        ErrorKind::Malformed,
+        "Done without Value is rejected"
+    );
 }
 
 #[test]

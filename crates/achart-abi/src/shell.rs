@@ -314,7 +314,7 @@ impl ShellInput {
 }
 
 /// The installed plugins that have a panel, and every command, which an Installed request
-/// carries so the shell can offer "add panel", a command palette and context menus.
+/// carries so the shell can offer "add panel", a list of commands and context menus.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Installed {
     /// Each plugin with the panel role, by its id.

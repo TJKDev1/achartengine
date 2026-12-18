@@ -35,7 +35,7 @@ fuzz_target!(|bytes: &[u8]| {
             "decode, encode, decode is stable"
         );
     }
-    // A host call, which any plugin sends (ADR 0064 adds the shell's, 17 to 32).
+    // A host call, which any plugin sends (ADR 0064 and ADR 0075 add the shell's, 17 to 33).
     if let Ok(call) = HostRequest::decode(bytes) {
         let encoded = call
             .encode()

@@ -1,4 +1,5 @@
 use achart_core::{ChartId, WindowId};
+use achart_draw::Rect;
 use achart_view::{Direction, LinkGroup, Place};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -7,6 +8,7 @@ use super::{
     CommandName, FormView, MAX_SYMBOL_BYTES, MAX_TIMEFRAME_BYTES, SettingsTarget, SettingsVariant,
     ShellCall, ShellCallAnswer,
 };
+use crate::palette::Scope;
 use crate::read::Reader;
 use crate::shell::KeyboardTarget;
 use crate::{ErrorKind, HostRequest};
@@ -77,7 +79,34 @@ fn calls() -> Vec<ShellCall<'static>> {
         },
         ShellCall::PluginManager,
         ShellCall::Install,
+        ShellCall::OpenPalette {
+            window: WindowId(1),
+            scope: None,
+            anchor: None,
+        },
+        ShellCall::OpenPalette {
+            window: WindowId(2),
+            scope: Some(Scope::Commands),
+            anchor: Some(Rect {
+                x: -12.5,
+                y: -4.0,
+                width: 0.0,
+                height: 0.0,
+            }),
+        },
     ];
+    for scope in Scope::ALL {
+        calls.push(ShellCall::OpenPalette {
+            window: WindowId(3),
+            scope: Some(scope),
+            anchor: Some(Rect {
+                x: 20.0,
+                y: 32.0,
+                width: 180.0,
+                height: 28.0,
+            }),
+        });
+    }
     for direction in super::DIRECTIONS {
         for place in super::PLACES {
             calls.push(ShellCall::SplitChart {
@@ -116,7 +145,7 @@ fn encoded(call: ShellCall<'_>) -> Vec<u8> {
 #[expect(clippy::too_many_lines, reason = "one short case per kind of call")]
 #[test]
 fn the_layouts_are_fixed() {
-    let cases: [(ShellCall<'_>, &[u8]); 16] = [
+    let cases: [(ShellCall<'_>, &[u8]); 17] = [
         (ShellCall::OpenWindow, &[0x91, 17]),
         (ShellCall::CloseWindow(WindowId(4)), &[0x92, 18, 4]),
         (
@@ -200,10 +229,37 @@ fn the_layouts_are_fixed() {
         ),
         (ShellCall::PluginManager, &[0x91, 31]),
         (ShellCall::Install, &[0x91, 32]),
+        (
+            ShellCall::OpenPalette {
+                window: WindowId(1),
+                scope: None,
+                anchor: None,
+            },
+            &[0x94, 33, 1, 0xc0, 0xc0],
+        ),
     ];
     for (call, expected) in cases {
         assert_eq!(encoded(call), expected, "{call:?}");
     }
+    let mut anchored = vec![0x94, 33, 1, 5, 0x94];
+    for value in [1.0_f32, 2.0, 3.0, 4.0] {
+        anchored.push(0xca);
+        anchored.extend(value.to_be_bytes());
+    }
+    assert_eq!(
+        encoded(ShellCall::OpenPalette {
+            window: WindowId(1),
+            scope: Some(Scope::Ask),
+            anchor: Some(Rect {
+                x: 1.0,
+                y: 2.0,
+                width: 3.0,
+                height: 4.0,
+            }),
+        }),
+        anchored,
+        "anchored OpenPalette layout"
+    );
     assert_eq!(
         encoded(ShellCall::SetLinkGroup {
             chart: ChartId(5),
@@ -262,7 +318,8 @@ fn opening_and_splitting_answer_an_id() {
             | ShellCall::RunCommand { .. }
             | ShellCall::OpenSettings { .. }
             | ShellCall::PluginManager
-            | ShellCall::Install => ShellCallAnswer::Done,
+            | ShellCall::Install
+            | ShellCall::OpenPalette { .. } => ShellCallAnswer::Done,
         };
         assert_eq!(call.answer(), expected, "{call:?}");
     }
@@ -316,6 +373,58 @@ fn values_out_of_range_are_malformed() {
         &[0x94, 29, 1, 0x92, 0xc0, 0xa1, b'M', 0xc0],
         "a command's id",
     );
+    let mut palette_window = vec![0x94, 33];
+    palette_window.extend(two_to_53);
+    palette_window.extend([0xc0, 0xc0]);
+    assert_malformed(&palette_window, "a window: an integer below 2^53");
+    assert_malformed(&[0x94, 33, 1, 6, 0xc0], "a palette scope: 0 to 5");
+    assert_malformed(&[0x94, 33, 1, 0xa1, b'a', 0xc0], "a palette scope: 0 to 5");
+    assert_malformed(
+        &[0x94, 33, 1, 0xc0, 0xa4, b't', b'e', b'x', b't'],
+        "a rectangle: an array of 4 f32s",
+    );
+    assert_malformed(
+        &[0x95, 33, 1, 0xc0, 0xc0, 0xa4, b't', b'e', b'x', b't'],
+        "a shell call: an array of its tag and fields",
+    );
+}
+
+#[test]
+fn open_palette_rejects_non_finite_or_negative_size_anchors() {
+    let rect = |x, y, width, height| Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let bad_anchors = [
+        ("nan x", rect(f32::NAN, 0.0, 10.0, 10.0)),
+        ("nan y", rect(0.0, f32::NAN, 10.0, 10.0)),
+        ("nan width", rect(0.0, 0.0, f32::NAN, 10.0)),
+        ("nan height", rect(0.0, 0.0, 10.0, f32::NAN)),
+        ("inf x", rect(f32::INFINITY, 0.0, 10.0, 10.0)),
+        ("neg inf y", rect(0.0, f32::NEG_INFINITY, 10.0, 10.0)),
+        ("inf width", rect(0.0, 0.0, f32::INFINITY, 10.0)),
+        ("inf height", rect(0.0, 0.0, 10.0, f32::INFINITY)),
+        ("negative width", rect(0.0, 0.0, -0.5, 10.0)),
+        ("negative height", rect(0.0, 0.0, 10.0, -0.5)),
+    ];
+    for (case, anchor) in bad_anchors {
+        let bytes = encoded(ShellCall::OpenPalette {
+            window: WindowId(1),
+            scope: Some(Scope::Commands),
+            anchor: Some(anchor),
+        });
+        let error = HostRequest::decode(&bytes).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Malformed, "{case}");
+        assert!(
+            error
+                .message
+                .contains("an anchor: nil or [x, y, width, height]"),
+            "{case}: {}",
+            error.message
+        );
+    }
 }
 
 #[test]
@@ -362,15 +471,15 @@ fn symbols_and_timeframes_have_a_longest() {
 }
 
 #[test]
-fn only_tags_17_to_32_are_shell_calls() {
+fn only_tags_17_to_33_are_shell_calls() {
     assert!(!super::is_shell_call(16));
     assert!(super::is_shell_call(17));
-    assert!(super::is_shell_call(32));
-    assert!(!super::is_shell_call(33));
-    for tag in [16, 33] {
+    assert!(super::is_shell_call(33));
+    assert!(!super::is_shell_call(34));
+    for tag in [16, 34] {
         let mut reader = Reader::new(&[]);
         assert!(ShellCall::read(&mut reader, tag, 1).is_err(), "{tag}");
     }
-    let unknown = HostRequest::decode(&[0x91, 33]).unwrap_err();
+    let unknown = HostRequest::decode(&[0x91, 34]).unwrap_err();
     assert_eq!(unknown.kind, ErrorKind::UnknownCall);
 }

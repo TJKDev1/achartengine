@@ -811,6 +811,7 @@ impl Demo {
                 | ShellEffect::TimeframeChanged { .. }
                 | ShellEffect::PluginManager
                 | ShellEffect::Install
+                | ShellEffect::OpenPalette { .. }
                 | ShellEffect::ShellChanged(_)
                 | ShellEffect::Reserved { .. } => {}
             }
