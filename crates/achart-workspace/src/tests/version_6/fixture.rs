@@ -12,7 +12,7 @@ use achart_abi::Settings;
 use achart_core::{
     AppEdit, ChartState, Connection, Drawing, DrawingId, DrawingPlacement, LayerScope,
     NodeDescription, NodeId, Owner, Placement, SavedEdit, SavedGraph, SavedHistory, SavedNode,
-    SavedSeries, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
+    SavedSeries, SavedStep, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, Direction, LayoutNode, LinkGroup,
@@ -165,9 +165,10 @@ fn layers() -> BTreeMap<Vec<u8>, SettingsLayer> {
 }
 
 fn history() -> SavedHistory {
+    let step = |edits| SavedStep { edits, label: None };
     SavedHistory {
         undo: vec![
-            vec![
+            step(vec![
                 SavedEdit::Restore {
                     node: node(0, "raw", vec![0x0a, 0xff], 1),
                 },
@@ -181,8 +182,8 @@ fn history() -> SavedHistory {
                     NodeId::from_index(2).output(0),
                     NodeId::from_index(1).input(0),
                 )),
-            ],
-            vec![
+            ]),
+            step(vec![
                 SavedEdit::AddDrawing {
                     id: DrawingId(1),
                     drawing: trendline(vec![0x92, 0xff]),
@@ -191,10 +192,10 @@ fn history() -> SavedHistory {
                     id: DrawingId(0),
                     state: vec![0x01],
                 },
-            ],
-            graph_edits(),
+            ]),
+            step(graph_edits()),
         ],
-        redo: vec![vec![
+        redo: vec![step(vec![
             SavedEdit::Remove {
                 node: NodeId::from_index(1),
             },
@@ -215,7 +216,7 @@ fn history() -> SavedHistory {
                 NodeId::from_index(1).output(0),
                 NodeId::from_index(2).input(3),
             )),
-        ]],
+        ])],
     }
 }
 

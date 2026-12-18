@@ -642,6 +642,7 @@ fn the_graphs_windows_charts_series_layers_and_app_edits_open_again() {
         walked,
         Walked::Step {
             app_edits: vec![vec![2]],
+            label: None,
         },
         "the series' group, whose app edit the app takes back"
     );
@@ -845,7 +846,7 @@ fn windows_opened_through_the_graph_reopen_and_undo_after_a_save() {
         })
         .unwrap();
     assert_eq!(restored.saved(), windows.saved(), "the same windows");
-    let Walked::Step { app_edits } = reopened.undo().unwrap() else {
+    let Walked::Step { app_edits, .. } = reopened.undo().unwrap() else {
         panic!("the move to undo");
     };
     let others = restored.walked(reopened.graph(), &app_edits, |_, _, _| ChartView::new());

@@ -928,7 +928,8 @@ fn an_abandoned_group_takes_back_its_edits_and_replays_alike() {
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     graph.step(Timestamp(20)).unwrap();
@@ -957,7 +958,8 @@ fn a_nested_abandon_leaves_the_outer_groups_edits() {
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     graph.end_group();
@@ -1013,7 +1015,8 @@ fn an_abandon_takes_back_a_replace_like_one_before_the_group_in_the_outer_one() 
     assert_eq!(
         graph.abandon_group(&mut nodes),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     graph.end_group();

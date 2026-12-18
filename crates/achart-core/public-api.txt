@@ -956,6 +956,7 @@ pub achart_core::HostEdit::AddWindow
 pub achart_core::HostEdit::AddWindow::id: achart_core::WindowId
 pub achart_core::HostEdit::App(achart_core::AppEdit)
 pub achart_core::HostEdit::BeginGroup
+pub achart_core::HostEdit::BeginGroup::label: core::option::Option<alloc::string::String>
 pub achart_core::HostEdit::Connect
 pub achart_core::HostEdit::Connect::from: achart_core::OutputPort
 pub achart_core::HostEdit::Connect::to: achart_core::InputPort
@@ -1624,8 +1625,10 @@ impl core::panic::unwind_safe::UnwindSafe for achart_core::Unit
 pub achart_core::Walked::Nothing
 pub achart_core::Walked::Step
 pub achart_core::Walked::Step::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub achart_core::Walked::Step::label: core::option::Option<alloc::string::String>
 impl achart_core::Walked
 pub fn achart_core::Walked::is_step(&self) -> bool
+pub fn achart_core::Walked::label(&self) -> core::option::Option<&str>
 impl core::clone::Clone for achart_core::Walked
 pub fn achart_core::Walked::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Walked
@@ -2000,12 +2003,15 @@ impl achart_core::Graph
 pub fn achart_core::Graph::abandon_group(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::AbandonError>
 pub fn achart_core::Graph::app_edit(&mut self, achart_core::AppEdit)
 pub fn achart_core::Graph::begin_group(&mut self)
+pub fn achart_core::Graph::begin_group_with_label(&mut self, impl core::convert::Into<alloc::string::String>)
 pub fn achart_core::Graph::can_redo(&self) -> bool
 pub fn achart_core::Graph::can_undo(&self) -> bool
 pub fn achart_core::Graph::end_group(&mut self)
 pub fn achart_core::Graph::redo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+pub fn achart_core::Graph::redo_label(&self) -> core::option::Option<&str>
 pub fn achart_core::Graph::set_undo_limit(&mut self, usize)
 pub fn achart_core::Graph::undo(&mut self, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+pub fn achart_core::Graph::undo_label(&self) -> core::option::Option<&str>
 impl achart_core::Graph
 pub fn achart_core::Graph::add_chart(&mut self, achart_core::ChartState) -> core::result::Result<achart_core::ChartId, achart_core::ChartError>
 pub fn achart_core::Graph::add_described_owned(&mut self, achart_core::NodeDescription, achart_core::Owner, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::NodeId, achart_core::AddOwnedError>
@@ -2514,8 +2520,8 @@ impl core::marker::UnsafeUnpin for achart_core::SavedGraph
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedGraph
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedGraph
 pub struct achart_core::SavedHistory
-pub achart_core::SavedHistory::redo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
-pub achart_core::SavedHistory::undo: alloc::vec::Vec<alloc::vec::Vec<achart_core::SavedEdit>>
+pub achart_core::SavedHistory::redo: alloc::vec::Vec<achart_core::SavedStep>
+pub achart_core::SavedHistory::undo: alloc::vec::Vec<achart_core::SavedStep>
 impl achart_core::SavedHistory
 pub fn achart_core::SavedHistory::descriptions(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_core::NodeDescription>
 impl core::clone::Clone for achart_core::SavedHistory
@@ -2577,6 +2583,28 @@ impl core::marker::Unpin for achart_core::SavedSeries
 impl core::marker::UnsafeUnpin for achart_core::SavedSeries
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedSeries
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedSeries
+pub struct achart_core::SavedStep
+pub achart_core::SavedStep::edits: alloc::vec::Vec<achart_core::SavedEdit>
+pub achart_core::SavedStep::label: core::option::Option<alloc::string::String>
+impl core::clone::Clone for achart_core::SavedStep
+pub fn achart_core::SavedStep::clone(&self) -> Self
+impl core::cmp::Eq for achart_core::SavedStep
+impl core::cmp::PartialEq for achart_core::SavedStep
+pub fn achart_core::SavedStep::eq(&self, &Self) -> bool
+impl core::default::Default for achart_core::SavedStep
+pub fn achart_core::SavedStep::default() -> Self
+impl core::fmt::Debug for achart_core::SavedStep
+pub fn achart_core::SavedStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_core::SavedStep
+impl core::marker::Forget for achart_core::SavedStep
+impl core::marker::Freeze for achart_core::SavedStep
+impl core::marker::Move for achart_core::SavedStep
+impl core::marker::Send for achart_core::SavedStep
+impl core::marker::Sync for achart_core::SavedStep
+impl core::marker::Unpin for achart_core::SavedStep
+impl core::marker::UnsafeUnpin for achart_core::SavedStep
+impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SavedStep
+impl core::panic::unwind_safe::UnwindSafe for achart_core::SavedStep
 pub struct achart_core::Schema
 pub achart_core::Schema::columns: alloc::vec::Vec<achart_core::ColumnSpec>
 pub achart_core::Schema::key: core::option::Option<achart_core::ColumnType>

@@ -13,8 +13,8 @@ use achart_abi::Settings;
 use achart_core::{
     AppEdit, Change, ChartState, Column, ColumnType, ColumnValues, Connection, Context, Dataset,
     Drawing, DrawingId, DrawingPlacement, Graph, Input, LayerScope, Node, NodeDescription,
-    NodeError, NodeId, Owner, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries, Schema,
-    Series, SeriesId, SettingsLayer, Timestamp, WindowId,
+    NodeError, NodeId, Owner, SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedSeries,
+    SavedStep, Schema, Series, SeriesId, SettingsLayer, Timestamp, WindowId,
 };
 use achart_view::{
     AxisId, AxisScale, AxisSide, Chart, ChartId, ChartLayout, ChartLayoutError, Direction,
@@ -467,12 +467,13 @@ fn trendline(state: Vec<u8>) -> Drawing {
 /// The history in `fixtures/version-3.json`: an edit of each kind.
 fn fixture_history() -> SavedHistory {
     let noise = fixture_node(0, "noise", &Settings::new().with("scale", 2.5));
+    let step = |edits| SavedStep { edits, label: None };
     SavedHistory {
         undo: vec![
-            vec![SavedEdit::Remove {
+            step(vec![SavedEdit::Remove {
                 node: NodeId::from_index(2),
-            }],
-            vec![
+            }]),
+            step(vec![
                 SavedEdit::Restore {
                     node: fixture_node(1, "noise", &Settings::new()),
                 },
@@ -481,8 +482,8 @@ fn fixture_history() -> SavedHistory {
                     NodeId::from_index(2).output(0),
                     NodeId::from_index(1).input(0),
                 )),
-            ],
-            vec![
+            ]),
+            step(vec![
                 SavedEdit::Restart {
                     node: NodeId::from_index(0),
                     nodes: vec![noise, fixture_pass()],
@@ -493,8 +494,8 @@ fn fixture_history() -> SavedHistory {
                 SavedEdit::Disconnect {
                     input: NodeId::from_index(2).input(0),
                 },
-            ],
-            vec![
+            ]),
+            step(vec![
                 SavedEdit::AddDrawing {
                     id: DrawingId(1),
                     drawing: trendline(vec![0x92, 0xcd, 0x03, 0xe8]),
@@ -503,14 +504,14 @@ fn fixture_history() -> SavedHistory {
                     id: DrawingId(0),
                     state: vec![0x92, 0xcd, 0x07, 0xd0],
                 },
-            ],
+            ]),
         ],
-        redo: vec![vec![
+        redo: vec![step(vec![
             SavedEdit::Remove {
                 node: NodeId::from_index(1),
             },
             SavedEdit::RemoveDrawing { id: DrawingId(1) },
-        ]],
+        ])],
     }
 }
 
@@ -918,9 +919,10 @@ fn written_history() -> SavedHistory {
             settings_version: 1,
         },
     };
+    let step = |edits| SavedStep { edits, label: None };
     SavedHistory {
         undo: vec![
-            vec![
+            step(vec![
                 SavedEdit::Restore {
                     node: SavedNode {
                         id: NodeId::from_index(0),
@@ -935,8 +937,8 @@ fn written_history() -> SavedHistory {
                     NodeId::from_index(2).output(0),
                     NodeId::from_index(1).input(0),
                 )),
-            ],
-            vec![
+            ]),
+            step(vec![
                 SavedEdit::AddDrawing {
                     id: DrawingId(1),
                     drawing: Drawing {
@@ -953,10 +955,10 @@ fn written_history() -> SavedHistory {
                     id: DrawingId(0),
                     state: vec![0x01],
                 },
-            ],
-            version_6_edits(),
+            ]),
+            step(version_6_edits()),
         ],
-        redo: vec![written_redo()],
+        redo: vec![step(written_redo())],
     }
 }
 
@@ -2459,6 +2461,7 @@ fn chart_with_fixed_y() -> Chart {
 }
 
 mod drawings;
+mod history_labels;
 mod theme;
 mod version_6;
 mod version_7;

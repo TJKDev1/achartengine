@@ -31,7 +31,7 @@ fn pane_removal() -> AppEdit {
 /// The app edits a walk of the history hands back, which must be a step.
 fn app_edits(walked: Walked) -> Vec<Vec<u8>> {
     match walked {
-        Walked::Step { app_edits } => app_edits,
+        Walked::Step { app_edits, .. } => app_edits,
         Walked::Nothing => panic!("not a step"),
     }
 }
@@ -126,7 +126,7 @@ fn removing_a_pane_clears_its_placements_with_the_app_edit_in_one_group() {
         series: Box::new(graph.series(SeriesId(id)).unwrap().clone()),
     };
     let expected = vec![
-        HostEdit::BeginGroup,
+        HostEdit::BeginGroup { label: None },
         set(0),
         set(2),
         HostEdit::App(pane_removal()),
@@ -161,7 +161,7 @@ fn a_pane_with_no_series_is_removed_as_the_app_edit_alone() {
     assert_eq!(
         edits(&mut graph),
         [
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::App(pane_removal()),
             HostEdit::EndGroup
         ],

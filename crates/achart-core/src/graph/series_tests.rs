@@ -5,7 +5,8 @@
 use super::chart_tests::{LEFT, RIGHT, assert_refused, edits, hourly, redo, undo};
 use super::replay_tests::{RandomWalk, describe, factory, replay_all};
 use super::{
-    Graph, LoadError, Missing, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, Unplaced,
+    Graph, LoadError, Missing, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries, SavedStep,
+    Unplaced,
 };
 use crate::Timestamp;
 use crate::chart::{ChartId, Owner, WindowId};
@@ -262,7 +263,7 @@ fn removing_a_chart_takes_its_series_and_its_placements_in_one_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveSeries { id: SeriesId(0) },
             HostEdit::SetSeries {
                 id: SeriesId(1),
@@ -298,7 +299,7 @@ fn a_chart_shown_by_a_series_it_does_not_own_is_removed_in_a_group() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::SetSeries {
                 id: SeriesId(0),
                 series: Box::new(line(0, None, &[])),
@@ -327,8 +328,8 @@ fn removing_a_window_takes_the_series_it_and_its_charts_own() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveSeries { id: SeriesId(0) },
             HostEdit::SetSeries {
                 id: SeriesId(1),
@@ -362,7 +363,7 @@ fn a_window_that_owns_only_series_is_removed_in_a_group() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveSeries { id: owned },
             HostEdit::RemoveWindow { id: LEFT },
             HostEdit::EndGroup,
@@ -671,7 +672,10 @@ fn a_replay_of_a_load_that_dropped_placements_ends_with_the_same_graph() {
 fn saved_with_step(step: Vec<SavedEdit>) -> SavedGraph {
     SavedGraph {
         history: SavedHistory {
-            undo: vec![step],
+            undo: vec![SavedStep {
+                edits: step,
+                label: None,
+            }],
             redo: Vec::new(),
         },
         ..two_charts().save()
@@ -780,11 +784,14 @@ fn a_load_drops_a_history_whose_series_edits_do_not_fit() {
 #[test]
 fn a_loaded_history_reserves_the_series_ids_it_names() {
     let mut saved = two_charts().save();
-    saved.history.undo = vec![vec![SavedEdit::AddSeries {
-        id: SeriesId(6),
-        at: 0,
-        series: line(0, None, &[]),
-    }]];
+    saved.history.undo = vec![SavedStep {
+        edits: vec![SavedEdit::AddSeries {
+            id: SeriesId(6),
+            at: 0,
+            series: line(0, None, &[]),
+        }],
+        label: None,
+    }];
     let mut loaded = Graph::load(&saved, &mut factory(RandomWalk::new(1.0))).unwrap();
     assert!(loaded.history_dropped.is_none());
     assert_eq!(loaded.graph.add_series(line(1, None, &[])), Ok(SeriesId(7)));

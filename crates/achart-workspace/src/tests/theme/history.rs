@@ -8,7 +8,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use achart_core::{ChartState, Graph, SavedEdit, SavedHistory, SettingsLayer, WindowId};
+use achart_core::{ChartState, Graph, SavedEdit, SavedHistory, SavedStep, SettingsLayer, WindowId};
 use achart_view::{Chart, ChartId, ChartLayout, Direction, PaneLayout, Place};
 
 use crate::tests::{add_chart, beside, factory, read_clean};
@@ -99,13 +99,19 @@ fn a_read_removes_a_converted_layer_before_its_window_or_chart_in_the_history() 
     assert_eq!(closed, ThemeScope::Chart(closed_id));
     assert_eq!(
         history.redo,
-        vec![vec![
-            remove(closed),
-            SavedEdit::RemoveChart { id: closed_id }
-        ]],
+        vec![SavedStep {
+            edits: vec![remove(closed), SavedEdit::RemoveChart { id: closed_id }],
+            label: None,
+        }],
         "the close to redo removes the layer first"
     );
-    let undo: Vec<&Vec<SavedEdit>> = history.undo.iter().rev().take(3).collect();
+    let undo: Vec<&Vec<SavedEdit>> = history
+        .undo
+        .iter()
+        .rev()
+        .take(3)
+        .map(|step| &step.edits)
+        .collect();
     assert_eq!(
         undo[0],
         &vec![remove(closed), SavedEdit::RemoveChart { id: closed_id }]
@@ -173,7 +179,15 @@ fn read_history(undo: Vec<Vec<SavedEdit>>, redo: Vec<Vec<SavedEdit>>) -> SavedHi
     assert!(graph.add_window(WindowId(0)));
     let chart = add_chart(&mut graph, 0, "");
     let mut saved = graph.save();
-    saved.history = SavedHistory { undo, redo };
+    let steps = |list: Vec<Vec<SavedEdit>>| -> Vec<SavedStep> {
+        list.into_iter()
+            .map(|edits| SavedStep { edits, label: None })
+            .collect()
+    };
+    saved.history = SavedHistory {
+        undo: steps(undo),
+        redo: steps(redo),
+    };
     let workspace = Workspace {
         graph: saved,
         windows: vec![SavedWindow::new(0, Some(layout(&[chart])), Vec::new())],
@@ -216,11 +230,17 @@ fn only_the_first_removal_of_a_themed_chart_removes_its_layer() {
         vec![add_chart()],
         vec![remove_layer(), remove_chart()],
     ];
-    assert_eq!(history.undo, first);
-    assert_eq!(history.redo, first);
+    let edits = |steps: &[SavedStep]| -> Vec<Vec<SavedEdit>> {
+        steps.iter().map(|step| step.edits.clone()).collect()
+    };
+    assert_eq!(edits(&history.undo), first);
+    assert_eq!(edits(&history.redo), first);
     // An edit of the layer itself counts.
     let removed = vec![vec![remove_chart()], vec![remove_layer()]];
-    assert_eq!(read_history(removed.clone(), Vec::new()).undo, removed);
+    assert_eq!(
+        edits(&read_history(removed.clone(), Vec::new()).undo),
+        removed
+    );
     let set = vec![
         vec![remove_chart()],
         vec![set_layer()],
@@ -228,7 +248,7 @@ fn only_the_first_removal_of_a_themed_chart_removes_its_layer() {
     ];
     let history = read_history(Vec::new(), set);
     assert_eq!(
-        history.redo,
+        edits(&history.redo),
         vec![
             vec![remove_layer(), remove_chart()],
             vec![set_layer()],

@@ -2,6 +2,7 @@
 //! returned, step by step, so a session can be replayed exactly (DESIGN §7).
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -240,8 +241,12 @@ pub enum HostEdit {
         /// The id left empty.
         node: NodeId,
     },
-    /// [`Graph::begin_group`](crate::Graph::begin_group) started a group.
-    BeginGroup,
+    /// [`Graph::begin_group`](crate::Graph::begin_group) or
+    /// [`Graph::begin_group_with_label`](crate::Graph::begin_group_with_label) started a group.
+    BeginGroup {
+        /// The short label the host gave the group, if any (#511).
+        label: Option<String>,
+    },
     /// [`Graph::end_group`](crate::Graph::end_group) ended the latest group started.
     EndGroup,
     /// [`Graph::abandon_group`](crate::Graph::abandon_group) took back the edits of the
@@ -305,7 +310,7 @@ impl HostEdit {
             | Self::Wake { .. }
             | Self::LoadOlder { .. }
             | Self::Reserve { .. }
-            | Self::BeginGroup
+            | Self::BeginGroup { .. }
             | Self::EndGroup
             | Self::AbandonGroup { .. }
             | Self::Undo { .. }
@@ -316,6 +321,7 @@ impl HostEdit {
 }
 
 impl fmt::Display for HostEdit {
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of edit")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Add { node, description } => {
@@ -365,7 +371,10 @@ impl fmt::Display for HostEdit {
                 write!(f, "ask {node} for rows from time {}", from.0)
             }
             Self::Reserve { node } => write!(f, "leave {node} empty"),
-            Self::BeginGroup => write!(f, "start a group of edits"),
+            Self::BeginGroup { label: Some(label) } => {
+                write!(f, "start a group of edits: {label}")
+            }
+            Self::BeginGroup { label: None } => write!(f, "start a group of edits"),
             Self::EndGroup => write!(f, "end a group of edits"),
             Self::AbandonGroup { .. } => write!(f, "take back a group of edits and end it"),
             Self::Undo { .. } => write!(f, "undo the latest step"),

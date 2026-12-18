@@ -12,6 +12,17 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **core, workspace:** undo groups can carry a short human-readable label for undo menus and
+  toasts (such as `"Undone: RSI period 34"`), kept across undo, redo, reload, repair and replay
+  (#511, ADR 0045, ADR 0075). `Graph` adds `begin_group_with_label`, `undo_label` and
+  `redo_label` (keeping `begin_group` unlabeled; whitespace is trimmed and blank strings become
+  `None`; nested groups keep the outermost group's label). `Walked::Step` gains
+  `label: Option<String>` and `Walked::label(&self) -> Option<&str>`, `HostEdit::BeginGroup`
+  becomes `HostEdit::BeginGroup { label: Option<String> }`, and `SavedHistory::undo` / `redo`
+  hold `Vec<SavedStep>` (`{ edits, label }`) instead of `Vec<Vec<SavedEdit>>`. `achart-workspace`
+  version 7 writes optional `undo_labels` and `redo_labels` arrays when any step has a label and
+  omits them otherwise.
+
 - **core, draw, abi, sdk, series, market-series, host, palette:** colour settings now accept CSS
   `oklch(...)`, non-host-only engine colour tokens `{color.*}`, and a plugin's own tokens
   `{plugin/<plugin>/<token>}` beside `#rrggbb` and `#rrggbbaa`, and line-style settings accept

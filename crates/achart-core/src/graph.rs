@@ -60,7 +60,7 @@ use run::{
 };
 pub use saved::{
     DroppedDrawing, HistoryDropped, LoadError, Loaded, MAX_LOADED_ID, Missing, SavedEdit,
-    SavedGraph, SavedHistory, SavedNode, SavedSeries, Unbuilt, Unconnected, Unplaced,
+    SavedGraph, SavedHistory, SavedNode, SavedSeries, SavedStep, Unbuilt, Unconnected, Unplaced,
 };
 use series::KeptSeries;
 use table::{SortedMap, SortedSet};
@@ -1167,8 +1167,8 @@ impl Graph {
             HostEdit::MoveSeries { id, to } => self.move_series(*id, *to).is_ok(),
             HostEdit::LoadOlder { node, from } => self.load_older(*node, *from),
             HostEdit::Reserve { node } => self.reserve_at(*node),
-            HostEdit::BeginGroup => {
-                self.begin_group();
+            HostEdit::BeginGroup { label } => {
+                self.replay_begin_group(label.as_deref());
                 true
             }
             HostEdit::EndGroup => {
@@ -1259,7 +1259,7 @@ impl Graph {
             | HostEdit::MoveSeries { .. }
             | HostEdit::LoadOlder { .. }
             | HostEdit::Reserve { .. }
-            | HostEdit::BeginGroup
+            | HostEdit::BeginGroup { .. }
             | HostEdit::EndGroup
             | HostEdit::SetHistory { .. } => {
                 let made = self.apply_without_build(edit);
@@ -2089,3 +2089,6 @@ mod settings_version_tests;
 
 #[cfg(test)]
 mod update_again_tests;
+
+#[cfg(test)]
+mod label_tests;

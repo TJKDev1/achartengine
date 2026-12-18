@@ -236,7 +236,9 @@
 //!   included), `disconnect` (with `input`), `add-drawing` (with `id` and a drawing's members),
 //!   `set-drawing` (with `id` and `state`) or `remove-drawing` (with `id`). A drawing's `id` is
 //!   the number a load gives it: the drawings in `drawings` are numbered from 0, and one only
-//!   the history names comes after them. History is all version 3 adds to version 2, and
+//!   the history names comes after them. In version 7, `history` may also carry optional
+//!   `undo_labels` and `redo_labels` arrays of strings or `null`, one per step, written only
+//!   when at least one step has a label (#511). History is all version 3 adds to version 2, and
 //!   versions 1 and 2 open with an empty history.
 //! - Version 6 adds the edits `add-window` and `remove-window` (with `window`), `add-chart`
 //!   and `set-chart` (with a chart's members), `remove-chart` (with `chart`), `set-owner` (with

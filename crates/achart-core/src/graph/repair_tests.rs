@@ -9,7 +9,7 @@ use super::settings_version_tests::{removed_jitter, upgraded};
 use super::undo_tests::chain;
 use super::{
     AbandonError, AppEdit, Connection, Graph, Node, NodeError, NodeId, RepairError, Repaired,
-    SavedEdit, SavedGraph, SavedHistory, SavedNode, UndoError, Walked,
+    SavedEdit, SavedGraph, SavedHistory, SavedNode, SavedStep, UndoError, Walked,
 };
 use crate::chart::{ChartId, Owner, WindowId};
 use crate::drawing::DrawingId;
@@ -186,7 +186,7 @@ fn a_repair_is_refused_after_an_edit_an_undo_or_a_group() {
     grouped.end_repair();
     assert_eq!(
         grouped.edits.split_off(loaded),
-        [HostEdit::BeginGroup],
+        [HostEdit::BeginGroup { label: None }],
         "ending no repair leaves the user's group open"
     );
 
@@ -294,7 +294,7 @@ fn a_repair_without_edits_leaves_the_journal_and_the_history() {
     assert_eq!(graph.end_repair(), Repaired::default());
     assert_eq!(
         graph.edits.split_off(loaded),
-        [HostEdit::BeginGroup, HostEdit::EndGroup],
+        [HostEdit::BeginGroup { label: None }, HostEdit::EndGroup],
         "no history set"
     );
     assert_eq!(graph.revision(), revision, "nothing changed");
@@ -342,7 +342,8 @@ fn a_group_abandoned_in_a_repair_takes_back_only_its_edits() {
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     graph.end_repair();
@@ -364,8 +365,14 @@ fn a_history_dropped_in_a_repair_stays_dropped() {
 /// A history of one step to undo, `undo`, and one to redo, `redo`.
 fn one_each(undo: SavedEdit, redo: SavedEdit) -> SavedHistory {
     SavedHistory {
-        undo: vec![vec![undo]],
-        redo: vec![vec![redo]],
+        undo: vec![SavedStep {
+            edits: vec![undo],
+            label: None,
+        }],
+        redo: vec![SavedStep {
+            edits: vec![redo],
+            label: None,
+        }],
     }
 }
 
@@ -750,13 +757,17 @@ fn a_first_undo_after_a_repair_that_drops_a_wire_does_not_fail() {
 fn the_floor_is_the_first_step_that_clashes() {
     let clashing = SavedEdit::RemoveChart { id: ETH };
     let clean = SavedEdit::RemoveChart { id: BTC };
+    let step = |edit: SavedEdit| SavedStep {
+        edits: vec![edit],
+        label: None,
+    };
     let history = SavedHistory {
         undo: vec![
-            vec![clean.clone()],
-            vec![clashing.clone()],
-            vec![clean.clone()],
+            step(clean.clone()),
+            step(clashing.clone()),
+            step(clean.clone()),
         ],
-        redo: vec![vec![clean.clone()], vec![clashing], vec![clean.clone()]],
+        redo: vec![step(clean.clone()), step(clashing), step(clean.clone())],
     };
     let mut repair = Repair::new(history);
     repair.note(
@@ -776,8 +787,8 @@ fn the_floor_is_the_first_step_that_clashes() {
     assert_eq!(
         repair.floored(&mut |_| false),
         SavedHistory {
-            undo: vec![vec![clean.clone()]],
-            redo: vec![vec![clean.clone()]],
+            undo: vec![step(clean.clone())],
+            redo: vec![step(clean.clone())],
         },
         "the latest to undo and the next to redo"
     );
@@ -832,7 +843,8 @@ fn an_abandoned_group_in_a_repair_drops_no_step_for_its_edits() {
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     assert!(graph.add_window(WindowId(1)));
@@ -885,7 +897,8 @@ fn an_abandoned_outer_group_takes_back_what_its_inner_groups_named() {
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: Vec::new()
+            app_edits: Vec::new(),
+            label: None,
         })
     );
     assert_eq!(
@@ -915,7 +928,8 @@ fn an_abandoned_group_in_a_repair_returns_its_app_edits_and_replays_alike() {
     assert_eq!(
         graph.abandon_group(&mut factory(RandomWalk::new(100.0))),
         Ok(Walked::Step {
-            app_edits: vec![b"unplace".to_vec(), b"remove pane".to_vec()]
+            app_edits: vec![b"unplace".to_vec(), b"remove pane".to_vec()],
+            label: None,
         }),
         "app edits come back in reverse order inside a repair"
     );

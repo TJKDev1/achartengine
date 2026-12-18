@@ -2,7 +2,7 @@
 //! saves (ADR 0062, #325).
 
 use super::replay_tests::{RandomWalk, factory, replay_all};
-use super::{Graph, LoadError, ReplayError, SavedEdit, SavedGraph, SavedHistory};
+use super::{Graph, LoadError, ReplayError, SavedEdit, SavedGraph, SavedHistory, SavedStep};
 use crate::chart::{ChartError, ChartId, ChartState, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use crate::column::Timestamp;
 use crate::journal::{HostEdit, JournalStep};
@@ -259,7 +259,7 @@ fn removing_a_window_removes_its_charts_as_one_step() {
     assert_eq!(
         edits(&mut graph),
         vec![
-            HostEdit::BeginGroup,
+            HostEdit::BeginGroup { label: None },
             HostEdit::RemoveChart { id: ChartId(1) },
             HostEdit::RemoveChart { id: ChartId(2) },
             HostEdit::RemoveWindow { id: RIGHT },
@@ -758,7 +758,10 @@ fn left_with_btc(undo: Vec<Vec<SavedEdit>>) -> SavedGraph {
         windows: [LEFT].into(),
         charts: [(ChartId(0), hourly("BTC", LEFT))].into(),
         history: SavedHistory {
-            undo,
+            undo: undo
+                .into_iter()
+                .map(|edits| SavedStep { edits, label: None })
+                .collect(),
             redo: Vec::new(),
         },
         ..SavedGraph::default()
