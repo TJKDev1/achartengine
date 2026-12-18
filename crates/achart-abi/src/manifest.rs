@@ -1,5 +1,5 @@
-//! A plugin's manifest: its id, version, roles and permissions, in a custom section of its
-//! module (ADR 0012).
+//! A plugin's manifest: its id, optional display name, version, roles and permissions, in a custom
+//! section of its module (ADR 0012).
 //!
 //! The SDK writes a [`StaticManifest`] into the module at compile time, with
 //! [`StaticManifest::encode`], which runs in `const`. The host reads the section back with
@@ -20,8 +20,15 @@ pub const SECTION: &str = "achart.manifest";
 /// The longest id a plugin may have, in bytes.
 pub const MAX_ID_LEN: usize = 64;
 
-/// How many fields a manifest has: the ABI version, id, version, roles and permissions.
+/// The longest display name a plugin may have, in UTF-8 bytes.
+pub const MAX_NAME_LEN: usize = 64;
+
+/// How many fields a manifest has without a display name: the ABI version, id, version, roles and
+/// permissions.
 const FIELDS: usize = 5;
+
+/// How many fields a manifest has with an optional display name after permissions.
+const FIELDS_WITH_NAME: usize = 6;
 
 /// The tags of [`Permission`]'s variants.
 const NET: u64 = 0;
@@ -128,9 +135,12 @@ pub enum Permission {
 }
 
 /// What a manifest is, as a decode error says it.
-const EXPECTED_MANIFEST: &str = "a manifest: an array of 5";
+const EXPECTED_MANIFEST: &str = "a manifest: an array of 5 or 6";
 /// What a valid id is, as a decode error says it.
 const EXPECTED_ID: &str = "an id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'";
+/// What a valid display name is, as a decode error says it.
+const EXPECTED_NAME: &str = "a display name: 1 to 64 bytes, no leading or trailing whitespace, \
+     control or invisible format characters, or bare joiners or variation selectors";
 /// What a shell's permissions are, as a decode error says it.
 const EXPECTED_SHELL_PERMISSIONS: &str = "a shell's permissions: none";
 /// What a valid version is, as a decode error says it.
@@ -147,9 +157,17 @@ pub struct Manifest {
     pub roles: Vec<Role>,
     /// The permissions the plugin asks for, at most one of each kind.
     pub permissions: Vec<Permission>,
+    /// The plugin's short human-readable display name, such as `"Kraken"`, if declared.
+    pub name: Option<String>,
 }
 
 impl Manifest {
+    /// The plugin's display name, falling back to its [`id`](Self::id) when it declares none.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.id)
+    }
+
     /// Decodes the contents of a plugin's [`SECTION`].
     ///
     /// # Errors
@@ -167,7 +185,7 @@ impl Manifest {
         if abi_version != ABI_VERSION {
             return Err(ManifestError::AbiVersion(abi_version));
         }
-        if fields != FIELDS {
+        if fields != FIELDS && fields != FIELDS_WITH_NAME {
             return Err(malformed(EXPECTED_MANIFEST, 0).into());
         }
         let at = reader.at();
@@ -186,11 +204,22 @@ impl Manifest {
         if roles.contains(&Role::Shell) && !permissions.is_empty() {
             return Err(malformed(EXPECTED_SHELL_PERMISSIONS, at).into());
         }
+        let name = if fields == FIELDS_WITH_NAME {
+            let at = reader.at();
+            let name = reader.str("a display name: a str")?;
+            if !valid_name(name) {
+                return Err(malformed(EXPECTED_NAME, at).into());
+            }
+            Some(name.into())
+        } else {
+            None
+        };
         let manifest = Self {
             id: id.into(),
             version: version.into(),
             roles,
             permissions,
+            name,
         };
         reader.end()?;
         Ok(manifest)
@@ -342,6 +371,69 @@ pub const fn valid_id(id: &str) -> bool {
     true
 }
 
+/// Whether `name` is a valid plugin display name: 1 to [`MAX_NAME_LEN`] UTF-8 bytes, with no
+/// leading or trailing whitespace, no control, bidirectional control, or invisible format
+/// characters (soft hyphen, zero-width space, word joiner, invisible math operators, BOM and
+/// Unicode tags), no line or paragraph separators, and no joiners (`U+200C..=U+200D`) or
+/// variation selectors (`U+FE00..=U+FE0F`) standing alone, leading the name, or following
+/// whitespace (ADR 0012).
+#[must_use]
+pub const fn valid_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME_LEN {
+        return false;
+    }
+    let mut bytes = name.as_bytes();
+    let mut first = true;
+    let mut trailing_space = false;
+    loop {
+        // `bytes` comes from a valid `&str`, so continuation bytes (`0x80..=0xbf`) never match
+        // any pattern below and fall through to the single-byte arm.
+        bytes = match bytes {
+            [] => return !trailing_space,
+            // C0 controls, DEL, C1 controls (U+0080..=U+009F), soft hyphen (U+00AD), Arabic
+            // letter mark (U+061C), ZWSP (U+200B), LRM/RLM (U+200E..=U+200F), line/paragraph
+            // separators and bidi overrides (U+2028..=U+202E), word joiner, invisible math
+            // operators and bidi isolates (U+2060..=U+2069), BOM (U+FEFF), and Unicode tags
+            // (U+E0000..=U+E007F).
+            [0x00..=0x1f | 0x7f, ..]
+            | [0xc2, 0x80..=0x9f | 0xad, ..]
+            | [0xd8, 0x9c, ..]
+            | [0xe2, 0x80, 0x8b | 0x8e..=0x8f | 0xa8..=0xae, ..]
+            | [0xe2, 0x81, 0xa0..=0xa9, ..]
+            | [0xef, 0xbb, 0xbf, ..]
+            | [0xf3, 0xa0, 0x80..=0x81, ..] => return false,
+            // Joiners (U+200C..=U+200D) and variation selectors (U+FE00..=U+FE0F) may only follow
+            // a visible character, never stand alone, lead the name, or follow whitespace.
+            [0xe2, 0x80, 0x8c..=0x8d, rest @ ..] | [0xef, 0xb8, 0x80..=0x8f, rest @ ..] => {
+                if first || trailing_space {
+                    return false;
+                }
+                rest
+            }
+            // Unicode horizontal White_Space: ASCII space, NBSP (U+00A0), Ogham space mark
+            // (U+1680), general punctuation spaces (U+2000..=U+200A, U+202F, U+205F), and
+            // ideographic space (U+3000).
+            [0x20, rest @ ..]
+            | [0xc2, 0xa0, rest @ ..]
+            | [0xe1, 0x9a, 0x80, rest @ ..]
+            | [0xe2, 0x80, 0x80..=0x8a | 0xaf, rest @ ..]
+            | [0xe2, 0x81, 0x9f, rest @ ..]
+            | [0xe3, 0x80, 0x80, rest @ ..] => {
+                if first {
+                    return false;
+                }
+                trailing_space = true;
+                rest
+            }
+            [_, rest @ ..] => {
+                trailing_space = false;
+                rest
+            }
+        };
+        first = false;
+    }
+}
+
 /// Why a plugin's manifest couldn't be read.
 ///
 /// It is `#[non_exhaustive]`, so a later host can add a reason without breaking a match.
@@ -441,9 +533,18 @@ pub struct StaticManifest {
     pub roles: &'static [Role],
     /// [`Manifest::permissions`].
     pub permissions: &'static [StaticPermission],
+    /// [`Manifest::name`].
+    pub name: Option<&'static str>,
 }
 
 impl StaticManifest {
+    /// This manifest with `name` as its display name.
+    #[must_use]
+    pub const fn with_name(mut self, name: &'static str) -> Self {
+        self.name = Some(name);
+        self
+    }
+
     /// Checks the manifest against the rules [`Manifest::decode`] applies.
     ///
     /// # Errors
@@ -453,52 +554,27 @@ impl StaticManifest {
         if !valid_id(self.id) {
             return Err("the id must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
         }
+        if let Some(name) = self.name
+            && !valid_name(name)
+        {
+            return Err(
+                "the display name must be 1 to 64 bytes with no leading or trailing whitespace, \
+                 control or invisible format characters, or bare joiners or variation selectors",
+            );
+        }
         if self.version.is_empty() {
             return Err("the version must not be empty");
         }
         if self.roles.is_empty() {
             return Err("a plugin must export at least one role");
         }
-        // The two loops below differ only in the list they scan, but a `const fn` can't take a
-        // closure, or build a list of tags, to share one.
-        let mut roles = self.roles;
-        while let [role, rest @ ..] = roles {
-            let mut others = rest;
-            while let [other, tail @ ..] = others {
-                if role.tag() == other.tag() {
-                    return Err("each role may be listed once");
-                }
-                others = tail;
-            }
-            roles = rest;
+        if let Err(message) = check_roles(self.roles) {
+            return Err(message);
         }
         if !self.permissions.is_empty() && self.has_role(Role::Shell) {
             return Err("a shell may ask for no permissions");
         }
-        let mut permissions = self.permissions;
-        while let [permission, rest @ ..] = permissions {
-            if let StaticPermission::Secrets(names) = permission
-                && !all_valid_ids(names)
-            {
-                return Err(
-                    "each secret's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
-                );
-            }
-            if let StaticPermission::Bus { publish, subscribe } = permission
-                && !(all_valid_ids(publish) && all_valid_ids(subscribe))
-            {
-                return Err("each topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
-            }
-            let mut others = rest;
-            while let [other, tail @ ..] = others {
-                if permission.tag() == other.tag() {
-                    return Err("each kind of permission may be listed once");
-                }
-                others = tail;
-            }
-            permissions = rest;
-        }
-        Ok(())
+        check_permissions(self.permissions)
     }
 
     /// Whether the manifest lists `role`.
@@ -542,7 +618,12 @@ impl StaticManifest {
 
     const fn write<const N: usize>(&self) -> ConstWriter<N> {
         let mut writer = ConstWriter::new();
-        writer.array(FIELDS);
+        let fields = if self.name.is_some() {
+            FIELDS_WITH_NAME
+        } else {
+            FIELDS
+        };
+        writer.array(fields);
         writer.uint(ABI_VERSION as u64);
         writer.str(self.id);
         writer.str(self.version);
@@ -558,8 +639,49 @@ impl StaticManifest {
             write_permission(&mut writer, permission);
             permissions = rest;
         }
+        if let Some(name) = self.name {
+            writer.str(name);
+        }
         writer
     }
+}
+
+const fn check_roles(mut roles: &[Role]) -> Result<(), &'static str> {
+    while let [role, rest @ ..] = roles {
+        let mut others = rest;
+        while let [other, tail @ ..] = others {
+            if role.tag() == other.tag() {
+                return Err("each role may be listed once");
+            }
+            others = tail;
+        }
+        roles = rest;
+    }
+    Ok(())
+}
+
+const fn check_permissions(mut permissions: &[StaticPermission]) -> Result<(), &'static str> {
+    while let [permission, rest @ ..] = permissions {
+        if let StaticPermission::Secrets(names) = permission
+            && !all_valid_ids(names)
+        {
+            return Err("each secret's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
+        }
+        if let StaticPermission::Bus { publish, subscribe } = permission
+            && !(all_valid_ids(publish) && all_valid_ids(subscribe))
+        {
+            return Err("each topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
+        }
+        let mut others = rest;
+        while let [other, tail @ ..] = others {
+            if permission.tag() == other.tag() {
+                return Err("each kind of permission may be listed once");
+            }
+            others = tail;
+        }
+        permissions = rest;
+    }
+    Ok(())
 }
 
 const fn write_permission<const N: usize>(

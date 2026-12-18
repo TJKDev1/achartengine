@@ -23,6 +23,7 @@ pub(crate) const PLAIN: StaticManifest = StaticManifest {
     version: "1.0.0",
     roles: &[Role::Compute],
     permissions: &[],
+    name: None,
 };
 
 /// A plugin that asks for a host, storage and paper orders.
@@ -35,6 +36,7 @@ pub(crate) const FEED_1: StaticManifest = StaticManifest {
         StaticPermission::Storage,
         StaticPermission::Orders(Orders::Paper),
     ],
+    name: None,
 };
 
 /// `FEED_1`'s next version, which asks for one more host and for live orders.
@@ -47,6 +49,7 @@ pub(crate) const FEED_2: StaticManifest = StaticManifest {
         StaticPermission::Storage,
         StaticPermission::Orders(Orders::Live),
     ],
+    name: None,
 };
 
 /// `FEED_1`'s next version, which asks for nothing new.
@@ -58,6 +61,7 @@ pub(crate) const FEED_1_1: StaticManifest = StaticManifest {
         StaticPermission::Net(&["api.example.com"]),
         StaticPermission::Orders(Orders::Paper),
     ],
+    name: None,
 };
 
 /// A strategy that asks for live orders.
@@ -66,6 +70,7 @@ pub(crate) const TRADER: StaticManifest = StaticManifest {
     version: "2.0.0",
     roles: &[Role::Compute],
     permissions: &[StaticPermission::Orders(Orders::Live)],
+    name: None,
 };
 
 /// A webhook sink: hosts the user names, and a bus topic.
@@ -80,6 +85,7 @@ pub(crate) const HOOK: StaticManifest = StaticManifest {
             subscribe: &["alerts"],
         },
     ],
+    name: None,
 };
 
 /// A plugin that provides a service, for the plugins that need it.
@@ -88,6 +94,7 @@ pub(crate) const PROVIDER: StaticManifest = StaticManifest {
     version: "1.0.0",
     roles: &[Role::Compute],
     permissions: &[],
+    name: None,
 };
 
 pub(crate) const PROVIDES: StaticServices = StaticServices {
@@ -191,4 +198,5 @@ pub(crate) const NEEDS_PLUGIN: StaticManifest = StaticManifest {
     version: "1.0.0",
     roles: &[Role::Compute],
     permissions: &[],
+    name: None,
 };

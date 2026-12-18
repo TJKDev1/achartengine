@@ -54,6 +54,7 @@ fn services(kind: Kind) -> HostServices {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
+        name: None,
     };
     let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
     match kind {
@@ -365,6 +366,7 @@ fn net_palette_services() -> HostServices {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![perm.clone()],
+        name: None,
     };
     let backend: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<CannedNet>>::clone(&net);
     HostServices::new(Logs::new(), Grants::new(&manifest, &[perm]))
@@ -450,6 +452,7 @@ fn a_failed_open_closes_serve_streams_registered_during_init_palette() {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
+        name: None,
     };
     let host_services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]))
         .with_bus(bus.clone())
@@ -500,6 +503,7 @@ fn palette_logs_carry_the_step_time_during_update_and_none_during_open() {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: Vec::new(),
+        name: None,
     };
     let logs = Logs::new();
     let services = HostServices::new(logs.clone(), Grants::new(&manifest, &[])).for_palette();

@@ -28,6 +28,7 @@ Option 1. The section holds one MessagePack value:
 
 ```
 [abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]
+[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str]
 ```
 
 - `abi_version` is the [`ABI_VERSION`] the plugin was built for. The host refuses a plugin built
@@ -55,10 +56,18 @@ Option 1. The section holds one MessagePack value:
   | `files: pick` | `[7]` |
   | `bus: {publish: [topics], subscribe: [topics]}` | `[8, [topic: str, ...], [topic: str, ...]]` |
   | `user-hosts` | `[9]` |
+- `name` (optional 6th field, #444) is a short display name for people, such as `"Kraken"`. It is
+  1 to 64 UTF-8 bytes with no leading or trailing whitespace, no control, bidirectional control, or
+  invisible format characters (`U+00AD`, `U+200B`, `U+2060..=U+2065`, `U+FEFF`,
+  `U+E0000..=U+E007F`), no line or paragraph separators, and no joiners (`U+200C..=U+200D`) or
+  variation selectors (`U+FE00..=U+FE0F`) standing alone, leading the name, or following
+  whitespace. When a plugin leaves `name` out, the encoder writes the 5-field form and
+  `Manifest::display_name` falls back to `id`.
 
 A module with no `achart.manifest` section, or with two, isn't a plugin, and `read_manifest`
-refuses it. `compute_plugin!` and `sink_plugin!` take the id and the permissions, and fill in
-the rest.
+refuses it. The SDK's plugin macros (`compute_plugin!`, `sink_plugin!`, `tool_plugin!`,
+`series_plugin!`, `panel_plugin!` and `shell_plugin!`) take the id, an optional `name` and any
+permissions, and fill in the rest.
 
 ## Consequences
 
@@ -72,6 +81,8 @@ Writing the manifest at compile time means a `const` MessagePack encoder in `ach
 the `rmp` one, and a test that the decoder reads back what it writes. The same `const` code
 checks the manifest against the rules above, so a plugin that breaks them doesn't compile.
 
-The manifest's layout is part of the ABI: changing it changes `ABI_VERSION`.
+The manifest's layout is part of the ABI: changing it changes `ABI_VERSION` once the ABI is
+published. While pre-1.0 layout changes gather under ABI version 11 (DESIGN §6.5), the optional
+6th `name` field is additive and unnamed manifests keep their 5-field encoding.
 
 [`ABI_VERSION`]: https://github.com/TJKDev1/achartengine/blob/main/crates/achart-abi/src/message.rs

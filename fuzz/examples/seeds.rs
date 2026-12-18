@@ -1459,7 +1459,9 @@ fn manifests() -> Seeds {
         version: "0.1.0",
         roles: &[Role::Compute],
         permissions: &[],
+        name: None,
     };
+    const NAMED: StaticManifest = SMA.with_name("Simple Moving Average");
     const EVERY_PERMISSION: StaticManifest = StaticManifest {
         permissions: &[
             StaticPermission::Net(&["api.example.com", "ws.example.com"]),
@@ -1483,6 +1485,10 @@ fn manifests() -> Seeds {
         Ok(bytes) => bytes,
         Err(message) => panic!("{}", message),
     };
+    const NAMED_BYTES: [u8; NAMED.encoded_len()] = match NAMED.encode() {
+        Ok(bytes) => bytes,
+        Err(message) => panic!("{}", message),
+    };
     const EVERY_PERMISSION_BYTES: [u8; EVERY_PERMISSION.encoded_len()] =
         match EVERY_PERMISSION.encode() {
             Ok(bytes) => bytes,
@@ -1490,24 +1496,23 @@ fn manifests() -> Seeds {
         };
     vec![
         ("sma", SMA_BYTES.to_vec()),
+        ("named", NAMED_BYTES.to_vec()),
         ("every_permission", EVERY_PERMISSION_BYTES.to_vec()),
     ]
 }
 
 /// Minimal modules: the header, a type section, and the manifest in a custom section.
 fn modules(manifests: &Seeds) -> Seeds {
-    let names = ["sma", "every_permission"];
-    names
-        .into_iter()
-        .zip(manifests)
-        .map(|(name, (_, manifest))| {
+    manifests
+        .iter()
+        .map(|(name, manifest)| {
             let mut custom = leb128(SECTION.len());
             custom.extend_from_slice(SECTION.as_bytes());
             custom.extend_from_slice(manifest);
             let mut module = b"\0asm\x01\0\0\0".to_vec();
             module.extend(section(1, &[0]));
             module.extend(section(0, &custom));
-            (name, module)
+            (*name, module)
         })
         .collect()
 }

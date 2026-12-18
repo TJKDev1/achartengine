@@ -21,6 +21,7 @@ const SMA: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
+    name: None,
 };
 
 fn sma_bytes() -> Vec<u8> {
@@ -70,6 +71,7 @@ fn invalid(wasm: &[u8]) -> String {
 
 #[test]
 fn the_manifest_is_found_among_other_sections() {
+    const NAMED: StaticManifest = SMA.with_name("Simple Moving Average");
     let wasm = module(&[
         section(1, &[0x60, 0, 0]),
         custom("name", b"anything"),
@@ -83,7 +85,21 @@ fn the_manifest_is_found_among_other_sections() {
             version: "0.1.0".into(),
             roles: vec![Role::Compute],
             permissions: Vec::new(),
+            name: None,
         })
+    );
+    let named_bytes = NAMED.encode::<{ NAMED.encoded_len() }>().unwrap();
+    let named_wasm = module(&[custom("achart.manifest", &named_bytes)]);
+    let named = read_manifest(&named_wasm).unwrap();
+    assert_eq!(
+        named.name.as_deref(),
+        Some("Simple Moving Average"),
+        "declared display name"
+    );
+    assert_eq!(
+        named.display_name(),
+        "Simple Moving Average",
+        "display_name reads back"
     );
 }
 
@@ -124,6 +140,7 @@ fn with_section_replaces_the_manifest_and_keeps_the_rest() {
         version: "0.2.0",
         roles: &[Role::Compute],
         permissions: &[],
+        name: None,
     };
     let next = NEXT.encode::<{ NEXT.encoded_len() }>().unwrap();
     let wasm = module(&[

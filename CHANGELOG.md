@@ -12,6 +12,18 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **abi, sdk:** manifests may carry an optional short display name as a 6th field in
+  `achart.manifest` (`[abi_version, id, version, roles, permissions, name: str]`), while unnamed
+  manifests keep the 5-field encoding under ABI version 11 (#444, ADR 0012). `Manifest` gains
+  `name: Option<String>` and `display_name(&self) -> &str` (falling back to `id`), `StaticManifest`
+  gains `name: Option<&'static str>` and `with_name`, and `achart_abi::manifest` exports
+  `MAX_NAME_LEN` (64 UTF-8 bytes) and `valid_name` (rejecting empty strings, leading or trailing
+  whitespace, control characters, line or paragraph separators, bidirectional control and invisible
+  format characters, and bare or whitespace-following joiners and variation selectors identically
+  at compile time and decode time). `compute_plugin!`, `sink_plugin!`, `tool_plugin!`,
+  `series_plugin!`, `panel_plugin!` and `shell_plugin!` accept an optional `name = "..."` clause
+  after `id`. Struct literals building `Manifest` or `StaticManifest` need the new `name` field.
+
 - **host:** `LogLine` gains `step: Option<Timestamp>`, carrying the time of the step the plugin
   wrote the line in (`Context::now`, or the time passed to `PluginCatalog::update` /
   `PluginPalette::update`), and `None` when written outside a step such as during Init,

@@ -106,7 +106,7 @@
 //!
 //! | Value | Encoding |
 //! |-------|----------|
-//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel, `5` shell; a shell lists no permissions |
+//! | Manifest, in the `achart.manifest` section | `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...]]` or `[abi_version, id: str, version: str, roles: [role, ...], permissions: [permission, ...], name: str]`; role `0` compute, `1` sink, `2` tool, `3` series, `4` panel, `5` shell; a shell lists no permissions |
 //! | Settings schema, in the `achart.settings` section | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]`, which [`settings_schema`] describes |
 //! | Services, in the `achart.services` section | `[provides: [[name: str, version: str], ...], needs: [[name: str, range: str], ...]]`, which [`services`] describes |
 //! | Commands, in the `achart.commands` section | `[commands: [[id: str, title: str] or [id: str, title: str, meta], ...], keybindings: [[chord, command: str], ...], menu: [[context, command: str], ...]]`, which [`commands`] describes |
