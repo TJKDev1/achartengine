@@ -49,6 +49,7 @@ mod run;
 mod saved;
 mod series;
 mod table;
+mod unbuilt;
 mod wiring;
 
 pub use error::{ConnectError, ReplaceError, ReplayError, RestartError, RunError, UndoError};
@@ -2145,3 +2146,6 @@ mod update_again_tests;
 
 #[cfg(test)]
 mod label_tests;
+
+#[cfg(test)]
+mod unbuilt_tests;

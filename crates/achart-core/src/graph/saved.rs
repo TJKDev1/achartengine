@@ -1045,11 +1045,15 @@ impl SavedGraph {
     /// as one of an unbuilt node's, set since the load, wins.
     ///
     /// A connection comes back only if both its nodes are in the saved graph and nothing else
-    /// feeds its input by now. One the graph refused between two built nodes stays out: the
+    /// feeds its input by now. Connections touching an unbuilt node come back, and so does a
+    /// [`ConnectError::Mismatch`] connection between two built nodes whose source is downstream
+    /// of a kept unbuilt node along forward edges (whose derived output schema depended on the
+    /// missing node). Any other connection refused between two built nodes stays out: the
     /// installed plugins say it can't be made, and the app learns of it from
     /// [`Loaded::unconnected`]. The connections end up in order of their input ports, as
     /// [`save`](Graph::save) gives them.
     pub fn keep_unbuilt(&mut self, unbuilt: &[Unbuilt], unconnected: &[Unconnected]) {
+        let mut kept_unbuilt = BTreeSet::new();
         for Unbuilt {
             node: saved_node,
             owner,
@@ -1079,21 +1083,60 @@ impl SavedGraph {
             {
                 self.nodes.insert(at, saved_node.clone());
             }
+            kept_unbuilt.insert(saved_node.id);
         }
-        let is_unbuilt = |id: NodeId| unbuilt.iter().any(|u| u.node.id == id);
-        for &Unconnected { connection, .. } in unconnected {
-            let touches_unbuilt =
-                is_unbuilt(connection.from.node) || is_unbuilt(connection.to.node);
+        let affected = self.forward_downstream(&kept_unbuilt, unconnected);
+        for Unconnected { connection, error } in unconnected {
+            let connection = *connection;
+            let touches_unbuilt = kept_unbuilt.contains(&connection.from.node)
+                || kept_unbuilt.contains(&connection.to.node);
+            let derived_from_unbuilt = matches!(error, ConnectError::Mismatch { .. })
+                && affected.contains(&connection.from.node);
             let input_taken = self
                 .connections
                 .iter()
                 .any(|saved| saved.to == connection.to);
-            if touches_unbuilt && !input_taken && self.both_nodes_saved(connection) {
+            if (touches_unbuilt || derived_from_unbuilt)
+                && !input_taken
+                && self.both_nodes_saved(connection)
+            {
                 self.connections.push(connection);
             }
         }
         // In the order `save` gives them, so a graph saved and loaded saves the same.
         self.connections.sort_by_key(|connection| connection.to);
+    }
+
+    /// Nodes reachable from `seeds` along forward connections in `self` and `unconnected` whose
+    /// endpoints are saved. Feedback edges carry declared schemas, so they don't propagate
+    /// derived-schema mismatches.
+    fn forward_downstream(
+        &self,
+        seeds: &BTreeSet<NodeId>,
+        unconnected: &[Unconnected],
+    ) -> BTreeSet<NodeId> {
+        let mut affected = seeds.clone();
+        let mut pending: Vec<NodeId> = seeds.iter().copied().collect();
+        while let Some(from) = pending.pop() {
+            let edges = self.connections.iter().copied().chain(
+                unconnected
+                    .iter()
+                    .map(|wire| wire.connection)
+                    .filter(|wire| !self.connections.iter().any(|saved| saved.to == wire.to)),
+            );
+            for connection in edges {
+                let is_saved_forward = connection.edge == Edge::Forward
+                    && connection.from.node == from
+                    && self.both_nodes_saved(connection);
+                if !is_saved_forward {
+                    continue;
+                }
+                if affected.insert(connection.to.node) {
+                    pending.push(connection.to.node);
+                }
+            }
+        }
+        affected
     }
 
     /// The settings layers scoped to `node`, by key.

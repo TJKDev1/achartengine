@@ -22,10 +22,11 @@ use crate::DesktopError;
 pub(super) enum SeriesKind {
     /// A native series, made fresh for each series of the kind.
     Native(fn() -> Box<dyn Series>),
-    /// A series plugin's compiled module and its settings schema, if it declares one,
+    /// A series plugin's compiled module, display name and settings schema, if it declares one,
     /// instantiated for each series of the kind.
     Plugin {
         module: <WasmtimeRuntime as Runtime>::Module,
+        display_name: String,
         schema: Option<SettingsSchema>,
     },
 }
@@ -37,6 +38,22 @@ impl SeriesKind {
         match self {
             Self::Native(_) => None,
             Self::Plugin { schema, .. } => schema.as_ref(),
+        }
+    }
+
+    /// Whether this kind is a loaded series plugin rather than a native series.
+    pub(super) fn is_plugin(&self) -> bool {
+        match self {
+            Self::Native(_) => false,
+            Self::Plugin { .. } => true,
+        }
+    }
+
+    /// The series plugin's display name, or `None` for a native series.
+    pub(super) fn display_name(&self) -> Option<&str> {
+        match self {
+            Self::Native(_) => None,
+            Self::Plugin { display_name, .. } => Some(display_name.as_str()),
         }
     }
 }
@@ -65,8 +82,18 @@ impl Host {
         }
         let schema = read_settings_schema(wasm)?;
         let module = self.runtime.load(wasm)?;
-        self.series_kinds
-            .insert(manifest.id.clone(), SeriesKind::Plugin { module, schema });
+        let display_name = manifest.display_name().to_owned();
+        self.series_kinds.insert(
+            manifest.id.clone(),
+            SeriesKind::Plugin {
+                module,
+                display_name,
+                schema,
+            },
+        );
+        // Any series of this kind left unknown from an earlier open or undo starts on the next
+        // frame now that the plugin is loaded.
+        self.series.drop_kind(&manifest.id);
         Ok(manifest.id)
     }
 

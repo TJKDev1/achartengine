@@ -114,12 +114,27 @@ impl error::Error for WorkspaceError {
     }
 }
 
-/// What the latest open read but didn't run, which each save puts back: the nodes and
-/// connections it left out of the graph (ADR 0035).
+/// What isn't running in the graph and is put back on each save: the nodes and connections the
+/// latest open left out (ADR 0035) or an undo of an unloaded plugin's removal kept unbuilt
+/// (ADR 0074).
 #[derive(Debug, Default)]
 pub(crate) struct LeftOut {
     unbuilt: Vec<Unbuilt>,
     unconnected: Vec<Unconnected>,
+}
+
+impl LeftOut {
+    pub(crate) fn unbuilt(&self) -> &[Unbuilt] {
+        &self.unbuilt
+    }
+
+    pub(crate) fn unconnected(&self) -> &[Unconnected] {
+        &self.unconnected
+    }
+
+    pub(crate) fn parts_mut(&mut self) -> (&mut Vec<Unbuilt>, &mut Vec<Unconnected>) {
+        (&mut self.unbuilt, &mut self.unconnected)
+    }
 }
 
 impl Host {
@@ -207,8 +222,10 @@ impl Host {
     /// missing.
     ///
     /// `workspace.json` gets the graph's nodes, connections, drawings, windows, charts, owners,
-    /// series, settings layers and undo history, with the nodes and connections the latest
-    /// [open](Self::open_workspace) couldn't load, `windows`, as
+    /// series, settings layers and undo history, with the nodes and connections kept out of the
+    /// graph — those the latest [open](Self::open_workspace) couldn't load and those
+    /// [`Host::undo`] put in [`unbuilt_nodes`](Self::unbuilt_nodes) /
+    /// [`unconnected`](Self::unconnected) after [`Host::unload_plugin`] — `windows`, as
     /// [`Windows::saved`](crate::Windows::saved) gives them, and the session's saved shell states
     /// ([`Host::shell_states`]).
     /// Each window's panels are the nodes the graph's owners put in it now, whatever `windows`

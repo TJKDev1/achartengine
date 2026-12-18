@@ -276,6 +276,18 @@ impl SeriesInstances {
         self.budget = budget;
     }
 
+    /// Drops the running instance of every series whose kind is `kind`, without changing the
+    /// graph.
+    ///
+    /// A host calls this when it unloads or reloads a series plugin so instances from the old
+    /// module are dropped immediately and any series of `kind` left in the graph starts from
+    /// [`SeriesKinds`] again on the next [`before_frame`](Self::before_frame).
+    pub fn drop_kind(&mut self, kind: &str) {
+        self.running
+            .entries
+            .retain(|(_, running)| running.kind != kind);
+    }
+
     /// Gets the series ready for a frame that shows `charts`, before any chart draws.
     ///
     /// It starts an instance from `kinds` for each series the graph added or gave another kind,

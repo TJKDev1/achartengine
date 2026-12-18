@@ -1027,6 +1027,31 @@ impl core::marker::Unpin for achart_desktop::TrustMarkError
 impl core::marker::UnsafeUnpin for achart_desktop::TrustMarkError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TrustMarkError
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TrustMarkError
+pub enum achart_desktop::UnloadError
+pub achart_desktop::UnloadError::InRepair
+pub achart_desktop::UnloadError::Needed(alloc::vec::Vec<achart_host::service_registry::Dependent>)
+pub achart_desktop::UnloadError::NotLoaded(alloc::string::String)
+pub achart_desktop::UnloadError::RunningShell(alloc::string::String)
+impl core::clone::Clone for achart_desktop::UnloadError
+pub fn achart_desktop::UnloadError::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::UnloadError
+impl core::cmp::PartialEq for achart_desktop::UnloadError
+pub fn achart_desktop::UnloadError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::UnloadError
+impl core::fmt::Debug for achart_desktop::UnloadError
+pub fn achart_desktop::UnloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::UnloadError
+pub fn achart_desktop::UnloadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::UnloadError
+impl core::marker::Forget for achart_desktop::UnloadError
+impl core::marker::Freeze for achart_desktop::UnloadError
+impl core::marker::Move for achart_desktop::UnloadError
+impl core::marker::Send for achart_desktop::UnloadError
+impl core::marker::Sync for achart_desktop::UnloadError
+impl core::marker::Unpin for achart_desktop::UnloadError
+impl core::marker::UnsafeUnpin for achart_desktop::UnloadError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::UnloadError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::UnloadError
 pub enum achart_desktop::Variant
 pub achart_desktop::Variant::All
 pub achart_desktop::Variant::Both
@@ -1772,6 +1797,10 @@ pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalSte
 pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_core::graph::error::RestartError>
 pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
+impl achart_desktop::Host
+pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
+pub fn achart_desktop::Host::unconnected(&self) -> &[achart_core::graph::saved::Unconnected]
+pub fn achart_desktop::Host::unload_plugin(&mut self, &str) -> core::result::Result<achart_desktop::Unloaded, achart_desktop::UnloadError>
 impl core::fmt::Debug for achart_desktop::Host
 pub fn achart_desktop::Host::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Host
@@ -2635,6 +2664,29 @@ impl core::marker::Unpin for achart_desktop::TrustMark
 impl core::marker::UnsafeUnpin for achart_desktop::TrustMark
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TrustMark
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TrustMark
+pub struct achart_desktop::Unloaded
+pub achart_desktop::Unloaded::nodes: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Unloaded::rerouted: alloc::vec::Vec<achart_host::service_registry::Dependent>
+pub achart_desktop::Unloaded::series: alloc::vec::Vec<achart_core::series::SeriesId>
+impl core::clone::Clone for achart_desktop::Unloaded
+pub fn achart_desktop::Unloaded::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Unloaded
+impl core::cmp::PartialEq for achart_desktop::Unloaded
+pub fn achart_desktop::Unloaded::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::Unloaded
+pub fn achart_desktop::Unloaded::default() -> Self
+impl core::fmt::Debug for achart_desktop::Unloaded
+pub fn achart_desktop::Unloaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Unloaded
+impl core::marker::Forget for achart_desktop::Unloaded
+impl core::marker::Freeze for achart_desktop::Unloaded
+impl core::marker::Move for achart_desktop::Unloaded
+impl core::marker::Send for achart_desktop::Unloaded
+impl core::marker::Sync for achart_desktop::Unloaded
+impl core::marker::Unpin for achart_desktop::Unloaded
+impl core::marker::UnsafeUnpin for achart_desktop::Unloaded
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Unloaded
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Unloaded
 pub struct achart_desktop::WindowIcon
 impl achart_desktop::WindowIcon
 pub fn achart_desktop::WindowIcon::from_rgba(alloc::vec::Vec<u8>, u32, u32) -> core::result::Result<Self, achart_desktop::DesktopError>

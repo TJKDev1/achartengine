@@ -2127,6 +2127,7 @@ impl achart_core::Graph
 pub fn achart_core::Graph::begin_repair(&mut self) -> core::result::Result<(), achart_core::RepairError>
 pub fn achart_core::Graph::end_repair(&mut self) -> achart_core::Repaired
 pub fn achart_core::Graph::end_repair_with(&mut self, impl core::ops::function::FnMut(&[achart_core::SavedEdit]) -> bool) -> achart_core::Repaired
+pub fn achart_core::Graph::in_repair(&self) -> bool
 impl achart_core::Graph
 pub fn achart_core::Graph::check_history(&mut self, &dyn achart_core::NodeFactory) -> core::option::Option<achart_core::HistoryDropped>
 pub fn achart_core::Graph::load(&achart_core::SavedGraph, &mut dyn achart_core::NodeFactory) -> core::result::Result<achart_core::Loaded, achart_core::LoadError>
@@ -2140,6 +2141,9 @@ pub fn achart_core::Graph::set_layer(&mut self, alloc::vec::Vec<u8>, achart_core
 impl achart_core::Graph
 pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
 pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<achart_core::Connection>
+impl achart_core::Graph
+pub fn achart_core::Graph::redo_keeping_unbuilt(&mut self, &mut dyn achart_core::NodeFactory, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+pub fn achart_core::Graph::undo_keeping_unbuilt(&mut self, &mut dyn achart_core::NodeFactory, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self
 impl core::fmt::Debug for achart_core::Graph
