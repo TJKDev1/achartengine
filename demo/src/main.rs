@@ -49,8 +49,8 @@ use achart_core::{AxisId, NodeId, PaneId, Placement, Series, Timestamp};
 use achart_desktop::{
     APPEARANCE, Appearance, Beside, ChartWindow, CommandRef, CommandRun, Cursor, Decision,
     DesktopError, DialogId, FileStorage, FolderAnswer, FolderPurpose, FolderRequest, FormContext,
-    FormEdit, Host, Keymap, LayerTarget, ModeSetting, MultiWindowApp, NewChart, PLUGINS_FOLDER,
-    PermissionPrompt, PhysicalSize, PluginFile, PluginFolder, Preferences, SavedWindow,
+    FormEdit, Host, Keymap, LayerTarget, LogicalSize, ModeSetting, MultiWindowApp, NewChart,
+    PLUGINS_FOLDER, PermissionPrompt, PluginFile, PluginFolder, Preferences, SavedWindow,
     SettingsScreen, ShellEffect, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
     ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows,
     chord_from_text, monotonic_clock, run_windows, target_label,
@@ -980,7 +980,7 @@ impl MultiWindowApp for Demo {
         host: &mut Host,
         window: WindowKey,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<bool, DesktopError> {
         // The prompt covers every window and takes their events while it's open, so the charts
         // can't be used around it.
@@ -1066,7 +1066,7 @@ impl MultiWindowApp for Demo {
         &mut self,
         host: &mut Host,
         window: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         let mut commands = self.windows.draw_window(host, window, size, &self.theme)?;
         for problem in host.series_mut().take_problems() {

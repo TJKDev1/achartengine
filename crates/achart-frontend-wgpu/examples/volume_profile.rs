@@ -17,7 +17,7 @@ use achart_sources::RandomWalk;
 use achart_transforms::VolumeProfile;
 use achart_view::{LinearScale, Span, TimeScale, XScale};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
@@ -95,7 +95,7 @@ impl Chart {
     /// bottom, and the profile's longest bar reaches [`PROFILE_WIDTH`] of the way in from the
     /// right. A window too small for the margins, or a profile with no volume, gets an empty
     /// list.
-    fn draw_list(&self, size: PhysicalSize<u32>) -> Result<Vec<Command>, Failure> {
+    fn draw_list(&self, size: LogicalSize<u32>) -> Result<Vec<Command>, Failure> {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
             return Ok(Vec::new());
@@ -202,18 +202,23 @@ impl App {
         let attributes = Window::default_attributes().with_title("AChartEngine volume profile");
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
-        let renderer = WindowRenderer::new(
+        let mut renderer = WindowRenderer::new(
             event_loop.owned_display_handle(),
             Arc::clone(&window),
             size.width,
             size.height,
         )?;
+        renderer.set_scale_factor(window.scale_factor());
         Ok(Shown { window, renderer })
     }
 
     fn redraw(&mut self) -> Result<(), Failure> {
         if let Some(shown) = &mut self.shown {
-            let commands = self.chart.draw_list(shown.window.inner_size())?;
+            let size = shown
+                .window
+                .inner_size()
+                .to_logical(shown.renderer.scale_factor());
+            let commands = self.chart.draw_list(size)?;
             shown.renderer.draw(&Theme::default(), &commands)?;
         }
         Ok(())
@@ -246,6 +251,12 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => {
                 if let Some(shown) = &mut self.shown {
                     shown.renderer.resize(size.width, size.height);
+                    shown.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(shown) = &mut self.shown {
+                    shown.renderer.set_scale_factor(scale_factor);
                     shown.window.request_redraw();
                 }
             }

@@ -25,7 +25,7 @@ use achart_draw::theme::{Layer, Mode, Theme};
 use achart_draw::{Command, Point, Rect};
 use achart_host::{Invocation, InvokeError, ShellCallError};
 use achart_view::{Area, ChartLayoutError};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 pub(crate) use actions::act_shell_call;
 pub use actions::{ShellEffect, place_palette};
@@ -314,7 +314,7 @@ impl ChartWindow {
 
     /// The window's content area and title-bar area in a window of `size`: the title-bar area
     /// the host gives the shell, if any, and the rest of the window below it.
-    fn frame(&self, size: PhysicalSize<u32>) -> Frame {
+    fn frame(&self, size: LogicalSize<u32>) -> Frame {
         let (width, height) = (pixels(size.width), pixels(size.height));
         let title_bar = self.panel_state.shell.title_bar;
         let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).clamp(0.0, height));
@@ -712,7 +712,7 @@ impl Windows {
         &mut self,
         host: &mut Host,
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         theme: &Theme,
     ) -> Result<Vec<Command>, DesktopError> {
         host.record_shell_theme(theme);
@@ -779,7 +779,7 @@ impl Windows {
         &mut self,
         host: &mut Host,
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         theme: &Theme,
     ) -> Result<Vec<Command>, DesktopError> {
         let prepared = {
@@ -816,7 +816,7 @@ impl Windows {
     /// list changed, and keeps them. A window that nothing else has the keyboard of gives it to
     /// the shell first. Without a running shell, or once the View fails it, the window forgets
     /// what it kept of the shell.
-    fn arrange(&mut self, host: &mut Host, key: WindowKey, size: PhysicalSize<u32>, app: &Theme) {
+    fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
         let Some(window) = self.open.get_mut(&key) else {
@@ -884,7 +884,7 @@ fn window_view(
     window: &ChartWindow,
     host: &mut Host,
     key: WindowKey,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> WindowView {
     let frame = window.frame(size);
     let panels = window

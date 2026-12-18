@@ -11,12 +11,12 @@ use super::{
     Answer, Answered, CANCEL_BUTTON, CONFIRM_BUTTON, Confirm, ConfirmId, ConfirmStyle, DialogError,
     DialogPart, DialogResponse, Dialogs, MAX_WIDTH, OK_BUTTON, SLACK,
 };
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::trust::Screen;
 use crate::trust::tests::{Halves, all_tokens, center_of, measure, texts};
 
-fn window() -> PhysicalSize<u32> {
-    PhysicalSize::new(800, 600)
+fn window() -> LogicalSize<u32> {
+    LogicalSize::new(800, 600)
 }
 
 fn confirm(style: ConfirmStyle) -> Confirm {
@@ -82,7 +82,7 @@ fn click(dialogs: &mut Dialogs, id: ControlId) -> DialogResponse {
 fn click_with(
     dialogs: &mut Dialogs,
     theme: &Theme,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     measurer: &dyn achart_draw::text::Measure,
     id: ControlId,
 ) -> DialogResponse {
@@ -556,7 +556,7 @@ fn a_narrow_window_narrows_the_dialog_and_wraps_its_text() {
     dialogs
         .message(format!("{} {}", chars(30), chars(30)))
         .expect("queued");
-    let size = PhysicalSize::new(300, 600);
+    let size = LogicalSize::new(300, 600);
     let screen = dialogs.draw(&Theme::default(), size, measure());
     let margin = Theme::default().length(LengthToken::LargeSpace);
     let card = *filled(&screen, ColorToken::Surface3)
@@ -1304,7 +1304,7 @@ fn large_text_scale_stacks_overflowing_buttons_and_stays_clickable() {
         .expect("queued");
     assert!(
         asymmetric
-            .draw(&Theme::default(), PhysicalSize::new(260, 600), measure())
+            .draw(&Theme::default(), LogicalSize::new(260, 600), measure())
             .controls
             .is_empty(),
         "a single button wider than the card still overflows"
@@ -1320,7 +1320,7 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
     let theme = Theme::default();
     let margin = theme.length(LengthToken::LargeSpace);
     let note_text = "Make the window larger to see this";
-    let screen = dialogs.draw(&theme, PhysicalSize::new(800, 60), &Halves);
+    let screen = dialogs.draw(&theme, LogicalSize::new(800, 60), &Halves);
     assert!(screen.controls.is_empty(), "no buttons in a tiny window");
     assert_eq!(texts(&screen), [note_text]);
     assert_eq!(filled(&screen, ColorToken::Scrim).len(), 1);
@@ -1339,7 +1339,7 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
     assert!(origin.y >= card.y && origin.y <= card.y + card.height);
 
     // Shorter than note + margins: card clamps to window height and note centres inside card.
-    let shorter = dialogs.draw(&theme, PhysicalSize::new(800, 20), &Halves);
+    let shorter = dialogs.draw(&theme, LogicalSize::new(800, 20), &Halves);
     let short_card = Rect {
         x: 0.0,
         y: 0.0,
@@ -1352,12 +1352,12 @@ fn a_window_too_small_shows_a_readable_note_on_surface3() {
     assert!(short_origin.y >= short_card.y && short_origin.y <= short_card.y + short_card.height);
 
     // Shorter than a single line: top clamps at 0 instead of going negative.
-    let tiny = dialogs.draw(&theme, PhysicalSize::new(800, 8), &Halves);
+    let tiny = dialogs.draw(&theme, LogicalSize::new(800, 8), &Halves);
     let tiny_origin = *text_origins(&tiny, note_text).first().expect("note");
     assert!((tiny_origin.y - 9.0).abs() < 0.01, "{tiny_origin:?}");
     assert!(
         dialogs
-            .draw(&theme, PhysicalSize::new(0, 0), &Halves)
+            .draw(&theme, LogicalSize::new(0, 0), &Halves)
             .controls
             .is_empty(),
         "zero-size window"
@@ -1371,7 +1371,7 @@ fn only_escape_answers_in_a_window_too_small_and_tab_leaves_focus_alone() {
         .confirm(confirm(ConfirmStyle::Destructive))
         .expect("queued");
     let theme = Theme::default();
-    let small = PhysicalSize::new(800, 60);
+    let small = LogicalSize::new(800, 60);
     for input in [
         key(NamedKey::Enter),
         key(NamedKey::Space),
@@ -1411,9 +1411,9 @@ fn exact_height_and_button_width_fit_and_one_pixel_less_is_too_small() {
     dialogs.message("Hi").expect("queued");
     // With Halves: card height is 12 (text) + 8 (gap) + 20 (OK) + 32 (padding) = 72 px.
     // Needed window height is 72 + 2 * 16 = 104 px.
-    let fit_height = dialogs.draw(&theme, PhysicalSize::new(400, 104), &Halves);
+    let fit_height = dialogs.draw(&theme, LogicalSize::new(400, 104), &Halves);
     assert_eq!(controls(&fit_height), [OK_BUTTON], "exact height fits");
-    let too_short = dialogs.draw(&theme, PhysicalSize::new(400, 103), &Halves);
+    let too_short = dialogs.draw(&theme, LogicalSize::new(400, 103), &Halves);
     assert!(too_short.controls.is_empty(), "a pixel shorter overflows");
 
     // Wide buttons stack to fit a medium-narrow window, and overflow when even one won't fit.
@@ -1427,12 +1427,12 @@ fn exact_height_and_button_width_fit_and_one_pixel_less_is_too_small() {
     })
     .expect("queued");
     assert_eq!(
-        controls(&wide.draw(&theme, PhysicalSize::new(260, 600), measure())).len(),
+        controls(&wide.draw(&theme, LogicalSize::new(260, 600), measure())).len(),
         2,
         "260 px window stacks both 24-x buttons"
     );
     assert!(
-        wide.draw(&theme, PhysicalSize::new(180, 600), measure())
+        wide.draw(&theme, LogicalSize::new(180, 600), measure())
             .controls
             .is_empty(),
         "single button wider than 180 px window overflows"
@@ -1461,7 +1461,7 @@ fn exact_height_and_button_width_fit_and_one_pixel_less_is_too_small() {
     assert!(over.overflows, "past width + SLACK overflows");
 
     // Window width smaller than 4 * margin clamps inner width to 0 and overflows cleanly.
-    let tiny = dialogs.draw(&theme, PhysicalSize::new(40, 200), &Halves);
+    let tiny = dialogs.draw(&theme, LogicalSize::new(40, 200), &Halves);
     assert!(
         tiny.controls.is_empty(),
         "narrower than margins + padding ({margin})"

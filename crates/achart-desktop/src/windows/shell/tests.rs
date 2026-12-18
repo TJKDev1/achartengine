@@ -16,7 +16,7 @@ use achart_host::{
     Chord, ChordKey, Commands, InvokeError, PluginError, ShellFailure, read_manifest,
 };
 use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::{Arranged, Frame, Target, is_paste, is_paste_on, node_number, window_view};
 use crate::host::tests::{host, no_settings, wasm};
@@ -27,7 +27,7 @@ use crate::{
     PlacedPanel, Routed, ThemeFiles, ThemeOptions, ThemeStack, WindowError, WindowKey, Windows,
 };
 
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(800, 400);
+const SIZE: LogicalSize<u32> = LogicalSize::new(800, 400);
 
 /// The id of the test shell (`achart-test-plugin-shell`).
 const SHELL: &str = "test.shell";
@@ -432,7 +432,7 @@ fn the_shell_is_asked_for_a_view_only_when_something_changed() {
     app.host.fonts_changed();
     app.draw(key);
     assert_eq!(app.host.shell_views(), 3, "a Theme asks again");
-    let resized = PhysicalSize::new(700, 400);
+    let resized = LogicalSize::new(700, 400);
     app.windows
         .draw_window(&mut app.host, key, resized, &app.theme)
         .unwrap();
@@ -1244,7 +1244,7 @@ fn a_press_in_a_popover_over_the_shell_goes_to_its_panel() {
     let gap = app.theme.length(LengthToken::MediumSpace);
     // Just tall enough for the panel's button, so its menu hangs out of the window.
     let height = f64::from(2.0 * bar + 2.0 * gap + 20.0);
-    let short = PhysicalSize::new(800, (1..400).find(|&h| f64::from(h) >= height).unwrap());
+    let short = LogicalSize::new(800, (1..400).find(|&h| f64::from(h) >= height).unwrap());
     let draw = |app: &mut App| {
         app.windows
             .draw_window(&mut app.host, key, short, &app.theme)

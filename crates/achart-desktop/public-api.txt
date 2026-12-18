@@ -6,12 +6,12 @@ pub use achart_desktop::History
 pub use achart_desktop::HistoryEntry
 pub use achart_desktop::HistoryError
 pub use achart_desktop::HistoryWarning
+pub use achart_desktop::LogicalSize
 pub use achart_desktop::MAX_HISTORY_ENTRIES
 pub use achart_desktop::MAX_WINDOW_KEY
 pub use achart_desktop::MODULE_CACHE_BYTES
 pub use achart_desktop::ModuleCompiler
 pub use achart_desktop::PaletteRow
-pub use achart_desktop::PhysicalSize
 pub use achart_desktop::ReadWarning
 pub use achart_desktop::RowId
 pub use achart_desktop::SavedTheme
@@ -1485,8 +1485,8 @@ pub const achart_desktop::Dialogs::MAX_QUEUED: usize
 pub const achart_desktop::Dialogs::MAX_SHOWN: usize
 pub const achart_desktop::Dialogs::MAX_TEXT: usize
 pub fn achart_desktop::Dialogs::confirm(&mut self, achart_desktop::Confirm) -> core::result::Result<achart_desktop::ConfirmId, achart_desktop::DialogError>
-pub fn achart_desktop::Dialogs::draw(&self, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
-pub fn achart_desktop::Dialogs::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::DialogResponse
+pub fn achart_desktop::Dialogs::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
+pub fn achart_desktop::Dialogs::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::DialogResponse
 pub fn achart_desktop::Dialogs::is_open(&self) -> bool
 pub fn achart_desktop::Dialogs::message(&mut self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<(), achart_desktop::DialogError>
 pub fn achart_desktop::Dialogs::new() -> Self
@@ -1714,6 +1714,8 @@ pub fn achart_desktop::Host::measurer(&self) -> &dyn achart_draw::text::Measure
 pub fn achart_desktop::Host::meter(&self, achart_core::graph::NodeId) -> core::option::Option<achart_host::meter::Meter>
 pub fn achart_desktop::Host::panel_failed(&self, achart_core::graph::NodeId) -> bool
 pub fn achart_desktop::Host::panel_title(&self, achart_core::graph::NodeId) -> core::option::Option<&str>
+pub fn achart_desktop::Host::set_scale_factor(&self, f64)
+pub fn achart_desktop::Host::use_scale_factor(&self, f64)
 pub fn achart_desktop::Host::watch_views(&mut self)
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
@@ -2100,8 +2102,8 @@ pub fn achart_desktop::PermissionPrompt::back(&mut self)
 pub fn achart_desktop::PermissionPrompt::choose(&mut self, usize, achart_desktop::Choice) -> bool
 pub fn achart_desktop::PermissionPrompt::confirm_live(&mut self)
 pub fn achart_desktop::PermissionPrompt::decision(&self) -> core::option::Option<&achart_desktop::Decision>
-pub fn achart_desktop::PermissionPrompt::draw(&self, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
-pub fn achart_desktop::PermissionPrompt::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> bool
+pub fn achart_desktop::PermissionPrompt::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
+pub fn achart_desktop::PermissionPrompt::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> bool
 pub fn achart_desktop::PermissionPrompt::install(&achart_desktop::PluginFile, achart_desktop::Replaces, core::option::Option<&achart_desktop::Approval>) -> Self
 pub fn achart_desktop::PermissionPrompt::items(&self) -> &[achart_desktop::PromptItem]
 pub fn achart_desktop::PermissionPrompt::paper_only(&mut self)
@@ -2246,8 +2248,8 @@ pub struct achart_desktop::PluginManager
 impl achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::cancel(&mut self)
 pub fn achart_desktop::PluginManager::confirm_removal(&mut self, &str, &[achart_host::service_registry::Dependent])
-pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
-pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
+pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
+pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
 pub fn achart_desktop::PluginManager::new(&[achart_desktop::Listed]) -> Self
 pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRow]
 pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
@@ -2420,7 +2422,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::SettingsPage<'
 pub struct achart_desktop::SettingsScreen
 impl achart_desktop::SettingsScreen
 pub fn achart_desktop::SettingsScreen::advanced(&self) -> bool
-pub fn achart_desktop::SettingsScreen::draw(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, dpi::PhysicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
+pub fn achart_desktop::SettingsScreen::draw(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::FormFrame
 pub fn achart_desktop::SettingsScreen::input(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::Input, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
 pub fn achart_desktop::SettingsScreen::new() -> Self
 pub fn achart_desktop::SettingsScreen::text(&mut self, &achart_desktop::FormContext<'_>, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, &dyn achart_draw::text::Measure) -> achart_desktop::FormResponse
@@ -2697,10 +2699,10 @@ pub struct achart_desktop::Windows
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::close(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::close_chart(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
-pub fn achart_desktop::Windows::draw(&mut self, &achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
-pub fn achart_desktop::Windows::draw_measured(&mut self, (&achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances), achart_desktop::WindowKey, dpi::PhysicalSize<u32>, (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::draw(&mut self, &achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances, achart_desktop::WindowKey, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::draw_measured(&mut self, (&achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances), achart_desktop::WindowKey, dpi::LogicalSize<u32>, (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::focused(&self) -> core::option::Option<achart_desktop::WindowKey>
-pub fn achart_desktop::Windows::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<achart_desktop::Routed, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<achart_desktop::Routed, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::keys(&self) -> alloc::vec::Vec<achart_desktop::WindowKey>
 pub fn achart_desktop::Windows::move_chart(&mut self, &mut achart_desktop::Host, achart_core::chart::ChartId, achart_desktop::WindowKey, achart_view::layout::Beside) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::move_panel(&mut self, &mut achart_desktop::Host, achart_core::graph::NodeId, achart_desktop::WindowKey) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
@@ -2728,7 +2730,7 @@ pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::close_panel(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::graph::NodeId) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor
-pub fn achart_desktop::Windows::draw_panels(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>, &achart_draw::theme::Theme) -> alloc::vec::Vec<achart_draw::Command>
+pub fn achart_desktop::Windows::draw_panels(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>, &achart_draw::theme::Theme) -> alloc::vec::Vec<achart_draw::Command>
 pub fn achart_desktop::Windows::focus_panel(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, core::option::Option<achart_core::graph::NodeId>) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::open_panel(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::open_panel_window(&mut self, &mut achart_desktop::Host, &str, alloc::vec::Vec<u8>) -> core::result::Result<(achart_desktop::WindowKey, achart_core::graph::NodeId), achart_desktop::DesktopError>
@@ -2738,7 +2740,7 @@ pub fn achart_desktop::Windows::text(&mut self, &mut achart_desktop::Host, achar
 pub fn achart_desktop::Windows::text_area(&self, &achart_desktop::Host, achart_desktop::WindowKey) -> core::option::Option<achart_abi::panel::TextArea>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::context_press(&self, achart_desktop::WindowKey) -> core::option::Option<achart_desktop::ContextPress>
-pub fn achart_desktop::Windows::draw_window(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>, &achart_draw::theme::Theme) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::draw_window(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>, &achart_draw::theme::Theme) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::follow_shell(&mut self, &achart_desktop::Host) -> bool
 pub fn achart_desktop::Windows::paste(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, alloc::string::String) -> achart_desktop::Routed
 pub fn achart_desktop::Windows::run_command(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::CommandRef) -> core::result::Result<achart_desktop::CommandRun, achart_host::bus::commands::InvokeError>
@@ -2806,11 +2808,11 @@ pub const achart_desktop::WORKSPACE_FILE: &str
 pub trait achart_desktop::App
 pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
-pub fn achart_desktop::App::draw(&mut self, &mut achart_desktop::Host, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::App::draw(&mut self, &mut achart_desktop::Host, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
-pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::is_open(&self) -> bool
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
@@ -2821,12 +2823,12 @@ pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_de
 pub fn achart_desktop::MultiWindowApp::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::double_click(&self) -> core::time::Duration
-pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::PhysicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::file_drop(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, bool) -> bool
 pub fn achart_desktop::MultiWindowApp::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
-pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::PhysicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
 pub fn achart_desktop::MultiWindowApp::take_title_bar_press(&mut self, achart_desktop::WindowKey) -> bool

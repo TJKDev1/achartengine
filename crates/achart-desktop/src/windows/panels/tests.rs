@@ -15,7 +15,7 @@ use achart_draw::theme::{ColorToken, LengthToken, Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::read_manifest;
 use achart_view::{Chart, PaneLayout};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::{
     Captor, NoticeButton, PanelState, PlacedPanel, Placement, Routed, has_area, notice, on_step,
@@ -25,7 +25,7 @@ use crate::host::tests::{host, no_settings, wasm};
 use crate::tests::empty_folder;
 use crate::{Host, NewChart, WindowError, WindowKey, Windows};
 
-const SIZE: PhysicalSize<u32> = PhysicalSize::new(496, 148);
+const SIZE: LogicalSize<u32> = LogicalSize::new(496, 148);
 
 /// Where the tests put a panel: right of a chart 190 pixels wide.
 const AREA: Rect = Rect {

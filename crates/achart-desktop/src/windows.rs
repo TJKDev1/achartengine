@@ -35,7 +35,7 @@ use achart_workspace::{
 };
 use panels::{ForCharts, PanelState};
 use shell::{PlainInputOutcome, hidden_marks_input};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use crate::keymap::{PrimaryModifier, ReservedAction, ReservedChords};
 use crate::theme::saved::ThemeLayer;
@@ -373,7 +373,7 @@ impl ChartWindow {
 
     /// The area of each chart shown in a window of `size`: those of the layout, or the one
     /// chart shown alone. Empty if the shell's items hide the charts.
-    fn chart_areas(&self, size: PhysicalSize<u32>) -> Vec<(ChartId, Area)> {
+    fn chart_areas(&self, size: LogicalSize<u32>) -> Vec<(ChartId, Area)> {
         let (Some(layout), Some((area, alone))) = (self.layout.as_ref(), self.charts_shown(size))
         else {
             return Vec::new();
@@ -386,7 +386,7 @@ impl ChartWindow {
     }
 
     /// The chart's area in a window of `size`, if the chart is shown.
-    fn area(&self, chart: ChartId, size: PhysicalSize<u32>) -> Option<Area> {
+    fn area(&self, chart: ChartId, size: LogicalSize<u32>) -> Option<Area> {
         self.chart_areas(size)
             .into_iter()
             .find(|&(id, _)| id == chart)
@@ -472,7 +472,7 @@ impl ChartWindow {
     }
 
     /// The chart under `point` in a window of `size`, with its area.
-    fn chart_at(&self, point: Point, size: PhysicalSize<u32>) -> Option<(ChartId, Area)> {
+    fn chart_at(&self, point: Point, size: LogicalSize<u32>) -> Option<(ChartId, Area)> {
         let (x, y) = (f64::from(point.x), f64::from(point.y));
         let (whole, alone) = self.charts_shown(size)?;
         let id = match alone {
@@ -1325,7 +1325,7 @@ impl Windows {
         host: &mut Host,
         key: WindowKey,
         input: &Input,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
         self.sync_shell_state(host, None);
         if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
@@ -1414,7 +1414,7 @@ impl Windows {
     fn active_divider_input(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         event: &PointerEvent,
     ) -> Option<Routed> {
         let window = self.open.get_mut(&key)?;
@@ -1445,7 +1445,7 @@ impl Windows {
     fn charts_input(
         &mut self,
         graph: &Graph,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         (to_charts, taken): (&Input, bool),
         routed: &mut Routed,
     ) -> Result<(), DesktopError> {
@@ -1489,7 +1489,7 @@ impl Windows {
     fn divider_input(
         &mut self,
         host: &mut Host,
-        (key, size): (WindowKey, PhysicalSize<u32>),
+        (key, size): (WindowKey, LogicalSize<u32>),
         event: &PointerEvent,
         routed: &mut Routed,
     ) -> Result<bool, DesktopError> {
@@ -1640,7 +1640,7 @@ impl Windows {
         graph: &Graph,
         series: &mut SeriesInstances,
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
         self.draw_charts((graph, series), key, size, None)
     }
@@ -1656,7 +1656,7 @@ impl Windows {
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         (theme, measure): (&Theme, &dyn Measure),
     ) -> Result<Vec<Command>, DesktopError> {
         self.draw_charts((graph, series), key, size, Some((theme, measure)))
@@ -1668,7 +1668,7 @@ impl Windows {
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
         key: WindowKey,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measured: Option<(&Theme, &dyn Measure)>,
     ) -> Result<Vec<Command>, DesktopError> {
         let Some(window) = self.open.get_mut(&key) else {
@@ -1927,7 +1927,7 @@ fn pointer_input(
     window: &mut ChartWindow,
     graph: &Graph,
     event: &PointerEvent,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Result<CrosshairMoves, DesktopError> {
     let under = match event.action {
         PointerAction::Left => None,
@@ -1971,7 +1971,7 @@ fn pointer_input(
 fn touched_chart(
     window: &mut ChartWindow,
     event: &TouchEvent,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Option<ChartId> {
     if let Some((&id, _)) = window.views.iter().find(|(_, view)| view.touched()) {
         return Some(id);
@@ -1992,7 +1992,7 @@ fn view_moved(
     graph: &Graph,
     chart: ChartId,
     input: &Input,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Result<CrosshairMoves, DesktopError> {
     let Some(area) = window.area(chart, size) else {
         return Ok(CrosshairMoves {
@@ -2051,7 +2051,7 @@ fn view_input(
 }
 
 /// The area of a whole window of `size`.
-fn window_area(size: PhysicalSize<u32>) -> Area {
+fn window_area(size: LogicalSize<u32>) -> Area {
     Size::new(size.width, size.height).area()
 }
 
@@ -2072,7 +2072,7 @@ fn divider_line(area: Area) -> [Point; 2] {
 fn hit_divider(
     window: &ChartWindow,
     event: &PointerEvent,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Option<(Divider, Direction)> {
     if !matches!(
         event.action,
@@ -2099,7 +2099,7 @@ fn drag_divider(
     window: &mut ChartWindow,
     key: WindowKey,
     event: &PointerEvent,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> (bool, Option<Relaid>) {
     match event.action {
         PointerAction::Moved => {
@@ -2176,7 +2176,7 @@ pub(super) fn clear_hovered_chart(
     window: &mut ChartWindow,
     graph: &Graph,
     event: &PointerEvent,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
 ) -> Result<Option<(ChartId, bool)>, DesktopError> {
     let Some(left) = window.hovered.take() else {
         return Ok(None);

@@ -281,7 +281,7 @@ fn touch_phases_map_one_to_one() {
 #[test]
 fn touches_carry_their_finger_and_place() {
     assert_eq!(
-        super::touched(
+        InputTranslator::new().touched(
             winit::event::TouchPhase::Moved,
             3,
             PhysicalPosition::new(7.5, 9.0)
@@ -292,4 +292,192 @@ fn touches_carry_their_finger_and_place() {
             point: Point::new(7.5, 9.0),
         }),
     );
+}
+
+#[test]
+fn cursor_and_touch_positions_divide_by_scale_factor() {
+    for (scale, expected_cursor, expected_touch) in [
+        (1.0, Point::new(150.0, 90.0), Point::new(30.0, 45.0)),
+        (1.5, Point::new(100.0, 60.0), Point::new(20.0, 30.0)),
+        (2.0, Point::new(75.0, 45.0), Point::new(15.0, 22.5)),
+    ] {
+        let mut translator = InputTranslator::with_scale_factor(scale);
+        assert_eq!(
+            translator.scale_factor().to_bits(),
+            scale.to_bits(),
+            "scale {scale}"
+        );
+        assert_eq!(
+            translator.cursor_moved(PhysicalPosition::new(150.0, 90.0)),
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Moved,
+                point: expected_cursor,
+                modifiers: Modifiers::default(),
+            }),
+            "cursor at scale {scale}"
+        );
+        assert_eq!(
+            translator.mouse_button(ElementState::Pressed, MouseButton::Left),
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Pressed(Button::Primary),
+                point: expected_cursor,
+                modifiers: Modifiers::default(),
+            }),
+            "button keeps logical cursor at scale {scale}"
+        );
+        assert_eq!(
+            translator.touched(
+                winit::event::TouchPhase::Started,
+                7,
+                PhysicalPosition::new(30.0, 45.0),
+            ),
+            Input::Touch(TouchEvent {
+                phase: TouchPhase::Started,
+                finger: 7,
+                point: expected_touch,
+            }),
+            "touch at scale {scale}"
+        );
+    }
+}
+
+#[test]
+fn pixel_wheel_deltas_divide_by_scale_factor_and_line_deltas_stay_unchanged() {
+    for (scale, expected_cursor, expected_pixel_delta) in [
+        (
+            1.0,
+            Point::new(150.0, 90.0),
+            WheelDelta::Pixels { x: -12.0, y: 18.0 },
+        ),
+        (
+            1.5,
+            Point::new(100.0, 60.0),
+            WheelDelta::Pixels { x: -8.0, y: 12.0 },
+        ),
+        (
+            2.0,
+            Point::new(75.0, 45.0),
+            WheelDelta::Pixels { x: -6.0, y: 9.0 },
+        ),
+    ] {
+        let mut translator = InputTranslator::with_scale_factor(scale);
+        let _moved = translator.cursor_moved(PhysicalPosition::new(150.0, 90.0));
+        assert_eq!(
+            translator.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+                -12.0, 18.0
+            ))),
+            Input::Wheel(WheelEvent {
+                point: expected_cursor,
+                delta: expected_pixel_delta,
+                modifiers: Modifiers::default(),
+            }),
+            "pixel wheel delta at scale {scale}"
+        );
+        // Line deltas are in lines, not physical pixels, so scale_factor leaves them alone.
+        assert_eq!(
+            translator.wheel(MouseScrollDelta::LineDelta(1.5, -2.5)),
+            Input::Wheel(WheelEvent {
+                point: expected_cursor,
+                delta: WheelDelta::Lines { x: 1.5, y: -2.5 },
+                modifiers: Modifiers::default(),
+            }),
+            "line wheel delta unaffected at scale {scale}"
+        );
+    }
+}
+
+#[test]
+fn set_scale_factor_updates_immediately_and_sanitizes_invalid_values() {
+    let mut translator = InputTranslator::new();
+    translator.set_scale_factor(2.0);
+    assert_eq!(translator.scale_factor().to_bits(), 2.0_f64.to_bits());
+    assert_eq!(
+        translator.cursor_moved(PhysicalPosition::new(40.0, 20.0)),
+        Input::Pointer(PointerEvent {
+            action: PointerAction::Moved,
+            point: Point::new(20.0, 10.0),
+            modifiers: Modifiers::default(),
+        }),
+        "updated to scale 2"
+    );
+    for invalid in [
+        0.0,
+        -0.0,
+        -1.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::from_bits(1),
+    ] {
+        let from_ctor = InputTranslator::with_scale_factor(invalid);
+        assert_eq!(
+            from_ctor.scale_factor().to_bits(),
+            1.0_f64.to_bits(),
+            "ctor fallback for {invalid}"
+        );
+        translator.set_scale_factor(2.0);
+        translator.set_scale_factor(invalid);
+        assert_eq!(
+            translator.scale_factor().to_bits(),
+            1.0_f64.to_bits(),
+            "setter fallback for {invalid}"
+        );
+        assert_eq!(
+            translator.cursor_moved(PhysicalPosition::new(40.0, 20.0)),
+            Input::Pointer(PointerEvent {
+                action: PointerAction::Moved,
+                point: Point::new(40.0, 20.0),
+                modifiers: Modifiers::default(),
+            }),
+            "1:1 coordinates after fallback for {invalid}"
+        );
+    }
+}
+
+#[test]
+fn pointer_input_lands_on_drawn_logical_rect_at_scale_1_and_2() {
+    use crate::Tessellator;
+    use achart_draw::theme::{ColorToken, Mode, Theme};
+    use achart_draw::{Command, Paint, Rect};
+
+    let target = Rect {
+        x: 40.0,
+        y: 20.0,
+        width: 60.0,
+        height: 30.0,
+    };
+    let cmd = Command::FillRects {
+        color: Paint::Token(ColorToken::Line),
+        rects: vec![target],
+    };
+    let theme = Theme::new(Mode::Dark);
+    let mut tessellator = Tessellator::new().unwrap();
+
+    for (scale, width, height) in [(1.0, 200_u32, 100_u32), (2.0, 400_u32, 200_u32)] {
+        tessellator.set_scale_factor(scale);
+        let bytes = tessellator.vertex_bytes(&theme, core::slice::from_ref(&cmd), width, height);
+        let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
+        for vertex in bytes.chunks(20) {
+            let nx = f64::from(f32::from_le_bytes(vertex[0..4].try_into().unwrap()));
+            let ny = f64::from(f32::from_le_bytes(vertex[4..8].try_into().unwrap()));
+            let px = f64::midpoint(nx, 1.0) * f64::from(width);
+            let py = (1.0 - ny) / 2.0 * f64::from(height);
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_y = min_y.min(py);
+            max_y = max_y.max(py);
+        }
+        let center_physical =
+            PhysicalPosition::new(f64::midpoint(min_x, max_x), f64::midpoint(min_y, max_y));
+        let mut translator = InputTranslator::with_scale_factor(scale);
+        let Input::Pointer(PointerEvent { point, .. }) = translator.cursor_moved(center_physical)
+        else {
+            panic!("pointer event");
+        };
+        assert!(
+            (point.x - 70.0).abs() < 1e-4 && (point.y - 35.0).abs() < 1e-4,
+            "scale {scale}: pointer {point:?} lands at centre of logical rect"
+        );
+    }
 }

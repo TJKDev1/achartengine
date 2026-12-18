@@ -7,15 +7,18 @@
 //! a random walk and draws it.
 //!
 //! Every shape turns into triangles on the CPU, and the whole list draws in one draw call, so the
-//! renderer needs a single pipeline. Text is shaped on the CPU too, its glyphs are rasterised
-//! into an atlas texture, and each glyph draws as a quad in the same call. The font is Inter,
-//! built into the crate. Edges of shapes aren't antialiased yet.
+//! renderer needs a single pipeline. Draw commands are in logical pixels: the renderer scales them
+//! by the window's scale factor, snaps axis-aligned edges to device pixels (ADR 0068), and shapes
+//! text at the scaled size so glyphs are rasterised directly at device resolution into an atlas
+//! texture. Each glyph draws as a quad in the same call. The font is Inter, built into the crate.
+//! Edges of shapes aren't antialiased yet.
 //!
-//! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in
-//! the same pixels, which the app passes on to whatever handles them, such as a hit-test.
+//! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in the
+//! same logical pixels, which the app passes on to whatever handles them, such as a hit-test.
 //!
-//! A [`TextMeasurer`] measures text with the same shaper and font, for a host that lays out
-//! text before it draws, such as with the widget library.
+//! A [`TextMeasurer`] measures text with the same shaper, font and scale factor, returning metrics
+//! in logical pixels for a host that lays out text before it draws, such as with the widget
+//! library.
 //!
 //! A [`Tessellator`] builds the triangles and vertex bytes the renderer uploads, without a GPU.
 //! The renderer uses one itself, so counting it counts the renderer's CPU work. A
@@ -25,12 +28,15 @@
 //! The crate depends on `achart-draw` alone, so a frontend can't reach into the engine.
 
 mod frame;
+mod grid;
 mod input;
 mod measure;
 mod mesh;
 mod renderer;
 mod tessellator;
 mod text;
+
+pub(crate) use grid::sanitize_scale;
 
 pub use input::InputTranslator;
 pub use measure::TextMeasurer;

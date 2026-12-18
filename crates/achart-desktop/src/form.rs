@@ -22,7 +22,7 @@ use achart_ui::{
     NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Ui, Widget,
 };
 
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::trust::{fill, outline, panel_rect, translated};
 
@@ -182,7 +182,7 @@ impl SettingsScreen {
         &mut self,
         context: &FormContext<'_>,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> FormFrame {
         self.kept.follow(context.target);

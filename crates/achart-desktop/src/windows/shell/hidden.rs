@@ -15,7 +15,7 @@ use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_host::manifest::Permission;
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use crate::Host;
 use crate::trust::describe;
@@ -245,7 +245,7 @@ const fn consumed(redraw: bool) -> Routed {
 /// that badges must stay strictly clear of.
 pub(crate) fn draw_hidden_marks(
     hidden: &[HiddenPanel],
-    (title_bar, size, reserved): (Option<Rect>, PhysicalSize<u32>, Option<Rect>),
+    (title_bar, size, reserved): (Option<Rect>, LogicalSize<u32>, Option<Rect>),
     (theme, measure): (&Theme, &dyn Measure),
     state: &mut HiddenMarks,
 ) -> Vec<Command> {

@@ -215,6 +215,31 @@ impl Host {
         }
     }
 
+    /// Sets the scale factor the host's measurer shapes text at, advancing its generation when it
+    /// changes. A non-positive, subnormal or non-finite value falls back to `1.0`.
+    ///
+    /// For a host with windows on displays with different scale factors, call
+    /// [`use_scale_factor`](Self::use_scale_factor) before measuring each window and
+    /// [`fonts_changed`](Self::fonts_changed) when a window's own scale factor changes.
+    pub fn set_scale_factor(&self, scale_factor: f64) {
+        if let Some(measurer) = &self.measurer {
+            measurer.set_scale_factor(scale_factor);
+        }
+    }
+
+    /// Switches the scale factor the host's measurer shapes text at without advancing its
+    /// generation. A non-positive, subnormal or non-finite value falls back to `1.0`.
+    ///
+    /// [`run_windows`](crate::run_windows) calls this before a window's input, text and draw
+    /// steps so alternating between windows on displays with different scale factors does not
+    /// wipe cached layouts on every frame, and calls [`fonts_changed`](Self::fonts_changed) when
+    /// a window reports `ScaleFactorChanged`.
+    pub fn use_scale_factor(&self, scale_factor: f64) {
+        if let Some(measurer) = &self.measurer {
+            measurer.use_scale_factor(scale_factor);
+        }
+    }
+
     /// Opens a panel of the loaded plugin `plugin` with `settings` in the graph's window
     /// `window`: adds its node with the window as its owner, in one undo step, and returns its
     /// id. [`Windows::open_panel`](crate::Windows::open_panel) calls it and shows the window's

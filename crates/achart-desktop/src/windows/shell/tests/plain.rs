@@ -15,7 +15,7 @@ use achart_draw::input::{
 use achart_draw::theme::{Layer, LengthToken, Token, Value};
 use achart_draw::{Command, Point};
 use achart_host::{Chord, ChordKey, Commands, PluginError, ShellFailure, with_section};
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 
 use super::swap::{SHELL_B, load_shell_b};
 use super::{
@@ -950,7 +950,7 @@ fn plain_bar_hover_leave_resize_and_mark_all_stale_update_windows() {
     app.draw(w1);
     let small = app
         .windows
-        .draw_window(&mut app.host, w1, PhysicalSize::new(800, 260), &app.theme)
+        .draw_window(&mut app.host, w1, LogicalSize::new(800, 260), &app.theme)
         .unwrap();
     let Some(Command::Clip {
         rect: panel_rect, ..
@@ -1332,7 +1332,7 @@ fn long_shell_wasm() -> Vec<u8> {
     .unwrap()
 }
 
-fn draw_at(app: &mut App, key: crate::WindowKey, size: PhysicalSize<u32>) -> Vec<Command> {
+fn draw_at(app: &mut App, key: crate::WindowKey, size: LogicalSize<u32>) -> Vec<Command> {
     app.windows
         .draw_window(&mut app.host, key, size, &app.theme)
         .unwrap()
@@ -1341,7 +1341,7 @@ fn draw_at(app: &mut App, key: crate::WindowKey, size: PhysicalSize<u32>) -> Vec
 fn input_at(
     app: &mut App,
     key: crate::WindowKey,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     event: &Input,
 ) -> crate::Routed {
     app.windows.input(&mut app.host, key, event, size).unwrap()
@@ -1389,7 +1389,7 @@ fn plain_bar_and_popover_clips_match_screen_coordinates_under_title_bar() {
     );
 }
 
-fn click_point_at(app: &mut App, key: crate::WindowKey, size: PhysicalSize<u32>, pt: Point) {
+fn click_point_at(app: &mut App, key: crate::WindowKey, size: LogicalSize<u32>, pt: Point) {
     let _ = input_at(app, key, size, &press(pt.x, pt.y));
     let _ = input_at(app, key, size, &release(pt.x, pt.y));
 }
@@ -1415,7 +1415,7 @@ fn narrow_failed_shell_bar_keeps_recovery_controls_inside_bar_and_clickable() {
         .unwrap();
     assert!(app.host.shell_failure().is_some());
 
-    let narrow = PhysicalSize::new(480, 360);
+    let narrow = LogicalSize::new(480, 360);
     let drawn = draw_at(&mut app, key, narrow);
     let bar = app
         .windows
@@ -1452,7 +1452,7 @@ fn narrow_failed_shell_bar_keeps_recovery_controls_inside_bar_and_clickable() {
     app.host
         .start_shell(LONG_SHELL, Some(vec![1, 2, 3]), &theme, None)
         .unwrap();
-    let tiny = PhysicalSize::new(280, 360);
+    let tiny = LogicalSize::new(280, 360);
     let tiny_drawn = draw_at(&mut app, key, tiny);
     let tiny_bar = app
         .windows
@@ -1469,7 +1469,7 @@ fn many_panels_keep_controls_visible_and_tabs_dropdown_switches_panels() {
     let mut app = App::new("plain-many-panels", true);
     let (key, _) = app.chart_window();
     let panels: Vec<_> = (0..15).map(|_| app.panel(key)).collect();
-    let size = PhysicalSize::new(800, 600);
+    let size = LogicalSize::new(800, 600);
 
     // Escape mode with 15 panels: tabs switch to dropdown, Return & Shells stay in [0, 800].
     assert!(app.windows.open_shells_menu(&mut app.host, key));

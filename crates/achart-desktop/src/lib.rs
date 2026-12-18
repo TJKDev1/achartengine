@@ -125,8 +125,8 @@ pub use windows::{
     ChartWindow, ContextPress, HiddenPanel, NewChart, PlacedPanel, Placement, Routed, ShellEffect,
     SymbolChanged, WindowError, WindowKey, Windows, layout_edit_windows, place_palette,
 };
-/// The size of a window in pixels, which [`App`] takes.
-pub use winit::dpi::PhysicalSize;
+/// The size of a window in logical pixels, which [`App`] and [`MultiWindowApp`] take.
+pub use winit::dpi::LogicalSize;
 pub use workspace::{Opened, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError};
 
 use core::fmt;

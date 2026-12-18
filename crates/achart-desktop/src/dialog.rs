@@ -19,7 +19,7 @@ use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_ui::{Area, ButtonKind, Gap, Stack, TextStyle, Ui, Widget};
 use achart_view::{ControlId, HitShape, Shape, Target};
 
-use crate::PhysicalSize;
+use crate::LogicalSize;
 use crate::trust::{Screen, fill, outline, translated, visit};
 
 /// The widest a dialog gets, in pixels: narrower than the trust screens' 640, so it can't pass
@@ -283,7 +283,7 @@ impl Dialogs {
         &mut self,
         input: &Input,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> DialogResponse {
         match input {
@@ -300,7 +300,7 @@ impl Dialogs {
     ///
     /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
-    pub fn draw(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> Screen {
+    pub fn draw(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let Some(front) = self.queue.front() else {
             return Screen::default();
         };
@@ -328,7 +328,7 @@ impl Dialogs {
     }
 
     /// Whether the dialog fits in `size`, so its buttons are shown and keys can act on them.
-    fn fits(&self, theme: &Theme, size: PhysicalSize<u32>, measure: &dyn Measure) -> bool {
+    fn fits(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> bool {
         !self.draw(theme, size, measure).controls.is_empty()
     }
 
@@ -336,7 +336,7 @@ impl Dialogs {
         &mut self,
         event: &PointerEvent,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> DialogResponse {
         match event.action {
@@ -377,7 +377,7 @@ impl Dialogs {
         &mut self,
         event: &TouchEvent,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> DialogResponse {
         match event.phase {
@@ -421,7 +421,7 @@ impl Dialogs {
         &mut self,
         event: &KeyEvent,
         theme: &Theme,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> DialogResponse {
         // A held key doesn't press a button again, and a key that came down for whatever was
@@ -618,7 +618,7 @@ fn stack(axis: achart_ui::Axis, children: Vec<Tree>) -> Tree {
 fn lay_out(
     theme: &Theme,
     measure: &dyn Measure,
-    size: PhysicalSize<u32>,
+    size: LogicalSize<u32>,
     dialog: DialogContent<'_>,
 ) -> Screen {
     let margin = theme.length(LengthToken::LargeSpace);

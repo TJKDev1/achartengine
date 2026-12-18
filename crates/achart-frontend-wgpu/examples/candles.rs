@@ -29,7 +29,7 @@ use achart_view::{
     HitShape, LinearScale, SeriesId, Shape, Span, Target, TimeScale, Viewport, XScale, hit_test,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
@@ -136,7 +136,7 @@ impl Chart {
     /// window too small for the margins gets an empty list.
     fn draw_list(
         &self,
-        size: PhysicalSize<u32>,
+        size: LogicalSize<u32>,
         editor: &Editor,
         tools: &[&dyn Tool],
     ) -> Result<Vec<Command>, Failure> {
@@ -154,7 +154,7 @@ impl Chart {
 
     /// The close of the bar whose range from low to high is within [`HIT_TOLERANCE`] pixels of
     /// `point`, in a window of `size`.
-    fn close_at(&self, size: PhysicalSize<u32>, point: Point) -> Result<Option<f64>, Failure> {
+    fn close_at(&self, size: LogicalSize<u32>, point: Point) -> Result<Option<f64>, Failure> {
         let Some((x, y)) = self.scales(size)? else {
             return Ok(None);
         };
@@ -193,7 +193,7 @@ impl Chart {
 
     /// The scales for a window of `size`: a viewport that shows every bar, with the prices
     /// fitted from top to bottom. `None` when the window is too small for the margins.
-    fn scales(&self, size: PhysicalSize<u32>) -> Result<Option<(TimeScale, LinearScale)>, Failure> {
+    fn scales(&self, size: LogicalSize<u32>) -> Result<Option<(TimeScale, LinearScale)>, Failure> {
         let (width, height) = (f64::from(size.width), f64::from(size.height));
         if width <= 2.0 * MARGIN || height <= 2.0 * MARGIN {
             return Ok(None);
@@ -347,6 +347,14 @@ struct Shown {
     input: InputTranslator,
 }
 
+impl Shown {
+    fn logical_size(&self) -> LogicalSize<u32> {
+        self.window
+            .inner_size()
+            .to_logical(self.renderer.scale_factor())
+    }
+}
+
 struct App {
     chart: Chart,
     editor: Editor,
@@ -363,23 +371,25 @@ impl App {
         let attributes = Window::default_attributes().with_title(TITLE);
         let window = Arc::new(event_loop.create_window(attributes)?);
         let size = window.inner_size();
-        let renderer = WindowRenderer::new(
+        let scale_factor = window.scale_factor();
+        let mut renderer = WindowRenderer::new(
             event_loop.owned_display_handle(),
             Arc::clone(&window),
             size.width,
             size.height,
         )?;
+        renderer.set_scale_factor(scale_factor);
         Ok(Shown {
             window,
             renderer,
-            input: InputTranslator::new(),
+            input: InputTranslator::with_scale_factor(scale_factor),
         })
     }
 
     fn redraw(&mut self) -> Result<(), Failure> {
         if let Some(shown) = &mut self.shown {
             let tools: [&dyn Tool; 1] = [&self.trendline];
-            let size = shown.window.inner_size();
+            let size = shown.logical_size();
             let commands = self.chart.draw_list(size, &self.editor, &tools)?;
             shown.renderer.draw(&Theme::default(), &commands)?;
         }
@@ -388,7 +398,7 @@ impl App {
 
     /// Acts on an input event: a chart command, else the editor's, else the title's.
     fn input(&mut self, input: &Input) -> Result<(), Failure> {
-        let Some(size) = self.shown.as_ref().map(|shown| shown.window.inner_size()) else {
+        let Some(size) = self.shown.as_ref().map(Shown::logical_size) else {
             return Ok(());
         };
         let used = match command(input) {
@@ -416,7 +426,7 @@ impl App {
     }
 
     /// Passes `input` to the editor, and says whether it used it.
-    fn edit(&mut self, input: &Input, size: PhysicalSize<u32>) -> Result<bool, Failure> {
+    fn edit(&mut self, input: &Input, size: LogicalSize<u32>) -> Result<bool, Failure> {
         let Some((x, y)) = self.chart.scales(size)? else {
             return Ok(false);
         };
@@ -446,7 +456,7 @@ impl App {
             return Ok(());
         };
         let close = match point {
-            Some(point) => self.chart.close_at(shown.window.inner_size(), point)?,
+            Some(point) => self.chart.close_at(shown.logical_size(), point)?,
             None => None,
         };
         let title = match close {
@@ -517,6 +527,13 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(size) => {
                 if let Some(shown) = &mut self.shown {
                     shown.renderer.resize(size.width, size.height);
+                    shown.window.request_redraw();
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(shown) = &mut self.shown {
+                    shown.renderer.set_scale_factor(scale_factor);
+                    shown.input.set_scale_factor(scale_factor);
                     shown.window.request_redraw();
                 }
             }
