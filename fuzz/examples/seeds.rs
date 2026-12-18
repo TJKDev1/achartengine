@@ -7,7 +7,7 @@ use std::path::Path;
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
 use achart_abi::commands::{Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
-use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, SearchAnswer};
+use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
 use achart_abi::panel::{
     Cursor, Event, Handled, PanelRequest, PanelResponse, Popover, TextArea, ThemeValues, View,
     Viewed,
@@ -256,7 +256,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
     Ok(seeds)
 }
 
-/// Each of the shell's host calls, 17 to 32, encoded for the `request` target.
+/// Each of the shell's host calls, 17 to 33, encoded for the `request` target.
 fn shell_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
     shell_call_requests()
         .into_iter()
@@ -264,8 +264,8 @@ fn shell_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
         .collect()
 }
 
-/// One call for each shell host call tag, 17 to 32.
-fn shell_call_requests() -> [(&'static str, ShellCall<'static>); 16] {
+/// One call for each shell host call tag, 17 to 33.
+fn shell_call_requests() -> [(&'static str, ShellCall<'static>); 17] {
     [
         ("call_open_window", ShellCall::OpenWindow),
         ("call_close_window", ShellCall::CloseWindow(WindowId(1))),
@@ -350,6 +350,19 @@ fn shell_call_requests() -> [(&'static str, ShellCall<'static>); 16] {
         ),
         ("call_plugin_manager", ShellCall::PluginManager),
         ("call_install", ShellCall::Install),
+        (
+            "call_open_palette",
+            ShellCall::OpenPalette {
+                window: WindowId(1),
+                scope: Some(Scope::Commands),
+                anchor: Some(Rect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 200.0,
+                    height: 28.0,
+                }),
+            },
+        ),
     ]
 }
 
@@ -607,7 +620,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
     ])
 }
 
-/// Every host call tag (0 to 32) and its sub-variants, verified to round-trip byte-for-byte.
+/// Every host call tag (0 to 33) and its sub-variants, verified to round-trip byte-for-byte.
 fn host_calls() -> Result<Seeds, Box<dyn std::error::Error>> {
     let mut calls = log_and_storage_host_calls();
     calls.extend(network_host_calls());
@@ -967,6 +980,14 @@ fn extra_shell_host_calls() -> Vec<(&'static str, HostRequest<'static>)> {
                 target: SettingsTarget::Preset,
                 variant: SettingsVariant::SymbolAndTimeframe,
                 view: FormView::Primary,
+            }),
+        ),
+        (
+            "call_open_palette_unscoped",
+            HostRequest::Shell(ShellCall::OpenPalette {
+                window: WindowId(1),
+                scope: None,
+                anchor: None,
             }),
         ),
     ]

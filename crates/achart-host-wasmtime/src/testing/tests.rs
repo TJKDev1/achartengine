@@ -226,6 +226,75 @@ fn a_shell_in_a_test_host_is_the_plugin() {
     );
 }
 
+fn blank_shell_view(window: achart_core::WindowId) -> crate::testing::shell::WindowView {
+    let content = achart_sdk::draw::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    crate::testing::shell::WindowView {
+        window,
+        width: 800.0,
+        height: 600.0,
+        content,
+        title_bar: None,
+        charts: Vec::new(),
+        panels: Vec::new(),
+        keyboard: crate::testing::shell::KeyboardTarget::Shell,
+    }
+}
+
+#[test]
+fn open_palette_through_wasmtime_is_allowed_in_command_and_denied_in_hover_and_view() {
+    use crate::testing::panel::Event;
+    use crate::testing::shell::{ShellCommand, ShellInput};
+    use achart_sdk::draw::Point;
+    use achart_sdk::draw::input::{Input, Modifiers, PointerAction, PointerEvent};
+
+    let wasm = crate::build_plugin!("achart-test-plugin-shell").unwrap();
+    let host = TestHost::default();
+    let calls = std::rc::Rc::new(std::cell::RefCell::new(NoActions::default()));
+    let actions: std::rc::Rc<std::cell::RefCell<dyn crate::testing::ShellActions>> =
+        std::rc::Rc::<std::cell::RefCell<NoActions>>::clone(&calls);
+    let mut shell =
+        plugin_shell_in(&host, &wasm, FUEL, std::rc::Rc::new(NoMeasure), actions).unwrap();
+    shell.start(None).unwrap();
+    let window = achart_core::WindowId(1);
+    let run = |s: &mut crate::testing::PluginShell<crate::WasmtimePlugin<_>>, cmd: &str| {
+        s.command(ShellCommand {
+            command: cmd.into(),
+            window,
+        })
+        .unwrap();
+    };
+    run(&mut shell, "open-palette-scoped");
+    assert_eq!(calls.borrow().calls, 1, "tag 33 reached ShellActions");
+    let _cleared = host.logs.take();
+    run(&mut shell, "open-palette-on-move");
+    let moved = PointerEvent {
+        action: PointerAction::Moved,
+        point: Point::new(10.0, 10.0),
+        modifiers: Modifiers::NONE,
+    };
+    shell
+        .input(ShellInput {
+            window,
+            event: Event::Input(Input::Pointer(moved)),
+            chart: None,
+        })
+        .unwrap();
+    run(&mut shell, "open-palette-in-view");
+    shell.view(blank_shell_view(window)).unwrap();
+    assert_eq!(calls.borrow().calls, 1, "hover and View calls were denied");
+    let lines: Vec<String> = host.logs.take().into_iter().map(|l| l.message).collect();
+    assert_eq!(lines.len(), 2, "both denied calls logged: {lines:?}");
+    assert!(
+        lines.iter().all(|l| l.contains("Denied")),
+        "both Denied: {lines:?}"
+    );
+}
+
 #[test]
 fn plugin_node_in_sends_a_shell_to_plugin_shell_in() {
     const SHELL: StaticManifest = StaticManifest {

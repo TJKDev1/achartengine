@@ -1,5 +1,5 @@
-//! Tests of the shell's host calls (17..=32), call-context enforcement, mid-Input trap
-//! persistence, undo grouping, `RunCommand` chart-plot points, and security refusals (#332).
+//! Tests of the shell's host calls (17..=33), call-context enforcement, mid-Input trap
+//! persistence, undo grouping, `RunCommand` chart-plot points, and security refusals (#332, #507).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,6 +8,7 @@ use achart_abi::commands::{
     Command as AppCommand, MenuContext, MenuEntry, StaticCommand, StaticCommands, StaticMenuEntry,
 };
 use achart_abi::manifest::{Role, StaticManifest};
+use achart_abi::palette::Scope;
 use achart_abi::panel::Event;
 use achart_abi::settings_schema::{
     StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
@@ -22,20 +23,21 @@ use achart_core::{
     AxisId, ChartId, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement, Series,
     Timestamp, Walked, WindowId,
 };
-use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key, Modifiers, NamedKey, PointerAction, TextEvent, WheelDelta, WheelEvent,
 };
 use achart_draw::theme::{ColorToken, Layer, Token, Value};
+use achart_draw::{Point, Rect};
 use achart_host::{
     Commands, Invocation, ShellActions, ShellFailure, View, read_manifest, with_section,
 };
 use achart_series::Line;
 use achart_view::{Direction, LinkGroup, Place};
+use winit::dpi::PhysicalSize;
 
 use super::{App, SHELL, key_press, moved, new_chart, press, secondary, texts};
 use crate::host::tests::{f64s, no_settings, wake_and_step, wasm};
-use crate::windows::shell::{act_shell_call, node_number};
+use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
     CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, Owner, ShellEffect, Subject,
     TargetScope, Variant, WindowError, WindowKey,
@@ -827,6 +829,11 @@ fn missing_window_and_panel_cases(key: WindowKey, panel: NodeId) -> Vec<ShellCal
             node: pnum,
             window: win,
         },
+        ShellCall::OpenPalette {
+            window: no_win,
+            scope: None,
+            anchor: None,
+        },
     ]
 }
 
@@ -1474,5 +1481,252 @@ fn removing_a_chart_clears_its_stale_context_press() {
         app.windows.context_press(key),
         None,
         "removing chart cleared stale context press"
+    );
+}
+
+fn test_rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[test]
+fn open_palette_emits_effect_for_each_scope_and_anchor() {
+    let mut app = App::new("shell-open-palette", false);
+    let (key, _) = app.chart_window();
+    let window = WindowId(key.0);
+    let anchor = test_rect(24.0, 12.0, 180.0, 28.0);
+    act_done(
+        &mut app,
+        ShellCall::OpenPalette {
+            window,
+            scope: None,
+            anchor: None,
+        },
+    );
+    for scope in Scope::ALL {
+        act_done(
+            &mut app,
+            ShellCall::OpenPalette {
+                window,
+                scope: Some(scope),
+                anchor: Some(anchor),
+            },
+        );
+    }
+    let effects = app.windows.take_shell_effects();
+    assert_eq!(
+        effects.len(),
+        1 + Scope::ALL.len(),
+        "each call emitted one effect"
+    );
+    assert_eq!(
+        effects[0],
+        ShellEffect::OpenPalette {
+            window: key,
+            scope: None,
+            anchor: None,
+        }
+    );
+    for (effect, scope) in effects[1..].iter().zip(Scope::ALL) {
+        assert_eq!(
+            *effect,
+            ShellEffect::OpenPalette {
+                window: key,
+                scope: Some(scope),
+                anchor: Some(anchor),
+            }
+        );
+    }
+}
+
+#[test]
+fn open_palette_refuses_bad_anchors_and_accepts_zero_size_anchor() {
+    let mut app = App::new("shell-open-palette-anchors", false);
+    let (key, _) = app.chart_window();
+    let window = WindowId(key.0);
+    let zero_anchor = test_rect(-10.0, -5.0, 0.0, 0.0);
+    act_done(
+        &mut app,
+        ShellCall::OpenPalette {
+            window,
+            scope: None,
+            anchor: Some(zero_anchor),
+        },
+    );
+    assert_eq!(
+        app.windows.take_shell_effects(),
+        vec![ShellEffect::OpenPalette {
+            window: key,
+            scope: None,
+            anchor: Some(zero_anchor),
+        }]
+    );
+    let bad = [
+        test_rect(f32::NAN, 0.0, 10.0, 10.0),
+        test_rect(0.0, f32::INFINITY, 10.0, 10.0),
+        test_rect(0.0, 0.0, f32::NEG_INFINITY, 10.0),
+        test_rect(0.0, 0.0, 10.0, f32::NAN),
+        test_rect(0.0, 0.0, -1.0, 10.0),
+        test_rect(0.0, 0.0, 10.0, -1.0),
+    ];
+    for rect in bad {
+        assert_eq!(
+            act_err(
+                &mut app,
+                ShellCall::OpenPalette {
+                    window,
+                    scope: None,
+                    anchor: Some(rect),
+                },
+            ),
+            ErrorKind::Malformed,
+            "invalid anchor {rect:?}"
+        );
+    }
+    assert!(
+        app.windows.take_shell_effects().is_empty(),
+        "refused calls emit no effect"
+    );
+}
+
+#[test]
+fn wasm_shell_open_palette_acts_in_command_and_press() {
+    let mut app = App::new("shell-wasm-open-palette", true);
+    let (key, _) = app.chart_window();
+    app.draw(key);
+    assert!(
+        app.windows
+            .shell_command(&mut app.host, key, "open-palette")
+    );
+    assert!(
+        app.windows
+            .shell_command(&mut app.host, key, "open-palette-scoped")
+    );
+    assert!(
+        app.windows
+            .shell_command(&mut app.host, key, "open-palette-on-press")
+    );
+    let at = app.label(key, "All");
+    let routed = app.input(key, &press(at.x, at.y));
+    assert!(routed.redraw, "OpenPalette during press marks redraw");
+    assert_eq!(
+        app.windows.take_shell_effects(),
+        vec![
+            ShellEffect::OpenPalette {
+                window: key,
+                scope: None,
+                anchor: None,
+            },
+            ShellEffect::OpenPalette {
+                window: key,
+                scope: Some(Scope::Symbols),
+                anchor: Some(test_rect(16.0, 24.0, 200.0, 28.0)),
+            },
+            ShellEffect::OpenPalette {
+                window: key,
+                scope: Some(Scope::Commands),
+                anchor: Some(test_rect(at.x, at.y, 120.0, 24.0)),
+            },
+        ]
+    );
+}
+
+#[test]
+fn wasm_shell_open_palette_is_denied_in_move_and_view() {
+    let mut app = App::new("shell-wasm-open-palette-denied", true);
+    let (key, _) = app.chart_window();
+    app.draw(key);
+    let at = app.label(key, "All");
+    assert!(
+        app.windows
+            .shell_command(&mut app.host, key, "open-palette-on-move")
+    );
+    assert!(
+        app.windows
+            .shell_command(&mut app.host, key, "open-palette-in-view")
+    );
+    app.logged();
+    app.input(key, &moved(at.x, at.y));
+    app.draw(key);
+    assert!(
+        app.windows.take_shell_effects().is_empty(),
+        "hover and View cannot open the palette"
+    );
+    let denied = app.logged();
+    assert_eq!(
+        denied.iter().filter(|line| line.contains("Denied")).count(),
+        2,
+        "hover and View both received Denied: {denied:?}"
+    );
+}
+
+#[test]
+fn place_palette_opens_below_anchor_or_top_centre() {
+    let win = PhysicalSize::new(1000, 600);
+    assert_eq!(
+        place_palette(win, (400.0, 300.0), None, 16.0),
+        test_rect(300.0, 16.0, 400.0, 300.0),
+        "no anchor opens top-centred"
+    );
+    let search = test_rect(120.0, 40.0, 200.0, 28.0);
+    assert_eq!(
+        place_palette(win, (400.0, 300.0), Some(search), 16.0),
+        test_rect(120.0, 76.0, 400.0, 300.0),
+        "anchored box opens directly below anchor"
+    );
+}
+
+#[test]
+fn place_palette_clamps_to_window_and_ignores_invalid_anchors() {
+    let win = PhysicalSize::new(1000, 600);
+    let top_centre = place_palette(win, (400.0, 300.0), None, 16.0);
+    assert_eq!(
+        place_palette(
+            win,
+            (400.0, 300.0),
+            Some(test_rect(900.0, 550.0, 80.0, 24.0)),
+            16.0
+        ),
+        test_rect(600.0, 300.0, 400.0, 300.0),
+        "anchor near bottom-right clamps whole box inside window"
+    );
+    assert_eq!(
+        place_palette(
+            win,
+            (400.0, 300.0),
+            Some(test_rect(-40.0, -50.0, 20.0, 10.0)),
+            16.0
+        ),
+        test_rect(0.0, 0.0, 400.0, 300.0),
+        "negative anchor clamps to top-left origin"
+    );
+    assert_eq!(
+        place_palette(PhysicalSize::new(300, 200), (560.0, 440.0), None, 16.0),
+        test_rect(16.0, 16.0, 268.0, 168.0),
+        "small window shrinks box to fit inside margins"
+    );
+    assert_eq!(
+        place_palette(
+            win,
+            (400.0, 300.0),
+            Some(test_rect(120.0, 40.0, -20.0, 28.0)),
+            16.0
+        ),
+        top_centre,
+        "negative anchor width falls back to top centre"
+    );
+    assert_eq!(
+        place_palette(
+            win,
+            (400.0, 300.0),
+            Some(test_rect(120.0, 40.0, 200.0, -10.0)),
+            16.0
+        ),
+        top_centre,
+        "negative anchor height falls back to top centre"
     );
 }

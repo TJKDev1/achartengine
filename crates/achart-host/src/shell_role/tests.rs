@@ -1,4 +1,5 @@
 use achart_abi::commands::MenuContext;
+use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
     CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall,
@@ -952,4 +953,101 @@ fn shell_messages_log_without_a_step() {
         })
         .collect();
     assert_eq!(logs.take(), expected);
+}
+
+#[test]
+fn open_palette_acts_only_during_acting_input_or_command() {
+    let anchor = Rect {
+        x: 12.0,
+        y: 8.0,
+        width: 200.0,
+        height: 28.0,
+    };
+    let open_scoped = HostRequest::Shell(ShellCall::OpenPalette {
+        window: WindowId(1),
+        scope: Some(Scope::Symbols),
+        anchor: Some(anchor),
+    });
+    let open_plain = HostRequest::Shell(ShellCall::OpenPalette {
+        window: WindowId(1),
+        scope: None,
+        anchor: None,
+    });
+    let mut fixture = Fixture::new(&[
+        viewed(Vec::new()),
+        handled(),
+        handled(),
+        ShellResponse::Done,
+        ShellResponse::Saved(Vec::new()),
+    ]);
+    fixture.calls(vec![
+        vec![open_plain.clone()],
+        vec![open_plain.clone()],
+        vec![open_scoped.clone()],
+        vec![open_plain.clone()],
+        vec![open_plain.clone()],
+    ]);
+    // OpenPalette doesn't depend on Installed, and is denied during View, hover and Save.
+    fixture.shell.view(window_view()).unwrap();
+    fixture.shell.input(pointer(PointerAction::Moved)).unwrap();
+    fixture.shell.input(press()).unwrap();
+    fixture.shell.command(command()).unwrap();
+    fixture.shell.save().unwrap();
+    let done = HostResponse::Value(().encode().unwrap());
+    assert_eq!(
+        fixture.answers(),
+        [
+            only_on_presses(),
+            only_on_presses(),
+            done.clone(),
+            done,
+            only_on_presses(),
+        ]
+    );
+    assert_eq!(
+        fixture.acted(),
+        [
+            format!(
+                "OpenPalette {{ window: WindowId(1), scope: Some(Symbols), anchor: Some({anchor:?}) }}"
+            ),
+            "OpenPalette { window: WindowId(1), scope: None, anchor: None }".into(),
+        ]
+    );
+}
+
+#[test]
+fn only_the_shell_can_open_palette() {
+    let actions = Rc::new(RefCell::new(Recorder::default()));
+    let services =
+        HostServices::new(Logs::new(), Grants::default())
+            .with_shell(Rc::<RefCell<Recorder>>::clone(&actions));
+    let link = services.link();
+    let limits = Limits {
+        fuel: FUEL,
+        memory_bytes: 1 << 17,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    let call = HostRequest::Shell(ShellCall::OpenPalette {
+        window: WindowId(1),
+        scope: Some(Scope::Commands),
+        anchor: None,
+    })
+    .encode()
+    .unwrap();
+    let region = crate::copy_in(&mut plugin, &call).unwrap();
+    let answer = plugin
+        .call("ask_host", &[region.ptr.into(), region.len.into()])
+        .unwrap();
+    let answer = crate::Region::unpack(*answer.first().unwrap());
+    let bytes = crate::copy_out(&mut plugin, answer).unwrap();
+    assert_eq!(
+        HostResponse::decode(&bytes),
+        Ok(denied(
+            "only the shell makes this call, while it handles a button press or release, a key \
+             press, typed text or one of its commands"
+        ))
+    );
+    assert!(actions.borrow().calls.is_empty());
+    drop(link);
 }

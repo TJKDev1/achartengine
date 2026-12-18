@@ -1,12 +1,14 @@
-//! Answering the shell's host calls, 17 to 32 (ADR 0064).
+//! Answering the shell's host calls, 17 to 33 (ADR 0064, ADR 0075).
 //!
 //! Each call runs synchronously while the shell handles an acting Input or one of its commands.
 //! Calls that change windows, panels, charts or settings go through [`Windows`] and [`Host`]
 //! using ADR 0062's typed host edits and `#317`'s layout app edits; calls that ask the app to
-//! run an app command, open a settings form, open the plugin manager or start an install record a
-//! [`ShellEffect`] for the app to take with [`Windows::take_shell_effects`].
+//! run an app command, open a settings form, open the plugin manager, start an install or open
+//! the command palette record a [`ShellEffect`] for the app to take with
+//! [`Windows::take_shell_effects`].
 
 use achart_abi::commands::{ChartPoint, MenuContext};
+use achart_abi::palette::Scope;
 use achart_abi::shell::{
     CommandName, FormView, KeyboardTarget, SettingsTarget, SettingsVariant, ShellCall,
     ShellCallAnswer, ShellCommand,
@@ -14,12 +16,15 @@ use achart_abi::shell::{
 use achart_abi::{ErrorKind, HostError};
 use achart_chart::ChartView;
 use achart_core::{ChartId, NodeId, Owner, WindowId};
+use achart_draw::Rect;
 use achart_host::{Invocation, View};
 use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
+use winit::dpi::PhysicalSize;
 
 use super::node_number;
 use crate::keymap::ReservedAction;
 use crate::shell::ShellChoice;
+use crate::windows::panels::pixels;
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
 use crate::{DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant};
 
@@ -85,6 +90,19 @@ pub enum ShellEffect {
     PluginManager,
     /// The shell asked to open the host's install flow (`Install`), with no arguments.
     Install,
+    /// The shell asked to open the host's command palette in `window` (`OpenPalette`, ADR 0075).
+    ///
+    /// Carries no text: the host owns the palette's query field. When `anchor` is `Some`, the
+    /// box opens below it, clamped inside the window; when `None`, it opens centred at the top of
+    /// the window.
+    OpenPalette {
+        /// The open window the palette opens in.
+        window: WindowKey,
+        /// The scope to open on, or `None` for every scope.
+        scope: Option<Scope>,
+        /// The anchor rectangle in the window's pixels, or `None` for top centre.
+        anchor: Option<Rect>,
+    },
     /// The user changed the shell setting from the plain window's `Shells` menu (ADR 0064).
     /// The host already swapped to this choice; the app saves it into [`Preferences`](crate::Preferences).
     ShellChanged(ShellChoice),
@@ -96,6 +114,32 @@ pub enum ShellEffect {
         /// Which reserved action was triggered.
         action: ReservedAction,
     },
+}
+
+/// Computes the command palette box rectangle in window pixels for `window_size`, preferred
+/// `box_size` `(width, height)`, optional shell `anchor` from [`ShellEffect::OpenPalette`], and
+/// outer `margin` (ADR 0075).
+///
+/// With a valid `anchor` (finite fields and non-negative size), the box opens below `anchor`;
+/// otherwise it opens centred at the top of the window. In either case the box shrinks to fit
+/// small windows and clamps whole inside `(0, 0, window_width, window_height)`.
+#[must_use]
+pub fn place_palette(
+    window_size: PhysicalSize<u32>,
+    box_size: (f32, f32),
+    anchor: Option<Rect>,
+    margin: f32,
+) -> Rect {
+    achart_palette::palette_rect(
+        achart_palette::Placement {
+            window_width: pixels(window_size.width),
+            window_height: pixels(window_size.height),
+            anchor: anchor.filter(|&rect| valid_anchor(rect)),
+        },
+        box_size.0,
+        box_size.1,
+        margin,
+    )
 }
 
 /// Carries out one [`ShellCall`] against `windows` and `host`, enforcing the desktop host's
@@ -147,7 +191,43 @@ pub(crate) fn act_shell_call(
             windows.effects.push(ShellEffect::Install);
             Ok(ShellCallAnswer::Done)
         }
+        ShellCall::OpenPalette {
+            window,
+            scope,
+            anchor,
+        } => open_palette_call(windows, window, scope, anchor),
     }
+}
+
+fn open_palette_call(
+    windows: &mut Windows,
+    window: WindowId,
+    scope: Option<Scope>,
+    anchor: Option<Rect>,
+) -> Result<ShellCallAnswer, HostError> {
+    let key = existing_window(windows, window)?;
+    if let Some(rect) = anchor
+        && !valid_anchor(rect)
+    {
+        return Err(malformed(
+            "an anchor must have finite fields and non-negative size".into(),
+        ));
+    }
+    windows.effects.push(ShellEffect::OpenPalette {
+        window: key,
+        scope,
+        anchor,
+    });
+    Ok(ShellCallAnswer::Done)
+}
+
+const fn valid_anchor(rect: Rect) -> bool {
+    rect.x.is_finite()
+        && rect.y.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.width >= 0.0
+        && rect.height >= 0.0
 }
 
 fn open_window_call(windows: &mut Windows, host: &mut Host) -> Result<ShellCallAnswer, HostError> {

@@ -90,7 +90,7 @@ const RESPOND: u64 = 14;
 const HANDLE_COMMANDS: u64 = 15;
 /// Measures text, for a panel or the shell (ADR 0063).
 const MEASURE_TEXT: u64 = 16;
-// The shell's calls, 17 to 32, are the `shell` module's `ShellCall` (ADR 0064).
+// The shell's calls, 17 to 33, are the `shell` module's `ShellCall` (ADR 0064, ADR 0075).
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -255,7 +255,8 @@ pub enum HostRequest<'a> {
     /// refuses it as Denied during an Update or an `OutputsFor`, so a node's outputs can't come
     /// to depend on the fonts of the machine.
     MeasureText(Run<'a>),
-    /// One of the shell's calls, which change the app for the user, tags 17 to 32 (ADR 0064).
+    /// One of the shell's calls, which change the app for the user, tags 17 to 33 (ADR 0064,
+    /// ADR 0075).
     /// The host answers it at once with [`HostResponse::Value`], whose value is `()` or the id
     /// [`ShellCall::answer`] names, while the shell handles an Input that
     /// [`acts`](crate::shell::ShellInput::acts) or one of its commands, and refuses it as Denied

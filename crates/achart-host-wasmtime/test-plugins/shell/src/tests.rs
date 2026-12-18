@@ -1190,3 +1190,64 @@ fn trap_save_and_burn_fuel() {
         Err(ShellCallError::Failed(ShellFailure::Trapped(_)))
     ));
 }
+
+#[test]
+fn open_palette_works_in_command_and_press_and_is_denied_on_move_and_view() {
+    let mut shells = shells();
+    shells.start(None);
+    shells.view(0);
+    assert_eq!(shells.command("open-palette"), ShellResponse::Done);
+    assert_eq!(shells.command("open-palette-scoped"), ShellResponse::Done);
+    assert_eq!(shells.command("open-palette-on-press"), ShellResponse::Done);
+    assert_eq!(
+        shells.input(
+            pointer(
+                PointerAction::Pressed(Button::Primary),
+                Point::new(50.0, 60.0),
+            ),
+            None,
+        ),
+        Handled::default()
+    );
+    assert_eq!(
+        shells.calls(),
+        [
+            "OpenPalette { window: WindowId(1), scope: None, anchor: None }",
+            "OpenPalette { window: WindowId(1), scope: Some(Symbols), anchor: Some(Rect { x: 16.0, y: 24.0, width: 200.0, height: 28.0 }) }",
+            "OpenPalette { window: WindowId(1), scope: Some(Commands), anchor: Some(Rect { x: 50.0, y: 60.0, width: 120.0, height: 24.0 }) }",
+        ],
+        "acting Command and Input calls reached the host"
+    );
+    let _cleared = shells.host.logs.take();
+    assert_eq!(shells.command("open-palette-on-move"), ShellResponse::Done);
+    assert_eq!(
+        shells.input(
+            pointer(PointerAction::Moved, Point::new(400.0, 400.0)),
+            None
+        ),
+        Handled::default()
+    );
+    assert_eq!(shells.command("open-palette-in-view"), ShellResponse::Done);
+    let _viewed = shells.view(0);
+    assert_eq!(
+        shells.calls(),
+        Vec::<String>::new(),
+        "hover and View calls never reached ShellActions"
+    );
+    let denied: Vec<String> = shells
+        .host
+        .logs
+        .take()
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        denied.len(),
+        2,
+        "both hover and View logged Denied: {denied:?}"
+    );
+    assert!(
+        denied.iter().all(|line| line.contains("Denied")),
+        "both hover and View were denied: {denied:?}"
+    );
+}

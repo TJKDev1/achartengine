@@ -16,6 +16,7 @@ pub use achart_desktop::ReadWarning
 pub use achart_desktop::RowId
 pub use achart_desktop::SavedTheme
 pub use achart_desktop::SavedWindow
+pub use achart_desktop::Scope
 pub use achart_desktop::Sensitivity
 pub use achart_desktop::THEME_PLUGIN
 pub use achart_desktop::TextArea
@@ -804,6 +805,10 @@ pub achart_desktop::ShellEffect::ChartSplit::chart: achart_core::chart::ChartId
 pub achart_desktop::ShellEffect::ChartSplit::from: achart_core::chart::ChartId
 pub achart_desktop::ShellEffect::ChartSplit::window: achart_desktop::WindowKey
 pub achart_desktop::ShellEffect::Install
+pub achart_desktop::ShellEffect::OpenPalette
+pub achart_desktop::ShellEffect::OpenPalette::anchor: core::option::Option<achart_draw::Rect>
+pub achart_desktop::ShellEffect::OpenPalette::scope: core::option::Option<achart_abi::palette::Scope>
+pub achart_desktop::ShellEffect::OpenPalette::window: achart_desktop::WindowKey
 pub achart_desktop::ShellEffect::OpenSettings
 pub achart_desktop::ShellEffect::OpenSettings::node: achart_core::graph::NodeId
 pub achart_desktop::ShellEffect::OpenSettings::target: achart_desktop::LayerTarget
@@ -2843,6 +2848,7 @@ pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc:
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
 pub fn achart_desktop::palette_history_enabled(&achart_core::settings::Settings) -> bool
 pub const fn achart_desktop::palette_history_field() -> achart_core::settings::schema::StaticField
+pub fn achart_desktop::place_palette(dpi::PhysicalSize<u32>, (f32, f32), core::option::Option<achart_draw::Rect>, f32) -> achart_draw::Rect
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub const fn achart_desktop::shell_field(&'static str) -> achart_core::settings::schema::StaticField

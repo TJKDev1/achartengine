@@ -10,7 +10,7 @@ mod shell;
 
 pub use panels::{PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
-pub use shell::{ContextPress, HiddenPanel, ShellEffect};
+pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
 
 use std::collections::BTreeMap;
 use std::fmt;

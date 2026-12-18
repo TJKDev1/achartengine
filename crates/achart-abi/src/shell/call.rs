@@ -1,6 +1,7 @@
-//! The host calls only the shell makes, 17 to 32 (ADR 0064).
+//! The host calls only the shell makes, 17 to 33 (ADR 0064, ADR 0075).
 
 use achart_core::{ChartId, WindowId};
+use achart_draw::Rect;
 use achart_view::{Direction, LinkGroup, Place};
 
 use super::{
@@ -8,7 +9,9 @@ use super::{
     read_window, write_keyboard_target,
 };
 use crate::DecodeError;
+use crate::palette::Scope;
 use crate::read::{Reader, malformed};
+use crate::tool::{read_rect, write_rect};
 use crate::write::Writer;
 
 // The tags of `ShellCall`'s variants, in the order of ADR 0064's table.
@@ -27,9 +30,10 @@ const SET_LINK_GROUP: u64 = 28;
 const RUN_COMMAND: u64 = 29;
 const OPEN_SETTINGS: u64 = 30;
 const PLUGIN_MANAGER: u64 = 31;
-pub(crate) const INSTALL: u64 = 32;
+const INSTALL: u64 = 32;
+pub(crate) const OPEN_PALETTE: u64 = 33;
 
-const EXPECTED_TAG: &str = "a shell call's tag: 17 to 32";
+const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33";
 
 /// The most bytes a symbol in [`ShellCall::SetSymbol`] may take; a longer one doesn't decode.
 ///
@@ -44,13 +48,13 @@ pub const MAX_SYMBOL_BYTES: usize = 64;
 pub const MAX_TIMEFRAME_BYTES: usize = 16;
 
 /// A call the shell makes to change the app for the user, which crosses as one of
-/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 32.
+/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 33.
 ///
 /// The host allows the calls only while the shell handles an Input that
 /// [`acts`](super::ShellInput::acts) or one of its commands, and answers each at once with
 /// [`HostResponse::Value`](crate::HostResponse::Value): the value [`ShellCall::answer`] names.
 /// Nothing a call does skips a trust screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShellCall<'a> {
     /// Opens a window, answered with its [`WindowId`].
     OpenWindow,
@@ -147,6 +151,20 @@ pub enum ShellCall<'a> {
     PluginManager,
     /// Opens the install flow.
     Install,
+    /// Opens the host's command palette in a window (ADR 0075).
+    ///
+    /// Carries no text, so a shell can't put words into the box for a plugin to receive. With
+    /// `anchor`, the box opens below it, clamped whole inside the window; without one, at the
+    /// top centre.
+    OpenPalette {
+        /// The window the palette opens in.
+        window: WindowId,
+        /// The scope to open on, or `None` for every scope.
+        scope: Option<Scope>,
+        /// A rectangle in the window's pixels (finite fields and non-negative size) that the
+        /// box opens below, or `None` for the top centre.
+        anchor: Option<Rect>,
+    },
 }
 
 /// A command, by who offers it and its id.
@@ -234,7 +252,8 @@ impl ShellCall<'_> {
             | Self::RunCommand { .. }
             | Self::OpenSettings { .. }
             | Self::PluginManager
-            | Self::Install => ShellCallAnswer::Done,
+            | Self::Install
+            | Self::OpenPalette { .. } => ShellCallAnswer::Done,
         }
     }
 
@@ -326,10 +345,15 @@ impl ShellCall<'_> {
             }
             Self::PluginManager => bare(writer, PLUGIN_MANAGER),
             Self::Install => bare(writer, INSTALL),
+            Self::OpenPalette {
+                window,
+                scope,
+                anchor,
+            } => write_open_palette(writer, window, scope, anchor),
         }
     }
 
-    /// Reads the call with tag `tag`, 17 to 32, and `fields` fields, after its tag.
+    /// Reads the call with tag `tag`, 17 to 33, and `fields` fields, after its tag.
     #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     pub(crate) fn read<'a>(
         reader: &mut Reader<'a>,
@@ -341,7 +365,7 @@ impl ShellCall<'_> {
             CLOSE_WINDOW | CLOSE_PANEL | REMOVE_CHART => 2,
             KEYBOARD_TARGET | OPEN_PANEL | MOVE_PANEL | MOVE_CHART | SET_SYMBOL | SET_TIMEFRAME
             | SET_LINK_GROUP => 3,
-            SPLIT_CHART | RUN_COMMAND => 4,
+            SPLIT_CHART | RUN_COMMAND | OPEN_PALETTE => 4,
             OPEN_SETTINGS => 5,
             _ => return Err(malformed(EXPECTED_TAG, 0)),
         };
@@ -403,6 +427,7 @@ impl ShellCall<'_> {
             OPEN_SETTINGS => read_open_settings(reader)?,
             PLUGIN_MANAGER => ShellCall::PluginManager,
             INSTALL => ShellCall::Install,
+            OPEN_PALETTE => read_open_palette(reader)?,
             _ => return Err(malformed(EXPECTED_TAG, 0)),
         })
     }
@@ -410,7 +435,7 @@ impl ShellCall<'_> {
 
 /// Whether `tag` is one of the shell's calls.
 pub(crate) const fn is_shell_call(tag: u64) -> bool {
-    OPEN_WINDOW <= tag && tag <= INSTALL
+    OPEN_WINDOW <= tag && tag <= OPEN_PALETTE
 }
 
 fn bare(writer: &mut Writer, tag: u64) {
@@ -488,6 +513,64 @@ fn read_open_settings<'a>(reader: &mut Reader<'a>) -> Result<ShellCall<'a>, Deco
         variant: read_tagged(reader, VARIANTS, variant_tag, EXPECTED_VARIANT)?,
         view: read_tagged(reader, VIEWS, view_tag, EXPECTED_VIEW)?,
     })
+}
+
+fn write_open_palette(
+    writer: &mut Writer,
+    window: WindowId,
+    scope: Option<Scope>,
+    anchor: Option<Rect>,
+) {
+    writer.array(4);
+    writer.uint(OPEN_PALETTE);
+    writer.uint(window.0);
+    match scope {
+        Some(scope) => writer.uint(scope.code().into()),
+        None => writer.nil(),
+    }
+    match anchor {
+        Some(anchor) => write_rect(writer, anchor),
+        None => writer.nil(),
+    }
+}
+
+fn read_open_palette<'a>(reader: &mut Reader<'a>) -> Result<ShellCall<'a>, DecodeError> {
+    let window = read_window(reader)?;
+    let scope = if reader.nil() {
+        None
+    } else {
+        Some(Scope::read(reader)?)
+    };
+    let anchor = if reader.nil() {
+        None
+    } else {
+        Some(read_anchor(reader)?)
+    };
+    Ok(ShellCall::OpenPalette {
+        window,
+        scope,
+        anchor,
+    })
+}
+
+fn read_anchor(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
+    const EXPECTED: &str =
+        "an anchor: nil or [x, y, width, height] with finite fields and non-negative size";
+    let at = reader.at();
+    let rect = read_rect(reader)?;
+    if !valid_anchor(rect) {
+        return Err(malformed(EXPECTED, at));
+    }
+    Ok(rect)
+}
+
+const fn valid_anchor(rect: Rect) -> bool {
+    rect.x.is_finite()
+        && rect.y.is_finite()
+        && rect.width.is_finite()
+        && rect.height.is_finite()
+        && rect.width >= 0.0
+        && rect.height >= 0.0
 }
 
 /// Reads a number and finds the value of `all` whose tag it is.

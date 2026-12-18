@@ -101,7 +101,7 @@ enum RelaunchState {
 pub(crate) type WasmShell = PluginShell<WasmtimePlugin<HostServices>>;
 
 /// Temporarily owns the live [`Host`] and [`Windows`] while a WASM shell message executes so
-/// synchronous host calls (`17..=32`) can mutate both without `unsafe`.
+/// synchronous host calls (`17..=33`) can mutate both without `unsafe`.
 #[derive(Debug)]
 struct ActiveShell {
     host: Host,
@@ -642,7 +642,7 @@ impl Host {
     ///
     /// The app calls it right after [`start_shell`](Self::start_shell), and again whenever a
     /// plugin loads or goes or the keymap changes, so the shell can offer "add panel", a
-    /// command palette and context menus (ADR 0064). Until the first call the shell may open
+    /// list of commands and context menus (ADR 0064). Until the first call the shell may open
     /// no panel and run no command.
     pub fn shell_installed(&mut self, app: &Commands, keymap: &Keymap, reserved: &[&str]) {
         let installed = self.installed(app, keymap, reserved);
