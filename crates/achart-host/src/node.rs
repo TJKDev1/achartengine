@@ -13,6 +13,10 @@ use core::fmt;
 use crate::link::InstanceKind;
 use crate::memory::copy_out_into;
 use crate::order_gate::OrderGate;
+use crate::recording::{
+    InitSnapshot, PendingStep, RawStepOutcome, RecordedCallResult, check_pre_update_licence,
+    redact_call_result,
+};
 use crate::{NodeLink, Plugin, PluginError, Region, copy_in};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
@@ -109,54 +113,43 @@ impl<P: Plugin> PluginNode<P> {
         let read_licence = link.read_licence();
         // The default licence allows everything, and the plugin has read nothing yet.
         read_licence.set(Some(Licence::default()));
+        let init_guard = link.recorder().enter_init();
         let (response, _spent) = exchange(&mut plugin, fuel, &request);
+        let (init_host_calls, init_overflowed) = init_guard.finish();
         read_licence.set(None);
-        match response? {
-            Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
-                Err(NodeError {
-                    message: format!(
-                        "a sink has no outputs, but the plugin declared {}",
-                        outputs.len()
-                    ),
-                })
-            }
-            Response::Ports {
-                mut inputs,
-                outputs,
-            } => {
-                let gates = gates_for(&mut inputs, link.networked())?;
-                let outputs = granted_outputs(outputs, link.granted_orders())?;
-                // Only once the ports are valid, so a failed node leaves the link as it was.
-                // A new node starts disarmed, and has read nothing.
-                link.arming().install(gates.iter().any(Option::is_some));
-                link.set_last_read(Some(Licence::default()));
-                Ok(Self {
-                    plugin: RefCell::new(plugin),
-                    fuel,
-                    inputs,
-                    outputs,
-                    gates,
-                    link,
-                    broken: RefCell::new(None),
-                    panel: role == Role::Panel,
-                })
-            }
-            Response::Error(message) => Err(NodeError { message }),
-            Response::Changes { .. } => Err(NodeError {
-                message: "the plugin answered Init with changes instead of its ports".into(),
-            }),
-            Response::Outputs(_) => Err(NodeError {
-                message: "the plugin answered Init with output schemas instead of its ports".into(),
-            }),
-            Response::Created(_) | Response::Dragged(_) | Response::Drawn(_) => Err(NodeError {
-                message: "the plugin answered Init with a tool's answer instead of its ports"
-                    .into(),
-            }),
-            Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
-                message: "the plugin answered Init with a series' answer instead of its ports"
-                    .into(),
-            }),
-        }
+        let (mut inputs, outputs) = decode_init_ports(response?, role)?;
+        let gates = gates_for(&mut inputs, link.networked())?;
+        let outputs = granted_outputs(outputs, link.granted_orders())?;
+        // Only once the ports are valid, so a failed node leaves the link as it was.
+        // A new node starts disarmed, and has read nothing.
+        link.arming().install(gates.iter().any(Option::is_some));
+        link.set_last_read(Some(Licence::default()));
+        link.recorder().finish_init(InitSnapshot {
+            role,
+            settings: settings.to_vec(),
+            orders: link.granted_orders(),
+            fuel,
+            inputs: inputs.clone(),
+            outputs: outputs.clone(),
+            host_calls: init_host_calls,
+            overflowed: init_overflowed,
+        });
+        Ok(Self {
+            plugin: RefCell::new(plugin),
+            fuel,
+            inputs,
+            outputs,
+            gates,
+            link,
+            broken: RefCell::new(None),
+            panel: role == Role::Panel,
+        })
+    }
+
+    /// The [`NodeLink`] shared with this node's [`HostServices`](crate::HostServices).
+    #[must_use]
+    pub fn link(&self) -> &NodeLink {
+        &self.link
     }
 
     /// The plugin's output schemas for `inputs`, or `None` when the plugin can't answer: it
@@ -177,7 +170,26 @@ impl<P: Plugin> PluginNode<P> {
         let request = encode_outputs_for(inputs).ok()?;
         // The graph never asks while the plugin runs, so the cell is never borrowed here.
         let mut plugin = self.plugin.try_borrow_mut().ok()?;
-        let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+        let recording = self.link.recorder().is_active();
+        let (response, host_calls) = if recording {
+            let guard = self.link.recorder().enter_recorded_call();
+            let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+            let (calls, _overflowed) = guard.finish();
+            (response, calls)
+        } else {
+            let (response, _spent) = exchange(&mut *plugin, self.fuel, &request);
+            (response, Vec::new())
+        };
+        let derived = self.interpret_outputs_for(response);
+        if recording {
+            self.link
+                .recorder()
+                .record_outputs_for(inputs, host_calls, derived.clone());
+        }
+        derived
+    }
+
+    fn interpret_outputs_for(&self, response: Result<Response, NodeError>) -> Option<Vec<Schema>> {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
@@ -210,15 +222,16 @@ impl<P: Plugin> PluginNode<P> {
         }
         // The graph gives a derived schema its declared tags too. This keeps them for a caller
         // that asks the node directly.
-        let tagged = derived
-            .into_iter()
-            .zip(&self.outputs)
-            .map(|(schema, declared)| Schema {
-                tags: declared.tags.clone(),
-                ..schema
-            })
-            .collect();
-        Some(tagged)
+        Some(
+            derived
+                .into_iter()
+                .zip(&self.outputs)
+                .map(|(schema, declared)| Schema {
+                    tags: declared.tags.clone(),
+                    ..schema
+                })
+                .collect(),
+        )
     }
 }
 
@@ -241,6 +254,9 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if self.link.recorder().is_active() {
+            return self.update_recorded(context, inputs);
+        }
         if let Some(error) = self.broken.get_mut() {
             return Err(error.clone());
         }
@@ -262,43 +278,223 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             exchange(self.plugin.get_mut(), self.fuel, &request)
         };
         read_licence.set(None);
-        self.link.set_last_read(context.read_licence());
+        self.link.tighten_last_read(context.read_licence());
+        self.link.mark_updated();
         // Before `response?`, so a failed update is recorded too.
         meter.record(context.now(), started_at_tick, spent);
-        match response? {
-            Response::Changes {
-                outputs,
-                rng,
-                update_again,
-            } => {
-                *context.rng() = rng;
-                if update_again {
-                    context.update_again();
-                }
-                Ok(outputs)
-            }
-            Response::Error(message) => Err(NodeError { message }),
-            Response::Ports { .. } => Err(NodeError {
-                message: "the plugin answered Update with its ports instead of changes".into(),
-            }),
-            Response::Outputs(_) => Err(NodeError {
-                message: "the plugin answered Update with output schemas instead of changes".into(),
-            }),
-            Response::Created(_) | Response::Dragged(_) | Response::Drawn(_) => Err(NodeError {
-                message: "the plugin answered Update with a tool's answer instead of changes"
-                    .into(),
-            }),
-            Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
-                message: "the plugin answered Update with a series' answer instead of changes"
-                    .into(),
-            }),
-        }
+        decode_update_response(context, response)
     }
 
     fn journaled(&self) -> bool {
         // What passes a gate depends on when the user armed it, and what a panel returns on
         // what the user did in it, neither of which a replay can know.
         self.panel || self.link.journaled() || self.gates.iter().any(Option::is_some)
+    }
+}
+
+impl<P: Plugin> PluginNode<P> {
+    /// Runs an update while recording is active, checking export licences and redacting
+    /// `storage.get` results before committing the step.
+    fn update_recorded(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if let Some(error) = self.broken.get_mut().clone() {
+            let raw_changes: Vec<&[Change]> = inputs.iter().map(|input| input.changes).collect();
+            self.record_broken_step(context, inputs, &raw_changes, &error);
+            return Err(error);
+        }
+        let meter = self.link.meter();
+        let started_at_tick = meter.read_clock();
+        let passed = self.pass_orders(inputs)?;
+        let changes: Vec<&[Change]> = inputs
+            .iter()
+            .zip(&passed)
+            .map(|(input, passed)| passed.as_deref().unwrap_or(input.changes))
+            .collect();
+        let allowed = match check_pre_update_licence(
+            context.read_licence(),
+            self.link.received_licence(),
+            inputs,
+            &changes,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                self.link.recorder().fail(error);
+                false
+            }
+        };
+        let rng_before = context.rng().clone();
+        let (results, recorded_results) = if allowed {
+            take_and_redact_results(&self.link)
+        } else {
+            (self.link.take_results(), Vec::new())
+        };
+        let request =
+            encode_update(context, &changes, &results).map_err(|error| node_error(&error))?;
+        let (response, spent, host_calls) = self.exchange_update(context, &request, allowed);
+        meter.record(context.now(), started_at_tick, spent);
+        let result = decode_update_response(context, response);
+        if allowed {
+            let outcome = match &result {
+                Ok(outputs) => RawStepOutcome::Changes {
+                    outputs: outputs.clone(),
+                    update_again: context.wants_update_again(),
+                },
+                Err(error) => RawStepOutcome::Error(error.message.clone()),
+            };
+            self.link.recorder().record_step(PendingStep {
+                now: context.now(),
+                starting_over: context.starting_over(),
+                load_older: context.load_older(),
+                rng_before,
+                inputs,
+                changes: &changes,
+                gates: &self.gates,
+                results: recorded_results,
+                host_calls,
+                received_licence: self.link.received_licence(),
+                outcome,
+            });
+        }
+        result
+    }
+
+    fn exchange_update(
+        &mut self,
+        context: &Context<'_>,
+        request: &[u8],
+        capture_calls: bool,
+    ) -> (
+        Result<Response, NodeError>,
+        Option<u64>,
+        Vec<crate::RecordedHostCall>,
+    ) {
+        let read_licence = self.link.read_licence();
+        read_licence.set(context.read_licence());
+        let (response, spent, host_calls) = {
+            let _step = self.link.enter_step(context.now());
+            if capture_calls {
+                let guard = self.link.recorder().enter_recorded_call();
+                let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, request);
+                let (calls, _overflowed) = guard.finish();
+                (response, spent, calls)
+            } else {
+                let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, request);
+                (response, spent, Vec::new())
+            }
+        };
+        read_licence.set(None);
+        self.link.tighten_last_read(context.read_licence());
+        self.link.mark_updated();
+        (response, spent, host_calls)
+    }
+
+    fn record_broken_step(
+        &self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+        changes: &[&[Change]],
+        error: &NodeError,
+    ) {
+        if let Err(record_err) = check_pre_update_licence(
+            context.read_licence(),
+            self.link.received_licence(),
+            inputs,
+            changes,
+        ) {
+            self.link.recorder().fail(record_err);
+            return;
+        }
+        self.link.recorder().record_step(PendingStep {
+            now: context.now(),
+            starting_over: context.starting_over(),
+            load_older: context.load_older(),
+            rng_before: context.rng().clone(),
+            inputs,
+            changes,
+            gates: &self.gates,
+            results: Vec::new(),
+            host_calls: Vec::new(),
+            received_licence: self.link.received_licence(),
+            outcome: RawStepOutcome::Error(error.message.clone()),
+        });
+    }
+}
+
+fn take_and_redact_results(
+    link: &NodeLink,
+) -> (Vec<achart_abi::CallResult>, Vec<RecordedCallResult>) {
+    let pairs = link.take_results_with_storage_keys();
+    let mut raw = Vec::with_capacity(pairs.len());
+    let mut recorded = Vec::with_capacity(pairs.len());
+    for (result, storage_key) in pairs {
+        raw.push(result.clone());
+        recorded.push(redact_call_result(result, storage_key));
+    }
+    (raw, recorded)
+}
+
+fn decode_init_ports(
+    response: Response,
+    role: Role,
+) -> Result<(Vec<Schema>, Vec<Schema>), NodeError> {
+    match response {
+        Response::Ports { outputs, .. } if role == Role::Sink && !outputs.is_empty() => {
+            Err(NodeError {
+                message: format!(
+                    "a sink has no outputs, but the plugin declared {}",
+                    outputs.len()
+                ),
+            })
+        }
+        Response::Ports { inputs, outputs } => Ok((inputs, outputs)),
+        Response::Error(message) => Err(NodeError { message }),
+        Response::Changes { .. } => Err(NodeError {
+            message: "the plugin answered Init with changes instead of its ports".into(),
+        }),
+        Response::Outputs(_) => Err(NodeError {
+            message: "the plugin answered Init with output schemas instead of its ports".into(),
+        }),
+        Response::Created(_) | Response::Dragged(_) | Response::Drawn(_) => Err(NodeError {
+            message: "the plugin answered Init with a tool's answer instead of its ports".into(),
+        }),
+        Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
+            message: "the plugin answered Init with a series' answer instead of its ports".into(),
+        }),
+    }
+}
+
+fn decode_update_response(
+    context: &mut Context<'_>,
+    response: Result<Response, NodeError>,
+) -> Result<Vec<Vec<Change>>, NodeError> {
+    match response? {
+        Response::Changes {
+            outputs,
+            rng,
+            update_again,
+        } => {
+            *context.rng() = rng;
+            if update_again {
+                context.update_again();
+            }
+            Ok(outputs)
+        }
+        Response::Error(message) => Err(NodeError { message }),
+        Response::Ports { .. } => Err(NodeError {
+            message: "the plugin answered Update with its ports instead of changes".into(),
+        }),
+        Response::Outputs(_) => Err(NodeError {
+            message: "the plugin answered Update with output schemas instead of changes".into(),
+        }),
+        Response::Created(_) | Response::Dragged(_) | Response::Drawn(_) => Err(NodeError {
+            message: "the plugin answered Update with a tool's answer instead of changes".into(),
+        }),
+        Response::Bound(_) | Response::Fed | Response::SeriesDrawn(_) => Err(NodeError {
+            message: "the plugin answered Update with a series' answer instead of changes".into(),
+        }),
     }
 }
 

@@ -23,6 +23,7 @@ use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
+use crate::recording::{HostCallKind, host_call_kind};
 use crate::secrets::{Keyring, Target};
 use crate::shell_role::{ShellActions, answer_shell_call};
 use crate::socket::check_connect;
@@ -512,18 +513,27 @@ impl HostServices {
         plugin: &mut dyn Plugin,
         request: Region,
     ) -> Result<HostResponse, PluginError> {
-        let bytes = match read_request(plugin, request)? {
-            Ok(bytes) => bytes,
-            Err(refusal) => return Ok(HostResponse::Error(refusal)),
+        let (kind, response) = match read_request(plugin, request)? {
+            Ok(bytes) => match HostRequest::decode(&bytes) {
+                Ok(call) => {
+                    let kind = host_call_kind(&call);
+                    let response = self
+                        .refuse_while_probing(&call)
+                        .or_else(|| self.refuse_for_palette(&call))
+                        .or_else(|| self.refuse_for_message(&call))
+                        .unwrap_or_else(|| self.answer_call(&call));
+                    (kind, response)
+                }
+                Err(error) => (Some(HostCallKind::Invalid), HostResponse::Error(error)),
+            },
+            Err(refusal) => (Some(HostCallKind::Invalid), HostResponse::Error(refusal)),
         };
-        Ok(match HostRequest::decode(&bytes) {
-            Ok(call) => self
-                .refuse_while_probing(&call)
-                .or_else(|| self.refuse_for_palette(&call))
-                .or_else(|| self.refuse_for_message(&call))
-                .unwrap_or_else(|| self.answer_call(&call)),
-            Err(error) => HostResponse::Error(error),
-        })
+        if let Some(kind) = kind
+            && self.link.recorder().is_active()
+        {
+            self.link.recorder().record_host_call(kind, &response);
+        }
+        Ok(response)
     }
 
     /// The answer to the shell's `call`, from the app's actions.
@@ -658,12 +668,7 @@ impl HostServices {
             // Logging and forgetting need no permission.
             HostRequest::Log { level, message } => self.log(level, message),
             HostRequest::Forget { id } => self.forget(id),
-            HostRequest::StorageGet { key } => {
-                self.start_storage(Some(key), |id, inbox| StorageCall::Get {
-                    key: key.into(),
-                    done: Completion::new(id, inbox),
-                })
-            }
+            HostRequest::StorageGet { key } => self.start_storage_get(key),
             HostRequest::StorageSet { key, value } => {
                 self.start_storage(Some(key), |id, inbox| StorageCall::Set {
                     key: key.into(),
@@ -800,6 +805,18 @@ impl HostServices {
                 format!("no host call {id} is waiting for its result"),
             )
         }
+    }
+
+    /// Starts a `storage.get` call and records its call id on the inbox so recordings redact
+    /// the returned bytes.
+    fn start_storage_get(&mut self, key: &str) -> HostResponse {
+        self.start_storage(Some(key), |id, inbox| {
+            inbox.mark_storage_read(id, key);
+            StorageCall::Get {
+                key: key.into(),
+                done: Completion::new(id, inbox),
+            }
+        })
     }
 
     /// Checks a storage call's permission and key, then hands the backend the call that
@@ -1389,7 +1406,7 @@ impl Drop for HostServices {
 /// request outside plugin memory can't be a buffer from the plugin's `alloc`, and passing it to
 /// `free` could trap the plugin, so it's refused and isn't freed. Nor is an empty request,
 /// which holds no buffer wherever it points.
-fn read_request(
+pub(crate) fn read_request(
     plugin: &mut dyn Plugin,
     request: Region,
 ) -> Result<Result<Vec<u8>, HostError>, PluginError> {

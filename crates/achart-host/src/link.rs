@@ -12,6 +12,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, Ref, RefCell};
 use core::mem;
 
+use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
 use crate::{MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
 
@@ -66,6 +67,11 @@ pub struct NodeLink {
     /// The licence of what the node read by its last Update, which a panel's Input lends its
     /// host calls. `None` before Init, or when the last update's context didn't know it.
     last_read: Rc<Cell<Option<Licence>>>,
+    /// Whether this node has run at least one Update, so `last_read == None` means the last
+    /// update had an unknown licence rather than not having run yet.
+    has_updated: Rc<Cell<bool>>,
+    /// Active single-node recording and `Init` snapshot shared with `HostServices` (#262).
+    recorder: RecorderSlot,
     /// The shell message the plugin is answering, which decides the host calls it may make
     /// (ADR 0064).
     shell_message: Rc<Cell<Option<ShellMessage>>>,
@@ -171,6 +177,53 @@ impl NodeLink {
         self.meter.clone()
     }
 
+    /// Starts recording this node's inputs, host calls and outputs (#262, ADR 0074).
+    ///
+    /// May be called before [`PluginNode::new`](crate::PluginNode::new) or on a running node.
+    /// When no recording is active, the node pays no recording overhead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordError::NotANode`] on a catalog or palette link,
+    /// [`RecordError::AlreadyRecording`] if a recording is already active,
+    /// [`RecordError::SettingsMismatch`] or [`RecordError::OutputPortCountMismatch`] if `config`
+    /// disagrees with the initialized node, [`RecordError::ExportForbidden`] if the node's
+    /// licence record or `initial_outputs` forbid export (ADR 0016), or
+    /// [`RecordError::UnknownLicence`] if a prior update ran without a read licence.
+    pub fn start_recording(&self, config: RecordConfig) -> Result<(), RecordError> {
+        if self.kind != InstanceKind::Node {
+            return Err(RecordError::NotANode);
+        }
+        self.recorder.start(
+            config,
+            self.last_read.get(),
+            self.has_updated.get(),
+            self.received_licence(),
+        )
+    }
+
+    /// Stops the active recording on this node and returns it, or the error that ended it
+    /// (such as [`RecordError::ExportForbidden`] if a step carried non-exportable rows).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RecordError::NotRecording`] if no recording was started,
+    /// [`RecordError::NodeNotInitialized`] if `PluginNode::new` never ran on this link, or the
+    /// licence/validation error that stopped the recording.
+    pub fn stop_recording(&self) -> Result<Recording, RecordError> {
+        self.recorder.stop()
+    }
+
+    /// Whether a recording is currently active on this node.
+    #[must_use]
+    pub fn is_recording(&self) -> bool {
+        self.recorder.is_recording()
+    }
+
+    pub(crate) fn recorder(&self) -> &RecorderSlot {
+        &self.recorder
+    }
+
     pub(crate) fn granted_orders(&self) -> Option<Orders> {
         self.orders
     }
@@ -220,13 +273,35 @@ impl NodeLink {
     /// take sends.
     pub(crate) fn take_results(&self) -> Vec<CallResult> {
         let mut results = self.results.0.borrow_mut();
-        results.streams.retain(|_, stream| !stream.ended);
-        for stream in results.streams.values_mut() {
-            stream.unread_events = 0;
-            stream.unread_bytes = 0;
-            stream.node_saw_opened = stream.opened;
+        reset_streams_for_take(&mut results);
+        if results.storage_reads.is_empty() {
+            results.arrived.drain(..).collect()
+        } else {
+            let taken: Vec<CallResult> = results.arrived.drain(..).collect();
+            for result in &taken {
+                results.storage_reads.remove(&result.id);
+            }
+            taken
         }
-        results.arrived.drain(..).collect()
+    }
+
+    /// As [`take_results`](Self::take_results), pairing each taken result with the storage key
+    /// it read if the call was a `StorageGet`, so the node recorder can redact the stored bytes.
+    pub(crate) fn take_results_with_storage_keys(&self) -> Vec<(CallResult, Option<String>)> {
+        let mut results = self.results.0.borrow_mut();
+        reset_streams_for_take(&mut results);
+        let taken: Vec<CallResult> = results.arrived.drain(..).collect();
+        if results.storage_reads.is_empty() {
+            taken.into_iter().map(|result| (result, None)).collect()
+        } else {
+            taken
+                .into_iter()
+                .map(|result| {
+                    let key = results.storage_reads.remove(&result.id);
+                    (result, key)
+                })
+                .collect()
+        }
     }
 
     pub(crate) fn journaled(&self) -> bool {
@@ -320,6 +395,20 @@ impl NodeLink {
     pub(crate) fn set_last_read(&self, licence: Option<Licence>) {
         self.last_read.set(licence);
     }
+
+    /// Monotonically tightens the licence of what this node has read across updates (ADR 0016),
+    /// so a later update can never relax an earlier restriction or clear an unknown licence.
+    pub(crate) fn tighten_last_read(&self, licence: Option<Licence>) {
+        let combined = match (self.last_read.get(), licence) {
+            (Some(previous), Some(current)) => Some(previous.and(current)),
+            (None, Some(_) | None) | (Some(_), None) => None,
+        };
+        self.last_read.set(combined);
+    }
+
+    pub(crate) fn mark_updated(&self) {
+        self.has_updated.set(true);
+    }
 }
 
 /// Whether a live broker passes its orders on (ADR 0031), from [`NodeLink::arm_state`].
@@ -406,6 +495,9 @@ struct Results {
     unanswered: BTreeMap<u64, Unanswered>,
     /// The id of the next request to the node's services.
     next_request: u64,
+    /// Keys of in-flight `StorageGet` calls by call id, so recordings redact their values even
+    /// if the read started before recording began (ADR 0074).
+    storage_reads: BTreeMap<u64, String>,
 }
 
 /// A request to a service the node serves, which it hasn't answered.
@@ -536,6 +628,11 @@ impl Inbox {
         self.0.borrow_mut().unfinished.insert(id, true);
     }
 
+    /// Marks pending call `id` as a `StorageGet` for `key` so recordings redact its bytes.
+    pub(crate) fn mark_storage_read(&self, id: u64, key: &str) {
+        self.0.borrow_mut().storage_reads.insert(id, key.into());
+    }
+
     /// Queues `result` for the node, unless the plugin forgot its call.
     pub(crate) fn push(&self, mut result: CallResult) {
         let mut results = self.0.borrow_mut();
@@ -569,6 +666,7 @@ impl Inbox {
     /// Returns whether call `id` was waiting for the node.
     pub(crate) fn forget(&self, id: u64) -> bool {
         let mut results = self.0.borrow_mut();
+        results.storage_reads.remove(&id);
         if let Some(wanted) = results.unfinished.get_mut(&id) {
             *wanted = false;
             return true;
@@ -894,6 +992,16 @@ impl Inbox {
             .streams
             .remove(&id)
             .is_some_and(|stream| !stream.ended)
+    }
+}
+
+/// Resets unread counters and drops ended streams as the node drains its inbox.
+fn reset_streams_for_take(results: &mut Results) {
+    results.streams.retain(|_, stream| !stream.ended);
+    for stream in results.streams.values_mut() {
+        stream.unread_events = 0;
+        stream.unread_bytes = 0;
+        stream.node_saw_opened = stream.opened;
     }
 }
 

@@ -78,6 +78,7 @@ mod order_gate;
 mod panel_role;
 mod plugin_catalog;
 mod plugin_palette;
+mod recording;
 mod reload;
 mod runtime;
 mod secrets;
@@ -154,6 +155,13 @@ pub use plugin_catalog::{
     InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,
 };
 pub use plugin_palette::PluginPalette;
+pub use recording::{
+    DEFAULT_REPLAY_MEMORY_BYTES, DEFAULT_REPLAY_START_FUEL, HostCallKind, MAX_RECORDING_BYTES,
+    NodeReplayError, PortHash, RECORDING_FORMAT_VERSION, RecordConfig, RecordError,
+    RecordedCallResult, RecordedHostCall, RecordedOutputsFor, RecordedStep, Recording,
+    RecordingDecodeError, RecordingEncodeError, ReplayOptions, ReplayPhase, ReplayReport,
+    StepOutcome, StoreReadMarker, dataset_hash, outputs_hash, replay_node,
+};
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
 pub use secrets::{CannedSecrets, Secret, SecretBackend, SecretKind};
