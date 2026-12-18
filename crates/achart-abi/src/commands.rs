@@ -26,7 +26,7 @@
 //! | Meta | `[aliases: [str, ...], keywords: [str, ...], flags, parameters or nil]`; flags a sum of `1` undoable, `2` plannable and `4` sensitive (a plugin's section may carry neither `1` nor `2`), and `parameters` a [`SettingsSchema`] of at most 8 input fields and 4 KiB encoded, with no style groups |
 //! | Keybinding | `[chord, command: str]` |
 //! | Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta, `16` the primary modifier |
-//! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta |
+//! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta, `18`..=`29` F1..=F12 |
 //! | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
 //!
 //! An invocation, the value of each result of a handle-commands call, is

@@ -19,7 +19,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 pub use catalog::CatalogFailed;
 pub use series::decode_settings;
 pub use shell::CommandRun;
-pub(crate) use shell::{ShellBridge, WasmShell};
+pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 
 use crate::DesktopError;
 use crate::folder_dialog::FolderDialogs;
@@ -103,8 +103,20 @@ pub struct Host {
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
     trust_mark: Option<TrustMark>,
-    /// The app's shell, once it starts one (ADR 0064).
-    shell: Option<shell::HostedShell>,
+    /// Each shell's saved state in this session, by plugin id (ADR 0064, #309).
+    shell_states: BTreeMap<String, Vec<u8>>,
+    /// The app's shell slot: unused, explicitly `"None"`, or a running/failed shell (ADR 0064).
+    shell: ShellSlot,
+    /// Monotonic counter of shell Views across every shell started on this host.
+    shell_version: u64,
+    /// Monotonic counter of shells started on this host, so windows know when a shell changes.
+    shell_generation: u64,
+    /// Latest theme seen by the shell subsystem, reused when the plain window restarts or swaps.
+    last_shell_theme: Option<PanelTheme>,
+    /// Latest Installed snapshot, reused when the plain window restarts or swaps shells.
+    last_shell_installed: Option<achart_abi::shell::Installed>,
+    /// Custom `ShellActions` of the latest started shell, or `None` for the desktop bridge.
+    last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -180,7 +192,13 @@ impl Host {
             view_watch: None,
             folder_dialogs: FolderDialogs::default(),
             trust_mark: None,
-            shell: None,
+            shell_states: BTreeMap::new(),
+            shell: ShellSlot::Unused,
+            shell_version: 0,
+            shell_generation: 0,
+            last_shell_theme: None,
+            last_shell_installed: None,
+            last_shell_actions: None,
         }
     }
 
@@ -436,7 +454,13 @@ impl Host {
             view_watch: None,
             folder_dialogs: FolderDialogs::default(),
             trust_mark: None,
-            shell: None,
+            shell_states: BTreeMap::new(),
+            shell: ShellSlot::Unused,
+            shell_version: 0,
+            shell_generation: 0,
+            last_shell_theme: None,
+            last_shell_installed: None,
+            last_shell_actions: None,
         }
     }
 

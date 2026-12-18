@@ -860,7 +860,7 @@ fn read_modifiers(reader: &mut Reader<'_>) -> Result<Modifiers, DecodeError> {
 }
 
 /// Every named key, at the place of its tag on the wire, so a tag reads back as its key.
-const NAMED_KEYS: [NamedKey; 18] = [
+const NAMED_KEYS: [NamedKey; 30] = [
     NamedKey::Enter,
     NamedKey::Escape,
     NamedKey::Tab,
@@ -879,6 +879,18 @@ const NAMED_KEYS: [NamedKey; 18] = [
     NamedKey::Control,
     NamedKey::Alt,
     NamedKey::Meta,
+    NamedKey::F1,
+    NamedKey::F2,
+    NamedKey::F3,
+    NamedKey::F4,
+    NamedKey::F5,
+    NamedKey::F6,
+    NamedKey::F7,
+    NamedKey::F8,
+    NamedKey::F9,
+    NamedKey::F10,
+    NamedKey::F11,
+    NamedKey::F12,
 ];
 
 /// A named key's tag on the wire, its place in [`NAMED_KEYS`].
@@ -902,6 +914,18 @@ const fn named_key_tag(key: NamedKey) -> u64 {
         NamedKey::Control => 15,
         NamedKey::Alt => 16,
         NamedKey::Meta => 17,
+        NamedKey::F1 => 18,
+        NamedKey::F2 => 19,
+        NamedKey::F3 => 20,
+        NamedKey::F4 => 21,
+        NamedKey::F5 => 22,
+        NamedKey::F6 => 23,
+        NamedKey::F7 => 24,
+        NamedKey::F8 => 25,
+        NamedKey::F9 => 26,
+        NamedKey::F10 => 27,
+        NamedKey::F11 => 28,
+        NamedKey::F12 => 29,
     }
 }
 
@@ -926,7 +950,7 @@ fn write_key(writer: &mut Writer, key: &Key) {
 }
 
 fn read_key(reader: &mut Reader<'_>) -> Result<Key, DecodeError> {
-    const EXPECTED: &str = "a key: [0, a named key 0 to 17], [1, text: str] or [2]";
+    const EXPECTED: &str = "a key: [0, a named key 0 to 29], [1, text: str] or [2]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     Ok(match (reader.uint(EXPECTED)?, fields) {

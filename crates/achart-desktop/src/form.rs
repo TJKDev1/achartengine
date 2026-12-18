@@ -439,13 +439,18 @@ impl From<achart_ui::Response<Message<'_>>> for Applied {
                 .collect(),
             used: response.used,
             redraw: response.redraw,
-            cursor: match response.cursor {
-                achart_ui::Cursor::Arrow => Cursor::Arrow,
-                achart_ui::Cursor::Hand => Cursor::Hand,
-                achart_ui::Cursor::Text => Cursor::Text,
-                achart_ui::Cursor::ResizeLeftRight => Cursor::ResizeLeftRight,
-            },
+            cursor: panel_cursor(response.cursor),
         }
+    }
+}
+
+/// Converts an `achart-ui` cursor to the host's panel cursor.
+pub(crate) const fn panel_cursor(cursor: achart_ui::Cursor) -> Cursor {
+    match cursor {
+        achart_ui::Cursor::Arrow => Cursor::Arrow,
+        achart_ui::Cursor::Hand => Cursor::Hand,
+        achart_ui::Cursor::Text => Cursor::Text,
+        achart_ui::Cursor::ResizeLeftRight => Cursor::ResizeLeftRight,
     }
 }
 

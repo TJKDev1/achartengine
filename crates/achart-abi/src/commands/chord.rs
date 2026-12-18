@@ -140,7 +140,7 @@ fn modifiers_from_bits(bits: u64) -> Option<Modifiers> {
 }
 
 /// Every named key, in the order of their numbers.
-const NAMED_KEYS: [NamedKey; 18] = [
+const NAMED_KEYS: [NamedKey; 30] = [
     NamedKey::Enter,
     NamedKey::Escape,
     NamedKey::Tab,
@@ -159,6 +159,18 @@ const NAMED_KEYS: [NamedKey; 18] = [
     NamedKey::Control,
     NamedKey::Alt,
     NamedKey::Meta,
+    NamedKey::F1,
+    NamedKey::F2,
+    NamedKey::F3,
+    NamedKey::F4,
+    NamedKey::F5,
+    NamedKey::F6,
+    NamedKey::F7,
+    NamedKey::F8,
+    NamedKey::F9,
+    NamedKey::F10,
+    NamedKey::F11,
+    NamedKey::F12,
 ];
 
 /// The key's number in the section: its place in [`NAMED_KEYS`], which a test checks.
@@ -182,6 +194,18 @@ pub(super) const fn named_key_tag(key: NamedKey) -> u64 {
         NamedKey::Control => 15,
         NamedKey::Alt => 16,
         NamedKey::Meta => 17,
+        NamedKey::F1 => 18,
+        NamedKey::F2 => 19,
+        NamedKey::F3 => 20,
+        NamedKey::F4 => 21,
+        NamedKey::F5 => 22,
+        NamedKey::F6 => 23,
+        NamedKey::F7 => 24,
+        NamedKey::F8 => 25,
+        NamedKey::F9 => 26,
+        NamedKey::F10 => 27,
+        NamedKey::F11 => 28,
+        NamedKey::F12 => 29,
     }
 }
 
@@ -226,7 +250,7 @@ mod tests {
             assert_eq!(named_key_tag(key), tag, "{key:?}");
             assert_eq!(named_key_from_tag(tag), Some(key), "{key:?}");
         }
-        assert_eq!(named_key_from_tag(18), None);
+        assert_eq!(named_key_from_tag(30), None);
     }
 
     #[test]

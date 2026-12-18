@@ -810,7 +810,9 @@ impl Demo {
                 ShellEffect::SymbolChanged(_)
                 | ShellEffect::TimeframeChanged { .. }
                 | ShellEffect::PluginManager
-                | ShellEffect::Install => {}
+                | ShellEffect::Install
+                | ShellEffect::ShellChanged(_)
+                | ShellEffect::Reserved { .. } => {}
             }
         }
         redraw

@@ -1,7 +1,6 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -116,12 +115,11 @@ impl error::Error for WorkspaceError {
 }
 
 /// What the latest open read but didn't run, which each save puts back: the nodes and
-/// connections it left out of the graph (ADR 0035), and the shells' states (#309).
+/// connections it left out of the graph (ADR 0035).
 #[derive(Debug, Default)]
 pub(crate) struct LeftOut {
     unbuilt: Vec<Unbuilt>,
     unconnected: Vec<Unconnected>,
-    shells: BTreeMap<String, Vec<u8>>,
 }
 
 impl Host {
@@ -132,7 +130,8 @@ impl Host {
     /// host's factory with each node's saved id, settings and connections, its drawings and
     /// its undo history, so stepping it at the same times as the saved graph gives the same
     /// outputs. Its outputs start empty: its sources bring their data in again. Plugins keep
-    /// their stores in the workspace's `plugins` folder from now on.
+    /// their stores in the workspace's `plugins` folder from now on, and the workspace's saved
+    /// shell states replace [`Host::shell_states`].
     ///
     /// The journal starts again with the load, so take the old graph's with
     /// [`take_journal`](Self::take_journal) first if the app keeps it. Edits the app makes to
@@ -190,8 +189,8 @@ impl Host {
         self.left_out = LeftOut {
             unbuilt: unbuilt.clone(),
             unconnected: unconnected.clone(),
-            shells: workspace.shells,
         };
+        self.set_shell_states(workspace.shells);
         Ok(Opened {
             windows: workspace.windows,
             unbuilt,
@@ -210,7 +209,8 @@ impl Host {
     /// `workspace.json` gets the graph's nodes, connections, drawings, windows, charts, owners,
     /// series, settings layers and undo history, with the nodes and connections the latest
     /// [open](Self::open_workspace) couldn't load, `windows`, as
-    /// [`Windows::saved`](crate::Windows::saved) gives them, and the shells' states that open read.
+    /// [`Windows::saved`](crate::Windows::saved) gives them, and the session's saved shell states
+    /// ([`Host::shell_states`]).
     /// Each window's panels are the nodes the graph's owners put in it now, whatever `windows`
     /// lists, and a window with no chart whose panels have all gone is left out, since it would
     /// show nothing. Each plugin's store is copied into the workspace's `plugins` folder, so the
@@ -240,7 +240,7 @@ impl Host {
         let mut workspace = Workspace {
             graph,
             windows: windows.to_vec(),
-            shells: self.left_out.shells.clone(),
+            shells: self.shell_states().clone(),
         };
         // `Windows` keeps the panels it was restored with, and the graph's edits since may
         // have moved or removed them. The owners are the record (ADR 0066).

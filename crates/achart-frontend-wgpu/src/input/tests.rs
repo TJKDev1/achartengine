@@ -135,12 +135,24 @@ fn named_keys_map_to_the_engines_names() {
         (Winit::Alt, Engine::Alt),
         (Winit::Super, Engine::Meta),
         (Winit::Meta, Engine::Meta),
+        (Winit::F1, Engine::F1),
+        (Winit::F2, Engine::F2),
+        (Winit::F3, Engine::F3),
+        (Winit::F4, Engine::F4),
+        (Winit::F5, Engine::F5),
+        (Winit::F6, Engine::F6),
+        (Winit::F7, Engine::F7),
+        (Winit::F8, Engine::F8),
+        (Winit::F9, Engine::F9),
+        (Winit::F10, Engine::F10),
+        (Winit::F11, Engine::F11),
+        (Winit::F12, Engine::F12),
     ];
     for (winit, engine) in cases {
         assert_eq!(super::named_key_of(winit), Some(engine), "{winit:?}");
     }
     assert_eq!(
-        super::named_key_of(Winit::F5),
+        super::named_key_of(Winit::F13),
         None,
         "a key with no engine name"
     );
@@ -154,7 +166,7 @@ fn key_events_carry_the_key_and_modifiers() {
             keyboard::Key::Named(keyboard::NamedKey::Escape),
             Key::Named(NamedKey::Escape),
         ),
-        (keyboard::Key::Named(keyboard::NamedKey::F5), Key::Other),
+        (keyboard::Key::Named(keyboard::NamedKey::F13), Key::Other),
         (
             keyboard::Key::Character(SmolStr::new("A")),
             Key::Character("A".into()),

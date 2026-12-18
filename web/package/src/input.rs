@@ -201,6 +201,18 @@ fn named_key(key: &str) -> Option<NamedKey> {
         "Control" => NamedKey::Control,
         "Alt" => NamedKey::Alt,
         "Meta" => NamedKey::Meta,
+        "F1" => NamedKey::F1,
+        "F2" => NamedKey::F2,
+        "F3" => NamedKey::F3,
+        "F4" => NamedKey::F4,
+        "F5" => NamedKey::F5,
+        "F6" => NamedKey::F6,
+        "F7" => NamedKey::F7,
+        "F8" => NamedKey::F8,
+        "F9" => NamedKey::F9,
+        "F10" => NamedKey::F10,
+        "F11" => NamedKey::F11,
+        "F12" => NamedKey::F12,
         _ => return None,
     };
     Some(named)

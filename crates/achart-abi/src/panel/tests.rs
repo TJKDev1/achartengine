@@ -413,9 +413,9 @@ fn values_outside_their_lists_are_refused_where_they_are() {
         button,
         7,
     );
-    let named = "a key: [0, a named key 0 to 17], [1, text: str] or [2]";
+    let named = "a key: [0, a named key 0 to 29], [1, text: str] or [2]";
     assert_refused(
-        &[0x93, 11, 0xc0, 0x95, 2, 0x92, 0, 18, 0x91, 2, 0, 0],
+        &[0x93, 11, 0xc0, 0x95, 2, 0x92, 0, 30, 0x91, 2, 0, 0],
         named,
         5,
     );

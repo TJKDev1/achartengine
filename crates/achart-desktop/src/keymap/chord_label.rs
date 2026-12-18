@@ -91,6 +91,18 @@ fn named_key_label(key: NamedKey, platform: Platform) -> &'static str {
         NamedKey::Control => ("⌃", "Ctrl", "Ctrl"),
         NamedKey::Alt => ("⌥", "Alt", "Alt"),
         NamedKey::Meta => ("⌘", "Win", "Super"),
+        NamedKey::F1 => ("F1", "F1", "F1"),
+        NamedKey::F2 => ("F2", "F2", "F2"),
+        NamedKey::F3 => ("F3", "F3", "F3"),
+        NamedKey::F4 => ("F4", "F4", "F4"),
+        NamedKey::F5 => ("F5", "F5", "F5"),
+        NamedKey::F6 => ("F6", "F6", "F6"),
+        NamedKey::F7 => ("F7", "F7", "F7"),
+        NamedKey::F8 => ("F8", "F8", "F8"),
+        NamedKey::F9 => ("F9", "F9", "F9"),
+        NamedKey::F10 => ("F10", "F10", "F10"),
+        NamedKey::F11 => ("F11", "F11", "F11"),
+        NamedKey::F12 => ("F12", "F12", "F12"),
     };
     match platform {
         Platform::MacOs => mac,
