@@ -1,16 +1,18 @@
-use achart_abi::settings_schema::{encode_static, static_len};
 use std::error::Error as _;
 use std::fs;
 use std::path::Path;
 
-use achart_abi::manifest::{Orders, StaticManifest, StaticPermission};
-use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
+use achart_abi::manifest::{self, Orders, StaticManifest, StaticPermission};
+use achart_abi::settings_schema::{
+    self, StaticField, StaticGroup, StaticSettingsSchema, encode_static, static_len,
+};
+use achart_abi::{commands, services};
 use achart_host::manifest::Permission;
-use achart_host::{Bus, PluginError};
+use achart_host::{Bus, PluginError, with_section};
 
 use super::fixtures::{
-    FEED_1, FEED_1_1, FEED_2, NEEDS, NEEDS_PLUGIN, PLAIN, PROVIDER, PROVIDES, encoded, module,
-    plugin, wasm,
+    EMPTY_MODULE, FEED_1, FEED_1_1, FEED_2, NEEDS, NEEDS_PLUGIN, PLAIN, PROVIDER, PROVIDES,
+    encoded, plugin, wasm,
 };
 use super::{
     InstallError, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, MODULE_FILE, PluginFile, PluginFolder,
@@ -42,23 +44,22 @@ fn installed(folder: &PluginFolder) -> Vec<String> {
 
 #[test]
 fn a_plugin_file_reads_its_sections() {
-    let file = PluginFile::from_wasm(module(&[
-        ("name", b"ignored"),
-        ("achart.manifest", &encoded!(NEEDS_PLUGIN)),
-        ("achart.services", &encoded!(NEEDS)),
-    ]))
-    .unwrap();
+    let bytes = with_section(EMPTY_MODULE, "name", b"ignored").unwrap();
+    let bytes = with_section(&bytes, manifest::SECTION, &encoded!(NEEDS_PLUGIN)).unwrap();
+    let bytes = with_section(&bytes, services::SECTION, &encoded!(NEEDS)).unwrap();
+    let file = PluginFile::from_wasm(bytes).unwrap();
     assert_eq!(file.manifest().id, "test.needs", "the id");
     assert_eq!(file.services().needs.len(), 1, "the services");
     assert!(file.commands().commands.is_empty(), "no commands");
     assert_eq!(file.settings_schema(), None, "no settings");
-    let with_settings = PluginFile::from_wasm(module(&[
-        ("achart.manifest", &encoded!(PLAIN)),
-        (
-            "achart.settings",
+    let with_settings = PluginFile::from_wasm(
+        with_section(
+            &wasm(&encoded!(PLAIN)),
+            settings_schema::SECTION,
             &encode_static::<{ static_len(&PERIOD) }>(&PERIOD).unwrap(),
-        ),
-    ]))
+        )
+        .unwrap(),
+    )
     .unwrap();
     let fields = with_settings
         .settings_schema()
@@ -82,27 +83,19 @@ fn a_file_that_isnt_an_installable_plugin_is_refused() {
         Err(InstallError::Invalid(PluginError::InvalidModule(_))) => true,
         other => panic!("expected an invalid module, got {other:?}"),
     };
+    let plain = wasm(&encoded!(PLAIN));
     assert!(invalid(b"not wasm".to_vec()), "not WebAssembly");
-    assert!(invalid(module(&[])), "no manifest");
+    assert!(invalid(EMPTY_MODULE.to_vec()), "no manifest");
     assert!(
-        invalid(module(&[
-            ("achart.manifest", &encoded!(PLAIN)),
-            ("achart.services", b"\xc1"),
-        ])),
+        invalid(with_section(&plain, services::SECTION, b"\xc1").unwrap()),
         "services that don't decode"
     );
     assert!(
-        invalid(module(&[
-            ("achart.manifest", &encoded!(PLAIN)),
-            ("achart.commands", b"\xc1"),
-        ])),
+        invalid(with_section(&plain, commands::SECTION, b"\xc1").unwrap()),
         "commands that don't decode"
     );
     assert!(
-        invalid(module(&[
-            ("achart.manifest", &encoded!(PLAIN)),
-            ("achart.settings", b"\xc1"),
-        ])),
+        invalid(with_section(&plain, settings_schema::SECTION, b"\xc1").unwrap()),
         "settings that don't decode"
     );
     assert!(
@@ -560,11 +553,8 @@ fn approvals_change_only_for_installed_plugins() {
 
 /// A module of `manifest` with the services `services`.
 fn with_services(manifest: &[u8], services: &[u8]) -> PluginFile {
-    PluginFile::from_wasm(module(&[
-        ("achart.manifest", manifest),
-        ("achart.services", services),
-    ]))
-    .unwrap()
+    let bytes = with_section(&wasm(manifest), services::SECTION, services).unwrap();
+    PluginFile::from_wasm(bytes).unwrap()
 }
 
 /// A folder named for `test` with a provider and a plugin that needs it installed, and a bus

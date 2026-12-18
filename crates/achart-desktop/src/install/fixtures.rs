@@ -1,11 +1,15 @@
-//! Plugin modules for tests, built by hand: a header and custom sections, with no code. The
-//! install and the trust screens read only the sections.
+//! Plugin modules for tests: a WebAssembly header and custom sections, with no code. The install
+//! and the trust screens read only the sections.
 
-use achart_abi::commands::{StaticCommand, StaticCommands};
-use achart_abi::manifest::{Orders, Role, StaticManifest, StaticPermission};
-use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
+use achart_abi::commands::{self, StaticCommand, StaticCommands};
+use achart_abi::manifest::{self, Orders, Role, StaticManifest, StaticPermission};
+use achart_abi::services::{self, StaticNeeded, StaticProvided, StaticServices};
+use achart_host::with_section;
 
 use super::PluginFile;
+
+/// The 8-byte header of an empty core WebAssembly module: `\0asm` and version 1.
+pub(crate) const EMPTY_MODULE: &[u8] = b"\0asm\x01\0\0\0";
 
 /// Encodes a `const` manifest, services or commands into its section's bytes.
 macro_rules! encoded {
@@ -97,6 +101,15 @@ pub(crate) const PROVIDER: StaticManifest = StaticManifest {
     name: None,
 };
 
+/// A plugin that needs [`PROVIDES`]' service.
+pub(crate) const NEEDS_PLUGIN: StaticManifest = StaticManifest {
+    id: "test.needs",
+    version: "1.0.0",
+    roles: &[Role::Compute],
+    permissions: &[],
+    name: None,
+};
+
 pub(crate) const PROVIDES: StaticServices = StaticServices {
     provides: &[StaticProvided {
         name: "symbols.search",
@@ -121,7 +134,7 @@ pub(crate) const COMMANDS: StaticCommands = StaticCommands {
 
 /// The module of `manifest`, with no other sections.
 pub(crate) fn wasm(manifest: &[u8]) -> Vec<u8> {
-    module(&[("achart.manifest", manifest)])
+    with_section(EMPTY_MODULE, manifest::SECTION, manifest).unwrap()
 }
 
 /// The bytes of a `const` manifest, services or commands.
@@ -132,43 +145,12 @@ pub(crate) fn plugin(manifest: &[u8]) -> PluginFile {
     PluginFile::from_wasm(wasm(manifest)).unwrap()
 }
 
-/// A module of the custom sections `sections`, each a name and its payload, in order.
-pub(crate) fn module(sections: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
-    for (name, payload) in sections {
-        let mut contents = leb128(name.len());
-        contents.extend_from_slice(name.as_bytes());
-        contents.extend_from_slice(payload);
-        bytes.push(0);
-        bytes.extend(leb128(contents.len()));
-        bytes.extend(contents);
-    }
-    bytes
-}
-
-fn leb128(mut value: usize) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    loop {
-        let low = u8::try_from(value & 0x7f).unwrap();
-        value >>= 7;
-        if value == 0 {
-            bytes.push(low);
-            return bytes;
-        }
-        bytes.push(low | 0x80);
-    }
-}
-
 #[test]
 fn the_fixtures_read_back() {
-    let commands = encoded!(COMMANDS);
-    let services = encoded!(PROVIDES);
-    let file = PluginFile::from_wasm(module(&[
-        ("achart.manifest", &encoded!(PROVIDER)),
-        ("achart.services", &services),
-        ("achart.commands", &commands),
-    ]))
-    .unwrap();
+    let bytes = wasm(&encoded!(PROVIDER));
+    let bytes = with_section(&bytes, services::SECTION, &encoded!(PROVIDES)).unwrap();
+    let bytes = with_section(&bytes, commands::SECTION, &encoded!(COMMANDS)).unwrap();
+    let file = PluginFile::from_wasm(bytes).unwrap();
     assert_eq!(file.manifest().id, "test.provider", "the id");
     assert_eq!(file.services().provides.len(), 1, "the services");
     assert_eq!(file.commands().commands.len(), 1, "the commands");
@@ -184,19 +166,4 @@ fn the_fixtures_read_back() {
     ] {
         PluginFile::from_wasm(wasm(&manifest)).unwrap();
     }
-    let long = "x".repeat(300);
-    assert_eq!(
-        module(&[(&long, &[])]).len(),
-        8 + 1 + 2 + 2 + 300,
-        "a two-byte size"
-    );
 }
-
-/// A plugin that needs [`PROVIDES`]' service.
-pub(crate) const NEEDS_PLUGIN: StaticManifest = StaticManifest {
-    id: "test.needs",
-    version: "1.0.0",
-    roles: &[Role::Compute],
-    permissions: &[],
-    name: None,
-};
