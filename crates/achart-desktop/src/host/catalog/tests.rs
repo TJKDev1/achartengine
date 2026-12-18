@@ -11,7 +11,7 @@ use achart_host::manifest::Permission;
 use achart_host::{Reply, read_manifest};
 
 use super::CatalogFailed;
-use crate::host::tests::wasm;
+use crate::host::tests::{cached_host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant, YourDefaults};
 use crate::net::tests::{http_server, reply, silent_server, wait_for_hang_up};
 use crate::storage::FileStorage;
@@ -23,12 +23,11 @@ const CATALOG: &str = "test.catalog";
 /// A host with the catalog test plugin loaded, its stores under `folder`, and its catalogs'
 /// beside it.
 fn host(folder: &Path) -> Host {
-    let mut host = Host::new(
+    let mut host = cached_host(
         1,
         FileStorage::new(folder, 10_000),
         FileStorage::new(catalogs(folder), 10_000),
-    )
-    .unwrap();
+    );
     load(&mut host, "achart-test-plugin-catalog");
     host
 }
@@ -289,12 +288,11 @@ fn a_workspace_with_a_node_of_the_plugin_reads_no_defaults_from_the_file() {
 
 /// A host with the catalog test plugin loaded with only `approved`, its stores under `folder`.
 fn host_approving(folder: &Path, approved: &[Permission]) -> Host {
-    let mut host = Host::new(
+    let mut host = cached_host(
         1,
         FileStorage::new(folder, 10_000),
         FileStorage::new(catalogs(folder), 10_000),
-    )
-    .unwrap();
+    );
     host.load_plugin(&wasm("achart-test-plugin-catalog"), approved)
         .unwrap();
     host

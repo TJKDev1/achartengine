@@ -160,7 +160,16 @@ jobs:
       - run: bash scripts/install-binaryen.sh "$HOME/.cargo/bin"
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps chromium firefox webkit
+      - id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+      - if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium firefox webkit
+        working-directory: web
+      - if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium firefox webkit
         working-directory: web
       - run: bash scripts/build-web.sh
       - run: bash scripts/check-web-size.sh
@@ -315,10 +324,14 @@ jobs:
   # shards split the mutants round-robin and run side by side. 12 of them keep a large change's
   # shard under an hour. With the other 17 jobs that is more than the 20 jobs GitHub's free plan
   # runs at once, so a few shards wait, but most of the other jobs take minutes.
+  # Every commit on `main` arrives through a PR that passed `required` (ADR 0069), so `push`
+  # runs skip the mutant shards and leave `test`, `clippy`, `wasm32` and `web` to catch merge
+  # interactions. Pull requests that touch code and manual `workflow_dispatch` runs still run
+  # all 12 shards.
   mutants-shard:
     name: mutants shard ${{ matrix.shard }}
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'push'
     runs-on: ubuntu-latest
     # A whole-workspace run gets the most GitHub allows.
     timeout-minutes: ${{ needs.changes.outputs.base == '' && 360 || 90 }}
@@ -326,10 +339,6 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    env:
-      # Each mutant changes one crate, and an incremental build rebuilds only what changed. The
-      # toolchain action turns incremental builds off unless this is set.
-      CARGO_INCREMENTAL: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,6 +355,11 @@ jobs:
           tool: cargo-mutants
       - name: cargo mutants
         env:
+          # Each mutant changes one crate, and an incremental build rebuilds only what changed.
+          # Set on this step rather than the job so it scopes incremental builds to
+          # `cargo mutants` and overrides any `CARGO_INCREMENTAL=0` written to `$GITHUB_ENV`
+          # by the toolchain or cache action.
+          CARGO_INCREMENTAL: 1
           BASE: ${{ needs.changes.outputs.base }}
           SHARD: ${{ strategy.job-index }}/${{ strategy.job-total }}
         run: |
@@ -362,7 +376,7 @@ jobs:
           path: mutants.out
 
   # The one result to look at for mutation testing: fails if any shard failed or was cancelled,
-  # and passes when the shards were skipped because the change touches no code.
+  # and passes when the shards were skipped because the change touches no code or ran on `push`.
   mutants:
     needs: [changes, mutants-shard]
     if: ${{ !cancelled() }}
@@ -371,11 +385,12 @@ jobs:
       - env:
           CHANGES: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
+          EVENT: ${{ github.event_name }}
           SHARDS: ${{ needs.mutants-shard.result }}
         run: |
-          echo "changes: $CHANGES (code: $CODE), shards: $SHARDS"
+          echo "changes: $CHANGES (code: $CODE, event: $EVENT), shards: $SHARDS"
           if [ "$SHARDS" = success ]; then exit 0; fi
-          if [ "$SHARDS" = skipped ] && [ "$CHANGES" = success ] && [ "$CODE" = false ]; then
+          if [ "$SHARDS" = skipped ] && [ "$CHANGES" = success ] && { [ "$CODE" = false ] || [ "$EVENT" = push ]; }; then
             exit 0
           fi
           exit 1

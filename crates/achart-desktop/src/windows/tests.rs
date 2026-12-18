@@ -13,6 +13,7 @@ use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLa
 use winit::dpi::PhysicalSize;
 
 use super::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
+use crate::host::tests::cached_host;
 use crate::storage::FileStorage;
 use crate::tests::{deliver_all, empty_folder};
 use crate::{
@@ -56,12 +57,11 @@ impl App {
     /// The rows stepped once if `stepped`, so the charts have rows to draw, and no window.
     fn new(test: &str, stepped: bool) -> Self {
         let folder = empty_folder(test);
-        let mut host = Host::new(
+        let mut host = cached_host(
             1,
             FileStorage::new(&folder, 1000),
             FileStorage::new(folder.with_extension("catalogs"), 1000),
-        )
-        .unwrap();
+        );
         let times = (0..10).map(|row| row * 10).collect();
         let rows = testing::rows(host.graph_mut(), times).unwrap();
         if stepped {

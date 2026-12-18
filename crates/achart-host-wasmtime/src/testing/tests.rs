@@ -8,13 +8,28 @@ use achart_core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Tim
 use achart_indicators::Sma;
 
 use achart_host::manifest::{self, Manifest, Role, StaticManifest};
-use achart_host::{Grants, HostServices, Limits, LogLevel, LogLine, read_manifest};
+use achart_host::{Grants, HostServices, Limits, LogLevel, LogLine, Runtime as _, read_manifest};
 
 use crate::testing::{
-    Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
-    plugin_node_in, plugin_panel_in, plugin_series, plugin_shell_in, plugin_tool, start_limits,
-    with_section, workspace_dir,
+    Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, cached_runtime, compare, node_without_manifest,
+    plugin_node, plugin_node_in, plugin_panel_in, plugin_series, plugin_shell_in, plugin_tool,
+    start_limits, with_section, workspace_dir,
 };
+
+#[test]
+fn cached_runtime_reuses_compiled_modules_across_calls() {
+    let empty_module = b"\0asm\x01\0\0\0";
+    let first = cached_runtime().unwrap();
+    first.load(empty_module).unwrap();
+
+    let second = cached_runtime().unwrap();
+    second.load(empty_module).unwrap();
+    assert_eq!(
+        second.compile_count(),
+        0,
+        "a second cached_runtime loads the module from the shared test cache"
+    );
+}
 
 #[test]
 fn a_test_store_holds_1_mib() {

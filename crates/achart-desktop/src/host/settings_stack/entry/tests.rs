@@ -9,7 +9,7 @@ use achart_host::{InvalidEntry, InvalidValue, ValueProblem, read_manifest, read_
 
 use super::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
 use crate::Host;
-use crate::host::tests::wasm;
+use crate::host::tests::{cached_host, wasm};
 use crate::host::{LayerTarget, StackError, Subject, TargetScope, Variant};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
@@ -22,12 +22,11 @@ const SMA: &str = "achart.sma";
 /// at `1h` in window 1.
 fn charted(name: &str) -> (Host, ChartId, ChartId) {
     let folder = empty_folder(name);
-    let mut host = Host::new(
+    let mut host = cached_host(
         1,
         FileStorage::new(&folder, 10_000),
         FileStorage::new(folder.with_extension("catalogs"), 10_000),
-    )
-    .unwrap();
+    );
     for package in [
         "achart-test-plugin-catalog",
         "achart-test-plugin-random-walk",

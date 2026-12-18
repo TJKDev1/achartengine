@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Writes each workspace library's public API to public-api.txt in its folder (DESIGN §6.5),
-# except unpublished ones.
+# except unpublished ones. Pass crate names to update only those crates.
 # The files are committed, so any public API change shows up as a diff in review. CI reruns
-# this and fails if a file changed; rerun it locally and commit the result when that happens.
+# this with no arguments and fails if a file changed; rerun it locally and commit the result.
 #
 # Needs cargo-public-api (`cargo install --locked cargo-public-api`) and a nightly toolchain for
 # rustdoc JSON, which the script installs. The nightly is pinned because rustdoc's output
@@ -11,17 +11,51 @@
 set -euo pipefail
 
 toolchain=nightly-2026-11-25
-rustup toolchain install "$toolchain" --profile minimal >/dev/null
+if ! rustup which --toolchain "$toolchain" cargo >/dev/null 2>&1; then
+  rustup toolchain install "$toolchain" --profile minimal >/dev/null
+fi
 
 # Library crates as "name directory", leaving out those with `publish = false`, such as
-# `achart-bench`, which have no API of their own (ADR 0070). jq on Windows prints CRLF; strip
+# `achart-bench`, which have no API of its own (ADR 0070). jq on Windows prints CRLF; strip
 # the CR.
 crates=$(cargo metadata --format-version 1 --no-deps --locked | jq -r '
   .packages[] | select(any(.targets[]; .kind | index("lib")) and .publish != [])
   | "\(.name) \(.manifest_path | rtrimstr("Cargo.toml"))"' | tr -d '\r')
 
-while read -r crate dir; do
+find_crate_dir() {
+  local requested=$1 crate dir
+  while read -r crate dir; do
+    if [ "$crate" = "$requested" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+  done <<<"$crates"
+  return 1
+}
+
+run_crate() {
+  local crate=$1 dir=$2
   # -s leaves out blanket impls (`impl<T> From<T> for T` etc.), which are noise.
   cargo "+$toolchain" public-api --package "$crate" -s | tr -d '\r' >"${dir}public-api.txt"
   echo "public-api: $crate"
-done <<<"$crates"
+}
+
+if [ $# -eq 0 ]; then
+  while read -r crate dir; do
+    run_crate "$crate" "$dir"
+  done <<<"$crates"
+else
+  dirs=()
+  for requested in "$@"; do
+    if ! dir=$(find_crate_dir "$requested"); then
+      echo "public-api: unknown or unpublished library crate \`$requested\`" >&2
+      exit 1
+    fi
+    dirs+=("$dir")
+  done
+  i=0
+  for requested in "$@"; do
+    run_crate "$requested" "${dirs[$i]}"
+    i=$((i + 1))
+  done
+fi

@@ -19,6 +19,7 @@ use achart_series::Histogram;
 use super::{NATIVE, PLUGIN, clipped, draw};
 use crate::host::tests::{host as new_host, wasm};
 use crate::keymap::Owner as PageOwner;
+use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 use crate::{
     DesktopError, Host, LayerTarget, Preferences, StackError, Subject, TargetScope, Variant,
@@ -217,7 +218,13 @@ fn load_series_plugin_refuses_malformed_schema_without_loading() {
             "{plugin/other.series/fill}",
         )],
     )]);
-    let mut host = new_host(&empty_folder("series-bad-schema"));
+    let folder = empty_folder("series-bad-schema");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let valid = wasm("achart-test-plugin-histogram");
     let malformed = with_section(&valid, achart_abi::settings_schema::SECTION, b"\xc1").unwrap();
     let error = host.load_series_plugin(&malformed).unwrap_err();
