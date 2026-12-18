@@ -733,3 +733,63 @@ fn series_version_debug_is_opaque_and_chart_view_debug_is_deterministic() {
         "ChartView Debug must not expose process-wide version counters"
     );
 }
+
+/// Starts `line` only while `enabled` is true, to model unloading and reloading a series kind.
+struct ToggleKinds {
+    enabled: bool,
+    inner: CountingKinds,
+}
+
+impl SeriesKinds for ToggleKinds {
+    fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
+        if kind == "line" && !self.enabled {
+            return None;
+        }
+        self.inner.start(kind)
+    }
+}
+
+#[test]
+fn drop_kind_drops_only_that_kind_and_restarts_on_next_frame() {
+    let (mut g, chart_id, line_id) = one_line();
+    let mut other = g.series(line_id).unwrap().clone();
+    other.kind = "other".into();
+    let other_id = g.add_series(other).unwrap();
+    let mut series = SeriesInstances::new();
+    let mut kinds = ToggleKinds {
+        enabled: true,
+        inner: CountingKinds::keeping_rows(),
+    };
+    series.before_frame(&mut g, &mut kinds, &[chart_id]);
+    assert_eq!(kinds.inner.binds(), 1, "line bound once");
+    assert_eq!(
+        series.take_problems(),
+        vec![SeriesProblem {
+            series: other_id,
+            kind: Problem::UnknownKind("other".into()),
+        }]
+    );
+
+    series.drop_kind("unrelated");
+    series.before_frame(&mut g, &mut kinds, &[chart_id]);
+    assert_eq!(kinds.inner.binds(), 1, "unrelated drop keeps line");
+
+    kinds.enabled = false;
+    series.drop_kind("line");
+    assert_eq!(series.bound(line_id), None, "dropped immediately");
+    series.before_frame(&mut g, &mut kinds, &[chart_id]);
+    assert_eq!(
+        series.take_problems(),
+        vec![SeriesProblem {
+            series: line_id,
+            kind: Problem::UnknownKind("line".into()),
+        }]
+    );
+
+    kinds.enabled = true;
+    series.drop_kind("line");
+    series.before_frame(&mut g, &mut kinds, &[chart_id]);
+    assert_eq!(kinds.inner.binds(), 2, "restarted and rebound");
+    assert!(series.bound(line_id).is_some(), "bound again");
+    assert!(series.take_problems().is_empty(), "no new problems");
+}

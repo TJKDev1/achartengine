@@ -550,7 +550,7 @@ impl Graph {
 
 /// The bytes of the app edits in `step`, in order: the `apply` of each, which for a step to
 /// undo is what takes the edit back.
-fn app_edits<'a>(step: impl IntoIterator<Item = &'a InverseEdit>) -> Vec<Vec<u8>> {
+pub(super) fn app_edits<'a>(step: impl IntoIterator<Item = &'a InverseEdit>) -> Vec<Vec<u8>> {
     step.into_iter()
         .filter_map(|edit| {
             if let InverseEdit::App(edit) = edit {
@@ -655,7 +655,7 @@ pub(super) enum Direction {
 
 impl Direction {
     /// `edits` as the journal records them.
-    fn journaled(self, edits: Vec<HostEdit>) -> HostEdit {
+    pub(super) fn journaled(self, edits: Vec<HostEdit>) -> HostEdit {
         match self {
             Self::Undo => HostEdit::Undo { edits },
             Self::Redo => HostEdit::Redo { edits },
@@ -735,7 +735,7 @@ pub(super) enum InverseEdit {
 impl InverseEdit {
     /// The id and description of each node this edit puts in place, in order, and the ports it
     /// has to declare.
-    fn rebuilds(&self) -> Vec<(NodeId, &NodeDescription, Option<&Signature>)> {
+    pub(super) fn rebuilds(&self) -> Vec<(NodeId, &NodeDescription, Option<&Signature>)> {
         match self {
             Self::Restore {
                 node,
@@ -780,7 +780,7 @@ impl InverseEdit {
     }
 
     /// The edit as the journal records it.
-    fn to_edit(&self) -> HostEdit {
+    pub(super) fn to_edit(&self) -> HostEdit {
         match self {
             Self::Remove { node } => HostEdit::Remove { node: *node },
             Self::Restore {
@@ -995,9 +995,9 @@ fn normalize_label(label: &str) -> Option<String> {
 
 /// One step on the undo or redo stack: the edits that walk it and its optional group label.
 #[derive(Debug)]
-struct HistoryStep {
-    edits: Vec<InverseEdit>,
-    label: Option<String>,
+pub(super) struct HistoryStep {
+    pub(super) edits: Vec<InverseEdit>,
+    pub(super) label: Option<String>,
 }
 
 /// Where the open group's edits stood when a group started, and the label it was opened with.
@@ -1052,7 +1052,7 @@ pub(super) struct History {
     /// a limit of 0 kept out of the history.
     recorded: u64,
     /// What takes back the undo or redo being applied.
-    applying: Option<Inverse>,
+    pub(super) applying: Option<Inverse>,
     /// How many steps `undo` and `redo` each keep.
     limit: usize,
     /// The open repair, if there is one (ADR 0045), boxed behind a trait object so builds that
@@ -1160,7 +1160,7 @@ impl History {
 
     /// The edits of the step an undo or a redo takes next, without taking it: for an undo, an
     /// open group's edits so far, or else the latest step.
-    fn next_step(&self, direction: Direction) -> Option<Vec<&InverseEdit>> {
+    pub(super) fn next_step(&self, direction: Direction) -> Option<Vec<&InverseEdit>> {
         match direction {
             Direction::Undo if !self.group.is_empty() => Some(self.group.edits().collect()),
             Direction::Undo => self.undo.last().map(|step| step.edits.iter().collect()),
@@ -1188,7 +1188,7 @@ impl History {
     /// Before an undo, makes an open group's edits so far a step, which is the one the undo
     /// takes back. A redo closes nothing: an edit clears the redo stack, so while there is a
     /// step to redo an open group has no edits.
-    fn close_group_for(&mut self, direction: Direction) {
+    pub(super) fn close_group_for(&mut self, direction: Direction) {
         match direction {
             Direction::Undo => {
                 let label = self.open_group_label().map(String::from);
@@ -1199,7 +1199,7 @@ impl History {
     }
 
     /// Takes the latest step off the stack `direction` takes steps from.
-    fn pop(&mut self, direction: Direction) -> Option<HistoryStep> {
+    pub(super) fn pop(&mut self, direction: Direction) -> Option<HistoryStep> {
         match direction {
             Direction::Undo => self.undo.pop(),
             Direction::Redo => self.redo.pop(),
@@ -1207,7 +1207,7 @@ impl History {
     }
 
     /// Puts `step`, which takes back an undo or a redo, on the other stack.
-    fn push_inverse(&mut self, direction: Direction, step: HistoryStep) {
+    pub(super) fn push_inverse(&mut self, direction: Direction, step: HistoryStep) {
         match direction {
             Direction::Undo => self.push_redo(step),
             Direction::Redo => self.push_undo(step),
@@ -1250,11 +1250,13 @@ impl History {
         }
     }
 
-    /// Puts `step` on top of the redo stack, and drops the first undone step if that makes
-    /// too many.
+    /// Puts `step` on top of the redo stack, unless it has no edits, and drops the first undone
+    /// step if that makes too many.
     fn push_redo(&mut self, step: HistoryStep) {
-        self.redo.push(step);
-        self.trim();
+        if !step.edits.is_empty() {
+            self.redo.push(step);
+            self.trim();
+        }
     }
 
     /// Drops steps until each stack has at most `limit`: the oldest steps to undo, and the
@@ -1273,7 +1275,7 @@ impl History {
 
 /// The edits that take back a run of edits, built up as the edits are made.
 #[derive(Debug, Default)]
-struct Inverse {
+pub(super) struct Inverse {
     /// The edits in the reverse of the order to make them. The inverse of the latest edit
     /// goes on the end, and `finish` reverses the whole list once, which keeps adding O(1)
     /// per edit.
@@ -1318,7 +1320,7 @@ impl Inverse {
     /// connects follow it) is skipped, so dragging a setting through 100 values undoes with
     /// one replace. The previous inverse runs right after it and puts the node back as it was
     /// before both, keeping its wires, since the skipped replace dropped none.
-    fn add(&mut self, inverse: Vec<InverseEdit>) {
+    pub(super) fn add(&mut self, inverse: Vec<InverseEdit>) {
         let replaced = match inverse.first() {
             Some(InverseEdit::Replace { node, .. }) => Some(*node),
             Some(
@@ -1363,7 +1365,7 @@ impl Inverse {
     }
 
     /// The edits, in the order to make them.
-    fn finish(self) -> Vec<InverseEdit> {
+    pub(super) fn finish(self) -> Vec<InverseEdit> {
         let mut edits = self.reversed;
         edits.reverse();
         edits

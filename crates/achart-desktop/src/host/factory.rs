@@ -27,25 +27,59 @@ use crate::storage::FileStorage;
 
 impl Host {
     /// Takes back the latest step of the graph's [undo history](Graph::undo), building the
-    /// plugin nodes it puts back with the host's factory. Returns [`Walked::Nothing`] if there
-    /// is nothing to undo, and otherwise the app edits to apply.
+    /// plugin nodes it puts back with the host's factory. Nodes of a plugin that isn't loaded
+    /// stay out of the graph in [`unbuilt_nodes`](Self::unbuilt_nodes) with their wires in
+    /// [`unconnected`](Self::unconnected), kept as on [open](Self::open_workspace) (ADR 0074).
+    /// Returns [`Walked::Nothing`] if there is nothing to undo, and otherwise the app edits to
+    /// apply.
     ///
     /// # Errors
     ///
-    /// What [`Graph::undo`] reports, such as a node whose plugin is no longer loaded.
+    /// What [`Graph::undo_keeping_unbuilt`] reports, such as a loaded plugin whose node fails
+    /// to start or whose ports changed.
     pub fn undo(&mut self) -> Result<Walked, UndoError> {
-        self.with_factory(|graph, factory| graph.undo(factory))
+        self.take_history_step(HistoryDirection::Undo)
     }
 
     /// Makes the latest undone step again, as [`Graph::redo`] does, building plugin nodes with
-    /// the host's factory. Returns [`Walked::Nothing`] if there is nothing to redo, and
-    /// otherwise the app edits to apply.
+    /// the host's factory and updating [`unbuilt_nodes`](Self::unbuilt_nodes) and
+    /// [`unconnected`](Self::unconnected) as [`undo`](Self::undo) does. Returns
+    /// [`Walked::Nothing`] if there is nothing to redo, and otherwise the app edits to apply.
     ///
     /// # Errors
     ///
-    /// What [`Graph::redo`] reports.
+    /// What [`Graph::redo_keeping_unbuilt`] reports.
     pub fn redo(&mut self) -> Result<Walked, UndoError> {
-        self.with_factory(|graph, factory| graph.redo(factory))
+        self.take_history_step(HistoryDirection::Redo)
+    }
+
+    /// Runs [`Graph::undo_keeping_unbuilt`] or [`Graph::redo_keeping_unbuilt`] with the host's
+    /// factory and [`Self::left_out`], then updates [`Self::links`].
+    fn take_history_step(&mut self, direction: HistoryDirection) -> Result<Walked, UndoError> {
+        let mut factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            storage: &self.storage,
+            network: &self.network,
+            bus: &self.bus,
+            logs: &self.logs,
+            measurer: self.measurer.as_ref(),
+            built: Vec::new(),
+        };
+        let (unbuilt, unconnected) = self.left_out.parts_mut();
+        let result = match direction {
+            HistoryDirection::Undo => {
+                self.graph
+                    .undo_keeping_unbuilt(&mut factory, unbuilt, unconnected)
+            }
+            HistoryDirection::Redo => {
+                self.graph
+                    .redo_keeping_unbuilt(&mut factory, unbuilt, unconnected)
+            }
+        };
+        let built = factory.built;
+        keep_links(&mut self.links, built);
+        result
     }
 
     /// Builds a node from `description`, whose kind names a loaded plugin, and puts it in
@@ -162,6 +196,13 @@ impl Host {
         };
         factory.start(description)
     }
+}
+
+/// Which history stack [`Host::take_history_step`] walks.
+#[derive(Clone, Copy)]
+enum HistoryDirection {
+    Undo,
+    Redo,
 }
 
 /// A node's link, its panel if it is one, and whether the graph still holds the node.

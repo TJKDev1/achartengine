@@ -109,7 +109,7 @@ impl Graph {
 
     /// Whether the graph has the chart, window, node or series `scope` names. It always has the
     /// workspace.
-    fn has_scope(&self, scope: LayerScope) -> bool {
+    pub(super) fn has_scope(&self, scope: LayerScope) -> bool {
         match scope {
             LayerScope::Workspace => true,
             LayerScope::Chart(chart) => self.charts.contains_key(&chart),

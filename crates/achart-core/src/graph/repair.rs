@@ -75,6 +75,12 @@ impl Graph {
         Ok(())
     }
 
+    /// Whether a [repair](Self::begin_repair) is open.
+    #[must_use]
+    pub fn in_repair(&self) -> bool {
+        self.history.repair.is_some()
+    }
+
     /// Ends the repair [`begin_repair`](Self::begin_repair) started, ending any group opened
     /// in it, and puts back the history as it was before the repair, without the steps that no
     /// longer apply on top of it. Returns how many steps it dropped, or zero counts if no

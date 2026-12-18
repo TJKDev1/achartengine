@@ -20,6 +20,7 @@ pub use catalog::CatalogFailed;
 pub use series::decode_settings;
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
+pub use unload::{UnloadError, Unloaded};
 
 use crate::DesktopError;
 use crate::folder_dialog::FolderDialogs;
@@ -523,6 +524,7 @@ mod panel;
 mod series;
 mod settings_stack;
 mod shell;
+mod unload;
 
 #[cfg(test)]
 pub(crate) mod tests;

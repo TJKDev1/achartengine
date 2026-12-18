@@ -138,6 +138,7 @@ pub fn achart_chart::SeriesInstances::before_frame(&mut self, &mut achart_core::
 pub fn achart_chart::SeriesInstances::bound(&self, achart_core::series::SeriesId) -> core::option::Option<&achart_series::series::Bound>
 pub fn achart_chart::SeriesInstances::cancel_drag(&mut self, achart_core::series::SeriesId)
 pub fn achart_chart::SeriesInstances::drag(&mut self, achart_core::series::SeriesId, alloc::vec::Vec<u8>)
+pub fn achart_chart::SeriesInstances::drop_kind(&mut self, &str)
 pub fn achart_chart::SeriesInstances::end_frame(&mut self)
 pub fn achart_chart::SeriesInstances::new() -> Self
 pub fn achart_chart::SeriesInstances::release(&mut self, &mut achart_core::graph::Graph, achart_core::series::SeriesId) -> core::result::Result<bool, achart_core::series::SeriesError>
