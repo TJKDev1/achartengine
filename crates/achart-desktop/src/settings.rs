@@ -463,10 +463,19 @@ fn parse_clean(path: &Path, bytes: &[u8]) -> Result<Values, PreferencesError> {
 /// Writes `bytes` to a unique temporary file beside `path`, flushes it to disk and renames it
 /// over `path`. Removes the temporary file if writing, flushing or renaming fails.
 fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), PreferencesError> {
-    let (partial, file) = create_partial(path)?;
+    replace_unique(path, bytes).map_err(|(path, error)| io_error(&path, error))
+}
+
+/// Writes `bytes` to a unique temporary file beside `path`, flushes it to disk and renames it
+/// over `path`. Removes the temporary file if writing, flushing or renaming fails, returning the
+/// path that failed and the I/O error.
+pub(crate) fn replace_unique(path: &Path, bytes: &[u8]) -> Result<(), (PathBuf, io::Error)> {
+    let (partial, file) = create_partial_io(path, std::process::id(), || {
+        NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed)
+    })?;
     let written = write_and_sync(file, bytes)
-        .map_err(|error| io_error(&partial, error))
-        .and_then(|()| fs::rename(&partial, path).map_err(|error| io_error(path, error)));
+        .map_err(|error| (partial.clone(), error))
+        .and_then(|()| fs::rename(&partial, path).map_err(|error| (path.to_path_buf(), error)));
     if written.is_err() {
         // The write or rename already failed; that error says more than cleaning up.
         let _ignored = fs::remove_file(&partial);
@@ -489,6 +498,7 @@ const MAX_PARTIAL_ATTEMPTS: usize = 64;
 
 /// Creates a brand-new temporary file beside `path` using this process's id and a fresh
 /// sequence number.
+#[cfg(test)]
 fn create_partial(path: &Path) -> Result<(PathBuf, File), PreferencesError> {
     create_partial_with(path, std::process::id(), || {
         NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed)
@@ -497,11 +507,22 @@ fn create_partial(path: &Path) -> Result<(PathBuf, File), PreferencesError> {
 
 /// Creates `<path>.<pid>.<n>.partial` with `create_new`, advancing `next_seq` if a stale file
 /// with that name is already on disk.
+#[cfg(test)]
 fn create_partial_with(
     path: &Path,
     pid: u32,
-    mut next_seq: impl FnMut() -> u64,
+    next_seq: impl FnMut() -> u64,
 ) -> Result<(PathBuf, File), PreferencesError> {
+    create_partial_io(path, pid, next_seq).map_err(|(path, error)| io_error(&path, error))
+}
+
+/// Creates `<path>.<pid>.<n>.partial` with `create_new`, advancing `next_seq` if a stale file
+/// with that name is already on disk.
+fn create_partial_io(
+    path: &Path,
+    pid: u32,
+    mut next_seq: impl FnMut() -> u64,
+) -> Result<(PathBuf, File), (PathBuf, io::Error)> {
     for _ in 0..MAX_PARTIAL_ATTEMPTS {
         let partial = partial_path(path, pid, next_seq());
         match OpenOptions::new()
@@ -511,11 +532,11 @@ fn create_partial_with(
         {
             Ok(file) => return Ok((partial, file)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(io_error(&partial, error)),
+            Err(error) => return Err((partial, error)),
         }
     }
-    Err(io_error(
-        path,
+    Err((
+        path.to_path_buf(),
         io::Error::new(
             io::ErrorKind::AlreadyExists,
             "couldn't pick an unused temporary file name",

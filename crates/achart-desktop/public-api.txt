@@ -2,13 +2,21 @@ pub mod achart_desktop
 pub use achart_desktop::Beside
 pub use achart_desktop::CacheError
 pub use achart_desktop::Cursor
+pub use achart_desktop::History
+pub use achart_desktop::HistoryEntry
+pub use achart_desktop::HistoryError
+pub use achart_desktop::HistoryWarning
+pub use achart_desktop::MAX_HISTORY_ENTRIES
 pub use achart_desktop::MAX_WINDOW_KEY
 pub use achart_desktop::MODULE_CACHE_BYTES
 pub use achart_desktop::ModuleCompiler
+pub use achart_desktop::PaletteRow
 pub use achart_desktop::PhysicalSize
 pub use achart_desktop::ReadWarning
+pub use achart_desktop::RowId
 pub use achart_desktop::SavedTheme
 pub use achart_desktop::SavedWindow
+pub use achart_desktop::Sensitivity
 pub use achart_desktop::THEME_PLUGIN
 pub use achart_desktop::TextArea
 pub use achart_desktop::ThemeScope
@@ -533,6 +541,32 @@ impl core::marker::Unpin for achart_desktop::Owner
 impl core::marker::UnsafeUnpin for achart_desktop::Owner
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Owner
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Owner
+pub enum achart_desktop::PaletteHistoryError
+pub achart_desktop::PaletteHistoryError::Format
+pub achart_desktop::PaletteHistoryError::Format::error: achart_palette::history::HistoryError
+pub achart_desktop::PaletteHistoryError::Format::path: std::path::PathBuf
+pub achart_desktop::PaletteHistoryError::InvalidUtf8
+pub achart_desktop::PaletteHistoryError::InvalidUtf8::path: std::path::PathBuf
+pub achart_desktop::PaletteHistoryError::Io
+pub achart_desktop::PaletteHistoryError::Io::error: core::io::error::Error
+pub achart_desktop::PaletteHistoryError::Io::path: std::path::PathBuf
+pub achart_desktop::PaletteHistoryError::TooLarge
+pub achart_desktop::PaletteHistoryError::TooLarge::path: std::path::PathBuf
+impl core::error::Error for achart_desktop::PaletteHistoryError
+pub fn achart_desktop::PaletteHistoryError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::PaletteHistoryError
+pub fn achart_desktop::PaletteHistoryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PaletteHistoryError
+pub fn achart_desktop::PaletteHistoryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PaletteHistoryError
+impl core::marker::Freeze for achart_desktop::PaletteHistoryError
+impl core::marker::Move for achart_desktop::PaletteHistoryError
+impl core::marker::Send for achart_desktop::PaletteHistoryError
+impl core::marker::Sync for achart_desktop::PaletteHistoryError
+impl core::marker::Unpin for achart_desktop::PaletteHistoryError
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteHistoryError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteHistoryError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteHistoryError
 pub enum achart_desktop::Platform
 pub achart_desktop::Platform::MacOs
 pub achart_desktop::Platform::Other
@@ -1942,6 +1976,42 @@ impl core::marker::Unpin for achart_desktop::OpenedEntry
 impl core::marker::UnsafeUnpin for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenedEntry
+pub struct achart_desktop::PaletteHistoryFile
+impl achart_desktop::PaletteHistoryFile
+pub const achart_desktop::PaletteHistoryFile::MAX_BYTES: u64
+pub fn achart_desktop::PaletteHistoryFile::apply_settings(&mut self, &achart_core::settings::Settings)
+pub fn achart_desktop::PaletteHistoryFile::beside(&std::path::Path) -> std::path::PathBuf
+pub fn achart_desktop::PaletteHistoryFile::clear(&mut self) -> core::result::Result<(), achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::empty(impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn achart_desktop::PaletteHistoryFile::history(&self) -> &achart_palette::history::History
+pub const fn achart_desktop::PaletteHistoryFile::is_enabled(&self) -> bool
+pub const fn achart_desktop::PaletteHistoryFile::is_safe_mode(&self) -> bool
+pub fn achart_desktop::PaletteHistoryFile::open(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::path(&self) -> &std::path::Path
+pub fn achart_desktop::PaletteHistoryFile::record(&mut self, &achart_palette::history::RowId, achart_palette::history::Sensitivity, achart_core::column::Timestamp) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::record_row(&mut self, &achart_palette::rows::PaletteRow, achart_core::column::Timestamp) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::remove(&mut self, &achart_palette::history::RowId) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::remove_plugin(&mut self, &str) -> core::result::Result<bool, achart_desktop::PaletteHistoryError>
+pub fn achart_desktop::PaletteHistoryFile::safe_mode(impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn achart_desktop::PaletteHistoryFile::set_enabled(&mut self, bool)
+pub fn achart_desktop::PaletteHistoryFile::warnings(&self) -> &[achart_palette::history::HistoryWarning]
+impl core::clone::Clone for achart_desktop::PaletteHistoryFile
+pub fn achart_desktop::PaletteHistoryFile::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PaletteHistoryFile
+impl core::cmp::PartialEq for achart_desktop::PaletteHistoryFile
+pub fn achart_desktop::PaletteHistoryFile::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PaletteHistoryFile
+pub fn achart_desktop::PaletteHistoryFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PaletteHistoryFile
+impl core::marker::Forget for achart_desktop::PaletteHistoryFile
+impl core::marker::Freeze for achart_desktop::PaletteHistoryFile
+impl core::marker::Move for achart_desktop::PaletteHistoryFile
+impl core::marker::Send for achart_desktop::PaletteHistoryFile
+impl core::marker::Sync for achart_desktop::PaletteHistoryFile
+impl core::marker::Unpin for achart_desktop::PaletteHistoryFile
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteHistoryFile
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteHistoryFile
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteHistoryFile
 pub struct achart_desktop::PermissionPrompt
 impl achart_desktop::PermissionPrompt
 pub fn achart_desktop::PermissionPrompt::approval(&self) -> achart_desktop::Approval
@@ -2588,6 +2658,9 @@ pub const achart_desktop::MAX_VERSION_LEN: usize
 pub const achart_desktop::MEMORY_BYTES: usize
 pub const achart_desktop::MODE_SETTING: &str
 pub const achart_desktop::OVERLAYS_SETTING: &str
+pub const achart_desktop::PALETTE_HISTORY: achart_core::settings::schema::StaticGroup
+pub const achart_desktop::PALETTE_HISTORY_FILE: &str
+pub const achart_desktop::PALETTE_HISTORY_SETTING: &str
 pub const achart_desktop::PLUGINS_FOLDER: &str
 pub const achart_desktop::THEMES_FOLDER: &str
 pub const achart_desktop::THEME_FILE: &str
@@ -2635,6 +2708,8 @@ pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_des
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String
 pub fn achart_desktop::layout_edit_windows(&[u8]) -> core::option::Option<alloc::vec::Vec<achart_desktop::WindowKey>>
 pub fn achart_desktop::monotonic_clock() -> achart_chart::series::Clock
+pub fn achart_desktop::palette_history_enabled(&achart_core::settings::Settings) -> bool
+pub const fn achart_desktop::palette_history_field() -> achart_core::settings::schema::StaticField
 pub fn achart_desktop::run(achart_desktop::Host, impl achart_desktop::App, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::run_windows(achart_desktop::Host, impl achart_desktop::MultiWindowApp, achart_desktop::WindowOptions) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::step_time(i64, core::option::Option<achart_core::column::Timestamp>) -> achart_core::column::Timestamp
