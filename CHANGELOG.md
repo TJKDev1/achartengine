@@ -474,6 +474,15 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **host:** `check_saved_descriptions` and `check_description` check saved node descriptions
+  against what their saved settings layers resolve to under the plugins' schemas, for loaders
+  that build nodes from descriptions alone without the desktop host (#328, ADR 0062).
+  `check_saved_descriptions` resolves each node's ADR 0062 netstring layer stack (`defaults`,
+  `workspace`, `window`, `chart`, and `node`, with `all`, `timeframe`, `symbol`, and `both`
+  variants for chart-owned nodes), validates `{plugin/<kind>/<token>}` tokens against the
+  node's kind, skips nodes without a schema, and returns a `DescriptionMismatch` for each node
+  whose settings version or decoded settings differ (`SettingsDiff`, `FieldDiff`,
+  `FieldDiffKind`), carrying any layer resolution or migration warnings (`LayerWarning`).
 - **desktop, host-wasmtime:** answer the shell's host calls 17 to 32 in `achart-desktop` and mark
   hidden privileged panels (#332, ADR 0064). Starting a shell with `actions: None` wires a
   desktop `ShellActions` bridge into `Windows` so calls during an acting `Input` or `Command`

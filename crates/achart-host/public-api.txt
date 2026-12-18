@@ -85,6 +85,30 @@ impl core::marker::Unpin for achart_host::DropReason
 impl core::marker::UnsafeUnpin for achart_host::DropReason
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::DropReason
 impl core::panic::unwind_safe::UnwindSafe for achart_host::DropReason
+pub enum achart_host::FieldDiffKind
+pub achart_host::FieldDiffKind::Changed
+pub achart_host::FieldDiffKind::Changed::resolved: achart_core::settings::Setting
+pub achart_host::FieldDiffKind::Changed::saved: achart_core::settings::Setting
+pub achart_host::FieldDiffKind::Missing
+pub achart_host::FieldDiffKind::Missing::resolved: achart_core::settings::Setting
+pub achart_host::FieldDiffKind::Unknown
+pub achart_host::FieldDiffKind::Unknown::saved: achart_core::settings::Setting
+impl core::clone::Clone for achart_host::FieldDiffKind
+pub fn achart_host::FieldDiffKind::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::FieldDiffKind
+pub fn achart_host::FieldDiffKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::FieldDiffKind
+pub fn achart_host::FieldDiffKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::FieldDiffKind
+impl core::marker::Forget for achart_host::FieldDiffKind
+impl core::marker::Freeze for achart_host::FieldDiffKind
+impl core::marker::Move for achart_host::FieldDiffKind
+impl core::marker::Send for achart_host::FieldDiffKind
+impl core::marker::Sync for achart_host::FieldDiffKind
+impl core::marker::Unpin for achart_host::FieldDiffKind
+impl core::marker::UnsafeUnpin for achart_host::FieldDiffKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiffKind
+impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiffKind
 pub enum achart_host::InvokeError
 pub achart_host::InvokeError::Full
 pub achart_host::InvokeError::InvalidArguments(achart_abi::settings_schema::InvalidSettings)
@@ -360,6 +384,26 @@ impl core::marker::Unpin for achart_host::SeriesCallError
 impl core::marker::UnsafeUnpin for achart_host::SeriesCallError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SeriesCallError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SeriesCallError
+pub enum achart_host::SettingsDiff
+pub achart_host::SettingsDiff::Fields(alloc::vec::Vec<achart_host::FieldDiff>)
+pub achart_host::SettingsDiff::Malformed(achart_abi::DecodeError)
+pub achart_host::SettingsDiff::Matches
+impl core::clone::Clone for achart_host::SettingsDiff
+pub fn achart_host::SettingsDiff::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::SettingsDiff
+pub fn achart_host::SettingsDiff::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::SettingsDiff
+pub fn achart_host::SettingsDiff::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::SettingsDiff
+impl core::marker::Forget for achart_host::SettingsDiff
+impl core::marker::Freeze for achart_host::SettingsDiff
+impl core::marker::Move for achart_host::SettingsDiff
+impl core::marker::Send for achart_host::SettingsDiff
+impl core::marker::Sync for achart_host::SettingsDiff
+impl core::marker::Unpin for achart_host::SettingsDiff
+impl core::marker::UnsafeUnpin for achart_host::SettingsDiff
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SettingsDiff
+impl core::panic::unwind_safe::UnwindSafe for achart_host::SettingsDiff
 pub enum achart_host::ShellCallError
 pub achart_host::ShellCallError::Failed(achart_host::ShellFailure)
 pub achart_host::ShellCallError::Plugin(alloc::string::String)
@@ -755,6 +799,31 @@ impl core::marker::Unpin for achart_host::Dependent
 impl core::marker::UnsafeUnpin for achart_host::Dependent
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Dependent
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Dependent
+pub struct achart_host::DescriptionMismatch
+pub achart_host::DescriptionMismatch::kind: alloc::string::String
+pub achart_host::DescriptionMismatch::layer_warnings: alloc::vec::Vec<achart_host::LayerWarning>
+pub achart_host::DescriptionMismatch::node: achart_core::graph::NodeId
+pub achart_host::DescriptionMismatch::saved_version: u32
+pub achart_host::DescriptionMismatch::schema_version: u32
+pub achart_host::DescriptionMismatch::settings: achart_host::SettingsDiff
+impl core::clone::Clone for achart_host::DescriptionMismatch
+pub fn achart_host::DescriptionMismatch::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::DescriptionMismatch
+pub fn achart_host::DescriptionMismatch::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::DescriptionMismatch
+pub fn achart_host::DescriptionMismatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::DescriptionMismatch
+pub fn achart_host::DescriptionMismatch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::DescriptionMismatch
+impl core::marker::Forget for achart_host::DescriptionMismatch
+impl core::marker::Freeze for achart_host::DescriptionMismatch
+impl core::marker::Move for achart_host::DescriptionMismatch
+impl core::marker::Send for achart_host::DescriptionMismatch
+impl core::marker::Sync for achart_host::DescriptionMismatch
+impl core::marker::Unpin for achart_host::DescriptionMismatch
+impl core::marker::UnsafeUnpin for achart_host::DescriptionMismatch
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::DescriptionMismatch
+impl core::panic::unwind_safe::UnwindSafe for achart_host::DescriptionMismatch
 pub struct achart_host::Dropped
 pub achart_host::Dropped::field: alloc::string::String
 pub achart_host::Dropped::reason: achart_host::DropReason
@@ -775,6 +844,27 @@ impl core::marker::Unpin for achart_host::Dropped
 impl core::marker::UnsafeUnpin for achart_host::Dropped
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Dropped
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Dropped
+pub struct achart_host::FieldDiff
+pub achart_host::FieldDiff::kind: achart_host::FieldDiffKind
+pub achart_host::FieldDiff::name: alloc::string::String
+impl core::clone::Clone for achart_host::FieldDiff
+pub fn achart_host::FieldDiff::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::FieldDiff
+pub fn achart_host::FieldDiff::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::FieldDiff
+pub fn achart_host::FieldDiff::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::FieldDiff
+pub fn achart_host::FieldDiff::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::FieldDiff
+impl core::marker::Forget for achart_host::FieldDiff
+impl core::marker::Freeze for achart_host::FieldDiff
+impl core::marker::Move for achart_host::FieldDiff
+impl core::marker::Send for achart_host::FieldDiff
+impl core::marker::Sync for achart_host::FieldDiff
+impl core::marker::Unpin for achart_host::FieldDiff
+impl core::marker::UnsafeUnpin for achart_host::FieldDiff
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiff
+impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiff
 pub struct achart_host::FormEntry<'a>
 pub achart_host::FormEntry::applies: bool
 pub achart_host::FormEntry::columns: alloc::vec::Vec<&'a str>
@@ -960,6 +1050,25 @@ impl<'a> core::marker::Unpin for achart_host::Layer<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_host::Layer<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_host::Layer<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_host::Layer<'a>
+pub struct achart_host::LayerWarning
+pub achart_host::LayerWarning::kind: achart_host::WarningKind
+pub achart_host::LayerWarning::layer: alloc::string::String
+impl core::clone::Clone for achart_host::LayerWarning
+pub fn achart_host::LayerWarning::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::LayerWarning
+pub fn achart_host::LayerWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::LayerWarning
+pub fn achart_host::LayerWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::LayerWarning
+impl core::marker::Forget for achart_host::LayerWarning
+impl core::marker::Freeze for achart_host::LayerWarning
+impl core::marker::Move for achart_host::LayerWarning
+impl core::marker::Send for achart_host::LayerWarning
+impl core::marker::Sync for achart_host::LayerWarning
+impl core::marker::Unpin for achart_host::LayerWarning
+impl core::marker::UnsafeUnpin for achart_host::LayerWarning
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LayerWarning
+impl core::panic::unwind_safe::UnwindSafe for achart_host::LayerWarning
 pub struct achart_host::Limits
 pub achart_host::Limits::deadline_ticks: core::option::Option<u64>
 pub achart_host::Limits::fuel: u64
@@ -1870,8 +1979,10 @@ pub fn achart_host::MemoryStorage::start(&mut self, &str, achart_host::StorageCa
 impl<B: achart_host::StorageBackend> achart_host::StorageBackend for achart_host::PaletteStorage<B>
 pub fn achart_host::PaletteStorage<B>::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_host::PaletteStorage<B>::start(&mut self, &str, achart_host::StorageCall)
+pub fn achart_host::check_description(&achart_core::graph::saved::SavedNode, &achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>]) -> core::option::Option<achart_host::DescriptionMismatch>
 pub fn achart_host::check_entry(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry) -> core::result::Result<(), achart_host::InvalidEntry>
 pub fn achart_host::check_entry_for(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry, core::option::Option<&str>) -> core::result::Result<(), achart_host::InvalidEntry>
+pub fn achart_host::check_saved_descriptions<'a>(&achart_core::graph::saved::SavedGraph, impl core::ops::function::FnMut(&str) -> core::option::Option<&'a achart_abi::settings_schema::SettingsSchema>) -> alloc::vec::Vec<achart_host::DescriptionMismatch>
 pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema, &[u8]) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSchema, &[u8], core::option::Option<&str>) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>

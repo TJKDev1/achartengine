@@ -1,5 +1,6 @@
-//! Resolves a node's settings from its schema's defaults and ordered layers, and migrates a
-//! layer written for an older settings version (ADR 0062).
+//! Resolves a node's settings from its schema's defaults and ordered layers, migrates a layer
+//! written for an older settings version, and checks saved node descriptions against their saved
+//! layers (ADR 0062).
 
 use achart_abi::settings_schema::Problem;
 use achart_abi::{DecodeError, Setting, Settings, SettingsCodec, SettingsSchema};
@@ -7,8 +8,13 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
+mod check;
 mod migrate;
 
+pub use check::{
+    DescriptionMismatch, FieldDiff, FieldDiffKind, LayerWarning, SettingsDiff, check_description,
+    check_saved_descriptions,
+};
 pub use migrate::{DropReason, Dropped, Migration, migrate, migrate_for};
 
 /// The most bytes a layer's values may take. A larger layer isn't decoded, and resolves as if it
