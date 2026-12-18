@@ -9,7 +9,7 @@ use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
 use crate::area::{BASE, fill_between};
-use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
+use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, runs_y, segment_shapes};
 use crate::rows::input;
 use crate::{Bound, Drawn, Series, SeriesError, ValueScale, dash_setting, paint_setting};
 
@@ -121,7 +121,7 @@ impl Series for Baseline {
                 ..default.line
             },
         };
-        let runs = runs(
+        let runs = runs_y(
             input(inputs, 0)?,
             settings.str("column")?,
             &frame.x,

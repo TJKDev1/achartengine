@@ -1112,6 +1112,20 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **core, view, series, market-series, draw:** add precomputed 64-row block summaries for `f64`
+  columns so drawing and fitting a million rows in view stay within ADR 0070's 8 ms frame budget
+  (#293). `achart-core` adds `BLOCK_SIZE` (64), `F64Block`, `F64Blocks`, `RowExtremes` and
+  `Dataset::f64_blocks`, maintaining per-column `[min, max, offsets, all_finite]` summaries across
+  `Dataset::new`, `copy_rows`, `append`, `update_last` and `replace` without allocating for
+  datasets under 64 rows (`Dataset`'s manual `PartialEq` drops `StructuralPartialEq`).
+  `achart-view`'s `SeriesFit::extent` skips interior blocks on linear and log axes, falling back
+  to row scans only for edge rows and log-axis blocks straddling zero. `achart-series` adds
+  `rows::safe_y_range`, and `Line`, `Area`, `Baseline`, `Histogram`, `Candles` and `OhlcBars` skip
+  interior blocks via `F64Blocks` for blocks inside the finite-pixel range, producing bit-identical
+  commands and hit shapes to row-by-row scans. `achart-draw` deduplicates `contrast::luminance`
+  onto `oklch::linear_from_byte` and replaces `libm::atan2` in `Oklab::to_oklch` with a half-angle
+  polynomial so the lite `.wasm` stays within its 157 KB gzipped budget. Removes `missed = 293`
+  from `bench/budgets.toml`, leaving no missed benchmark budgets.
 - **abi, host, sdk, view, series, market-series:** speed up the series plugin draw path so the
   plugin standard chart's 100,000-row pan and zoom frames clear ADR 0070's 8 ms budget (#452).
   `achart-abi` pre-sizes `Response::SeriesDrawn` to its exact wire byte length and decodes and

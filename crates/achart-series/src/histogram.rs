@@ -10,6 +10,7 @@ use achart_draw::{Command, Paint, Rect};
 use achart_view::{Frame, Shape, XScale};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::area::BASE;
 use crate::line::DrawableScale;
@@ -241,7 +242,7 @@ fn histogram_style(settings: &Settings) -> Result<HistogramStyle, SeriesError> {
     clippy::too_many_arguments,
     reason = "the plain function's five, and where to put the shapes"
 )]
-fn histogram_drawn<S: ValueScale>(
+pub(crate) fn histogram_drawn<S: ValueScale>(
     dataset: &Dataset,
     column: &str,
     x: &XScale,
@@ -256,14 +257,6 @@ fn histogram_drawn<S: ValueScale>(
     if !base.is_finite() {
         return Ok(Vec::new());
     }
-    let candidate = |row: usize| {
-        let value = values.get(row)?;
-        if !y.is_drawable(value) {
-            return None;
-        }
-        let group = sorting.group(row, value)?;
-        Some(HistogramBar { row, value, group })
-    };
     let columns = Columns::in_view(times, x);
     let width = bar_width(columns.spacing(), style.bar_fraction);
     let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
@@ -271,10 +264,10 @@ fn histogram_drawn<S: ValueScale>(
         shapes.reserve(columns.rows().len());
     }
     for column in columns.rows() {
-        for bar in column_tallest(column.clone(), &candidate, style.base)
-            .into_iter()
-            .flatten()
-        {
+        for bar in column_tallest(column.clone(), values, y, &sorting, style.base) {
+            let Some(bar) = bar else {
+                continue;
+            };
             let Some(&time) = times.get(bar.row) else {
                 continue;
             };
@@ -337,26 +330,52 @@ struct HistogramBar {
 /// reaching lowest under it, in row order. Bars between them would be hidden behind them, so a
 /// column draws at most two bars however many rows it holds. Of bars that tie, the first is
 /// kept.
-fn column_tallest(
-    rows: core::ops::Range<usize>,
-    candidate: &impl Fn(usize) -> Option<HistogramBar>,
+fn column_tallest<S: ValueScale>(
+    rows: Range<usize>,
+    values: F64Column<'_>,
+    y: &DrawableScale<'_, S>,
+    sorting: &Sorting<'_>,
     base: f64,
 ) -> [Option<HistogramBar>; 2] {
-    let mut low: Option<HistogramBar> = None;
-    let mut high: Option<HistogramBar> = None;
-    for row in rows {
-        let Some(bar) = candidate(row) else {
-            continue;
+    let (low, high) = if let Some(safe) = y.safe_range()
+        && sorting.blocks_all_finite(rows.clone())
+        && let Some(ext) = values
+            .blocks()
+            .extremes_in_range(values.values(), rows.clone(), safe)
+    {
+        (Some((ext.min_row, ext.min)), Some((ext.max_row, ext.max)))
+    } else {
+        let mut low: Option<(usize, f64)> = None;
+        let mut high: Option<(usize, f64)> = None;
+        for row in rows {
+            let Some(value) = values.get(row) else {
+                continue;
+            };
+            if !y.is_drawable(value) || sorting.group(row, value).is_none() {
+                continue;
+            }
+            if low.is_none_or(|(_, cur)| value < cur) {
+                low = Some((row, value));
+            }
+            if high.is_none_or(|(_, cur)| value > cur) {
+                high = Some((row, value));
+            }
+        }
+        (low, high)
+    };
+    let low =
+        match low {
+            Some((row, value)) if value < base => sorting
+                .group(row, value)
+                .map(|group| HistogramBar { row, value, group }),
+            _ => None,
         };
-        if low.is_none_or(|cur| bar.value < cur.value) {
-            low = Some(bar);
-        }
-        if high.is_none_or(|cur| bar.value > cur.value) {
-            high = Some(bar);
-        }
-    }
-    let low = low.filter(|bar| bar.value < base);
-    let high = high.filter(|bar| bar.value >= base);
+    let high = match high {
+        Some((row, value)) if value >= base => sorting
+            .group(row, value)
+            .map(|group| HistogramBar { row, value, group }),
+        _ => None,
+    };
     // `low` has `value < base` and `high` has `value >= base`, so their rows are distinct.
     match (low, high) {
         (Some(a), Some(b)) if a.row >= b.row => [Some(b), Some(a)],
@@ -414,6 +433,18 @@ impl<'a> Sorting<'a> {
                 both(up, down),
             ),
         })
+    }
+
+    /// Whether every precomputed block touching `rows` satisfies the sorting's auxiliary columns.
+    fn blocks_all_finite(&self, rows: Range<usize>) -> bool {
+        let finite = f64::NEG_INFINITY..f64::INFINITY;
+        match *self {
+            Self::AllAboveOrUp | Self::AtOrAbove(_) => true,
+            Self::UpOrDown { opens, closes } => {
+                opens.blocks().all_in_range(rows.clone(), &finite)
+                    && closes.blocks().all_in_range(rows, &finite)
+            }
+        }
     }
 
     /// The group of the bar for `value` at `row`, or `None` if the row has no finite open and
@@ -771,6 +802,48 @@ mod tests {
                 ]
             )]),
             "tallest above-base and below-base bars stay in row order"
+        );
+    }
+
+    #[test]
+    fn sorting_blocks_all_finite_checks_both_open_and_close_for_by_bar() {
+        use super::Sorting;
+        use achart_core::BLOCK_SIZE;
+
+        let clean = volumes(&vec![(1.0, 2.0, 10.0); BLOCK_SIZE]);
+        let mut open_bad_rows = vec![(1.0, 2.0, 10.0); BLOCK_SIZE];
+        open_bad_rows[5].0 = f64::NAN;
+        let open_bad = volumes(&open_bad_rows);
+        let mut close_bad_rows = vec![(1.0, 2.0, 10.0); BLOCK_SIZE];
+        close_bad_rows[5].1 = f64::NAN;
+        let close_bad = volumes(&close_bad_rows);
+
+        let by_bar = HistogramStyle {
+            colors: HistogramColors::ByBar {
+                up: GREEN,
+                down: RED,
+            },
+            ..STYLE
+        };
+        let (s_one, _) = Sorting::new(&open_bad, STYLE).unwrap();
+        assert!(
+            s_one.blocks_all_finite(0..BLOCK_SIZE),
+            "One ignores open/close"
+        );
+        let (s_clean, _) = Sorting::new(&clean, by_bar).unwrap();
+        assert!(
+            s_clean.blocks_all_finite(0..BLOCK_SIZE),
+            "ByBar clean block is finite"
+        );
+        let (s_open_bad, _) = Sorting::new(&open_bad, by_bar).unwrap();
+        assert!(
+            !s_open_bad.blocks_all_finite(0..BLOCK_SIZE),
+            "ByBar rejects NaN open"
+        );
+        let (s_close_bad, _) = Sorting::new(&close_bad, by_bar).unwrap();
+        assert!(
+            !s_close_bad.blocks_all_finite(0..BLOCK_SIZE),
+            "ByBar rejects NaN close"
         );
     }
 }

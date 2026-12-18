@@ -35,6 +35,8 @@ pub use ohlc::{OhlcBars, OhlcStyle, ohlc_bars};
 pub use profile::{ProfileStyle, VolumeProfile, volume_profile};
 
 #[cfg(test)]
+mod detail_tests;
+#[cfg(test)]
 mod determinism_tests;
 #[cfg(test)]
 mod series_tests;

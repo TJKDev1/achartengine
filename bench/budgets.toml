@@ -35,8 +35,6 @@ what = "A pan or zoom frame of the standard chart, 1,000,000 rows in view"
 milliseconds = 8.0
 checked_by = "benchmark"
 benchmarks = ["frame/native/pan/1000000", "frame/native/zoom/1000000"]
-# Missed until the series stop visiting every row in view.
-missed = 293
 
 [[budget]]
 what = "A crosshair move over the standard chart, at 1,000 and 100,000 rows"

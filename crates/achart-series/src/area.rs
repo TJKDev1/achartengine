@@ -7,7 +7,7 @@ use achart_draw::{Command, Paint, Point, Stroke};
 use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
+use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, runs_y, segment_shapes};
 use crate::rows::{input, to_f32};
 use crate::{Bound, Drawn, Series, SeriesError, ValueScale, dash_setting, paint_setting};
 
@@ -118,7 +118,7 @@ impl Series for Area {
             fill: paint_setting(settings, "fill")?,
             base: settings.f64("base")?,
         };
-        let runs = runs(
+        let runs = runs_y(
             input(inputs, 0)?,
             settings.str("column")?,
             &frame.x,
@@ -162,34 +162,37 @@ pub(crate) fn fill_between(
     if !base_y.is_finite() {
         return sides;
     }
-    for pair in runs.iter().flat_map(|run| run.windows(2)) {
-        let [from, to] = pair else {
-            continue;
-        };
-        let on_base = |point: Point| Point::new(point.x, base_y);
-        let (a, b) = (from.point, to.point);
-        let (from_side, to_side) = (from.value - base, to.value - base);
-        if from_side == 0.0 && to_side == 0.0 {
-            continue;
-        }
-        // A value on the base doesn't cross it: the segment fills on the side of the other value.
-        // Values closer to the base than an f32 pixel step can straddle it while both pixels sit
-        // on the base, and splitting those would divide 0 by 0.
-        let rise = a.y - b.y;
-        let crosses = from_side.min(to_side) < 0.0 && from_side.max(to_side) > 0.0 && rise != 0.0;
-        if crosses {
-            let t = (a.y - base_y) / rise;
-            let crossing = Point::new(a.x + t * (b.x - a.x), base_y);
-            Side::of(from_side)
-                .of_mut(&mut sides)
-                .push([a, crossing, on_base(a)]);
-            Side::of(to_side)
-                .of_mut(&mut sides)
-                .push([crossing, b, on_base(b)]);
-        } else {
-            Side::of(from_side + to_side)
-                .of_mut(&mut sides)
-                .extend([[a, b, on_base(b)], [a, on_base(b), on_base(a)]]);
+    for run in runs {
+        for pair in run.windows(2) {
+            let [from, to] = pair else {
+                continue;
+            };
+            let on_base = |point: Point| Point::new(point.x, base_y);
+            let (a, b) = (from.point, to.point);
+            let (from_side, to_side) = (from.value - base, to.value - base);
+            if from_side == 0.0 && to_side == 0.0 {
+                continue;
+            }
+            // A value on the base doesn't cross it: the segment fills on the side of the other
+            // value. Values closer to the base than an f32 pixel step can straddle it while both
+            // pixels sit on the base, and splitting those would divide 0 by 0.
+            let rise = a.y - b.y;
+            let crosses =
+                from_side.min(to_side) < 0.0 && from_side.max(to_side) > 0.0 && rise != 0.0;
+            if crosses {
+                let t = (a.y - base_y) / rise;
+                let crossing = Point::new(a.x + t * (b.x - a.x), base_y);
+                Side::of(from_side)
+                    .of_mut(&mut sides)
+                    .push([a, crossing, on_base(a)]);
+                Side::of(to_side)
+                    .of_mut(&mut sides)
+                    .push([crossing, b, on_base(b)]);
+            } else {
+                Side::of(from_side + to_side)
+                    .of_mut(&mut sides)
+                    .extend([[a, b, on_base(b)], [a, on_base(b), on_base(a)]]);
+            }
         }
     }
     sides

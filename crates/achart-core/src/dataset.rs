@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 
+use crate::blocks::{BlockTable, F64Blocks};
 use crate::column::{Column, ColumnType, ColumnValues, StrEdit, Timestamp};
 use crate::meta::{Licence, Precision};
 use crate::schema::{ColumnSpec, Schema};
@@ -17,11 +18,29 @@ use crate::validity::Validity;
 ///
 /// The checks in [`new`](Self::new) hold for the dataset's whole life, so code that reads a
 /// dataset can rely on them without checking again.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct Dataset {
     columns: Vec<Column>,
+    /// Precomputed block summaries for `f64` columns, empty when `row_count < BLOCK_SIZE`.
+    blocks: BlockTable,
     key: Option<usize>,
     row_count: usize,
+}
+
+impl PartialEq for Dataset {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key && self.columns == other.columns
+    }
+}
+
+impl fmt::Debug for Dataset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Dataset")
+            .field("columns", &self.columns)
+            .field("key", &self.key)
+            .field("row_count", &self.row_count)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Dataset {
@@ -60,8 +79,11 @@ impl Dataset {
             Some(name) => Some(find_sorted_key(&columns, name)?),
             None => None,
         };
+        let mut blocks = BlockTable::default();
+        blocks.sync(&columns, 0..0, row_count, row_count);
         Ok(Self {
             columns,
+            blocks,
             key,
             row_count,
         })
@@ -109,6 +131,21 @@ impl Dataset {
     #[must_use]
     pub fn column(&self, name: &str) -> Option<&Column> {
         self.columns.iter().find(|column| column.name == name)
+    }
+
+    /// Precomputed summaries of consecutive [`BLOCK_SIZE`](crate::BLOCK_SIZE)-row blocks of the
+    /// `f64` column called `name`, or `None` if there is no `f64` column with that name.
+    ///
+    /// Block `i` covers rows `i * BLOCK_SIZE..(i + 1) * BLOCK_SIZE`. Trailing rows past the last
+    /// full block aren't included, so a column with fewer than `BLOCK_SIZE` rows returns an empty
+    /// view.
+    #[must_use]
+    pub fn f64_blocks(&self, name: &str) -> Option<F64Blocks<'_>> {
+        BlockTable::find(self, name)
+    }
+
+    pub(crate) const fn blocks(&self) -> &BlockTable {
+        &self.blocks
     }
 
     /// The key column, if the dataset has one.
@@ -214,6 +251,8 @@ impl Dataset {
             splice(&mut column.values, rows.clone(), &new.values, edit);
         }
         self.row_count = self.row_count - rows.len() + with.row_count;
+        self.blocks
+            .sync(&self.columns, rows, with.row_count, self.row_count);
         Ok(())
     }
 
@@ -236,10 +275,14 @@ impl Dataset {
         }
         // A run of rows from a sorted key is still sorted and has no missing value, so the
         // checks of `new` still hold.
+        let row_count = rows.len();
+        let mut blocks = BlockTable::default();
+        blocks.sync(&columns, 0..0, row_count, row_count);
         Some(Self {
             columns,
+            blocks,
             key: self.key,
-            row_count: rows.len(),
+            row_count,
         })
     }
 
@@ -631,6 +674,8 @@ fn drop_full_validity(column: &mut Column) {
     }
 }
 
+// Out-of-line so each `ColumnValues` variant shares one copy in `.wasm` builds.
+#[inline(never)]
 pub(crate) fn splice_copy<T: Copy>(old: &mut Vec<T>, rows: Range<usize>, new: &[T]) {
     let old_len = old.len();
     if rows.start > rows.end || rows.end > old_len {

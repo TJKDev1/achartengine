@@ -1,15 +1,17 @@
 //! The line series: one column drawn as a line through its values.
 
 use achart_core::settings::{Settings, StaticField, StaticGroup, StaticSettingsSchema};
-use achart_core::{ColumnType, Dataset};
+use achart_core::{ColumnType, Dataset, RowExtremes};
 use achart_draw::theme::{ColorToken, DashToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Paint, Point, Stroke};
-use achart_view::{Extremes, Frame, Shape, XScale, YScale, pixel_columns};
+use achart_view::{Frame, Shape, XScale, YScale, pixel_columns};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use crate::rows::{F64Column, f64_column, fit, input, time_key, time_keyed, to_f32, visible};
+use crate::rows::{
+    F64Column, f64_column, fit, input, safe_y_range, time_key, time_keyed, to_f32, visible,
+};
 use crate::{
     Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale, dash_setting,
     paint_setting,
@@ -90,8 +92,12 @@ impl Series for Line {
         inputs: &[&Dataset],
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
-        let y = DrawableScale::for_y(&frame.y);
-        let runs = runs_with_scale(input(inputs, 0)?, settings.str("column")?, &frame.x, &y)?;
+        let runs = runs_y(
+            input(inputs, 0)?,
+            settings.str("column")?,
+            &frame.x,
+            &frame.y,
+        )?;
         let stroke = Stroke {
             color: paint_setting(settings, "color")?,
             dash: dash_setting(settings, "line_style")?,
@@ -145,6 +151,10 @@ impl<'a, S: ValueScale> DrawableScale<'a, S> {
         self.scale.pixel_of(value)
     }
 
+    pub(crate) const fn safe_range(&self) -> Option<&Range<f64>> {
+        self.safe.as_ref()
+    }
+
     #[inline]
     pub(crate) fn is_drawable(&self, value: f64) -> bool {
         self.safe
@@ -164,28 +174,16 @@ impl<'a> DrawableScale<'a, YScale> {
     pub(crate) fn for_y(scale: &'a YScale) -> Self {
         Self {
             scale,
-            safe: safe_value_range(scale),
+            safe: safe_y_range(scale),
         }
     }
-}
-
-/// Conservative half-open value range whose pixels on `y` are finite `f32`s.
-fn safe_value_range(y: &YScale) -> Option<Range<f64>> {
-    let (lo, hi) = match y {
-        YScale::Linear(_) => (-1e15, 1e15),
-        YScale::Log(_) => (f64::MIN_POSITIVE, f64::MAX),
-    };
-    [lo, hi]
-        .iter()
-        .all(|&v| to_f32(y.pixel_of(v)).is_finite())
-        .then_some(lo..hi)
 }
 
 /// The rows of `column` in view, placed by `x` and `y`, split into runs wherever `y` places a
 /// value at a NaN or infinite pixel. A row whose time `x` places at a NaN or infinite pixel is
 /// left out without splitting its run. Every run has at least one point.
 ///
-/// Each pixel column of `x` keeps only its [`Extremes`] between two breaks, so a line through
+/// Each pixel column of `x` keeps only its [`Extremes`](achart_view::Extremes) between two breaks, so a line through
 /// millions of rows has at most four points per column and still shows every spike.
 pub(crate) fn runs(
     dataset: &Dataset,
@@ -197,7 +195,16 @@ pub(crate) fn runs(
 }
 
 /// As [`runs`], using `y`'s precomputed finite-pixel range when available.
-pub(crate) fn runs_with_scale<S: ValueScale>(
+pub(crate) fn runs_y(
+    dataset: &Dataset,
+    column: &str,
+    x: &XScale,
+    y: &YScale,
+) -> Result<Vec<Vec<LinePoint>>, SeriesError> {
+    runs_with_scale(dataset, column, x, &DrawableScale::for_y(y))
+}
+
+fn runs_with_scale<S: ValueScale>(
     dataset: &Dataset,
     column: &str,
     x: &XScale,
@@ -237,29 +244,51 @@ impl Runs {
         y: &DrawableScale<'_, S>,
         place: &impl Fn(usize) -> Option<LinePoint>,
     ) {
-        let mut extremes: Option<Extremes> = None;
+        if let Some(safe) = y.safe_range()
+            && let Some(ext) =
+                column
+                    .blocks()
+                    .extremes_in_range(column.values(), rows.clone(), safe)
+        {
+            self.push_extremes(rows.start, rows.end - 1, ext, place);
+            return;
+        }
+        let mut kept: Option<(usize, usize, RowExtremes)> = None;
         for row in rows {
             if let Some(value) = column.get(row)
                 && y.is_drawable(value)
             {
-                match extremes.as_mut() {
-                    Some(kept) => kept.add(row, value),
-                    None => extremes = Some(Extremes::new(row, value)),
-                }
+                record_row(&mut kept, row, value);
             } else {
-                self.extend(extremes.take(), place);
+                if let Some((first, last, ext)) = kept.take() {
+                    self.push_extremes(first, last, ext, place);
+                }
                 self.break_run();
             }
         }
-        self.extend(extremes, place);
+        if let Some((first, last, ext)) = kept {
+            self.push_extremes(first, last, ext, place);
+        }
     }
 
-    fn extend(&mut self, extremes: Option<Extremes>, place: impl Fn(usize) -> Option<LinePoint>) {
-        if let Some(kept) = extremes {
-            for row in kept.rows() {
-                if let Some(point) = place(row) {
-                    self.current.push(point);
-                }
+    fn push_extremes(
+        &mut self,
+        first: usize,
+        last: usize,
+        ext: RowExtremes,
+        place: &impl Fn(usize) -> Option<LinePoint>,
+    ) {
+        let mut prev = None;
+        for row in [
+            first,
+            ext.min_row.min(ext.max_row),
+            ext.min_row.max(ext.max_row),
+            last,
+        ] {
+            if prev.replace(row) != Some(row)
+                && let Some(point) = place(row)
+            {
+                self.current.push(point);
             }
         }
     }
@@ -273,6 +302,34 @@ impl Runs {
     fn finish(mut self) -> Vec<Vec<LinePoint>> {
         self.break_run();
         self.done
+    }
+}
+
+fn record_row(kept: &mut Option<(usize, usize, RowExtremes)>, row: usize, value: f64) {
+    match kept {
+        Some((_, last, ext)) => {
+            *last = row;
+            if value < ext.min {
+                ext.min = value;
+                ext.min_row = row;
+            }
+            if value > ext.max {
+                ext.max = value;
+                ext.max_row = row;
+            }
+        }
+        None => {
+            *kept = Some((
+                row,
+                row,
+                RowExtremes {
+                    min: value,
+                    min_row: row,
+                    max: value,
+                    max_row: row,
+                },
+            ));
+        }
     }
 }
 
@@ -554,17 +611,23 @@ mod tests {
 
     #[test]
     fn safe_value_range_and_drawable_scale_cover_normal_and_degenerate_scales() {
-        use super::{DrawableScale, safe_value_range};
+        use super::DrawableScale;
+        use crate::rows::safe_y_range;
         use achart_view::{LinearScale, YScale};
 
         let lin =
             YScale::Linear(LinearScale::new(Span::new(0.0, 100.0), Span::new(0.0, 100.0)).unwrap());
-        let range = safe_value_range(&lin).expect("normal linear scale");
+        let range = safe_y_range(&lin).expect("normal linear scale");
         assert!(
             range.contains(&50.0) && range.contains(&-50.0),
             "positive and negative values are in linear safe range"
         );
         let drawable = DrawableScale::for_y(&lin);
+        assert_eq!(
+            drawable.safe_range(),
+            Some(&range),
+            "for_y exposes the scale's precomputed safe range"
+        );
         assert!(drawable.is_drawable(50.0), "normal value is drawable");
         assert!(
             drawable.is_drawable(1e35),
@@ -573,14 +636,14 @@ mod tests {
         assert!(!drawable.is_drawable(f64::NAN), "NaN is not drawable");
 
         let log = YScale::Log(LogScale::new(Span::new(1.0, 100.0), Span::new(100.0, 0.0)).unwrap());
-        let log_range = safe_value_range(&log).expect("normal log scale");
+        let log_range = safe_y_range(&log).expect("normal log scale");
         assert!(log_range.contains(&10.0), "positive value in log range");
         assert!(!log_range.contains(&0.0), "zero outside log range");
 
         let huge_log =
             YScale::Log(LogScale::new(Span::new(1.0, 1.0 + 1e-10), Span::new(0.0, 1e38)).unwrap());
         assert_eq!(
-            safe_value_range(&huge_log),
+            safe_y_range(&huge_log),
             None,
             "log endpoint f32 pixel overflow"
         );
@@ -596,7 +659,7 @@ mod tests {
             ),
         ] {
             let scale = YScale::Linear(LinearScale::new(domain, Span::new(0.0, 1e24)).unwrap());
-            assert_eq!(safe_value_range(&scale), None, "{msg}");
+            assert_eq!(safe_y_range(&scale), None, "{msg}");
         }
     }
 }

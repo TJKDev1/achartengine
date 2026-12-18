@@ -5,9 +5,9 @@
 //! `achart-market-series`, so every series reads missing values and places bars the same way.
 
 use achart_core::{
-    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues, Timestamp,
+    Column, ColumnSpec, ColumnType, ColumnValues, Dataset, F64Blocks, Schema, StrValues, Timestamp,
 };
-use achart_view::{AxisFit, FitColumn, XScale, pixel_columns};
+use achart_view::{AxisFit, FitColumn, XScale, YScale, pixel_columns};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -39,17 +39,27 @@ pub fn time_key(dataset: &Dataset) -> Result<&[Timestamp], SeriesError> {
 /// [`SeriesError::MissingColumn`] when the dataset has no column called `name`, or it holds
 /// another type.
 pub fn f64_column<'a>(dataset: &'a Dataset, name: &str) -> Result<F64Column<'a>, SeriesError> {
-    let column = dataset.column(name);
-    match column.map(|column| (column, &column.values)) {
-        Some((column, ColumnValues::F64(values))) => Ok(F64Column { column, values }),
-        Some((
+    match (
+        dataset.column(name).map(|column| (column, &column.values)),
+        dataset.f64_blocks(name),
+    ) {
+        (Some((column, ColumnValues::F64(values))), Some(blocks)) => Ok(F64Column {
+            column,
+            values,
+            blocks,
+        }),
+        (
+            Some((
+                _,
+                ColumnValues::F64(_)
+                | ColumnValues::I64(_)
+                | ColumnValues::Timestamp(_)
+                | ColumnValues::Str(_)
+                | ColumnValues::Bool(_),
+            ))
+            | None,
             _,
-            ColumnValues::I64(_)
-            | ColumnValues::Timestamp(_)
-            | ColumnValues::Str(_)
-            | ColumnValues::Bool(_),
-        ))
-        | None => Err(SeriesError::MissingColumn(String::from(name))),
+        ) => Err(SeriesError::MissingColumn(String::from(name))),
     }
 }
 
@@ -100,9 +110,20 @@ impl<'a> StrColumn<'a> {
 pub struct F64Column<'a> {
     column: &'a Column,
     values: &'a [f64],
+    blocks: F64Blocks<'a>,
 }
 
 impl<'a> F64Column<'a> {
+    /// Precomputed block summaries of this column.
+    pub(crate) const fn blocks(self) -> F64Blocks<'a> {
+        self.blocks
+    }
+
+    /// Raw slice of values of this column.
+    pub(crate) const fn values(self) -> &'a [f64] {
+        self.values
+    }
+
     /// The value of `row`, NaN if the row has none, or `None` past the last row.
     #[inline]
     #[must_use]
@@ -135,12 +156,12 @@ impl Columns {
     pub fn in_view(times: &[Timestamp], x: &XScale) -> Self {
         let columns = pixel_columns(times, visible(times, x), x);
         let width = columns.width();
-        let rows: Vec<Range<usize>> = columns.collect();
+        let mut rows = Vec::new();
         let mut merged = false;
         let mut prev: Option<f32> = None;
         let mut gap: Option<f32> = None;
-        for column in &rows {
-            merged |= holds_several_times(times, column);
+        for column in columns {
+            merged |= holds_several_times(times, &column);
             if let Some(&time) = times.get(column.start) {
                 let center = to_f32(x.pixel_of(time));
                 if let Some(before) = prev {
@@ -149,6 +170,7 @@ impl Columns {
                 }
                 prev = Some(center);
             }
+            rows.push(column);
         }
         if merged {
             let step = to_f32(width);
@@ -195,6 +217,20 @@ pub fn visible(times: &[Timestamp], x: &XScale) -> Range<usize> {
 #[must_use]
 pub fn bar_width(spacing: f32, fraction: f32) -> f32 {
     (spacing * fraction.clamp(0.0, 1.0)).max(1.0)
+}
+
+/// Conservative half-open value range whose pixels on `y` are guaranteed to be finite `f32`s.
+///
+/// Series pass this range to [`F64Blocks::extremes_in_range`](achart_core::F64Blocks::extremes_in_range)
+/// and [`F64Blocks::all_in_range`](achart_core::F64Blocks::all_in_range) so blocks whose values
+/// stay inside the range skip per-row `pixel_of` checks.
+#[must_use]
+pub fn safe_y_range(y: &YScale) -> Option<Range<f64>> {
+    let (lo, hi) = match y {
+        YScale::Linear(_) => (-1e15, 1e15),
+        YScale::Log(_) => (f64::MIN_POSITIVE, f64::MAX),
+    };
+    (to_f32(y.pixel_of(lo)).is_finite() && to_f32(y.pixel_of(hi)).is_finite()).then_some(lo..hi)
 }
 
 /// Narrows a pixel position from the `f64` of the scales to the `f32` of draw commands.
