@@ -498,6 +498,18 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **desktop:** `PaletteHistoryFile` persists the command palette's recent picks beside
+  `preferences.toml` in `palette-history`, outside every workspace, written atomically through
+  unique temporary files and renamed over the target (#505, ADR 0075). It stores up to 200 row ids
+  with use counts and last-used timestamps in `achart-palette`'s `History` format, excludes query
+  text, `palette.search` provider rows and sensitive commands (`record` and `record_row`), and
+  supports `remove`, `remove_plugin` and `clear`. Reads and writes cap file size at 1 MiB,
+  recovery keeps valid entries under a version 1 header while reporting skipped lines and overflow
+  evictions in `warnings`, and saves refuse to overwrite unreadable, oversized, invalid-UTF-8,
+  corrupt-header or unsupported-version files until `clear` removes them. `PALETTE_HISTORY`,
+  `palette_history_field`, `PALETTE_HISTORY_SETTING` (`palette.history`) and
+  `palette_history_enabled` expose the toggle for `Preferences` (`apply_settings`), and
+  `PaletteHistoryFile::safe_mode` reads nothing from disk and never modifies the file.
 - **desktop:** `Host::load_series_plugin` reads and keeps a series plugin's `achart.settings`
   schema, rejecting malformed schemas before compiling the module, and `Host::settings_schemas`
   lists series plugin schemas alongside node plugin schemas in byte order without duplicating

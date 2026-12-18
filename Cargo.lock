@@ -75,6 +75,7 @@ dependencies = [
  "achart-frontend-wgpu",
  "achart-host",
  "achart-host-wasmtime",
+ "achart-palette",
  "achart-series",
  "achart-ui",
  "achart-view",
