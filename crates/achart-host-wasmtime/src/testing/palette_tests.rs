@@ -618,9 +618,12 @@ fn wasmtime_palette_refuses_bus_commands_clipboard_files_and_read_graph() {
     let _palette =
         achart_host::PluginPalette::open(instance, &empty_settings(), FUEL, 1, link).unwrap();
     assert_eq!(
-        host.logs.take().first().map(|line| line.message.as_str()),
-        Some("all-refused"),
-        "WASM verified every Denied refusal"
+        host.logs
+            .take()
+            .first()
+            .map(|line| (line.message.as_str(), line.step)),
+        Some(("all-refused", None)),
+        "WASM verified every Denied refusal during InitPalette, without a step"
     );
 }
 

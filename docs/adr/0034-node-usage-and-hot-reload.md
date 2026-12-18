@@ -1,6 +1,6 @@
 # 0034: What each node used, and hot reload of a plugin
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a reload that changes a plugin's settings version stays out of the undo history)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a reload that changes a plugin's settings version stays out of the undo history) and #263 (`LogLine::step` carries the step's time, or `None` outside a step)
 - Date: 2026-12-09
 - Issue: #129
 
@@ -89,7 +89,6 @@ the replay problem of option 2.
 
 ## Deferred
 
-- **Logs and steps.** A log line doesn't say which step wrote it, so a log view can't line up
-  with the profiler. `LogLine` could carry the step's time, which is deterministic. It changes
-  the log host call's record and every log consumer for a view the app doesn't have yet, so it
-  waits until the app's log view needs it.
+- ~~**Logs and steps.**~~ **Resolved** (#263): `LogLine::step` carries the time of the step the
+  plugin wrote the line in (`Option<Timestamp>`), or `None` for a line written outside a step,
+  such as during Init or a panel, shell or tool message.

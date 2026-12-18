@@ -3,7 +3,7 @@
 use achart_abi::manifest::Orders;
 use achart_abi::shell::Installed;
 use achart_abi::{CallResult, CallValue, ErrorKind, HostError, ServiceRequest, SocketEvent};
-use achart_core::Licence;
+use achart_core::{Licence, Timestamp};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
 use alloc::rc::{Rc, Weak};
@@ -40,6 +40,9 @@ use crate::{MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
 pub struct NodeLink {
     /// What the node lends the services while it updates (ADR 0016).
     read_licence: ReadLicence,
+    /// The time of the step the instance is updating in, which tags its log lines (#263).
+    /// `None` outside an Update, such as during Init or a panel, shell or tool message.
+    step_time: Rc<Cell<Option<Timestamp>>>,
     results: Inbox,
     /// Whether the plugin has a permission that reaches outside the graph, which makes its
     /// node journaled.
@@ -188,6 +191,22 @@ impl NodeLink {
 
     pub(crate) fn read_licence(&self) -> &ReadLicence {
         &self.read_licence
+    }
+
+    /// The time of the step the instance is updating in, or `None` outside an Update.
+    pub(crate) fn step_time(&self) -> Option<Timestamp> {
+        self.step_time.get()
+    }
+
+    /// Sets the running step's time to `now` until the returned guard drops, restoring whatever
+    /// time was set before.
+    #[must_use = "dropping the guard clears the step time at once"]
+    pub(crate) fn enter_step(&self, now: Timestamp) -> StepGuard<'_> {
+        let previous = self.step_time.replace(Some(now));
+        StepGuard {
+            slot: &self.step_time,
+            previous,
+        }
     }
 
     pub(crate) fn inbox(&self) -> &Inbox {
@@ -977,5 +996,18 @@ impl ReadLicence {
 
     pub(crate) fn set(&self, licence: Option<Licence>) {
         self.0.set(licence);
+    }
+}
+
+/// Restores [`NodeLink`]'s step time on drop, so a trap, error or early return never leaves a
+/// step's time on later calls.
+pub(crate) struct StepGuard<'a> {
+    slot: &'a Cell<Option<Timestamp>>,
+    previous: Option<Timestamp>,
+}
+
+impl Drop for StepGuard<'_> {
+    fn drop(&mut self) {
+        self.slot.set(self.previous);
     }
 }

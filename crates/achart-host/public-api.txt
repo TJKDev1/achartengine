@@ -1111,6 +1111,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_host::Listener
 pub struct achart_host::LogLine
 pub achart_host::LogLine::level: achart_abi::host_call::LogLevel
 pub achart_host::LogLine::message: alloc::string::String
+pub achart_host::LogLine::step: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_host::LogLine
 pub fn achart_host::LogLine::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::LogLine

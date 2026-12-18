@@ -1,6 +1,8 @@
 use achart_abi::manifest::{Orders, Role};
 use achart_abi::tags::{LIVE_ORDERS, ORDERS};
-use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response};
+use achart_abi::{
+    ABI_VERSION, CallResult, ErrorKind, HostError, HostRequest, LogLevel, Request, Response,
+};
 use achart_core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Licence,
     LicenceRule, Node, NodeDescription, NodeError, Recompute, Recomputed, Rng, Schema, Timestamp,
@@ -12,8 +14,11 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use super::PluginNode;
-use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{ArmState, NodeLink, Plugin, PluginError, Usage};
+use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
+use crate::{
+    ArmState, Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, PluginError, Runtime,
+    Usage,
+};
 
 /// Fuel for each request. The test plugin starts with 100, so finding less than 50 left
 /// shows the node refuelled it.
@@ -1482,4 +1487,137 @@ fn a_plugin_node_runs_chunked_history_across_three_steps_without_journal_entries
             );
         }
     }
+}
+
+fn log_call(level: LogLevel, message: &str) -> Vec<u8> {
+    HostRequest::Log { level, message }.encode().unwrap()
+}
+
+fn log_line(level: LogLevel, message: &str, step: Option<Timestamp>) -> LogLine {
+    LogLine {
+        level,
+        message: message.into(),
+        step,
+    }
+}
+
+fn logging_node(
+    responses: &[Response],
+    host_calls: Vec<Vec<Vec<u8>>>,
+) -> (PluginNode<TestPlugin<HostServices>>, Logs, NodeLink) {
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::default());
+    let link = services.link();
+    let limits = Limits {
+        fuel: FUEL,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
+    plugin.host_calls = host_calls.into();
+    let node = PluginNode::new(plugin, Role::Compute, b"", FUEL, link.clone()).unwrap();
+    (node, logs, link)
+}
+
+#[test]
+fn node_logs_carry_the_step_time_during_update_and_none_outside() {
+    let changed = || Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    let (mut node, logs, link) = logging_node(
+        &[
+            ports(),
+            Response::Outputs(vec![schema("sma")]),
+            changed(),
+            changed(),
+        ],
+        vec![
+            vec![log_call(LogLevel::Info, "init")],
+            vec![log_call(LogLevel::Debug, "outputs-for")],
+            vec![log_call(LogLevel::Info, "step-10")],
+            vec![log_call(LogLevel::Warn, "step-25")],
+        ],
+    );
+    assert_eq!(node.outputs_for(&[schema("close")]), [schema("sma")]);
+    let dataset = bars(&[1.0]);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &[],
+    }];
+    let mut rng = Rng::new(1);
+    node.update(&mut Context::new(Timestamp(10), &mut rng, true), &input)
+        .unwrap();
+    assert_eq!(link.step_time(), None, "cleared after first update");
+    node.update(&mut Context::new(Timestamp(25), &mut rng, false), &input)
+        .unwrap();
+    assert_eq!(link.step_time(), None, "cleared after second update");
+    assert_eq!(
+        logs.take(),
+        [
+            log_line(LogLevel::Info, "init", None),
+            log_line(LogLevel::Debug, "outputs-for", None),
+            log_line(LogLevel::Info, "step-10", Some(Timestamp(10))),
+            log_line(LogLevel::Warn, "step-25", Some(Timestamp(25))),
+        ]
+    );
+}
+
+#[test]
+fn a_trapping_or_failing_update_clears_the_step_time() {
+    let dataset = bars(&[1.0]);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &[],
+    }];
+    // Update logs then traps (no response left).
+    let (mut trapping, logs, link) = logging_node(
+        &[ports()],
+        vec![Vec::new(), vec![log_call(LogLevel::Warn, "before-trap")]],
+    );
+    let mut rng = Rng::new(1);
+    assert!(
+        trapping
+            .update(&mut Context::new(Timestamp(42), &mut rng, true), &input)
+            .is_err(),
+        "no response left traps"
+    );
+    assert_eq!(link.step_time(), None, "cleared after a trap");
+    assert_eq!(
+        logs.take(),
+        [log_line(LogLevel::Warn, "before-trap", Some(Timestamp(42)))],
+        "the line logged before the trap kept its step time"
+    );
+
+    // Update returns Response::Error, then OutputsFor logs outside a step.
+    let (mut errored, logs, link) = logging_node(
+        &[
+            ports(),
+            Response::Error("boom".into()),
+            Response::Outputs(vec![schema("sma")]),
+        ],
+        vec![
+            Vec::new(),
+            vec![log_call(LogLevel::Error, "before-error")],
+            vec![log_call(LogLevel::Info, "after-error")],
+        ],
+    );
+    assert!(
+        errored
+            .update(&mut Context::new(Timestamp(99), &mut rng, true), &input)
+            .is_err(),
+        "error response fails the update"
+    );
+    assert_eq!(link.step_time(), None, "cleared after an error response");
+    assert_eq!(errored.outputs_for(&[schema("close")]), [schema("sma")]);
+    assert_eq!(
+        logs.take(),
+        [
+            log_line(LogLevel::Error, "before-error", Some(Timestamp(99))),
+            log_line(LogLevel::Info, "after-error", None),
+        ],
+        "the next call outside a step has no step time"
+    );
 }

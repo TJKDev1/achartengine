@@ -4,11 +4,11 @@
 use achart_abi::SettingsCodec;
 use std::ops::Range;
 
-use achart_core::{Change, Column, ColumnValues, Dataset, Node, Timestamp};
+use achart_core::{Change, Column, ColumnValues, Context, Dataset, Node, Rng, Timestamp};
 use achart_indicators::Sma;
 
 use achart_host::manifest::{self, Manifest, Role, StaticManifest};
-use achart_host::{Grants, HostServices, Limits, read_manifest};
+use achart_host::{Grants, HostServices, Limits, LogLevel, LogLine, read_manifest};
 
 use crate::testing::{
     Logs, START_FUEL, TEST_STORAGE_QUOTA, TestHost, compare, node_without_manifest, plugin_node,
@@ -201,9 +201,12 @@ fn a_shell_in_a_test_host_is_the_plugin() {
     assert_eq!(calls.borrow().calls, 1, "the call reached the actions");
     let lines = host.logs.take();
     assert_eq!(
-        lines.first().map(|line| line.message.as_str()),
-        Some(r#"OpenWindow: Err(HostError { kind: Failed, message: "no calls here" })"#),
-        "the shell logs into the host's log"
+        lines.first().map(|line| (line.message.as_str(), line.step)),
+        Some((
+            r#"OpenWindow: Err(HostError { kind: Failed, message: "no calls here" })"#,
+            None,
+        )),
+        "the shell logs into the host's log without a step"
     );
 }
 
@@ -442,5 +445,64 @@ fn the_workspace_is_the_one_with_the_lock_file() {
         workspace.join("Cargo.lock").is_file(),
         "{} has the lock file",
         workspace.display()
+    );
+}
+
+#[test]
+fn a_wasm_error_or_trap_in_update_keeps_its_step_time_and_clears_it_after() {
+    // Logs Warn("hi") on every call. Call 0 (Init) returns empty ports, calls 1 and 2
+    // (Update then OutputsFor) return Error("err"), and call 3 (Update) traps with `unreachable`.
+    let wat = r#"
+        (module
+          (import "achart" "host_call" (func $host_call (param i32 i32) (result i64)))
+          (memory (export "memory") 1)
+          (data (i32.const 16) "\93\00\01\a2hi")
+          (data (i32.const 32) "\93\00\90\90")
+          (data (i32.const 48) "\92\02\a3err")
+          (global $calls (mut i32) (i32.const 0))
+          (func (export "alloc") (param i32) (result i32) (i32.const 128))
+          (func (export "free") (param i32 i32))
+          (func (export "call") (param i32 i32) (result i64)
+            (local $n i32)
+            (drop (call $host_call (i32.const 16) (i32.const 6)))
+            (local.set $n (global.get $calls))
+            (global.set $calls (i32.add (local.get $n) (i32.const 1)))
+            (if (i32.eqz (local.get $n))
+              (then (return (i64.const 0x2000000004))))
+            (if (i32.lt_u (local.get $n) (i32.const 3))
+              (then (return (i64.const 0x3000000006))))
+            (unreachable)))
+    "#;
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::default());
+    let (mut node, _link) =
+        node_without_manifest(wat.as_bytes(), Role::Compute, b"", FUEL, services).unwrap();
+    let mut rng = Rng::new(1);
+    assert_eq!(
+        node.update(&mut Context::new(Timestamp(42), &mut rng, true), &[])
+            .unwrap_err()
+            .message,
+        "err"
+    );
+    assert!(node.outputs_for(&[]).is_empty());
+    assert!(
+        node.update(&mut Context::new(Timestamp(99), &mut rng, false), &[])
+            .is_err(),
+        "call 3 traps"
+    );
+    let entry = |step| LogLine {
+        level: LogLevel::Warn,
+        message: "hi".into(),
+        step,
+    };
+    assert_eq!(
+        logs.take(),
+        [
+            entry(None),
+            entry(Some(Timestamp(42))),
+            entry(None),
+            entry(Some(Timestamp(99))),
+        ],
+        "Init and OutputsFor after a failed update have no step; both Updates carry theirs"
     );
 }

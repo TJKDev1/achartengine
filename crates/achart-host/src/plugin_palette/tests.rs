@@ -3,7 +3,7 @@ use achart_abi::palette::{SEARCH_SERVICE, SEARCH_VERSION};
 use achart_abi::services::{Provided, Services};
 use achart_abi::{
     ABI_VERSION, CallResult, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
-    HttpResponse, Request, Response,
+    HttpResponse, LogLevel, Request, Response,
 };
 use achart_core::{
     ColumnSpec, ColumnType, Licence, LicenceRule, NodeError, Rng, Schema, Timestamp,
@@ -17,8 +17,8 @@ use super::PluginPalette;
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Bus, CannedNet, Grants, HostServices, Limits, Logs, NetBackend, NodeLink, Plugin, Runtime,
-    Version,
+    Bus, CannedNet, Grants, HostServices, Limits, LogLine, Logs, NetBackend, NodeLink, Plugin,
+    Runtime, Version,
 };
 
 const FUEL: u64 = 50;
@@ -490,5 +490,56 @@ fn a_failed_open_closes_serve_streams_registered_during_init_palette() {
             }))
         ),
         "bus does not route requests to a failed open's Serve stream"
+    );
+}
+
+#[test]
+fn palette_logs_carry_the_step_time_during_update_and_none_during_open() {
+    let manifest = Manifest {
+        id: "test.palette".into(),
+        version: "1.0.0".into(),
+        roles: vec![Role::Compute],
+        permissions: Vec::new(),
+    };
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::new(&manifest, &[])).for_palette();
+    let link = services.link();
+    let mut test_plugin = plugin(&[no_ports(), changes(1)], services);
+    let log = |message| {
+        HostRequest::Log {
+            level: LogLevel::Info,
+            message,
+        }
+        .encode()
+        .unwrap()
+    };
+    test_plugin.host_calls = [
+        vec![log("init-palette")],
+        vec![log("update-50")],
+        vec![log("before-trap")],
+    ]
+    .into();
+    let mut palette = PluginPalette::open(test_plugin, b"", FUEL, 3, link.clone()).unwrap();
+    assert_eq!(link.step_time(), None, "open leaves no step time");
+    palette.update(Timestamp(50)).unwrap();
+    assert_eq!(link.step_time(), None, "update clears its step time");
+    assert!(
+        palette.update(Timestamp(51)).is_err(),
+        "no response left traps"
+    );
+    assert_eq!(link.step_time(), None, "trapping update clears step time");
+
+    let entry = |message: &str, step| LogLine {
+        level: LogLevel::Info,
+        message: message.into(),
+        step,
+    };
+    assert_eq!(
+        logs.take(),
+        [
+            entry("init-palette", None),
+            entry("update-50", Some(Timestamp(50))),
+            entry("before-trap", Some(Timestamp(51))),
+        ]
     );
 }

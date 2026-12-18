@@ -1,5 +1,5 @@
 use achart_abi::manifest::Role;
-use achart_abi::{Response, encode_create, encode_drag, encode_draw};
+use achart_abi::{HostRequest, LogLevel, Response, encode_create, encode_drag, encode_draw};
 use achart_core::Timestamp;
 use achart_draw::{Command, Dash, Point};
 use achart_tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError};
@@ -8,8 +8,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::PluginTool;
-use crate::test_runtime::{RefuseHostCalls, TestPlugin};
-use crate::{NodeLink, Plugin, PluginNode};
+use crate::test_runtime::{RefuseHostCalls, TestPlugin, TestRuntime};
+use crate::{Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, PluginNode, Runtime};
 
 /// Fuel for each call. The test plugin starts with 100, and a call costs three: `alloc`, `call`
 /// and `free`.
@@ -263,4 +263,58 @@ fn a_tool_plugin_isnt_a_node() {
         error.message, "a tool plugin isn't a node; run it as a tool",
         "the node refuses the role"
     );
+}
+
+#[test]
+fn tool_calls_log_without_a_step() {
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::default());
+    let limits = Limits {
+        fuel: FUEL,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    let created = Created {
+        state: Vec::new(),
+        dragging: Part::Body,
+    };
+    plugin.responses = [
+        Response::Created(created),
+        Response::Dragged(Vec::new()),
+        Response::Drawn(Drawn::default()),
+    ]
+    .iter()
+    .map(|response| response.encode().unwrap())
+    .collect();
+    let log = |message| {
+        HostRequest::Log {
+            level: LogLevel::Info,
+            message,
+        }
+        .encode()
+        .unwrap()
+    };
+    plugin.host_calls = [vec![log("create")], vec![log("drag")], vec![log("draw")]].into();
+    let tool = PluginTool::new(plugin, "example.line", FUEL);
+    let frame = frame();
+    let at = Point::new(1.0, 2.0);
+    tool.create(at, &frame).unwrap();
+    let drag = Drag {
+        part: Part::Body,
+        from: at,
+        to: Point::new(3.0, 4.0),
+    };
+    tool.drag(&[], drag, &frame).unwrap();
+    tool.draw(&[], &frame, Look::Plain).unwrap();
+
+    let expected: Vec<LogLine> = ["create", "drag", "draw"]
+        .into_iter()
+        .map(|message| LogLine {
+            level: LogLevel::Info,
+            message: message.into(),
+            step: None,
+        })
+        .collect();
+    assert_eq!(logs.take(), expected);
 }

@@ -12,6 +12,12 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **host:** `LogLine` gains `step: Option<Timestamp>`, carrying the time of the step the plugin
+  wrote the line in (`Context::now`, or the time passed to `PluginCatalog::update` /
+  `PluginPalette::update`), and `None` when written outside a step such as during Init,
+  `OutputsFor`, or a panel, shell or tool message (#263, ADR 0034). Struct literals building
+  `LogLine` need the new field.
+
 - **ui, desktop:** add `Table` and `Menu` widgets and `Cursor::ResizeLeftRight` (#460, ADR 0063).
   `Widget` gains `Table(Table<'a, M>)` and `Menu(Menu<'a, M>)`, and `Cursor` gains
   `ResizeLeftRight`; exhaustive matches on `Widget` or `Cursor` need the new arms (updated in

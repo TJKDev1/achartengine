@@ -7,7 +7,7 @@ use achart_abi::{
     Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
     Services, SocketMessage,
 };
-use achart_core::{Licence, LicenceRule};
+use achart_core::{Licence, LicenceRule, Timestamp};
 use achart_draw::text::{Measure, Run};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
@@ -762,9 +762,9 @@ impl HostServices {
         }
     }
 
-    /// Adds `message` to the node's log.
+    /// Adds `message` to the node's log, tagged with the running step's time if any.
     fn log(&self, level: LogLevel, message: &str) -> HostResponse {
-        self.logs.push(level, message);
+        self.logs.push(level, message, self.link.step_time());
         HostResponse::Done
     }
 
@@ -1517,6 +1517,11 @@ pub struct LogLine {
     pub level: LogLevel,
     /// The line as the plugin wrote it, with unsafe characters replaced (see [`Logs`]).
     pub message: String,
+    /// The time of the step the plugin wrote the line in, from [`Context::now`], or `None` when
+    /// written outside a step, such as during Init or a panel, shell or tool message (#263).
+    ///
+    /// [`Context::now`]: achart_core::Context::now
+    pub step: Option<Timestamp>,
 }
 
 #[derive(Debug, Default)]
@@ -1549,7 +1554,7 @@ impl Logs {
         self.book.borrow().dropped
     }
 
-    fn push(&self, level: LogLevel, message: &str) {
+    fn push(&self, level: LogLevel, message: &str, step: Option<Timestamp>) {
         let message = replace_unsafe_characters(message);
         let mut book = self.book.borrow_mut();
         if message.len() > MAX_LOG_BYTES {
@@ -1564,7 +1569,11 @@ impl Logs {
             book.dropped += 1;
         }
         book.bytes += message.len();
-        book.lines.push_back(LogLine { level, message });
+        book.lines.push_back(LogLine {
+            level,
+            message,
+            step,
+        });
     }
 }
 

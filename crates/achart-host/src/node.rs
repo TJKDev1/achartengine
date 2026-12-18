@@ -31,8 +31,9 @@ use crate::{NodeLink, Plugin, PluginError, Region, copy_in};
 ///
 /// The node shares a [`NodeLink`] with the plugin's [`HostServices`](crate::HostServices).
 /// While the plugin handles an Update, the node lends
-/// the services the update's [`Context::read_licence`] through it, so the host calls the plugin
-/// makes then can check it (ADR 0016). Each Update carries the results of the plugin's pending
+/// the services the update's [`Context::read_licence`] and [`Context::now`] through it, so the
+/// host calls the plugin makes then can check the licence (ADR 0016) and tag log lines with the
+/// step's time (#263). Each Update carries the results of the plugin's pending
 /// host calls that arrived through it since the last one (ADR 0021), and the node is journaled
 /// if the link says so.
 ///
@@ -256,7 +257,10 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
             encode_update(context, &changes, &results).map_err(|error| node_error(&error))?;
         let read_licence = self.link.read_licence();
         read_licence.set(context.read_licence());
-        let (response, spent) = exchange(self.plugin.get_mut(), self.fuel, &request);
+        let (response, spent) = {
+            let _step = self.link.enter_step(context.now());
+            exchange(self.plugin.get_mut(), self.fuel, &request)
+        };
         read_licence.set(None);
         self.link.set_last_read(context.read_licence());
         // Before `response?`, so a failed update is recorded too.

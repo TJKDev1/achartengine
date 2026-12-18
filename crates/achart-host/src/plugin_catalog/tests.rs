@@ -2,7 +2,10 @@ use achart_abi::catalog::{Entry, EntryKind, TimeUnit, Timeframe};
 use achart_abi::manifest::{Manifest, Role};
 use achart_abi::settings_schema::ToSchema as _;
 use achart_abi::settings_schema::{Problem, StaticField, StaticGroup, StaticSettingsSchema};
-use achart_abi::{ABI_VERSION, CallResult, ErrorKind, HostError, Request, Response, Settings};
+use achart_abi::{
+    ABI_VERSION, CallResult, ErrorKind, HostError, HostRequest, LogLevel, Request, Response,
+    Settings,
+};
 use achart_core::{ColumnSpec, ColumnType, NodeError, Rng, Schema, Timestamp};
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -13,7 +16,7 @@ use super::{
 };
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, Logs, NodeLink, Plugin, Runtime};
+use crate::{Grants, HostServices, Limits, LogLine, Logs, NodeLink, Plugin, Runtime};
 
 const FUEL: u64 = 50;
 
@@ -486,5 +489,58 @@ fn check_entry_for_refuses_foreign_plugin_tokens_and_style_fields() {
             ],
         }),
         "foreign plugin tokens fail validation and style fields are still NotAnInput"
+    );
+}
+
+#[test]
+fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
+    let manifest = Manifest {
+        id: "test.exchange".into(),
+        version: "1.0.0".into(),
+        roles: vec![Role::Compute],
+        permissions: Vec::new(),
+    };
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::new(&manifest, &[])).for_catalog();
+    let link = services.link();
+    let mut test_plugin = plugin(&[source(), no_ports(), changes(1)], services);
+    let log = |message| {
+        HostRequest::Log {
+            level: LogLevel::Info,
+            message,
+        }
+        .encode()
+        .unwrap()
+    };
+    test_plugin.host_calls = [
+        vec![log("probe-init")],
+        vec![log("init-catalog")],
+        vec![log("update-40")],
+        vec![log("before-trap")],
+    ]
+    .into();
+    let mut catalog = PluginCatalog::open(test_plugin, b"", FUEL, 3, link.clone()).unwrap();
+    assert_eq!(link.step_time(), None, "open leaves no step time");
+    catalog.update(Timestamp(40)).unwrap();
+    assert_eq!(link.step_time(), None, "update clears its step time");
+    assert!(
+        catalog.update(Timestamp(41)).is_err(),
+        "no response left traps"
+    );
+    assert_eq!(link.step_time(), None, "trapping update clears step time");
+
+    let entry = |message: &str, step| LogLine {
+        level: LogLevel::Info,
+        message: message.into(),
+        step,
+    };
+    assert_eq!(
+        logs.take(),
+        [
+            entry("probe-init", None),
+            entry("init-catalog", None),
+            entry("update-40", Some(Timestamp(40))),
+            entry("before-trap", Some(Timestamp(41))),
+        ]
     );
 }
