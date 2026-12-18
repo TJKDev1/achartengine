@@ -327,6 +327,7 @@ const PALETTE_MANIFEST_V1: StaticManifest = StaticManifest {
         StaticPermission::FilesPick,
         StaticPermission::ReadGraph,
     ],
+    name: None,
 };
 
 const PALETTE_MANIFEST_V2: StaticManifest = StaticManifest {
@@ -337,6 +338,7 @@ const PALETTE_MANIFEST_V2: StaticManifest = StaticManifest {
         StaticPermission::Storage,
         StaticPermission::Net(&["api.example.com", "evil.example.com"]),
     ],
+    name: None,
 };
 
 const PALETTE_SERVICES: StaticServices = StaticServices {
@@ -633,6 +635,7 @@ fn caller_wasm() -> Vec<u8> {
         version: "1.0.0",
         roles: &[Role::Compute],
         permissions: &[],
+        name: None,
     };
     const CALLER_SERVICES: StaticServices = StaticServices {
         provides: &[],

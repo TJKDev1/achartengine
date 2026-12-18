@@ -112,6 +112,7 @@ fn instance_with_net(
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
+        name: None,
     };
     let commands = Commands {
         commands: vec![Command::new("run", "Run")],
@@ -530,6 +531,7 @@ fn a_palette_instance_drops_bus_clipboard_files_and_read_graph_grants() {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: permissions.clone(),
+        name: None,
     };
     let host = HostServices::new(Logs::new(), Grants::new(&manifest, &permissions)).for_palette();
     let refused = [

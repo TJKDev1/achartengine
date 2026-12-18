@@ -3,7 +3,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    Manifest, ManifestError, Orders, Permission, Role, StaticManifest, StaticPermission, valid_id,
+    MAX_NAME_LEN, Manifest, ManifestError, Orders, Permission, Role, StaticManifest,
+    StaticPermission, valid_id, valid_name,
 };
 use crate::{ABI_VERSION, DecodeError};
 
@@ -12,6 +13,7 @@ const SMA: StaticManifest = StaticManifest {
     version: "0.1.0",
     roles: &[Role::Compute],
     permissions: &[],
+    name: None,
 };
 
 const EVERY_PERMISSION: StaticManifest = StaticManifest {
@@ -33,6 +35,7 @@ const EVERY_PERMISSION: StaticManifest = StaticManifest {
         },
         StaticPermission::UserHosts,
     ],
+    name: None,
 };
 
 /// Encodes `manifest` at run time, without its check, so tests can encode bad manifests too.
@@ -74,6 +77,7 @@ fn a_manifest_survives_a_round_trip() {
                 },
                 Permission::UserHosts,
             ],
+            name: None,
         })
     );
 }
@@ -412,10 +416,19 @@ fn decode_refuses_a_bad_id_or_version() {
 #[test]
 fn decode_refuses_other_shapes_and_trailing_bytes() {
     assert_eq!(malformed_at(&[0x94, 11]), 0, "an array of 4");
-    let mut six_fields = encode(&SMA);
-    six_fields[0] = 0x96;
-    six_fields.push(0xc0);
-    assert_eq!(malformed_at(&six_fields), 0, "an array of 6");
+    let mut seven_fields = encode(&SMA);
+    seven_fields[0] = 0x97;
+    seven_fields.extend_from_slice(&[0xa1, b'a', 0xc0]);
+    assert_eq!(malformed_at(&seven_fields), 0, "an array of 7");
+    let mut six_with_nil = encode(&SMA);
+    let name_at = six_with_nil.len();
+    six_with_nil[0] = 0x96;
+    six_with_nil.push(0xc0);
+    assert_eq!(
+        malformed_at(&six_with_nil),
+        name_at,
+        "an array of 6 whose 6th field is nil"
+    );
     let mut bytes = encode(&SMA);
     let len = bytes.len();
     bytes.push(0);
@@ -424,6 +437,16 @@ fn decode_refuses_other_shapes_and_trailing_bytes() {
         Err(ManifestError::Decode(DecodeError::TrailingBytes {
             at: len
         }))
+    );
+    let mut named_trailing = encode(&SMA.with_name("Kraken"));
+    let named_len = named_trailing.len();
+    named_trailing.push(0);
+    assert_eq!(
+        Manifest::decode(&named_trailing),
+        Err(ManifestError::Decode(DecodeError::TrailingBytes {
+            at: named_len
+        })),
+        "trailing byte after a 6-field manifest"
     );
 }
 
@@ -512,4 +535,279 @@ fn a_shell_asks_for_no_permissions() {
         ..SHELL
     };
     assert_eq!(panel.check(), Ok(()));
+}
+
+#[test]
+fn a_named_manifest_uses_six_fields_and_round_trips() {
+    const NAMED: StaticManifest = SMA.with_name("Simple Moving Average");
+    const BYTES: Result<[u8; NAMED.encoded_len()], &str> = NAMED.encode();
+    let bytes = BYTES.expect("named manifest encodes in const");
+    assert_eq!(bytes.to_vec(), encode(&NAMED), "const and test write agree");
+    let mut expected = encode(&SMA);
+    expected[0] = 0x96;
+    expected.push(0xa0 + 21);
+    expected.extend_from_slice(b"Simple Moving Average");
+    assert_eq!(bytes.as_slice(), expected.as_slice(), "6-field layout");
+
+    let decoded = Manifest::decode(&bytes).expect("6-field manifest decodes");
+    assert_eq!(
+        decoded.name.as_deref(),
+        Some("Simple Moving Average"),
+        "declared name"
+    );
+    assert_eq!(
+        decoded.display_name(),
+        "Simple Moving Average",
+        "display_name prefers the declared name"
+    );
+
+    let unnamed = Manifest::decode(&encode(&SMA)).expect("5-field manifest decodes");
+    assert_eq!(unnamed.name, None, "unnamed manifest has None");
+    assert_eq!(
+        unnamed.display_name(),
+        "achart.sma",
+        "display_name falls back to id"
+    );
+}
+
+#[test]
+fn a_64_byte_display_name_uses_str8_and_round_trips() {
+    const MAX_NAME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const OVER_NAME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const MAX_NAMED: StaticManifest = SMA.with_name(MAX_NAME);
+    const OVER_NAMED: StaticManifest = SMA.with_name(OVER_NAME);
+    const BYTES: Result<[u8; MAX_NAMED.encoded_len()], &str> = MAX_NAMED.encode();
+    assert_eq!(MAX_NAME.len(), MAX_NAME_LEN, "64-byte boundary");
+    assert_eq!(OVER_NAME.len(), MAX_NAME_LEN + 1, "65-byte boundary");
+
+    let bytes = BYTES.expect("64-byte display name encodes in const");
+    let mut expected = encode(&SMA);
+    expected[0] = 0x96;
+    expected.extend_from_slice(&[0xd9, 64]);
+    expected.extend_from_slice(MAX_NAME.as_bytes());
+    assert_eq!(bytes.as_slice(), expected.as_slice(), "str8 0xd9 layout");
+
+    let decoded = Manifest::decode(&bytes).expect("64-byte named manifest decodes");
+    assert_eq!(
+        decoded.name.as_deref(),
+        Some(MAX_NAME),
+        "declared 64-byte name"
+    );
+    assert_eq!(
+        decoded.display_name(),
+        MAX_NAME,
+        "display_name returns 64-byte name"
+    );
+
+    let Err(message) = OVER_NAMED.check() else {
+        panic!("check accepted 65-byte display name");
+    };
+    assert!(message.contains("display name"), "{message:?}");
+    assert_eq!(
+        OVER_NAMED.encode::<{ OVER_NAMED.encoded_len() }>().err(),
+        Some(message),
+        "encode refuses 65-byte display name with check's error"
+    );
+    assert_eq!(
+        malformed_at(&encode(&OVER_NAMED)),
+        encode(&SMA).len(),
+        "decode refuses 65-byte display name at the name field"
+    );
+}
+
+const INVALID_DISPLAY_NAMES: &[(&str, &str)] = &[
+    ("", "empty"),
+    (" ", "single space"),
+    ("   ", "spaces only"),
+    (" Kraken", "leading ASCII space"),
+    ("Kraken ", "trailing ASCII space"),
+    ("\u{00a0}Kraken", "leading NBSP"),
+    ("Kraken\u{00a0}", "trailing NBSP"),
+    ("\u{3000}Kraken", "leading ideographic space"),
+    ("Kraken\u{3000}", "trailing ideographic space"),
+    ("Kraken\nPro", "newline"),
+    ("Kraken\rPro", "carriage return"),
+    ("Kraken\tPro", "tab"),
+    ("Kraken\0Pro", "NUL"),
+    ("\x1b[31mKraken", "ANSI escape"),
+    ("Kraken\x7f", "DEL"),
+    ("Kraken\u{0085}Pro", "C1 NEL"),
+    ("Kraken\u{009f}", "C1 APC"),
+    ("Kraken\u{00ad}Pro", "soft hyphen"),
+    ("Kraken\u{061c}Pro", "Arabic letter mark"),
+    ("Kraken\u{200b}Pro", "ZWSP"),
+    ("Kraken\u{200e}Pro", "LRM"),
+    ("Kraken\u{200f}Pro", "RLM"),
+    ("Kraken\u{2028}Pro", "line separator"),
+    ("Kraken\u{2029}Pro", "paragraph separator"),
+    ("Kraken\u{202a}Pro", "LRE"),
+    ("Kraken\u{202e}Pro", "RLO"),
+    ("Kraken\u{2060}Pro", "word joiner"),
+    ("Kraken\u{2061}Pro", "function application"),
+    ("Kraken\u{2065}Pro", "invisible format U+2065"),
+    ("Kraken\u{2066}Pro", "LRI"),
+    ("Kraken\u{2069}Pro", "PDI"),
+    ("\u{feff}Kraken", "leading BOM"),
+    ("Kraken\u{feff}", "trailing BOM"),
+    ("Kraken\u{e0000}", "Unicode tag U+E0000"),
+    ("Kraken\u{e0001}\u{e0041}", "Unicode language tag"),
+    ("Kraken\u{e007f}", "Unicode cancel tag"),
+    ("\u{200c}", "solo ZWNJ"),
+    ("\u{200d}", "solo ZWJ"),
+    ("\u{fe00}", "solo VS1"),
+    ("\u{fe0f}", "solo VS16"),
+    ("\u{200d}Kraken", "leading ZWJ"),
+    ("\u{fe0f}Kraken", "leading VS16"),
+    ("\u{200d}  \u{200d}", "joiners around spaces"),
+    ("Kraken \u{200d}", "ZWJ after space"),
+    ("Kraken \u{200c}Pro", "ZWNJ after space before visible"),
+    ("Kraken \u{200d} Pro", "ZWJ between spaces"),
+    ("Kraken \u{fe0f}", "VS16 after space"),
+    ("Kraken \u{fe0f}Pro", "VS16 after space before visible"),
+    ("Kraken\u{200d}   ", "trailing spaces after ZWJ"),
+];
+
+#[test]
+fn check_and_decode_refuse_invalid_display_names() {
+    let too_long = "a".repeat(MAX_NAME_LEN + 1);
+    let name_at = encode(&SMA).len();
+    for &(bad, label) in INVALID_DISPLAY_NAMES {
+        let manifest = SMA.with_name(bad);
+        let Err(message) = manifest.check() else {
+            panic!("check accepted {label} ({bad:?})");
+        };
+        assert!(message.contains("display name"), "{message:?} for {label}");
+        assert_eq!(
+            malformed_at(&encode(&manifest)),
+            name_at,
+            "decode refuses {label} at the name field"
+        );
+    }
+
+    // 65-byte name exceeds MAX_NAME_LEN.
+    let mut long_bytes = encode(&SMA);
+    long_bytes[0] = 0x96;
+    long_bytes.extend_from_slice(&[0xd9, 65]);
+    long_bytes.extend_from_slice(too_long.as_bytes());
+    assert_eq!(
+        malformed_at(&long_bytes),
+        name_at,
+        "decode refuses 65-byte name"
+    );
+    assert!(!valid_name(&too_long), "65 bytes is too long");
+}
+
+#[test]
+fn valid_name_accepts_short_unicode_names() {
+    let max_ascii = "a".repeat(MAX_NAME_LEN);
+    // 21 three-byte CJK characters (63 bytes) + 1 ASCII byte = 64 bytes.
+    let mut max_utf8 = "日".repeat(21);
+    max_utf8.push('!');
+    assert_eq!(max_utf8.len(), MAX_NAME_LEN, "64 UTF-8 bytes");
+    let mut over_utf8 = "日".repeat(21);
+    over_utf8.push_str("!!");
+    assert_eq!(over_utf8.len(), MAX_NAME_LEN + 1, "65 UTF-8 bytes");
+
+    for ok in [
+        "K",
+        "Kraken",
+        "Simple Moving Average",
+        "S&P 500 (CME)",
+        "A\u{00a0}B",
+        "日本語ソース",
+        "Café ☕",
+        "☕\u{fe0f}",
+        "☕\u{fe0f} Pro",
+        "A\u{200c}B",
+        "A\u{200d}B",
+        "👨‍💻",
+        "❤\u{fe0f}\u{200d}🔥",
+        "A\u{e0080}B",
+        &max_ascii,
+        &max_utf8,
+    ] {
+        assert!(valid_name(ok), "{ok:?} should be valid");
+    }
+    assert!(!valid_name(&over_utf8), "65-byte UTF-8 name is too long");
+}
+
+fn is_forbidden_display_char(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00ad}'
+                | '\u{061c}'
+                | '\u{200b}'
+                | '\u{200e}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{feff}'
+                | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
+fn is_joiner_or_variation_selector(ch: char) -> bool {
+    matches!(ch, '\u{200c}'..='\u{200d}' | '\u{fe00}'..='\u{fe0f}')
+}
+
+#[test]
+fn valid_name_matches_unicode_control_and_whitespace_rules() {
+    let mut solo = [0u8; 4];
+    let mut leading = [0u8; 5];
+    let mut trailing = [0u8; 5];
+    let mut interior = [0u8; 6];
+    let mut after_space = [0u8; 6];
+    let mut after_space_mid = [0u8; 7];
+    for ch in '\0'..=char::MAX {
+        let forbidden = is_forbidden_display_char(ch);
+        let joiner_or_vs = is_joiner_or_variation_selector(ch);
+        let space = ch.is_whitespace();
+        let encoded = ch.encode_utf8(&mut solo);
+        let n = encoded.len();
+        let code = ch as u32;
+        assert_eq!(
+            valid_name(encoded),
+            !(forbidden || space || joiner_or_vs),
+            "solo U+{code:04X}"
+        );
+        leading[..n].copy_from_slice(encoded.as_bytes());
+        leading[n] = b'a';
+        assert_eq!(
+            valid_name(core::str::from_utf8(&leading[..=n]).unwrap()),
+            !(forbidden || space || joiner_or_vs),
+            "leading U+{code:04X}"
+        );
+        trailing[0] = b'a';
+        trailing[1..=n].copy_from_slice(encoded.as_bytes());
+        assert_eq!(
+            valid_name(core::str::from_utf8(&trailing[..=n]).unwrap()),
+            !(forbidden || space),
+            "trailing U+{code:04X}"
+        );
+        interior[0] = b'a';
+        interior[1..=n].copy_from_slice(encoded.as_bytes());
+        interior[n + 1] = b'b';
+        assert_eq!(
+            valid_name(core::str::from_utf8(&interior[..n + 2]).unwrap()),
+            !forbidden,
+            "interior U+{code:04X}"
+        );
+        after_space[0] = b'a';
+        after_space[1] = b' ';
+        after_space[2..2 + n].copy_from_slice(encoded.as_bytes());
+        assert_eq!(
+            valid_name(core::str::from_utf8(&after_space[..2 + n]).unwrap()),
+            !(forbidden || space || joiner_or_vs),
+            "after space U+{code:04X}"
+        );
+        after_space_mid[0] = b'a';
+        after_space_mid[1] = b' ';
+        after_space_mid[2..2 + n].copy_from_slice(encoded.as_bytes());
+        after_space_mid[2 + n] = b'b';
+        assert_eq!(
+            valid_name(core::str::from_utf8(&after_space_mid[..3 + n]).unwrap()),
+            !(forbidden || joiner_or_vs),
+            "after space before visible U+{code:04X}"
+        );
+    }
 }

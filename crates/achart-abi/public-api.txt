@@ -944,11 +944,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::StaticPer
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticPermission
 pub struct achart_abi::manifest::Manifest
 pub achart_abi::manifest::Manifest::id: alloc::string::String
+pub achart_abi::manifest::Manifest::name: core::option::Option<alloc::string::String>
 pub achart_abi::manifest::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
 pub achart_abi::manifest::Manifest::roles: alloc::vec::Vec<achart_abi::manifest::Role>
 pub achart_abi::manifest::Manifest::version: alloc::string::String
 impl achart_abi::manifest::Manifest
 pub fn achart_abi::manifest::Manifest::decode(&[u8]) -> core::result::Result<Self, achart_abi::manifest::ManifestError>
+pub fn achart_abi::manifest::Manifest::display_name(&self) -> &str
 impl core::clone::Clone for achart_abi::manifest::Manifest
 pub fn achart_abi::manifest::Manifest::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Manifest
@@ -968,6 +970,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::Manifest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::Manifest
 pub struct achart_abi::manifest::StaticManifest
 pub achart_abi::manifest::StaticManifest::id: &'static str
+pub achart_abi::manifest::StaticManifest::name: core::option::Option<&'static str>
 pub achart_abi::manifest::StaticManifest::permissions: &'static [achart_abi::manifest::StaticPermission]
 pub achart_abi::manifest::StaticManifest::roles: &'static [achart_abi::manifest::Role]
 pub achart_abi::manifest::StaticManifest::version: &'static str
@@ -975,6 +978,7 @@ impl achart_abi::manifest::StaticManifest
 pub const fn achart_abi::manifest::StaticManifest::check(&self) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::manifest::StaticManifest::encode<const N: usize>(&self) -> core::result::Result<[u8; N], &'static str>
 pub const fn achart_abi::manifest::StaticManifest::encoded_len(&self) -> usize
+pub const fn achart_abi::manifest::StaticManifest::with_name(self, &'static str) -> Self
 impl core::clone::Clone for achart_abi::manifest::StaticManifest
 pub fn achart_abi::manifest::StaticManifest::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::StaticManifest
@@ -994,8 +998,10 @@ impl core::marker::UnsafeUnpin for achart_abi::manifest::StaticManifest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::manifest::StaticManifest
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::manifest::StaticManifest
 pub const achart_abi::manifest::MAX_ID_LEN: usize
+pub const achart_abi::manifest::MAX_NAME_LEN: usize
 pub const achart_abi::manifest::SECTION: &str
 pub const fn achart_abi::manifest::valid_id(&str) -> bool
+pub const fn achart_abi::manifest::valid_name(&str) -> bool
 pub mod achart_abi::palette
 pub enum achart_abi::palette::AskAnswer
 pub achart_abi::palette::AskAnswer::Answer
@@ -3348,11 +3354,13 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::In
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::InvalidSettings
 pub struct achart_abi::Manifest
 pub achart_abi::Manifest::id: alloc::string::String
+pub achart_abi::Manifest::name: core::option::Option<alloc::string::String>
 pub achart_abi::Manifest::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
 pub achart_abi::Manifest::roles: alloc::vec::Vec<achart_abi::manifest::Role>
 pub achart_abi::Manifest::version: alloc::string::String
 impl achart_abi::manifest::Manifest
 pub fn achart_abi::manifest::Manifest::decode(&[u8]) -> core::result::Result<Self, achart_abi::manifest::ManifestError>
+pub fn achart_abi::manifest::Manifest::display_name(&self) -> &str
 impl core::clone::Clone for achart_abi::manifest::Manifest
 pub fn achart_abi::manifest::Manifest::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::manifest::Manifest

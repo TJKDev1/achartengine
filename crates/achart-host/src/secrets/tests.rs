@@ -28,6 +28,7 @@ fn grants(names: &[&str]) -> Grants {
         version: "1.0.0".into(),
         roles: vec![Role::Compute],
         permissions: vec![secrets.clone()],
+        name: None,
     };
     Grants::new(&manifest, &[secrets])
 }

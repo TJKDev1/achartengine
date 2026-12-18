@@ -489,8 +489,11 @@ macro_rules! __given {
 /// don't decode.
 ///
 /// `id` is the plugin's id, 1 to 64 bytes of `a-z`, `0-9`, `.`, `-` and `_`, such as
-/// `"achart.sma"`. `permissions`, which may be left out, lists the [`Permission`]s the plugin
-/// asks for, each kind once:
+/// `"achart.sma"`. `name = "..."`, which may be left out and goes right after `id`, is the short
+/// display name an app shows for the plugin, 1 to 64 UTF-8 bytes with no leading or trailing
+/// whitespace, control or invisible format characters, or bare joiners or variation selectors
+/// ([`achart_abi::manifest::valid_name`]); without it the host falls back to `id`. `permissions`,
+/// which may be left out, lists the [`Permission`]s the plugin asks for, each kind once:
 ///
 /// ```
 /// # use achart_sdk::Settings;
@@ -507,16 +510,23 @@ macro_rules! __given {
 /// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
 /// #     Ok(Recomputed::new(Quotes))
 /// # }
-/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", permissions = [
-///     achart_sdk::Permission::Net(&["api.example.com"]),
-///     achart_sdk::Permission::Storage,
-/// ]);
+/// achart_sdk::compute_plugin!(
+///     quotes,
+///     id = "example.quotes",
+///     name = "Example Quotes",
+///     permissions = [
+///         achart_sdk::Permission::Net(&["api.example.com"]),
+///         achart_sdk::Permission::Storage,
+///     ],
+/// );
 /// ```
 ///
 /// The macro writes the manifest, with the version from the crate's `Cargo.toml`, into the
 /// module's `achart.manifest` section, where the host reads it before running the plugin
-/// (ADR 0012). An id outside that format, or a kind of permission listed twice, doesn't
-/// compile:
+/// (ADR 0012). An id outside that format, a display name that fails
+/// [`achart_abi::manifest::valid_name`] (empty, longer than 64 bytes, leading or trailing
+/// whitespace, control or invisible format characters, or bare joiners or variation selectors),
+/// or a kind of permission listed twice, doesn't compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -536,12 +546,88 @@ macro_rules! __given {
 /// achart_sdk::compute_plugin!(quotes, id = "Example Quotes");
 /// ```
 ///
-/// `settings = SETTINGS` is optional and goes after `id` and before `permissions`. `SETTINGS`
-/// is the plugin's [`settings_schema::SettingsSchema`]: the settings `make` reads, with their
-/// limits, defaults and labels. The macro writes it into the module's `achart.settings` section, where
-/// the host reads it to check a node's settings before Init and an app reads it to show a
-/// form (ADR 0040). A schema that breaks the rules there, such as a default outside its range,
-/// doesn't compile:
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = "");
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(
+///     quotes,
+///     id = "example.quotes",
+///     name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+/// );
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = "Quotes\nPro");
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # #[derive(Debug)]
+/// # struct Quotes;
+/// # impl Recompute for Quotes {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn quotes(_: &Settings) -> Result<Recomputed<Quotes>, String> {
+/// #     Ok(Recomputed::new(Quotes))
+/// # }
+/// achart_sdk::compute_plugin!(quotes, id = "example.quotes", name = " Quotes");
+/// ```
+///
+/// `settings = SETTINGS` is optional and goes after `id` (and `name`, if given) and before
+/// `permissions`. `SETTINGS` is the plugin's [`settings_schema::SettingsSchema`]: the settings
+/// `make` reads, with their limits, defaults and labels. The macro writes it into the module's
+/// `achart.settings` section, where the host reads it to check a node's settings before Init and
+/// an app reads it to show a form (ADR 0040). A schema that breaks the rules there, such as a
+/// default outside its range, doesn't compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -1379,6 +1465,7 @@ macro_rules! compute_plugin {
     (
         $make:path,
         id = $id:literal
+        $(, name = $name:literal)?
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
@@ -1391,6 +1478,7 @@ macro_rules! compute_plugin {
             Compute,
             $make,
             $id,
+            [$($name)?],
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
@@ -1420,10 +1508,15 @@ macro_rules! compute_plugin {
 /// # fn notify(_: &Settings) -> Result<Recomputed<Notify>, String> {
 /// #     Ok(Recomputed::new(Notify))
 /// # }
-/// achart_sdk::sink_plugin!(notify, id = "example.notify", permissions = [
-///     achart_sdk::Permission::UserHosts,
-///     achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
-/// ]);
+/// achart_sdk::sink_plugin!(
+///     notify,
+///     id = "example.notify",
+///     name = "Notify",
+///     permissions = [
+///         achart_sdk::Permission::UserHosts,
+///         achart_sdk::Permission::Bus { publish: &["alert"], subscribe: &[] },
+///     ],
+/// );
 /// ```
 ///
 /// As with [`compute_plugin!`], a sink that asks for `net` or `user-hosts` must mark every `str`
@@ -1550,6 +1643,7 @@ macro_rules! sink_plugin {
     (
         $make:path,
         id = $id:literal
+        $(, name = $name:literal)?
         $(, settings = $settings:expr)?
         $(, services = $services:expr)?
         $(, commands = $commands:expr)?
@@ -1560,6 +1654,7 @@ macro_rules! sink_plugin {
             Sink,
             $make,
             $id,
+            [$($name)?],
             [$($settings)?],
             [$($services)?],
             [$($commands)?],
@@ -1602,18 +1697,38 @@ macro_rules! sink_plugin {
 /// achart_sdk::tool_plugin!(Nothing, id = "example.nothing");
 /// ```
 ///
-/// `id` follows the rule of [`compute_plugin!`]. A tool takes no settings, services or
-/// permissions: each call is a function of the drawing's state and the frame, and the host
-/// keeps the state (ADR 0048). The host gives the tool's drawings the plugin's id as their
-/// kind, so [`Tool::kind`](achart_tools::Tool::kind) stays on the native side.
+/// `id` and the optional `name` follow the rules of [`compute_plugin!`]. A tool takes no
+/// settings, services or permissions: each call is a function of the drawing's state and the
+/// frame, and the host keeps the state (ADR 0048). The host gives the tool's drawings the
+/// plugin's id as their kind, so [`Tool::kind`](achart_tools::Tool::kind) stays on the native
+/// side.
+///
+/// ```
+/// # use achart_sdk::draw::Point;
+/// # use achart_sdk::tools::{Created, Drag, Drawn, Frame, Look, Part, Tool, ToolError};
+/// # struct Nothing;
+/// # impl Tool for Nothing {
+/// #     fn kind(&self) -> &str { "nothing" }
+/// #     fn create(&self, _: Point, _: &Frame) -> Result<Created, ToolError> {
+/// #         Ok(Created { state: Vec::new(), dragging: Part::Body })
+/// #     }
+/// #     fn drag(&self, state: &[u8], _: Drag, _: &Frame) -> Result<Vec<u8>, ToolError> {
+/// #         Ok(state.to_vec())
+/// #     }
+/// #     fn draw(&self, _: &[u8], _: &Frame, _: Look) -> Result<Drawn, ToolError> {
+/// #         Ok(Drawn::default())
+/// #     }
+/// # }
+/// achart_sdk::tool_plugin!(Nothing, id = "example.nothing", name = "Nothing");
+/// ```
 ///
 /// The macro writes the manifest with the `tool` role into the module's `achart.manifest`
 /// section, and defines the ABI's `alloc`, `free` and `call` exports when the target is
 /// wasm32. `call` answers each request with [`answer_tool`]. Use it once per plugin.
 #[macro_export]
 macro_rules! tool_plugin {
-    ($tool:expr, id = $id:literal $(,)?) => {
-        $crate::__export_manifest!(Tool, $id, []);
+    ($tool:expr, id = $id:literal $(, name = $name:literal)? $(,)?) => {
+        $crate::__export_manifest!(Tool, $id, [$($name)?], []);
 
         // Elsewhere only the plugin's tests would use the tool, so this keeps it from looking
         // unused. The closure never runs.
@@ -1675,11 +1790,36 @@ macro_rules! tool_plugin {
 /// achart_sdk::series_plugin!(Nothing, id = "example.nothing", settings = Nothing::SETTINGS);
 /// ```
 ///
-/// `id` follows the rule of [`compute_plugin!`], and `settings` is the schema
-/// [`Series::settings`](achart_series::Series::settings) returns, which the macro writes into
-/// the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
+/// `id` and the optional `name` follow the rules of [`compute_plugin!`], and `settings` is the
+/// schema [`Series::settings`](achart_series::Series::settings) returns, which the macro writes
+/// into the module's `achart.settings` section as [`compute_plugin!`] does. A series takes no
 /// services or permissions, and the host refuses every host call it makes, so the rows it reads
-/// stay in the app (ADR 0065). A schema that breaks the decoder's rules doesn't compile:
+/// stay in the app (ADR 0065).
+///
+/// ```
+/// # use achart_sdk::core::Dataset;
+/// # use achart_sdk::core::settings::Settings;
+/// # use achart_sdk::series::{Bound, Drawn, Series, SeriesError};
+/// # use achart_sdk::settings_schema::SettingsSchema;
+/// # use achart_sdk::view::Frame;
+/// # struct Nothing;
+/// # impl Nothing { const SETTINGS: SettingsSchema = SettingsSchema::EMPTY; }
+/// # impl Series for Nothing {
+/// #     fn settings(&self) -> SettingsSchema { Self::SETTINGS }
+/// #     fn bind(&self, _: &Settings) -> Result<Bound, SeriesError> { Ok(Bound::default()) }
+/// #     fn draw(&self, _: &Settings, _: &[&Dataset], _: &Frame) -> Result<Drawn, SeriesError> {
+/// #         Ok(Drawn::default())
+/// #     }
+/// # }
+/// achart_sdk::series_plugin!(
+///     Nothing,
+///     id = "example.nothing",
+///     name = "Nothing",
+///     settings = Nothing::SETTINGS,
+/// );
+/// ```
+///
+/// A schema that breaks the decoder's rules doesn't compile:
 ///
 /// ```compile_fail
 /// # use achart_sdk::core::Dataset;
@@ -1711,8 +1851,8 @@ macro_rules! tool_plugin {
 /// per plugin.
 #[macro_export]
 macro_rules! series_plugin {
-    ($series:expr, id = $id:literal, settings = $settings:expr $(,)?) => {
-        $crate::__export_manifest!(Series, $id, []);
+    ($series:expr, id = $id:literal, $(name = $name:literal,)? settings = $settings:expr $(,)?) => {
+        $crate::__export_manifest!(Series, $id, [$($name)?], []);
         $crate::__export_settings!([$settings], $id, Allowed, []);
 
         // Elsewhere only the plugin's tests would use the series, so this keeps it from looking
@@ -1785,9 +1925,10 @@ macro_rules! series_plugin {
 /// achart_sdk::panel_plugin!(empty, id = "example.empty");
 /// ```
 ///
-/// `id`, `settings` and `permissions` follow the rules of [`compute_plugin!`], and `settings`
-/// and `permissions` may be left out. A panel's looks come from theme tokens, never from its
-/// settings, so a panel's schema with a style group doesn't compile (ADR 0062):
+/// `id`, `name`, `settings` and `permissions` follow the rules of [`compute_plugin!`], and
+/// `name`, `settings` and `permissions` may be left out. A panel's looks come from theme
+/// tokens, never from its settings, so a panel's schema with a style group doesn't compile
+/// (ADR 0062):
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -1887,6 +2028,7 @@ macro_rules! series_plugin {
 /// achart_sdk::panel_plugin!(
 ///     empty,
 ///     id = "example.empty",
+///     name = "Empty Panel",
 ///     settings = SETTINGS,
 ///     permissions = [achart_sdk::Permission::Net(&["api.example.com"])],
 /// );
@@ -1900,11 +2042,12 @@ macro_rules! panel_plugin {
     (
         $make:path,
         id = $id:literal
+        $(, name = $name:literal)?
         $(, settings = $settings:expr)?
         $(, permissions = [$($permission:expr),* $(,)?])?
         $(,)?
     ) => {
-        $crate::__export_manifest!(Panel, $id, [$($($permission),*)?]);
+        $crate::__export_manifest!(Panel, $id, [$($name)?], [$($($permission),*)?]);
         $crate::__export_settings!([$($settings)?], $id, Refused, [$($($permission),*)?]);
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
@@ -1989,9 +2132,28 @@ macro_rules! panel_plugin {
 /// achart_sdk::shell_plugin!(fill, id = "example.fill");
 /// ```
 ///
-/// `id` follows the rule of [`compute_plugin!`]. `commands = COMMANDS`, which may be left out,
-/// declares the shell's own commands as [`compute_plugin!`]'s does; the host sends the shell a
-/// Command when the user runs one. A shell takes no settings, and asks for no permissions and
+/// `id` and the optional `name` follow the rules of [`compute_plugin!`]. `commands = COMMANDS`,
+/// which may be left out, declares the shell's own commands as [`compute_plugin!`]'s does; the
+/// host sends the shell a Command when the user runs one.
+///
+/// ```
+/// # use achart_sdk::draw::text::Measure;
+/// # use achart_sdk::draw::theme::Lengths;
+/// # use achart_sdk::panel::Handled;
+/// # use achart_sdk::shell::{Installed, ShellCommand, ShellInput, ShellViewed, WindowView};
+/// # struct Fill;
+/// # impl achart_sdk::Shell for Fill {
+/// #     fn installed(&mut self, _: Installed) -> Result<(), String> { Ok(()) }
+/// #     fn view(&mut self, _: &WindowView, _: &Lengths, _: &dyn Measure) -> Result<ShellViewed, String> { Ok(ShellViewed::default()) }
+/// #     fn input(&mut self, _: &ShellInput, _: &Lengths, _: &dyn Measure) -> Result<Handled, String> { Ok(Handled::default()) }
+/// #     fn command(&mut self, _: &ShellCommand) -> Result<(), String> { Ok(()) }
+/// #     fn save(&self) -> Result<Vec<u8>, String> { Ok(Vec::new()) }
+/// # }
+/// # fn fill(_: Option<&[u8]>) -> Result<Fill, String> { Ok(Fill) }
+/// achart_sdk::shell_plugin!(fill, id = "example.fill", name = "Fill Shell");
+/// ```
+///
+/// A shell takes no settings, and asks for no permissions and
 /// no services, so what it sees of the user's work it can't send anywhere: the host refuses a
 /// shell that does, and the macro doesn't compile with either:
 ///
@@ -2009,7 +2171,12 @@ macro_rules! panel_plugin {
 /// #     fn save(&self) -> Result<Vec<u8>, String> { Ok(Vec::new()) }
 /// # }
 /// # fn fill(_: Option<&[u8]>) -> Result<Fill, String> { Ok(Fill) }
-/// achart_sdk::shell_plugin!(fill, id = "example.fill", permissions = [achart_sdk::Permission::Storage]);
+/// achart_sdk::shell_plugin!(
+///     fill,
+///     id = "example.fill",
+///     name = "Fill Shell",
+///     permissions = [achart_sdk::Permission::Storage],
+/// );
 /// ```
 ///
 /// ```compile_fail
@@ -2042,6 +2209,7 @@ macro_rules! shell_plugin {
     (
         $make:path,
         id = $id:literal,
+        $(name = $name:literal,)?
         $(commands = $commands:expr,)?
         permissions = $($rest:tt)*
     ) => {
@@ -2052,6 +2220,7 @@ macro_rules! shell_plugin {
     (
         $make:path,
         id = $id:literal,
+        $(name = $name:literal,)?
         $(commands = $commands:expr,)?
         services = $($rest:tt)*
     ) => {
@@ -2063,10 +2232,11 @@ macro_rules! shell_plugin {
     (
         $make:path,
         id = $id:literal
+        $(, name = $name:literal)?
         $(, commands = $commands:expr)?
         $(,)?
     ) => {
-        $crate::__export_manifest!(Shell, $id, []);
+        $crate::__export_manifest!(Shell, $id, [$($name)?], []);
         $($crate::__export_commands!($commands);)?
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
@@ -2097,13 +2267,30 @@ macro_rules! shell_plugin {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_manifest {
-    ($role:ident, $id:literal, [$($permission:expr),*]) => {
+    ($role:ident, $id:literal, [], [$($permission:expr),*]) => {
+        $crate::__export_manifest!(
+            @inner $role,
+            $id,
+            ::core::option::Option::None,
+            [$($permission),*]
+        );
+    };
+    ($role:ident, $id:literal, [$name:literal], [$($permission:expr),*]) => {
+        $crate::__export_manifest!(
+            @inner $role,
+            $id,
+            ::core::option::Option::Some($name),
+            [$($permission),*]
+        );
+    };
+    (@inner $role:ident, $id:literal, $name:expr, [$($permission:expr),*]) => {
         const _: () = {
             const MANIFEST: $crate::__private::StaticManifest = $crate::__private::StaticManifest {
                 id: $id,
                 version: env!("CARGO_PKG_VERSION"),
                 roles: &[$crate::__private::Role::$role],
                 permissions: &[$($permission),*],
+                name: $name,
             };
 
             // Checked on every target, so a plugin's native build refuses a bad manifest too.
@@ -2208,6 +2395,7 @@ macro_rules! __export_plugin {
         $role:ident,
         $make:path,
         $id:literal,
+        [$($name:literal)?],
         [$($settings:expr)?],
         [$($services:expr)?],
         [$($commands:expr)?],
@@ -2215,7 +2403,7 @@ macro_rules! __export_plugin {
         [$($palette:path)?],
         [$($permission:expr),*]
     ) => {
-        $crate::__export_manifest!($role, $id, [$($permission),*]);
+        $crate::__export_manifest!($role, $id, [$($name)?], [$($permission),*]);
 
         $crate::__export_settings!([$($settings)?], $id, Allowed, [$($permission),*]);
 
