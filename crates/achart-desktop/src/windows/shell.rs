@@ -208,9 +208,14 @@ impl Arranged {
             .items
             .into_iter()
             .map(|item| match item {
-                Item::Charts { area, chart } => Item::Charts {
+                Item::Charts {
+                    area,
+                    chart,
+                    legend,
+                } => Item::Charts {
                     area: frame.clamp(area),
                     chart,
+                    legend,
                 },
                 Item::Panel { node, area, step } => Item::Panel {
                     node,
@@ -278,7 +283,16 @@ impl Arranged {
     /// hide every chart.
     pub(super) fn charts(&self) -> Option<(Rect, Option<ChartId>)> {
         self.items.iter().find_map(|item| match *item {
-            Item::Charts { area, chart } => Some((area, chart)),
+            Item::Charts { area, chart, .. } => Some((area, chart)),
+            Item::Drawing { .. } | Item::Panel { .. } => None,
+        })
+    }
+
+    /// Where the charts' legends start, as the items' Charts item says, or `None` where each
+    /// chart puts its own.
+    pub(super) fn legend(&self) -> Option<Point> {
+        self.items.iter().find_map(|item| match *item {
+            Item::Charts { legend, .. } => legend,
             Item::Drawing { .. } | Item::Panel { .. } => None,
         })
     }

@@ -54,9 +54,12 @@ const PIXELS_PER_NOTCH: f64 = 100.0;
 const MIN_PINCH_SPREAD: f32 = 16.0;
 /// How far from a shape, in pixels, the pointer still hits it.
 const HIT_TOLERANCE: f64 = 4.0;
-/// Where a pane's first legend line starts, from the pane's top-left corner, and how far apart
-/// the lines are.
-const LEGEND_ORIGIN: Point = Point::new(4.0, 13.0);
+/// Where a pane's legend starts by default, from the pane's top-left corner: the left edge and
+/// the top of its first line. [`ChartView::set_legend_origin`] moves it.
+const LEGEND_ORIGIN: Point = Point::new(4.0, 0.0);
+/// How far below the top of a legend line its text's baseline is, and how far apart the lines
+/// are.
+const LEGEND_BASELINE: f32 = 13.0;
 const LEGEND_LINE: f32 = 14.0;
 /// What separates neighbouring values on one legend line.
 const LEGEND_SEPARATOR: &str = " ";
@@ -118,6 +121,8 @@ pub struct ChartView {
     zone: ZoneOffsets,
     /// Whether to draw each pane's top-left value legend.
     show_legend: bool,
+    /// Where the legend starts, if the app moved it from [`LEGEND_ORIGIN`].
+    legend_origin: Option<Point>,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
     /// Where the latest drag event was, while the primary button is down.
@@ -539,6 +544,7 @@ impl ChartView {
             locale: Locale::default(),
             zone: ZoneOffsets::UTC,
             show_legend: true,
+            legend_origin: None,
             pointer: None,
             dragged_to: None,
             fingers: Fingers::default(),
@@ -590,6 +596,26 @@ impl ChartView {
     pub fn set_show_legend(&mut self, show: bool) -> bool {
         let changed = self.show_legend != show;
         self.show_legend = show;
+        changed
+    }
+
+    /// Where the legend starts, or `None` where the chart puts it: 4 pixels in, at the top.
+    #[must_use]
+    pub const fn legend_origin(&self) -> Option<Point> {
+        self.legend_origin
+    }
+
+    /// Moves the legend from now on, and says whether it changed. `origin` is measured from
+    /// the top-left of the plot: its `x` is the left edge of the legend's lines in every pane,
+    /// and its `y` the top of the first line in the top pane, whose lines are 14 pixels apart.
+    /// Lower panes keep their legend at their top. `None` puts it back where the chart puts it.
+    ///
+    /// A shell that draws over the chart's corner, such as a large price, moves the legend
+    /// below what it draws (ADR 0064). The next draw writes the legends again and calls no
+    /// series.
+    pub fn set_legend_origin(&mut self, origin: Option<Point>) -> bool {
+        let changed = self.legend_origin != origin;
+        self.legend_origin = origin;
         changed
     }
 
@@ -839,9 +865,14 @@ impl ChartView {
             chart: id,
         };
         let spans = chart.panes.pane_spans(pixels.1);
-        for (pane, span) in panes.iter().zip(spans) {
+        let origin = self.legend_origin.unwrap_or(LEGEND_ORIGIN);
+        for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
+            // Only the top pane's legend moves down: what a shell draws over the corner sits
+            // in the top pane.
+            let top = if index == 0 { origin.y } else { 0.0 };
             let corner = point(pixels.0.start, span.min());
-            commands.extend(self.legend(reading, pane.id, corner, legend));
+            let first = Point::new(corner.x + origin.x, corner.y + top);
+            commands.extend(self.legend(reading, pane.id, first, legend));
         }
         Ok(commands)
     }
@@ -1401,8 +1432,8 @@ impl ChartView {
         labels
     }
 
-    /// One line of legend for each series in the pane whose top-left corner is `corner`: the
-    /// values its Bind declared, at the crosshair, or their last values without one.
+    /// One line of legend for each series in the pane, the first with its top-left corner at
+    /// `first`: the values its Bind declared, at the crosshair, or their last values without one.
     ///
     /// On a measured draw, each value is emitted in its own paint, spaced by the measured width of
     /// [`LEGEND_SEPARATOR`]. Without a measurer, or when the measurer gives no positive finite
@@ -1411,7 +1442,7 @@ impl ChartView {
         &self,
         reading: Reading<'_>,
         pane: PaneId,
-        corner: Point,
+        first: Point,
         draw: LegendDraw<'_>,
     ) -> Vec<Command> {
         let Reading {
@@ -1421,7 +1452,7 @@ impl ChartView {
         } = reading;
         let mut lines = Vec::new();
         let mut shown: Vec<SeriesId> = Vec::new();
-        let mut origin = Point::new(corner.x + LEGEND_ORIGIN.x, corner.y + LEGEND_ORIGIN.y);
+        let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
         for (id, _, placed) in graph.series_in_pane(chart, pane) {
             // A series placed on two axes of the pane gets one line.
             let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {

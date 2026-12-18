@@ -232,6 +232,11 @@ fn each_series_is_clipped_to_its_pane() {
 /// A graph of ten rows and a chart of two panes, with a line of `close` in the upper one and
 /// of `half` in the lower one, drawn in [`SIZE`].
 fn two_panes() -> Vec<Command> {
+    two_panes_with_legend_at(None)
+}
+
+/// As [`two_panes`], with the legend moved to `origin`.
+fn two_panes_with_legend_at(origin: Option<Point>) -> Vec<Command> {
     let (mut graph, rows) = graph(10, true).unwrap();
     let mut panes = PaneLayout::default();
     let (lower, lower_axis) = panes.add_pane(1, 1.0).unwrap();
@@ -244,7 +249,16 @@ fn two_panes() -> Vec<Command> {
     }];
     graph.add_series(half).unwrap();
     let mut chart = ShownChart::with_panes(chart_id, panes);
+    chart.view.set_legend_origin(origin);
     chart.draw(&mut graph, SIZE).unwrap()
+}
+
+/// Where each legend line of `commands` starts.
+fn legend_corners(commands: &[Command]) -> Vec<Point> {
+    texts(commands)
+        .filter(|&(_, color, _)| color != super::LABEL_COLOR)
+        .map(|(_, _, origin)| origin)
+        .collect()
 }
 
 #[test]
@@ -297,15 +311,38 @@ fn each_pane_has_a_legend_at_its_corner() {
         ["close 10", "half 5"],
         "a legend in each pane"
     );
-    let corners: Vec<Point> = texts(&commands)
-        .filter(|&(_, color, _)| color != super::LABEL_COLOR)
-        .map(|(_, _, origin)| origin)
-        .collect();
     assert_eq!(
-        corners,
+        legend_corners(&commands),
         [Point::new(28.0, 37.0), Point::new(28.0, 87.0)],
         "at each pane's top-left corner"
     );
+}
+
+#[test]
+fn a_moved_legend_starts_at_its_origin_and_only_the_top_pane_moves_down() {
+    let moved = two_panes_with_legend_at(Some(Point::new(16.0, 40.0)));
+    assert_eq!(
+        legend_corners(&moved),
+        [Point::new(40.0, 77.0), Point::new(40.0, 87.0)],
+        "every pane's legend moves right; the top pane's also moves down"
+    );
+    let back = two_panes_with_legend_at(Some(Point::new(4.0, 0.0)));
+    assert_eq!(
+        legend_corners(&back),
+        legend_corners(&two_panes()),
+        "the default origin is 4 pixels in, at the top"
+    );
+}
+
+#[test]
+fn setting_the_legend_origin_reports_a_change() {
+    let mut view = ChartView::new();
+    assert_eq!(view.legend_origin(), None, "the chart places it by default");
+    let origin = Some(Point::new(16.0, 40.0));
+    assert!(view.set_legend_origin(origin), "moving it is a change");
+    assert!(!view.set_legend_origin(origin), "the same origin is not");
+    assert_eq!(view.legend_origin(), origin);
+    assert!(view.set_legend_origin(None), "putting it back is a change");
 }
 
 #[test]

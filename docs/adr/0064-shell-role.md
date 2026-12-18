@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs) and [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs) [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33) and #593 (a Charts item says where the charts' legends start)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -175,7 +175,7 @@ is the window's items in the order they're drawn, later on top:
 | Item | What it is |
 |------|------------|
 | Shell drawing | draw commands on a surface step, and the regions where the shell takes input |
-| Charts | an area showing the whole chart layout, or one chart of it alone |
+| Charts | an area showing the whole chart layout, or one chart of it alone, and where their legends start (#593) |
 | Panel | a panel's node, its area and its surface step |
 
 The host draws the items in order, each inside a clip to its area (#290), and a panel's popover
@@ -450,3 +450,27 @@ decision left open:
   plain window. A shell that fails, or that another replaces, takes its items, its part of the
   pointer and the keyboard, its captures and the last context press with it in every window,
   and the windows draw again.
+
+## Amendment: the shell moves the legend out from under its corner (#593)
+
+A shell may draw over a chart, as the app's shell draws the symbol and a large price in the
+chart's top-left corner. The chart draws each pane's legend there too, so the two overlapped:
+neither knew the other was there.
+
+A Charts item now says where the legends start, as `[1, area, chart or nil, legend or nil]`,
+with the legend as `[x, y]` from the top-left of each chart's plot. `x` is the left edge of the
+legend in every pane, so the legend lines up under what the shell draws, and `y` is the top of
+the first line in the top pane. Lower panes keep their legend at their top, since the corner a
+shell draws over is in the top pane. Nil leaves each chart's legend where the chart puts it,
+4 pixels in at the top. The host refuses a coordinate that is negative or not finite, and the
+plain window ignores the field, since it draws nothing over the corner.
+
+- **The shell says where, not how much it covers.** Saying only how tall its drawing is would
+  leave the legend at the chart's own left margin, out of line with the shell's drawing, and
+  the shell can't line them up without knowing that margin.
+- **The chart can't find the drawing itself.** It sees only its own area, and the host doesn't
+  read the shell's draw commands, so the shell, which knows what it drew, has to say.
+- **One origin for every chart the item shows.** A shell that draws over one chart of a layout
+  shows that chart alone; across a layout of several it sends nil.
+- **It stays in ABI 11.** The shell role's messages may change until the ABI is published (DESIGN
+  §6.5), and only shells send Charts items.

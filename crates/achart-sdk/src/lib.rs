@@ -2102,7 +2102,11 @@ macro_rules! panel_plugin {
 ///         _: &dyn Measure,
 ///     ) -> Result<ShellViewed, String> {
 ///         Ok(ShellViewed {
-///             items: vec![Item::Charts { area: view.content, chart: None }],
+///             items: vec![Item::Charts {
+///                 area: view.content,
+///                 chart: None,
+///                 legend: None,
+///             }],
 ///             text_area: None,
 ///         })
 ///     }

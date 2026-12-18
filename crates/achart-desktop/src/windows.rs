@@ -1679,9 +1679,11 @@ impl Windows {
         else {
             return Ok(Vec::new());
         };
+        let legend = window.legend_origin();
         let mut commands = Vec::new();
         for (id, area) in window.chart_areas(size) {
             if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
+                view.set_legend_origin(legend);
                 let chart_theme = window.themed.charts.get(&id);
                 let mut drawn = match measured {
                     Some((app_theme, measure)) => {
