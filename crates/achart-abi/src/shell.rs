@@ -25,7 +25,7 @@ pub(crate) mod call;
 
 use achart_core::{ChartId, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use achart_draw::input::{Button, Input, KeyState, PointerAction, TextEvent};
-use achart_draw::{Command, Rect};
+use achart_draw::{Command, Point, Rect};
 use achart_view::LinkGroup;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -46,7 +46,9 @@ use crate::panel::{
     write_text_area, write_theme,
 };
 use crate::read::{Reader, malformed};
-use crate::tool::{read_command, read_list, read_rect, write_bin, write_rect};
+use crate::tool::{
+    read_command, read_list, read_point, read_rect, write_bin, write_point, write_rect,
+};
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
 
@@ -453,6 +455,12 @@ pub enum Item {
         area: Rect,
         /// The chart shown alone, or `None` for the whole layout.
         chart: Option<ChartId>,
+        /// Where each chart's legend starts, from the top-left of its area, or `None` where
+        /// the chart puts it. A shell that draws over the corner, such as a large price, moves
+        /// the legend below what it draws: `x` is the left edge of the legend in every pane,
+        /// and `y` the top of its first line in the top pane (`ChartView::set_legend_origin`).
+        /// Each is finite and at least 0.
+        legend: Option<Point>,
     },
     /// A panel in an area.
     Panel {
@@ -778,11 +786,19 @@ fn write_viewed(writer: &mut Writer, viewed: &ShellViewed) {
                     write_rect(writer, *region);
                 }
             }
-            Item::Charts { area, chart } => {
-                writer.array(3);
+            Item::Charts {
+                area,
+                chart,
+                legend,
+            } => {
+                writer.array(4);
                 writer.uint(CHARTS);
                 write_rect(writer, *area);
                 write_chart_or_nil(writer, *chart);
+                match legend {
+                    Some(origin) => write_point(writer, *origin),
+                    None => writer.nil(),
+                }
             }
             Item::Panel { node, area, step } => {
                 writer.array(4);
@@ -819,8 +835,8 @@ fn read_viewed(reader: &mut Reader<'_>) -> Result<ShellViewed, DecodeError> {
 }
 
 fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
-    const EXPECTED: &str = "an item: [0, step, commands, regions], [1, area, chart or nil] or \
-                            [2, node, area, step]";
+    const EXPECTED: &str = "an item: [0, step, commands, regions], [1, area, chart or nil, \
+                            legend or nil] or [2, node, area, step]";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     Ok(match (reader.uint(EXPECTED)?, fields) {
@@ -829,9 +845,10 @@ fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
             commands: read_list(reader, "draw commands: an array", read_command)?,
             regions: read_list(reader, "regions: an array of rects", read_rect)?,
         },
-        (CHARTS, 3) => Item::Charts {
+        (CHARTS, 4) => Item::Charts {
             area: read_rect(reader)?,
             chart: read_chart_or_nil(reader)?,
+            legend: read_legend_or_nil(reader)?,
         },
         (PANEL, 4) => Item::Panel {
             node: read_node(reader)?,
@@ -840,6 +857,25 @@ fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
         },
         _ => return Err(malformed(EXPECTED, at)),
     })
+}
+
+/// Reads where a Charts item puts the legend: nil, or a point whose coordinates are finite and at
+/// least 0.
+fn read_legend_or_nil(reader: &mut Reader<'_>) -> Result<Option<Point>, DecodeError> {
+    if reader.nil() {
+        return Ok(None);
+    }
+    let at = reader.at();
+    let origin = read_point(reader)?;
+    let fits = |value: f32| value.is_finite() && value >= 0.0;
+    if fits(origin.x) && fits(origin.y) {
+        Ok(Some(origin))
+    } else {
+        Err(malformed(
+            "a legend origin: nil or 2 finite f32s, each at least 0",
+            at,
+        ))
+    }
 }
 
 /// What a View's items have shown so far, to refuse one shown twice. Sets, so a long list of

@@ -280,6 +280,15 @@ impl ChartWindow {
         })
     }
 
+    /// Where the shell puts the legends of the charts it shows, or `None` where each chart puts
+    /// its own, as in the plain window and without a shell.
+    pub(super) fn legend_origin(&self) -> Option<Point> {
+        if self.panel_state.plain.is_active() {
+            return None;
+        }
+        self.arranged()?.legend()
+    }
+
     /// The panels the window shows, bottom first: the active panel tab in plain-window mode, or
     /// those the shell's items or the placement place that it owns, with an area.
     pub(super) fn shown_panels(&self) -> Vec<PlacedPanel> {

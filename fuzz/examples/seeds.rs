@@ -605,6 +605,7 @@ fn responses() -> Result<Seeds, Box<dyn std::error::Error>> {
                     Item::Charts {
                         area: area(0.0, 40.0),
                         chart: None,
+                        legend: Some(Point::new(16.0, 64.0)),
                     },
                     Item::Panel {
                         node: 3,

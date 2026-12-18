@@ -151,6 +151,7 @@ fn viewed() -> ShellViewed {
             Item::Charts {
                 area: rect(3.0),
                 chart: None,
+                legend: Some(Point::new(16.0, 64.5)),
             },
             Item::Panel {
                 node: 12,
@@ -184,10 +185,12 @@ fn responses() -> Vec<ShellResponse> {
                 Item::Charts {
                     area: rect(0.0),
                     chart: Some(ChartId(1)),
+                    legend: None,
                 },
                 Item::Charts {
                     area: rect(0.0),
                     chart: Some(ChartId(4)),
+                    legend: None,
                 },
             ],
             text_area: None,
@@ -416,6 +419,7 @@ fn the_response_layouts_are_fixed() {
             Item::Charts {
                 area: flat(2.0),
                 chart: Some(ChartId(5)),
+                legend: None,
             },
             Item::Panel {
                 node: 6,
@@ -427,9 +431,9 @@ fn the_response_layouts_are_fixed() {
     });
     let mut expected = vec![0x93, 13, 0x93, 0x94, 0, 1, 0x90, 0x91];
     expected.extend(rect_bytes(1.0));
-    expected.extend([0x93, 1]);
+    expected.extend([0x94, 1]);
     expected.extend(rect_bytes(2.0));
-    expected.extend([5, 0x94, 2, 6]);
+    expected.extend([5, 0xc0, 0x94, 2, 6]);
     expected.extend(rect_bytes(3.0));
     expected.extend([2, 0xc0]);
     assert_eq!(viewed.encode().unwrap(), expected);
@@ -438,13 +442,69 @@ fn the_response_layouts_are_fixed() {
         items: vec![Item::Charts {
             area: flat(0.0),
             chart: None,
+            legend: None,
         }],
         text_area: None,
     });
-    let mut expected = vec![0x93, 13, 0x91, 0x93, 1];
+    let mut expected = vec![0x93, 13, 0x91, 0x94, 1];
     expected.extend(rect_bytes(0.0));
-    expected.extend([0xc0, 0xc0]);
+    expected.extend([0xc0, 0xc0, 0xc0]);
     assert_eq!(layout.encode().unwrap(), expected, "the whole layout");
+
+    let moved = ShellResponse::Viewed(ShellViewed {
+        items: vec![Item::Charts {
+            area: flat(0.0),
+            chart: None,
+            legend: Some(Point::new(16.0, 0.0)),
+        }],
+        text_area: None,
+    });
+    let mut expected = vec![0x93, 13, 0x91, 0x94, 1];
+    expected.extend(rect_bytes(0.0));
+    expected.extend([0xc0, 0x92, 0xca, 0x41, 0x80, 0, 0, 0xca, 0, 0, 0, 0, 0xc0]);
+    assert_eq!(moved.encode().unwrap(), expected, "the legend as [x, y]");
+}
+
+#[test]
+fn a_legend_origin_that_is_negative_or_not_finite_is_refused() {
+    for origin in [
+        Point::new(-1.0, 0.0),
+        Point::new(0.0, -0.5),
+        Point::new(f32::NAN, 0.0),
+        Point::new(0.0, f32::INFINITY),
+    ] {
+        let bytes = ShellResponse::Viewed(ShellViewed {
+            items: vec![Item::Charts {
+                area: flat(0.0),
+                chart: None,
+                legend: Some(origin),
+            }],
+            text_area: None,
+        })
+        .encode()
+        .unwrap();
+        assert_eq!(
+            ShellResponse::decode(&bytes),
+            Err(DecodeError::Malformed {
+                expected: "a legend origin: nil or 2 finite f32s, each at least 0",
+                at: 27
+            }),
+            "{origin:?}"
+        );
+    }
+    let edge = ShellResponse::Viewed(ShellViewed {
+        items: vec![Item::Charts {
+            area: flat(0.0),
+            chart: None,
+            legend: Some(Point::new(0.0, 0.0)),
+        }],
+        text_area: None,
+    });
+    assert_eq!(
+        ShellResponse::decode(&edge.encode().unwrap()),
+        Ok(edge),
+        "0 is allowed"
+    );
 }
 
 #[test]
@@ -478,6 +538,7 @@ fn charts(chart: Option<u64>) -> Item {
     Item::Charts {
         area: flat(0.0),
         chart: chart.map(ChartId),
+        legend: None,
     }
 }
 
@@ -724,8 +785,8 @@ fn values_out_of_range_are_refused_where_they_are() {
     assert_eq!(
         ShellResponse::decode(&[0x93, 13, 0x91, 0x91, 3, 0xc0]),
         Err(DecodeError::Malformed {
-            expected: "an item: [0, step, commands, regions], [1, area, chart or nil] or [2, \
-                       node, area, step]",
+            expected: "an item: [0, step, commands, regions], [1, area, chart or nil, legend \
+                       or nil] or [2, node, area, step]",
             at: 3
         })
     );

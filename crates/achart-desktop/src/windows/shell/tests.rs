@@ -814,7 +814,11 @@ fn the_title_bar_moves_the_window_where_the_shell_claims_no_region() {
 fn arranged(regions: Vec<Rect>, charts: Option<Rect>, title_bar: Option<Rect>) -> Arranged {
     let top = title_bar.map_or(0.0, |bar| bar.y + bar.height);
     let mut items: Vec<Item> = charts
-        .map(|area| Item::Charts { area, chart: None })
+        .map(|area| Item::Charts {
+            area,
+            chart: None,
+            legend: None,
+        })
         .into_iter()
         .collect();
     items.push(Item::Panel {
@@ -877,6 +881,7 @@ fn the_topmost_item_holding_a_point_takes_it() {
     let alone = Item::Charts {
         area: rect(0.0, 0.0, 10.0, 10.0),
         chart: Some(ChartId(3)),
+        legend: None,
     };
     let mut shown_alone = arranged(Vec::new(), None, None);
     shown_alone.items.push(alone);
@@ -1297,6 +1302,7 @@ fn a_chart_shown_alone_is_the_only_one_with_an_area() {
         items.items.push(Item::Charts {
             area: rect(100.0, 50.0, 400.0, 300.0),
             chart: Some(chart),
+            legend: None,
         });
         window.panel_state.shell.arranged = Some(items);
     };
@@ -1315,6 +1321,54 @@ fn a_chart_shown_alone_is_the_only_one_with_an_area() {
     assert_eq!(at(200.0, 380.0), None, "below it");
     show(window, ChartId(left.0 + right.0 + 1));
     assert!(window.chart_areas(SIZE).is_empty(), "no such chart");
+}
+
+#[test]
+fn the_charts_item_moves_each_shown_chart_s_legend() {
+    let mut app = App::new("shell-legend-origin", false);
+    let (key, left, right) = app.two_charts();
+    let place = |app: &mut App, legend| {
+        let window = app.windows.open.get_mut(&key).unwrap();
+        let mut items = arranged(Vec::new(), None, None);
+        items.items.push(Item::Charts {
+            area: rect(0.0, 0.0, 800.0, 400.0),
+            chart: None,
+            legend,
+        });
+        window.panel_state.shell.arranged = Some(items);
+    };
+    let origins = |app: &App| {
+        let window = app.windows.open.get(&key).unwrap();
+        [left, right].map(|chart| window.views.get(&chart).unwrap().legend_origin())
+    };
+    let moved = Some(Point::new(16.0, 64.0));
+    place(&mut app, moved);
+    let _drawn = app.draw(key);
+    assert_eq!(origins(&app), [moved, moved], "every chart the item shows");
+    let window = app.windows.open.get_mut(&key).unwrap();
+    assert!(window.panel_state.plain.follow(true));
+    assert_eq!(
+        window.legend_origin(),
+        None,
+        "the plain window shows no shell drawing over the corner"
+    );
+    assert!(window.panel_state.plain.follow(false));
+    place(&mut app, None);
+    let _drawn = app.draw(key);
+    assert_eq!(origins(&app), [None, None], "back where each chart puts it");
+
+    // The host shows the first Charts item, so a later item's legend doesn't count.
+    let window = app.windows.open.get_mut(&key).unwrap();
+    let mut items = arranged(Vec::new(), None, None);
+    for (chart, legend) in [(left, None), (right, moved)] {
+        items.items.push(Item::Charts {
+            area: rect(0.0, 0.0, 800.0, 400.0),
+            chart: Some(chart),
+            legend,
+        });
+    }
+    window.panel_state.shell.arranged = Some(items);
+    assert_eq!(window.legend_origin(), None, "the shown item's legend");
 }
 
 #[test]
@@ -1654,6 +1708,7 @@ fn a_panel_and_the_charts_stay_in_the_content_and_title_bar_areas() {
             Item::Charts {
                 area: rect(0.0, 0.0, 800.0, 400.0),
                 chart: None,
+                legend: None,
             },
             Item::Panel {
                 node: 1,

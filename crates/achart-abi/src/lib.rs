@@ -147,7 +147,7 @@
 //! | Viewed response | `[11, commands: [command, ...], title: str, text area: [field: rect, caret: rect] or nil, popover: [rect, [command, ...]] or nil]` |
 //! | Handled response | `[12, used: bool, redraw: bool, wake: bool, cursor]`; cursor `0` arrow, `1` hand, `2` text, `3` resize left-right, `4` resize up-down |
 //! | Shell's viewed response | `[13, items: [item, ...], text area: [field: rect, caret: rect] or nil]` |
-//! | Item | `[0, step, commands: [command, ...], regions: [rect, ...]]` the shell's drawing, `[1, area: rect, chart or nil]` the whole chart layout or one chart alone, or `[2, node, area: rect, step]` a panel |
+//! | Item | `[0, step, commands: [command, ...], regions: [rect, ...]]` the shell's drawing, `[1, area: rect, chart or nil, legend: [x: f32, y: f32] or nil]` the whole chart layout or one chart alone, with where its legends start, or `[2, node, area: rect, step]` a panel |
 //! | Saved response | `[14, state: bin]` |
 //! | Event | `[0, action, point, modifiers]` pointer, `[1, point, delta, modifiers]` wheel, `[2, key, unmodified: key, state, modifiers]` key, `[3, phase, finger, point]` touch, `[4]` focus gained, `[5]` focus lost, `[6, text: str, cursor: [start, end] or nil]` preedit, or `[7, text: str]` commit |
 //! | Pointer action | `[0]` moved, `[1, button]` pressed, `[2, button]` released, or `[3]` left; button `[0]` primary, `[1]` secondary, `[2]` middle, `[3]` back, `[4]` forward, or `[5, number]` |
