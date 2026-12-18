@@ -44,6 +44,7 @@ fn changes(seed: u64) -> Response {
     Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(seed),
+        update_again: false,
     }
 }
 
@@ -283,6 +284,7 @@ fn an_update_must_answer_with_changes_for_no_outputs() {
     let with_outputs = Response::Changes {
         outputs: vec![Vec::new()],
         rng: Rng::new(0),
+        update_again: false,
     };
     let cases = [
         (

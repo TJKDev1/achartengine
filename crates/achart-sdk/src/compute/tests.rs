@@ -173,6 +173,7 @@ fn updates_keep_a_copy_of_each_input_and_pass_the_context_on() {
         Response::Changes {
             outputs: vec![vec![Change::Reset(report(&[2, 1, 9, 1, first]))]],
             rng: drawn.clone(),
+            update_again: false,
         },
         "the node gets both inputs, the time and the host's generator, and the plugin sends \
          the generator back after the draw"
@@ -446,6 +447,7 @@ fn the_node_reads_the_time_to_load_older_rows_from() {
             Response::Changes {
                 outputs: vec![vec![Change::Reset(expected)]],
                 rng: Rng::new(1),
+                update_again: false,
             },
             "{case}"
         );
@@ -829,6 +831,83 @@ fn a_compute_plugin_refuses_the_series_messages() {
         assert_eq!(
             answer(&mut plugin, &request),
             error("a compute plugin doesn't answer the series messages")
+        );
+    }
+}
+
+/// Yields 3 rows across 3 steps, asking to update again on the first two.
+#[derive(Debug, Default)]
+struct ChunkedSource {
+    sent: usize,
+}
+
+impl Node for ChunkedSource {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![report(&[]).schema()]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let row = i64::try_from(self.sent + 1).unwrap();
+        let change = if self.sent == 0 {
+            Change::Reset(report(&[row]))
+        } else {
+            Change::Revise {
+                rows: self.sent..self.sent,
+                with: report(&[row]),
+            }
+        };
+        self.sent += 1;
+        if self.sent < 3 {
+            context.update_again();
+        }
+        Ok(vec![vec![change]])
+    }
+}
+
+#[test]
+fn compute_plugin_carries_update_again_in_changes_response() {
+    let mut plugin = ComputePlugin::new(|_: &Settings| Ok(ChunkedSource::default()));
+    answer(&mut plugin, &init(&Settings::new()));
+    let expected = [
+        (true, true, Change::Reset(report(&[1]))),
+        (
+            false,
+            true,
+            Change::Revise {
+                rows: 1..1,
+                with: report(&[2]),
+            },
+        ),
+        (
+            false,
+            false,
+            Change::Revise {
+                rows: 2..2,
+                with: report(&[3]),
+            },
+        ),
+    ];
+    for (step, (starting_over, want_again, change)) in expected.into_iter().enumerate() {
+        let mut rng = Rng::new(1);
+        let mut context = Context::new(Timestamp(10), &mut rng, starting_over);
+        let request = encode_update(&mut context, &[], &[]).unwrap();
+        assert_eq!(
+            answer(&mut plugin, &request),
+            Response::Changes {
+                outputs: vec![vec![change]],
+                rng: Rng::new(1),
+                update_again: want_again,
+            },
+            "step {}",
+            step + 1
         );
     }
 }

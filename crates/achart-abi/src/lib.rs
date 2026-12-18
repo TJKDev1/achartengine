@@ -10,8 +10,9 @@
 //!   rows from if the host asked for them (ADR 0036), the node's random number generator, the
 //!   changes on each input port since the last update (DESIGN §6.3) and the results of the
 //!   plugin's I/O calls that finished since then. The plugin answers with its changes per
-//!   output port and the generator after it drew from it, [`Response::Changes`], or
-//!   [`Response::Error`]. The host keeps the generator (DESIGN §7).
+//!   output port, the generator after it drew from it and whether it asks to update again in the
+//!   next step, [`Response::Changes`], or [`Response::Error`]. The host keeps the generator
+//!   (DESIGN §7).
 //! - **`OutputsFor`**, with the schemas feeding the node's inputs, whenever the graph derives the
 //!   node's output schemas (ADR 0032). The plugin answers with its output schemas,
 //!   [`Response::Outputs`]. A plugin built before this request answers [`Response::Error`],
@@ -133,7 +134,7 @@
 //! | `InitPalette` request | `[18, abi_version, settings: bin]` |
 //! | Call result, in Update | `[id, 0, value: bin]`, or `[id, 1, kind, message: str]` if the call failed |
 //! | Ports response | `[0, inputs: [schema, ...], outputs: [schema, ...]]` |
-//! | Changes response | `[1, outputs: [changes, ...], rng]` |
+//! | Changes response | `[1, outputs: [changes, ...], rng]`, or `[1, outputs: [changes, ...], rng, update_again: bool]` when the node asks to update again |
 //! | Error response | `[2, message: str]` |
 //! | Outputs response | `[3, outputs: [schema, ...]]` |
 //! | Created response | `[4, state: bin, dragging: part]` |

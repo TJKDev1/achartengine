@@ -256,7 +256,12 @@ impl<N: ?Sized + Node> NodeState<N> {
         let outputs = node
             .update(&mut context, &node_inputs)
             .map_err(|error| error.message)?;
-        Ok(Response::Changes { outputs, rng })
+        let update_again = context.wants_update_again();
+        Ok(Response::Changes {
+            outputs,
+            rng,
+            update_again,
+        })
     }
 }
 

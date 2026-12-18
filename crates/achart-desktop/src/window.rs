@@ -518,9 +518,10 @@ impl WindowIcon {
 ///
 /// Every [`step_every`](WindowOptions::step_every), the app's
 /// [`before_step`](App::before_step) runs, then [`Host::step`] at the wall clock's time from
-/// [`step_time`], and the window draws again. While a feedback edge holds changes
-/// ([`Graph::feedback_waiting`](achart_core::Graph::feedback_waiting)), the next step runs at
-/// once instead, so a strategy gets its broker's fills without waiting. Input goes through an [`InputTranslator`] to the
+/// [`step_time`], and the window draws again. While a feedback edge holds changes or a node
+/// asked to update again ([`Graph::feedback_waiting`](achart_core::Graph::feedback_waiting)),
+/// the next step runs at once instead, so a strategy gets its broker's fills and a chunked
+/// node finishes without waiting. Input goes through an [`InputTranslator`] to the
 /// app's [`input`](App::input). Between steps the loop sleeps until the next one or an event.
 /// A plugin's response or stream event wakes it and steps the graph at once, without the
 /// app's [`before_step`](App::before_step), so the node reads it without waiting for the next
@@ -616,10 +617,10 @@ pub fn step_time(wall: i64, last: Option<Timestamp>) -> Timestamp {
 }
 
 /// When the step after one at `now` is due: [`step_every`](WindowOptions::step_every) later,
-/// or at once while a feedback edge holds changes (ADR 0042). A strategy reads its broker's
-/// fills a step after the broker made them, so one that works through loaded history needs a
-/// step for each order, and waiting the interval between them would take minutes. Events
-/// still run between the steps, since the loop wakes for each.
+/// or at once while a feedback edge holds changes (ADR 0042) or a node asked to update again.
+/// A strategy reads its broker's fills a step after the broker made them, and a node working
+/// through history in pieces needs a step for each piece, so waiting the interval between them
+/// would take minutes. Events still run between the steps, since the loop wakes for each.
 fn next_step_at(now: Instant, step_every: Duration, feedback_waiting: bool) -> Instant {
     if feedback_waiting {
         now
@@ -1486,8 +1487,8 @@ impl<A: MultiWindowApp> Runner<A> {
     /// Steps the graph once a plugin's network result waits for its node.
     fn network_woke(&mut self, event_loop: &ActiveEventLoop) {
         // The step passes the network's reports on and wakes their nodes. The next tick stays
-        // where it was, unless a feedback edge now holds changes, such as a broker's fills
-        // from the network, which a strategy reads at once (ADR 0042).
+        // where it was, unless a feedback edge holds changes or a node asked to update again,
+        // such as a broker's fills or a chunked load, which runs at once (ADR 0042).
         let stepped = self.step(WakeSources::No).and_then(|()| self.delivered());
         self.redraw_all();
         if self.host.graph().feedback_waiting() {

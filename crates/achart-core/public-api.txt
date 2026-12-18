@@ -1847,6 +1847,8 @@ pub fn achart_core::Context<'_>::now(&self) -> achart_core::Timestamp
 pub fn achart_core::Context<'_>::read_licence(&self) -> core::option::Option<achart_core::Licence>
 pub fn achart_core::Context<'_>::rng(&mut self) -> &mut achart_core::Rng
 pub fn achart_core::Context<'_>::starting_over(&self) -> bool
+pub fn achart_core::Context<'_>::update_again(&mut self)
+pub fn achart_core::Context<'_>::wants_update_again(&self) -> bool
 impl<'a> achart_core::Context<'a>
 pub fn achart_core::Context<'a>::new(achart_core::Timestamp, &'a mut achart_core::Rng, bool) -> Self
 pub fn achart_core::Context<'a>::with_load_older(self, achart_core::Timestamp) -> Self

@@ -3071,6 +3071,7 @@ pub achart_abi::Response::Bound(achart_series::series::Bound)
 pub achart_abi::Response::Changes
 pub achart_abi::Response::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
 pub achart_abi::Response::Changes::rng: achart_core::rng::Rng
+pub achart_abi::Response::Changes::update_again: bool
 pub achart_abi::Response::Created(achart_tools::Created)
 pub achart_abi::Response::Dragged(alloc::vec::Vec<u8>)
 pub achart_abi::Response::Drawn(achart_tools::Drawn)

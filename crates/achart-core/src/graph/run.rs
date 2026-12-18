@@ -12,6 +12,42 @@ use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::Dataset;
 use crate::journal::JournalStep;
 
+/// What a node has queued for the next step: changes over feedback edges (ADR 0042) and
+/// whether the node asked to update again ([`Context::update_again`](super::Context::update_again)).
+#[derive(Debug, PartialEq)]
+pub(super) struct NextStep {
+    /// One list per input port: the changes a feedback edge brought in this step, which
+    /// [`Inbox::deliver_next_step`] moves to [`Inbox::changes`] at the start of the next. Empty
+    /// for an input fed over a forward edge.
+    pub(super) changes: Vec<Vec<Change>>,
+    /// One flag per input port: a change in `changes` on it carries history of its source's
+    /// own making, so it counts once delivered. History the source only took from its own
+    /// inputs doesn't count over a feedback edge
+    /// ([`Graph::publish_change`](super::Graph::publish_change), ADR 0044).
+    pub(super) history: Vec<bool>,
+    /// The node asked to update again in the next step, which [`Inbox::deliver_next_step`]
+    /// turns into [`Inbox::woken`] at the start of the next step.
+    pub(super) update_again: bool,
+}
+
+impl NextStep {
+    fn new(inputs: usize) -> Self {
+        Self {
+            changes: vec![Vec::new(); inputs],
+            history: vec![false; inputs],
+            update_again: false,
+        }
+    }
+
+    fn empty() -> Self {
+        Self {
+            changes: Vec::new(),
+            history: Vec::new(),
+            update_again: false,
+        }
+    }
+}
+
 /// What a node has waiting for its next update.
 #[derive(Debug, PartialEq)]
 pub(super) struct Inbox {
@@ -20,10 +56,8 @@ pub(super) struct Inbox {
     /// The nodes before this one fill it during a step, and this node empties it later in the
     /// same step, by updating or starting over. So it is empty between steps.
     pub(super) changes: Vec<Vec<Change>>,
-    /// One list per input port: the changes a feedback edge brought in this step, which
-    /// [`deliver_feedback`](Self::deliver_feedback) moves to `changes` at the start of the next
-    /// (ADR 0042). Empty for an input fed over a forward edge.
-    pub(super) next_step: Vec<Vec<Change>>,
+    /// Changes over feedback edges and any pending update-again request for the next step.
+    pub(super) next: NextStep,
     /// The node is new or rewired, or [`Graph::wake`](super::Graph::wake) asked for it.
     pub(super) woken: bool,
     /// The node gets a reset on every input instead of `changes`.
@@ -32,11 +66,6 @@ pub(super) struct Inbox {
     /// A change in `changes` carries history, so the node's appends go on as revises
     /// ([`Graph::publish_change`](super::Graph::publish_change)).
     pub(super) inputs_carry_history: bool,
-    /// One flag per input port: a change in `next_step` on it carries history of its source's
-    /// own making, so it counts once delivered. History the source only took from its own
-    /// inputs doesn't count over a feedback edge
-    /// ([`Graph::publish_change`](super::Graph::publish_change), ADR 0044).
-    pub(super) next_step_history: Vec<bool>,
     /// The earliest time [`Graph::load_older`](super::Graph::load_older) asked for since the
     /// node last updated.
     pub(super) load_older: Option<Timestamp>,
@@ -46,11 +75,10 @@ impl Inbox {
     pub(super) fn new(inputs: usize) -> Self {
         Self {
             changes: vec![Vec::new(); inputs],
-            next_step: vec![Vec::new(); inputs],
+            next: NextStep::new(inputs),
             woken: true,
             needs_reset: true,
             inputs_carry_history: false,
-            next_step_history: vec![false; inputs],
             load_older: None,
         }
     }
@@ -59,11 +87,10 @@ impl Inbox {
     pub(super) fn never_due() -> Self {
         Self {
             changes: Vec::new(),
-            next_step: Vec::new(),
+            next: NextStep::empty(),
             woken: false,
             needs_reset: false,
             inputs_carry_history: false,
-            next_step_history: Vec::new(),
             load_older: None,
         }
     }
@@ -101,21 +128,32 @@ impl Inbox {
         self.load_older = Some(self.load_older.map_or(from, |asked| asked.min(from)));
     }
 
-    /// Whether a feedback edge brought changes for the next step.
+    /// Whether a feedback edge brought changes for the next step, or the node asked to update
+    /// again.
     pub(super) fn has_next_step(&self) -> bool {
-        self.next_step.iter().any(|changes| !changes.is_empty())
+        self.next.update_again || self.next.changes.iter().any(|changes| !changes.is_empty())
     }
 
-    /// Moves the changes feedback edges brought in the last step to `changes`, at the start of
-    /// a step. `changes` is empty between steps, so they arrive alone and in the order they
-    /// were made.
-    pub(super) fn deliver_feedback(&mut self) {
-        for (changes, next_step) in self.changes.iter_mut().zip(&mut self.next_step) {
+    /// Drops the changes input `port` holds for the next step, and any pending
+    /// `update_again` request on this node.
+    pub(super) fn drop_next_step(&mut self, port: usize) {
+        if let Some(changes) = self.next.changes.get_mut(port) {
+            changes.clear();
+        }
+        self.next.update_again = false;
+    }
+
+    /// Moves the changes feedback edges brought in the last step to `changes`, and turns a
+    /// pending `update_again` request into `woken`, at the start of a step. `changes` is empty
+    /// between steps, so feedback changes arrive alone and in the order they were made.
+    pub(super) fn deliver_next_step(&mut self) {
+        for (changes, next_step) in self.changes.iter_mut().zip(&mut self.next.changes) {
             changes.append(next_step);
         }
-        for history in &mut self.next_step_history {
+        for history in &mut self.next.history {
             self.inputs_carry_history |= mem::take(history);
         }
+        self.woken |= mem::take(&mut self.next.update_again);
     }
 
     /// For a node whose input was just connected: it updates in the next step, with resets.
@@ -170,13 +208,19 @@ pub(super) fn plan(id: NodeId, journaled: bool, recorded: Option<&JournalStep>) 
 pub(super) enum Update {
     /// An input is unconnected or has no data yet, so the node wasn't called.
     Waiting,
-    /// The node ran and returned `result`. `starting_over` says whether it got resets in place
-    /// of its queued changes, and `from_history` whether one of them carries history.
-    Ran {
-        result: Result<Vec<Vec<Change>>, NodeError>,
-        starting_over: bool,
-        from_history: bool,
-    },
+    /// The node ran and returned its outcome.
+    Ran(Ran),
+}
+
+/// The outcome of a node that ran in [`Graph::update_node`](super::Graph::update_node).
+pub(super) struct Ran {
+    pub(super) result: Result<Vec<Vec<Change>>, NodeError>,
+    /// Whether the node got resets in place of its queued changes.
+    pub(super) starting_over: bool,
+    /// Whether an input change carried history.
+    pub(super) from_history: bool,
+    /// Whether the node called [`Context::update_again`](super::Context::update_again).
+    pub(super) update_again: bool,
 }
 
 /// Why [`Graph::publish`](super::Graph::publish) stopped.
@@ -320,7 +364,7 @@ pub(super) fn key_at(dataset: &Dataset, row: usize) -> Option<Key> {
 }
 
 /// Whether the changes node `node` got over its feedback edges carry history, apart from what
-/// their source flagged ([`Inbox::next_step_history`]). `datasets` are the inputs'
+/// their source flagged ([`NextStep::history`]). `datasets` are the inputs'
 /// datasets with `sent`, the changes on each input, applied.
 ///
 /// Any change fed back carries history unless it only adds rows at the end or updates the last

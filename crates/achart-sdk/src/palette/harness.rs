@@ -263,7 +263,7 @@ pub(super) fn decode_update_response(
     raw: &[u8],
 ) -> Result<(Vec<Vec<achart_core::Change>>, Rng), String> {
     match Response::decode(raw).map_err(|error| error.to_string())? {
-        Response::Changes { outputs, rng } => Ok((outputs, rng)),
+        Response::Changes { outputs, rng, .. } => Ok((outputs, rng)),
         Response::Error(message) => Err(message),
         Response::Ports { .. }
         | Response::Outputs(_)

@@ -155,6 +155,7 @@ fn changes(rows: Dataset) -> Response {
     Response::Changes {
         outputs: vec![vec![Change::Append(rows)]],
         rng: Rng::new(SEED),
+        update_again: false,
     }
 }
 

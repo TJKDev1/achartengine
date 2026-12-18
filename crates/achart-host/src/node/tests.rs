@@ -99,6 +99,7 @@ fn update_carries_the_time_the_host_asked_older_rows_from() {
     let answer = Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let mut node = node_answering(&[ports(), answer]).unwrap();
     let mut rng = Rng::new(1);
@@ -155,6 +156,7 @@ fn init_fails_unless_the_plugin_answers_with_ports() {
             Response::Changes {
                 outputs: Vec::new(),
                 rng: Rng::new(0),
+                update_again: false,
             },
             "the plugin answered Init with changes instead of its ports",
         ),
@@ -179,6 +181,7 @@ fn updates_send_the_changes_and_return_the_plugins() {
     let answer = Response::Changes {
         outputs: sent.clone(),
         rng: Rng::new(2),
+        update_again: false,
     };
     let mut node = node_answering(&[ports(), answer]).unwrap();
     let input = vec![Change::Append(bars(&[1.0]))];
@@ -299,6 +302,7 @@ fn host_calls_during_an_update_see_what_the_node_has_read() {
     let answer = Response::Changes {
         outputs: vec![Vec::new()],
         rng: Rng::new(1),
+        update_again: false,
     };
     plugin.responses = [ports(), answer.clone(), answer]
         .iter()
@@ -381,6 +385,7 @@ fn an_update_carries_the_results_that_arrived_once() {
     let answer = Response::Changes {
         outputs: vec![Vec::new()],
         rng: Rng::new(1),
+        update_again: false,
     };
     let link = NodeLink::default();
     let mut node = node_linked(&[ports(), answer.clone(), answer], FUEL, link.clone()).unwrap();
@@ -603,6 +608,7 @@ fn the_gate_passes_orders_to_the_plugin_only_while_armed() {
     let changed = || Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let mut node = node_linked(
         &[declared, changed(), changed(), changed()],
@@ -751,6 +757,7 @@ fn sent_through(sources: Vec<Vec<Vec<Change>>>, strategy: Box<dyn Node>) -> Vec<
     let changed = Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let mut responses = vec![declared];
     responses.extend((0..steps).map(|_| changed.clone()));
@@ -976,6 +983,7 @@ fn an_update_records_its_fuel_and_time_in_the_links_meter() {
             Response::Changes {
                 outputs: vec![Vec::new()],
                 rng: Rng::new(1),
+                update_again: false,
             },
         ),
         ("an error", Response::Error("no close".into())),
@@ -1042,6 +1050,7 @@ fn update_faulty_fuel(plugin: FaultyFuel) -> (Result<(), NodeError>, Option<Usag
     let answer = Response::Changes {
         outputs: vec![Vec::new()],
         rng: Rng::new(1),
+        update_again: false,
     };
     plugin.plugin.responses = [ports(), answer]
         .iter()
@@ -1196,6 +1205,7 @@ fn a_plugin_that_doesnt_derive_keeps_its_declared_outputs() {
             Some(Response::Changes {
                 outputs: Vec::new(),
                 rng: Rng::new(1),
+                update_again: false,
             }),
         ),
     ];
@@ -1247,6 +1257,7 @@ fn a_refused_outputs_for_leaves_the_node_working() {
     let changes = Response::Changes {
         outputs: vec![Vec::new()],
         rng: Rng::new(1),
+        update_again: false,
     };
     let refusal = Response::Error("unknown request".into());
     let mut node = node_answering(&[ports(), refusal, changes]).unwrap();
@@ -1305,6 +1316,7 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
     let changed = || Response::Changes {
         outputs: Vec::new(),
         rng: Rng::new(1),
+        update_again: false,
     };
     let broker = Rc::new(RefCell::new(
         node_linked(
@@ -1345,4 +1357,129 @@ fn an_armed_gate_passes_no_orders_on_older_rows_a_source_loads() {
         "the loaded orders stay back, and the live one after them passes"
     );
     assert_eq!(link.arm_state(), Some(ArmState::Armed), "still armed");
+}
+
+#[test]
+fn update_forwards_the_plugins_update_again_request_to_context() {
+    let ask = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+        update_again: true,
+    };
+    let done = Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(2),
+        update_again: false,
+    };
+    let mut node = node_answering(&[ports(), ask, done]).unwrap();
+    let dataset = bars(&[1.0]);
+    let changes = [Change::Reset(dataset.clone())];
+    let input = Input {
+        dataset: &dataset,
+        changes: &changes,
+    };
+
+    let mut rng = Rng::new(0);
+    let mut context = Context::new(Timestamp(7), &mut rng, true);
+    node.update(&mut context, &[input]).unwrap();
+    assert!(
+        context.wants_update_again(),
+        "update_again = true sets the context flag"
+    );
+
+    let mut context = Context::new(Timestamp(8), &mut rng, false);
+    node.update(&mut context, &[input]).unwrap();
+    assert!(
+        !context.wants_update_again(),
+        "update_again = false leaves the context flag unset"
+    );
+}
+
+fn bars_from(first: i64, closes: &[f64]) -> Dataset {
+    let times = (first..).take(closes.len()).map(Timestamp).collect();
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes.to_vec())),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+fn chunked_test_plugin() -> TestNode {
+    let declared = Response::Ports {
+        inputs: Vec::new(),
+        outputs: vec![schema("close")],
+    };
+    let answer = |change: Change, update_again: bool| Response::Changes {
+        outputs: vec![vec![change]],
+        rng: Rng::new(1),
+        update_again,
+    };
+    node_answering(&[
+        declared,
+        Response::Outputs(vec![schema("close")]),
+        answer(Change::Reset(bars_from(1, &[1.0, 2.0])), true),
+        answer(
+            Change::Revise {
+                rows: 2..2,
+                with: bars_from(3, &[3.0, 4.0]),
+            },
+            true,
+        ),
+        answer(
+            Change::Revise {
+                rows: 4..4,
+                with: bars_from(5, &[5.0]),
+            },
+            false,
+        ),
+    ])
+    .unwrap()
+}
+
+#[test]
+fn a_plugin_node_runs_chunked_history_across_three_steps_without_journal_entries() {
+    let mut graph = Graph::with_seed(1);
+    let node = graph.add_node(
+        Box::new(chunked_test_plugin()),
+        NodeDescription {
+            kind: "test.chunked".into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        },
+    );
+
+    for (index, (now, waiting, rows)) in [(10, true, 2), (20, true, 4), (30, false, 5)]
+        .into_iter()
+        .enumerate()
+    {
+        graph.step(Timestamp(now)).unwrap();
+        assert_eq!(
+            graph.feedback_waiting(),
+            waiting,
+            "waiting step {}",
+            index + 1
+        );
+        assert_eq!(
+            graph.output(node.output(0)).unwrap().row_count(),
+            rows,
+            "rows step {}",
+            index + 1
+        );
+        if index > 0 {
+            let recorded = &graph.journal().steps[index];
+            assert!(
+                recorded.edits.is_empty(),
+                "step {} has no host edits",
+                index + 1
+            );
+            assert!(
+                recorded.entries.is_empty(),
+                "step {} has no journal entries",
+                index + 1
+            );
+        }
+    }
 }

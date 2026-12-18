@@ -54,6 +54,7 @@ fn changes(change: Change) -> Response {
     Response::Changes {
         outputs: vec![vec![change]],
         rng: Rng::new(0),
+        update_again: false,
     }
 }
 

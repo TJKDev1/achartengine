@@ -431,6 +431,95 @@ fn a_strategy_gets_its_fills_in_back_to_back_steps() {
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
+/// Source emitting three rows across three steps using [`Context::update_again`].
+#[derive(Debug)]
+struct ChunkedSource {
+    remaining: usize,
+}
+
+impl Node for ChunkedSource {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Schema {
+            columns: vec![ColumnSpec::new("value", ColumnType::I64)],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let row = Dataset::new(
+            vec![
+                Column::new("time", ColumnValues::Timestamp(vec![context.now()])),
+                Column::new("value", ColumnValues::I64(vec![1])),
+            ],
+            Some("time"),
+        )
+        .unwrap();
+        let sent = 3 - self.remaining;
+        let change = if sent == 0 {
+            Change::Reset(row)
+        } else {
+            Change::Revise {
+                rows: sent..sent,
+                with: row,
+            }
+        };
+        self.remaining -= 1;
+        if self.remaining > 0 {
+            context.update_again();
+        }
+        Ok(vec![vec![change]])
+    }
+}
+
+#[test]
+fn next_step_runs_at_once_while_a_node_asks_to_update_again() {
+    let folder = empty_folder("update-again");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let node = host.graph_mut().add_node(
+        Box::new(ChunkedSource { remaining: 3 }),
+        NodeDescription {
+            kind: "chunked".into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        },
+    );
+    let start = monotonic_now();
+    let every = Duration::from_millis(250);
+    let mut now = start;
+    let mut steps = 0;
+    for t in 1..=10 {
+        host.step(Timestamp(t)).unwrap();
+        steps += 1;
+        let next = next_step_at(now, every, host.graph().feedback_waiting());
+        if next > now {
+            break;
+        }
+        now = next;
+    }
+    assert_eq!(now, start, "all three chunks ran without sleeping");
+    assert_eq!(steps, 3, "three chunks, then settled");
+    assert_eq!(
+        host.graph().output(node.output(0)).unwrap().row_count(),
+        3,
+        "all three rows emitted"
+    );
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
 /// An app that leaves the defaults of `App` in place.
 struct Defaults;
 
