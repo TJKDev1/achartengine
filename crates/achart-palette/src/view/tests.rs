@@ -2809,3 +2809,505 @@ fn box_commands_falls_back_to_rects_for_non_finite_rect_or_radius() {
         "finite positive rect and radius use rounded geometry"
     );
 }
+
+fn touch_event(phase: TouchPhase, finger: u64, x: f32, y: f32) -> Input {
+    Input::Touch(TouchEvent {
+        phase,
+        finger,
+        point: Point::new(x, y),
+    })
+}
+
+fn overflowing_commands() -> Vec<AppCommand> {
+    (0..12)
+        .map(|i| app_cmd(&format!("cmd.{i:02}"), &format!("Grid Cmd {i:02}")))
+        .collect()
+}
+
+fn open_grid_palette(
+    style: PaletteStyle,
+    ctx: &QueryContext<'_>,
+    draw: &DrawContext<'_>,
+) -> (Palette, PaletteFrame) {
+    let mut palette = Palette::with_style(style);
+    palette.open(None, ctx);
+    drop(palette.draw(placement(), draw));
+    drop(commit(&mut palette, "grid", ctx, draw));
+    let frame = palette.draw(placement(), draw);
+    (palette, frame)
+}
+
+fn touch_tap(
+    palette: &mut Palette,
+    start: (f32, f32),
+    end: (f32, f32),
+    ctx: &QueryContext<'_>,
+    draw: &DrawContext<'_>,
+) -> PaletteResponse {
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, start.0, start.1),
+        ctx,
+        draw,
+    ));
+    palette.input(&touch_event(TouchPhase::Ended, 1, end.0, end.1), ctx, draw)
+}
+
+#[test]
+fn overflowing_single_group_touch_tap_activates_and_drag_off_cancels() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    assert!(find_label(sem, "Grid Cmd 00").is_some() && find_label(sem, "Grid Cmd 10").is_none());
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    let started = palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    );
+    assert!(started.used && started.effects.is_empty());
+    drop(palette.input(
+        &touch_event(TouchPhase::Moved, 1, pt2.0 + 3.0, pt2.1 + 2.0),
+        &ctx,
+        &draw,
+    ));
+    let ended = palette.input(
+        &touch_event(TouchPhase::Ended, 1, pt2.0 + 3.0, pt2.1 + 2.0),
+        &ctx,
+        &draw,
+    );
+    let expected = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.02"),
+        arguments: None,
+    });
+    assert!(ended.used && ended.effects.contains(&expected) && !palette.is_open());
+
+    // Short nudge (<8px) that lifts onto the next row selects without activating.
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let row1 = find_label(
+        frame.semantic.as_ref().expect("semantic tree present"),
+        "Grid Cmd 01",
+    )
+    .expect("Grid Cmd 01 visible")
+    .rect;
+    let start_y = row1.y + row1.height - 2.0;
+    let lifted_off = touch_tap(
+        &mut palette,
+        (row1.x + 20.0, start_y),
+        (row1.x + 20.0, start_y + 5.0),
+        &ctx,
+        &draw,
+    );
+    assert!(lifted_off.effects.is_empty() && palette.is_open());
+    assert_eq!(
+        palette.selected_row().map(|row| row.title.as_str()),
+        Some("Grid Cmd 01")
+    );
+}
+
+#[test]
+fn overflowing_single_group_touch_drag_scrolls_without_activating() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 3, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    let dragged = palette.input(
+        &touch_event(TouchPhase::Moved, 3, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    );
+    assert!(dragged.used && dragged.redraw && dragged.effects.is_empty());
+    let lifted = palette.input(
+        &touch_event(TouchPhase::Ended, 3, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    );
+    assert!(lifted.used && lifted.effects.is_empty() && palette.is_open());
+    let scrolled = palette.draw(placement(), &draw);
+    let sem_after = scrolled.semantic.as_ref().expect("semantic tree present");
+    assert!(
+        find_label(sem_after, "Grid Cmd 00").is_none()
+            && find_label(sem_after, "Grid Cmd 09").is_some()
+    );
+    let pt9 = label_center(&scrolled, "Grid Cmd 09");
+    let tapped9 = touch_tap(&mut palette, pt9, pt9, &ctx, &draw);
+    let expected9 = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.09"),
+        arguments: None,
+    });
+    assert!(tapped9.effects.contains(&expected9) && !palette.is_open());
+}
+
+fn overflowing_multi_group_sources() -> (Vec<AppCommand>, Vec<crate::rows::AddPlugin>) {
+    let cmds = vec![
+        app_cmd("cmd.g0_0", "Grid Cmd 0"),
+        app_cmd("cmd.g0_1", "Grid Cmd 1"),
+    ];
+    let adds = (0..6)
+        .map(|i| {
+            add_plugin(
+                &format!("achart.g1_{i}"),
+                &format!("Grid Add {i}"),
+                vec![],
+                PanePlace::New,
+            )
+        })
+        .collect();
+    (cmds, adds)
+}
+
+#[test]
+fn overflowing_multi_group_touch_drag_scrolls_without_activating() {
+    let small_style = PaletteStyle {
+        max_height: 220.0,
+        ..PaletteStyle::default()
+    };
+    let (cmds, adds) = overflowing_multi_group_sources();
+    let sources = Sources {
+        app_commands: &cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(small_style, &ctx, &draw);
+    let scroll = find_role(
+        frame.semantic.as_ref().expect("semantic tree present"),
+        Role::ScrollArea,
+    )
+    .expect("RESULTS_SCROLL present");
+    let add0_before = label_center(&frame, "Grid Add 0");
+    assert!(add0_before.1 > scroll.rect.y && add0_before.1 < scroll.rect.y + scroll.rect.height);
+
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, add0_before.0, add0_before.1),
+        &ctx,
+        &draw,
+    ));
+    let dragged = palette.input(
+        &touch_event(TouchPhase::Moved, 1, add0_before.0, add0_before.1 - 36.0),
+        &ctx,
+        &draw,
+    );
+    assert!(dragged.used && dragged.redraw && dragged.effects.is_empty());
+    let lifted = palette.input(
+        &touch_event(TouchPhase::Ended, 1, add0_before.0, add0_before.1 - 36.0),
+        &ctx,
+        &draw,
+    );
+    assert!(
+        lifted.used
+            && lifted.effects.is_empty()
+            && palette.is_open()
+            && matches!(palette.level(), PaletteLevel::Search)
+    );
+    let after = palette.draw(placement(), &draw);
+    let add0_after = label_center(&after, "Grid Add 0");
+    assert!((add0_before.1 - add0_after.1 - 36.0).abs() < 0.01);
+}
+
+#[test]
+fn overflowing_multi_group_touch_taps_activate_both_groups() {
+    let small_style = PaletteStyle {
+        max_height: 220.0,
+        ..PaletteStyle::default()
+    };
+    let (cmds, adds) = overflowing_multi_group_sources();
+    let sources = Sources {
+        app_commands: &cmds,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(small_style, &ctx, &draw);
+    let add_pt = label_center(&frame, "Grid Add 0");
+    let tapped = touch_tap(&mut palette, add_pt, add_pt, &ctx, &draw);
+    assert!(
+        tapped.used
+            && matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Grid Add 0")
+    );
+
+    let (mut p0, f0) = open_grid_palette(small_style, &ctx, &draw);
+    let cmd_pt = label_center(&f0, "Grid Cmd 1");
+    let tapped0 = touch_tap(&mut p0, cmd_pt, cmd_pt, &ctx, &draw);
+    let expected0 = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.g0_1"),
+        arguments: None,
+    });
+    assert!(tapped0.effects.contains(&expected0) && !p0.is_open());
+}
+
+#[test]
+fn touch_scroll_in_overflowing_palette_keeps_ime_state_in_sync() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    drop(palette.text(
+        &TextEvent::Preedit {
+            text: String::from("xyz"),
+            cursor: Some((0, 3)),
+        },
+        &ctx,
+        &draw,
+    ));
+    let composing = palette.draw(placement(), &draw);
+    assert!(has_text_with_token(
+        &composing.commands,
+        "xyz",
+        ColorToken::PaletteText
+    ));
+
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    let started = palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    );
+    assert!(started.used && started.redraw);
+    drop(palette.input(
+        &touch_event(TouchPhase::Moved, 1, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.input(
+        &touch_event(TouchPhase::Ended, 1, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    ));
+    let after = palette.draw(placement(), &draw);
+    assert!(!has_text_with_token(
+        &after.commands,
+        "xyz",
+        ColorToken::PaletteText
+    ));
+    assert_eq!(palette.ui.focus(), Some(QUERY_FIELD));
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert_ne!(palette.ui.focus(), Some(QUERY_FIELD));
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert!(!palette.is_open());
+}
+
+fn touch_tap_as(
+    palette: &mut Palette,
+    finger: u64,
+    pt: (f32, f32),
+    ctx: &QueryContext<'_>,
+    draw: &DrawContext<'_>,
+) -> PaletteResponse {
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, finger, pt.0, pt.1),
+        ctx,
+        draw,
+    ));
+    palette.input(
+        &touch_event(TouchPhase::Ended, finger, pt.0, pt.1),
+        ctx,
+        draw,
+    )
+}
+
+#[test]
+fn second_finger_during_touch_scroll_does_not_wedge_palette() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.input(
+        &touch_event(TouchPhase::Moved, 1, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    ));
+    for ev in [
+        touch_event(TouchPhase::Started, 2, 2.0, 2.0),
+        touch_event(TouchPhase::Moved, 2, pt2.0, pt2.1),
+        touch_event(TouchPhase::Cancelled, 2, pt2.0, pt2.1),
+        touch_event(TouchPhase::Ended, 2, pt2.0, pt2.1),
+    ] {
+        let resp = palette.input(&ev, &ctx, &draw);
+        assert!(resp.used && resp.effects.is_empty() && palette.is_open());
+    }
+    let lifted = palette.input(
+        &touch_event(TouchPhase::Ended, 1, pt2.0, pt2.1 - 48.0),
+        &ctx,
+        &draw,
+    );
+    assert!(lifted.used && lifted.effects.is_empty() && palette.is_open());
+    let scrolled = palette.draw(placement(), &draw);
+    let pt9 = label_center(&scrolled, "Grid Cmd 09");
+    let tapped = touch_tap_as(&mut palette, 3, pt9, &ctx, &draw);
+    let expected9 = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.09"),
+        arguments: None,
+    });
+    assert!(tapped.effects.contains(&expected9) && !palette.is_open());
+}
+
+#[test]
+fn second_finger_during_non_overflowing_row_touch_preserves_activation() {
+    let one = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let sources = Sources {
+        app_commands: &one,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let row_pt = label_center(&frame, "Grid Toggle");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, row_pt.0, row_pt.1),
+        &ctx,
+        &draw,
+    ));
+    let second = touch_tap_as(&mut palette, 2, row_pt, &ctx, &draw);
+    assert!(second.used && second.effects.is_empty() && palette.is_open());
+    let done = palette.input(
+        &touch_event(TouchPhase::Ended, 1, row_pt.0, row_pt.1),
+        &ctx,
+        &draw,
+    );
+    assert!(done.effects.contains(&PaletteEffect::Close) && !palette.is_open());
+}
+
+#[test]
+fn pointer_left_and_query_edit_mid_touch_release_ui_touch_without_activating() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let expected2 = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.02"),
+        arguments: None,
+    });
+
+    // PointerAction::Left while finger 1 is held: lift neither selects nor activates, and finger 2
+    // still works afterwards.
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    assert_eq!(
+        palette.selected_row().map(|row| row.title.as_str()),
+        Some("Grid Cmd 00")
+    );
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.input(&pointer(PointerAction::Left, pt2.0, pt2.1), &ctx, &draw));
+    let lifted = palette.input(
+        &touch_event(TouchPhase::Ended, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    );
+    assert!(lifted.used && lifted.effects.is_empty() && palette.is_open());
+    assert_eq!(
+        palette.selected_row().map(|row| row.title.as_str()),
+        Some("Grid Cmd 00"),
+        "synthetic cancel on lift must not replay pending row selection"
+    );
+    let tapped = touch_tap_as(&mut palette, 2, pt2, &ctx, &draw);
+    assert!(tapped.effects.contains(&expected2) && !palette.is_open());
+
+    // Query edit while finger 1 is held: lift does not activate, and finger 2 works.
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    drop(commit(&mut palette, " 02", &ctx, &draw));
+    let lifted = palette.input(
+        &touch_event(TouchPhase::Ended, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    );
+    assert!(lifted.used && lifted.effects.is_empty() && palette.is_open());
+    let filtered = palette.draw(placement(), &draw);
+    let filtered_pt = label_center(&filtered, "Grid Cmd 02");
+    let tapped = touch_tap_as(&mut palette, 2, filtered_pt, &ctx, &draw);
+    assert!(tapped.effects.contains(&expected2) && !palette.is_open());
+}
+
+#[test]
+fn focus_lost_and_touch_cancelled_clear_active_touch_for_next_finger() {
+    let cmds = overflowing_commands();
+    let sources = Sources {
+        app_commands: &cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let expected2 = PaletteEffect::Activate(PaletteAction::RunAppCommand {
+        command: String::from("cmd.02"),
+        arguments: None,
+    });
+
+    // TextEvent::FocusLost clears active_touch so finger 2 works cleanly.
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.text(&TextEvent::FocusLost, &ctx, &draw));
+    let tapped = touch_tap_as(&mut palette, 2, pt2, &ctx, &draw);
+    assert!(tapped.effects.contains(&expected2) && !palette.is_open());
+
+    // TouchPhase::Cancelled clears active_touch so finger 2 works cleanly.
+    let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
+    let pt2 = label_center(&frame, "Grid Cmd 02");
+    drop(palette.input(
+        &touch_event(TouchPhase::Started, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    drop(palette.input(
+        &touch_event(TouchPhase::Cancelled, 1, pt2.0, pt2.1),
+        &ctx,
+        &draw,
+    ));
+    let tapped = touch_tap_as(&mut palette, 2, pt2, &ctx, &draw);
+    assert!(tapped.effects.contains(&expected2) && !palette.is_open());
+}

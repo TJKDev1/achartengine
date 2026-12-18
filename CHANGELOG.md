@@ -450,6 +450,11 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **ui:** overflowing `List` and `Scroll` widgets scroll on touch drag once the active finger moves
+  8 px past its start point, cancelling the press on any child widget underneath so releasing emits
+  no message (#464). Short taps under the threshold still press and select, horizontal drags on
+  text and number fields select text, nested scrollables hand off at their bounds, and scrolling
+  stops where the finger lifts with no momentum.
 - **core, abi, sdk, host:** a node can call `Context::update_again` during `Node::update` to
   make itself due in the next `Graph::step` without a host wake, so a node computing history in
   pieces can send a `Change::Reset` first and then `Change::Revise`s at the end across steps

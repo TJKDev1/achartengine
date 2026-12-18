@@ -10,7 +10,7 @@ use core::cell::Cell;
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
-    PointerEvent, TextEvent, WheelDelta, WheelEvent,
+    PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Lengths;
@@ -81,6 +81,14 @@ pub(crate) fn wheel(x: f32, y: f32, lines: f32) -> Input {
         point: Point::new(x, y),
         delta: WheelDelta::Lines { x: 0.0, y: lines },
         modifiers: Modifiers::NONE,
+    })
+}
+
+pub(crate) fn touch(phase: TouchPhase, finger: u64, x: f32, y: f32) -> Input {
+    Input::Touch(TouchEvent {
+        phase,
+        finger,
+        point: Point::new(x, y),
     })
 }
 

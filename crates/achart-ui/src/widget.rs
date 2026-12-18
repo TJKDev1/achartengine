@@ -361,8 +361,8 @@ impl<M> List<'_, M> {
     }
 }
 
-/// An area of a fixed height whose content scrolls with the wheel, and scrolls on its own to
-/// show the widget that gets focus.
+/// An area of a fixed height whose content scrolls with the wheel or a touch drag, and scrolls
+/// on its own to show the widget that gets focus.
 #[derive(Debug)]
 pub struct Scroll<'a, M> {
     /// The area's key.

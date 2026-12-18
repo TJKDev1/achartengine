@@ -281,6 +281,7 @@ pub(crate) struct PaletteState {
     pub(crate) rect: Rect,
     pub(crate) inner: Rect,
     pub(crate) press: PressState,
+    pub(crate) active_touch: Option<u64>,
     pub(crate) ime: ImeState,
     pub(crate) next_thread: u64,
 }
@@ -338,6 +339,7 @@ impl Palette {
                 rect: empty_rect(),
                 inner: empty_rect(),
                 press: PressState::Idle,
+                active_touch: None,
                 ime: ImeState::Idle,
                 next_thread: 1,
             },
@@ -358,6 +360,7 @@ impl Palette {
         self.state.user_moved_selection = false;
         self.state.wait.reset();
         self.state.press = PressState::Idle;
+        self.state.active_touch = None;
         self.state.ime = ImeState::Idle;
         self.ui = make_ui(self.state.style);
         self.ui.set_focus(Some(QUERY_FIELD));
@@ -380,6 +383,7 @@ impl Palette {
         self.state.user_moved_selection = false;
         self.state.wait.reset();
         self.state.press = PressState::Idle;
+        self.state.active_touch = None;
         self.state.ime = ImeState::Idle;
         self.state.next_thread = self.state.next_thread.saturating_add(1);
         effects.push(PaletteEffect::Close);

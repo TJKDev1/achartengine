@@ -29,7 +29,8 @@ use super::{
     PaletteLevel, PaletteResponse, PressState, QUERY_FIELD,
 };
 
-/// Whether a UI dispatch is handling a primary press/touch-start event.
+/// Whether a UI dispatch may resolve a list row press (primary press/touch-start, or a touch
+/// release completing a deferred tap inside an overflowing list or scroll area).
 #[derive(Clone, Copy)]
 enum DispatchKind<'a> {
     Normal,
@@ -87,6 +88,7 @@ impl Palette {
             }
             TextEvent::FocusLost => {
                 self.state.ime = ImeState::Idle;
+                self.state.active_touch = None;
             }
             TextEvent::FocusGained => {}
         }
@@ -159,21 +161,39 @@ impl Palette {
         ctx: &QueryContext<'_>,
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
+        if self.state.active_touch.is_some_and(|id| id != touch.finger) {
+            return PaletteResponse {
+                used: true,
+                ..PaletteResponse::default()
+            };
+        }
         match touch.phase {
             TouchPhase::Started => {
                 if !rect_contains(self.state.rect, touch.point) {
                     return self.close_consuming();
                 }
+                self.state.active_touch = Some(touch.finger);
                 self.state.press = PressState::Inside;
                 self.state.ime = ImeState::Idle;
                 let local = self.local_touch(touch);
                 self.dispatch_ui(&local, ctx, draw, DispatchKind::Press(draw))
             }
             TouchPhase::Ended => {
+                let was_active = self.state.active_touch.take().is_some();
+                if self.state.press == PressState::Idle && was_active {
+                    let cancel = self.local_touch(TouchEvent {
+                        phase: TouchPhase::Cancelled,
+                        ..touch
+                    });
+                    let mut out = self.dispatch_ui(&cancel, ctx, draw, DispatchKind::Normal);
+                    out.used = true;
+                    return out;
+                }
                 let local = self.local_touch(touch);
                 self.finish_press(touch.point, &local, ctx, draw)
             }
             TouchPhase::Cancelled => {
+                self.state.active_touch = None;
                 self.state.press = PressState::Idle;
                 self.dispatch_ui(&self.local_touch(touch), ctx, draw, DispatchKind::Normal)
             }
@@ -198,8 +218,20 @@ impl Palette {
                 ..PaletteResponse::default()
             };
         }
-        let mut out = self.dispatch_ui(local, ctx, draw, DispatchKind::Normal);
-        if let PressState::Row { id, rect } = previous
+        // A touch tap inside an overflowing list or scroll area defers `ListRowSelected` from
+        // `Started` to `Ended`, so let an `Inside` release promote to `PressState::Row`.
+        let kind = if previous == PressState::Inside {
+            DispatchKind::Press(draw)
+        } else {
+            DispatchKind::Normal
+        };
+        let mut out = self.dispatch_ui(local, ctx, draw, kind);
+        let pressed = match previous {
+            PressState::Row { .. } => previous,
+            PressState::Inside => core::mem::replace(&mut self.state.press, PressState::Idle),
+            PressState::Idle => PressState::Idle,
+        };
+        if let PressState::Row { id, rect } = pressed
             && rect_contains(rect, point)
             && let Some(index) = self.state.rows.index_of(&id)
         {

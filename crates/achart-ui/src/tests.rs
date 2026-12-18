@@ -22,6 +22,7 @@ mod keys;
 mod looks;
 mod measuring;
 mod roles;
+mod touch;
 mod undo;
 
 /// The state of [`form`].
