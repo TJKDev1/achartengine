@@ -28,12 +28,11 @@ exclude_re = [
   # `ignore_infallible` and `ignore_infallible_value` (achart-abi's `write.rs`) take results whose
   # error can't exist, so their bodies do nothing.
   'replace ignore_infallible(_value)? with \(\)',
-  # The SDK's wasm32 host-call bridge (`call_host` and `unpack`) builds only for wasm32, and
-  # cargo-mutants runs the mutated crate's tests natively, where it doesn't exist. The logger test
-  # plugin (`achart-host-wasmtime/test-plugins/logger`) runs it in a wasm build, and the counter
-  # test plugin (`test-plugins/counter`) reads the answers to its storage calls through it and
-  # checks that a dropped token makes the host forget its call.
-  'achart-sdk/src/export\.rs:.* (call_host|unpack)( |$)',
+  # The SDK's wasm32 exports and host-call bridge (`call_host`, `unpack`, `into_owned_buffer`)
+  # build only for wasm32, and cargo-mutants runs the mutated crate's tests natively, where they
+  # don't exist. The wasm plugin tests (`achart-host-wasmtime/test-plugins/*`, `plugins/candles`,
+  # `plugins/line`, `plugins/sma`) exercise them in real wasm builds.
+  'achart-sdk/src/export\.rs:.* (call_host|unpack|into_owned_buffer)( |$)',
   # Natively the host measures nothing, so `Measurer::measure` gives `Metrics::default()` with or
   # without its body. The panel test plugin (`test-plugins/panel`) measures through it in a wasm
   # build and checks the layout against a native measurer to the bit, and `within`, which keeps

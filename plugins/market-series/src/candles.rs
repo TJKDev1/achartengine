@@ -7,7 +7,7 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_view::{Frame, XScale};
 use alloc::vec::Vec;
 
-use crate::bars::{Ohlc, bar_shape, bind_bars, merged_bars};
+use crate::bars::{DrawableScale, Ohlc, bar_shape, bind_bars, merged_bars};
 use achart_series::rows::{Columns, bar_width, input, to_f32};
 use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
@@ -90,7 +90,7 @@ pub fn candles(
     y: &impl ValueScale,
     style: CandleStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    candles_drawn(bars, x, y, style, None)
+    candles_drawn(bars, x, &DrawableScale::new(y), style, None)
 }
 
 /// The candle series as a [`Series`]: [`candles()`] of its one input, in the theme's candle
@@ -150,23 +150,27 @@ impl Series for Candles {
         };
         let mut shapes = Vec::new();
         let data = input(inputs, 0)?;
-        let commands = candles_drawn(data, &frame.x, &frame.y, style, Some(&mut shapes))?;
+        let y = DrawableScale::for_y(&frame.y);
+        let commands = candles_drawn(data, &frame.x, &y, style, Some(&mut shapes))?;
         Ok(Drawn { commands, shapes })
     }
 }
 
 /// [`candles()`]' commands. With `shapes`, it adds the hit shape of each candle; the plain
 /// function passes none, so it builds no shapes.
-fn candles_drawn(
+fn candles_drawn<S: ValueScale>(
     bars: &Dataset,
     x: &XScale,
-    y: &impl ValueScale,
+    y: &DrawableScale<'_, S>,
     style: CandleStyle,
     mut shapes: Option<&mut Vec<RowShape>>,
 ) -> Result<Vec<Command>, SeriesError> {
     let ohlc = Ohlc::read(bars)?;
     let columns = Columns::in_view(ohlc.times, x);
     let (mut up, mut down) = (CandleGroup::default(), CandleGroup::default());
+    if let Some(shapes) = shapes.as_deref_mut() {
+        shapes.reserve(columns.rows().len());
+    }
     let body_width = bar_width(columns.spacing(), style.body_fraction);
     for bar in merged_bars(&ohlc, &columns, x, y) {
         let group = if bar.up { &mut up } else { &mut down };

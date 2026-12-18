@@ -11,8 +11,9 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::link::InstanceKind;
+use crate::memory::copy_out_into;
 use crate::order_gate::OrderGate;
-use crate::{NodeLink, Plugin, PluginError, Region, copy_in, copy_out};
+use crate::{NodeLink, Plugin, PluginError, Region, copy_in};
 
 /// A graph node that a WASM plugin computes, using the compute messages from `achart-abi`.
 ///
@@ -415,15 +416,26 @@ pub(crate) fn exchange(
 
 /// Copies `request` into the plugin, calls `call` with it, and copies the response out.
 pub(crate) fn call_export(plugin: &mut dyn Plugin, request: &[u8]) -> Result<Vec<u8>, PluginError> {
+    let mut response = Vec::new();
+    call_export_into(plugin, request, &mut response)?;
+    Ok(response)
+}
+
+/// As [`call_export`], writing the response bytes into `response` so callers can reuse its buffer.
+pub(crate) fn call_export_into(
+    plugin: &mut dyn Plugin,
+    request: &[u8],
+    response: &mut Vec<u8>,
+) -> Result<(), PluginError> {
     let request = copy_in(plugin, request)?;
     let results = plugin.call("call", &[request.ptr.into(), request.len.into()])?;
-    let [response] = results[..] else {
+    let [packed] = results[..] else {
         return Err(PluginError::Abi(format!(
             "`call` returned {} values instead of one",
             results.len()
         )));
     };
-    copy_out(plugin, Region::unpack(response))
+    copy_out_into(plugin, Region::unpack(packed), response)
 }
 
 /// Refuses a role that isn't a node's. A match, so a new role must be placed on one side or the

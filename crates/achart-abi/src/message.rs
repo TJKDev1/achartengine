@@ -12,7 +12,9 @@ use crate::data::{read_port_changes, read_schema, write_port_changes, write_sche
 use crate::host_call::{CallResult, read_results, write_results};
 use crate::manifest::Orders;
 use crate::read::Reader;
-use crate::series::{read_bound, read_series_drawn, write_bound, write_series_drawn};
+use crate::series::{
+    read_bound, read_series_drawn, series_drawn_bytes, write_bound, write_series_drawn,
+};
 use crate::tool::{
     read_created, read_drag, read_drawn, read_frame, read_look, read_point, write_bin,
     write_created, write_drag, write_drawn, write_frame, write_look, write_point,
@@ -625,7 +627,12 @@ impl Response {
     ///
     /// [`TooLarge`] if a length doesn't fit in a `u32`.
     pub fn encode(&self) -> Result<Vec<u8>, TooLarge> {
-        let mut writer = Writer::new();
+        let capacity = if let Self::SeriesDrawn(drawn) = self {
+            series_drawn_bytes(drawn)
+        } else {
+            0
+        };
+        let mut writer = Writer::with_capacity(capacity);
         match self {
             Self::Ports { inputs, outputs } => {
                 writer.array(3);

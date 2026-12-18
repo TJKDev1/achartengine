@@ -5,6 +5,7 @@ use rmp::Marker;
 use rmp::decode::{self, Bytes};
 
 use crate::DecodeError;
+use crate::write::{F32_MARKER, FIXARRAY_2, FIXARRAY_4};
 
 /// The MessagePack marker of `nil`.
 const NIL: u8 = 0xc0;
@@ -55,15 +56,38 @@ impl<'a> Reader<'a> {
     /// An empty `Vec` with room for `len` values, capped at what the bytes left could hold, so a
     /// message can't claim a huge length to force a huge allocation.
     pub(crate) fn vec_for<T>(&self, len: usize) -> Vec<T> {
+        self.vec_for_min_bytes(len, size_of::<T>())
+    }
+
+    /// An empty `Vec` with room for `len` values whose wire form takes at least `min_bytes` bytes
+    /// each, capping the reservation at what the remaining bytes could hold.
+    pub(crate) fn vec_for_min_bytes<T>(&self, len: usize, min_bytes: usize) -> Vec<T> {
         // `max(1)`: a zero-sized type takes no bytes, and dividing by zero would panic.
-        Vec::with_capacity(len.min(self.bytes.len() / size_of::<T>().max(1)))
+        Vec::with_capacity(len.min(self.bytes.len() / min_bytes.max(1)))
     }
 
     /// An array's length.
     pub(crate) fn array(&mut self, expected: &'static str) -> Result<usize, DecodeError> {
         let at = self.at();
-        let len = self.rmp(expected, decode::read_array_len)?;
-        usize::try_from(len).map_err(|_overflow| DecodeError::Malformed { expected, at })
+        let Some((&tag, rest)) = self.bytes.split_first() else {
+            return Err(malformed(expected, at));
+        };
+        let len = match tag {
+            0x90..=0x9f => {
+                self.bytes = rest;
+                u32::from(tag & 0x0f)
+            }
+            0xdc => {
+                let bytes = self.take_be_after::<2>(rest, expected, at)?;
+                u32::from(u16::from_be_bytes(bytes))
+            }
+            0xdd => {
+                let bytes = self.take_be_after::<4>(rest, expected, at)?;
+                u32::from_be_bytes(bytes)
+            }
+            _ => return Err(malformed(expected, at)),
+        };
+        usize::try_from(len).map_err(|_overflow| malformed(expected, at))
     }
 
     /// A map's length, in key-value pairs.
@@ -79,6 +103,7 @@ impl<'a> Reader<'a> {
     }
 
     /// An array of exactly `len` fields.
+    #[inline]
     pub(crate) fn fields(&mut self, len: usize, expected: &'static str) -> Result<(), DecodeError> {
         let at = self.at();
         if self.array(expected)? == len {
@@ -89,7 +114,30 @@ impl<'a> Reader<'a> {
     }
 
     pub(crate) fn uint(&mut self, expected: &'static str) -> Result<u64, DecodeError> {
-        self.rmp(expected, decode::read_int)
+        let at = self.at();
+        let Some((&tag, rest)) = self.bytes.split_first() else {
+            return Err(malformed(expected, at));
+        };
+        match tag {
+            0x00..=0x7f => {
+                self.bytes = rest;
+                Ok(u64::from(tag))
+            }
+            0xcc => self
+                .take_be_after::<1>(rest, expected, at)
+                .map(|[byte]| u64::from(byte)),
+            0xcd => self
+                .take_be_after::<2>(rest, expected, at)
+                .map(|bytes| u64::from(u16::from_be_bytes(bytes))),
+            0xce => self
+                .take_be_after::<4>(rest, expected, at)
+                .map(|bytes| u64::from(u32::from_be_bytes(bytes))),
+            0xcf => self
+                .take_be_after::<8>(rest, expected, at)
+                .map(u64::from_be_bytes),
+            0xd0..=0xd3 => self.rmp(expected, decode::read_int),
+            _ => Err(malformed(expected, at)),
+        }
     }
 
     pub(crate) fn int(&mut self, expected: &'static str) -> Result<i64, DecodeError> {
@@ -101,9 +149,142 @@ impl<'a> Reader<'a> {
     }
 
     /// An `f32`, with every NaN turned into the same NaN, as the crate does for `f64`s.
+    #[inline]
     pub(crate) fn f32(&mut self, expected: &'static str) -> Result<f32, DecodeError> {
-        let value = self.rmp(expected, decode::read_f32)?;
-        Ok(if value.is_nan() { f32::NAN } else { value })
+        let Some((&[F32_MARKER, b0, b1, b2, b3], rest)) = self.bytes.split_first_chunk::<5>()
+        else {
+            return Err(self.malformed(expected));
+        };
+        self.bytes = rest;
+        Ok(canonical_f32([b0, b1, b2, b3]))
+    }
+
+    /// Two `f32`s in `[x, y]`, matching the canonical fixarray layout in one slice check.
+    #[inline]
+    pub(crate) fn point_f32s(&mut self, expected: &'static str) -> Result<[f32; 2], DecodeError> {
+        if let Some((
+            &[
+                FIXARRAY_2,
+                F32_MARKER,
+                x0,
+                x1,
+                x2,
+                x3,
+                F32_MARKER,
+                y0,
+                y1,
+                y2,
+                y3,
+            ],
+            rest,
+        )) = self.bytes.split_first_chunk::<11>()
+        {
+            self.bytes = rest;
+            return Ok([
+                canonical_f32([x0, x1, x2, x3]),
+                canonical_f32([y0, y1, y2, y3]),
+            ]);
+        }
+        self.fields(2, expected)?;
+        Ok([self.f32(expected)?, self.f32(expected)?])
+    }
+
+    /// Four `f32`s in `[x, y, width, height]`, matching the canonical fixarray layout in one
+    /// slice check.
+    #[inline]
+    pub(crate) fn rect_f32s(&mut self, expected: &'static str) -> Result<[f32; 4], DecodeError> {
+        if let Some((
+            &[
+                FIXARRAY_4,
+                F32_MARKER,
+                x0,
+                x1,
+                x2,
+                x3,
+                F32_MARKER,
+                y0,
+                y1,
+                y2,
+                y3,
+                F32_MARKER,
+                w0,
+                w1,
+                w2,
+                w3,
+                F32_MARKER,
+                h0,
+                h1,
+                h2,
+                h3,
+            ],
+            rest,
+        )) = self.bytes.split_first_chunk::<21>()
+        {
+            self.bytes = rest;
+            return Ok([
+                canonical_f32([x0, x1, x2, x3]),
+                canonical_f32([y0, y1, y2, y3]),
+                canonical_f32([w0, w1, w2, w3]),
+                canonical_f32([h0, h1, h2, h3]),
+            ]);
+        }
+        self.fields(4, expected)?;
+        Ok([
+            self.f32(expected)?,
+            self.f32(expected)?,
+            self.f32(expected)?,
+            self.f32(expected)?,
+        ])
+    }
+
+    /// Two points in `[[ax, ay], [bx, by]]`, matching the canonical fixarray layout in one slice
+    /// check.
+    #[inline]
+    pub(crate) fn segment_f32s(&mut self) -> Result<[[f32; 2]; 2], DecodeError> {
+        if let Some((
+            &[
+                FIXARRAY_2,
+                FIXARRAY_2,
+                F32_MARKER,
+                ax0,
+                ax1,
+                ax2,
+                ax3,
+                F32_MARKER,
+                ay0,
+                ay1,
+                ay2,
+                ay3,
+                FIXARRAY_2,
+                F32_MARKER,
+                bx0,
+                bx1,
+                bx2,
+                bx3,
+                F32_MARKER,
+                by0,
+                by1,
+                by2,
+                by3,
+            ],
+            rest,
+        )) = self.bytes.split_first_chunk::<23>()
+        {
+            self.bytes = rest;
+            return Ok([
+                [
+                    canonical_f32([ax0, ax1, ax2, ax3]),
+                    canonical_f32([ay0, ay1, ay2, ay3]),
+                ],
+                [
+                    canonical_f32([bx0, bx1, bx2, bx3]),
+                    canonical_f32([by0, by1, by2, by3]),
+                ],
+            ]);
+        }
+        self.fields(2, "points: an array of 2 for a segment, 3 for a triangle")?;
+        let point = "a point: an array of 2 f32s";
+        Ok([self.point_f32s(point)?, self.point_f32s(point)?])
     }
 
     pub(crate) fn bool(&mut self, expected: &'static str) -> Result<bool, DecodeError> {
@@ -148,6 +329,21 @@ impl<'a> Reader<'a> {
         Ok(taken)
     }
 
+    /// Takes `N` payload bytes from `rest` (the slice after a marker at `at`) and advances
+    /// `self.bytes` past them.
+    fn take_be_after<const N: usize>(
+        &mut self,
+        rest: &'a [u8],
+        expected: &'static str,
+        at: usize,
+    ) -> Result<[u8; N], DecodeError> {
+        let Some((&bytes, tail)) = rest.split_first_chunk::<N>() else {
+            return Err(malformed(expected, at));
+        };
+        self.bytes = tail;
+        Ok(bytes)
+    }
+
     /// Runs an `rmp` read on the bytes left, and moves past what it read if it succeeds.
     fn rmp<T, E>(
         &mut self,
@@ -159,6 +355,13 @@ impl<'a> Reader<'a> {
         self.bytes = bytes.remaining_slice();
         Ok(value)
     }
+}
+
+/// Big-endian `f32` bytes with every NaN turned into the same canonical NaN.
+#[inline]
+fn canonical_f32(bytes: [u8; 4]) -> f32 {
+    let value = f32::from_be_bytes(bytes);
+    if value.is_nan() { f32::NAN } else { value }
 }
 
 #[cfg(test)]

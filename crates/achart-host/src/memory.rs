@@ -1,5 +1,4 @@
 use alloc::format;
-use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::{Plugin, PluginError};
@@ -57,14 +56,27 @@ pub fn copy_in(plugin: &mut dyn Plugin, bytes: &[u8]) -> Result<Region, PluginEr
 /// [`PluginError::OutOfBounds`] if the region isn't inside plugin memory, or any error from
 /// calling `free`. An empty region holds no bytes, so its pointer isn't checked.
 pub fn copy_out(plugin: &mut dyn Plugin, region: Region) -> Result<Vec<u8>, PluginError> {
+    let mut bytes = Vec::new();
+    copy_out_into(plugin, region, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Copies a buffer the plugin returned into `bytes`, reusing its allocation, then frees the
+/// plugin buffer with `free(ptr, len)`.
+pub(crate) fn copy_out_into(
+    plugin: &mut dyn Plugin,
+    region: Region,
+    bytes: &mut Vec<u8>,
+) -> Result<(), PluginError> {
     check_inside_memory(plugin, region)?;
-    let mut bytes = vec![0; region.len as usize];
+    bytes.clear();
+    bytes.resize(region.len as usize, 0);
     // A backend may refuse even an empty read at a pointer past the end of memory.
     if !bytes.is_empty() {
-        plugin.read(region.ptr, &mut bytes)?;
+        plugin.read(region.ptr, bytes)?;
     }
     plugin.call("free", &[u64::from(region.ptr), u64::from(region.len)])?;
-    Ok(bytes)
+    Ok(())
 }
 
 /// Reads the region's last byte, so a plugin claiming 4 GiB can't make [`copy_out`] allocate

@@ -104,14 +104,16 @@ pub struct F64Column<'a> {
 
 impl<'a> F64Column<'a> {
     /// The value of `row`, NaN if the row has none, or `None` past the last row.
+    #[inline]
     #[must_use]
     pub fn get(self, row: usize) -> Option<f64> {
         let value = *self.values.get(row)?;
-        Some(if self.column.is_valid(row) {
-            value
-        } else {
-            f64::NAN
-        })
+        let valid = self
+            .column
+            .validity
+            .as_ref()
+            .is_none_or(|bitmap| bitmap.get(row) == Some(true));
+        Some(if valid { value } else { f64::NAN })
     }
 
     /// The values in row order, NaN where a row has none.

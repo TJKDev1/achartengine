@@ -80,19 +80,51 @@ impl Iterator for PixelColumns<'_> {
         let first = counted(self.sessions, *self.rest.first()?);
         // Searching for the column's end instead of testing each row keeps the cost per column
         // instead of per row: a million rows in 2,000 columns take 2,000 searches.
-        let column = first.div_euclid(self.column_nanos);
-        let next_column = column.saturating_add(1).saturating_mul(self.column_nanos);
+        let next_column = next_column_start(first, self.column_nanos);
+        let len = match self.sessions {
+            None => match i64::try_from(next_column) {
+                Ok(limit) => galloping_partition_point(self.rest, |time| time.0 < limit).max(1),
+                Err(_) => self.rest.len(),
+            },
+            Some(sessions) => self
+                .rest
+                .partition_point(|&time| sessions.session_nanos(time) < next_column)
+                .max(1),
+        };
         // A column holds at least its first row. Moving on through `rest` by slicing, not by
         // adding to a row number, means the loop always ends.
-        let len = self
-            .rest
-            .partition_point(|&time| counted(self.sessions, time) < next_column)
-            .max(1);
         self.rest = self.rest.get(len..).unwrap_or_default();
         let start = self.first_row;
         self.first_row = start.saturating_add(len);
         Some(start..self.first_row)
     }
+}
+
+/// Start of the pixel column after the one holding `first`, using 64-bit division when both
+/// values fit in an `i64`.
+fn next_column_start(first: i128, column_nanos: i128) -> i128 {
+    let column = match (i64::try_from(first), i64::try_from(column_nanos)) {
+        (Ok(first), Ok(step)) => i128::from(first.div_euclid(step)),
+        (Err(_), _) | (_, Err(_)) => first.div_euclid(column_nanos),
+    };
+    column.saturating_add(1).saturating_mul(column_nanos)
+}
+
+/// First index in `slice` where `pred` returns `false`, galloping from the front so narrow
+/// columns stay in L1 cache instead of jumping across the rest of the dataset.
+fn galloping_partition_point<T>(slice: &[T], pred: impl Fn(&T) -> bool) -> usize {
+    let mut lo = 0_usize;
+    let mut hi = 1_usize;
+    while let Some(item) = slice.get(hi)
+        && pred(item)
+    {
+        lo = hi + 1;
+        hi = lo.saturating_mul(2);
+    }
+    let end = hi.min(slice.len());
+    lo + slice
+        .get(lo..end)
+        .map_or(0, |window| window.partition_point(&pred))
 }
 
 /// The time columns count for `time`: the time itself, or its session time on a session-time
@@ -157,8 +189,12 @@ impl Extremes {
 
     /// The rows kept, ascending and each once: between one and four of them.
     pub fn rows(&self) -> impl Iterator<Item = usize> + use<> {
-        let mut rows = [self.first, self.low.0, self.high.0, self.last];
-        rows.sort_unstable();
+        let rows = [
+            self.first,
+            self.low.0.min(self.high.0),
+            self.low.0.max(self.high.0),
+            self.last,
+        ];
         let mut previous = None;
         rows.into_iter()
             .filter(move |&row| previous.replace(row) != Some(row))
@@ -335,5 +371,56 @@ mod tests {
             }
             assert_eq!(extremes.rows().collect::<Vec<_>>(), expected, "{case}");
         }
+    }
+
+    #[test]
+    fn galloping_partition_point_matches_slice_and_stays_logarithmic() {
+        use core::cell::Cell;
+
+        let small: Vec<usize> = (0..20).collect();
+        for split in 0..=20 {
+            assert_eq!(
+                super::galloping_partition_point(&small, |&x| x < split),
+                split,
+                "split at {split}"
+            );
+        }
+        assert_eq!(
+            super::galloping_partition_point::<usize>(&[], |_| true),
+            0,
+            "empty slice"
+        );
+        let large: Vec<usize> = (0..10_000).collect();
+        for (split, max_calls) in [(4_usize, 4_usize), (50, 13)] {
+            let calls = Cell::new(0_usize);
+            let found = super::galloping_partition_point(&large, |&x| {
+                calls.set(calls.get() + 1);
+                x < split
+            });
+            assert_eq!(found, split, "found exact split {split} in 10,000 elements");
+            assert!(
+                calls.get() <= max_calls,
+                "split {split}: expected at most {max_calls} calls, made {}",
+                calls.get()
+            );
+        }
+    }
+
+    #[test]
+    fn pixel_columns_handles_wide_i128_spans_and_near_i64_max() {
+        // Domain wider than i64::MAX gives column_nanos > i64::MAX on a 1-pixel scale.
+        let wide = scale(i64::MIN, i64::MAX, 0.0, 1.0);
+        assert_eq!(
+            groups(&[i64::MIN, -1, 0, i64::MAX], 0..4, &wide),
+            [(0, 2), (2, 4)],
+            "column_nanos > i64::MAX splits at epoch and puts all positive times in one column"
+        );
+        // Near i64::MAX, the next column boundary overflows i64::MAX so remaining rows stay together.
+        let near_max = scale(i64::MAX - 100, i64::MAX, 0.0, 10.0);
+        assert_eq!(
+            groups(&[i64::MAX - 5, i64::MAX], 0..2, &near_max),
+            [(0, 2)],
+            "next column past i64::MAX collects the remaining rows"
+        );
     }
 }

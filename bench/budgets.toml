@@ -29,8 +29,6 @@ what = "A pan or zoom frame of the plugin standard chart, 100,000 rows in view"
 milliseconds = 8.0
 checked_by = "benchmark"
 benchmarks = ["frame/plugin/pan/100000", "frame/plugin/zoom/100000"]
-# Missed while the candle plugin's Draw takes twice the native one's time.
-missed = 452
 
 [[budget]]
 what = "A pan or zoom frame of the standard chart, 1,000,000 rows in view"
