@@ -10,6 +10,9 @@ pre-commit:
     - name: prose
       glob: "*.{md,rs}"
       run: bash scripts/check-prose.sh {staged_files}
+    - name: changelog
+      glob: "{CHANGELOG.md,changelog.d/**}"
+      run: bash scripts/changelog.sh check
 
 commit-msg:
   jobs:
@@ -25,7 +28,7 @@ pre-push:
   jobs:
     - name: clippy
       run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      exclude: &docs ["*.md", "docs/**", "LICENSE*"]
+      exclude: &docs ["*.md", "docs/**", "changelog.d/**", "LICENSE*"]
     - name: test
       run: cargo test --workspace --all-features --locked
       exclude: *docs

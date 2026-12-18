@@ -55,6 +55,7 @@ jobs:
           tool: typos,taplo,zizmor
       - run: typos
       - run: bash scripts/check-prose.sh
+      - run: bash scripts/changelog.sh check
       - run: taplo fmt --check
       - run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - run: zizmor --offline --format github .github/workflows

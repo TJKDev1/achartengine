@@ -12,7 +12,10 @@ changing architecture, and update it (or add an ADR in `docs/adr/`) when a decis
 - Docs: `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
 - Dependencies: `cargo deny check` and `cargo shear`
 - Hygiene: `typos`, `taplo fmt --check`, `zizmor .github/workflows` (actions are pinned to SHAs)
-- Public API: `bash scripts/public-api.sh` rewrites each library's `public-api.txt` in `crates/` and `plugins/`; commit the diff
+- Public API: `bash scripts/public-api.sh [crate...]` rewrites `public-api.txt` for the named
+  crates (or all published libraries in `crates/` and `plugins/` with no args); commit the diff
+- Changelog: `bash scripts/changelog.sh check` validates `changelog.d/` fragments and `assemble`
+  folds them into `CHANGELOG.md` (see `changelog.d/README.md`)
 - Prose: `bash scripts/check-prose.sh` (padding words in docs, comments and commit messages)
 - Docs site: `bash scripts/check-book.sh` builds `docs/` with mdBook and checks its links
 - Mutation tests: CI runs them on every PR. Run `cargo mutants --in-diff <(git diff HEAD)`
@@ -50,7 +53,8 @@ files changed. Fix what it reports; never silence it.
 
 ## Workflow
 
-- Conventional Commits (`feat(core): ...`); a hook checks them.
+- Conventional Commits (`feat(core): ...`); a hook checks them. Put user-facing changelog
+  entries in `changelog.d/<slug>.<section>.md` rather than editing `CHANGELOG.md` directly.
 - Every change goes through a PR: `main` requires CI's `required` job (ADR 0069). Turn on
   auto-merge with `gh pr merge --auto --squash` and move on; don't poll CI with sleep loops.
   A docs-only change skips the Rust jobs. Larger changes (new crate or dependency, ABI/public
