@@ -8,7 +8,9 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry};
+use super::{
+    InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,
+};
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{Grants, HostServices, Limits, Logs, NodeLink, Plugin, Runtime};
@@ -394,5 +396,95 @@ fn check_entry_lists_every_value_that_doesnt_fit() {
         "the setting `colour` sets how the node looks, which a catalog may not; the setting \
          `region` isn't in the schema; the setting `symbol` must be a str; the \
          setting `minutes` must be from 1 to 1440"
+    );
+}
+
+const STYLED_INPUTS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+    StaticGroup::inputs(
+        "Market",
+        &[
+            StaticField::text("symbol", "Symbol", "BTCUSDT"),
+            StaticField::colour("tint", "Tint", "{plugin/acme.exchange/tint}"),
+            StaticField::line_style_token("dash", "Dash", "{plugin/acme.exchange/dash}"),
+        ],
+    ),
+    StaticGroup::style(
+        "Style",
+        &[StaticField::colour(
+            "style_tint",
+            "Style tint",
+            "{plugin/acme.exchange/style_tint}",
+        )],
+    ),
+]);
+
+#[test]
+fn check_entry_for_accepts_own_plugin_tokens() {
+    let schema = STYLED_INPUTS.to_schema();
+    let own_entry = entry(
+        Settings::new()
+            .with("symbol", "ETHUSDT")
+            .with("tint", "{plugin/acme.exchange/alt}"),
+        vec![Timeframe {
+            count: 5,
+            unit: TimeUnit::Minutes,
+            settings: Settings::new().with("dash", "{plugin/acme.exchange/dash2}"),
+        }],
+    );
+    assert_eq!(
+        check_entry_for(&schema, &own_entry, Some("acme.exchange")),
+        Ok(()),
+        "entry and timeframe own-plugin tokens pass"
+    );
+    assert_eq!(
+        check_entry(&schema, &own_entry),
+        Err(InvalidEntry {
+            invalid: vec![
+                InvalidValue {
+                    name: "tint".into(),
+                    problem: ValueProblem::Invalid(Problem::NotAColour),
+                },
+                InvalidValue {
+                    name: "dash".into(),
+                    problem: ValueProblem::Invalid(Problem::NotALineStyle),
+                },
+            ],
+        }),
+        "check_entry without plugin id refuses plugin tokens"
+    );
+}
+
+#[test]
+fn check_entry_for_refuses_foreign_plugin_tokens_and_style_fields() {
+    let schema = STYLED_INPUTS.to_schema();
+    let foreign_entry = entry(
+        Settings::new()
+            .with("tint", "{plugin/other.plug/alt}")
+            .with("style_tint", "{plugin/acme.exchange/style_tint}"),
+        vec![Timeframe {
+            count: 1,
+            unit: TimeUnit::Minutes,
+            settings: Settings::new().with("dash", "{plugin/other.plug/dash}"),
+        }],
+    );
+    assert_eq!(
+        check_entry_for(&schema, &foreign_entry, Some("acme.exchange")),
+        Err(InvalidEntry {
+            invalid: vec![
+                InvalidValue {
+                    name: "style_tint".into(),
+                    problem: ValueProblem::NotAnInput,
+                },
+                InvalidValue {
+                    name: "tint".into(),
+                    problem: ValueProblem::Invalid(Problem::NotAColour),
+                },
+                InvalidValue {
+                    name: "dash".into(),
+                    problem: ValueProblem::Invalid(Problem::NotALineStyle),
+                },
+            ],
+        }),
+        "foreign plugin tokens fail validation and style fields are still NotAnInput"
     );
 }

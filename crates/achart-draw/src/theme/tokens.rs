@@ -330,8 +330,15 @@ impl ColorToken {
 
     /// The token called `name`, if there is one.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|token| token.name() == name)
+    pub const fn from_name(name: &str) -> Option<Self> {
+        let mut tokens: &[Self] = &Self::ALL;
+        while let [token, rest @ ..] = tokens {
+            if same_bytes(token.name().as_bytes(), name.as_bytes()) {
+                return Some(*token);
+            }
+            tokens = rest;
+        }
+        None
     }
 
     /// The surface on step `step` of the ladder: the background on step 0, then
@@ -473,8 +480,15 @@ impl LengthToken {
 
     /// The token called `name`, if there is one.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|token| token.name() == name)
+    pub const fn from_name(name: &str) -> Option<Self> {
+        let mut tokens: &[Self] = &Self::ALL;
+        while let [token, rest @ ..] = tokens {
+            if same_bytes(token.name().as_bytes(), name.as_bytes()) {
+                return Some(*token);
+            }
+            tokens = rest;
+        }
+        None
     }
 }
 
@@ -508,8 +522,15 @@ impl MotionToken {
 
     /// The token called `name`, if there is one.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|token| token.name() == name)
+    pub const fn from_name(name: &str) -> Option<Self> {
+        let mut tokens: &[Self] = &Self::ALL;
+        while let [token, rest @ ..] = tokens {
+            if same_bytes(token.name().as_bytes(), name.as_bytes()) {
+                return Some(*token);
+            }
+            tokens = rest;
+        }
+        None
     }
 }
 
@@ -799,3 +820,18 @@ const OLD_NAMES: [(&str, Token); 4] = [
     ("size.text-small", Token::Length(LengthToken::TextXs)),
     ("size.text-large", Token::Length(LengthToken::TextXl)),
 ];
+
+/// Whether two byte slices hold the same bytes, in `const`.
+pub(super) const fn same_bytes(mut left: &[u8], mut right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    while let ([a, rest_left @ ..], [b, rest_right @ ..]) = (left, right) {
+        if *a != *b {
+            return false;
+        }
+        left = rest_left;
+        right = rest_right;
+    }
+    true
+}

@@ -413,7 +413,7 @@ fn check_add_step(
             StepRejection::NotContained,
         );
     }
-    let validated = match validate_add_inputs(&plugin.schema, inputs) {
+    let validated = match validate_add_inputs(&plugin.schema, inputs, &plugin.id) {
         Ok(filled) => filled,
         Err(rejection) => return rejected(id, original, format!("Add {}", plugin.name), rejection),
     };
@@ -434,6 +434,7 @@ fn check_add_step(
 fn validate_add_inputs(
     schema: &SettingsSchema,
     inputs: &Settings,
+    plugin_id: &str,
 ) -> Result<Settings, StepRejection> {
     let input_fields: Vec<&Field> = schema
         .groups
@@ -452,7 +453,7 @@ fn validate_add_inputs(
             filled = filled.with(field.name.as_str(), field.default_value());
         }
         field
-            .check(filled.get(&field.name))
+            .check_for(filled.get(&field.name), Some(plugin_id))
             .ok()
             .ok_or(StepRejection::InvalidInputs)?;
     }
@@ -517,7 +518,7 @@ fn validate_set_on_node(
     if group_role != GroupRole::Inputs {
         return Err((label_title, StepRejection::NotAnInputField));
     }
-    if field.check(Some(value)).is_err() {
+    if field.check_for(Some(value), Some(&plugin.id)).is_err() {
         return Err((label_title, StepRejection::InvalidValue));
     }
     if !set_value_fits_cap(step) {

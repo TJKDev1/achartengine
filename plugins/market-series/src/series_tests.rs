@@ -6,7 +6,7 @@ use achart_core::Timestamp;
 use achart_core::settings::Settings;
 use achart_core::{Column, ColumnSpec, ColumnType, ColumnValues, Dataset, Schema, StrValues};
 use achart_draw::theme::ColorToken;
-use achart_draw::{Command, Rect};
+use achart_draw::{Color, Command, Paint, Rect};
 use achart_series::{Bound, LegendValue, RowShape, Series, SeriesError};
 use achart_view::{
     AxisFit, FitColumn, Frame, LinearScale, Session, SessionScale, Sessions, Shape, Span, XScale,
@@ -17,8 +17,8 @@ use alloc::vec::Vec;
 
 use crate::test_support::{bars, price_scale, time_scale};
 use crate::{
-    CandleStyle, Candles, MarkerStyle, Markers, OhlcBars, OhlcStyle, ProfileStyle, VolumeProfile,
-    candles, markers, ohlc_bars, volume_profile,
+    CandleColors, CandleStyle, Candles, MarkerStyle, Markers, OhlcBars, OhlcStyle, ProfileStyle,
+    VolumeProfile, candles, markers, ohlc_bars, volume_profile,
 };
 
 /// Times 0 to 10 across 100 pixels and prices 0 to 100 across 100 pixels, so the bar at time
@@ -93,7 +93,9 @@ fn every_schema_keeps_the_rules_a_plugins_schema_keeps() {
             .with("labels", false)
             .with("size", 8.0)
             .with("gap", 4.0)
-            .with("text_size", 12.0),
+            .with("text_size", 12.0)
+            .with("above", "{color.down}")
+            .with("below", "{color.up}"),
         "the markers' defaults are MarkerStyle's, without labels"
     );
     assert_eq!(
@@ -101,8 +103,29 @@ fn every_schema_keeps_the_rules_a_plugins_schema_keeps() {
         Settings::new()
             .with("row_fraction", 0.8)
             .with("width_fraction", 0.25)
-            .with("side", "right"),
+            .with("side", "right")
+            .with("color", "{color.neutral-fill}"),
         "the volume profile's defaults"
+    );
+    assert_eq!(
+        Candles.settings().defaults(),
+        Settings::new()
+            .with("body_fraction", 0.7)
+            .with("up_body", "{color.candle-up-body}")
+            .with("up_border", "{color.candle-up-border}")
+            .with("up_wick", "{color.candle-up-wick}")
+            .with("down_body", "{color.candle-down-body}")
+            .with("down_border", "{color.candle-down-border}")
+            .with("down_wick", "{color.candle-down-wick}"),
+        "the candles' defaults"
+    );
+    assert_eq!(
+        OhlcBars.settings().defaults(),
+        Settings::new()
+            .with("tick_fraction", 0.7)
+            .with("up", "{color.up}")
+            .with("down", "{color.down}"),
+        "the OHLC bars' defaults"
     );
 }
 
@@ -177,14 +200,12 @@ fn markers_and_profiles_bind_two_inputs() {
 fn bars_draw_what_their_functions_draw_with_a_shape_per_bar() {
     let data = three_bars();
     let frame = frame();
-    let settings = Settings::new()
-        .with("body_fraction", 0.5)
-        .with("tick_fraction", 0.6);
+    let candle_settings = Candles.settings().defaults().with("body_fraction", 0.5);
     let candle_style = CandleStyle {
         body_fraction: 0.5,
         ..CandleStyle::default()
     };
-    let drawn = Candles.draw(&settings, &[&data], &frame).unwrap();
+    let drawn = Candles.draw(&candle_settings, &[&data], &frame).unwrap();
     assert_eq!(
         Ok(drawn.commands),
         candles(&data, &frame.x, &frame.y, candle_style),
@@ -199,11 +220,12 @@ fn bars_draw_what_their_functions_draw_with_a_shape_per_bar() {
         ],
         "a candle's shape runs from its high to its low, as wide as its body"
     );
+    let ohlc_settings = OhlcBars.settings().defaults().with("tick_fraction", 0.6);
     let ohlc_style = OhlcStyle {
         tick_fraction: 0.6,
         ..OhlcStyle::default()
     };
-    let drawn = OhlcBars.draw(&settings, &[&data], &frame).unwrap();
+    let drawn = OhlcBars.draw(&ohlc_settings, &[&data], &frame).unwrap();
     assert_eq!(
         Ok(drawn.commands),
         ohlc_bars(&data, &frame.x, &frame.y, ohlc_style),
@@ -255,7 +277,9 @@ fn events() -> Dataset {
 #[test]
 fn markers_draw_what_their_function_draws_with_a_shape_per_marker() {
     let (events, data, frame) = (events(), three_bars(), frame());
-    let settings = Settings::new()
+    let settings = Markers
+        .settings()
+        .defaults()
         .with("labels", true)
         .with("size", 6.0)
         .with("gap", 2.0)
@@ -557,7 +581,6 @@ fn wide_bars() -> Dataset {
 #[test]
 fn every_series_draws_the_same_from_only_the_columns_it_binds() {
     let (bars, events, profile) = (wide_bars(), with_noise(&events()), with_noise(&profile()));
-    let line = Settings::new().with("column", "close").with("base", 20.0);
     let histogram = |column: &str, colors: &str| {
         achart_series::Histogram
             .settings()
@@ -566,9 +589,24 @@ fn every_series_draws_the_same_from_only_the_columns_it_binds() {
             .with("colors", colors)
     };
     let on_bars: [(&dyn Series, Settings, &str); 9] = [
-        (&achart_series::Line, line.clone(), "line"),
-        (&achart_series::Area, line.clone(), "area"),
-        (&achart_series::Baseline, line, "baseline"),
+        (
+            &achart_series::Line,
+            achart_series::Line.settings().defaults(),
+            "line",
+        ),
+        (
+            &achart_series::Area,
+            achart_series::Area.settings().defaults().with("base", 20.0),
+            "area",
+        ),
+        (
+            &achart_series::Baseline,
+            achart_series::Baseline
+                .settings()
+                .defaults()
+                .with("base", 20.0),
+            "baseline",
+        ),
         (&achart_series::Histogram, histogram("volume", "one"), "one"),
         (
             &achart_series::Histogram,
@@ -649,5 +687,113 @@ fn assert_reads_only_bound_columns(
         series.draw(settings, &fed, &frame),
         Ok(full),
         "{name}: the bound columns are all it reads"
+    );
+}
+
+#[test]
+fn candles_and_ohlc_bars_apply_colour_overrides() {
+    let (bars, frame) = (three_bars(), frame());
+    let hex = Paint::Color(Color::rgb(0xaa, 0xbb, 0xcc));
+    let oklch = Paint::Color(Color::parse("oklch(0.6 0.15 240)").unwrap());
+
+    let candle_settings = Candles
+        .settings()
+        .defaults()
+        .with("up_body", "#aabbcc")
+        .with("up_border", "oklch(0.6 0.15 240)")
+        .with("up_wick", "{color.series-1}")
+        .with("down_body", "{color.series-2}")
+        .with("down_border", "{color.series-3}")
+        .with("down_wick", "{color.series-4}");
+    let candle_style = CandleStyle {
+        up: CandleColors {
+            body: hex,
+            border: oklch,
+            wick: ColorToken::Series1.into(),
+        },
+        down: CandleColors {
+            body: ColorToken::Series2.into(),
+            border: ColorToken::Series3.into(),
+            wick: ColorToken::Series4.into(),
+        },
+        ..CandleStyle::default()
+    };
+    assert_eq!(
+        Candles
+            .draw(&candle_settings, &[&bars], &frame)
+            .map(|drawn| drawn.commands),
+        candles(&bars, &frame.x, &frame.y, candle_style),
+        "candles colours"
+    );
+
+    let ohlc_settings = OhlcBars
+        .settings()
+        .defaults()
+        .with("up", "#aabbcc")
+        .with("down", "{color.series-5}");
+    assert_eq!(
+        OhlcBars
+            .draw(&ohlc_settings, &[&bars], &frame)
+            .map(|drawn| drawn.commands),
+        ohlc_bars(
+            &bars,
+            &frame.x,
+            &frame.y,
+            OhlcStyle {
+                up: hex,
+                down: ColorToken::Series5.into(),
+                ..OhlcStyle::default()
+            }
+        ),
+        "OHLC colours"
+    );
+}
+
+#[test]
+fn markers_and_profile_apply_colour_overrides() {
+    let (bars, events, profile, frame) = (three_bars(), events(), profile(), frame());
+    let hex = Paint::Color(Color::rgb(0xaa, 0xbb, 0xcc));
+    let oklch = Paint::Color(Color::parse("oklch(0.6 0.15 240)").unwrap());
+
+    let marker_settings = Markers
+        .settings()
+        .defaults()
+        .with("labels", true)
+        .with("above", "oklch(0.6 0.15 240)")
+        .with("below", "{color.series-6}");
+    assert_eq!(
+        Markers
+            .draw(&marker_settings, &[&events, &bars], &frame)
+            .map(|drawn| drawn.commands),
+        markers(
+            &events,
+            &bars,
+            &frame.x,
+            &frame.y,
+            MarkerStyle {
+                above: oklch,
+                below: ColorToken::Series6.into(),
+                ..MarkerStyle::default()
+            }
+        ),
+        "marker colours"
+    );
+
+    let profile_settings = VolumeProfile.settings().defaults().with("color", "#aabbcc");
+    let volume = LinearScale::new(Span::new(0.0, 100.0), Span::new(100.0, 75.0)).unwrap();
+    assert_eq!(
+        VolumeProfile
+            .draw(&profile_settings, &[&bars, &profile], &frame)
+            .map(|drawn| drawn.commands),
+        volume_profile(
+            &profile,
+            &frame.y,
+            &volume,
+            ProfileStyle {
+                color: hex,
+                ..ProfileStyle::default()
+            }
+        ),
+        "profile colour"
     );
 }

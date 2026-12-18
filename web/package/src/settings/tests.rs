@@ -1,4 +1,4 @@
-use achart_core::settings::{LineStyle, StaticFieldKind};
+use achart_core::settings::StaticFieldKind;
 use achart_core::{Setting, Settings};
 
 use super::{setting_of, settings_for, what_it_takes};
@@ -187,9 +187,7 @@ fn the_string_kinds_take_a_string() {
             options: &[],
         },
         StaticFieldKind::Colour { default: "#000" },
-        StaticFieldKind::LineStyle {
-            default: LineStyle::Solid,
-        },
+        StaticFieldKind::LineStyle { default: "solid" },
         StaticFieldKind::Column {
             default: "",
             types: &[],

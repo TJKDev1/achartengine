@@ -4,8 +4,8 @@
 use achart_abi::settings_schema::check_static;
 use achart_core::settings::Settings;
 use achart_core::{ColumnSpec, ColumnType, Dataset, Schema, SchemaMismatch, Timestamp};
-use achart_draw::theme::ColorToken;
-use achart_draw::{Paint, Point, Rect};
+use achart_draw::theme::{ColorToken, DashToken};
+use achart_draw::{Color, Dash, Paint, Point, Rect, Stroke};
 use achart_view::{
     AxisFit, FitColumn, Frame, Session, SessionScale, Sessions, Shape, Span, XScale, YScale,
 };
@@ -86,19 +86,47 @@ fn every_schema_keeps_the_rules_a_plugins_schema_keeps() {
             .with("column", "volume")
             .with("base", 0.0)
             .with("bar_fraction", 0.7)
-            .with("colors", "one"),
+            .with("colors", "one")
+            .with("color", "{color.neutral}")
+            .with("above", "{color.up}")
+            .with("below", "{color.down}")
+            .with("up", "{color.volume-up}")
+            .with("down", "{color.volume-down}"),
         "the histogram's defaults"
     );
     assert_eq!(
         Area.settings().defaults(),
-        Settings::new().with("column", "close").with("base", 0.0),
+        Settings::new()
+            .with("column", "close")
+            .with("base", 0.0)
+            .with("color", "{color.line}")
+            .with("line_style", "{dash.series-1}")
+            .with("fill", "{color.area-fill}"),
         "the area's defaults"
+    );
+    assert_eq!(
+        Line.settings().defaults(),
+        Settings::new()
+            .with("column", "close")
+            .with("color", "{color.line}")
+            .with("line_style", "{dash.series-1}"),
+        "the line's defaults"
+    );
+    assert_eq!(
+        Baseline.settings().defaults(),
+        Settings::new()
+            .with("column", "close")
+            .with("base", 0.0)
+            .with("color", "{color.neutral}")
+            .with("line_style", "solid")
+            .with("above", "{color.up-fill}")
+            .with("below", "{color.down-fill}"),
+        "the baseline's defaults"
     );
 }
 
 #[test]
 fn line_series_bind_their_column() {
-    let settings = Settings::new().with("column", "sma").with("base", 50.0);
     let bound = |columns: &[&str], include: &[f64], paint: Paint| Bound {
         inputs: vec![schema(columns)],
         fit: fit(&["sma"], include),
@@ -106,17 +134,29 @@ fn line_series_bind_their_column() {
     };
     let line_paint = ColorToken::Line.into();
     assert_eq!(
-        Line.bind(&settings),
+        Line.bind(&Line.settings().defaults().with("column", "sma")),
         Ok(bound(&["sma"], &[], line_paint)),
         "line"
     );
     assert_eq!(
-        Area.bind(&settings),
+        Area.bind(
+            &Area
+                .settings()
+                .defaults()
+                .with("column", "sma")
+                .with("base", 50.0)
+        ),
         Ok(bound(&["sma"], &[50.0], line_paint)),
         "area"
     );
     assert_eq!(
-        Baseline.bind(&settings),
+        Baseline.bind(
+            &Baseline
+                .settings()
+                .defaults()
+                .with("column", "sma")
+                .with("base", 50.0)
+        ),
         Ok(bound(&["sma"], &[50.0], ColorToken::Neutral.into())),
         "baseline"
     );
@@ -166,10 +206,9 @@ fn series_draw_what_their_functions_draw() {
     let data = closes(&[10.0, 30.0, 20.0, 40.0]);
     let frame = frame();
     let (x, y) = (&frame.x, &frame.y);
-    let settings = Settings::new().with("column", "close").with("base", 25.0);
     let commands = |drawn: Result<Drawn, SeriesError>| drawn.map(|drawn| drawn.commands);
     assert_eq!(
-        commands(Line.draw(&settings, &[&data], &frame)),
+        commands(Line.draw(&Line.settings().defaults(), &[&data], &frame)),
         line(&data, "close", x, y, Line::STROKE),
         "line"
     );
@@ -178,7 +217,11 @@ fn series_draw_what_their_functions_draw() {
         ..AreaStyle::default()
     };
     assert_eq!(
-        commands(Area.draw(&settings, &[&data], &frame)),
+        commands(Area.draw(
+            &Area.settings().defaults().with("base", 25.0),
+            &[&data],
+            &frame
+        )),
         area(&data, "close", x, y, area_style),
         "area"
     );
@@ -187,12 +230,19 @@ fn series_draw_what_their_functions_draw() {
         ..BaselineStyle::default()
     };
     assert_eq!(
-        commands(Baseline.draw(&settings, &[&data], &frame)),
+        commands(Baseline.draw(
+            &Baseline.settings().defaults().with("base", 25.0),
+            &[&data],
+            &frame
+        )),
         baseline(&data, "close", x, y, baseline_style),
         "baseline"
     );
-    let by_bar = settings
-        .clone()
+    let by_bar = Histogram
+        .settings()
+        .defaults()
+        .with("column", "close")
+        .with("base", 25.0)
         .with("bar_fraction", 0.5)
         .with("colors", "by-bar");
     let histogram_style = HistogramStyle {
@@ -208,6 +258,180 @@ fn series_draw_what_their_functions_draw() {
         histogram(&data, "close", x, y, histogram_style),
         "histogram"
     );
+}
+
+#[test]
+fn line_applies_colour_and_line_style_overrides() {
+    let data = closes(&[10.0, 30.0, 20.0, 40.0]);
+    let frame = frame();
+    let hex = Paint::Color(Color::rgb(0x11, 0x22, 0x33));
+    let settings = Line
+        .settings()
+        .defaults()
+        .with("color", "#112233")
+        .with("line_style", "dashed");
+    assert_eq!(
+        Line.bind(&settings).unwrap().legend,
+        legend("close", hex),
+        "line legend uses colour setting"
+    );
+    assert_eq!(
+        Line.draw(&settings, &[&data], &frame)
+            .map(|drawn| drawn.commands),
+        line(
+            &data,
+            "close",
+            &frame.x,
+            &frame.y,
+            Stroke {
+                color: hex,
+                dash: Dash::DASHED,
+                ..Line::STROKE
+            }
+        ),
+        "line style override"
+    );
+}
+
+#[test]
+fn area_applies_colour_and_line_style_overrides() {
+    let data = closes(&[10.0, 30.0, 20.0, 40.0]);
+    let frame = frame();
+    let oklch = Paint::Color(Color::parse("oklch(0.6 0.15 240)").unwrap());
+    let settings = Area
+        .settings()
+        .defaults()
+        .with("color", "{color.series-2}")
+        .with("line_style", "{dash.series-2}")
+        .with("fill", "oklch(0.6 0.15 240)");
+    assert_eq!(
+        Area.bind(&settings).unwrap().legend,
+        legend("close", ColorToken::Series2.into()),
+        "area legend uses colour setting"
+    );
+    assert_eq!(
+        Area.draw(&settings, &[&data], &frame)
+            .map(|drawn| drawn.commands),
+        area(
+            &data,
+            "close",
+            &frame.x,
+            &frame.y,
+            AreaStyle {
+                line: Stroke {
+                    color: ColorToken::Series2.into(),
+                    dash: DashToken::Series2.into(),
+                    ..AreaStyle::default().line
+                },
+                fill: oklch,
+                base: 0.0,
+            }
+        ),
+        "area style override"
+    );
+}
+
+#[test]
+fn baseline_applies_colour_and_line_style_overrides() {
+    let data = closes(&[10.0, 30.0, 20.0, 40.0]);
+    let frame = frame();
+    let hex = Paint::Color(Color::rgb(0x11, 0x22, 0x33));
+    let settings = Baseline
+        .settings()
+        .defaults()
+        .with("base", 25.0)
+        .with("color", "#112233")
+        .with("line_style", "dotted")
+        .with("above", "{color.series-3}")
+        .with("below", "{color.series-4}");
+    assert_eq!(
+        Baseline.bind(&settings).unwrap().legend,
+        legend("close", hex),
+        "baseline legend uses colour setting"
+    );
+    assert_eq!(
+        Baseline
+            .draw(&settings, &[&data], &frame)
+            .map(|drawn| drawn.commands),
+        baseline(
+            &data,
+            "close",
+            &frame.x,
+            &frame.y,
+            BaselineStyle {
+                base: 25.0,
+                above: ColorToken::Series3.into(),
+                below: ColorToken::Series4.into(),
+                line: Stroke {
+                    color: hex,
+                    dash: Dash::DOTTED,
+                    ..BaselineStyle::default().line
+                },
+            }
+        ),
+        "baseline style override"
+    );
+}
+
+#[test]
+fn histogram_applies_colour_overrides_in_every_mode() {
+    let data = closes(&[10.0, 30.0, 20.0, 40.0]);
+    let frame = frame();
+    let hex = Paint::Color(Color::rgb(0x11, 0x22, 0x33));
+    let base = Histogram
+        .settings()
+        .defaults()
+        .with("column", "close")
+        .with("base", 25.0);
+    let cases = [
+        (
+            base.clone().with("colors", "one").with("color", "#112233"),
+            HistogramColors::One(hex),
+            hex,
+            "one",
+        ),
+        (
+            base.clone()
+                .with("colors", "by-sign")
+                .with("above", "#112233")
+                .with("below", "{color.series-5}"),
+            HistogramColors::BySign {
+                above: hex,
+                below: ColorToken::Series5.into(),
+            },
+            hex,
+            "by-sign",
+        ),
+        (
+            base.with("colors", "by-bar")
+                .with("up", "{color.series-6}")
+                .with("down", "#112233"),
+            HistogramColors::ByBar {
+                up: ColorToken::Series6.into(),
+                down: hex,
+            },
+            ColorToken::Series6.into(),
+            "by-bar",
+        ),
+    ];
+    for (settings, colors, legend_paint, case) in cases {
+        let style = HistogramStyle {
+            colors,
+            bar_fraction: 0.7,
+            base: 25.0,
+        };
+        assert_eq!(
+            Histogram.bind(&settings).unwrap().legend,
+            legend("close", legend_paint),
+            "histogram legend: {case}"
+        );
+        let drawn = Histogram.draw(&settings, &[&data], &frame);
+        assert_eq!(
+            drawn.map(|d| d.commands),
+            histogram(&data, "close", &frame.x, &frame.y, style),
+            "histogram draw: {case}"
+        );
+    }
 }
 
 #[test]
@@ -255,7 +479,6 @@ fn a_histogram_colours_by_its_setting() {
 #[test]
 fn each_segment_of_a_line_names_the_row_it_runs_to() {
     let data = closes(&[10.0, 30.0, f64::NAN, 20.0, 40.0]);
-    let settings = Settings::new().with("column", "close").with("base", 0.0);
     let expected = vec![
         segment(1, (10.0, 90.0), (20.0, 70.0)),
         segment(4, (40.0, 80.0), (50.0, 60.0)),
@@ -263,7 +486,9 @@ fn each_segment_of_a_line_names_the_row_it_runs_to() {
     let series: [(&dyn Series, &str); 3] =
         [(&Line, "line"), (&Area, "area"), (&Baseline, "baseline")];
     for (series, name) in series {
-        let drawn = series.draw(&settings, &[&data], &frame()).unwrap();
+        let drawn = series
+            .draw(&series.settings().defaults(), &[&data], &frame())
+            .unwrap();
         assert_eq!(drawn.shapes, expected, "{name}: the gap at row 2 breaks it");
     }
 }
@@ -288,7 +513,6 @@ fn each_histogram_bar_names_its_row() {
 
 #[test]
 fn a_missing_input_or_setting_is_an_error() {
-    let settings = Histogram.settings().defaults();
     let data = closes(&[1.0]);
     let series: [(&dyn Series, &str); 4] = [
         (&Line, "line"),
@@ -298,7 +522,7 @@ fn a_missing_input_or_setting_is_an_error() {
     ];
     for (series, name) in series {
         assert_eq!(
-            series.draw(&settings, &[], &frame()),
+            series.draw(&series.settings().defaults(), &[], &frame()),
             Err(SeriesError::MissingInput(0)),
             "{name} with no input"
         );
@@ -344,7 +568,7 @@ fn a_line_on_a_session_time_frame_leaves_out_closed_time() {
         (3, [30.0; 4]),
         (11, [40.0; 4]),
     ]);
-    let settings = Settings::new().with("column", "close");
+    let settings = Line.settings().defaults();
     let drawn = Line
         .draw(&settings, &[&data], &session_frame(sessions))
         .unwrap();
@@ -362,7 +586,7 @@ fn a_line_on_a_session_time_frame_leaves_out_closed_time() {
 #[test]
 fn a_session_time_frame_without_sessions_draws_as_a_time_frame() {
     let data = closes(&[10.0, 30.0, 20.0]);
-    let settings = Settings::new().with("column", "close");
+    let settings = Line.settings().defaults();
     let on_time = Frame {
         x: time_scale(0, 15, 0.0, 100.0),
         y: YScale::Linear(price_scale()),
@@ -381,14 +605,14 @@ fn a_session_time_frame_without_sessions_draws_as_a_time_frame() {
 fn a_missing_main_input_dataset_names_its_column() {
     let data = Dataset::new(Vec::new(), None).unwrap();
     assert_eq!(
-        Line.draw(&Settings::new().with("column", "close"), &[&data], &frame()),
+        Line.draw(&Line.settings().defaults(), &[&data], &frame()),
         Err(SeriesError::NoTimeKey)
     );
 }
 
 #[test]
 fn a_bound_checks_the_outputs_bound_to_it() {
-    let Ok(bound) = Line.bind(&Settings::new().with("column", "sma")) else {
+    let Ok(bound) = Line.bind(&Line.settings().defaults().with("column", "sma")) else {
         panic!("the line binds a column");
     };
     let mut bars = schema(&["open", "close", "sma"]);

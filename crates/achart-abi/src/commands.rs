@@ -390,11 +390,12 @@ const KEYWORD_LIMITS: TermLimits = TermLimits {
     expected_item: "a command's keyword: a str of 1 to 32 bytes",
 };
 
-const PARAMETER_LIMITS: SchemaLimits = SchemaLimits {
+const PARAMETER_LIMITS: SchemaLimits<'static> = SchemaLimits {
     style_groups: StyleGroups::Refused,
     refused_style: "a command parameter group: inputs, with no style groups",
     max_fields: MAX_PARAMETER_FIELDS,
     too_many_fields: "a command's parameters: at most 8 fields",
+    plugin: None,
 };
 
 fn read_commands(reader: &mut Reader<'_>) -> Result<Vec<Command>, DecodeError> {

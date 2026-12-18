@@ -167,7 +167,7 @@ impl Preferences {
     /// default for the rest. The result always passes [`SettingsSchema::check`].
     #[must_use]
     pub fn app(&self, schema: &SettingsSchema) -> Settings {
-        resolve(schema, &self.values.app)
+        resolve(schema, &self.values.app, None)
     }
 
     /// The settings a new node of `plugin` starts with, for the plugin's `schema`, as
@@ -175,7 +175,7 @@ impl Preferences {
     #[must_use]
     pub fn plugin(&self, plugin: &str, schema: &SettingsSchema) -> Settings {
         let saved = self.values.plugins.get(plugin);
-        resolve(schema, saved.unwrap_or(&Settings::new()))
+        resolve(schema, saved.unwrap_or(&Settings::new()), Some(plugin))
     }
 
     /// Saves `settings` as the app's settings for `schema`. It writes every field it's given,
@@ -279,7 +279,9 @@ impl Preferences {
         settings: Settings,
     ) -> Result<(), PreferencesError> {
         check_id(plugin)?;
-        schema.check(&settings).map_err(PreferencesError::Invalid)?;
+        schema
+            .check_for(&settings, Some(plugin))
+            .map_err(PreferencesError::Invalid)?;
         let mut values = self.values.clone();
         values.plugins.insert(plugin.into(), settings);
         self.save(values)
@@ -332,7 +334,7 @@ impl Preferences {
         };
         let plugin_pages = plugins.into_iter().map(|(plugin, schema)| SettingsPage {
             owner: Owner::Plugin(plugin.into()),
-            form: SettingsForm::new(schema, &self.plugin(plugin, schema), None),
+            form: SettingsForm::new_for(schema, &self.plugin(plugin, schema), None, Some(plugin)),
         });
         core::iter::once(app_page).chain(plugin_pages).collect()
     }
@@ -389,11 +391,11 @@ fn invalid(name: &str, problem: Problem) -> PreferencesError {
 /// `saved` for `schema`: each setting that fits its field, and the field's default where the
 /// setting is missing or doesn't fit, as when a newer plugin narrowed a range. Settings the
 /// schema has no field for are dropped.
-fn resolve(schema: &SettingsSchema, saved: &Settings) -> Settings {
+fn resolve(schema: &SettingsSchema, saved: &Settings, plugin: Option<&str>) -> Settings {
     schema.fields().fold(Settings::new(), |settings, field| {
         let value = saved
             .get(&field.name)
-            .filter(|value| field.check(Some(value)).is_ok())
+            .filter(|value| field.check_for(Some(value), plugin).is_ok())
             .cloned()
             .unwrap_or_else(|| field.default_value());
         settings.with(field.name.as_str(), value)

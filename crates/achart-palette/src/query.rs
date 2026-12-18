@@ -16,9 +16,7 @@ use core::fmt;
 
 use achart_abi::catalog::{Entry, Timeframe};
 use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace, Scope};
-use achart_abi::settings_schema::{
-    Field, FieldKind, GroupRole, LineStyle, SettingsSchema, colour_rgba,
-};
+use achart_abi::settings_schema::{Field, FieldKind, GroupRole, LineStyle, SettingsSchema};
 use achart_abi::{Setting, Settings, SettingsCodec};
 
 use crate::rank::{MatchScore, MatchTier, better_score, match_text};
@@ -130,12 +128,28 @@ pub fn split_words(input: &str) -> Vec<String> {
 ///
 /// Supports `on`/`off`, `true`/`false`, `yes`/`no`, `1`/`0`, and `toggle` (when `current` is
 /// `Some(Setting::Bool(_))`) for booleans, option values or labels (case-insensitive) for choices,
-/// and line-style names (case-insensitive) for line styles.
+/// and line-style names (case-insensitive) or dash tokens for line styles. Calls
+/// [`parse_setting_value_for`] with `plugin = None`.
 #[must_use]
 pub fn parse_setting_value(
     field: &Field,
     text: &str,
     current: Option<&Setting>,
+) -> Option<Setting> {
+    parse_setting_value_for(field, text, current, None)
+}
+
+/// Parses a single setting value `text` against `field`, verifying [`Field::check_for`] for
+/// `plugin`.
+///
+/// Passing `Some(plugin_id)` allows that plugin's `{plugin/<plugin>/<token>}` colour and
+/// line-style tokens; passing `None` refuses every plugin token.
+#[must_use]
+pub fn parse_setting_value_for(
+    field: &Field,
+    text: &str,
+    current: Option<&Setting>,
+    plugin: Option<&str>,
 ) -> Option<Setting> {
     let value = match &field.kind {
         FieldKind::Int { .. } => Setting::Int(text.parse::<i64>().ok()?),
@@ -147,21 +161,21 @@ pub fn parse_setting_value(
             Setting::F64(parsed)
         }
         FieldKind::Bool { .. } => Setting::Bool(parse_bool(text, current)?),
-        FieldKind::Text { .. } => Setting::Str(String::from(text)),
+        FieldKind::Text { .. } | FieldKind::Colour { .. } => Setting::Str(String::from(text)),
         FieldKind::Choice { options, .. } => {
             let matched = options.iter().find(|option| {
                 option.value.eq_ignore_ascii_case(text) || option.label.eq_ignore_ascii_case(text)
             })?;
             Setting::Str(matched.value.clone())
         }
-        FieldKind::Colour { .. } => {
-            colour_rgba(text)?;
-            Setting::Str(String::from(text))
-        }
         FieldKind::LineStyle { .. } => {
-            let lower = text.to_ascii_lowercase();
-            let style = LineStyle::from_name(&lower)?;
-            Setting::Str(String::from(style.name()))
+            if text.starts_with('{') {
+                Setting::Str(String::from(text))
+            } else {
+                let lower = text.to_ascii_lowercase();
+                let style = LineStyle::from_name(&lower)?;
+                Setting::Str(String::from(style.name()))
+            }
         }
         FieldKind::Column { .. } => {
             if text.is_empty() {
@@ -170,7 +184,7 @@ pub fn parse_setting_value(
             Setting::Str(String::from(text))
         }
     };
-    field.check(Some(&value)).ok()?;
+    field.check_for(Some(&value), plugin).ok()?;
     Some(value)
 }
 
@@ -178,12 +192,25 @@ pub fn parse_setting_value(
 ///
 /// When `scope` is [`FieldScope::InputsOnly`], only fields in [`GroupRole::Inputs`] groups are
 /// accepted and filled with defaults. Returns `None` if any token fails validation, sets a field
-/// twice, or exceeds the number of eligible fields.
+/// twice, or exceeds the number of eligible fields. Calls [`parse_schema_inputs_for`] with
+/// `plugin = None`.
 #[must_use]
 pub fn parse_schema_inputs(
     schema: &SettingsSchema,
     arg_tokens: &[String],
     scope: FieldScope,
+) -> Option<Settings> {
+    parse_schema_inputs_for(schema, arg_tokens, scope, None)
+}
+
+/// As [`parse_schema_inputs`], validating colour and line-style values and defaults against
+/// `plugin` via [`Field::check_for`].
+#[must_use]
+pub fn parse_schema_inputs_for(
+    schema: &SettingsSchema,
+    arg_tokens: &[String],
+    scope: FieldScope,
+    plugin: Option<&str>,
 ) -> Option<Settings> {
     let fields = eligible_fields(schema, scope);
     let mut values = Settings::new();
@@ -195,7 +222,7 @@ pub fn parse_schema_inputs(
             if !assigned.insert(field.name.as_str()) {
                 return None;
             }
-            let parsed = parse_setting_value(field, raw, None)?;
+            let parsed = parse_setting_value_for(field, raw, None, plugin)?;
             values = values.with(field.name.as_str(), parsed);
         } else {
             positional.push(token.as_str());
@@ -210,14 +237,14 @@ pub fn parse_schema_inputs(
         return None;
     }
     for (raw, field) in positional.into_iter().zip(remaining) {
-        let parsed = parse_setting_value(field, raw, None)?;
+        let parsed = parse_setting_value_for(field, raw, None, plugin)?;
         values = values.with(field.name.as_str(), parsed);
     }
     for field in &fields {
         if values.get(&field.name).is_none() {
             values = values.with(field.name.as_str(), field.default_value());
         }
-        field.check(values.get(&field.name)).ok()?;
+        field.check_for(values.get(&field.name), plugin).ok()?;
     }
     Some(values)
 }
@@ -225,15 +252,27 @@ pub fn parse_schema_inputs(
 /// Parses Add query arguments such as `21 new pane` or `50 200` against a plugin's schema.
 ///
 /// Recognises trailing `new pane` or `price pane` (case-insensitive) to choose the [`PanePlace`],
-/// falling back to `default_place`.
+/// falling back to `default_place`. Calls [`parse_add_inputs_for`] with `plugin = None`.
 #[must_use]
 pub fn parse_add_inputs(
     schema: &SettingsSchema,
     arg_tokens: &[String],
     default_place: PanePlace,
 ) -> Option<ParsedAdd> {
+    parse_add_inputs_for(schema, arg_tokens, default_place, None)
+}
+
+/// As [`parse_add_inputs`], validating colour and line-style inputs against `plugin` so a
+/// plugin's own `{plugin/<plugin>/<token>}` defaults and edits are accepted.
+#[must_use]
+pub fn parse_add_inputs_for(
+    schema: &SettingsSchema,
+    arg_tokens: &[String],
+    default_place: PanePlace,
+    plugin: Option<&str>,
+) -> Option<ParsedAdd> {
     let (rest, place, place_explicit) = strip_pane_suffix(arg_tokens, default_place);
-    let inputs = parse_schema_inputs(schema, rest, FieldScope::InputsOnly)?;
+    let inputs = parse_schema_inputs_for(schema, rest, FieldScope::InputsOnly, plugin)?;
     let encoded = inputs.encode().ok()?;
     if encoded.len() > MAX_ARGUMENTS_BYTES {
         return None;
@@ -298,6 +337,7 @@ pub fn find_timeframe_index(timeframes: &[Timeframe], token: &str) -> Option<usi
 ///
 /// Returns the parsed [`Setting`] if the leading words match at least one name in `candidates`
 /// (exact, prefix, or word start, case-insensitive) and the trailing token parses for `field`.
+/// Calls [`parse_setting_query_for`] with `plugin = None`.
 #[must_use]
 pub fn parse_setting_query(
     field: &Field,
@@ -305,7 +345,20 @@ pub fn parse_setting_query(
     candidates: &[&str],
     current: Option<&Setting>,
 ) -> Option<Setting> {
-    parse_setting_query_scored(field, query, candidates, current).map(|(_, value)| value)
+    parse_setting_query_for(field, query, candidates, current, None)
+}
+
+/// As [`parse_setting_query`], validating the parsed value against `plugin` via
+/// [`Field::check_for`].
+#[must_use]
+pub fn parse_setting_query_for(
+    field: &Field,
+    query: &str,
+    candidates: &[&str],
+    current: Option<&Setting>,
+    plugin: Option<&str>,
+) -> Option<Setting> {
+    parse_setting_query_scored(field, query, candidates, current, plugin).map(|(_, value)| value)
 }
 
 /// Parses a setting query `<setting name> <value>` and returns the best name-match [`MatchScore`]
@@ -315,6 +368,7 @@ pub(crate) fn parse_setting_query_scored(
     query: &str,
     candidates: &[&str],
     current: Option<&Setting>,
+    plugin: Option<&str>,
 ) -> Option<(MatchScore, Setting)> {
     let words = split_words(query);
     if words.len() < 2 {
@@ -334,7 +388,7 @@ pub(crate) fn parse_setting_query_scored(
         }
     }
     let score = best?;
-    let value = parse_setting_value(field, value_word, current)?;
+    let value = parse_setting_value_for(field, value_word, current, plugin)?;
     Some((score, value))
 }
 

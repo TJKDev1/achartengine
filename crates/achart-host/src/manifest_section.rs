@@ -42,15 +42,15 @@ pub fn read_manifest(wasm: &[u8]) -> Result<Manifest, PluginError> {
 /// `achart.settings` sections or the schema doesn't decode.
 pub fn read_settings_schema(wasm: &[u8]) -> Result<Option<SettingsSchema>, PluginError> {
     let sections = read_sections(wasm)?;
-    decode_manifest(sections.manifest)?;
+    let manifest = decode_manifest(sections.manifest)?;
     sections
         .settings
         .payload(settings_schema::SECTION)?
         .map(|payload| {
             // Every role so far may have style groups; #300 refuses them for a panel.
-            SettingsSchema::decode(payload, StyleGroups::Allowed).map_err(|error| {
-                PluginError::InvalidModule(format!("invalid settings schema: {error}"))
-            })
+            SettingsSchema::decode_for(payload, StyleGroups::Allowed, Some(&manifest.id)).map_err(
+                |error| PluginError::InvalidModule(format!("invalid settings schema: {error}")),
+            )
         })
         .transpose()
 }

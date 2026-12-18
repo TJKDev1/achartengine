@@ -33,7 +33,7 @@ use achart_core::{
 };
 use achart_host::settings_schema::{SettingsSchema, same_setting};
 use achart_host::{
-    Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve,
+    Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve_for,
 };
 
 use super::Host;
@@ -984,13 +984,14 @@ impl Host {
     fn layer_values(&self, schema: &SettingsSchema, target: &LayerTarget) -> Option<LayerValues> {
         let pending = Pending::default();
         let layer = self.read_layer(target, &pending)?;
-        let resolved = resolve(
+        let resolved = resolve_for(
             schema,
             &[Layer {
                 name: "",
                 version: layer.version,
                 values: &layer.values,
             }],
+            Some(&target.plugin),
         );
         resolved.layer(0).map(|read| read.values.clone())
     }
@@ -1031,7 +1032,8 @@ impl Host {
                 },
             })
             .collect();
-        Ok(resolve(schema, &layers))
+        let plugin = stack.first().map(|target| target.plugin.as_str());
+        Ok(resolve_for(schema, &layers, plugin))
     }
 
     /// The nodes and series of `target`'s plugin that its scope reaches.

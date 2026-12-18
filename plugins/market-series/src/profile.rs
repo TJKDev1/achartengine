@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use achart_series::rows::{f64_column, fit, input, time_keyed, to_f32};
-use achart_series::{Bound, Drawn, Series, SeriesError, ValueScale};
+use achart_series::{Bound, Drawn, Series, SeriesError, ValueScale, paint_setting};
 
 /// How a volume profile looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,7 +77,8 @@ pub fn volume_profile(
 }
 
 /// The volume profile series as a [`Series`]: [`volume_profile()`] of its second input, against
-/// the edge of the plot, in the theme's [`ColorToken::NeutralFill`].
+/// the edge of the plot, in the theme's [`ColorToken::NeutralFill`] unless overridden by
+/// settings.
 ///
 /// The main input is the bars the profile was made from, keyed by time, which the series reads
 /// nothing from but the rows; the second needs `f64` columns `low`, `high` and `volume`, and
@@ -90,6 +91,7 @@ pub fn volume_profile(
 /// - `row_fraction`: how much of its row a bar fills, 0.8 unless set.
 /// - `width_fraction`: how much of the plot's width the longest bar takes, 0.25 unless set.
 /// - `side`: `right` or `left`, the edge the bars grow from, `right` unless set.
+/// - `color`: the bar colour, `{color.neutral-fill}` unless set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct VolumeProfile;
 
@@ -101,6 +103,7 @@ impl VolumeProfile {
             StaticField::f64("row_fraction", "Row height", 0.8, 0.0..=1.0, 0.05),
             StaticField::f64("width_fraction", "Width", 0.25, 0.05..=1.0, 0.05),
             StaticField::choice("side", "Side", "right", SIDES),
+            StaticField::colour("color", "Colour", "{color.neutral-fill}").primary(),
         ],
     )]);
 }
@@ -144,8 +147,8 @@ impl Series for VolumeProfile {
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
         let style = ProfileStyle {
+            color: paint_setting(settings, "color")?,
             row_fraction: to_f32(settings.f64("row_fraction")?),
-            ..ProfileStyle::default()
         };
         let profile = input(inputs, 1)?;
         // Read every column first, so a profile without one is an error even when it draws

@@ -112,6 +112,7 @@ pub use achart_abi::panel;
 /// return, and the [`ShellCall`](shell::ShellCall)s of [`host::shell`] (ADR 0064).
 pub use achart_abi::shell;
 pub use achart_abi::{Setting, SettingError, Settings, SettingsCodec};
+pub use achart_series::{dash_setting, paint_setting};
 pub use compute::ComputePlugin;
 pub use panel_role::{Panel, PanelPlugin};
 pub use series_role::{SeriesInputs, answer_series};
@@ -215,6 +216,8 @@ pub mod settings_schema {
     /// Checks a declared schema against the rules the host applies, as the SDK's macros do at
     /// compile time.
     pub use achart_abi::settings_schema::check_static;
+    /// As [`check_static`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}`.
+    pub use achart_abi::settings_schema::check_static_for;
 }
 
 /// The services a plugin provides to other plugins and needs from them, which it declares in
@@ -448,7 +451,7 @@ pub mod __private {
         Declaration as PaletteDeclaration, check_declaration as check_palette,
     };
     pub use achart_abi::settings_schema::{
-        StyleGroups, check_plugin_settings, encode_static, static_len,
+        StyleGroups, check_plugin_settings, encode_static, encode_static_for, static_len,
     };
 }
 
@@ -559,6 +562,107 @@ macro_rules! __given {
 /// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
 ///     "Inputs",
 ///     &[Field::int("period", "Period", 0, 1..=500, 1)],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// Colour and line-style defaults may name non-host-only engine tokens, OKLCH colours, or the
+/// plugin's own `{plugin/<id>/<token>}`, while unknown, wrong-kind, host-only, and other plugins'
+/// tokens fail to compile:
+///
+/// ```
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[
+///         Field::colour("color", "Colour", "{color.series-2}"),
+///         Field::colour("own", "Own", "{plugin/example.average/accent}"),
+///         Field::colour("oklch", "OKLCH", "oklch(0.62 0.15 160)"),
+///         Field::line_style_token("line", "Line", "{dash.series-2}"),
+///     ],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[Field::colour("color", "Colour", "{color.live}")],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[Field::colour("color", "Colour", "{plugin/other.plugin/accent}")],
+/// )]);
+/// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
+/// ```
+///
+/// ```compile_fail
+/// # use achart_sdk::Settings;
+/// # use achart_sdk::core::{Context, Dataset, NodeError, Recompute, Recomputed, Schema};
+/// # use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
+/// # #[derive(Debug)]
+/// # struct Average;
+/// # impl Recompute for Average {
+/// #     fn inputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn outputs(&self) -> Vec<Schema> { Vec::new() }
+/// #     fn recompute(&mut self, _: &mut Context<'_>, _: &[&Dataset]) -> Result<Vec<Dataset>, NodeError> {
+/// #         Ok(Vec::new())
+/// #     }
+/// # }
+/// # fn average(_: &Settings) -> Result<Recomputed<Average>, String> {
+/// #     Ok(Recomputed::new(Average))
+/// # }
+/// const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::style(
+///     "Style",
+///     &[Field::line_style_token("line", "Line", "{color.series-2}")],
 /// )]);
 /// achart_sdk::compute_plugin!(average, id = "example.average", settings = SETTINGS);
 /// ```
@@ -1609,7 +1713,7 @@ macro_rules! tool_plugin {
 macro_rules! series_plugin {
     ($series:expr, id = $id:literal, settings = $settings:expr $(,)?) => {
         $crate::__export_manifest!(Series, $id, []);
-        $crate::__export_settings!([$settings], Allowed, []);
+        $crate::__export_settings!([$settings], $id, Allowed, []);
 
         // Elsewhere only the plugin's tests would use the series, so this keeps it from looking
         // unused, and checks its type. The closure never runs.
@@ -1801,7 +1905,7 @@ macro_rules! panel_plugin {
         $(,)?
     ) => {
         $crate::__export_manifest!(Panel, $id, [$($($permission),*)?]);
-        $crate::__export_settings!([$($settings)?], Refused, [$($($permission),*)?]);
+        $crate::__export_settings!([$($settings)?], $id, Refused, [$($($permission),*)?]);
 
         // Elsewhere only the plugin's tests would use `make`, so this keeps it from looking
         // unused, and checks its type as the wasm32 build does. The closure never runs.
@@ -2022,8 +2126,8 @@ macro_rules! __export_manifest {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __export_settings {
-    ([], $style_groups:ident, [$($permission:expr),*]) => {};
-    ([$settings:expr], $style_groups:ident, [$($permission:expr),*]) => {
+    ([], $id:literal, $style_groups:ident, [$($permission:expr),*]) => {};
+    ([$settings:expr], $id:literal, $style_groups:ident, [$($permission:expr),*]) => {
         const _: () = {
             // A plugin usually names its own schema `SETTINGS`, and a `const SETTINGS =
             // SETTINGS` here would refer to itself, so this one has another name.
@@ -2033,6 +2137,7 @@ macro_rules! __export_settings {
             // Checked on every target, as the manifest is.
             const _: () = if let Err(message) = $crate::__private::check_plugin_settings(
                 &__ACHART_SETTINGS,
+                $id,
                 $crate::__private::StyleGroups::$style_groups,
                 __ACHART_PERMISSIONS,
             ) {
@@ -2043,7 +2148,7 @@ macro_rules! __export_settings {
             #[unsafe(link_section = "achart.settings")]
             #[used]
             static SECTION: [u8; $crate::__private::static_len(&__ACHART_SETTINGS)] =
-                match $crate::__private::encode_static(&__ACHART_SETTINGS) {
+                match $crate::__private::encode_static_for(&__ACHART_SETTINGS, Some($id)) {
                     Ok(bytes) => bytes,
                     Err(message) => panic!("{}", message),
                 };
@@ -2112,7 +2217,7 @@ macro_rules! __export_plugin {
     ) => {
         $crate::__export_manifest!($role, $id, [$($permission),*]);
 
-        $crate::__export_settings!([$($settings)?], Allowed, [$($permission),*]);
+        $crate::__export_settings!([$($settings)?], $id, Allowed, [$($permission),*]);
 
         $(
             const _: () = {

@@ -440,5 +440,7 @@ impl achart_series::ValueScale for achart_view::scale::log::LogScale
 pub fn achart_view::scale::log::LogScale::pixel_of(&self, f64) -> f64
 pub fn achart_series::area(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::AreaStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::baseline(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::BaselineStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::dash_setting(&achart_core::settings::Settings, &str) -> core::result::Result<achart_draw::Dash, achart_core::settings::SettingError>
 pub fn achart_series::histogram(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_series::HistogramStyle) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
 pub fn achart_series::line(&achart_core::dataset::Dataset, &str, &achart_view::frame::XScale, &impl achart_series::ValueScale, achart_draw::Stroke) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_series::SeriesError>
+pub fn achart_series::paint_setting(&achart_core::settings::Settings, &str) -> core::result::Result<achart_draw::Paint, achart_core::settings::SettingError>

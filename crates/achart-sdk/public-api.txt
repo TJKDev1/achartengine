@@ -7,7 +7,9 @@ pub use achart_sdk::Settings
 pub use achart_sdk::SettingsCodec
 pub use achart_sdk::catalog
 pub use achart_sdk::core
+pub use achart_sdk::dash_setting
 pub use achart_sdk::draw
+pub use achart_sdk::paint_setting
 pub use achart_sdk::panel
 pub use achart_sdk::series
 pub use achart_sdk::shell
@@ -422,6 +424,7 @@ pub use achart_sdk::settings_schema::Value
 pub use achart_sdk::settings_schema::ValuePair
 pub use achart_sdk::settings_schema::When
 pub use achart_sdk::settings_schema::check_static
+pub use achart_sdk::settings_schema::check_static_for
 pub macro achart_sdk::compute_plugin!
 pub macro achart_sdk::panel_plugin!
 pub macro achart_sdk::series_plugin!

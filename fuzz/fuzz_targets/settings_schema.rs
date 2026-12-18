@@ -12,6 +12,17 @@ use achart_abi::settings_schema::{
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
+    if let Ok(for_plugin) = SettingsSchema::decode_for(bytes, StyleGroups::Allowed, Some("acme.fuzz"))
+    {
+        assert_eq!(
+            for_plugin.check_for(&for_plugin.defaults(), Some("acme.fuzz")),
+            Ok(()),
+            "a plugin schema's defaults fit for its plugin"
+        );
+        check_fields(&for_plugin);
+        check_presets(&for_plugin, Some("acme.fuzz"));
+        check_steps(&for_plugin);
+    }
     let panel = SettingsSchema::decode(bytes, StyleGroups::Refused);
     let Ok(schema) = SettingsSchema::decode(bytes, StyleGroups::Allowed) else {
         assert!(
@@ -35,7 +46,7 @@ fuzz_target!(|bytes: &[u8]| {
         "a schema's defaults fit it"
     );
     check_fields(&schema);
-    check_presets(&schema);
+    check_presets(&schema, None);
     check_steps(&schema);
 });
 
@@ -112,7 +123,7 @@ fn fits<T: PartialOrd>(slider: &Slider<T>, min: T, max: T) -> bool {
     min <= slider.min && slider.min < slider.max && slider.max <= max
 }
 
-fn check_presets(schema: &SettingsSchema) {
+fn check_presets(schema: &SettingsSchema, plugin: Option<&str>) {
     assert!(
         schema.presets.len() <= MAX_PRESETS,
         "at most MAX_PRESETS presets"
@@ -130,7 +141,11 @@ fn check_presets(schema: &SettingsSchema) {
                 .flat_map(|group| &group.fields)
                 .find(|field| field.name == name)
                 .expect("a preset sets fields of input groups");
-            assert_eq!(input.check(Some(value)), Ok(()), "a preset's values fit");
+            assert_eq!(
+                input.check_for(Some(value), plugin),
+                Ok(()),
+                "a preset's values fit"
+            );
         }
     }
 }

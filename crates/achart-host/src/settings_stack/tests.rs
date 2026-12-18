@@ -7,8 +7,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, ReadLayer, Resolved, Source, Warning,
-    WarningKind, resolve,
+    DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
+    Source, Warning, WarningKind, migrate_for, resolve, resolve_for,
 };
 use crate::check_settings;
 
@@ -365,4 +365,42 @@ fn every_stack_resolves_to_settings_that_pass_check_settings() {
             );
         }
     }
+}
+
+#[test]
+fn resolve_for_and_migrate_for_keep_own_plugin_tokens_and_skip_others() {
+    const V2: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[
+            StaticField::colour("col", "Colour", "{color.series-1}"),
+            StaticField::line_style_token("dash", "Dash", "{dash.series-1}"),
+        ],
+    )])
+    .with_version(2)
+    .with_steps(&[achart_abi::settings_schema::StaticStep::to(2)]);
+    let schema = V2.to_schema();
+    let own = Settings::new()
+        .with("col", "{plugin/acme.ind/accent}")
+        .with("dash", "{plugin/acme.ind/dash}");
+    let other = Settings::new()
+        .with("col", "{plugin/other.ind/accent}")
+        .with("dash", "{color.live}");
+    assert_eq!(
+        migrate_for(&schema, 1, own.clone(), Some("acme.ind")),
+        Migration::Current {
+            values: own.clone(),
+            dropped: Vec::new(),
+        },
+        "own plugin tokens survive migration"
+    );
+    let own_bytes = bytes(&own);
+    let other_bytes = bytes(&other);
+    let layers = [layer("Own", 1, &own_bytes), layer("Bad", 2, &other_bytes)];
+    let resolved = resolve_for(&schema, &layers, Some("acme.ind"));
+    assert_eq!(resolved.settings, own, "own layer wins over invalid top");
+    assert_eq!(
+        resolved.warnings.len(),
+        2,
+        "other plugin and host-only tokens skipped with warnings"
+    );
 }

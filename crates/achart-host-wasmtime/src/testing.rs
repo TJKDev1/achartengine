@@ -60,7 +60,8 @@ pub use achart_host::{
 /// (ADR 0046).
 pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services};
 use achart_host::{
-    Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings, read_manifest,
+    Grants, HostServices, Limits, PluginError, PluginNode, Runtime, check_settings_for,
+    read_manifest,
 };
 /// A source's catalog, which [`plugin_catalog_in`] opens, the answer to a call to it, and what
 /// checks the entries it lists (ADR 0067).
@@ -295,7 +296,7 @@ pub fn plugin_node_in(
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
-        check_settings(&schema, settings)?;
+        check_settings_for(&schema, settings, Some(&manifest.id))?;
     }
     let role = [Role::Compute, Role::Sink]
         .into_iter()
@@ -383,7 +384,7 @@ pub fn plugin_panel_in(
         });
     }
     if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
-        check_settings(&schema, settings)?;
+        check_settings_for(&schema, settings, Some(&manifest.id))?;
     }
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     let _unmet = host.bus.install_services(&manifest.id, services.clone());
@@ -481,7 +482,7 @@ pub fn plugin_catalog_in(
 ) -> Result<TestCatalog, NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
-        check_settings(&schema, settings)?;
+        check_settings_for(&schema, settings, Some(&manifest.id))?;
     }
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     let _unmet = host.bus.install_services(&manifest.id, services.clone());
@@ -535,7 +536,7 @@ pub fn plugin_palette_in(
 ) -> Result<TestPalette, NodeError> {
     let manifest = read_manifest(wasm).map_err(|error| node_error(&error))?;
     if let Some(schema) = read_settings_schema(wasm).map_err(|error| node_error(&error))? {
-        check_settings(&schema, settings)?;
+        check_settings_for(&schema, settings, Some(&manifest.id))?;
     }
     let services = read_services(wasm).map_err(|error| node_error(&error))?;
     check_palette_services(&manifest.id, &services)?;

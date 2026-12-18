@@ -2,7 +2,7 @@
 //! above the base and another under it, such as gains and losses against an entry price.
 
 use achart_core::Dataset;
-use achart_core::settings::{Settings, StaticGroup, StaticSettingsSchema};
+use achart_core::settings::{LineStyle, Settings, StaticField, StaticGroup, StaticSettingsSchema};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Paint, Stroke};
 use achart_view::{Frame, XScale};
@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use crate::area::{BASE, fill_between};
 use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
 use crate::rows::input;
-use crate::{Bound, Drawn, Series, SeriesError, ValueScale};
+use crate::{Bound, Drawn, Series, SeriesError, ValueScale, dash_setting, paint_setting};
 
 /// How a baseline looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,12 +67,13 @@ pub fn baseline(
     Ok(baseline_commands(&runs(dataset, column, x, y)?, y, style))
 }
 
-/// The baseline series as a [`Series`]: [`baseline()`] in its default style, through one `f64`
-/// column of its one input.
+/// The baseline series as a [`Series`]: [`baseline()`] through one `f64` column of its one input.
 ///
-/// Its settings are `column`, the column, `close` unless set, and `base`, the value the fills
-/// meet at, 0 unless set. The axis fits the column and the base, and the legend shows the
-/// column. Each segment of the line is a hit shape naming the row it runs to.
+/// Its settings are `column` (`close` unless set), `base` (0 unless set), `color`
+/// (`{color.neutral}` unless set), `line_style` (`solid` unless set), `above` (`{color.up-fill}`
+/// unless set) and `below` (`{color.down-fill}` unless set). The axis fits the column and the
+/// base, and the legend shows the column. Each segment of the line is a hit shape naming the row
+/// it runs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Baseline;
 
@@ -80,7 +81,16 @@ impl Baseline {
     /// The baseline's settings.
     pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
         StaticGroup::inputs("Inputs", &[COLUMN]),
-        StaticGroup::style("Style", &[BASE]),
+        StaticGroup::style(
+            "Style",
+            &[
+                BASE,
+                StaticField::colour("color", "Line colour", "{color.neutral}").primary(),
+                StaticField::line_style("line_style", "Line style", LineStyle::Solid),
+                StaticField::colour("above", "Above", "{color.up-fill}"),
+                StaticField::colour("below", "Below", "{color.down-fill}"),
+            ],
+        ),
     ]);
 }
 
@@ -91,7 +101,7 @@ impl Series for Baseline {
 
     fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
         let base = settings.f64("base")?;
-        bind_column(settings, &[base], BaselineStyle::default().line.color)
+        bind_column(settings, &[base])
     }
 
     fn draw(
@@ -100,9 +110,16 @@ impl Series for Baseline {
         inputs: &[&Dataset],
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
+        let default = BaselineStyle::default();
         let style = BaselineStyle {
             base: settings.f64("base")?,
-            ..BaselineStyle::default()
+            above: paint_setting(settings, "above")?,
+            below: paint_setting(settings, "below")?,
+            line: Stroke {
+                color: paint_setting(settings, "color")?,
+                dash: dash_setting(settings, "line_style")?,
+                ..default.line
+            },
         };
         let runs = runs(
             input(inputs, 0)?,

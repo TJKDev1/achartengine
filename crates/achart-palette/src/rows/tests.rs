@@ -1573,3 +1573,102 @@ fn sensitive_provider_row_and_intent_respect_alias_demotion() {
         "sensitive intent whose alias collides with another command title is dropped: {save_ids:?}"
     );
 }
+
+#[test]
+fn build_rows_threads_plugin_id_into_add_queries() {
+    let mut tint_plugin = add_plugin("acme.tint", "Tint", vec![], PanePlace::Price);
+    tint_plugin.schema = crate::test_support::plugin_token_schema("acme.tint");
+    let add_plugins = [tint_plugin];
+    let sources = Sources {
+        add_plugins: &add_plugins,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    let add_own = build_rows(None, "tint {plugin/acme.tint/alt}", &ctx);
+    assert!(
+        add_own.rows.iter().any(|row| matches!(
+            &row.action,
+            PaletteAction::AddPlugin { plugin, inputs, .. }
+                if plugin == "acme.tint"
+                    && inputs.get("colour") == Some(&Setting::from("{plugin/acme.tint/alt}"))
+                    && inputs.get("dash") == Some(&Setting::from("{plugin/acme.tint/dash}"))
+        )),
+        "Add query accepts own plugin token and own-token default: {:?}",
+        add_own.rows
+    );
+
+    let add_foreign = build_rows(None, "tint {plugin/other.plug/alt}", &ctx);
+    assert!(
+        !add_foreign
+            .rows
+            .iter()
+            .any(|row| matches!(row.action, PaletteAction::AddPlugin { .. })),
+        "Add query refuses foreign plugin token"
+    );
+}
+
+#[test]
+fn build_rows_threads_plugin_id_into_setting_queries() {
+    let colour_field = |name: &str, label: &str, default: &str| {
+        field(
+            name,
+            label,
+            FieldKind::Colour {
+                default: String::from(default),
+            },
+        )
+    };
+    let settings = [
+        PaletteSetting {
+            target: SettingTarget::Node {
+                node: NodeId::from_index(1),
+                node_name: String::from("Tint"),
+                plugin_id: String::from("acme.tint"),
+            },
+            group_label: String::from("Inputs"),
+            field: colour_field("tint_colour", "Tint colour", "{plugin/acme.tint/accent}"),
+            current: Setting::from("{plugin/acme.tint/accent}"),
+        },
+        PaletteSetting {
+            target: SettingTarget::App,
+            group_label: String::from("Appearance"),
+            field: colour_field("app_accent", "App accent", "{color.accent}"),
+            current: Setting::from("{color.accent}"),
+        },
+    ];
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    let set_own = build_rows(None, "tint_colour {plugin/acme.tint/alt}", &ctx);
+    assert!(
+        set_own.rows.iter().any(|row| matches!(
+            &row.action,
+            PaletteAction::SetNodeSetting { field, value, .. }
+                if field == "tint_colour" && *value == Setting::from("{plugin/acme.tint/alt}")
+        )),
+        "node setting query accepts owning plugin token: {:?}",
+        set_own.rows
+    );
+    let set_foreign = build_rows(None, "tint_colour {plugin/other.plug/alt}", &ctx);
+    assert!(
+        !set_foreign
+            .rows
+            .iter()
+            .any(|row| matches!(row.action, PaletteAction::SetNodeSetting { .. })),
+        "node setting query refuses foreign plugin token"
+    );
+    let set_app = build_rows(None, "app_accent {plugin/acme.tint/alt}", &ctx);
+    assert!(
+        !set_app
+            .rows
+            .iter()
+            .any(|row| matches!(row.action, PaletteAction::SetAppSetting { .. })),
+        "app setting query refuses plugin token"
+    );
+}

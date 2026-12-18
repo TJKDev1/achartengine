@@ -513,6 +513,15 @@ pub(super) fn read_number(text: &str) -> Option<f64> {
     float::parse_finite_f64(text)
 }
 
+/// Parses a literal colour written as `#rrggbb`, `#rrggbbaa` or CSS `oklch(...)`.
+pub(crate) fn parse_color(text: &str) -> Option<Color> {
+    if text.starts_with('#') {
+        read_hex(text)
+    } else {
+        read_oklch(text).map(Color::from_oklch)
+    }
+}
+
 /// The colour written as `#rrggbb` or `#rrggbbaa`, in either case.
 fn read_hex(text: &str) -> Option<Color> {
     let digits = text.strip_prefix('#')?.as_bytes();
@@ -543,10 +552,10 @@ fn read_oklch(text: &str) -> Option<Oklch> {
         return None;
     }
     let (lch, alpha) = match arguments.split_once('/') {
-        Some((lch, alpha)) => (lch, read_fraction(alpha.trim(), 1.0)?),
+        Some((lch, alpha)) => (lch, read_fraction(alpha.trim_ascii(), 1.0)?),
         None => (arguments, 1.0),
     };
-    let mut parts = lch.split_whitespace();
+    let mut parts = lch.split_ascii_whitespace();
     let (Some(lightness), Some(chroma), Some(hue), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {

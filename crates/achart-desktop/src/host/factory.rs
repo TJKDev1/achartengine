@@ -15,7 +15,7 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
     Bus, Grants, HostServices, Limits, Logs, Measure, NetBackend, NodeLink, PluginNode,
-    PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings,
+    PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
@@ -290,7 +290,7 @@ impl Factory<'_> {
             }));
         }
         if let Some(schema) = &loaded.schema {
-            check_settings(schema, &description.settings)?;
+            check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
         let id = &loaded.manifest.id;
         let storage: Rc<RefCell<dyn StorageBackend>> =

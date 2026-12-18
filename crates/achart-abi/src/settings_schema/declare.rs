@@ -13,7 +13,7 @@ pub use achart_core::settings::{
     StaticTransform, StaticValue, StaticValuePair, StaticWhen,
 };
 
-pub use check::{check_plugin_settings, check_static};
+pub use check::{check_plugin_settings, check_static, check_static_for};
 pub(crate) use check::{field_count, has_style_group};
 pub(super) use write::write_static;
 pub(crate) use write::write_static_into;
@@ -41,7 +41,24 @@ pub const fn static_len(schema: &StaticSettingsSchema) -> usize {
 pub const fn encode_static<const N: usize>(
     schema: &StaticSettingsSchema,
 ) -> Result<[u8; N], &'static str> {
-    if let Err(message) = check_static(schema) {
+    encode_static_for(schema, None)
+}
+
+/// As [`encode_static`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` when
+/// `plugin` is `Some`.
+///
+/// # Errors
+///
+/// As [`encode_static`], checking with [`check_static_for`] when `plugin` is `Some`.
+pub const fn encode_static_for<const N: usize>(
+    schema: &StaticSettingsSchema,
+    plugin: Option<&str>,
+) -> Result<[u8; N], &'static str> {
+    let checked = match plugin {
+        Some(plugin) => check_static_for(schema, plugin),
+        None => check_static(schema),
+    };
+    if let Err(message) = checked {
         return Err(message);
     }
     let writer = write_static::<N>(schema);
@@ -162,7 +179,9 @@ fn to_kind(kind: StaticFieldKind, slider: Option<StaticSlider>, unit: &str) -> F
         StaticFieldKind::Colour { default } => FieldKind::Colour {
             default: default.into(),
         },
-        StaticFieldKind::LineStyle { default } => FieldKind::LineStyle { default },
+        StaticFieldKind::LineStyle { default } => FieldKind::LineStyle {
+            default: default.into(),
+        },
         StaticFieldKind::Column { default, types } => FieldKind::Column {
             default: default.into(),
             types: types.to_vec(),

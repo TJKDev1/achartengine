@@ -148,7 +148,9 @@ pub use net::{
 };
 pub use node::PluginNode;
 pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
-pub use plugin_catalog::{InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry};
+pub use plugin_catalog::{
+    InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,
+};
 pub use plugin_palette::PluginPalette;
 pub use reload::{ReloadError, reload};
 pub use runtime::{HostCall, Limits, Plugin, PluginError, Runtime};
@@ -162,10 +164,12 @@ pub use services::{
     HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
     MAX_MEASURED_BYTES, MAX_SUBSCRIPTIONS_PER_NODE,
 };
-pub use settings_form::{FormEntry, FormSection, SettingsForm, TargetState, View, check_settings};
+pub use settings_form::{
+    FormEntry, FormSection, SettingsForm, TargetState, View, check_settings, check_settings_for,
+};
 pub use settings_stack::{
     DropReason, Dropped, Layer, LayerValues, MAX_LAYER_BYTES, Migration, ReadLayer, Resolved,
-    Source, Warning, WarningKind, migrate, resolve,
+    Source, Warning, WarningKind, migrate, migrate_for, resolve, resolve_for,
 };
 pub use shell_role::{
     MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure,

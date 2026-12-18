@@ -2,9 +2,9 @@ use achart_abi::commands::{CommandFlags, StaticCommand, StaticCommands};
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::services::{StaticNeeded, StaticProvided, StaticServices};
 use achart_abi::settings_schema::ToSchema;
-use achart_abi::settings_schema::encode_static;
 use achart_abi::settings_schema::static_len;
 use achart_abi::settings_schema::{StaticField, StaticGroup, StaticSettingsSchema};
+use achart_abi::settings_schema::{encode_static, encode_static_for};
 use achart_abi::{Commands, Manifest, Services, SettingsSchema};
 use alloc::string::String;
 use alloc::vec;
@@ -296,6 +296,47 @@ fn the_settings_schema_is_read_beside_the_manifest() {
         read_manifest(&wasm).map(|manifest| manifest.id),
         Ok("achart.sma".into()),
         "the manifest reads as before"
+    );
+}
+
+#[test]
+fn a_settings_schema_may_name_only_its_own_plugin_tokens() {
+    const OWN: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[
+            StaticField::colour("col", "Colour", "{plugin/achart.sma/accent}"),
+            StaticField::line_style_token("dash", "Dash", "{plugin/achart.sma/dash}"),
+        ],
+    )]);
+    const OTHER: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[StaticField::colour(
+            "col",
+            "Colour",
+            "{plugin/other.sma/accent}",
+        )],
+    )]);
+    let own_bytes = encode_static_for::<{ static_len(&OWN) }>(&OWN, Some("achart.sma")).unwrap();
+    let other_bytes =
+        encode_static_for::<{ static_len(&OTHER) }>(&OTHER, Some("other.sma")).unwrap();
+
+    let own_wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &own_bytes),
+    ]);
+    assert_eq!(
+        read_settings_schema(&own_wasm),
+        Ok(Some(OWN.to_schema())),
+        "manifest id matches plugin token"
+    );
+    let stolen_wasm = module(&[
+        custom("achart.manifest", &sma_bytes()),
+        custom("achart.settings", &other_bytes),
+    ]);
+    let message = invalid_schema(&stolen_wasm);
+    assert!(
+        message.contains("invalid settings schema"),
+        "other plugin's token is refused: {message}"
     );
 }
 

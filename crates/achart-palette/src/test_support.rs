@@ -7,7 +7,7 @@ use alloc::vec::Vec;
 use achart_abi::commands::{Command, CommandFlags};
 use achart_abi::manifest::{Manifest, Permission, Role};
 use achart_abi::settings_schema::{
-    Choice, Field, FieldKind, Group, GroupRole, Importance, LineStyle, SettingsSchema,
+    Choice, Field, FieldKind, Group, GroupRole, Importance, SettingsSchema,
 };
 use achart_core::{Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule, Timestamp};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
@@ -81,7 +81,7 @@ pub(crate) fn indicator_schema() -> SettingsSchema {
                         "line_style",
                         "Line style",
                         FieldKind::LineStyle {
-                            default: LineStyle::Solid,
+                            default: String::from("solid"),
                         },
                     ),
                 ],
@@ -152,7 +152,7 @@ fn choice_and_text_fields() -> Vec<Field> {
             "dash",
             "Line",
             FieldKind::LineStyle {
-                default: LineStyle::Solid,
+                default: String::from("solid"),
             },
         ),
         field(
@@ -254,6 +254,35 @@ pub(crate) fn note_schema() -> SettingsSchema {
                     default: String::new(),
                 },
             )],
+        }],
+        presets: Vec::new(),
+        steps: Vec::new(),
+    }
+}
+
+/// Builds an Inputs schema with colour and line-style fields defaulting to `plugin_id`'s tokens.
+pub(crate) fn plugin_token_schema(plugin_id: &str) -> SettingsSchema {
+    SettingsSchema {
+        version: 1,
+        groups: vec![Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields: vec![
+                field(
+                    "colour",
+                    "Colour",
+                    FieldKind::Colour {
+                        default: alloc::format!("{{plugin/{plugin_id}/accent}}"),
+                    },
+                ),
+                field(
+                    "dash",
+                    "Dash",
+                    FieldKind::LineStyle {
+                        default: alloc::format!("{{plugin/{plugin_id}/dash}}"),
+                    },
+                ),
+            ],
         }],
         presets: Vec::new(),
         steps: Vec::new(),

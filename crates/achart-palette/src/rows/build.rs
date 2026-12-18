@@ -13,7 +13,7 @@ use achart_core::{Setting, Settings, Timestamp};
 use crate::history::{History, RowId};
 use crate::policy::is_sensitive_command;
 use crate::query::{
-    IntentContext, IntentRow, ParsedAdd, format_setting_value, parse_add_inputs,
+    IntentContext, IntentRow, ParsedAdd, format_setting_value, parse_add_inputs_for,
     parse_command_arguments, parse_setting_query_scored, parse_symbol_timeframe, split_words,
 };
 use crate::rank::{
@@ -676,7 +676,12 @@ fn match_add_with_args(
         if best.as_ref().is_some_and(|(cur, _)| score >= *cur) {
             continue;
         }
-        if let Some(parsed) = parse_add_inputs(&plugin.schema, tail, plugin.default_place) {
+        if let Some(parsed) = parse_add_inputs_for(
+            &plugin.schema,
+            tail,
+            plugin.default_place,
+            Some(&plugin.plugin_id),
+        ) {
             best = Some((score, parsed));
         }
     }
@@ -690,8 +695,17 @@ fn match_settings(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, Pa
             match_text(body, &setting.field.label),
             match_text(body, &setting.field.name),
         );
-        let parsed =
-            parse_setting_query_scored(&setting.field, body, &candidates, Some(&setting.current));
+        let plugin = match &setting.target {
+            SettingTarget::App => None,
+            SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
+        };
+        let parsed = parse_setting_query_scored(
+            &setting.field,
+            body,
+            &candidates,
+            Some(&setting.current),
+            plugin,
+        );
         if let Some((score, value)) = pick_better_match(bare, parsed) {
             let (origin, order) = setting_origin_and_order(setting, ctx.sources);
             let row = setting_row(setting, value, origin);

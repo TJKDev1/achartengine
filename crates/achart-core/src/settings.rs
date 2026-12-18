@@ -198,6 +198,14 @@ impl SettingError {
         };
         Self { message }
     }
+
+    /// The error for a setting `name` whose value isn't `expected`.
+    #[must_use]
+    pub fn invalid(name: &str, expected: &str) -> Self {
+        Self {
+            message: format!("the setting `{name}` must be {expected}"),
+        }
+    }
 }
 
 impl fmt::Display for SettingError {

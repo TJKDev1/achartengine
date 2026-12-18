@@ -67,8 +67,15 @@ impl DashToken {
 
     /// The token called `name`, if there is one.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|token| token.name() == name)
+    pub const fn from_name(name: &str) -> Option<Self> {
+        let mut tokens: &[Self] = &Self::ALL;
+        while let [token, rest @ ..] = tokens {
+            if super::tokens::same_bytes(token.name().as_bytes(), name.as_bytes()) {
+                return Some(*token);
+            }
+            tokens = rest;
+        }
+        None
     }
 }
 

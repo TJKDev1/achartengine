@@ -16,6 +16,8 @@ pub achart_palette::form::FormTarget::PlanAddStep::place: achart_abi::palette::a
 pub achart_palette::form::FormTarget::PlanAddStep::plugin_id: alloc::string::String
 pub achart_palette::form::FormTarget::PlanAddStep::plugin_name: alloc::string::String
 pub achart_palette::form::FormTarget::PlanAddStep::step_id: u32
+impl achart_palette::form::FormTarget
+pub fn achart_palette::form::FormTarget::plugin_id(&self) -> core::option::Option<&str>
 impl core::clone::Clone for achart_palette::form::FormTarget
 pub fn achart_palette::form::FormTarget::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::form::FormTarget
@@ -590,10 +592,14 @@ pub fn achart_palette::query::NoIntents::parse(&self, achart_palette::query::Int
 pub fn achart_palette::query::find_timeframe_index(&[achart_abi::catalog::Timeframe], &str) -> core::option::Option<usize>
 pub fn achart_palette::query::format_setting_value(&achart_core::settings::Setting) -> alloc::string::String
 pub fn achart_palette::query::parse_add_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace) -> core::option::Option<achart_palette::query::ParsedAdd>
+pub fn achart_palette::query::parse_add_inputs_for(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace, core::option::Option<&str>) -> core::option::Option<achart_palette::query::ParsedAdd>
 pub fn achart_palette::query::parse_command_arguments(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String]) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::query::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope) -> core::option::Option<achart_core::settings::Settings>
+pub fn achart_palette::query::parse_schema_inputs_for(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::query::parse_setting_query(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
+pub fn achart_palette::query::parse_setting_query_for(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::query::parse_setting_value(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
+pub fn achart_palette::query::parse_setting_value_for(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::query::parse_symbol_timeframe(&achart_abi::catalog::Entry, &str) -> core::option::Option<(alloc::string::String, core::option::Option<usize>)>
 pub fn achart_palette::query::split_words(&str) -> alloc::vec::Vec<alloc::string::String>
 pub mod achart_palette::rank
@@ -2046,6 +2052,8 @@ pub achart_palette::FormTarget::PlanAddStep::place: achart_abi::palette::ask::Pa
 pub achart_palette::FormTarget::PlanAddStep::plugin_id: alloc::string::String
 pub achart_palette::FormTarget::PlanAddStep::plugin_name: alloc::string::String
 pub achart_palette::FormTarget::PlanAddStep::step_id: u32
+impl achart_palette::form::FormTarget
+pub fn achart_palette::form::FormTarget::plugin_id(&self) -> core::option::Option<&str>
 impl core::clone::Clone for achart_palette::form::FormTarget
 pub fn achart_palette::form::FormTarget::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::form::FormTarget
@@ -3762,11 +3770,15 @@ pub fn achart_palette::match_candidate(&str, &achart_palette::rank::MatchCandida
 pub fn achart_palette::match_text(&str, &str) -> core::option::Option<achart_palette::rank::MatchScore>
 pub fn achart_palette::palette_rect(achart_palette::view::Placement, f32, f32, f32) -> achart_draw::Rect
 pub fn achart_palette::parse_add_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace) -> core::option::Option<achart_palette::query::ParsedAdd>
+pub fn achart_palette::parse_add_inputs_for(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace, core::option::Option<&str>) -> core::option::Option<achart_palette::query::ParsedAdd>
 pub fn achart_palette::parse_command_arguments(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String]) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::parse_schema_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope) -> core::option::Option<achart_core::settings::Settings>
+pub fn achart_palette::parse_schema_inputs_for(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_palette::query::FieldScope, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Settings>
 pub fn achart_palette::parse_scope(&str, core::option::Option<achart_abi::palette::Scope>) -> achart_palette::scope::ParsedQuery<'_>
 pub fn achart_palette::parse_setting_query(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
+pub fn achart_palette::parse_setting_query_for(&achart_abi::settings_schema::Field, &str, &[&str], core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::parse_setting_value(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>) -> core::option::Option<achart_core::settings::Setting>
+pub fn achart_palette::parse_setting_value_for(&achart_abi::settings_schema::Field, &str, core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::option::Option<achart_core::settings::Setting>
 pub fn achart_palette::parse_symbol_timeframe(&achart_abi::catalog::Entry, &str) -> core::option::Option<(alloc::string::String, core::option::Option<usize>)>
 pub fn achart_palette::preview_ask_disclosure<'a>(&'a str, &achart_abi::manifest::Manifest, achart_palette::routing::AskSharing, &str, core::option::Option<&achart_palette::routing::ChartSnapshot>) -> achart_palette::routing::AskDisclosure<'a>
 pub fn achart_palette::route_catalog(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, &str) -> achart_palette::routing::CatalogRoute

@@ -1303,3 +1303,47 @@ fn set_legend_hides_and_restores_legend_while_keeping_crosshair_events() {
         "restoring legend emits legend text again"
     );
 }
+
+#[test]
+fn series_colour_and_line_style_settings_validate_tokens_and_oklch() {
+    let mut session = session();
+    let feed = add_bars(&mut session, &bars(0, 5), 1.0);
+    let styled = Settings::new()
+        .with("column", "close")
+        .with("color", "oklch(0.62 0.15 160)")
+        .with("line_style", "{dash.series-2}");
+    assert!(
+        session
+            .add_series(LINE, feed, Session::TOP_PANE, &styled)
+            .is_ok(),
+        "oklch colour and dash token accepted"
+    );
+    let bad = Settings::new()
+        .with("column", "close")
+        .with("color", "{color.live}");
+    assert!(
+        matches!(
+            session.add_series(LINE, feed, Session::TOP_PANE, &bad),
+            Err(WebError::Settings { .. })
+        ),
+        "host-only colour token refused"
+    );
+    let plugin_token_line = Settings::new()
+        .with("column", "close")
+        .with("color", "{plugin/chart.line/foo}");
+    assert!(
+        matches!(
+            session.add_series(LINE, feed, Session::TOP_PANE, &plugin_token_line),
+            Err(WebError::Settings { .. })
+        ),
+        "native lite line series refuses plugin token upfront"
+    );
+    let plugin_token_candles = Settings::new().with("up", "{plugin/chart.candles/foo}");
+    assert!(
+        matches!(
+            session.add_series(CANDLES, feed, Session::TOP_PANE, &plugin_token_candles),
+            Err(WebError::Settings { .. })
+        ),
+        "native lite candles series refuses plugin token upfront"
+    );
+}

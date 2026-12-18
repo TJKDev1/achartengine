@@ -15,17 +15,36 @@ use alloc::vec::Vec;
 /// don't fit are refused with an error that names each one, instead of whatever the plugin's
 /// Init says.
 ///
+/// Plugin tokens `{plugin/<plugin>/<token>}` aren't accepted without a plugin id; use
+/// [`check_settings_for`] when checking settings for a plugin.
+///
 /// # Errors
 ///
 /// If the bytes aren't [`Settings`], or the settings don't fit the schema
 /// ([`SettingsSchema::check`]).
 pub fn check_settings(schema: &SettingsSchema, settings: &[u8]) -> Result<Settings, NodeError> {
+    check_settings_for(schema, settings, None)
+}
+
+/// As [`check_settings`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in colour
+/// and line-style fields when `plugin` is `Some`.
+///
+/// # Errors
+///
+/// As [`check_settings`].
+pub fn check_settings_for(
+    schema: &SettingsSchema,
+    settings: &[u8],
+    plugin: Option<&str>,
+) -> Result<Settings, NodeError> {
     let decoded = Settings::decode(settings).map_err(|error| NodeError {
         message: format!("the settings don't decode: {error}"),
     })?;
-    schema.check(&decoded).map_err(|invalid| NodeError {
-        message: format!("{invalid}"),
-    })?;
+    schema
+        .check_for(&decoded, plugin)
+        .map_err(|invalid| NodeError {
+            message: format!("{invalid}"),
+        })?;
     Ok(decoded)
 }
 
@@ -47,6 +66,8 @@ pub struct SettingsForm<'a> {
     pub unknown: Vec<String>,
     /// Whether the user can edit the target.
     pub target: TargetState,
+    /// The plugin id whose own tokens `{plugin/<plugin>/<token>}` are accepted, if any.
+    plugin: Option<String>,
 }
 
 /// Whether the user can edit a form's target layer.
@@ -117,10 +138,22 @@ impl<'a> SettingsForm<'a> {
     /// if it holds a value that fits, and the base otherwise. The form shows every field.
     #[must_use]
     pub fn new(schema: &'a SettingsSchema, settings: &Settings, input: Option<&'a Schema>) -> Self {
+        Self::new_for(schema, settings, input, None)
+    }
+
+    /// As [`new`](Self::new), accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in
+    /// colour and line-style fields when `plugin` is `Some`.
+    #[must_use]
+    pub fn new_for(
+        schema: &'a SettingsSchema,
+        settings: &Settings,
+        input: Option<&'a Schema>,
+        plugin: Option<&str>,
+    ) -> Self {
         let shown = schema.fill_defaults(settings.clone());
         let sections = sections(schema, View::Full, |field| {
             let value = settings.get(&field.name);
-            let problem = field.check(value).err();
+            let problem = field.check_for(value, plugin).err();
             FormEntry {
                 field,
                 value: value.cloned().unwrap_or_else(|| field.default_value()),
@@ -141,7 +174,14 @@ impl<'a> SettingsForm<'a> {
             sections,
             unknown,
             target: TargetState::Editable,
+            plugin: plugin.map(String::from),
         }
+    }
+
+    /// The plugin id whose own tokens `{plugin/<plugin>/<token>}` this form accepts, if any.
+    #[must_use]
+    pub fn plugin(&self) -> Option<&str> {
+        self.plugin.as_deref()
     }
 
     /// The form for the layer at index `target` of the stack `resolved` resolved from, showing
@@ -157,6 +197,7 @@ impl<'a> SettingsForm<'a> {
         view: View,
         input: Option<&'a Schema>,
     ) -> Self {
+        let plugin = resolved.plugin();
         let values = resolved.layer(target).map(|layer| &layer.values);
         let own_values = match values {
             Some(LayerValues::Applied(values)) => Some(values),
@@ -172,7 +213,7 @@ impl<'a> SettingsForm<'a> {
                     .get(&field.name)
                     .cloned()
                     .unwrap_or_else(|| field.default_value()),
-                problem: own.and_then(|value| field.check(Some(value)).err()),
+                problem: own.and_then(|value| field.check_for(Some(value), plugin).err()),
                 columns: columns(field, input),
                 source,
                 own: own.is_some(),
@@ -195,6 +236,7 @@ impl<'a> SettingsForm<'a> {
             sections,
             unknown,
             target,
+            plugin: plugin.map(String::from),
         }
     }
 }
