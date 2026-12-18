@@ -109,6 +109,45 @@ impl core::marker::Unpin for achart_host::FieldDiffKind
 impl core::marker::UnsafeUnpin for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiffKind
+pub enum achart_host::HostCallKind
+pub achart_host::HostCallKind::CallService
+pub achart_host::HostCallKind::Connect
+pub achart_host::HostCallKind::EventStream
+pub achart_host::HostCallKind::Forget
+pub achart_host::HostCallKind::HandleCommands
+pub achart_host::HostCallKind::Http
+pub achart_host::HostCallKind::Invalid
+pub achart_host::HostCallKind::MeasureText
+pub achart_host::HostCallKind::Publish
+pub achart_host::HostCallKind::Respond
+pub achart_host::HostCallKind::Send
+pub achart_host::HostCallKind::Serve
+pub achart_host::HostCallKind::Shell
+pub achart_host::HostCallKind::StorageDelete
+pub achart_host::HostCallKind::StorageGet
+pub achart_host::HostCallKind::StorageKeys
+pub achart_host::HostCallKind::StorageSet
+pub achart_host::HostCallKind::Subscribe
+impl core::clone::Clone for achart_host::HostCallKind
+pub fn achart_host::HostCallKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::HostCallKind
+impl core::cmp::PartialEq for achart_host::HostCallKind
+pub fn achart_host::HostCallKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::HostCallKind
+pub fn achart_host::HostCallKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::HostCallKind
+pub fn achart_host::HostCallKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::HostCallKind
+impl core::marker::StructuralPartialEq for achart_host::HostCallKind
+impl core::marker::Forget for achart_host::HostCallKind
+impl core::marker::Freeze for achart_host::HostCallKind
+impl core::marker::Move for achart_host::HostCallKind
+impl core::marker::Send for achart_host::HostCallKind
+impl core::marker::Sync for achart_host::HostCallKind
+impl core::marker::Unpin for achart_host::HostCallKind
+impl core::marker::UnsafeUnpin for achart_host::HostCallKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HostCallKind
+impl core::panic::unwind_safe::UnwindSafe for achart_host::HostCallKind
 pub enum achart_host::InvokeError
 pub achart_host::InvokeError::Full
 pub achart_host::InvokeError::InvalidArguments(achart_abi::settings_schema::InvalidSettings)
@@ -196,6 +235,70 @@ impl core::marker::Unpin for achart_host::NeedProblem
 impl core::marker::UnsafeUnpin for achart_host::NeedProblem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NeedProblem
 impl core::panic::unwind_safe::UnwindSafe for achart_host::NeedProblem
+pub enum achart_host::NodeReplayError
+pub achart_host::NodeReplayError::InvalidOutputChange
+pub achart_host::NodeReplayError::InvalidOutputChange::message: alloc::string::String
+pub achart_host::NodeReplayError::InvalidOutputChange::port: usize
+pub achart_host::NodeReplayError::InvalidOutputChange::step: usize
+pub achart_host::NodeReplayError::MissingHostCall
+pub achart_host::NodeReplayError::MissingHostCall::call_index: usize
+pub achart_host::NodeReplayError::MissingHostCall::expected: achart_host::HostCallKind
+pub achart_host::NodeReplayError::MissingHostCall::phase: achart_host::ReplayPhase
+pub achart_host::NodeReplayError::Module(alloc::string::String)
+pub achart_host::NodeReplayError::OutcomeMismatch
+pub achart_host::NodeReplayError::OutcomeMismatch::actual_error: core::option::Option<alloc::string::String>
+pub achart_host::NodeReplayError::OutcomeMismatch::recorded_error: core::option::Option<alloc::string::String>
+pub achart_host::NodeReplayError::OutcomeMismatch::step: usize
+pub achart_host::NodeReplayError::OutputDiverged
+pub achart_host::NodeReplayError::OutputDiverged::actual: core::option::Option<u64>
+pub achart_host::NodeReplayError::OutputDiverged::port: usize
+pub achart_host::NodeReplayError::OutputDiverged::recorded: achart_host::PortHash
+pub achart_host::NodeReplayError::OutputDiverged::step: usize
+pub achart_host::NodeReplayError::OutputsForMismatch
+pub achart_host::NodeReplayError::OutputsForMismatch::before_step: usize
+pub achart_host::NodeReplayError::OutputsForMismatch::call: usize
+pub achart_host::NodeReplayError::Plugin
+pub achart_host::NodeReplayError::Plugin::message: alloc::string::String
+pub achart_host::NodeReplayError::Plugin::phase: achart_host::ReplayPhase
+pub achart_host::NodeReplayError::PortsMismatch
+pub achart_host::NodeReplayError::PortsMismatch::actual_inputs: usize
+pub achart_host::NodeReplayError::PortsMismatch::actual_outputs: usize
+pub achart_host::NodeReplayError::PortsMismatch::recorded_inputs: usize
+pub achart_host::NodeReplayError::PortsMismatch::recorded_outputs: usize
+pub achart_host::NodeReplayError::Recording(alloc::string::String)
+pub achart_host::NodeReplayError::RedactedStoreRead
+pub achart_host::NodeReplayError::RedactedStoreRead::key: alloc::string::String
+pub achart_host::NodeReplayError::RedactedStoreRead::len: core::option::Option<usize>
+pub achart_host::NodeReplayError::RedactedStoreRead::step: usize
+pub achart_host::NodeReplayError::UnexpectedHostCall
+pub achart_host::NodeReplayError::UnexpectedHostCall::actual: achart_host::HostCallKind
+pub achart_host::NodeReplayError::UnexpectedHostCall::call_index: usize
+pub achart_host::NodeReplayError::UnexpectedHostCall::expected: core::option::Option<achart_host::HostCallKind>
+pub achart_host::NodeReplayError::UnexpectedHostCall::phase: achart_host::ReplayPhase
+pub achart_host::NodeReplayError::UpdateAgainMismatch
+pub achart_host::NodeReplayError::UpdateAgainMismatch::actual: bool
+pub achart_host::NodeReplayError::UpdateAgainMismatch::recorded: bool
+pub achart_host::NodeReplayError::UpdateAgainMismatch::step: usize
+impl core::clone::Clone for achart_host::NodeReplayError
+pub fn achart_host::NodeReplayError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::NodeReplayError
+impl core::cmp::PartialEq for achart_host::NodeReplayError
+pub fn achart_host::NodeReplayError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::NodeReplayError
+impl core::fmt::Debug for achart_host::NodeReplayError
+pub fn achart_host::NodeReplayError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::NodeReplayError
+pub fn achart_host::NodeReplayError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::NodeReplayError
+impl core::marker::Forget for achart_host::NodeReplayError
+impl core::marker::Freeze for achart_host::NodeReplayError
+impl core::marker::Move for achart_host::NodeReplayError
+impl core::marker::Send for achart_host::NodeReplayError
+impl core::marker::Sync for achart_host::NodeReplayError
+impl core::marker::Unpin for achart_host::NodeReplayError
+impl core::marker::UnsafeUnpin for achart_host::NodeReplayError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeReplayError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::NodeReplayError
 pub enum achart_host::PanelCallError
 pub achart_host::PanelCallError::Answer(alloc::string::String)
 pub achart_host::PanelCallError::Failed(achart_host::PluginError)
@@ -251,6 +354,140 @@ impl core::marker::Unpin for achart_host::PluginError
 impl core::marker::UnsafeUnpin for achart_host::PluginError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginError
+pub enum achart_host::PortHash
+pub achart_host::PortHash::Dataset(u64)
+pub achart_host::PortHash::Empty
+pub achart_host::PortHash::Unanchored
+impl core::clone::Clone for achart_host::PortHash
+pub fn achart_host::PortHash::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::PortHash
+impl core::cmp::PartialEq for achart_host::PortHash
+pub fn achart_host::PortHash::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::PortHash
+pub fn achart_host::PortHash::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::PortHash
+pub fn achart_host::PortHash::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::PortHash
+impl core::marker::StructuralPartialEq for achart_host::PortHash
+impl core::marker::Forget for achart_host::PortHash
+impl core::marker::Freeze for achart_host::PortHash
+impl core::marker::Move for achart_host::PortHash
+impl core::marker::Send for achart_host::PortHash
+impl core::marker::Sync for achart_host::PortHash
+impl core::marker::Unpin for achart_host::PortHash
+impl core::marker::UnsafeUnpin for achart_host::PortHash
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PortHash
+impl core::panic::unwind_safe::UnwindSafe for achart_host::PortHash
+pub enum achart_host::RecordError
+pub achart_host::RecordError::AlreadyRecording
+pub achart_host::RecordError::ExportForbidden
+pub achart_host::RecordError::NodeNotInitialized
+pub achart_host::RecordError::NotANode
+pub achart_host::RecordError::NotRecording
+pub achart_host::RecordError::OutputPortCountMismatch
+pub achart_host::RecordError::OutputPortCountMismatch::expected: usize
+pub achart_host::RecordError::OutputPortCountMismatch::got: usize
+pub achart_host::RecordError::SettingsMismatch
+pub achart_host::RecordError::TooManyInitHostCalls
+pub achart_host::RecordError::UnknownLicence
+impl core::clone::Clone for achart_host::RecordError
+pub fn achart_host::RecordError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RecordError
+impl core::cmp::PartialEq for achart_host::RecordError
+pub fn achart_host::RecordError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::RecordError
+impl core::fmt::Debug for achart_host::RecordError
+pub fn achart_host::RecordError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::RecordError
+pub fn achart_host::RecordError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordError
+impl core::marker::Forget for achart_host::RecordError
+impl core::marker::Freeze for achart_host::RecordError
+impl core::marker::Move for achart_host::RecordError
+impl core::marker::Send for achart_host::RecordError
+impl core::marker::Sync for achart_host::RecordError
+impl core::marker::Unpin for achart_host::RecordError
+impl core::marker::UnsafeUnpin for achart_host::RecordError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordError
+pub enum achart_host::RecordedCallResult
+pub achart_host::RecordedCallResult::Call(achart_abi::host_call::CallResult)
+pub achart_host::RecordedCallResult::StoreRead(achart_host::StoreReadMarker)
+impl core::clone::Clone for achart_host::RecordedCallResult
+pub fn achart_host::RecordedCallResult::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RecordedCallResult
+impl core::cmp::PartialEq for achart_host::RecordedCallResult
+pub fn achart_host::RecordedCallResult::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RecordedCallResult
+pub fn achart_host::RecordedCallResult::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordedCallResult
+impl core::marker::Forget for achart_host::RecordedCallResult
+impl core::marker::Freeze for achart_host::RecordedCallResult
+impl core::marker::Move for achart_host::RecordedCallResult
+impl core::marker::Send for achart_host::RecordedCallResult
+impl core::marker::Sync for achart_host::RecordedCallResult
+impl core::marker::Unpin for achart_host::RecordedCallResult
+impl core::marker::UnsafeUnpin for achart_host::RecordedCallResult
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordedCallResult
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordedCallResult
+pub enum achart_host::RecordingDecodeError
+pub achart_host::RecordingDecodeError::InvalidDataset(achart_core::dataset::DatasetError)
+pub achart_host::RecordingDecodeError::InvalidMagic
+pub achart_host::RecordingDecodeError::Malformed
+pub achart_host::RecordingDecodeError::Malformed::at: usize
+pub achart_host::RecordingDecodeError::Malformed::expected: &'static str
+pub achart_host::RecordingDecodeError::TooLarge
+pub achart_host::RecordingDecodeError::TooLarge::len: usize
+pub achart_host::RecordingDecodeError::TooLarge::max: usize
+pub achart_host::RecordingDecodeError::TrailingBytes
+pub achart_host::RecordingDecodeError::TrailingBytes::at: usize
+pub achart_host::RecordingDecodeError::UnsupportedVersion
+pub achart_host::RecordingDecodeError::UnsupportedVersion::version: u32
+impl core::clone::Clone for achart_host::RecordingDecodeError
+pub fn achart_host::RecordingDecodeError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RecordingDecodeError
+impl core::cmp::PartialEq for achart_host::RecordingDecodeError
+pub fn achart_host::RecordingDecodeError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::RecordingDecodeError
+impl core::fmt::Debug for achart_host::RecordingDecodeError
+pub fn achart_host::RecordingDecodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::RecordingDecodeError
+pub fn achart_host::RecordingDecodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordingDecodeError
+impl core::marker::Forget for achart_host::RecordingDecodeError
+impl core::marker::Freeze for achart_host::RecordingDecodeError
+impl core::marker::Move for achart_host::RecordingDecodeError
+impl core::marker::Send for achart_host::RecordingDecodeError
+impl core::marker::Sync for achart_host::RecordingDecodeError
+impl core::marker::Unpin for achart_host::RecordingDecodeError
+impl core::marker::UnsafeUnpin for achart_host::RecordingDecodeError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordingDecodeError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordingDecodeError
+pub enum achart_host::RecordingEncodeError
+pub achart_host::RecordingEncodeError::ExportForbidden
+pub achart_host::RecordingEncodeError::NotANodeRole
+pub achart_host::RecordingEncodeError::TooLarge
+impl core::clone::Clone for achart_host::RecordingEncodeError
+pub fn achart_host::RecordingEncodeError::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RecordingEncodeError
+impl core::cmp::PartialEq for achart_host::RecordingEncodeError
+pub fn achart_host::RecordingEncodeError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_host::RecordingEncodeError
+impl core::fmt::Debug for achart_host::RecordingEncodeError
+pub fn achart_host::RecordingEncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::RecordingEncodeError
+pub fn achart_host::RecordingEncodeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::RecordingEncodeError
+impl core::marker::StructuralPartialEq for achart_host::RecordingEncodeError
+impl core::marker::Forget for achart_host::RecordingEncodeError
+impl core::marker::Freeze for achart_host::RecordingEncodeError
+impl core::marker::Move for achart_host::RecordingEncodeError
+impl core::marker::Send for achart_host::RecordingEncodeError
+impl core::marker::Sync for achart_host::RecordingEncodeError
+impl core::marker::Unpin for achart_host::RecordingEncodeError
+impl core::marker::UnsafeUnpin for achart_host::RecordingEncodeError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordingEncodeError
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordingEncodeError
 pub enum achart_host::ReloadError
 pub achart_host::ReloadError::Build
 pub achart_host::ReloadError::Build::error: achart_core::graph::NodeError
@@ -279,6 +516,32 @@ impl core::marker::Unpin for achart_host::ReloadError
 impl core::marker::UnsafeUnpin for achart_host::ReloadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReloadError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ReloadError
+pub enum achart_host::ReplayPhase
+pub achart_host::ReplayPhase::Init
+pub achart_host::ReplayPhase::OutputsFor
+pub achart_host::ReplayPhase::OutputsFor::before_step: usize
+pub achart_host::ReplayPhase::OutputsFor::call: usize
+pub achart_host::ReplayPhase::Step(usize)
+impl core::clone::Clone for achart_host::ReplayPhase
+pub fn achart_host::ReplayPhase::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ReplayPhase
+impl core::cmp::PartialEq for achart_host::ReplayPhase
+pub fn achart_host::ReplayPhase::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::ReplayPhase
+pub fn achart_host::ReplayPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_host::ReplayPhase
+pub fn achart_host::ReplayPhase::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::ReplayPhase
+impl core::marker::StructuralPartialEq for achart_host::ReplayPhase
+impl core::marker::Forget for achart_host::ReplayPhase
+impl core::marker::Freeze for achart_host::ReplayPhase
+impl core::marker::Move for achart_host::ReplayPhase
+impl core::marker::Send for achart_host::ReplayPhase
+impl core::marker::Sync for achart_host::ReplayPhase
+impl core::marker::Unpin for achart_host::ReplayPhase
+impl core::marker::UnsafeUnpin for achart_host::ReplayPhase
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReplayPhase
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ReplayPhase
 pub enum achart_host::Scheme
 pub achart_host::Scheme::Http
 pub achart_host::Scheme::Https
@@ -474,6 +737,29 @@ impl core::marker::Unpin for achart_host::Source
 impl core::marker::UnsafeUnpin for achart_host::Source
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Source
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Source
+pub enum achart_host::StepOutcome
+pub achart_host::StepOutcome::Changes
+pub achart_host::StepOutcome::Changes::outputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
+pub achart_host::StepOutcome::Changes::outputs_hash: core::option::Option<u64>
+pub achart_host::StepOutcome::Changes::port_hashes: alloc::vec::Vec<achart_host::PortHash>
+pub achart_host::StepOutcome::Changes::update_again: bool
+pub achart_host::StepOutcome::Error(alloc::string::String)
+impl core::clone::Clone for achart_host::StepOutcome
+pub fn achart_host::StepOutcome::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::StepOutcome
+pub fn achart_host::StepOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::StepOutcome
+pub fn achart_host::StepOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::StepOutcome
+impl core::marker::Forget for achart_host::StepOutcome
+impl core::marker::Freeze for achart_host::StepOutcome
+impl core::marker::Move for achart_host::StepOutcome
+impl core::marker::Send for achart_host::StepOutcome
+impl core::marker::Sync for achart_host::StepOutcome
+impl core::marker::Unpin for achart_host::StepOutcome
+impl core::marker::UnsafeUnpin for achart_host::StepOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StepOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StepOutcome
 pub enum achart_host::StorageCall
 pub achart_host::StorageCall::Delete
 pub achart_host::StorageCall::Delete::done: achart_host::Completion<()>
@@ -1298,8 +1584,11 @@ pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool
 pub fn achart_host::NodeLink::is_catalog(&self) -> bool
 pub fn achart_host::NodeLink::is_palette(&self) -> bool
+pub fn achart_host::NodeLink::is_recording(&self) -> bool
 pub fn achart_host::NodeLink::meter(&self) -> achart_host::Meter
 pub fn achart_host::NodeLink::received_licence(&self) -> achart_core::meta::Licence
+pub fn achart_host::NodeLink::start_recording(&self, achart_host::RecordConfig) -> core::result::Result<(), achart_host::RecordError>
+pub fn achart_host::NodeLink::stop_recording(&self) -> core::result::Result<achart_host::Recording, achart_host::RecordError>
 impl core::clone::Clone for achart_host::NodeLink
 pub fn achart_host::NodeLink::clone(&self) -> Self
 impl core::default::Default for achart_host::NodeLink
@@ -1402,6 +1691,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginCommands
 impl core::panic::unwind_safe::UnwindSafe for achart_host::PluginCommands
 pub struct achart_host::PluginNode<P>
 impl<P: achart_host::Plugin> achart_host::PluginNode<P>
+pub fn achart_host::PluginNode<P>::link(&self) -> &achart_host::NodeLink
 pub fn achart_host::PluginNode<P>::new(P, achart_abi::manifest::Role, &[u8], u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
 impl<P: achart_host::Plugin + core::fmt::Debug> achart_core::graph::Node for achart_host::PluginNode<P>
 pub fn achart_host::PluginNode<P>::inputs(&self) -> alloc::vec::Vec<achart_core::schema::Schema>
@@ -1565,6 +1855,126 @@ impl core::marker::Unpin for achart_host::ReadLayer
 impl core::marker::UnsafeUnpin for achart_host::ReadLayer
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReadLayer
 impl core::panic::unwind_safe::UnwindSafe for achart_host::ReadLayer
+pub struct achart_host::RecordConfig
+impl achart_host::RecordConfig
+pub fn achart_host::RecordConfig::for_kind(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn achart_host::RecordConfig::new(achart_core::description::NodeDescription) -> Self
+pub fn achart_host::RecordConfig::with_initial_outputs(self, alloc::vec::Vec<core::option::Option<achart_core::dataset::Dataset>>) -> Self
+pub fn achart_host::RecordConfig::with_read_licence(self, achart_core::meta::Licence) -> Self
+impl core::clone::Clone for achart_host::RecordConfig
+pub fn achart_host::RecordConfig::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::RecordConfig
+pub fn achart_host::RecordConfig::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RecordConfig
+pub fn achart_host::RecordConfig::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordConfig
+impl core::marker::Forget for achart_host::RecordConfig
+impl core::marker::Freeze for achart_host::RecordConfig
+impl core::marker::Move for achart_host::RecordConfig
+impl core::marker::Send for achart_host::RecordConfig
+impl core::marker::Sync for achart_host::RecordConfig
+impl core::marker::Unpin for achart_host::RecordConfig
+impl core::marker::UnsafeUnpin for achart_host::RecordConfig
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordConfig
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordConfig
+pub struct achart_host::RecordedHostCall
+pub achart_host::RecordedHostCall::kind: achart_host::HostCallKind
+pub achart_host::RecordedHostCall::response: achart_abi::host_call::HostResponse
+impl core::clone::Clone for achart_host::RecordedHostCall
+pub fn achart_host::RecordedHostCall::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::RecordedHostCall
+impl core::cmp::PartialEq for achart_host::RecordedHostCall
+pub fn achart_host::RecordedHostCall::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RecordedHostCall
+pub fn achart_host::RecordedHostCall::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordedHostCall
+impl core::marker::Forget for achart_host::RecordedHostCall
+impl core::marker::Freeze for achart_host::RecordedHostCall
+impl core::marker::Move for achart_host::RecordedHostCall
+impl core::marker::Send for achart_host::RecordedHostCall
+impl core::marker::Sync for achart_host::RecordedHostCall
+impl core::marker::Unpin for achart_host::RecordedHostCall
+impl core::marker::UnsafeUnpin for achart_host::RecordedHostCall
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordedHostCall
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordedHostCall
+pub struct achart_host::RecordedOutputsFor
+pub achart_host::RecordedOutputsFor::before_step: usize
+pub achart_host::RecordedOutputsFor::host_calls: alloc::vec::Vec<achart_host::RecordedHostCall>
+pub achart_host::RecordedOutputsFor::inputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_host::RecordedOutputsFor::outputs: core::option::Option<alloc::vec::Vec<achart_core::schema::Schema>>
+impl core::clone::Clone for achart_host::RecordedOutputsFor
+pub fn achart_host::RecordedOutputsFor::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::RecordedOutputsFor
+pub fn achart_host::RecordedOutputsFor::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RecordedOutputsFor
+pub fn achart_host::RecordedOutputsFor::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordedOutputsFor
+impl core::marker::Forget for achart_host::RecordedOutputsFor
+impl core::marker::Freeze for achart_host::RecordedOutputsFor
+impl core::marker::Move for achart_host::RecordedOutputsFor
+impl core::marker::Send for achart_host::RecordedOutputsFor
+impl core::marker::Sync for achart_host::RecordedOutputsFor
+impl core::marker::Unpin for achart_host::RecordedOutputsFor
+impl core::marker::UnsafeUnpin for achart_host::RecordedOutputsFor
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordedOutputsFor
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordedOutputsFor
+pub struct achart_host::RecordedStep
+pub achart_host::RecordedStep::host_calls: alloc::vec::Vec<achart_host::RecordedHostCall>
+pub achart_host::RecordedStep::inputs: alloc::vec::Vec<alloc::vec::Vec<achart_core::change::Change>>
+pub achart_host::RecordedStep::load_older: core::option::Option<achart_core::column::Timestamp>
+pub achart_host::RecordedStep::now: achart_core::column::Timestamp
+pub achart_host::RecordedStep::outcome: achart_host::StepOutcome
+pub achart_host::RecordedStep::results: alloc::vec::Vec<achart_host::RecordedCallResult>
+pub achart_host::RecordedStep::starting_over: bool
+impl core::clone::Clone for achart_host::RecordedStep
+pub fn achart_host::RecordedStep::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::RecordedStep
+pub fn achart_host::RecordedStep::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::RecordedStep
+pub fn achart_host::RecordedStep::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::RecordedStep
+impl core::marker::Forget for achart_host::RecordedStep
+impl core::marker::Freeze for achart_host::RecordedStep
+impl core::marker::Move for achart_host::RecordedStep
+impl core::marker::Send for achart_host::RecordedStep
+impl core::marker::Sync for achart_host::RecordedStep
+impl core::marker::Unpin for achart_host::RecordedStep
+impl core::marker::UnsafeUnpin for achart_host::RecordedStep
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::RecordedStep
+impl core::panic::unwind_safe::UnwindSafe for achart_host::RecordedStep
+pub struct achart_host::Recording
+pub achart_host::Recording::description: achart_core::description::NodeDescription
+pub achart_host::Recording::fuel: u64
+pub achart_host::Recording::init_host_calls: alloc::vec::Vec<achart_host::RecordedHostCall>
+pub achart_host::Recording::initial_rng: core::option::Option<achart_core::rng::Rng>
+pub achart_host::Recording::inputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_host::Recording::orders: core::option::Option<achart_abi::manifest::Orders>
+pub achart_host::Recording::outputs: alloc::vec::Vec<achart_core::schema::Schema>
+pub achart_host::Recording::outputs_for: alloc::vec::Vec<achart_host::RecordedOutputsFor>
+pub achart_host::Recording::role: achart_abi::manifest::Role
+pub achart_host::Recording::steps: alloc::vec::Vec<achart_host::RecordedStep>
+impl achart_host::Recording
+pub fn achart_host::Recording::decode(&[u8]) -> core::result::Result<Self, achart_host::RecordingDecodeError>
+pub fn achart_host::Recording::decode_with_limit(&[u8], usize) -> core::result::Result<Self, achart_host::RecordingDecodeError>
+pub fn achart_host::Recording::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::RecordingEncodeError>
+impl achart_host::Recording
+pub fn achart_host::Recording::final_outputs_hash(&self) -> core::option::Option<u64>
+impl core::clone::Clone for achart_host::Recording
+pub fn achart_host::Recording::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_host::Recording
+pub fn achart_host::Recording::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::Recording
+pub fn achart_host::Recording::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::Recording
+impl core::marker::Forget for achart_host::Recording
+impl core::marker::Freeze for achart_host::Recording
+impl core::marker::Move for achart_host::Recording
+impl core::marker::Send for achart_host::Recording
+impl core::marker::Sync for achart_host::Recording
+impl core::marker::Unpin for achart_host::Recording
+impl core::marker::UnsafeUnpin for achart_host::Recording
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Recording
+impl core::panic::unwind_safe::UnwindSafe for achart_host::Recording
 pub struct achart_host::Region
 pub achart_host::Region::len: u32
 pub achart_host::Region::ptr: u32
@@ -1589,6 +1999,52 @@ impl core::marker::Unpin for achart_host::Region
 impl core::marker::UnsafeUnpin for achart_host::Region
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Region
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Region
+pub struct achart_host::ReplayOptions
+pub achart_host::ReplayOptions::memory_bytes: usize
+pub achart_host::ReplayOptions::start_fuel: u64
+pub achart_host::ReplayOptions::store: core::option::Option<alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>>
+impl achart_host::ReplayOptions
+pub fn achart_host::ReplayOptions::with_store(alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>) -> Self
+impl core::clone::Clone for achart_host::ReplayOptions
+pub fn achart_host::ReplayOptions::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ReplayOptions
+impl core::cmp::PartialEq for achart_host::ReplayOptions
+pub fn achart_host::ReplayOptions::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::ReplayOptions
+pub fn achart_host::ReplayOptions::default() -> Self
+impl core::fmt::Debug for achart_host::ReplayOptions
+pub fn achart_host::ReplayOptions::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::ReplayOptions
+impl core::marker::Forget for achart_host::ReplayOptions
+impl core::marker::Freeze for achart_host::ReplayOptions
+impl core::marker::Move for achart_host::ReplayOptions
+impl core::marker::Send for achart_host::ReplayOptions
+impl core::marker::Sync for achart_host::ReplayOptions
+impl core::marker::Unpin for achart_host::ReplayOptions
+impl core::marker::UnsafeUnpin for achart_host::ReplayOptions
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReplayOptions
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ReplayOptions
+pub struct achart_host::ReplayReport
+pub achart_host::ReplayReport::outputs_hash: u64
+pub achart_host::ReplayReport::port_hashes: alloc::vec::Vec<core::option::Option<u64>>
+pub achart_host::ReplayReport::steps: usize
+impl core::clone::Clone for achart_host::ReplayReport
+pub fn achart_host::ReplayReport::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::ReplayReport
+impl core::cmp::PartialEq for achart_host::ReplayReport
+pub fn achart_host::ReplayReport::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::ReplayReport
+pub fn achart_host::ReplayReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::ReplayReport
+impl core::marker::Forget for achart_host::ReplayReport
+impl core::marker::Freeze for achart_host::ReplayReport
+impl core::marker::Move for achart_host::ReplayReport
+impl core::marker::Send for achart_host::ReplayReport
+impl core::marker::Sync for achart_host::ReplayReport
+impl core::marker::Unpin for achart_host::ReplayReport
+impl core::marker::UnsafeUnpin for achart_host::ReplayReport
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::ReplayReport
+impl core::panic::unwind_safe::UnwindSafe for achart_host::ReplayReport
 pub struct achart_host::Reply
 impl achart_host::Reply
 pub fn achart_host::Reply::take(&self) -> core::option::Option<core::result::Result<achart_host::Delivered, achart_abi::host_call::HostError>>
@@ -1779,6 +2235,27 @@ impl core::marker::Unpin for achart_host::SocketRequest
 impl core::marker::UnsafeUnpin for achart_host::SocketRequest
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::SocketRequest
 impl core::panic::unwind_safe::UnwindSafe for achart_host::SocketRequest
+pub struct achart_host::StoreReadMarker
+pub achart_host::StoreReadMarker::id: u64
+pub achart_host::StoreReadMarker::key: alloc::string::String
+pub achart_host::StoreReadMarker::len: core::option::Option<usize>
+impl core::clone::Clone for achart_host::StoreReadMarker
+pub fn achart_host::StoreReadMarker::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::StoreReadMarker
+impl core::cmp::PartialEq for achart_host::StoreReadMarker
+pub fn achart_host::StoreReadMarker::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::StoreReadMarker
+pub fn achart_host::StoreReadMarker::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::StoreReadMarker
+impl core::marker::Forget for achart_host::StoreReadMarker
+impl core::marker::Freeze for achart_host::StoreReadMarker
+impl core::marker::Move for achart_host::StoreReadMarker
+impl core::marker::Send for achart_host::StoreReadMarker
+impl core::marker::Sync for achart_host::StoreReadMarker
+impl core::marker::Unpin for achart_host::StoreReadMarker
+impl core::marker::UnsafeUnpin for achart_host::StoreReadMarker
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::StoreReadMarker
+impl core::panic::unwind_safe::UnwindSafe for achart_host::StoreReadMarker
 pub struct achart_host::StreamEnded
 impl core::clone::Clone for achart_host::StreamEnded
 pub fn achart_host::StreamEnded::clone(&self) -> Self
@@ -1909,6 +2386,8 @@ impl core::marker::Unpin for achart_host::Warning
 impl core::marker::UnsafeUnpin for achart_host::Warning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Warning
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Warning
+pub const achart_host::DEFAULT_REPLAY_MEMORY_BYTES: usize
+pub const achart_host::DEFAULT_REPLAY_START_FUEL: u64
 pub const achart_host::DEFAULT_SERIES_MEMORY_BYTES: usize
 pub const achart_host::EVENT_STREAM_TYPE: &str
 pub const achart_host::MAX_HTTP_RESPONSE_BYTES: usize
@@ -1918,6 +2397,7 @@ pub const achart_host::MAX_LOG_LINES: usize
 pub const achart_host::MAX_MEASURED_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_BYTES: usize
 pub const achart_host::MAX_QUEUED_BUS_MESSAGES: usize
+pub const achart_host::MAX_RECORDING_BYTES: usize
 pub const achart_host::MAX_RESET_FEED_BYTES: usize
 pub const achart_host::MAX_SERIES_RELOADS: u32
 pub const achart_host::MAX_SOCKETS_PER_NODE: usize
@@ -1927,6 +2407,7 @@ pub const achart_host::MAX_UNANSWERED_REQUESTS: usize
 pub const achart_host::MAX_UNREAD_INVOCATIONS: usize
 pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize
+pub const achart_host::RECORDING_FORMAT_VERSION: u32
 pub const achart_host::RESERVED_HEADERS: [&str; 12]
 pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
@@ -1988,13 +2469,16 @@ pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema,
 pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSchema, &[u8], core::option::Option<&str>) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
+pub fn achart_host::dataset_hash(&achart_core::dataset::Dataset) -> u64
 pub fn achart_host::migrate(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings) -> achart_host::Migration
 pub fn achart_host::migrate_for(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings, core::option::Option<&str>) -> achart_host::Migration
+pub fn achart_host::outputs_hash(&[core::option::Option<&achart_core::dataset::Dataset>]) -> u64
 pub fn achart_host::read_commands(&[u8]) -> core::result::Result<achart_abi::commands::Commands, achart_host::PluginError>
 pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>
 pub fn achart_host::read_services(&[u8]) -> core::result::Result<achart_abi::services::Services, achart_host::PluginError>
 pub fn achart_host::read_settings_schema(&[u8]) -> core::result::Result<core::option::Option<achart_abi::settings_schema::SettingsSchema>, achart_host::PluginError>
 pub fn achart_host::reload(&mut achart_core::graph::Graph, &str, &str, &mut dyn achart_core::description::NodeFactory) -> core::result::Result<alloc::vec::Vec<achart_core::graph::NodeId>, achart_host::ReloadError>
+pub fn achart_host::replay_node<R: achart_host::Runtime>(&R, &<R as achart_host::Runtime>::Module, &achart_host::Recording, &achart_host::ReplayOptions) -> core::result::Result<achart_host::ReplayReport, achart_host::NodeReplayError>
 pub fn achart_host::resolve(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>]) -> achart_host::Resolved
 pub fn achart_host::resolve_for(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>], core::option::Option<&str>) -> achart_host::Resolved
 pub fn achart_host::with_section(&[u8], &str, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>

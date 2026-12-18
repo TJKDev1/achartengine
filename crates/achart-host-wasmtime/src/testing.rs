@@ -13,7 +13,9 @@
 //! both on the same [`frames`] and compares them with [`exact_text`]. A panel plugin's test
 //! runs it with [`plugin_panel_in`], as a node and a panel on one instance (ADR 0063), and a
 //! shell plugin's test runs it with [`plugin_shell_in`], whose calls go to the test's
-//! [`ShellActions`] (ADR 0064).
+//! [`PluginShell`] (ADR 0064). Single-node recordings captured through
+//! [`NodeLink::start_recording`] replay against a compiled WASM module with [`replay`],
+//! [`replay_with`], [`replay_bytes`], and [`replay_file`] (#262, ADR 0074).
 //!
 //! [`build_plugin!`]: crate::build_plugin
 
@@ -31,6 +33,7 @@ use achart_core::{
     Timestamp,
 };
 mod frames;
+mod replay;
 
 /// The tool [`plugin_tool`] returns.
 pub use achart_host::PluginTool;
@@ -56,6 +59,14 @@ pub use achart_host::{
     ChartPoint, CommandFlags, Commands, Invocation, InvokeError, PluginCommands, read_commands,
     topics,
 };
+/// Single-node recording and replay types from `achart-host` (#262, ADR 0074).
+pub use achart_host::{
+    DEFAULT_REPLAY_MEMORY_BYTES, DEFAULT_REPLAY_START_FUEL, HostCallKind, MAX_RECORDING_BYTES,
+    NodeReplayError, PortHash, RECORDING_FORMAT_VERSION, RecordConfig, RecordError,
+    RecordedCallResult, RecordedHostCall, RecordedOutputsFor, RecordedStep, Recording,
+    RecordingDecodeError, RecordingEncodeError, ReplayOptions, ReplayPhase, ReplayReport,
+    StepOutcome, StoreReadMarker, dataset_hash, outputs_hash, replay_node,
+};
 /// Reads the services a plugin provides and needs, and what the bus reports about them
 /// (ADR 0046).
 pub use achart_host::{Dependent, NeedProblem, Provider, UnmetNeed, read_services};
@@ -78,6 +89,7 @@ pub use achart_host::{Measure, Metrics, PanelCallError, PluginPanel, Run, Shared
 /// (ADR 0075).
 pub use achart_host::{ModuleDigest, PaletteStorage, PluginPalette, palette};
 pub use frames::{DAY, HOUR, exact_text, frames, sessions_on};
+pub use replay::{replay, replay_bytes, replay_file, replay_with};
 
 use crate::WasmtimePlugin;
 /// Hot reload (ADR 0034): [`reload`] builds a plugin's nodes again from a new module, and
@@ -870,6 +882,8 @@ impl Node for Script {
 
 #[cfg(test)]
 mod palette_tests;
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
