@@ -36,8 +36,8 @@ use achart_host::{
     Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve_for,
 };
 
-use super::Host;
 use super::factory::{Linked, keep_links, node_error};
+use super::{Host, SeriesKind};
 use crate::DesktopError;
 
 /// A layer of a settings stack that a form can edit: whose values it holds, for which plugin,
@@ -102,8 +102,8 @@ pub enum Subject {
 pub enum StackError {
     /// The graph has no such node or series.
     NoSuchSubject(Subject),
-    /// No plugin with this id is loaded, or it has no settings schema, so its nodes have no
-    /// stack.
+    /// No plugin with this id is loaded, or it has no settings schema, so its nodes and series
+    /// have no stack.
     NoSchema(String),
     /// The layer is scoped to a node or series of another plugin.
     WrongPlugin(LayerTarget),
@@ -795,11 +795,12 @@ impl Host {
         }
     }
 
-    /// The loaded plugin `plugin`'s settings schema.
+    /// The loaded plugin `plugin`'s settings schema, node or series.
     fn schema_of(&self, plugin: &str) -> Result<&SettingsSchema, StackError> {
         self.plugins
             .get(plugin)
             .and_then(|loaded| loaded.schema.as_ref())
+            .or_else(|| self.series_kinds.get(plugin).and_then(SeriesKind::schema))
             .ok_or_else(|| StackError::NoSchema(plugin.to_owned()))
     }
 

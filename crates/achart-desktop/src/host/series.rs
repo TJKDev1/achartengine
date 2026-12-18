@@ -6,7 +6,10 @@ use achart_chart::{NativeSeries, SeriesInstance, SeriesInstances, SeriesKinds};
 use achart_core::{Change, ChartId, Dataset, Graph, Schema, SeriesId, Settings};
 use achart_draw::text::Measure;
 use achart_host::manifest::Role;
-use achart_host::{Limits, NoHostCalls, PluginSeries, Runtime, read_manifest};
+use achart_host::settings_schema::SettingsSchema;
+use achart_host::{
+    Limits, NoHostCalls, PluginSeries, Runtime, read_manifest, read_settings_schema,
+};
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 use achart_series::{Bound, Drawn, Series};
 use achart_view::Frame;
@@ -19,23 +22,39 @@ use crate::DesktopError;
 pub(super) enum SeriesKind {
     /// A native series, made fresh for each series of the kind.
     Native(fn() -> Box<dyn Series>),
-    /// A series plugin's compiled module, instantiated for each series of the kind.
-    Plugin(<WasmtimeRuntime as Runtime>::Module),
+    /// A series plugin's compiled module and its settings schema, if it declares one,
+    /// instantiated for each series of the kind.
+    Plugin {
+        module: <WasmtimeRuntime as Runtime>::Module,
+        schema: Option<SettingsSchema>,
+    },
+}
+
+impl SeriesKind {
+    /// The series plugin's settings schema, or `None` for a native series or a plugin that
+    /// declares none.
+    pub(super) fn schema(&self) -> Option<&SettingsSchema> {
+        match self {
+            Self::Native(_) => None,
+            Self::Plugin { schema, .. } => schema.as_ref(),
+        }
+    }
 }
 
 impl Host {
-    /// Compiles the series plugin in `wasm`, or takes it from the module cache, and returns its
-    /// id, the kind of series it draws.
+    /// Compiles the series plugin in `wasm`, or takes it from the module cache, keeps its
+    /// settings schema if it declares one, and returns its id, the kind of series it draws.
     ///
-    /// A series asks for no permissions, and each of its instances has every host call refused
-    /// (ADR 0065). Each Bind, Feed and Draw gets [`FUEL_PER_REQUEST`], and each instance
-    /// [`MEMORY_BYTES`].
+    /// Its settings schema is listed by [`settings_schemas`](Self::settings_schemas) and used by
+    /// the settings stack for series of its kind (ADR 0062). A series asks for no permissions,
+    /// and each of its instances has every host call refused (ADR 0065). Each Bind, Feed and
+    /// Draw gets [`FUEL_PER_REQUEST`], and each instance [`MEMORY_BYTES`].
     ///
     /// # Errors
     ///
-    /// [`DesktopError::Plugin`] if the manifest doesn't read or wasmtime can't compile the
-    /// module, [`DesktopError::NotASeries`] if the plugin has no series role, and
-    /// [`DesktopError::AlreadyLoaded`] if a series of its kind is.
+    /// [`DesktopError::Plugin`] if the manifest or settings schema doesn't read or wasmtime
+    /// can't compile the module, [`DesktopError::NotASeries`] if the plugin has no series role,
+    /// and [`DesktopError::AlreadyLoaded`] if a series of its kind is.
     pub fn load_series_plugin(&mut self, wasm: &[u8]) -> Result<String, DesktopError> {
         let manifest = read_manifest(wasm)?;
         if !manifest.roles.contains(&Role::Series) {
@@ -44,9 +63,10 @@ impl Host {
         if self.series_kinds.contains_key(&manifest.id) {
             return Err(DesktopError::AlreadyLoaded(manifest.id));
         }
+        let schema = read_settings_schema(wasm)?;
         let module = self.runtime.load(wasm)?;
         self.series_kinds
-            .insert(manifest.id.clone(), SeriesKind::Plugin(module));
+            .insert(manifest.id.clone(), SeriesKind::Plugin { module, schema });
         Ok(manifest.id)
     }
 
@@ -132,7 +152,7 @@ impl SeriesKinds for HostKinds<'_> {
     fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
         let started: Result<Box<dyn SeriesInstance>, String> = match self.kinds.get(kind)? {
             SeriesKind::Native(start) => Ok(Box::new(NativeSeries::new(start(), decode_settings))),
-            SeriesKind::Plugin(module) => {
+            SeriesKind::Plugin { module, .. } => {
                 let limits = Limits {
                     fuel: FUEL_PER_REQUEST,
                     memory_bytes: MEMORY_BYTES,

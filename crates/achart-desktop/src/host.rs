@@ -440,12 +440,20 @@ impl Host {
         }
     }
 
-    /// The settings schema of each loaded plugin that declares one, by id in byte order, for
-    /// [`Preferences::pages`](crate::Preferences::pages).
+    /// The settings schema of each loaded plugin that declares one, node or series, by id in byte
+    /// order, for [`Preferences::pages`](crate::Preferences::pages).
     pub fn settings_schemas(&self) -> impl Iterator<Item = (&str, &SettingsSchema)> {
-        self.plugins
+        let mut schemas: BTreeMap<&str, &SettingsSchema> = self
+            .plugins
             .iter()
             .filter_map(|(id, loaded)| loaded.schema.as_ref().map(|schema| (id.as_str(), schema)))
+            .collect();
+        for (id, kind) in &self.series_kinds {
+            if let Some(schema) = kind.schema() {
+                schemas.entry(id.as_str()).or_insert(schema);
+            }
+        }
+        schemas.into_iter()
     }
 
     /// Sets the user's [`TrustMark`], or clears it with `None`.
