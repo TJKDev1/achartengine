@@ -251,3 +251,200 @@ fn a_legend_paint_this_host_doesnt_draw_doesnt_decode() {
         "a host-only token"
     );
 }
+
+/// Commands exercising every [`Command`], [`Paint`], [`Length`], [`Dash`], [`Font`] and [`Weight`]
+/// variant for exact wire-size testing.
+fn all_command_variants() -> Vec<Command> {
+    use achart_draw::theme::{DashToken, LengthToken};
+    use achart_draw::{Dash, DashPattern, Length, Paint, Point, Stroke};
+
+    let pt = Point::new(1.5, -2.5);
+    let rect = Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 3.0,
+        height: 4.0,
+    };
+    let solid = Stroke {
+        color: Paint::Color(Color::rgb(0x10, 0x20, 0x30)),
+        width: Length::Pixels(2.0),
+        dash: Dash::SOLID,
+    };
+    let dashed = Stroke {
+        color: Paint::Token(ColorToken::Line),
+        width: Length::Token(LengthToken::LineWidth),
+        dash: Dash::Pattern(DashPattern::new(&[4.0, 2.0]).unwrap()),
+    };
+    let token_dash = Stroke {
+        color: Paint::Raised(ColorToken::CandleUpBody, 2),
+        width: Length::Pixels(1.0),
+        dash: Dash::Token(DashToken::Series1),
+    };
+    let zero = Color {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 0,
+    };
+    let mut commands = vec![
+        Command::FillRects {
+            color: Paint::Surface(1),
+            rects: vec![rect; 16],
+        },
+        Command::FillTriangles {
+            color: Paint::Color(zero),
+            triangles: vec![[pt, pt, pt]; 2],
+        },
+        Command::Segments {
+            stroke: solid,
+            segments: vec![[pt, Point::new(4.0, 5.0)]; 3],
+        },
+        Command::Polyline {
+            stroke: dashed,
+            points: vec![pt; 17],
+        },
+        Command::StrokeRects {
+            stroke: token_dash,
+            rects: vec![rect; 2],
+        },
+    ];
+    commands.extend(text_and_clip_commands(pt, rect));
+    commands
+}
+
+fn text_and_clip_commands(pt: achart_draw::Point, rect: Rect) -> Vec<Command> {
+    use achart_draw::theme::{FontToken, LengthToken, WeightToken};
+    use achart_draw::{Font, Length, Paint, Weight};
+
+    let tiny = Color {
+        r: 0,
+        g: 0,
+        b: 1,
+        a: 0,
+    };
+    vec![
+        Command::Text {
+            origin: pt,
+            content: "short".into(),
+            size: Length::Pixels(12.0),
+            color: Paint::Token(ColorToken::AxisText),
+            font: Font::Token(FontToken::Ui),
+            weight: Weight::Number(400),
+        },
+        Command::Text {
+            origin: pt,
+            content: "x".repeat(300),
+            size: Length::Token(LengthToken::TextXs),
+            color: Paint::Color(tiny),
+            font: Font::Token(FontToken::Mono),
+            weight: Weight::Token(WeightToken::Text),
+        },
+        Command::Clip {
+            offset: pt,
+            rect,
+            commands: vec![Command::FillRects {
+                color: Paint::Token(ColorToken::CandleDownBody),
+                rects: vec![rect],
+            }],
+        },
+    ]
+}
+
+#[test]
+fn series_drawn_bytes_matches_encoded_length_for_every_variant() {
+    use achart_draw::Point;
+
+    let pt = Point::new(1.5, -2.5);
+    let rect = Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 3.0,
+        height: 4.0,
+    };
+    let drawn = Drawn {
+        commands: all_command_variants(),
+        shapes: vec![
+            RowShape {
+                row: 0,
+                shape: Shape::Disc {
+                    center: pt,
+                    radius: 3.0,
+                },
+            },
+            RowShape {
+                row: 127,
+                shape: Shape::Segment([pt, Point::new(9.0, 8.0)]),
+            },
+            RowShape {
+                row: 128,
+                shape: Shape::Rect(rect),
+            },
+            RowShape {
+                row: 255,
+                shape: Shape::Rect(rect),
+            },
+            RowShape {
+                row: 256,
+                shape: Shape::Rect(rect),
+            },
+            RowShape {
+                row: 65_535,
+                shape: Shape::Rect(rect),
+            },
+            RowShape {
+                row: 65_536,
+                shape: Shape::Segment([pt, pt]),
+            },
+        ],
+    };
+    let encoded = Response::SeriesDrawn(drawn.clone()).encode().unwrap();
+    assert_eq!(
+        super::series_drawn_bytes(&drawn),
+        encoded.len(),
+        "predicted byte count matches exact encoded length"
+    );
+    assert_eq!(
+        encoded.capacity(),
+        encoded.len(),
+        "SeriesDrawn encoder allocates exact capacity with zero reallocation"
+    );
+    assert_eq!(
+        Response::decode(&encoded),
+        Ok(Response::SeriesDrawn(drawn)),
+        "encoded SeriesDrawn round-trips"
+    );
+}
+
+#[test]
+fn wire_length_helpers_match_messagepack_header_boundaries() {
+    use crate::write::{array_len_bytes, str_bytes, uint_bytes};
+
+    for (len, expected) in [(0, 1), (15, 1), (16, 3), (65_535, 3), (65_536, 5)] {
+        assert_eq!(array_len_bytes(len), expected, "array len {len}");
+    }
+    for (val, expected) in [
+        (0, 1),
+        (127, 1),
+        (128, 2),
+        (255, 2),
+        (256, 3),
+        (65_535, 3),
+        (65_536, 5),
+        (u64::from(u32::MAX), 5),
+        (u64::from(u32::MAX) + 1, 9),
+    ] {
+        assert_eq!(uint_bytes(val), expected, "uint {val}");
+    }
+    for (len, expected) in [
+        (0, 1),
+        (31, 1),
+        (32, 2),
+        (255, 2),
+        (256, 3),
+        (65_535, 3),
+        (65_536, 5),
+    ] {
+        let s = "a".repeat(len);
+        assert_eq!(str_bytes(&s), expected + len, "str len {len}");
+    }
+}

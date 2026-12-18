@@ -19,7 +19,16 @@ use alloc::vec::Vec;
 
 use crate::DecodeError;
 use crate::read::{Reader, malformed};
-use crate::write::Writer;
+use crate::write::{
+    F32_MARKER, FIXARRAY_2, FIXARRAY_4, Writer, array_len_bytes, str_bytes, uint_bytes,
+};
+
+/// Canonical and minimum wire bytes of a point (`[x, y]`), rectangle (`[x, y, w, h]`), segment
+/// (`[a, b]`), and triangle (`[a, b, c]`).
+pub(crate) const POINT_BYTES: usize = 11;
+pub(crate) const RECT_BYTES: usize = 21;
+pub(crate) const SEGMENT_BYTES: usize = 23;
+const TRIANGLE_BYTES: usize = 34;
 
 /// The tags of [`Command`]'s variants.
 const FILL_RECTS: u64 = 0;
@@ -37,8 +46,10 @@ pub const MAX_CLIP_DEPTH: usize = 32;
 
 /// The tags of [`Shape`]'s variants.
 const DISC: u64 = 0;
-const SEGMENT: u64 = 1;
-const RECT: u64 = 2;
+const SEGMENT_TAG: u8 = 1;
+const RECT_TAG: u8 = 2;
+const SEGMENT: u64 = SEGMENT_TAG as u64;
+const RECT: u64 = RECT_TAG as u64;
 
 /// The tags of the two forms of a [`Paint`], a [`Length`], a [`Weight`] or a [`Dash`]: a value,
 /// or a theme token's name. A [`Font`] is always a token.
@@ -330,8 +341,8 @@ pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
             writer.uint(SEGMENTS);
             write_stroke(writer, *stroke);
             writer.array(segments.len());
-            for segment in segments {
-                write_points(writer, segment);
+            for &segment in segments {
+                write_segment(writer, segment);
             }
         }
         Command::Polyline { stroke, points } => {
@@ -397,19 +408,29 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
     match (tag, fields) {
         (FILL_RECTS, 3) => Ok(Command::FillRects {
             color: read_paint(reader)?,
-            rects: read_list(reader, "rectangles: an array", read_rect)?,
+            rects: read_list_min_bytes(reader, "rectangles: an array", RECT_BYTES, read_rect)?,
         }),
         (FILL_TRIANGLES, 3) => Ok(Command::FillTriangles {
             color: read_paint(reader)?,
-            triangles: read_list(reader, "triangles: an array", read_points::<3>)?,
+            triangles: read_list_min_bytes(
+                reader,
+                "triangles: an array",
+                TRIANGLE_BYTES,
+                read_points::<3>,
+            )?,
         }),
         (SEGMENTS, 3) => Ok(Command::Segments {
             stroke: read_stroke(reader)?,
-            segments: read_list(reader, "segments: an array", read_points::<2>)?,
+            segments: read_list_min_bytes(
+                reader,
+                "segments: an array",
+                SEGMENT_BYTES,
+                read_segment,
+            )?,
         }),
         (POLYLINE, 3) => Ok(Command::Polyline {
             stroke: read_stroke(reader)?,
-            points: read_list(reader, "points: an array", read_point)?,
+            points: read_list_min_bytes(reader, "points: an array", POINT_BYTES, read_point)?,
         }),
         (TEXT, 7) => Ok(Command::Text {
             origin: read_point(reader)?,
@@ -422,7 +443,7 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
         (CLIP, 4) => read_clip(reader, depth + 1),
         (STROKE_RECTS, 3) => Ok(Command::StrokeRects {
             stroke: read_stroke(reader)?,
-            rects: read_list(reader, "rectangles: an array", read_rect)?,
+            rects: read_list_min_bytes(reader, "rectangles: an array", RECT_BYTES, read_rect)?,
         }),
         _ => Err(malformed(EXPECTED, at)),
     }
@@ -452,16 +473,28 @@ fn read_clip(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeErr
 pub(crate) fn read_list<T>(
     reader: &mut Reader<'_>,
     expected: &'static str,
+    read_item: impl FnMut(&mut Reader<'_>) -> Result<T, DecodeError>,
+) -> Result<Vec<T>, DecodeError> {
+    read_list_min_bytes(reader, expected, size_of::<T>(), read_item)
+}
+
+/// Reads an array whose items each take at least `min_bytes` bytes on the wire.
+#[inline]
+pub(crate) fn read_list_min_bytes<T>(
+    reader: &mut Reader<'_>,
+    expected: &'static str,
+    min_bytes: usize,
     mut read_item: impl FnMut(&mut Reader<'_>) -> Result<T, DecodeError>,
 ) -> Result<Vec<T>, DecodeError> {
     let len = reader.array(expected)?;
-    let mut items = reader.vec_for(len);
+    let mut items = reader.vec_for_min_bytes(len, min_bytes);
     for _ in 0..len {
         items.push(read_item(reader)?);
     }
     Ok(items)
 }
 
+#[inline]
 pub(crate) fn write_shape(writer: &mut Writer, shape: Shape) {
     match shape {
         Shape::Disc { center, radius } => {
@@ -470,19 +503,53 @@ pub(crate) fn write_shape(writer: &mut Writer, shape: Shape) {
             write_point(writer, center);
             writer.f32(radius);
         }
-        Shape::Segment(ends) => {
-            writer.array(2);
-            writer.uint(SEGMENT);
-            write_points(writer, &ends);
+        Shape::Segment([a, b]) => {
+            let [ax0, ax1, ax2, ax3] = a.x.to_be_bytes();
+            let [ay0, ay1, ay2, ay3] = a.y.to_be_bytes();
+            let [bx0, bx1, bx2, bx3] = b.x.to_be_bytes();
+            let [by0, by1, by2, by3] = b.y.to_be_bytes();
+            writer.raw(&[
+                FIXARRAY_2,
+                SEGMENT_TAG,
+                FIXARRAY_2,
+                FIXARRAY_2,
+                F32_MARKER,
+                ax0,
+                ax1,
+                ax2,
+                ax3,
+                F32_MARKER,
+                ay0,
+                ay1,
+                ay2,
+                ay3,
+                FIXARRAY_2,
+                F32_MARKER,
+                bx0,
+                bx1,
+                bx2,
+                bx3,
+                F32_MARKER,
+                by0,
+                by1,
+                by2,
+                by3,
+            ]);
         }
         Shape::Rect(rect) => {
-            writer.array(2);
-            writer.uint(RECT);
-            write_rect(writer, rect);
+            let [x0, x1, x2, x3] = rect.x.to_be_bytes();
+            let [y0, y1, y2, y3] = rect.y.to_be_bytes();
+            let [w0, w1, w2, w3] = rect.width.to_be_bytes();
+            let [h0, h1, h2, h3] = rect.height.to_be_bytes();
+            writer.raw(&[
+                FIXARRAY_2, RECT_TAG, FIXARRAY_4, F32_MARKER, x0, x1, x2, x3, F32_MARKER, y0, y1,
+                y2, y3, F32_MARKER, w0, w1, w2, w3, F32_MARKER, h0, h1, h2, h3,
+            ]);
         }
     }
 }
 
+#[inline]
 pub(crate) fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> {
     const EXPECTED: &str = "a hit shape: tag 0 to 2, with its fields";
     let at = reader.at();
@@ -493,7 +560,7 @@ pub(crate) fn read_shape(reader: &mut Reader<'_>) -> Result<Shape, DecodeError> 
             center: read_point(reader)?,
             radius: reader.f32("a disc's radius: an f32")?,
         }),
-        (SEGMENT, 2) => Ok(Shape::Segment(read_points(reader)?)),
+        (SEGMENT, 2) => Ok(Shape::Segment(read_segment(reader)?)),
         (RECT, 2) => Ok(Shape::Rect(read_rect(reader)?)),
         _ => Err(malformed(EXPECTED, at)),
     }
@@ -712,35 +779,62 @@ fn write_rects(writer: &mut Writer, rects: &[Rect]) {
 }
 
 /// Writes a rectangle as `[x, y, width, height]`, each an `f32`.
+#[inline]
 pub(crate) fn write_rect(writer: &mut Writer, rect: Rect) {
-    writer.array(4);
-    for value in [rect.x, rect.y, rect.width, rect.height] {
-        writer.f32(value);
-    }
+    let [x0, x1, x2, x3] = rect.x.to_be_bytes();
+    let [y0, y1, y2, y3] = rect.y.to_be_bytes();
+    let [w0, w1, w2, w3] = rect.width.to_be_bytes();
+    let [h0, h1, h2, h3] = rect.height.to_be_bytes();
+    writer.raw(&[
+        FIXARRAY_4, F32_MARKER, x0, x1, x2, x3, F32_MARKER, y0, y1, y2, y3, F32_MARKER, w0, w1, w2,
+        w3, F32_MARKER, h0, h1, h2, h3,
+    ]);
 }
 
+#[inline]
 pub(crate) fn read_rect(reader: &mut Reader<'_>) -> Result<Rect, DecodeError> {
-    const EXPECTED: &str = "a rectangle: an array of 4 f32s";
-    reader.fields(4, EXPECTED)?;
+    let [x, y, width, height] = reader.rect_f32s("a rectangle: an array of 4 f32s")?;
     Ok(Rect {
-        x: reader.f32(EXPECTED)?,
-        y: reader.f32(EXPECTED)?,
-        width: reader.f32(EXPECTED)?,
-        height: reader.f32(EXPECTED)?,
+        x,
+        y,
+        width,
+        height,
     })
 }
 
 /// Writes a point as `[x, y]`, each an `f32`.
+#[inline]
 pub(crate) fn write_point(writer: &mut Writer, point: Point) {
-    writer.array(2);
-    writer.f32(point.x);
-    writer.f32(point.y);
+    let [x0, x1, x2, x3] = point.x.to_be_bytes();
+    let [y0, y1, y2, y3] = point.y.to_be_bytes();
+    writer.raw(&[
+        FIXARRAY_2, F32_MARKER, x0, x1, x2, x3, F32_MARKER, y0, y1, y2, y3,
+    ]);
 }
 
+/// Writes a segment of two points as `[[ax, ay], [bx, by]]`.
+#[inline]
+fn write_segment(writer: &mut Writer, [a, b]: [Point; 2]) {
+    let [ax0, ax1, ax2, ax3] = a.x.to_be_bytes();
+    let [ay0, ay1, ay2, ay3] = a.y.to_be_bytes();
+    let [bx0, bx1, bx2, bx3] = b.x.to_be_bytes();
+    let [by0, by1, by2, by3] = b.y.to_be_bytes();
+    writer.raw(&[
+        FIXARRAY_2, FIXARRAY_2, F32_MARKER, ax0, ax1, ax2, ax3, F32_MARKER, ay0, ay1, ay2, ay3,
+        FIXARRAY_2, F32_MARKER, bx0, bx1, bx2, bx3, F32_MARKER, by0, by1, by2, by3,
+    ]);
+}
+
+#[inline]
 pub(crate) fn read_point(reader: &mut Reader<'_>) -> Result<Point, DecodeError> {
-    const EXPECTED: &str = "a point: an array of 2 f32s";
-    reader.fields(2, EXPECTED)?;
-    Ok(Point::new(reader.f32(EXPECTED)?, reader.f32(EXPECTED)?))
+    let [x, y] = reader.point_f32s("a point: an array of 2 f32s")?;
+    Ok(Point::new(x, y))
+}
+
+#[inline]
+fn read_segment(reader: &mut Reader<'_>) -> Result<[Point; 2], DecodeError> {
+    let [[ax, ay], [bx, by]] = reader.segment_f32s()?;
+    Ok([Point::new(ax, ay), Point::new(bx, by)])
 }
 
 fn write_points(writer: &mut Writer, points: &[Point]) {
@@ -751,6 +845,7 @@ fn write_points(writer: &mut Writer, points: &[Point]) {
 }
 
 /// Reads an array of exactly `N` points, such as a triangle's corners.
+#[inline]
 fn read_points<const N: usize>(reader: &mut Reader<'_>) -> Result<[Point; N], DecodeError> {
     reader.fields(N, "points: an array of 2 for a segment, 3 for a triangle")?;
     let mut points = [Point::new(0.0, 0.0); N];
@@ -758,6 +853,107 @@ fn read_points<const N: usize>(reader: &mut Reader<'_>) -> Result<[Point; N], De
         *point = read_point(reader)?;
     }
     Ok(points)
+}
+
+/// Exact encoded byte length of `command`.
+pub(crate) fn command_bytes(command: &Command) -> usize {
+    match command {
+        Command::FillRects { color, rects } => 2_usize
+            .saturating_add(paint_bytes(*color))
+            .saturating_add(array_len_bytes(rects.len()))
+            .saturating_add(rects.len().saturating_mul(RECT_BYTES)),
+        Command::FillTriangles { color, triangles } => 2_usize
+            .saturating_add(paint_bytes(*color))
+            .saturating_add(array_len_bytes(triangles.len()))
+            .saturating_add(triangles.len().saturating_mul(TRIANGLE_BYTES)),
+        Command::Segments { stroke, segments } => 2_usize
+            .saturating_add(stroke_bytes(*stroke))
+            .saturating_add(array_len_bytes(segments.len()))
+            .saturating_add(segments.len().saturating_mul(SEGMENT_BYTES)),
+        Command::Polyline { stroke, points } => 2_usize
+            .saturating_add(stroke_bytes(*stroke))
+            .saturating_add(array_len_bytes(points.len()))
+            .saturating_add(points.len().saturating_mul(POINT_BYTES)),
+        Command::StrokeRects { stroke, rects } => 2_usize
+            .saturating_add(stroke_bytes(*stroke))
+            .saturating_add(array_len_bytes(rects.len()))
+            .saturating_add(rects.len().saturating_mul(RECT_BYTES)),
+        Command::Text {
+            content,
+            size,
+            color,
+            font,
+            weight,
+            ..
+        } => (2 + POINT_BYTES)
+            .saturating_add(str_bytes(content))
+            .saturating_add(length_bytes(*size))
+            .saturating_add(paint_bytes(*color))
+            .saturating_add(font_bytes(*font))
+            .saturating_add(weight_bytes(*weight)),
+        Command::Clip { commands, .. } => (2 + POINT_BYTES + RECT_BYTES)
+            .saturating_add(array_len_bytes(commands.len()))
+            .saturating_add(
+                commands
+                    .iter()
+                    .map(command_bytes)
+                    .fold(0_usize, usize::saturating_add),
+            ),
+    }
+}
+
+/// Exact encoded byte length of `shape`.
+#[inline]
+pub(crate) const fn shape_bytes(shape: Shape) -> usize {
+    match shape {
+        Shape::Disc { .. } => 2 + POINT_BYTES + 5,
+        Shape::Segment(_) => 2 + SEGMENT_BYTES,
+        Shape::Rect(_) => 2 + RECT_BYTES,
+    }
+}
+
+fn paint_bytes(paint: Paint) -> usize {
+    match paint {
+        Paint::Color(color) => {
+            2 + uint_bytes(u32::from_be_bytes([color.r, color.g, color.b, color.a]).into())
+        }
+        Paint::Token(token) => 2 + str_bytes(token.name()),
+        Paint::Raised(token, steps) => 2 + str_bytes(token.name()) + uint_bytes(steps.into()),
+        Paint::Surface(steps) => 2 + uint_bytes(steps.into()),
+    }
+}
+
+fn length_bytes(length: Length) -> usize {
+    match length {
+        Length::Pixels(_) => 2 + 5,
+        Length::Token(token) => 2 + str_bytes(token.name()),
+    }
+}
+
+fn stroke_bytes(stroke: Stroke) -> usize {
+    1 + paint_bytes(stroke.color) + length_bytes(stroke.width) + dash_bytes(stroke.dash)
+}
+
+fn font_bytes(font: Font) -> usize {
+    let Font::Token(token) = font;
+    2 + str_bytes(token.name())
+}
+
+fn weight_bytes(weight: Weight) -> usize {
+    match weight {
+        Weight::Number(number) => 2 + uint_bytes(number.into()),
+        Weight::Token(token) => 2 + str_bytes(token.name()),
+    }
+}
+
+fn dash_bytes(dash: Dash) -> usize {
+    match dash {
+        Dash::Pattern(pattern) => {
+            let count = pattern.lengths().len();
+            2 + array_len_bytes(count) + count * 5
+        }
+        Dash::Token(token) => 2 + str_bytes(token.name()),
+    }
 }
 
 #[cfg(test)]

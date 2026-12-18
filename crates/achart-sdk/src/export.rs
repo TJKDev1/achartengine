@@ -45,11 +45,13 @@ pub fn alloc(len: u32) -> u32 {
     u32::try_from(buffer.expose_provenance()).unwrap_or(0)
 }
 
-/// Frees a buffer from [`alloc`]. Does nothing for 0, the pointer of a failed `alloc`.
+/// Frees a buffer from [`alloc`] or a response returned by `call*`. Does nothing for 0, the
+/// pointer of a failed allocation.
 ///
 /// # Safety
 ///
-/// `ptr` and `len` come from one earlier `alloc` call, and the buffer isn't freed yet.
+/// `ptr` and `len` come from one earlier [`alloc`] call or from `into_owned_buffer` (both use
+/// layout `(len.max(1), 1)`), and the buffer isn't freed yet.
 pub unsafe fn free(ptr: u32, len: u32) {
     if ptr == 0 {
         return;
@@ -57,7 +59,8 @@ pub unsafe fn free(ptr: u32, len: u32) {
     let Some(layout) = layout(len) else {
         return;
     };
-    // SAFETY: the caller passes a pointer and length from `alloc`, which used this layout.
+    // SAFETY: the caller passes a pointer and length from `alloc` or `into_owned_buffer`,
+    // which both allocate with this `(len.max(1), 1)` layout.
     unsafe { dealloc(ptr::with_exposed_provenance_mut(ptr as usize), layout) }
 }
 
@@ -141,7 +144,7 @@ unsafe fn answer_with(ptr: u32, len: u32, answer: impl FnOnce(&[u8]) -> Vec<u8>)
     unsafe {
         free(ptr, len);
     }
-    into_buffer(&response)
+    into_owned_buffer(response)
 }
 
 #[link(wasm_import_module = "achart")]
@@ -189,6 +192,30 @@ pub(crate) fn call_host(request: &[u8]) -> Result<Vec<u8>, HostError> {
 /// Splits `ptr << 32 | len` into its halves.
 fn unpack(packed: u64) -> (u32, u32) {
     ((packed >> 32) as u32, (packed & 0xffff_ffff) as u32)
+}
+
+/// Hands `bytes`'s heap buffer to the host as `ptr << 32 | len` without copying when its
+/// capacity already matches its length.
+fn into_owned_buffer(bytes: Vec<u8>) -> u64 {
+    let Ok(len) = u32::try_from(bytes.len()) else {
+        return 0;
+    };
+    if len == 0 {
+        return into_buffer(&[]);
+    }
+    // `Box<[u8]>` allocates with layout `(len, 1)`, matching what `free(ptr, len)` deallocates.
+    // When `bytes` was sized to its exact length, `into_boxed_slice` reuses the allocation in place.
+    let raw = Box::into_raw(bytes.into_boxed_slice()).cast::<u8>();
+    let Ok(ptr) = u32::try_from(raw.expose_provenance()) else {
+        if let Some(layout) = layout(len) {
+            // SAFETY: `raw` came from `Box::into_raw` on a non-empty `[u8]` of `len` bytes.
+            unsafe {
+                dealloc(raw, layout);
+            }
+        }
+        return 0;
+    };
+    (u64::from(ptr) << 32) | u64::from(len)
 }
 
 /// Copies `bytes` into a new buffer from [`alloc`] and returns it packed as `ptr << 32 | len`.

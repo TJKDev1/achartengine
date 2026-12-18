@@ -1094,6 +1094,18 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **abi, host, sdk, view, series, market-series:** speed up the series plugin draw path so the
+  plugin standard chart's 100,000-row pan and zoom frames clear ADR 0070's 8 ms budget (#452).
+  `achart-abi` pre-sizes `Response::SeriesDrawn` to its exact wire byte length and decodes and
+  encodes points, rectangles, segments and shapes directly without `rmp` per-field dispatch;
+  `achart-sdk` hands exact-capacity response buffers to the host without an extra copy;
+  `achart-host` reuses `PluginSeries`'s scratch response buffer across calls; `achart-view` uses
+  galloping search and 64-bit column division in `pixel_columns` and hoists column, validity and
+  scale dispatch out of `SeriesFit::extent`; and `achart-series` and `achart-market-series` skip
+  per-row `pixel_of` calls within a precomputed finite-pixel value range and avoid intermediate bar
+  and shape reallocations. On the reference machine, `frame/plugin/pan/100000` drops to 6.2 ms,
+  `frame/plugin/zoom/100000` to 5.7 ms, and `plugin_call/series_draw` to 1.0 ms (1.4× the native
+  candles' 0.72 ms).
 - **core and chart:** `ChartView` caches each auto-scaled y-axis's fitted data span across frames
   (reusing it in `draw`, `draw_in`, `draw_measured`, `draw_in_measured` and `point_at`) and refits
   only when the pane, axis scale, viewport range, placed bound series or input dataset versions

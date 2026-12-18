@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::memory::check_inside_memory;
-use crate::node::call_export;
+use crate::node::call_export_into;
 use crate::{HostCall, Limits, Plugin, PluginError, Region, Runtime, copy_in};
 use chunk::{
     ResetTarget, encode_input_changes, encode_reset_chunk, has_reset, next_reset_chunk, project,
@@ -73,6 +73,8 @@ pub struct PluginSeries<P> {
     /// Set once a failure asks for a reload past [`MAX_SERIES_RELOADS`]; cleared by
     /// [`Self::user_reload`].
     stopped: bool,
+    /// Scratch buffer reused across calls so 200+ KiB Draw responses don't allocate every frame.
+    response_buf: Vec<u8>,
 }
 
 /// Settings and output schemas read from a graph's series before a reload mutates state.
@@ -138,6 +140,7 @@ impl<P: Plugin> PluginSeries<P> {
             failed: None,
             reloads: 0,
             stopped: false,
+            response_buf: Vec::new(),
         })
     }
 
@@ -538,11 +541,11 @@ impl<P: Plugin> PluginSeries<P> {
         if let Some(error) = &self.failed {
             return Err(SeriesCallError::Failed(error.clone()));
         }
-        let answer = self.call(request).map_err(|error| {
+        self.call_into(request).map_err(|error| {
             self.failed = Some(error.clone());
             SeriesCallError::Failed(error)
         })?;
-        match Response::decode(&answer) {
+        match Response::decode(&self.response_buf) {
             Ok(Response::Error(message)) => Err(SeriesCallError::Plugin(message)),
             Ok(response) => Ok(response),
             Err(error) => Err(SeriesCallError::Answer(format!(
@@ -551,10 +554,11 @@ impl<P: Plugin> PluginSeries<P> {
         }
     }
 
-    /// Runs `request` through the plugin's `call` export on a fresh tank of fuel.
-    fn call(&mut self, request: &[u8]) -> Result<Vec<u8>, PluginError> {
+    /// Runs `request` through the plugin's `call` export on a fresh tank of fuel, writing the
+    /// raw answer into `self.response_buf`.
+    fn call_into(&mut self, request: &[u8]) -> Result<(), PluginError> {
         self.plugin.set_fuel(self.fuel)?;
-        call_export(&mut self.plugin, request)
+        call_export_into(&mut self.plugin, request, &mut self.response_buf)
     }
 }
 

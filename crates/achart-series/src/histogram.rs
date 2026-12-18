@@ -12,6 +12,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::area::BASE;
+use crate::line::DrawableScale;
 use crate::rows::{
     Columns, F64Column, bar_width, f64_column, fit, input, time_key, time_keyed, to_f32,
 };
@@ -88,7 +89,7 @@ pub fn histogram(
     y: &impl ValueScale,
     style: HistogramStyle,
 ) -> Result<Vec<Command>, SeriesError> {
-    histogram_drawn(dataset, column, x, y, style, None)
+    histogram_drawn(dataset, column, x, &DrawableScale::new(y), style, None)
 }
 
 /// The histogram series as a [`Series`]: [`histogram()`] of one `f64` column of its one input.
@@ -207,7 +208,8 @@ impl Series for Histogram {
         let column = settings.str("column")?;
         let mut shapes = Vec::new();
         let data = input(inputs, 0)?;
-        let commands = histogram_drawn(data, column, &frame.x, &frame.y, style, Some(&mut shapes))?;
+        let y = DrawableScale::for_y(&frame.y);
+        let commands = histogram_drawn(data, column, &frame.x, &y, style, Some(&mut shapes))?;
         Ok(Drawn { commands, shapes })
     }
 }
@@ -239,11 +241,11 @@ fn histogram_style(settings: &Settings) -> Result<HistogramStyle, SeriesError> {
     clippy::too_many_arguments,
     reason = "the plain function's five, and where to put the shapes"
 )]
-fn histogram_drawn(
+fn histogram_drawn<S: ValueScale>(
     dataset: &Dataset,
     column: &str,
     x: &XScale,
-    y: &impl ValueScale,
+    y: &DrawableScale<'_, S>,
     style: HistogramStyle,
     mut shapes: Option<&mut Vec<RowShape>>,
 ) -> Result<Vec<Command>, SeriesError> {
@@ -251,23 +253,23 @@ fn histogram_drawn(
     let values = f64_column(dataset, column)?;
     let (sorting, colors) = Sorting::new(dataset, style)?;
     let base = to_f32(y.pixel_of(style.base));
+    if !base.is_finite() {
+        return Ok(Vec::new());
+    }
     let candidate = |row: usize| {
         let value = values.get(row)?;
-        let top = to_f32(y.pixel_of(value));
-        if !(top.is_finite() && base.is_finite()) {
+        if !y.is_drawable(value) {
             return None;
         }
         let group = sorting.group(row, value)?;
-        Some(HistogramBar {
-            row,
-            value,
-            top,
-            group,
-        })
+        Some(HistogramBar { row, value, group })
     };
     let columns = Columns::in_view(times, x);
     let width = bar_width(columns.spacing(), style.bar_fraction);
     let (mut above_or_up, mut below_or_down) = (Vec::new(), Vec::new());
+    if let Some(shapes) = shapes.as_deref_mut() {
+        shapes.reserve(columns.rows().len());
+    }
     for column in columns.rows() {
         for bar in column_tallest(column.clone(), &candidate, style.base)
             .into_iter()
@@ -280,11 +282,12 @@ fn histogram_drawn(
             if !center.is_finite() {
                 continue;
             }
+            let top = to_f32(y.pixel_of(bar.value));
             let rect = Rect {
                 x: center - width / 2.0,
-                y: bar.top.min(base),
+                y: top.min(base),
                 width,
-                height: (bar.top - base).abs(),
+                height: (top - base).abs(),
             };
             if let Some(shapes) = shapes.as_deref_mut() {
                 shapes.push(RowShape {
@@ -327,8 +330,6 @@ fn fill_commands(
 struct HistogramBar {
     row: usize,
     value: f64,
-    /// The pixel row of `value`.
-    top: f32,
     group: Group,
 }
 

@@ -197,25 +197,94 @@ fn an_input_not_keyed_by_time_is_read_whole() {
     );
 }
 
-#[test]
-fn missing_values_are_skipped() {
-    let validity = Validity::from_bools([true, false, true]);
-    let dataset = Dataset::new(
+fn sliced_validity_dataset() -> Dataset {
+    let validity = Validity::from_bools([true, false, true, false, true, true, true]);
+    Dataset::new(
         vec![
             Column::new(
                 "t",
-                ColumnValues::Timestamp(vec![Timestamp(1), Timestamp(2), Timestamp(3)]),
+                ColumnValues::Timestamp([1, 2, 3, 4, 5, 6, 7].map(Timestamp).to_vec()),
             ),
-            Column::with_validity("high", ColumnValues::F64(vec![1.0, 1000.0, 2.0]), validity),
-            Column::new("low", ColumnValues::F64(vec![1.0, f64::NAN, 2.0])),
+            Column::with_validity(
+                "high",
+                ColumnValues::F64(vec![
+                    999.0,
+                    1000.0,
+                    2.0,
+                    -500.0,
+                    f64::INFINITY,
+                    0.0,
+                    f64::NEG_INFINITY,
+                ]),
+                validity.clone(),
+            ),
+            Column::new(
+                "low",
+                ColumnValues::F64(vec![
+                    999.0,
+                    1.0,
+                    f64::NAN,
+                    0.0,
+                    f64::INFINITY,
+                    1.5,
+                    f64::NEG_INFINITY,
+                ]),
+            ),
+            Column::with_validity(
+                "vol",
+                ColumnValues::I64(vec![999, 500, -10, 800, 4, 0, 0]),
+                validity,
+            ),
         ],
         Some("t"),
     )
-    .unwrap();
-    assert_eq!(
-        extent(&fit(&["high", "low"], &[]), &[Some(&dataset)], &view(0, 10)),
+    .unwrap()
+}
+
+#[test]
+fn missing_values_are_skipped() {
+    let dataset = sliced_validity_dataset();
+    // Start at row 1 (`t >= 2`) so validity offset indexing `start + offset` is exercised.
+    let sub = view(2, 7);
+    let inputs = [Some(&dataset)];
+    let check = |cols: &[&str], scale, expected, msg: &str| {
+        let declared = fit(cols, &[]);
+        let got = SeriesFit {
+            fit: &declared,
+            inputs: &inputs,
+        }
+        .extent(&sub, scale);
+        assert_eq!(got, expected, "{msg}");
+    };
+    check(
+        &["high", "low"],
+        AxisScale::Linear,
+        Some((0.0, 2.0)),
+        "linear skips missing, NaN and infinity",
+    );
+    check(
+        &["high"],
+        AxisScale::Log,
+        Some((2.0, 2.0)),
+        "log with validity skips missing, infinity and zero",
+    );
+    check(
+        &["high", "low"],
+        AxisScale::Log,
         Some((1.0, 2.0)),
-        "the value stored in a missing row and a NaN are both skipped"
+        "log skips missing, zero, NaN and infinity",
+    );
+    check(
+        &["vol"],
+        AxisScale::Linear,
+        Some((-10.0, 4.0)),
+        "linear i64 with validity skips missing rows",
+    );
+    check(
+        &["vol"],
+        AxisScale::Log,
+        Some((4.0, 4.0)),
+        "log i64 with validity skips missing and non-positive rows",
     );
 }
 

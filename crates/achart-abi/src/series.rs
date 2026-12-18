@@ -13,9 +13,13 @@ use crate::DecodeError;
 use crate::data::{read_schema, write_schema};
 use crate::read::{Reader, malformed};
 use crate::tool::{
-    read_command, read_list, read_paint, read_shape, write_command, write_paint, write_shape,
+    command_bytes, read_command, read_list, read_list_min_bytes, read_paint, read_shape,
+    shape_bytes, write_command, write_paint, write_shape,
 };
-use crate::write::Writer;
+use crate::write::{FIXARRAY_2, Writer, array_len_bytes, uint_bytes};
+
+/// Minimum wire bytes of a `[row, shape]` pair: fixarray(2) (1) + fixint (1) + Disc (2 + 11 + 5).
+const ROW_SHAPE_MIN_BYTES: usize = 20;
 
 /// Writes `inputs: [schema, ...], fit: [[input, column], ...], include: [f64, ...],
 /// legend: [[input, column, label, paint], ...]` into the caller's array.
@@ -92,6 +96,29 @@ fn read_input(reader: &mut Reader<'_>, count: usize) -> Result<usize, DecodeErro
         .ok_or(malformed(EXPECTED, at))
 }
 
+/// Exact encoded byte length of `Response::SeriesDrawn(drawn)`.
+pub(crate) fn series_drawn_bytes(drawn: &Drawn) -> usize {
+    let commands = drawn
+        .commands
+        .iter()
+        .map(command_bytes)
+        .fold(0_usize, usize::saturating_add);
+    let shapes = drawn
+        .shapes
+        .iter()
+        .map(|shape| {
+            1_usize
+                .saturating_add(uint_bytes(index(shape.row)))
+                .saturating_add(shape_bytes(shape.shape))
+        })
+        .fold(0_usize, usize::saturating_add);
+    2_usize
+        .saturating_add(array_len_bytes(drawn.commands.len()))
+        .saturating_add(commands)
+        .saturating_add(array_len_bytes(drawn.shapes.len()))
+        .saturating_add(shapes)
+}
+
 /// Writes `commands: [command, ...], shapes: [[row, shape], ...]` into the caller's array.
 pub(crate) fn write_series_drawn(writer: &mut Writer, drawn: &Drawn) {
     writer.array(drawn.commands.len());
@@ -100,7 +127,7 @@ pub(crate) fn write_series_drawn(writer: &mut Writer, drawn: &Drawn) {
     }
     writer.array(drawn.shapes.len());
     for shape in &drawn.shapes {
-        writer.array(2);
+        writer.raw(&[FIXARRAY_2]);
         writer.uint(index(shape.row));
         write_shape(writer, shape.shape);
     }
@@ -110,10 +137,16 @@ pub(crate) fn write_series_drawn(writer: &mut Writer, drawn: &Drawn) {
 pub(crate) fn read_series_drawn(reader: &mut Reader<'_>) -> Result<Drawn, DecodeError> {
     Ok(Drawn {
         commands: read_list(reader, "draw commands: an array", read_command)?,
-        shapes: read_list(reader, "a series' shapes: an array", read_row_shape)?,
+        shapes: read_list_min_bytes(
+            reader,
+            "a series' shapes: an array",
+            ROW_SHAPE_MIN_BYTES,
+            read_row_shape,
+        )?,
     })
 }
 
+#[inline]
 fn read_row_shape(reader: &mut Reader<'_>) -> Result<RowShape, DecodeError> {
     const EXPECTED: &str = "a row's shape: [row, shape]";
     reader.fields(2, EXPECTED)?;
