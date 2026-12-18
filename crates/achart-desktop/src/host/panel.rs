@@ -183,6 +183,16 @@ pub(crate) enum PanelFrame<'a> {
     Failed { plugin: &'a str },
 }
 
+/// The renderer's text measurer when loaded, or [`Estimate`] otherwise.
+pub(super) fn measurer_or_estimate(
+    measurer: Option<&achart_frontend_wgpu::TextMeasurer>,
+) -> &dyn Measure {
+    match measurer {
+        Some(measurer) => measurer,
+        None => &Estimate,
+    }
+}
+
 impl Host {
     /// Measures the text the host and the app draw themselves, such as a failed panel's notice,
     /// the trust screens and the settings forms, with the renderer's shaper. If its font didn't
@@ -190,10 +200,7 @@ impl Host {
     /// was measured.
     #[must_use]
     pub fn measurer(&self) -> &dyn Measure {
-        match self.measurer.as_deref() {
-            Some(measurer) => measurer,
-            None => &Estimate,
-        }
+        measurer_or_estimate(self.measurer.as_deref())
     }
 
     /// Says the fonts or the scale the frontend shapes text with changed, as when the theme's

@@ -411,7 +411,7 @@ fn paint_measures_labels_on_the_canvas_caches_them_and_remeasures_after_clear() 
     );
 
     // Frame 3: clear cache (font loaded) -> remeasures and updates axis width and baseline.
-    // "40" at 25px/char = 50px -> gutter 62 -> plot.x.max = 338 -> label x = 344, drop = 5.
+    // "40" at 25px/char = 50px -> 62 -> stepped 64 -> plot.x.max = 336 -> label x = 342, drop = 5.
     session.clear_measure_cache();
     let mut loaded_wide = recorder_of(25.0, 14.0, 4.0);
     assert_eq!(session.paint(&mut loaded_wide, 1.0), [], "third paint ok");
@@ -421,7 +421,7 @@ fn paint_measures_labels_on_the_canvas_caches_them_and_remeasures_after_clear() 
     );
     let (wide_x, wide_y) = fill_text_pos(&loaded_wide, "40");
     assert!(
-        (wide_x - 344.0).abs() < 1e-3 && (wide_y - 29.0).abs() < 1e-3,
+        (wide_x - 342.0).abs() < 1e-3 && (wide_y - 29.0).abs() < 1e-3,
         "label moves to match loaded font after clear: ({wide_x}, {wide_y})"
     );
 }

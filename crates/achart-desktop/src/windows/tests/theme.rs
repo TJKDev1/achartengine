@@ -4,6 +4,7 @@ use achart_draw::theme::{Layer, LengthToken, Mode, Theme, Value};
 use achart_draw::{Color, Length};
 
 use achart_core::SettingsLayer;
+use achart_draw::text::{Measure, Metrics, Run};
 use achart_host::MAX_LAYER_BYTES;
 
 use super::*;
@@ -644,4 +645,153 @@ fn a_theme_layer_s_key_is_the_one_the_settings_stack_makes() {
         assert_eq!(target.key(), theme.key());
         assert_eq!(target.graph_scope(), theme.layer_scope());
     }
+}
+
+/// Measures each character as `run.size` pixels wide so tests see the chart's effective `TextXs`.
+struct EmSquare;
+
+impl Measure for EmSquare {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test label lengths are tiny and fit an f32 exactly"
+    )]
+    fn measure(&self, run: &Run<'_>) -> Metrics {
+        Metrics {
+            advance: run.content.chars().count() as f32 * run.size,
+            ascent: run.size * 0.75,
+            descent: run.size * 0.25,
+            boundaries: Vec::new(),
+        }
+    }
+}
+
+/// A layer setting `size.text-xs` to `pixels`.
+fn text_xs_layer(name: &str, pixels: &str) -> Layer {
+    let mut layer = Layer::new(name);
+    layer.set(LengthToken::TextXs, Value::parse(pixels).unwrap());
+    layer
+}
+
+/// The widths of all series clips in `commands`, in draw order.
+fn clip_widths(commands: &[Command]) -> Vec<f32> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Clip { rect, .. } => Some(rect.width),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn draw_measured_sizes_each_chart_with_its_effective_theme() {
+    let mut app = App::new("theme-draw-measured-gutters", true);
+    let key = app.two_charts(None);
+    let two = app.charts(key)[1];
+    app.windows
+        .set_theme(stack("windows-measured-gutters", ModeSetting::Dark));
+    let app_theme = Theme::new(Mode::Dark);
+    let draw_measured = |app: &mut App| {
+        let mut series = SeriesInstances::new();
+        series.before_frame(
+            app.host.graph_mut(),
+            &mut Kinds,
+            &app.windows.shown_charts(key),
+        );
+        app.windows
+            .draw_measured(
+                (app.host.graph(), &mut series),
+                key,
+                TWO,
+                (&app_theme, &EmSquare),
+            )
+            .unwrap()
+    };
+
+    // Each chart is 248px wide; "10" (2 chars) at TextXs = 10 -> 32px -> plot width 192px.
+    assert_eq!(
+        clip_widths(&draw_measured(&mut app)),
+        [192.0, 192.0],
+        "both charts measure with the app theme"
+    );
+
+    // Window layer sets TextXs = 20 -> "10" is 40 + 12 = 52 -> stepped 56px -> plot width 168px.
+    app.windows
+        .set_window_theme(&mut app.host, key, text_xs_layer("w", "20"))
+        .unwrap();
+    assert_eq!(
+        clip_widths(&draw_measured(&mut app)),
+        [168.0, 168.0],
+        "both charts measure with the window theme layer"
+    );
+
+    // Chart layer on `two` sets TextXs = 30 -> "10" is 60 + 12 = 72px -> plot width 152px.
+    app.windows
+        .set_chart_theme(&mut app.host, key, two, text_xs_layer("c", "30"))
+        .unwrap();
+    assert_eq!(
+        clip_widths(&draw_measured(&mut app)),
+        [168.0, 152.0],
+        "the second chart measures with its own theme layer over the window's"
+    );
+}
+
+#[test]
+fn draw_window_measures_chart_axis_gutters_with_the_hosts_measurer() {
+    use achart_abi::SettingsCodec as _;
+    use achart_chart::testing::{AXIS, PANE};
+    use achart_core::{Placement, Series};
+
+    let mut app = App::new("theme-draw-window-measured", true);
+    app.host
+        .add_native_series("native.line", || Box::new(achart_series::Line))
+        .unwrap();
+    let (key, chart_id) = app.windows.open(&mut app.host, new_chart(None)).unwrap();
+    let settings = achart_series::Line::SETTINGS
+        .defaults()
+        .with("column", "close")
+        .encode()
+        .unwrap();
+    app.host
+        .graph_mut()
+        .add_series(Series {
+            kind: "native.line".into(),
+            settings,
+            inputs: vec![app.rows.output(0)],
+            owner: None,
+            placements: vec![Placement {
+                chart: chart_id,
+                pane: PANE,
+                axis: AXIS,
+            }],
+        })
+        .unwrap();
+
+    let base_theme = Theme::new(Mode::Dark);
+    let compact = app
+        .windows
+        .draw_window(&mut app.host, key, ONE, &base_theme)
+        .unwrap();
+    let compact_width = clip_widths(&compact)[0];
+    // ONE is 248px wide (unmeasured width = 168). Short labels ("5", "10") narrow the gutter.
+    assert!(
+        compact_width > 168.0,
+        "draw_window narrows the gutter for short labels: width={compact_width}"
+    );
+
+    let large_theme = Theme::new(Mode::Dark).with(text_xs_layer("large", "60"));
+    let widened = app
+        .windows
+        .draw_window(&mut app.host, key, ONE, &large_theme)
+        .unwrap();
+    let widened_width = clip_widths(&widened)[0];
+    assert!(
+        widened_width < 168.0,
+        "draw_window widens the gutter past 56px for large labels: width={widened_width}"
+    );
 }

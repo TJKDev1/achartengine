@@ -4,6 +4,7 @@
 use achart_abi::SettingsCodec as _;
 use achart_chart::{NativeSeries, SeriesInstance, SeriesInstances, SeriesKinds};
 use achart_core::{Change, ChartId, Dataset, Graph, Schema, SeriesId, Settings};
+use achart_draw::text::Measure;
 use achart_host::manifest::Role;
 use achart_host::{Limits, NoHostCalls, PluginSeries, Runtime, read_manifest};
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
@@ -84,6 +85,16 @@ impl Host {
     /// [`Windows::draw`](crate::Windows::draw).
     pub fn draw_parts(&mut self) -> (&Graph, &mut SeriesInstances) {
         (&self.graph, &mut self.series)
+    }
+
+    /// The graph, the series instances, and the text measurer, for measured chart drawing in
+    /// [`Windows::draw_window`](crate::Windows::draw_window).
+    pub(crate) fn measured_draw_parts(&mut self) -> (&Graph, &mut SeriesInstances, &dyn Measure) {
+        (
+            &self.graph,
+            &mut self.series,
+            super::panel::measurer_or_estimate(self.measurer.as_deref()),
+        )
     }
 
     /// The series instances, to read what each series binds.
