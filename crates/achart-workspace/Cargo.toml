@@ -17,5 +17,6 @@ workspace = true
 [dependencies]
 achart-abi = { path = "../achart-abi", version = "0.0.0" }
 achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
 achart-json = { path = "../achart-json", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }

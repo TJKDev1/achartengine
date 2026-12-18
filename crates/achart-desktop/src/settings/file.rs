@@ -1,4 +1,5 @@
-//! The preferences file: a subset of TOML (ADR 0056).
+//! The preferences file: a subset of TOML read through `achart-workspace`'s shared reader
+//! (ADR 0056, ADR 0062).
 //!
 //! ```toml
 //! version = 1
@@ -35,6 +36,10 @@ use std::fmt::Write as _;
 
 use achart_abi::{Setting, Settings};
 use achart_host::manifest::valid_id;
+use achart_workspace::toml::{
+    KeySegment, LineEvent, TomlLine, TomlValue, format_key, format_setting, format_string,
+    parse_bytes,
+};
 
 use super::DamagedLine;
 use super::Values;
@@ -49,6 +54,9 @@ const EXPECTED_VERSION: &str = "`version = 1` first";
 /// What a line in `[keys]` should be.
 const EXPECTED_KEY: &str =
     "`\"<chord>\" = \"app/<command>\"`, `\"plugin/<plugin>/<command>\"` or `\"\"`";
+
+/// What a section header should be.
+const EXPECTED_SECTION: &str = "a section: `[app]`, `[keys]` or `[plugin.\"<id>\"]`";
 
 /// What a file reads as: the values of the lines that read, and the lines that didn't.
 #[derive(Debug)]
@@ -97,12 +105,12 @@ pub(super) fn write(values: &Values) -> String {
         let _infallible = writeln!(
             text,
             "{} = {}",
-            key(&chord_text(&change.chord)),
-            quoted(&command)
+            format_key(&chord_text(&change.chord)),
+            format_string(&command)
         );
     }
     for (plugin, settings) in &values.plugins {
-        let _infallible = writeln!(text, "\n[plugin.{}]", quoted(plugin));
+        let _infallible = writeln!(text, "\n[plugin.{}]", format_string(plugin));
         write_settings(&mut text, settings);
     }
     text
@@ -111,8 +119,6 @@ pub(super) fn write(values: &Values) -> String {
 /// The values in `bytes`, leaving out each line that doesn't read. `Err` only if the version
 /// line names a layout other than this one, whose lines this reader can't know the meaning of.
 pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
-    // Some editors on Windows start a UTF-8 file with a byte order mark.
-    let bytes = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
     let mut reader = Reader {
         values: Values::default(),
         section: Some(Section::Top),
@@ -122,19 +128,19 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
     };
     let mut damaged = Vec::new();
     let mut versioned = false;
-    for (line, content) in (1..).zip(bytes.split(|&byte| byte == b'\n')) {
+    for (line, event) in parse_bytes(bytes) {
         let damage = |expected| DamagedLine { line, expected };
-        let Ok(content) = str::from_utf8(content) else {
-            damaged.push(damage("UTF-8 text"));
-            continue;
-        };
-        let content = content.trim();
-        if content.is_empty() || content.starts_with('#') {
-            continue;
+        match event {
+            LineEvent::Blank => continue,
+            LineEvent::NotUtf8 => {
+                damaged.push(damage("UTF-8 text"));
+                continue;
+            }
+            LineEvent::InvalidSection | LineEvent::InvalidEntry | LineEvent::Line(_) => {}
         }
         if !versioned {
             versioned = true;
-            match version_line(content) {
+            match version_line(&event) {
                 VersionLine::Current => continue,
                 VersionLine::Other => return Err(damage(EXPECTED_VERSION)),
                 VersionLine::Damaged => {
@@ -145,7 +151,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
                 VersionLine::Missing => damaged.push(damage(EXPECTED_VERSION)),
             }
         }
-        if let Err(expected) = reader.read(content) {
+        if let Err(expected) = reader.read(event) {
             damaged.push(damage(expected));
         }
     }
@@ -154,14 +160,23 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
     Ok(Parsed { values, damaged })
 }
 
-fn version_line(content: &str) -> VersionLine {
-    match parse_entry(content) {
-        Some((name, value)) if name == "version" => match value {
-            Setting::Int(VERSION) => VersionLine::Current,
-            Setting::Int(_) => VersionLine::Other,
-            Setting::Bool(_) | Setting::F64(_) | Setting::Str(_) => VersionLine::Damaged,
-        },
-        Some(_) | None => VersionLine::Missing,
+fn version_line(event: &LineEvent) -> VersionLine {
+    match event {
+        LineEvent::Line(TomlLine::Entry { key, value }) if matches!(key.as_slice(), [segment] if segment.text == "version") => {
+            match value {
+                TomlValue::Int(VERSION) => VersionLine::Current,
+                TomlValue::Int(_) => VersionLine::Other,
+                TomlValue::Bool(_)
+                | TomlValue::F64(_)
+                | TomlValue::Str(_)
+                | TomlValue::Array(_) => VersionLine::Damaged,
+            }
+        }
+        LineEvent::Blank
+        | LineEvent::NotUtf8
+        | LineEvent::InvalidSection
+        | LineEvent::InvalidEntry
+        | LineEvent::Line(_) => VersionLine::Missing,
     }
 }
 
@@ -179,15 +194,34 @@ struct Reader {
 }
 
 impl Reader {
-    /// Reads `content`, a line that isn't blank or a comment, or says what it should have been.
-    fn read(&mut self, content: &str) -> Result<(), &'static str> {
-        if content.starts_with('[') {
-            return self.read_header(content);
+    /// Reads one parsed line event, or says what it should have been.
+    fn read(&mut self, event: LineEvent) -> Result<(), &'static str> {
+        match event {
+            LineEvent::Blank | LineEvent::NotUtf8 => Ok(()),
+            LineEvent::InvalidSection => {
+                self.section = None;
+                Err(EXPECTED_SECTION)
+            }
+            LineEvent::Line(TomlLine::Section(segments)) => self.read_header(&segments),
+            LineEvent::InvalidEntry => {
+                if self.section.is_none() {
+                    Ok(())
+                } else {
+                    Err("`name = value`")
+                }
+            }
+            LineEvent::Line(TomlLine::Entry { key, value }) => self.read_entry(&key, &value),
         }
+    }
+
+    fn read_entry(&mut self, key: &[KeySegment], value: &TomlValue) -> Result<(), &'static str> {
         let Some(section) = &self.section else {
             return Ok(());
         };
-        let (name, value) = parse_entry(content).ok_or("`name = value`")?;
+        let ([name], Some(value)) = (key, value.to_setting()) else {
+            return Err("`name = value`");
+        };
+        let name = name.text.clone();
         match section {
             Section::Top => Err("a section header"),
             Section::App => add_setting(&mut self.values.app, name, value),
@@ -206,12 +240,12 @@ impl Reader {
         }
     }
 
-    /// Starts the section `content` names. A section that comes again goes on where it left off,
+    /// Starts the section `segments` names. A section that comes again goes on where it left off,
     /// and its second header is reported.
-    fn read_header(&mut self, content: &str) -> Result<(), &'static str> {
-        let Some(section) = parse_header(content) else {
+    fn read_header(&mut self, segments: &[KeySegment]) -> Result<(), &'static str> {
+        let Some(section) = parse_section(segments) else {
             self.section = None;
-            return Err("a section: `[app]`, `[keys]` or `[plugin.\"<id>\"]`");
+            return Err(EXPECTED_SECTION);
         };
         if let Section::Plugin(plugin) = &section {
             self.values.plugins.entry(plugin.clone()).or_default();
@@ -227,13 +261,7 @@ impl Reader {
 
 fn write_settings(text: &mut String, settings: &Settings) {
     for (name, value) in settings.iter() {
-        let value = match value {
-            Setting::Bool(value) => value.to_string(),
-            Setting::Int(value) => value.to_string(),
-            Setting::F64(value) => float(*value),
-            Setting::Str(value) => quoted(value),
-        };
-        let _infallible = writeln!(text, "{} = {value}", key(name));
+        let _infallible = writeln!(text, "{} = {}", format_key(name), format_setting(value));
     }
 }
 
@@ -284,153 +312,20 @@ fn command_from_text(text: &str) -> Option<CommandRef> {
     })
 }
 
-/// The section a `[...]` line names, with spaces and a comment allowed as TOML allows them.
-fn parse_header(line: &str) -> Option<Section> {
-    let inner = line.strip_prefix('[')?.trim_start();
-    let (section, rest) = if let Some(rest) = inner.strip_prefix("app") {
-        (Section::App, rest)
-    } else if let Some(rest) = inner.strip_prefix("keys") {
-        (Section::Keys, rest)
-    } else {
-        let quoted = inner
-            .strip_prefix("plugin")?
-            .trim_start()
-            .strip_prefix('.')?;
-        let (plugin, rest) = take_string(quoted.trim_start())?;
-        if !valid_id(&plugin) {
-            return None;
+/// Maps parsed TOML header segments onto a preferences [`Section`].
+fn parse_section(segments: &[KeySegment]) -> Option<Section> {
+    match segments {
+        [first] if !first.quoted && first.text == "app" => Some(Section::App),
+        [first] if !first.quoted && first.text == "keys" => Some(Section::Keys),
+        [first, second]
+            if !first.quoted
+                && first.text == "plugin"
+                && second.quoted
+                && valid_id(&second.text) =>
+        {
+            Some(Section::Plugin(second.text.clone()))
         }
-        (Section::Plugin(plugin), rest)
-    };
-    let rest = rest.trim_start().strip_prefix(']')?.trim_start();
-    (rest.is_empty() || rest.starts_with('#')).then_some(section)
-}
-
-/// The name and value of a `name = value` line.
-fn parse_entry(line: &str) -> Option<(String, Setting)> {
-    let (name, rest) = take_key(line)?;
-    let rest = rest.trim_start().strip_prefix('=')?.trim_start();
-    let (value, rest) = if rest.starts_with('"') {
-        let (text, rest) = take_string(rest)?;
-        (Setting::Str(text), rest)
-    } else {
-        let end = rest.find([' ', '\t', '#']).unwrap_or(rest.len());
-        let (token, rest) = rest.split_at_checked(end)?;
-        (parse_scalar(token)?, rest)
-    };
-    let rest = rest.trim_start();
-    (rest.is_empty() || rest.starts_with('#')).then_some((name, value))
-}
-
-fn parse_scalar(token: &str) -> Option<Setting> {
-    match token {
-        "true" => return Some(Setting::Bool(true)),
-        "false" => return Some(Setting::Bool(false)),
-        _ => {}
-    }
-    if let Ok(int) = token.parse::<i64>() {
-        return Some(Setting::Int(int));
-    }
-    let unsigned = token.trim_start_matches(['+', '-']);
-    let number = unsigned
-        .chars()
-        .all(|c| c.is_ascii_digit() || matches!(c, '.' | 'e' | 'E' | '+' | '-'));
-    if number || matches!(unsigned, "inf" | "nan") {
-        token.parse::<f64>().ok().map(Setting::F64)
-    } else {
-        None
-    }
-}
-
-/// A bare or quoted name at the start of `text`, and the text after it.
-fn take_key(text: &str) -> Option<(String, &str)> {
-    if text.starts_with('"') {
-        return take_string(text);
-    }
-    let end = text.find(|c: char| !bare(c)).unwrap_or(text.len());
-    let (name, rest) = text.split_at_checked(end)?;
-    (!name.is_empty()).then(|| (name.into(), rest))
-}
-
-/// The quoted string at the start of `text`, unescaped, and the text after it.
-fn take_string(text: &str) -> Option<(String, &str)> {
-    let mut chars = text.strip_prefix('"')?.char_indices();
-    let mut string = String::new();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '"' => return Some((string, text.get(at + 2..)?)),
-            '\\' => string.push(unescape(&mut chars)?),
-            _ => string.push(c),
-        }
-    }
-    None
-}
-
-/// The character an escape stands for, after its `\`.
-fn unescape(chars: &mut std::str::CharIndices<'_>) -> Option<char> {
-    let digits = match chars.next()?.1 {
-        '"' => return Some('"'),
-        '\\' => return Some('\\'),
-        'n' => return Some('\n'),
-        't' => return Some('\t'),
-        'r' => return Some('\r'),
-        'b' => return Some('\u{8}'),
-        'f' => return Some('\u{c}'),
-        'u' => 4,
-        'U' => 8,
-        _ => return None,
-    };
-    let mut code = 0;
-    for _ in 0..digits {
-        code = code * 16 + chars.next()?.1.to_digit(16)?;
-    }
-    char::from_u32(code)
-}
-
-fn bare(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '-' || c == '_'
-}
-
-/// `name` bare if it can be, or quoted.
-fn key(name: &str) -> String {
-    if !name.is_empty() && name.chars().all(bare) {
-        name.into()
-    } else {
-        quoted(name)
-    }
-}
-
-/// `text` as a quoted string, with `"`, `\` and control characters escaped.
-fn quoted(text: &str) -> String {
-    let mut quoted = String::from('"');
-    for c in text.chars() {
-        match c {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\t' => quoted.push_str("\\t"),
-            '\r' => quoted.push_str("\\r"),
-            c if c.is_control() => {
-                let _infallible = write!(quoted, "\\u{:04x}", u32::from(c));
-            }
-            c => quoted.push(c),
-        }
-    }
-    quoted.push('"');
-    quoted
-}
-
-/// `value` as a TOML float, which always has a `.` or an exponent.
-fn float(value: f64) -> String {
-    if value.is_nan() {
-        "nan".into()
-    } else if value.is_infinite() {
-        // `inf` or `-inf`, which TOML spells the same.
-        value.to_string()
-    } else {
-        // Debug writes the shortest digits that read back as the same value, with a `.0` on a
-        // whole number.
-        format!("{value:?}")
+        _ => None,
     }
 }
 

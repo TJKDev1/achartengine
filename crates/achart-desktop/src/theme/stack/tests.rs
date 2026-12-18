@@ -364,10 +364,7 @@ fn the_users_and_the_workspaces_changes_lie_on_top() {
 #[test]
 fn files_that_cant_be_read_are_left_out() {
     let (folder, mut files) = folder("theme-unreadable", &[("big", "")]);
-    let big = format!(
-        "color.up = \"#010101\"\n{}",
-        "#".repeat(ThemeFile::MAX_SIZE)
-    );
+    let big = format!("color.up = \"#010101\"\n{}", "#".repeat(MAX_SHARE_BYTES));
     fs::write(files.themes.join("big.toml"), big).unwrap();
     fs::write(files.themes.join("binary.toml"), [0xff, 0xfe]).unwrap();
     fs::create_dir_all(files.themes.join("folder.toml")).unwrap();
@@ -375,7 +372,7 @@ fn files_that_cant_be_read_are_left_out() {
     let workspace = folder.join("workspace");
     files.workspace = Some(workspace.join(THEME_FILE));
     fs::create_dir_all(workspace.join(THEME_FILE)).unwrap();
-    let fits = "#".repeat(ThemeFile::MAX_SIZE);
+    let fits = "#".repeat(MAX_SHARE_BYTES);
     fs::write(files.themes.join("fits.toml"), fits).unwrap();
     let stack = ThemeStack::build(
         &appearance(
@@ -386,7 +383,7 @@ fn files_that_cant_be_read_are_left_out() {
         &files,
         options(Mode::Dark),
     );
-    assert_eq!(names(&stack), ["fits"], "64 KiB fits");
+    assert_eq!(names(&stack), ["fits"], "1 MiB fits");
     let overlay = |name: &str| ThemeSource::Overlay(name.to_owned());
     let found: Vec<_> = stack
         .problems()
@@ -565,7 +562,7 @@ fn problems_explain_themselves() {
         (
             ThemeSource::Workspace,
             FileProblem::TooLarge,
-            "the workspace's theme changes: is larger than 65536 bytes",
+            "the workspace's theme changes: is larger than 1048576 bytes",
         ),
         (
             theme("a"),

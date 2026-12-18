@@ -796,7 +796,7 @@ impl Host {
     }
 
     /// The loaded plugin `plugin`'s settings schema, node or series.
-    fn schema_of(&self, plugin: &str) -> Result<&SettingsSchema, StackError> {
+    pub(crate) fn schema_of(&self, plugin: &str) -> Result<&SettingsSchema, StackError> {
         self.plugins
             .get(plugin)
             .and_then(|loaded| loaded.schema.as_ref())
@@ -1194,6 +1194,182 @@ impl Host {
                 .map_err(StackError::Series)?;
         }
         Ok(made)
+    }
+
+    /// Builds the merged [`SettingsLayer`] for applying `delta` onto `target`, returning `Ok(None)`
+    /// when `delta` is empty so unrelated existing fields are preserved and `Newer`/`Unreadable`
+    /// layers are never silently removed.
+    fn merged_layer_edit(
+        &self,
+        target: &LayerTarget,
+        delta: &Settings,
+    ) -> Result<Option<SettingsLayer>, StackError> {
+        if delta.is_empty() {
+            return Ok(None);
+        }
+        let schema = self.schema_of(&target.plugin)?;
+        self.check_target(target)?;
+        let mut merged = match self.layer_values(schema, target) {
+            Some(LayerValues::Newer(_) | LayerValues::Unreadable) => {
+                return Err(StackError::Unwritable(target.clone()));
+            }
+            Some(LayerValues::Applied(existing)) => existing,
+            None => Settings::new(),
+        };
+        for (field, value) in delta.iter() {
+            merged = merged.with(field, value.clone());
+        }
+        let Some(bytes) = layer_bytes(&merged)? else {
+            return Ok(None);
+        };
+        Ok(Some(SettingsLayer {
+            scope: target.graph_scope(),
+            version: schema.version,
+            values: bytes,
+        }))
+    }
+
+    /// Simulates merging `edits` without mutating the graph or instantiating plugins, returning
+    /// the sorted ids of existing nodes whose resolved settings bytes would change. Failing or
+    /// schemaless entries are skipped individually so one entry cannot suppress risk checks for
+    /// other plugins.
+    pub(crate) fn preview_layer_batch(&self, edits: &[(LayerTarget, Settings)]) -> Vec<NodeId> {
+        let mut pending = Pending::default();
+        let mut subjects = Vec::new();
+        for (target, delta) in edits {
+            let Ok(Some(layer)) = self.merged_layer_edit(target, delta) else {
+                continue;
+            };
+            pending.layers.insert(target.key(), Some(layer));
+            subjects.extend(self.reached(target));
+        }
+        subjects.sort_unstable();
+        subjects.dedup();
+        let mut changed = Vec::new();
+        for subject in subjects {
+            let Subject::Node(node) = subject else {
+                continue;
+            };
+            let Ok((kind, owner)) = self.subject_of(subject, &pending) else {
+                continue;
+            };
+            let Ok(schema) = self.schema_of(&kind) else {
+                continue;
+            };
+            let stack = self.stack_of(&kind, owner, Some(subject), &pending);
+            let Ok(resolved) = self.resolve_stack(schema, &stack, &pending, false) else {
+                continue;
+            };
+            let Ok(next) = encoded(&resolved.settings) else {
+                continue;
+            };
+            if self
+                .graph
+                .description(node)
+                .is_some_and(|old| old.settings != next)
+            {
+                changed.push(node);
+            }
+        }
+        changed
+    }
+
+    /// Merges a batch of settings layer edits inside the caller's open undo group, pre-building
+    /// every affected node before mutating the graph. Empty deltas are skipped rather than
+    /// removing existing layers. Returns the ids of replaced nodes.
+    pub(crate) fn apply_layer_batch(
+        &mut self,
+        edits: &[(LayerTarget, Settings)],
+    ) -> Result<Vec<NodeId>, StackError> {
+        let mut pending = Pending::default();
+        let mut prepared = Vec::with_capacity(edits.len());
+        let mut subjects = Vec::new();
+        for (target, delta) in edits {
+            let Some(layer) = self.merged_layer_edit(target, delta)? else {
+                continue;
+            };
+            let key = target.key();
+            pending.layers.insert(key.clone(), Some(layer.clone()));
+            prepared.push((key, layer));
+            subjects.extend(self.reached(target));
+        }
+        if prepared.is_empty() {
+            return Ok(Vec::new());
+        }
+        subjects.sort_unstable();
+        subjects.dedup();
+        let plan = self.plan(pending, subjects)?;
+        let replaced: Vec<NodeId> = plan.nodes.iter().map(|node| node.node).collect();
+        self.apply_grouped(plan, |graph| {
+            for (key, layer) in prepared {
+                graph.set_layer(key, layer).map_err(StackError::Layer)?;
+            }
+            Ok(())
+        })?;
+        Ok(replaced)
+    }
+
+    /// Resolves a new node of `plugin` owned by `owner` with `own` values overlaid on its stack,
+    /// returning its [`NodeDescription`] and encoded own-layer bytes (if schema-backed and
+    /// non-empty).
+    pub(crate) fn prepare_owned_node(
+        &self,
+        plugin: &str,
+        owner: Owner,
+        own: &Settings,
+    ) -> Result<(NodeDescription, Option<Vec<u8>>), StackError> {
+        let Ok(schema) = self.schema_of(plugin) else {
+            return Ok((
+                NodeDescription {
+                    kind: plugin.to_owned(),
+                    settings: encoded(own)?,
+                    settings_version: 1,
+                },
+                None,
+            ));
+        };
+        let pending = Pending::default();
+        let stack = self.stack_of(plugin, Some(owner), None, &pending);
+        let top = encoded(own)?;
+        let resolved = self.resolve_over(schema, &stack, &pending, &top)?;
+        let description = NodeDescription {
+            kind: plugin.to_owned(),
+            settings: encoded(&resolved.settings)?,
+            settings_version: schema.version,
+        };
+        Ok((description, layer_bytes(own)?))
+    }
+
+    /// Starts a node from `description`, adds it owned by `owner`, and records its optional own
+    /// settings layer.
+    pub(crate) fn add_owned_with_layer(
+        &mut self,
+        description: NodeDescription,
+        owner: Owner,
+        own_bytes: Option<Vec<u8>>,
+    ) -> Result<NodeId, DesktopError> {
+        let version = description.settings_version;
+        let kind = description.kind.clone();
+        let node = self.add_started(description, Some(owner))?;
+        if let Some(values) = own_bytes {
+            let layer = SettingsLayer {
+                scope: LayerScope::Node(node),
+                version,
+                values,
+            };
+            let key = own_target(kind, Subject::Node(node)).key();
+            self.graph
+                .set_layer(key, layer)
+                .map_err(StackError::Layer)?;
+        }
+        Ok(node)
+    }
+    /// Replaces a loaded plugin's schema in unit tests to exercise schema migration paths.
+    #[cfg(test)]
+    pub(crate) fn set_schema_for_test(&mut self, plugin: &str, schema: SettingsSchema) {
+        if let Some(loaded) = self.plugins.get_mut(plugin) {
+            loaded.schema = Some(schema);
+        }
     }
 }
 

@@ -349,7 +349,7 @@ fn invalid_unreadable_and_non_theme_files_are_handled_cleanly() {
     fs::write(files.themes.join("binary.toml"), [0xff, 0xfe]).unwrap();
     fs::write(
         files.themes.join("huge.toml"),
-        "#".repeat(ThemeFile::MAX_SIZE + 1),
+        "#".repeat(achart_workspace::share::MAX_SHARE_BYTES + 1),
     )
     .unwrap();
     fs::create_dir_all(files.themes.join("dir.toml")).unwrap();

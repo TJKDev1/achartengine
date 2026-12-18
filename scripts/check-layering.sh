@@ -40,9 +40,10 @@ declare -A allowed=(
   [achart-tools]="achart-core achart-draw achart-view"
   # JSON value tree, parser and writer (ADR 0035, ADR 0074).
   [achart-json]=""
-  # workspace.json: the saved graph from core, settings from the ABI, viewport and panes from
-  # the view, and JSON from achart-json (ADR 0035, ADR 0074).
-  [achart-workspace]="achart-core achart-abi achart-view achart-json"
+  # workspace.json and share files: the saved graph from core, settings from the ABI, themes from
+  # achart-draw (ADR 0062), viewport and panes from the view, and JSON from achart-json
+  # (ADR 0035, ADR 0074).
+  [achart-workspace]="achart-core achart-abi achart-draw achart-view achart-json"
   # The plugin side of the ABI: plugins link it instead of the host. A tool plugin implements
   # achart-tools' `Tool` and draws with achart-draw (ADR 0048), and a series plugin
   # achart-series' `Series` (ADR 0065).

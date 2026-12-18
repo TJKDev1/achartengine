@@ -1,5 +1,679 @@
 pub mod achart_workspace
 pub use achart_workspace::SyntaxError
+pub mod achart_workspace::share
+pub enum achart_workspace::share::DefaultsVariant
+pub achart_workspace::share::DefaultsVariant::Both
+pub achart_workspace::share::DefaultsVariant::Both::symbol: alloc::string::String
+pub achart_workspace::share::DefaultsVariant::Both::timeframe: alloc::string::String
+pub achart_workspace::share::DefaultsVariant::Symbol(alloc::string::String)
+pub achart_workspace::share::DefaultsVariant::Timeframe(alloc::string::String)
+impl core::clone::Clone for achart_workspace::share::DefaultsVariant
+pub fn achart_workspace::share::DefaultsVariant::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::DefaultsVariant
+impl core::cmp::Ord for achart_workspace::share::DefaultsVariant
+pub fn achart_workspace::share::DefaultsVariant::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::share::DefaultsVariant
+pub fn achart_workspace::share::DefaultsVariant::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::share::DefaultsVariant
+pub fn achart_workspace::share::DefaultsVariant::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::share::DefaultsVariant
+pub fn achart_workspace::share::DefaultsVariant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::DefaultsVariant
+impl core::marker::Forget for achart_workspace::share::DefaultsVariant
+impl core::marker::Freeze for achart_workspace::share::DefaultsVariant
+impl core::marker::Move for achart_workspace::share::DefaultsVariant
+impl core::marker::Send for achart_workspace::share::DefaultsVariant
+impl core::marker::Sync for achart_workspace::share::DefaultsVariant
+impl core::marker::Unpin for achart_workspace::share::DefaultsVariant
+impl core::marker::UnsafeUnpin for achart_workspace::share::DefaultsVariant
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::DefaultsVariant
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::DefaultsVariant
+pub enum achart_workspace::share::LayoutDirection
+pub achart_workspace::share::LayoutDirection::LeftToRight
+pub achart_workspace::share::LayoutDirection::TopToBottom
+impl achart_workspace::share::LayoutDirection
+pub const fn achart_workspace::share::LayoutDirection::as_str(self) -> &'static str
+pub fn achart_workspace::share::LayoutDirection::from_name(&str) -> core::option::Option<Self>
+impl core::clone::Clone for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::LayoutDirection
+impl core::cmp::Ord for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_workspace::share::LayoutDirection
+pub fn achart_workspace::share::LayoutDirection::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_workspace::share::LayoutDirection
+impl core::marker::StructuralPartialEq for achart_workspace::share::LayoutDirection
+impl core::marker::Forget for achart_workspace::share::LayoutDirection
+impl core::marker::Freeze for achart_workspace::share::LayoutDirection
+impl core::marker::Move for achart_workspace::share::LayoutDirection
+impl core::marker::Send for achart_workspace::share::LayoutDirection
+impl core::marker::Sync for achart_workspace::share::LayoutDirection
+impl core::marker::Unpin for achart_workspace::share::LayoutDirection
+impl core::marker::UnsafeUnpin for achart_workspace::share::LayoutDirection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::LayoutDirection
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::LayoutDirection
+pub enum achart_workspace::share::ShareBody
+pub achart_workspace::share::ShareBody::Defaults(achart_workspace::share::DefaultsShare)
+pub achart_workspace::share::ShareBody::Layout(achart_workspace::share::LayoutShare)
+pub achart_workspace::share::ShareBody::Overlay(achart_draw::theme::file::ThemeFile)
+pub achart_workspace::share::ShareBody::Preset(achart_workspace::share::PresetShare)
+pub achart_workspace::share::ShareBody::Setup(achart_workspace::share::SetupShare)
+pub achart_workspace::share::ShareBody::StudySet(achart_workspace::share::StudySetShare)
+pub achart_workspace::share::ShareBody::Theme(achart_draw::theme::file::ThemeFile)
+impl core::clone::Clone for achart_workspace::share::ShareBody
+pub fn achart_workspace::share::ShareBody::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::ShareBody
+pub fn achart_workspace::share::ShareBody::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::ShareBody
+pub fn achart_workspace::share::ShareBody::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareBody
+impl core::marker::Forget for achart_workspace::share::ShareBody
+impl core::marker::Freeze for achart_workspace::share::ShareBody
+impl core::marker::Move for achart_workspace::share::ShareBody
+impl core::marker::Send for achart_workspace::share::ShareBody
+impl core::marker::Sync for achart_workspace::share::ShareBody
+impl core::marker::Unpin for achart_workspace::share::ShareBody
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareBody
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareBody
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareBody
+pub enum achart_workspace::share::ShareError
+pub achart_workspace::share::ShareError::DuplicateKey
+pub achart_workspace::share::ShareError::DuplicateKey::key: alloc::string::String
+pub achart_workspace::share::ShareError::DuplicateKey::line: usize
+pub achart_workspace::share::ShareError::DuplicateSection
+pub achart_workspace::share::ShareError::DuplicateSection::line: usize
+pub achart_workspace::share::ShareError::DuplicateSection::section: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidField
+pub achart_workspace::share::ShareError::InvalidField::expected: &'static str
+pub achart_workspace::share::ShareError::InvalidField::field: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidField::line: usize
+pub achart_workspace::share::ShareError::InvalidPath
+pub achart_workspace::share::ShareError::InvalidPath::line: usize
+pub achart_workspace::share::ShareError::InvalidPath::path: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidPluginId
+pub achart_workspace::share::ShareError::InvalidPluginId::id: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidPluginId::line: usize
+pub achart_workspace::share::ShareError::InvalidThemeValue
+pub achart_workspace::share::ShareError::InvalidThemeValue::error: achart_draw::theme::value::ValueError
+pub achart_workspace::share::ShareError::InvalidThemeValue::line: usize
+pub achart_workspace::share::ShareError::InvalidThemeValue::token: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidThemeValue::value: alloc::string::String
+pub achart_workspace::share::ShareError::InvalidVersionRange
+pub achart_workspace::share::ShareError::InvalidVersionRange::line: usize
+pub achart_workspace::share::ShareError::InvalidVersionRange::message: &'static str
+pub achart_workspace::share::ShareError::InvalidVersionRange::range: alloc::string::String
+pub achart_workspace::share::ShareError::MissingField
+pub achart_workspace::share::ShareError::MissingField::field: &'static str
+pub achart_workspace::share::ShareError::MissingField::section: alloc::string::String
+pub achart_workspace::share::ShareError::MultiplePluginsInPreset
+pub achart_workspace::share::ShareError::MultiplePluginsInPreset::first: alloc::string::String
+pub achart_workspace::share::ShareError::MultiplePluginsInPreset::line: usize
+pub achart_workspace::share::ShareError::MultiplePluginsInPreset::second: alloc::string::String
+pub achart_workspace::share::ShareError::NotUtf8
+pub achart_workspace::share::ShareError::NotUtf8::line: usize
+pub achart_workspace::share::ShareError::StudySetCycle
+pub achart_workspace::share::ShareError::StudySetCycle::node: alloc::string::String
+pub achart_workspace::share::ShareError::Syntax
+pub achart_workspace::share::ShareError::Syntax::line: usize
+pub achart_workspace::share::ShareError::TooLarge
+pub achart_workspace::share::ShareError::TooLarge::len: usize
+pub achart_workspace::share::ShareError::UnknownKind
+pub achart_workspace::share::ShareError::UnknownKind::kind: alloc::string::String
+pub achart_workspace::share::ShareError::UnknownKind::line: usize
+pub achart_workspace::share::ShareError::UnknownStudyNode
+pub achart_workspace::share::ShareError::UnknownStudyNode::node: alloc::string::String
+pub achart_workspace::share::ShareError::UnknownStudyNode::target: alloc::string::String
+pub achart_workspace::share::ShareError::UnsupportedFormat
+pub achart_workspace::share::ShareError::UnsupportedFormat::format: i64
+pub achart_workspace::share::ShareError::UnsupportedFormat::line: usize
+impl core::clone::Clone for achart_workspace::share::ShareError
+pub fn achart_workspace::share::ShareError::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::ShareError
+impl core::cmp::PartialEq for achart_workspace::share::ShareError
+pub fn achart_workspace::share::ShareError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_workspace::share::ShareError
+impl core::fmt::Debug for achart_workspace::share::ShareError
+pub fn achart_workspace::share::ShareError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::share::ShareError
+pub fn achart_workspace::share::ShareError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareError
+impl core::marker::Forget for achart_workspace::share::ShareError
+impl core::marker::Freeze for achart_workspace::share::ShareError
+impl core::marker::Move for achart_workspace::share::ShareError
+impl core::marker::Send for achart_workspace::share::ShareError
+impl core::marker::Sync for achart_workspace::share::ShareError
+impl core::marker::Unpin for achart_workspace::share::ShareError
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareError
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareError
+pub enum achart_workspace::share::ShareKind
+pub achart_workspace::share::ShareKind::Defaults
+pub achart_workspace::share::ShareKind::Layout
+pub achart_workspace::share::ShareKind::Overlay
+pub achart_workspace::share::ShareKind::Preset
+pub achart_workspace::share::ShareKind::Setup
+pub achart_workspace::share::ShareKind::StudySet
+pub achart_workspace::share::ShareKind::Theme
+impl achart_workspace::share::ShareKind
+pub const achart_workspace::share::ShareKind::ALL: [Self; 7]
+pub const fn achart_workspace::share::ShareKind::as_str(self) -> &'static str
+pub fn achart_workspace::share::ShareKind::from_name(&str) -> core::option::Option<Self>
+impl core::clone::Clone for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::ShareKind
+impl core::cmp::Ord for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareKind::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for achart_workspace::share::ShareKind
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareKind
+impl core::marker::Forget for achart_workspace::share::ShareKind
+impl core::marker::Freeze for achart_workspace::share::ShareKind
+impl core::marker::Move for achart_workspace::share::ShareKind
+impl core::marker::Send for achart_workspace::share::ShareKind
+impl core::marker::Sync for achart_workspace::share::ShareKind
+impl core::marker::Unpin for achart_workspace::share::ShareKind
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareKind
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareKind
+pub enum achart_workspace::share::ShareWarning
+pub achart_workspace::share::ShareWarning::ForbiddenContent
+pub achart_workspace::share::ShareWarning::ForbiddenContent::line: usize
+pub achart_workspace::share::ShareWarning::ForbiddenContent::name: alloc::string::String
+pub achart_workspace::share::ShareWarning::HostOnlyToken
+pub achart_workspace::share::ShareWarning::HostOnlyToken::line: usize
+pub achart_workspace::share::ShareWarning::HostOnlyToken::token: alloc::string::String
+pub achart_workspace::share::ShareWarning::RenamedToken
+pub achart_workspace::share::ShareWarning::RenamedToken::line: usize
+pub achart_workspace::share::ShareWarning::RenamedToken::new: alloc::string::String
+pub achart_workspace::share::ShareWarning::RenamedToken::old: alloc::string::String
+pub achart_workspace::share::ShareWarning::UnknownKey
+pub achart_workspace::share::ShareWarning::UnknownKey::key: alloc::string::String
+pub achart_workspace::share::ShareWarning::UnknownKey::line: usize
+pub achart_workspace::share::ShareWarning::UnknownSection
+pub achart_workspace::share::ShareWarning::UnknownSection::line: usize
+pub achart_workspace::share::ShareWarning::UnknownSection::section: alloc::string::String
+impl core::clone::Clone for achart_workspace::share::ShareWarning
+pub fn achart_workspace::share::ShareWarning::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::ShareWarning
+impl core::cmp::PartialEq for achart_workspace::share::ShareWarning
+pub fn achart_workspace::share::ShareWarning::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::ShareWarning
+pub fn achart_workspace::share::ShareWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_workspace::share::ShareWarning
+pub fn achart_workspace::share::ShareWarning::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareWarning
+impl core::marker::Forget for achart_workspace::share::ShareWarning
+impl core::marker::Freeze for achart_workspace::share::ShareWarning
+impl core::marker::Move for achart_workspace::share::ShareWarning
+impl core::marker::Send for achart_workspace::share::ShareWarning
+impl core::marker::Sync for achart_workspace::share::ShareWarning
+impl core::marker::Unpin for achart_workspace::share::ShareWarning
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareWarning
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareWarning
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareWarning
+pub enum achart_workspace::share::StudyInput
+pub achart_workspace::share::StudyInput::Chart
+pub achart_workspace::share::StudyInput::Chart::port: usize
+pub achart_workspace::share::StudyInput::Node
+pub achart_workspace::share::StudyInput::Node::name: alloc::string::String
+pub achart_workspace::share::StudyInput::Node::port: usize
+impl core::clone::Clone for achart_workspace::share::StudyInput
+pub fn achart_workspace::share::StudyInput::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::StudyInput
+impl core::cmp::Ord for achart_workspace::share::StudyInput
+pub fn achart_workspace::share::StudyInput::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::share::StudyInput
+pub fn achart_workspace::share::StudyInput::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::share::StudyInput
+pub fn achart_workspace::share::StudyInput::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::share::StudyInput
+pub fn achart_workspace::share::StudyInput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::StudyInput
+impl core::marker::Forget for achart_workspace::share::StudyInput
+impl core::marker::Freeze for achart_workspace::share::StudyInput
+impl core::marker::Move for achart_workspace::share::StudyInput
+impl core::marker::Send for achart_workspace::share::StudyInput
+impl core::marker::Sync for achart_workspace::share::StudyInput
+impl core::marker::Unpin for achart_workspace::share::StudyInput
+impl core::marker::UnsafeUnpin for achart_workspace::share::StudyInput
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::StudyInput
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::StudyInput
+pub struct achart_workspace::share::DefaultsShare
+pub achart_workspace::share::DefaultsShare::plugins: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginDefaults>
+impl core::clone::Clone for achart_workspace::share::DefaultsShare
+pub fn achart_workspace::share::DefaultsShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::DefaultsShare
+pub fn achart_workspace::share::DefaultsShare::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::DefaultsShare
+pub fn achart_workspace::share::DefaultsShare::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::DefaultsShare
+pub fn achart_workspace::share::DefaultsShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::DefaultsShare
+impl core::marker::Forget for achart_workspace::share::DefaultsShare
+impl core::marker::Freeze for achart_workspace::share::DefaultsShare
+impl core::marker::Move for achart_workspace::share::DefaultsShare
+impl core::marker::Send for achart_workspace::share::DefaultsShare
+impl core::marker::Sync for achart_workspace::share::DefaultsShare
+impl core::marker::Unpin for achart_workspace::share::DefaultsShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::DefaultsShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::DefaultsShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::DefaultsShare
+pub struct achart_workspace::share::LayoutChart
+pub achart_workspace::share::LayoutChart::link: core::option::Option<alloc::string::String>
+pub achart_workspace::share::LayoutChart::symbol: alloc::string::String
+pub achart_workspace::share::LayoutChart::timeframe: alloc::string::String
+impl core::clone::Clone for achart_workspace::share::LayoutChart
+pub fn achart_workspace::share::LayoutChart::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::LayoutChart
+impl core::cmp::PartialEq for achart_workspace::share::LayoutChart
+pub fn achart_workspace::share::LayoutChart::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::LayoutChart
+pub fn achart_workspace::share::LayoutChart::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::LayoutChart
+pub fn achart_workspace::share::LayoutChart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::LayoutChart
+impl core::marker::Forget for achart_workspace::share::LayoutChart
+impl core::marker::Freeze for achart_workspace::share::LayoutChart
+impl core::marker::Move for achart_workspace::share::LayoutChart
+impl core::marker::Send for achart_workspace::share::LayoutChart
+impl core::marker::Sync for achart_workspace::share::LayoutChart
+impl core::marker::Unpin for achart_workspace::share::LayoutChart
+impl core::marker::UnsafeUnpin for achart_workspace::share::LayoutChart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::LayoutChart
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::LayoutChart
+pub struct achart_workspace::share::LayoutShare
+pub achart_workspace::share::LayoutShare::windows: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::LayoutWindow>
+impl core::clone::Clone for achart_workspace::share::LayoutShare
+pub fn achart_workspace::share::LayoutShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::LayoutShare
+pub fn achart_workspace::share::LayoutShare::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::LayoutShare
+pub fn achart_workspace::share::LayoutShare::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::LayoutShare
+pub fn achart_workspace::share::LayoutShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::LayoutShare
+impl core::marker::Forget for achart_workspace::share::LayoutShare
+impl core::marker::Freeze for achart_workspace::share::LayoutShare
+impl core::marker::Move for achart_workspace::share::LayoutShare
+impl core::marker::Send for achart_workspace::share::LayoutShare
+impl core::marker::Sync for achart_workspace::share::LayoutShare
+impl core::marker::Unpin for achart_workspace::share::LayoutShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::LayoutShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::LayoutShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::LayoutShare
+pub struct achart_workspace::share::LayoutWindow
+pub achart_workspace::share::LayoutWindow::charts: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::LayoutChart>
+pub achart_workspace::share::LayoutWindow::direction: core::option::Option<achart_workspace::share::LayoutDirection>
+pub achart_workspace::share::LayoutWindow::order: alloc::vec::Vec<alloc::string::String>
+pub achart_workspace::share::LayoutWindow::shares: alloc::vec::Vec<f64>
+impl core::clone::Clone for achart_workspace::share::LayoutWindow
+pub fn achart_workspace::share::LayoutWindow::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::LayoutWindow
+pub fn achart_workspace::share::LayoutWindow::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::LayoutWindow
+pub fn achart_workspace::share::LayoutWindow::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::LayoutWindow
+pub fn achart_workspace::share::LayoutWindow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::LayoutWindow
+impl core::marker::Forget for achart_workspace::share::LayoutWindow
+impl core::marker::Freeze for achart_workspace::share::LayoutWindow
+impl core::marker::Move for achart_workspace::share::LayoutWindow
+impl core::marker::Send for achart_workspace::share::LayoutWindow
+impl core::marker::Sync for achart_workspace::share::LayoutWindow
+impl core::marker::Unpin for achart_workspace::share::LayoutWindow
+impl core::marker::UnsafeUnpin for achart_workspace::share::LayoutWindow
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::LayoutWindow
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::LayoutWindow
+pub struct achart_workspace::share::PluginDefaults
+pub achart_workspace::share::PluginDefaults::values: achart_core::settings::Settings
+pub achart_workspace::share::PluginDefaults::variants: alloc::collections::btree::map::BTreeMap<achart_workspace::share::DefaultsVariant, achart_core::settings::Settings>
+impl core::clone::Clone for achart_workspace::share::PluginDefaults
+pub fn achart_workspace::share::PluginDefaults::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::PluginDefaults
+pub fn achart_workspace::share::PluginDefaults::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::PluginDefaults
+pub fn achart_workspace::share::PluginDefaults::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::PluginDefaults
+pub fn achart_workspace::share::PluginDefaults::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::PluginDefaults
+impl core::marker::Forget for achart_workspace::share::PluginDefaults
+impl core::marker::Freeze for achart_workspace::share::PluginDefaults
+impl core::marker::Move for achart_workspace::share::PluginDefaults
+impl core::marker::Send for achart_workspace::share::PluginDefaults
+impl core::marker::Sync for achart_workspace::share::PluginDefaults
+impl core::marker::Unpin for achart_workspace::share::PluginDefaults
+impl core::marker::UnsafeUnpin for achart_workspace::share::PluginDefaults
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::PluginDefaults
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::PluginDefaults
+pub struct achart_workspace::share::PluginNeed
+pub achart_workspace::share::PluginNeed::settings: u32
+pub achart_workspace::share::PluginNeed::version: achart_abi::services::version::VersionRange
+impl achart_workspace::share::PluginNeed
+pub const fn achart_workspace::share::PluginNeed::new(achart_abi::services::version::VersionRange, u32) -> Self
+impl core::clone::Clone for achart_workspace::share::PluginNeed
+pub fn achart_workspace::share::PluginNeed::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::PluginNeed
+impl core::cmp::PartialEq for achart_workspace::share::PluginNeed
+pub fn achart_workspace::share::PluginNeed::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::PluginNeed
+pub fn achart_workspace::share::PluginNeed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::PluginNeed
+impl core::marker::Forget for achart_workspace::share::PluginNeed
+impl core::marker::Freeze for achart_workspace::share::PluginNeed
+impl core::marker::Move for achart_workspace::share::PluginNeed
+impl core::marker::Send for achart_workspace::share::PluginNeed
+impl core::marker::Sync for achart_workspace::share::PluginNeed
+impl core::marker::Unpin for achart_workspace::share::PluginNeed
+impl core::marker::UnsafeUnpin for achart_workspace::share::PluginNeed
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::PluginNeed
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::PluginNeed
+pub struct achart_workspace::share::PresetShare
+pub achart_workspace::share::PresetShare::plugin: alloc::string::String
+pub achart_workspace::share::PresetShare::values: achart_core::settings::Settings
+impl core::clone::Clone for achart_workspace::share::PresetShare
+pub fn achart_workspace::share::PresetShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::PresetShare
+pub fn achart_workspace::share::PresetShare::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::PresetShare
+pub fn achart_workspace::share::PresetShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::PresetShare
+impl core::marker::Forget for achart_workspace::share::PresetShare
+impl core::marker::Freeze for achart_workspace::share::PresetShare
+impl core::marker::Move for achart_workspace::share::PresetShare
+impl core::marker::Send for achart_workspace::share::PresetShare
+impl core::marker::Sync for achart_workspace::share::PresetShare
+impl core::marker::Unpin for achart_workspace::share::PresetShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::PresetShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::PresetShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::PresetShare
+pub struct achart_workspace::share::ReadShare
+pub achart_workspace::share::ReadShare::file: achart_workspace::share::ShareFile
+pub achart_workspace::share::ReadShare::warnings: alloc::vec::Vec<achart_workspace::share::ShareWarning>
+impl core::clone::Clone for achart_workspace::share::ReadShare
+pub fn achart_workspace::share::ReadShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::ReadShare
+pub fn achart_workspace::share::ReadShare::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::ReadShare
+pub fn achart_workspace::share::ReadShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ReadShare
+impl core::marker::Forget for achart_workspace::share::ReadShare
+impl core::marker::Freeze for achart_workspace::share::ReadShare
+impl core::marker::Move for achart_workspace::share::ReadShare
+impl core::marker::Send for achart_workspace::share::ReadShare
+impl core::marker::Sync for achart_workspace::share::ReadShare
+impl core::marker::Unpin for achart_workspace::share::ReadShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::ReadShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ReadShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ReadShare
+pub struct achart_workspace::share::SetupShare
+pub achart_workspace::share::SetupShare::defaults: core::option::Option<alloc::string::String>
+pub achart_workspace::share::SetupShare::layout: core::option::Option<alloc::string::String>
+pub achart_workspace::share::SetupShare::overlays: alloc::vec::Vec<alloc::string::String>
+pub achart_workspace::share::SetupShare::presets: alloc::vec::Vec<alloc::string::String>
+pub achart_workspace::share::SetupShare::study_sets: alloc::vec::Vec<alloc::string::String>
+pub achart_workspace::share::SetupShare::theme: core::option::Option<alloc::string::String>
+impl core::clone::Clone for achart_workspace::share::SetupShare
+pub fn achart_workspace::share::SetupShare::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::SetupShare
+impl core::cmp::PartialEq for achart_workspace::share::SetupShare
+pub fn achart_workspace::share::SetupShare::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::SetupShare
+pub fn achart_workspace::share::SetupShare::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::SetupShare
+pub fn achart_workspace::share::SetupShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::SetupShare
+impl core::marker::Forget for achart_workspace::share::SetupShare
+impl core::marker::Freeze for achart_workspace::share::SetupShare
+impl core::marker::Move for achart_workspace::share::SetupShare
+impl core::marker::Send for achart_workspace::share::SetupShare
+impl core::marker::Sync for achart_workspace::share::SetupShare
+impl core::marker::Unpin for achart_workspace::share::SetupShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::SetupShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::SetupShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::SetupShare
+pub struct achart_workspace::share::ShareFile
+pub achart_workspace::share::ShareFile::body: achart_workspace::share::ShareBody
+pub achart_workspace::share::ShareFile::header: achart_workspace::share::ShareHeader
+impl achart_workspace::share::ShareFile
+pub fn achart_workspace::share::ShareFile::from_bytes(&str, &[u8]) -> core::result::Result<achart_workspace::share::ReadShare, achart_workspace::share::ShareError>
+pub const fn achart_workspace::share::ShareFile::kind(&self) -> achart_workspace::share::ShareKind
+pub fn achart_workspace::share::ShareFile::parse(&str, &str) -> core::result::Result<achart_workspace::share::ReadShare, achart_workspace::share::ShareError>
+pub fn achart_workspace::share::ShareFile::strip_host_only_tokens(&mut self) -> alloc::vec::Vec<achart_draw::theme::tokens::Token>
+pub fn achart_workspace::share::ShareFile::strip_local<'a>(&mut self, impl core::ops::function::Fn(&str) -> core::option::Option<&'a achart_abi::settings_schema::SettingsSchema>) -> alloc::vec::Vec<achart_workspace::share::StrippedLocal>
+pub fn achart_workspace::share::ShareFile::to_toml(&self) -> alloc::string::String
+impl core::clone::Clone for achart_workspace::share::ShareFile
+pub fn achart_workspace::share::ShareFile::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::ShareFile
+pub fn achart_workspace::share::ShareFile::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::ShareFile
+pub fn achart_workspace::share::ShareFile::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareFile
+impl core::marker::Forget for achart_workspace::share::ShareFile
+impl core::marker::Freeze for achart_workspace::share::ShareFile
+impl core::marker::Move for achart_workspace::share::ShareFile
+impl core::marker::Send for achart_workspace::share::ShareFile
+impl core::marker::Sync for achart_workspace::share::ShareFile
+impl core::marker::Unpin for achart_workspace::share::ShareFile
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareFile
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareFile
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareFile
+pub struct achart_workspace::share::ShareHeader
+pub achart_workspace::share::ShareHeader::about: achart_draw::theme::file::About
+pub achart_workspace::share::ShareHeader::format: u32
+pub achart_workspace::share::ShareHeader::needs: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginNeed>
+impl achart_workspace::share::ShareHeader
+pub const fn achart_workspace::share::ShareHeader::new() -> Self
+impl core::clone::Clone for achart_workspace::share::ShareHeader
+pub fn achart_workspace::share::ShareHeader::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::ShareHeader
+impl core::cmp::PartialEq for achart_workspace::share::ShareHeader
+pub fn achart_workspace::share::ShareHeader::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::ShareHeader
+pub fn achart_workspace::share::ShareHeader::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::ShareHeader
+pub fn achart_workspace::share::ShareHeader::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::ShareHeader
+impl core::marker::Forget for achart_workspace::share::ShareHeader
+impl core::marker::Freeze for achart_workspace::share::ShareHeader
+impl core::marker::Move for achart_workspace::share::ShareHeader
+impl core::marker::Send for achart_workspace::share::ShareHeader
+impl core::marker::Sync for achart_workspace::share::ShareHeader
+impl core::marker::Unpin for achart_workspace::share::ShareHeader
+impl core::marker::UnsafeUnpin for achart_workspace::share::ShareHeader
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::ShareHeader
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::ShareHeader
+pub struct achart_workspace::share::StrippedLocal
+pub achart_workspace::share::StrippedLocal::field: alloc::string::String
+pub achart_workspace::share::StrippedLocal::plugin: alloc::string::String
+impl core::clone::Clone for achart_workspace::share::StrippedLocal
+pub fn achart_workspace::share::StrippedLocal::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::share::StrippedLocal
+impl core::cmp::PartialEq for achart_workspace::share::StrippedLocal
+pub fn achart_workspace::share::StrippedLocal::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::StrippedLocal
+pub fn achart_workspace::share::StrippedLocal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::StrippedLocal
+impl core::marker::Forget for achart_workspace::share::StrippedLocal
+impl core::marker::Freeze for achart_workspace::share::StrippedLocal
+impl core::marker::Move for achart_workspace::share::StrippedLocal
+impl core::marker::Send for achart_workspace::share::StrippedLocal
+impl core::marker::Sync for achart_workspace::share::StrippedLocal
+impl core::marker::Unpin for achart_workspace::share::StrippedLocal
+impl core::marker::UnsafeUnpin for achart_workspace::share::StrippedLocal
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::StrippedLocal
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::StrippedLocal
+pub struct achart_workspace::share::StudyNode
+pub achart_workspace::share::StudyNode::inputs: alloc::collections::btree::map::BTreeMap<usize, achart_workspace::share::StudyInput>
+pub achart_workspace::share::StudyNode::plugin: alloc::string::String
+pub achart_workspace::share::StudyNode::preset: core::option::Option<alloc::string::String>
+pub achart_workspace::share::StudyNode::values: achart_core::settings::Settings
+impl core::clone::Clone for achart_workspace::share::StudyNode
+pub fn achart_workspace::share::StudyNode::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::StudyNode
+pub fn achart_workspace::share::StudyNode::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::share::StudyNode
+pub fn achart_workspace::share::StudyNode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::StudyNode
+impl core::marker::Forget for achart_workspace::share::StudyNode
+impl core::marker::Freeze for achart_workspace::share::StudyNode
+impl core::marker::Move for achart_workspace::share::StudyNode
+impl core::marker::Send for achart_workspace::share::StudyNode
+impl core::marker::Sync for achart_workspace::share::StudyNode
+impl core::marker::Unpin for achart_workspace::share::StudyNode
+impl core::marker::UnsafeUnpin for achart_workspace::share::StudyNode
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::StudyNode
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::StudyNode
+pub struct achart_workspace::share::StudySetShare
+pub achart_workspace::share::StudySetShare::nodes: alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::StudyNode>
+impl achart_workspace::share::StudySetShare
+pub fn achart_workspace::share::StudySetShare::topological_order(&self) -> core::result::Result<alloc::vec::Vec<&str>, achart_workspace::share::ShareError>
+impl core::clone::Clone for achart_workspace::share::StudySetShare
+pub fn achart_workspace::share::StudySetShare::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::share::StudySetShare
+pub fn achart_workspace::share::StudySetShare::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::share::StudySetShare
+pub fn achart_workspace::share::StudySetShare::default() -> Self
+impl core::fmt::Debug for achart_workspace::share::StudySetShare
+pub fn achart_workspace::share::StudySetShare::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::share::StudySetShare
+impl core::marker::Forget for achart_workspace::share::StudySetShare
+impl core::marker::Freeze for achart_workspace::share::StudySetShare
+impl core::marker::Move for achart_workspace::share::StudySetShare
+impl core::marker::Send for achart_workspace::share::StudySetShare
+impl core::marker::Sync for achart_workspace::share::StudySetShare
+impl core::marker::Unpin for achart_workspace::share::StudySetShare
+impl core::marker::UnsafeUnpin for achart_workspace::share::StudySetShare
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::share::StudySetShare
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::share::StudySetShare
+pub const achart_workspace::share::MAX_SHARE_BYTES: usize
+pub const achart_workspace::share::MAX_SHARE_WARNINGS: usize
+pub const achart_workspace::share::SHARE_FORMAT_VERSION: u32
+pub fn achart_workspace::share::strip_local_settings(&achart_abi::settings_schema::SettingsSchema, &achart_core::settings::Settings) -> (achart_core::settings::Settings, alloc::vec::Vec<alloc::string::String>)
+pub fn achart_workspace::share::valid_relative_path(&str) -> bool
+pub mod achart_workspace::toml
+pub enum achart_workspace::toml::LineEvent
+pub achart_workspace::toml::LineEvent::Blank
+pub achart_workspace::toml::LineEvent::InvalidEntry
+pub achart_workspace::toml::LineEvent::InvalidSection
+pub achart_workspace::toml::LineEvent::Line(achart_workspace::toml::TomlLine)
+pub achart_workspace::toml::LineEvent::NotUtf8
+impl core::clone::Clone for achart_workspace::toml::LineEvent
+pub fn achart_workspace::toml::LineEvent::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::toml::LineEvent
+pub fn achart_workspace::toml::LineEvent::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::toml::LineEvent
+pub fn achart_workspace::toml::LineEvent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::toml::LineEvent
+impl core::marker::Forget for achart_workspace::toml::LineEvent
+impl core::marker::Freeze for achart_workspace::toml::LineEvent
+impl core::marker::Move for achart_workspace::toml::LineEvent
+impl core::marker::Send for achart_workspace::toml::LineEvent
+impl core::marker::Sync for achart_workspace::toml::LineEvent
+impl core::marker::Unpin for achart_workspace::toml::LineEvent
+impl core::marker::UnsafeUnpin for achart_workspace::toml::LineEvent
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::toml::LineEvent
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::toml::LineEvent
+pub enum achart_workspace::toml::TomlLine
+pub achart_workspace::toml::TomlLine::Entry
+pub achart_workspace::toml::TomlLine::Entry::key: alloc::vec::Vec<achart_workspace::toml::KeySegment>
+pub achart_workspace::toml::TomlLine::Entry::value: achart_workspace::toml::TomlValue
+pub achart_workspace::toml::TomlLine::Section(alloc::vec::Vec<achart_workspace::toml::KeySegment>)
+impl core::clone::Clone for achart_workspace::toml::TomlLine
+pub fn achart_workspace::toml::TomlLine::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::toml::TomlLine
+pub fn achart_workspace::toml::TomlLine::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::toml::TomlLine
+pub fn achart_workspace::toml::TomlLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::toml::TomlLine
+impl core::marker::Forget for achart_workspace::toml::TomlLine
+impl core::marker::Freeze for achart_workspace::toml::TomlLine
+impl core::marker::Move for achart_workspace::toml::TomlLine
+impl core::marker::Send for achart_workspace::toml::TomlLine
+impl core::marker::Sync for achart_workspace::toml::TomlLine
+impl core::marker::Unpin for achart_workspace::toml::TomlLine
+impl core::marker::UnsafeUnpin for achart_workspace::toml::TomlLine
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::toml::TomlLine
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::toml::TomlLine
+pub enum achart_workspace::toml::TomlValue
+pub achart_workspace::toml::TomlValue::Array(alloc::vec::Vec<achart_workspace::toml::TomlValue>)
+pub achart_workspace::toml::TomlValue::Bool(bool)
+pub achart_workspace::toml::TomlValue::F64(f64)
+pub achart_workspace::toml::TomlValue::Int(i64)
+pub achart_workspace::toml::TomlValue::Str(alloc::string::String)
+impl achart_workspace::toml::TomlValue
+pub fn achart_workspace::toml::TomlValue::as_array(&self) -> core::option::Option<&[Self]>
+pub const fn achart_workspace::toml::TomlValue::as_int(&self) -> core::option::Option<i64>
+pub fn achart_workspace::toml::TomlValue::as_str(&self) -> core::option::Option<&str>
+pub fn achart_workspace::toml::TomlValue::from_setting(&achart_core::settings::Setting) -> Self
+pub fn achart_workspace::toml::TomlValue::to_setting(&self) -> core::option::Option<achart_core::settings::Setting>
+impl core::clone::Clone for achart_workspace::toml::TomlValue
+pub fn achart_workspace::toml::TomlValue::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_workspace::toml::TomlValue
+pub fn achart_workspace::toml::TomlValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::toml::TomlValue
+pub fn achart_workspace::toml::TomlValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::toml::TomlValue
+impl core::marker::Forget for achart_workspace::toml::TomlValue
+impl core::marker::Freeze for achart_workspace::toml::TomlValue
+impl core::marker::Move for achart_workspace::toml::TomlValue
+impl core::marker::Send for achart_workspace::toml::TomlValue
+impl core::marker::Sync for achart_workspace::toml::TomlValue
+impl core::marker::Unpin for achart_workspace::toml::TomlValue
+impl core::marker::UnsafeUnpin for achart_workspace::toml::TomlValue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::toml::TomlValue
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::toml::TomlValue
+pub struct achart_workspace::toml::KeySegment
+pub achart_workspace::toml::KeySegment::quoted: bool
+pub achart_workspace::toml::KeySegment::text: alloc::string::String
+impl achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::bare(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn achart_workspace::toml::KeySegment::quoted(impl core::convert::Into<alloc::string::String>) -> Self
+impl core::clone::Clone for achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::toml::KeySegment
+impl core::cmp::Ord for achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_workspace::toml::KeySegment
+pub fn achart_workspace::toml::KeySegment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_workspace::toml::KeySegment
+impl core::marker::Forget for achart_workspace::toml::KeySegment
+impl core::marker::Freeze for achart_workspace::toml::KeySegment
+impl core::marker::Move for achart_workspace::toml::KeySegment
+impl core::marker::Send for achart_workspace::toml::KeySegment
+impl core::marker::Sync for achart_workspace::toml::KeySegment
+impl core::marker::Unpin for achart_workspace::toml::KeySegment
+impl core::marker::UnsafeUnpin for achart_workspace::toml::KeySegment
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::toml::KeySegment
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::toml::KeySegment
+pub const achart_workspace::toml::MAX_ARRAY_DEPTH: usize
+pub const achart_workspace::toml::MAX_ARRAY_ITEMS: usize
+pub const achart_workspace::toml::MAX_KEY_SEGMENTS: usize
+pub fn achart_workspace::toml::format_float(f64) -> alloc::string::String
+pub fn achart_workspace::toml::format_key(&str) -> alloc::string::String
+pub fn achart_workspace::toml::format_setting(&achart_core::settings::Setting) -> alloc::string::String
+pub fn achart_workspace::toml::format_string(&str) -> alloc::string::String
+pub fn achart_workspace::toml::format_value(&achart_workspace::toml::TomlValue) -> alloc::string::String
+pub fn achart_workspace::toml::parse_bytes(&[u8]) -> impl core::iter::traits::iterator::Iterator<Item = (usize, achart_workspace::toml::LineEvent)> + '_
+pub fn achart_workspace::toml::parse_line(&str) -> achart_workspace::toml::LineEvent
 pub enum achart_workspace::ReadError
 pub achart_workspace::ReadError::Field
 pub achart_workspace::ReadError::Field::expected: &'static str
