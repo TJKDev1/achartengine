@@ -492,6 +492,14 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Added
 
+- **desktop:** `Host::load_series_plugin` reads and keeps a series plugin's `achart.settings`
+  schema, rejecting malformed schemas before compiling the module, and `Host::settings_schemas`
+  lists series plugin schemas alongside node plugin schemas in byte order without duplicating
+  multi-role plugins (#466, ADR 0062, ADR 0065). The settings stack (`add_resolved_series`,
+  `settings_stack`, `resolve_settings`, `settings_form`, `settings_layer`, `set_settings_layer`,
+  `set_layer_value`, and chart or owner edits) resolves and edits series plugins' settings across
+  every scope and variant, including `{plugin/<id>/<token>}` colour and line-style defaults and
+  layer values.
 - **host:** `check_saved_descriptions` and `check_description` check saved node descriptions
   against what their saved settings layers resolve to under the plugins' schemas, for loaders
   that build nodes from descriptions alone without the desktop host (#328, ADR 0062).

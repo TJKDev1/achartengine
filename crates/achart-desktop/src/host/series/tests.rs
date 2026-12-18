@@ -256,3 +256,5 @@ fn measured_draw_parts_uses_measurer_and_falls_back_to_estimate() {
         "missing measurer falls back to Estimate: {estimated}"
     );
 }
+
+mod settings;
