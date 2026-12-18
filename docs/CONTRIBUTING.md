@@ -27,7 +27,8 @@ cargo install --locked mdbook@0.5.4 lychee@0.24.2   # the docs site, at the vers
 | Docs | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` |
 | Dependencies | `cargo deny check` |
 | Crate layering | `bash scripts/check-layering.sh` |
-| Public API snapshots | `bash scripts/public-api.sh` (commit the changed `public-api.txt`) |
+| Public API snapshots | `bash scripts/public-api.sh [crate...]` (commit the changed `public-api.txt`) |
+| Changelog fragments | `bash scripts/changelog.sh check` (`assemble` folds `changelog.d/` into `CHANGELOG.md`) |
 | Padding words ([STYLE](STYLE.md)) | `bash scripts/check-prose.sh` |
 | Docs site and its links | `bash scripts/check-book.sh` (builds into `target/book`) |
 | WASM size budget | `bash scripts/check-wasm-size.sh` |
@@ -137,11 +138,14 @@ regression test in the crate's own tests.
   style revert`. Keep the first line ≤ 72 characters and the scope lowercase (for example
   `feat(core): add column store`).
 - Reference issues in commit bodies (`Closes #12`).
-- A PR that breaks the public API or adds a feature adds its entry to `CHANGELOG.md`'s
-  `[Unreleased]` section, breaking changes first; CI doesn't check it. Before tagging, run
-  `git cliff --unreleased` (configured in `cliff.toml`) to find what's missing, then group the
-  entries by area and merge small ones. The commit subjects are its other source, so write them
-  for a reader of the changelog.
+- A PR that breaks the public API, adds a feature or fixes a user-visible bug adds a fragment
+  under `changelog.d/<slug>.<section>.md` (see `changelog.d/README.md`) instead of editing
+  `CHANGELOG.md` directly, so parallel PRs don't conflict. CI's `hygiene` job validates fragments
+  with `bash scripts/changelog.sh check`. Periodically and before tagging, run
+  `bash scripts/changelog.sh assemble` to fold fragments into `CHANGELOG.md`'s `[Unreleased]`
+  section, and `git cliff --unreleased` (configured in `cliff.toml`) to check for anything missed,
+  then group entries by area and merge small ones. The commit subjects are its other source, so
+  write them for a reader of the changelog.
 
 ## Planning
 

@@ -14,7 +14,7 @@
 # Usage: BASE=<sha> HEAD_SHA=<sha> EVENT=<event name> scripts/ci-changes.sh
 set -euo pipefail
 
-docs_only='^(docs/|[^/]+\.md$|LICENSE-[A-Z]+$)'
+docs_only='^(docs/|changelog\.d/|[^/]+\.md$|LICENSE-[A-Z]+$)'
 base=
 if [ -n "$BASE" ] && [ "$BASE" != 0000000000000000000000000000000000000000 ] \
   && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
