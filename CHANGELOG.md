@@ -1057,6 +1057,12 @@ These change a public API or the plugin ABI. Only code written against `main` is
 
 ### Changed
 
+- **core and chart:** `ChartView` caches each auto-scaled y-axis's fitted data span across frames
+  (reusing it in `draw`, `draw_in`, `draw_measured`, `draw_in_measured` and `point_at`) and refits
+  only when the pane, axis scale, viewport range, placed bound series or input dataset versions
+  change (#453). `achart-core` adds `OutputVersion` and `Graph::output_version` so caches detect dataset resets, appends, updates, revises, node restarts and graph swaps in O(1). Crosshair
+  moves at 1,000,000 rows (`crosshair/1000000`) drop from 12.6 ms to 2.4 ms on the reference machine,
+  clearing ADR 0070's 4 ms budget.
 - **chart and desktop:** `ChartView::draw_measured` and `draw_in_measured` round measured y-axis
   gutters up to 8-pixel steps, expand at once for wider labels, and wait 30 consecutive narrower
   frames before shrinking to the widest label seen during that wait so panning doesn't jump the

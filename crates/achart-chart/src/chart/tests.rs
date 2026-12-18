@@ -3834,3 +3834,620 @@ fn short_vertical_area_skips_measuring_ticks() {
         "zero-height plot measures no axis ticks"
     );
 }
+
+/// Draws `chart` with a clone whose `kept` and `axis_fits` caches are emptied, asserting exact
+/// equality against `actual`.
+fn assert_matches_fresh(
+    graph: &Graph,
+    chart: &mut ShownChart,
+    size: Size,
+    actual: &[Command],
+    case: &str,
+) {
+    let mut fresh = chart.view.clone();
+    fresh.kept.clear();
+    fresh.axis_fits.clear();
+    let expected = fresh
+        .draw(graph, &mut chart.series, (chart.id, &chart.chart), size)
+        .unwrap();
+    assert_eq!(actual, expected.as_slice(), "{case}");
+}
+
+/// A source node driven by a shared queue of changes, so tests can trigger appends, updates,
+/// revises and restarts on demand.
+#[derive(Debug)]
+struct ScriptSource {
+    schema: Schema,
+    pending: alloc::rc::Rc<RefCell<Vec<Change>>>,
+}
+
+impl Node for ScriptSource {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![self.schema.clone()]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut Context<'_>,
+        _inputs: &[NodeInput<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let mut pending = self.pending.borrow_mut();
+        Ok(vec![core::mem::take(&mut *pending)])
+    }
+}
+
+/// Builds a two-column `(time, close)` dataset from `(time_ns, close)` pairs.
+fn close_dataset(points: &[(i64, f64)]) -> Dataset {
+    Dataset::new(
+        vec![
+            Column::new(
+                "time",
+                ColumnValues::Timestamp(points.iter().map(|&(t, _)| Timestamp(t)).collect()),
+            ),
+            Column::new(
+                "close",
+                ColumnValues::F64(points.iter().map(|&(_, v)| v).collect()),
+            ),
+        ],
+        Some("time"),
+    )
+    .unwrap()
+}
+
+/// A two-pane chart with two series on the top pane's axis and one on the bottom pane's axis.
+fn two_pane_chart() -> (Graph, ShownChart) {
+    let (mut graph, rows_node) = graph(10, true).unwrap();
+    let mut panes = PaneLayout::default();
+    let (lower, lower_axis) = panes.add_pane(1, 1.0).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows_node, &["close", "half"]).unwrap();
+    let mut lower_line = line(rows_node, "half", chart_id);
+    lower_line.placements = vec![Placement {
+        chart: chart_id,
+        pane: lower,
+        axis: lower_axis,
+    }];
+    graph.add_series(lower_line).unwrap();
+    (graph, ShownChart::with_panes(chart_id, panes))
+}
+
+#[test]
+fn crosshair_moves_and_view_changes_reuse_cached_axis_fits() {
+    let (mut graph, mut chart) = two_pane_chart();
+    let first = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 2,
+        "two auto axes fitted once"
+    );
+    assert_eq!(chart.draws(), 3, "three series drawn once");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &first, "initial draw");
+
+    for x in [40.0, 80.0, 120.0, 160.0, 200.0] {
+        let draws_before = chart.draws();
+        chart
+            .input(&graph, &pointer(PointerAction::Moved, x, 50.0), SIZE)
+            .unwrap();
+        let moved = chart.draw(&mut graph, SIZE).unwrap();
+        assert_eq!(
+            chart.view.axis_fits_computed, 2,
+            "crosshair move at x={x} never refits"
+        );
+        assert_eq!(
+            chart.draws(),
+            draws_before,
+            "crosshair move draws no series"
+        );
+        assert_matches_fresh(&graph, &mut chart, SIZE, &moved, "crosshair move");
+    }
+
+    chart.view.set_show_legend(false);
+    let no_legend = chart.draw(&mut graph, SIZE).unwrap();
+    chart.view.set_locale(Locale {
+        decimal_separator: ',',
+        ..Locale::default()
+    });
+    let localized = chart.draw(&mut graph, SIZE).unwrap();
+    chart.view.set_zone(ZoneOffsets::fixed(3600).unwrap());
+    let zoned = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 2,
+        "legend, locale and zone changes reuse cached axis fits"
+    );
+    assert_matches_fresh(&graph, &mut chart, SIZE, &zoned, "zoned draw");
+    assert_ne!(no_legend, localized, "locale changed formatted labels");
+}
+
+#[test]
+fn resize_and_measured_gutter_changes_reuse_cached_axis_fits() {
+    let (mut graph, mut chart) = two_pane_chart();
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 2, "initial fit");
+
+    for size in [
+        Size::new(SIZE.width + 80, SIZE.height + 60),
+        Size::new(SIZE.width - 20, SIZE.height + 120),
+    ] {
+        let resized = chart.draw(&mut graph, size).unwrap();
+        assert_eq!(chart.view.axis_fits_computed, 2, "resize keeps cached fit");
+        assert_matches_fresh(&graph, &mut chart, size, &resized, "resized draw");
+    }
+
+    let small_theme = theme_with_text_xs("10");
+    let big_theme = theme_with_text_xs("18");
+    let narrow = GenMeasure {
+        char_width: 6.0,
+        generation: 1,
+    };
+    let wide = GenMeasure {
+        char_width: 14.0,
+        generation: 2,
+    };
+    chart
+        .draw_measured(&mut graph, SIZE, &small_theme, &narrow)
+        .unwrap();
+    chart
+        .draw_measured(&mut graph, SIZE, &big_theme, &wide)
+        .unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 2,
+        "measured gutter changes reuse cached axis fits"
+    );
+}
+
+#[test]
+fn point_at_uses_cached_axis_fit_after_draw_and_falls_back_before_draw() {
+    let (mut graph, mut chart) = two_pane_chart();
+    chart
+        .series
+        .before_frame(&mut graph, &mut chart.kinds, &[chart.id]);
+    let cold_point = point_at(&graph, &chart, 70.0, 49.0);
+    assert!(cold_point.and_then(|p| p.value).is_some(), "cold point_at");
+
+    chart.draw(&mut graph, SIZE).unwrap();
+    let viewport =
+        ChartView::current_viewport(graph_chart(&graph, &chart), chart.viewport()).unwrap();
+    let pane = &chart.chart.panes.panes()[0];
+    let reading = super::Reading {
+        graph: &graph,
+        series: &chart.series,
+        chart: chart.id,
+    };
+    assert!(
+        chart
+            .view
+            .cached_axis_fit(reading, pane.id, &pane.axes[0], &viewport)
+            .is_some(),
+        "point_at hits cached axis fit for top pane"
+    );
+    let lower = &chart.chart.panes.panes()[1];
+    assert!(
+        chart
+            .view
+            .cached_axis_fit(reading, lower.id, &lower.axes[0], &viewport)
+            .is_some(),
+        "point_at hits cached axis fit for lower pane"
+    );
+    assert!(
+        chart
+            .view
+            .cached_axis_fit(reading, lower.id, &pane.axes[0], &viewport)
+            .is_none(),
+        "mismatched pane and axis does not match"
+    );
+    let hit = point_at(&graph, &chart, 70.0, 49.0);
+    let mut fresh = chart.view.clone();
+    fresh.axis_fits.clear();
+    let expected = fresh
+        .point_at(
+            (&graph, &chart.series),
+            (chart.id, &chart.chart),
+            SIZE.area(),
+            Point::new(70.0, 49.0),
+        )
+        .unwrap();
+    assert_eq!(hit, expected, "cached point_at matches uncached");
+}
+
+#[test]
+fn viewport_changes_invalidate_cached_axis_fits() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 1);
+
+    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(90)).unwrap());
+    let start_only = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 2, "start changed");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &start_only, "start changed");
+
+    chart.chart.viewport = Some(Viewport::new(Timestamp(20), Timestamp(60)).unwrap());
+    let end_only = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 3, "end changed");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &end_only, "end changed");
+
+    chart.input(&graph, &wheel(1.0, 124.0), SIZE).unwrap();
+    let zoomed = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 4, "zoom invalidates");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &zoomed, "zoom");
+}
+
+#[test]
+fn axis_scale_and_fixed_range_changes_update_axis_fit_cache() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    chart.draw(&mut graph, SIZE).unwrap();
+    let axis = chart.chart.panes.panes()[0].axes[0];
+
+    chart
+        .chart
+        .panes
+        .set_axis(YAxis {
+            scale: AxisScale::Log,
+            ..axis
+        })
+        .unwrap();
+    let logged = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 2, "scale Linear -> Log");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &logged, "log scale");
+
+    for (span, case) in [
+        (Span::new(0.0, 100.0), "first fixed range"),
+        (Span::new(20.0, 80.0), "second fixed range"),
+    ] {
+        chart
+            .chart
+            .panes
+            .set_axis(YAxis {
+                y: YRange::Fixed(span),
+                ..axis
+            })
+            .unwrap();
+        let fixed = chart.draw(&mut graph, SIZE).unwrap();
+        assert_eq!(chart.view.axis_fits_computed, 2, "{case} skips auto fit");
+        assert!(chart.view.axis_fits.is_empty(), "fixed drops auto-fit");
+        assert_matches_fresh(&graph, &mut chart, SIZE, &fixed, case);
+    }
+
+    chart.chart.panes.set_axis(axis).unwrap();
+    let back = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 3, "Fixed -> Auto refits");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &back, "back to auto");
+}
+
+#[test]
+fn auto_axis_with_none_span_is_cached_across_crosshair_moves() {
+    let (mut graph, mut chart) = close_series_chart(&[(0, -10.0), (10, -5.0), (20, -1.0)]);
+    let axis = chart.chart.panes.panes()[0].axes[0];
+    chart
+        .chart
+        .panes
+        .set_axis(YAxis {
+            scale: AxisScale::Log,
+            ..axis
+        })
+        .unwrap();
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 1, "fitted once to None");
+    assert_eq!(
+        chart.view.axis_fits[0].span, None,
+        "log axis over negatives has None span"
+    );
+
+    chart
+        .input(&graph, &pointer(PointerAction::Moved, 80.0, 60.0), SIZE)
+        .unwrap();
+    let moved = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 1, "None span stays cached");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &moved, "cached None span");
+    assert_eq!(point_at(&graph, &chart, 80.0, 60.0).unwrap().value, None);
+}
+
+/// Sets up a scripted chart seeded with `initial` rows and returns the graph, source node,
+/// pending change queue, schema and chart.
+fn scripted_chart(
+    initial: Dataset,
+) -> (
+    Graph,
+    achart_core::NodeId,
+    alloc::rc::Rc<RefCell<Vec<Change>>>,
+    Schema,
+    ShownChart,
+) {
+    let schema = initial.schema();
+    let pending = alloc::rc::Rc::new(RefCell::new(vec![Change::Reset(initial)]));
+    let mut graph = Graph::new();
+    let desc = NodeDescription {
+        kind: "script".into(),
+        settings: Vec::new(),
+        settings_version: 1,
+    };
+    let node = graph.add_node(
+        Box::new(ScriptSource {
+            schema: schema.clone(),
+            pending: alloc::rc::Rc::clone(&pending),
+        }),
+        desc,
+    );
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut shown = ShownChart::new(chart_id);
+    shown.chart.viewport = Some(Viewport::new(Timestamp(0), Timestamp(30)).unwrap());
+    (graph, node, pending, schema, shown)
+}
+
+#[test]
+fn dataset_mutations_and_restart_invalidate_cached_axis_fits() {
+    let initial = close_dataset(&[(0, 10.0), (10, 20.0), (20, 30.0)]);
+    let (mut graph, node, pending, schema, mut chart) = scripted_chart(initial);
+    chart.draw(&mut graph, SIZE).unwrap();
+    let revise = Change::Revise {
+        rows: 1..2,
+        with: close_dataset(&[(10, 2.0)]),
+    };
+    let steps = [
+        (
+            Change::UpdateLast(close_dataset(&[(20, 90.0)])),
+            true,
+            "UpdateLast",
+        ),
+        (
+            Change::UpdateLast(close_dataset(&[(20, 150.0)])),
+            false,
+            "direct UpdateLast",
+        ),
+        (
+            Change::Append(close_dataset(&[(30, 200.0)])),
+            true,
+            "Append",
+        ),
+        (revise, true, "Revise"),
+    ];
+    for (step, (change, with_before_frame, case)) in steps.into_iter().enumerate() {
+        pending.borrow_mut().push(change);
+        graph.wake(node);
+        let time = Timestamp(i64::try_from(step + 1).unwrap());
+        graph.step(time).unwrap();
+        let commands = if with_before_frame {
+            chart.draw(&mut graph, SIZE).unwrap()
+        } else {
+            chart
+                .view
+                .draw(&graph, &mut chart.series, (chart.id, &chart.chart), SIZE)
+                .unwrap()
+        };
+        assert_eq!(chart.view.axis_fits_computed, step + 2, "{case}");
+        assert_matches_fresh(&graph, &mut chart, SIZE, &commands, case);
+    }
+    let mut factory = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Ok(Box::new(ScriptSource {
+            schema: schema.clone(),
+            pending: alloc::rc::Rc::clone(&pending),
+        }))
+    };
+    graph.restart(node, &mut factory).unwrap();
+    let restarted = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 6, "restart invalidates");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &restarted, "restarted");
+}
+
+#[test]
+fn series_settings_draft_and_binding_changes_invalidate_cache() {
+    let (mut graph, first_node) = graph(10, true).unwrap();
+    let second_node = rows(&mut graph, (0..10).map(|i| i64::from(i) * 10 + 5).collect()).unwrap();
+    graph.step(Timestamp(1)).unwrap();
+    let (chart_id, ids) = chart(&mut graph, first_node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    chart.draw(&mut graph, SIZE).unwrap();
+
+    let mut half = graph.series(ids[0]).unwrap().clone();
+    half.settings = b"half".to_vec();
+    graph.set_series(ids[0], half).unwrap();
+    let after_settings = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 2, "settings change");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &after_settings, "settings");
+
+    chart.series.drag(ids[0], b"close".to_vec());
+    let dragged = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 3, "draft settings change");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &dragged, "draft settings");
+
+    chart.series.cancel_drag(ids[0]);
+    let cancelled = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 4, "cancel_drag restores");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &cancelled, "cancel_drag");
+
+    let mut rebound = graph.series(ids[0]).unwrap().clone();
+    rebound.inputs = vec![second_node.output(0)];
+    graph.set_series(ids[0], rebound).unwrap();
+    let after_rebind = chart
+        .view
+        .draw(&graph, &mut chart.series, (chart.id, &chart.chart), SIZE)
+        .unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 5, "output binding change");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &after_rebind, "rebind");
+}
+
+#[test]
+fn series_membership_order_and_kind_changes_invalidate_cache() {
+    let (mut graph, first_node) = graph(10, true).unwrap();
+    let (chart_id, ids) = chart(&mut graph, first_node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    chart.draw(&mut graph, SIZE).unwrap();
+
+    let added_id = graph
+        .add_series(line(first_node, "half", chart_id))
+        .unwrap();
+    let with_two = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 2, "added series");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &with_two, "added series");
+
+    graph.move_series(added_id, 0).unwrap();
+    let reordered = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 3, "reordered series");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &reordered, "reordered");
+
+    graph.remove_series(ids[0]).unwrap();
+    let with_one = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 4, "removed series");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &with_one, "removed");
+
+    let mut unknown = graph.series(added_id).unwrap().clone();
+    unknown.kind = "missing".into();
+    graph.set_series(added_id, unknown).unwrap();
+    let unbound = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 5, "unknown kind unbinds");
+    assert_matches_fresh(&graph, &mut chart, SIZE, &unbound, "unknown kind");
+}
+
+#[test]
+fn moving_series_between_axes_and_swapping_chart_id_invalidate_cache() {
+    let (mut g1, r1) = graph(10, true).unwrap();
+    let (chart_a, ids_a) = chart(&mut g1, r1, &["close"]).unwrap();
+    let (chart_b, _) = chart(&mut g1, r1, &["half"]).unwrap();
+    let mut panes = PaneLayout::default();
+    let axis2 = panes.add_axis(PANE, AxisSide::Left).unwrap();
+    let mut shown_a = ShownChart::with_panes(chart_a, panes);
+
+    let drawn_a = shown_a.draw(&mut g1, SIZE).unwrap();
+    assert_eq!(shown_a.view.axis_fits_computed, 2, "two axes on chart_a");
+    assert_matches_fresh(&g1, &mut shown_a, SIZE, &drawn_a, "chart_a");
+
+    // Switching the first axis in the pane to Fixed must still hit the second axis's cache entry
+    // without confusing it with the first axis in the same pane.
+    let first_axis = shown_a.chart.panes.panes()[0].axes[0];
+    shown_a
+        .chart
+        .panes
+        .set_axis(YAxis {
+            y: YRange::Fixed(Span::new(0.0, 20.0)),
+            ..first_axis
+        })
+        .unwrap();
+    let one_fixed = shown_a.draw(&mut g1, SIZE).unwrap();
+    assert_eq!(
+        shown_a.view.axis_fits_computed, 2,
+        "second axis in same pane still hits cache"
+    );
+    assert_matches_fresh(&g1, &mut shown_a, SIZE, &one_fixed, "first axis fixed");
+    shown_a.chart.panes.set_axis(first_axis).unwrap();
+    shown_a.draw(&mut g1, SIZE).unwrap();
+    assert_eq!(shown_a.view.axis_fits_computed, 3, "first axis refit");
+
+    let mut moved = g1.series(ids_a[0]).unwrap().clone();
+    moved.placements[0].axis = axis2;
+    g1.set_series(ids_a[0], moved).unwrap();
+    let after_move = shown_a.draw(&mut g1, SIZE).unwrap();
+    assert_eq!(shown_a.view.axis_fits_computed, 5, "both axes refit");
+    assert_matches_fresh(&g1, &mut shown_a, SIZE, &after_move, "moved axis");
+
+    shown_a.id = chart_b;
+    let drawn_b = shown_a.draw(&mut g1, SIZE).unwrap();
+    assert_eq!(shown_a.view.axis_fits_computed, 7, "chart id swap refits");
+    assert_matches_fresh(&g1, &mut shown_a, SIZE, &drawn_b, "chart_b");
+}
+
+#[test]
+fn graph_swap_invalidates_both_axis_fits_and_kept_draw_lists() {
+    let (mut up_graph, mut up_chart) = close_series_chart(&[(0, 1.0), (10, 10.0)]);
+    let (mut down_graph, mut down_chart) = close_series_chart(&[(0, 10.0), (10, 1.0)]);
+    let (mut high_graph, mut high_chart) = close_series_chart(&[(0, 50.0), (10, 500.0)]);
+
+    up_chart.draw(&mut up_graph, SIZE).unwrap();
+    high_chart
+        .series
+        .before_frame(&mut high_graph, &mut high_chart.kinds, &[high_chart.id]);
+    let swapped_high = up_chart
+        .view
+        .draw(
+            &high_graph,
+            &mut high_chart.series,
+            (high_chart.id, &high_chart.chart),
+            SIZE,
+        )
+        .unwrap();
+    let expected_high = high_chart.draw(&mut high_graph, SIZE).unwrap();
+    assert_eq!(swapped_high, expected_high, "graph swap, different range");
+
+    up_chart.draw(&mut up_graph, SIZE).unwrap();
+    down_chart
+        .series
+        .before_frame(&mut down_graph, &mut down_chart.kinds, &[down_chart.id]);
+    let swapped_down = up_chart
+        .view
+        .draw(
+            &down_graph,
+            &mut down_chart.series,
+            (down_chart.id, &down_chart.chart),
+            SIZE,
+        )
+        .unwrap();
+    let expected_down = down_chart.draw(&mut down_graph, SIZE).unwrap();
+    assert_eq!(swapped_down, expected_down, "graph swap, opposite slope");
+}
+
+#[test]
+fn pane_reordering_removal_and_replacement_keep_cached_fits_in_sync() {
+    let (mut graph, rows_node) = graph(10, true).unwrap();
+    let mut panes = PaneLayout::default();
+    let (p1, a1) = panes.add_pane(1, 1.0).unwrap();
+    let (p2, a2) = panes.add_pane(2, 1.0).unwrap();
+    let (chart_id, _) = chart(&mut graph, rows_node, &["close"]).unwrap();
+    for (pane, axis, col) in [(p1, a1, "half"), (p2, a2, "close")] {
+        let mut s = line(rows_node, col, chart_id);
+        s.placements = vec![Placement {
+            chart: chart_id,
+            pane,
+            axis,
+        }];
+        graph.add_series(s).unwrap();
+    }
+    let mut chart = ShownChart::with_panes(chart_id, panes);
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 3, "three panes fitted once");
+    assert_eq!(chart.view.axis_fits.len(), 3);
+
+    // Reorder panes (p2, PANE, p1) so lookup uses non-zero slot and non-zero offset.
+    chart.chart.panes.move_pane(p2, 0).unwrap();
+    let reordered = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 3,
+        "reordered panes hit cache"
+    );
+    assert_matches_fresh(&graph, &mut chart, SIZE, &reordered, "reordered panes");
+
+    // Remove p1 -> remaining two panes hit cache and stale entry is truncated.
+    chart.chart.panes.remove_pane(p1).unwrap();
+    let removed = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 3,
+        "remaining panes hit cache"
+    );
+    assert_eq!(
+        chart.view.axis_fits.len(),
+        2,
+        "removed pane evicted from cache"
+    );
+    assert_matches_fresh(&graph, &mut chart, SIZE, &removed, "removed pane");
+
+    // Replace p2 with a new pane p3 in the same frame; next frame must hit p3's cache.
+    chart.chart.panes.remove_pane(p2).unwrap();
+    let (p3, a3) = chart.chart.panes.add_pane(0, 1.0).unwrap();
+    let mut s3 = line(rows_node, "half", chart_id);
+    s3.placements = vec![Placement {
+        chart: chart_id,
+        pane: p3,
+        axis: a3,
+    }];
+    graph.add_series(s3).unwrap();
+    let replaced = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(chart.view.axis_fits_computed, 4, "only new pane p3 fitted");
+    assert_eq!(chart.view.axis_fits.len(), 2);
+    assert_matches_fresh(&graph, &mut chart, SIZE, &replaced, "replaced pane");
+
+    chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(
+        chart.view.axis_fits_computed, 4,
+        "new pane p3 kept in cache across swap/truncate"
+    );
+}

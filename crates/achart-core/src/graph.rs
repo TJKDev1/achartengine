@@ -21,6 +21,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cmp::Reverse;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::{fmt, mem};
 
 use crate::change::Change;
@@ -377,6 +378,35 @@ impl fmt::Display for InputPort {
     }
 }
 
+/// Opaque version of a graph output's dataset, from [`Graph::output_version`].
+///
+/// Equal versions mean the same dataset with no mutation between them, even across different
+/// graphs. A reset, append, update or revise that alters the output gives a new version, and
+/// clearing the output drops it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct OutputVersion(u64);
+
+static NEXT_OUTPUT_VERSION: AtomicU64 = AtomicU64::new(1);
+
+impl OutputVersion {
+    fn next() -> Self {
+        Self(NEXT_OUTPUT_VERSION.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl fmt::Debug for OutputVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OutputVersion(..)")
+    }
+}
+
+/// One output port's dataset with the version assigned when it was set or mutated.
+#[derive(Debug)]
+pub(super) struct OutputSlot {
+    pub(super) dataset: Dataset,
+    pub(super) version: OutputVersion,
+}
+
 /// Nodes and the connections between their ports.
 ///
 /// Each input port takes at most one connection. An output port can feed any number of inputs.
@@ -400,8 +430,8 @@ pub struct Graph {
     nodes: Vec<Option<Box<dyn Node>>>,
     /// Each node's schemas and connections.
     ports: Vec<Ports>,
-    /// One entry per output port: its dataset, or `None` until the node's first reset.
-    outputs: Vec<Vec<Option<Dataset>>>,
+    /// One entry per output port: its dataset and version, or `None` until the node's first reset.
+    outputs: Vec<Vec<Option<OutputSlot>>>,
     /// One entry per output port: its first live row, the first of the rows at the end of its
     /// dataset that came as appends that carried no history, or the row count if none did
     /// (ADR 0044). It starts at 0, which is right for the empty dataset the port's first reset
@@ -989,7 +1019,8 @@ impl Graph {
             None => (None, Ports::default()),
         };
         *ports = new_ports;
-        *outputs = vec![None; ports.outputs.len()];
+        outputs.clear();
+        outputs.resize_with(ports.outputs.len(), || None);
         *first_live_row = vec![0; ports.outputs.len()];
         *started_at = None;
         *read = Licence::default();
@@ -1314,8 +1345,8 @@ impl Graph {
         let mut hasher = StableHasher::new();
         for output in self.outputs.iter().flatten() {
             hasher.write_present(output.is_some());
-            if let Some(dataset) = output {
-                hasher.write_dataset(dataset);
+            if let Some(slot) = output {
+                hasher.write_dataset(&slot.dataset);
             }
         }
         hasher.finish()
@@ -1326,7 +1357,24 @@ impl Graph {
     /// `None` if the port doesn't exist or its node hasn't sent a reset on it yet.
     #[must_use]
     pub fn output(&self, port: OutputPort) -> Option<&Dataset> {
-        self.outputs.get(port.node.0)?.get(port.port)?.as_ref()
+        self.outputs
+            .get(port.node.0)?
+            .get(port.port)?
+            .as_ref()
+            .map(|slot| &slot.dataset)
+    }
+
+    /// The opaque version of the dataset on output port `port`.
+    ///
+    /// `None` if the port doesn't exist or has no dataset yet. Changes whenever a reset, append,
+    /// update or revise alters the output, and never matches an output from another graph.
+    #[must_use]
+    pub fn output_version(&self, port: OutputPort) -> Option<OutputVersion> {
+        self.outputs
+            .get(port.node.0)?
+            .get(port.port)?
+            .as_ref()
+            .map(|slot| slot.version)
     }
 
     /// The uses output `port`'s dataset may be put to. A use is forbidden if any of the
@@ -1790,11 +1838,7 @@ impl Graph {
     /// applies the same. Any other change comes back unchanged, as does an append to an output
     /// with no dataset, which publishing refuses.
     fn append_as_revise(&self, output: OutputPort, change: &Change) -> Change {
-        let current = self
-            .outputs
-            .get(output.node.0)
-            .and_then(|slots| slots.get(output.port))
-            .and_then(Option::as_ref);
+        let current = self.output(output);
         match (change, current) {
             (Change::Append(rows), Some(current)) => {
                 let end = current.row_count();
@@ -1820,12 +1864,21 @@ impl Graph {
             return Ok(());
         };
         match slot {
-            Some(current) => change
-                .apply(current)
-                .map_err(|error| RunError::Edit { output, error }),
+            Some(current) => {
+                change
+                    .apply(&mut current.dataset)
+                    .map_err(|error| RunError::Edit { output, error })?;
+                if !change.changes_nothing() {
+                    current.version = OutputVersion::next();
+                }
+                Ok(())
+            }
             None => match change {
                 Change::Reset(dataset) => {
-                    *slot = Some(dataset.clone());
+                    *slot = Some(OutputSlot {
+                        dataset: dataset.clone(),
+                        version: OutputVersion::next(),
+                    });
                     Ok(())
                 }
                 Change::Append(_) | Change::UpdateLast(_) | Change::Revise { .. } => {

@@ -15,8 +15,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use super::Graph;
 use super::history::{AppEdit, InverseEdit};
+use super::{Graph, OutputSlot};
 use crate::change::Change;
 use crate::chart::{ChartId, Owner};
 use crate::dataset::Dataset;
@@ -447,8 +447,12 @@ impl InputQueue {
 
 /// The dataset on `port` among `outputs`, the graph's datasets by node and port, as
 /// [`Graph::output`] reads it.
-fn dataset_at(outputs: &[Vec<Option<Dataset>>], port: OutputPort) -> Option<&Dataset> {
-    outputs.get(port.node.0)?.get(port.port)?.as_ref()
+fn dataset_at(outputs: &[Vec<Option<OutputSlot>>], port: OutputPort) -> Option<&Dataset> {
+    outputs
+        .get(port.node.0)?
+        .get(port.port)?
+        .as_ref()
+        .map(|slot| &slot.dataset)
 }
 
 /// Iterator over the series placed in one pane of a chart, avoiding nested `FlatMap`/`Filter`

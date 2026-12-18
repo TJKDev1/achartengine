@@ -10,6 +10,7 @@ use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicU64, Ordering};
 use core::{fmt, mem};
 
 /// How many frames running a series' Draw may go over its budget before the host reports it
@@ -210,13 +211,29 @@ pub struct SeriesInstances {
     /// Running series kept sorted by id. A workspace has at most a few dozen series, so a sorted
     /// list stays O(log n) without a `BTreeMap` instantiation in the lite `.wasm` (#527).
     running: RunningMap,
-    /// The version the next change gets: above every version handed out, so a draw list kept
-    /// for a removed series never matches the version of one an undo puts back.
-    next_version: u64,
     clock: Option<Clock>,
     /// How many ticks of the clock a Draw may take.
     budget: u64,
     problems: Vec<SeriesProblem>,
+}
+
+/// Opaque version of a running series, unique across all [`SeriesInstances`], so a kept draw list
+/// or axis fit never matches a removed series or another [`SeriesInstances`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SeriesVersion(u64);
+
+static NEXT_SERIES_VERSION: AtomicU64 = AtomicU64::new(1);
+
+impl SeriesVersion {
+    fn next() -> Self {
+        Self(NEXT_SERIES_VERSION.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl fmt::Debug for SeriesVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SeriesVersion(..)")
+    }
 }
 
 /// A series' instance and what the host knows of it.
@@ -235,7 +252,7 @@ struct Running {
     /// The settings being dragged, which it binds and draws with until the release.
     draft: Option<Vec<u8>>,
     /// Changes each time the series' settings, outputs or rows do.
-    version: u64,
+    version: SeriesVersion,
     /// The message of the latest Draw if it failed, so the same failure is reported once.
     draw_failed: Option<String>,
     /// The longest Draw this frame, in ticks.
@@ -336,10 +353,17 @@ impl SeriesInstances {
         mem::take(&mut self.problems)
     }
 
-    /// A number that changes whenever series `id`'s settings, outputs or rows do, so a chart
-    /// draws it again only then. `None` if the host doesn't run it.
-    pub(crate) fn version(&self, id: SeriesId) -> Option<u64> {
+    /// An opaque version that changes whenever series `id`'s settings, outputs or rows do, so a
+    /// chart draws it again only then. `None` if the host doesn't run it.
+    pub(crate) fn version(&self, id: SeriesId) -> Option<SeriesVersion> {
         self.running.get(id).map(|running| running.version)
+    }
+
+    /// What series `id` reads, with its version, if its latest Bind worked and its outputs fit.
+    pub(crate) fn bound_with_version(&self, id: SeriesId) -> Option<(&Bound, SeriesVersion)> {
+        let running = self.running.get(id)?;
+        let bound = running.fits.then_some(running.bound.as_ref()).flatten()?;
+        Some((bound, running.version))
     }
 
     /// Draws series `id` on `frame` from the graph's datasets, timed with the clock. `None` if
@@ -418,8 +442,7 @@ impl SeriesInstances {
         let mut problems = Vec::new();
         let (changed, new_inputs) = running.rebind_and_check(graph, series, &mut problems);
         if changed {
-            running.version = self.next_version;
-            self.next_version = self.next_version.wrapping_add(1);
+            running.version = SeriesVersion::next();
         }
         if new_inputs {
             graph.reset_series(id);
@@ -497,8 +520,7 @@ impl SeriesInstances {
         if changes.iter().all(Vec::is_empty) {
             return;
         }
-        running.version = self.next_version;
-        self.next_version = self.next_version.wrapping_add(1);
+        running.version = SeriesVersion::next();
         if !keeps_rows {
             return;
         }
@@ -649,7 +671,7 @@ impl Running {
             checked: None,
             fits: false,
             draft: None,
-            version: 0,
+            version: SeriesVersion::next(),
             draw_failed: None,
             slowest: None,
             frames_over: 0,

@@ -1580,3 +1580,130 @@ fn a_loaded_graph_passes_history_on_as_a_revise() {
         "after a load, history still arrives as a revise"
     );
 }
+
+#[test]
+fn output_version_changes_on_data_edits_and_ignores_noops() {
+    let mut graph = Graph::new();
+    let initial = bars_at(&[Timestamp(1), Timestamp(2)], &[10.0, 20.0]);
+    let empty_revise = Change::Revise {
+        rows: 0..0,
+        with: bars(&[]),
+    };
+    let edit_revise = Change::Revise {
+        rows: 0..1,
+        with: bar(1, 12.0),
+    };
+    let batches = vec![
+        vec![Change::Reset(initial.clone())],
+        vec![Change::Append(bars(&[]))],
+        vec![empty_revise],
+        vec![Change::Append(bar(3, 30.0))],
+        vec![Change::UpdateLast(bar(3, 35.0))],
+        vec![edit_revise],
+        vec![Change::Reset(initial)],
+        vec![Change::Append(bar(0, 99.0))],
+    ];
+    let source = graph.add_node(script(batches), describe("source"));
+    let other = graph.add_node(
+        script(vec![vec![Change::Reset(bar(1, 1.0))]]),
+        describe("o"),
+    );
+    assert_eq!(graph.output_version(source.output(0)), None, "before reset");
+    assert_eq!(graph.output_version(source.output(1)), None, "missing port");
+    assert_eq!(graph.output_version(NodeId(99).output(0)), None, "no node");
+
+    graph.step(NOW).unwrap();
+    let v_reset = graph.output_version(source.output(0)).unwrap();
+    assert_eq!(alloc::format!("{v_reset:?}"), "OutputVersion(..)");
+    assert_ne!(Some(v_reset), graph.output_version(other.output(0)));
+
+    for (node, case) in [
+        (source, "empty append"),
+        (source, "empty revise"),
+        (other, "unrelated node"),
+    ] {
+        graph.wake(node);
+        graph.step(NOW).unwrap();
+        assert_eq!(
+            graph.output_version(source.output(0)),
+            Some(v_reset),
+            "{case}"
+        );
+    }
+    let mut previous = v_reset;
+    for case in ["append", "update_last", "revise", "reset"] {
+        graph.wake(source);
+        graph.step(NOW).unwrap();
+        let next = graph.output_version(source.output(0)).unwrap();
+        assert_ne!(next, previous, "{case} bumps version");
+        previous = next;
+    }
+    graph.wake(source);
+    assert!(graph.step(NOW).is_err());
+    assert_eq!(graph.output_version(source.output(0)), Some(previous));
+}
+
+#[test]
+fn output_version_drops_on_remove_and_never_collides_across_graphs() {
+    let initial = bars_at(&[Timestamp(1), Timestamp(2)], &[10.0, 20.0]);
+    let mut first = Graph::new();
+    let s1 = first.add_node(
+        script(vec![vec![Change::Reset(initial.clone())]]),
+        describe("s1"),
+    );
+    first.step(NOW).unwrap();
+    let v1 = first.output_version(s1.output(0)).unwrap();
+
+    assert!(first.remove(s1));
+    assert_eq!(
+        first.output_version(s1.output(0)),
+        None,
+        "removed node has no output version"
+    );
+
+    let mut second = Graph::new();
+    let s2 = second.add_node(script(vec![vec![Change::Reset(initial)]]), describe("s2"));
+    second.step(NOW).unwrap();
+    let v2 = second.output_version(s2.output(0)).unwrap();
+    assert_ne!(v1, v2, "separate graphs never share output versions");
+}
+
+#[test]
+fn output_version_drops_on_replace_and_restart() {
+    let initial = bars_at(&[Timestamp(1), Timestamp(2)], &[10.0, 20.0]);
+    let mut graph = Graph::new();
+    let source = graph.add_node(
+        script(vec![vec![Change::Reset(initial.clone())]]),
+        describe("source"),
+    );
+    graph.step(NOW).unwrap();
+    let before = graph.output_version(source.output(0)).unwrap();
+
+    let mut factory = |_: &NodeDescription| -> Result<Box<dyn Node>, NodeError> {
+        Ok(script(vec![vec![Change::Reset(initial.clone())]]))
+    };
+    graph
+        .replace(source, describe("source"), &mut factory)
+        .unwrap();
+    assert_eq!(
+        graph.output_version(source.output(0)),
+        None,
+        "replace drops output version"
+    );
+    graph.step(NOW).unwrap();
+    let after_replace = graph.output_version(source.output(0)).unwrap();
+    assert_ne!(after_replace, before, "new version after replace reset");
+
+    graph.restart(source, &mut factory).unwrap();
+    assert_eq!(
+        graph.output_version(source.output(0)),
+        None,
+        "restart drops output version"
+    );
+    graph.step(NOW).unwrap();
+    let after_restart = graph.output_version(source.output(0)).unwrap();
+    assert_ne!(
+        after_restart, after_replace,
+        "new version after restart reset"
+    );
+}
