@@ -5,8 +5,8 @@
 //! asks it to draw or sends it input, and keeps one [`Ui`] for what only the widgets care
 //! about: focus, hover, scroll offsets and text fields' carets, each kept by the [`Key`] the
 //! panel gives the widget. [`Ui::view`] lays the tree out and returns a [`Frame`]: the draw
-//! list, the focused field's text area for the input method, the open dropdown's popover and
-//! the semantic tree for screen readers. [`Ui::input`] and [`Ui::text`] turn one event into
+//! list, the focused field's text area for the input method, the open dropdown's or menu's popover
+//! and the semantic tree for screen readers. [`Ui::input`] and [`Ui::text`] turn one event into
 //! the panel's own messages, which the panel applies to its state.
 //!
 //! Layout reads every gap, padding and text size from the theme's
@@ -69,6 +69,7 @@ mod widget;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
 pub use widget::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, List, NumberField,
-    Rows, Scroll, Stack, Swatch, Text, TextField, TextStyle, Widget,
+    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Column, Gap, Grid, Handler, List, Menu,
+    MenuAction, MenuItem, MenuTrigger, NumberField, Rows, Scroll, Stack, Swatch, Table, TableRows,
+    Text, TextField, TextStyle, Widget,
 };

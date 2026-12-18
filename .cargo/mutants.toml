@@ -14,8 +14,8 @@ exclude_re = [
   # test plugin's provider (`PaletteProvider`) have no outputs, so replacing `outputs` with
   # `vec![]` is the same. Add a node here only when its `outputs` is `Vec::new()`.
   "<impl Node for (AlertSink|PaletteProvider|Symbols|Visitor)>::outputs",
-  # `achart_ui::Rows::key`'s default is `None`, which is what the mutant returns.
-  "replace Rows::key -> Option<Key> with None",
+  # `achart_ui::Rows::key` and `TableRows::key` default to `None`, which is what the mutant returns.
+  "replace (Rows|TableRows)::key -> Option<Key> with None",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another
   # package, are what run it, and cargo-mutants runs only the mutated package's tests.
   "<impl Node for Greeter>::",

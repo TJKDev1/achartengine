@@ -443,6 +443,7 @@ impl From<achart_ui::Response<Message<'_>>> for Applied {
                 achart_ui::Cursor::Arrow => Cursor::Arrow,
                 achart_ui::Cursor::Hand => Cursor::Hand,
                 achart_ui::Cursor::Text => Cursor::Text,
+                achart_ui::Cursor::ResizeLeftRight => Cursor::ResizeLeftRight,
             },
         }
     }

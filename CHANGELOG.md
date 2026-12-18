@@ -12,6 +12,19 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **ui, desktop:** add `Table` and `Menu` widgets and `Cursor::ResizeLeftRight` (#460, ADR 0063).
+  `Widget` gains `Table(Table<'a, M>)` and `Menu(Menu<'a, M>)`, and `Cursor` gains
+  `ResizeLeftRight`; exhaustive matches on `Widget` or `Cursor` need the new arms (updated in
+  `achart-desktop` and the `form` test plugin). `Table` (`Widget::table`, `Column`, `TableRows`)
+  pins a header row with sortable column headings (`semantic::Sort`, click and keyboard sorting)
+  and drag-resizable column edges (`Cursor::ResizeLeftRight`), virtualizes body rows so off-screen
+  rows are never laid out or drawn, and supports keyboard row selection, mouse-wheel scrolling and
+  touch drag-to-scroll. `Menu` (`Widget::menu_button`, `Widget::context_menu`, `MenuTrigger`,
+  `MenuItem`, `MenuAction`) opens from a button or secondary click onto the panel's popover
+  surface (step 2), clamps inside the viewport, supports keyboard navigation while skipping
+  disabled items and separators, emits `Role::Menu` and `Role::MenuItem` semantic nodes, and
+  dismisses on Escape or outside clicks without passing events through.
+
 - **core, workspace:** undo groups can carry a short human-readable label for undo menus and
   toasts (such as `"Undone: RSI period 34"`), kept across undo, redo, reload, repair and replay
   (#511, ADR 0045, ADR 0075). `Graph` adds `begin_group_with_label`, `undo_label` and

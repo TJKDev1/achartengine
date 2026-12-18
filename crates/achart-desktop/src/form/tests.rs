@@ -1263,3 +1263,26 @@ fn colour_and_line_style_fields_accept_oklch_engine_tokens_and_own_plugin_tokens
         assert_eq!(out.edits, [], "refused colour: {refused}");
     }
 }
+
+#[test]
+fn response_cursors_map_to_abi_cursors() {
+    let cases = [
+        (achart_ui::Cursor::Arrow, super::Cursor::Arrow),
+        (achart_ui::Cursor::Hand, super::Cursor::Hand),
+        (achart_ui::Cursor::Text, super::Cursor::Text),
+        (
+            achart_ui::Cursor::ResizeLeftRight,
+            super::Cursor::ResizeLeftRight,
+        ),
+    ];
+    for (ui_cursor, expected) in cases {
+        let applied = super::Applied::from(achart_ui::Response {
+            messages: Vec::new(),
+            used: false,
+            redraw: false,
+            cursor: ui_cursor,
+            copied: None,
+        });
+        assert_eq!(applied.cursor, expected, "{ui_cursor:?}");
+    }
+}

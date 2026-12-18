@@ -613,7 +613,9 @@ fn history_is_dropped_when_a_field_leaves_the_tree() {
             | Message::Submitted
             | Message::Number(_)
             | Message::Chose(_)
-            | Message::Selected(_) => {}
+            | Message::Selected(_)
+            | Message::Sorted(_)
+            | Message::Resized(..) => {}
         },
     );
     toggling.ui.set_focus(Some(NAME));

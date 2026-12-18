@@ -18,20 +18,28 @@ use achart_draw::theme::Lengths;
 use achart_draw::{Point, Rect};
 
 use crate::Key;
-use crate::draw::popover_rect;
+use crate::draw::{menu_item_height, menu_popover_rect, popover_rect};
 use crate::edit::{self, Caret, replace};
 use crate::history::{EditKind, Snapshot};
-use crate::layout::{Ctx, FieldPart, Laid, Part, fits, float};
+use crate::layout::{
+    Ctx, FieldPart, Laid, Part, clamp_column_width, fits, float, min_column_width,
+};
 use crate::number;
 use crate::state::Preedit;
 use crate::ui::{
-    Cursor, Hover, Open, PendingTouch, Response, Spot, Touch, TouchMode, Ui, field_box,
+    Cursor, Hover, MenuAnchor, Open, PendingTouch, Resize, Response, Spot, Touch, TouchMode, Ui,
+    field_box,
 };
-use crate::widget::{Button, Choices, NumberField, Swatch, Widget};
+use crate::widget::{
+    Button, Choices, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Swatch, Table, Widget,
+};
 
-/// Pixels a finger must travel before a touch inside an overflowing list or scroll area switches
-/// from a pending press to drag-scrolling (or horizontal text selection on a field).
+/// Pixels a finger must travel before a touch inside an overflowing list, table or scroll area
+/// switches from a pending press to drag-scrolling (or horizontal text selection on a field).
 const TOUCH_SCROLL_THRESHOLD: f32 = 8.0;
+/// Pixels on each side of a resizable table column's right edge that catch pointer and touch
+/// drags, capped on each side at a quarter of that side's column width.
+const RESIZE_HANDLE_HALF: f32 = 4.0;
 
 impl Ui {
     /// Handles a pointer, wheel, key or touch event in the panel's pixels, laying `root` out as
@@ -128,16 +136,45 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 self.pressed(pointer.point, pointer.modifiers.shift);
             }
             PointerAction::Released(MouseButton::Primary) => self.released(pointer.point),
-            PointerAction::Left => {
-                self.set_hover(None);
-                self.out.cursor = Cursor::Arrow;
+            PointerAction::Pressed(MouseButton::Secondary) => {
+                self.secondary_pressed(pointer.point);
             }
-            PointerAction::Pressed(_) | PointerAction::Released(_) => {}
+            PointerAction::Left => self.pointer_left(),
+            PointerAction::Pressed(
+                MouseButton::Middle
+                | MouseButton::Back
+                | MouseButton::Forward
+                | MouseButton::Other(_),
+            )
+            | PointerAction::Released(
+                MouseButton::Secondary
+                | MouseButton::Middle
+                | MouseButton::Back
+                | MouseButton::Forward
+                | MouseButton::Other(_),
+            ) => {
+                if matches!(self.ui.open, Some(Open::Menu { .. })) {
+                    self.out.used = true;
+                }
+            }
         }
     }
 
-    /// A finger presses like the main mouse button, except inside an overflowing list or scroll
-    /// area where moving past [`TOUCH_SCROLL_THRESHOLD`] cancels the press and drags to scroll.
+    fn pointer_left(&mut self) {
+        if let Some(open @ Open::Menu { .. }) = self.ui.open {
+            self.set_menu_highlight(open, None);
+            self.out.cursor = Cursor::Arrow;
+            return;
+        }
+        if self.ui.resize.is_none() {
+            self.set_hover(None);
+            self.out.cursor = Cursor::Arrow;
+        }
+    }
+
+    /// A finger presses like the main mouse button, except inside an overflowing list, table body
+    /// or scroll area where moving past [`TOUCH_SCROLL_THRESHOLD`] cancels the press and drags to
+    /// scroll.
     fn touch(&mut self, touch: &TouchEvent) {
         match touch.phase {
             TouchPhase::Started => self.touch_started(touch.finger, touch.point),
@@ -154,18 +191,14 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             }
             if matches!(active.mode, TouchMode::Press) {
                 self.ui.pressed = None;
+                self.ui.resize = None;
             }
         }
-        // An open dropdown's popover floats over scroll areas, so a touch on it picks directly.
-        let on_popover = self
-            .ui
-            .open
-            .is_some_and(|open| self.popover_row(open.key, point).is_some());
-        let targets = if on_popover {
-            Vec::new()
-        } else {
-            self.scroll_targets(point)
-        };
+        if matches!(self.ui.open, Some(Open::Menu { .. })) {
+            self.touch_started_menu(finger, point);
+            return;
+        }
+        let targets = self.touch_scroll_targets(point);
         if targets.is_empty() {
             self.ui.touch = Some(Touch {
                 finger,
@@ -194,6 +227,32 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             }),
         });
         self.out.used = true;
+    }
+
+    fn touch_started_menu(&mut self, finger: u64, point: Point) {
+        self.pressed(point, false);
+        let mode = if self.ui.open.is_some() {
+            TouchMode::Press
+        } else {
+            TouchMode::Ignored
+        };
+        self.ui.touch = Some(Touch { finger, mode });
+    }
+
+    fn touch_scroll_targets(&self, point: Point) -> Vec<Key> {
+        // An open dropdown's popover and table resize handles act directly rather than scrolling.
+        let on_popover = matches!(
+            self.ui.open,
+            Some(Open::Dropdown { key, .. }) if self.dropdown_row(key, point).is_some()
+        );
+        let on_resize = hit(self.laid, point, self.ctx.row_height()).is_some_and(|(laid, spot)| {
+            matches!((laid.widget, spot), (Widget::Table(table), Spot::Resize(col)) if table.column_resizable(col))
+        });
+        if on_popover || on_resize {
+            Vec::new()
+        } else {
+            self.scroll_targets(point)
+        }
     }
 
     fn touch_moved(&mut self, finger: u64, point: Point) {
@@ -294,6 +353,10 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             && matches!(active.mode, TouchMode::Press)
         {
             self.ui.pressed = None;
+            if self.ui.resize.take().is_some() {
+                self.out.cursor = Cursor::Arrow;
+                self.out.redraw = true;
+            }
         }
     }
 
@@ -331,6 +394,15 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         under(self.laid, point, &mut path);
         path.into_iter()
             .rev()
+            .filter(|laid| {
+                if let (Widget::Table(_), Part::Table { header_height, .. }) =
+                    (laid.widget, &laid.part)
+                {
+                    point.y >= laid.rect.y + *header_height
+                } else {
+                    true
+                }
+            })
             .filter_map(|laid| scrolls(laid, self.ctx))
             .filter(|area| area.most > 0.0)
             .map(|area| area.key)
@@ -355,18 +427,20 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn moved(&mut self, point: Point) {
-        if let Some(open) = self.ui.open
-            && let Some(row) = self.popover_row(open.key, point)
-        {
-            if open.highlight != row {
-                self.ui.open = Some(Open {
-                    highlight: row,
-                    ..open
-                });
-                self.out.redraw = true;
+        match self.ui.open {
+            Some(Open::Dropdown { key, highlight }) => {
+                if self.dropdown_moved(key, highlight, point) {
+                    return;
+                }
             }
-            self.out.cursor = Cursor::Hand;
-            self.out.used = true;
+            Some(open @ Open::Menu { .. }) => {
+                self.menu_moved(open, point);
+                return;
+            }
+            None => {}
+        }
+        if let Some(resize) = self.ui.resize {
+            self.drag_resize(resize, point);
             return;
         }
         if let Some(key) = self.ui.pressed
@@ -388,6 +462,10 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             self.out.used = true;
             return;
         }
+        self.update_hover(point);
+    }
+
+    fn update_hover(&mut self, point: Point) {
         let hit = hit(self.laid, point, self.ctx.row_height());
         let hover = hit.and_then(|(laid, spot)| laid.widget.key().map(|key| Hover { key, spot }));
         self.set_hover(hover);
@@ -395,22 +473,159 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         self.out.used = hit.is_some();
     }
 
+    fn dropdown_moved(&mut self, key: Key, highlight: usize, point: Point) -> bool {
+        let Some(row) = self.dropdown_row(key, point) else {
+            return false;
+        };
+        if highlight != row {
+            self.ui.open = Some(Open::Dropdown {
+                key,
+                highlight: row,
+            });
+            self.out.redraw = true;
+        }
+        self.out.cursor = Cursor::Hand;
+        self.out.used = true;
+        true
+    }
+
+    fn menu_moved(&mut self, open: Open, point: Point) {
+        let Open::Menu {
+            key,
+            anchor,
+            highlight,
+            restore_focus,
+        } = open
+        else {
+            return;
+        };
+        self.set_hover(None);
+        self.out.used = true;
+        let next = self.menu_item_at(open, point).filter(|&index| {
+            self.laid.find(key).is_some_and(|node| {
+                matches!(
+                    node.widget,
+                    Widget::Menu(menu)
+                        if menu.items.get(index).is_some_and(MenuItem::is_enabled)
+                )
+            })
+        });
+        if highlight != next {
+            self.ui.open = Some(Open::Menu {
+                key,
+                anchor,
+                highlight: next,
+                restore_focus,
+            });
+            self.out.redraw = true;
+        }
+        self.out.cursor = if next.is_some() {
+            Cursor::Hand
+        } else {
+            Cursor::Arrow
+        };
+    }
+
+    fn drag_resize(&mut self, resize: Resize, point: Point) {
+        let Some(node) = self.laid.find(resize.key) else {
+            return;
+        };
+        let (Widget::Table(table), Part::Table { widths, .. }) = (node.widget, &node.part) else {
+            return;
+        };
+        self.out.cursor = Cursor::ResizeLeftRight;
+        self.out.used = true;
+        if !point.x.is_finite() {
+            return;
+        }
+        let min = min_column_width(self.ctx);
+        let next = clamp_column_width(resize.start_width + (point.x - resize.start_x), min);
+        let current = widths
+            .get(resize.column)
+            .copied()
+            .unwrap_or(resize.start_width);
+        if next.to_bits() != current.to_bits()
+            && let Some(on_resize) = &table.on_resize
+        {
+            self.send(on_resize.message((resize.column, next)));
+        }
+    }
+
+    fn secondary_pressed(&mut self, point: Point) {
+        if self.ui.resize.is_some() {
+            return;
+        }
+        if let Some(open) = self.ui.open {
+            match open {
+                Open::Menu { .. } => {
+                    if self.menu_item_at(open, point).is_some() {
+                        self.out.used = true;
+                    } else {
+                        self.close_menu();
+                    }
+                    return;
+                }
+                Open::Dropdown { .. } => {
+                    self.ui.open = None;
+                    self.out.redraw = true;
+                }
+            }
+        }
+        let mut path = Vec::new();
+        under(self.laid, point, &mut path);
+        let context = path.into_iter().rev().find_map(|laid| {
+            let Widget::Menu(menu) = laid.widget else {
+                return None;
+            };
+            (matches!(menu.trigger, MenuTrigger::Context(_)) && !menu.items.is_empty())
+                .then_some(menu)
+        });
+        if let Some(menu) = context {
+            self.end_composing();
+            self.open_menu(menu, MenuAnchor::Point(point));
+            self.out.cursor = Cursor::Arrow;
+        }
+    }
+
     fn pressed(&mut self, point: Point, shift: bool) {
         // A press ends composing, as a click away from the text does on every platform.
         self.end_composing();
-        let hit = hit(self.laid, point, self.ctx.row_height());
-        if let Some(open) = self.ui.open {
-            if let Some(row) = self.popover_row(open.key, point) {
-                self.pick(open.key, row);
-                return;
-            }
-            self.ui.open = None;
+        if self.ui.resize.take().is_some() {
+            self.out.cursor = Cursor::Arrow;
             self.out.redraw = true;
-            // A press on the open dropdown itself only closes it.
-            if hit.and_then(|(laid, _)| laid.widget.key()) == Some(open.key) {
-                self.out.used = true;
-                return;
+        }
+        if let Some(open) = self.ui.open {
+            match open {
+                Open::Menu { .. } => {
+                    if let Some(index) = self.menu_item_at(open, point) {
+                        self.activate_menu_item(open, index);
+                    } else {
+                        self.close_menu();
+                    }
+                    return;
+                }
+                Open::Dropdown { key, .. } => {
+                    if let Some(row) = self.dropdown_row(key, point) {
+                        self.pick(key, row);
+                        return;
+                    }
+                    self.ui.open = None;
+                    self.out.redraw = true;
+                    let hit = hit(self.laid, point, self.ctx.row_height());
+                    // A press on the open dropdown itself only closes it.
+                    if hit.and_then(|(laid, _)| laid.widget.key()) == Some(key) {
+                        self.out.used = true;
+                        return;
+                    }
+                }
             }
+        }
+        let hit = hit(self.laid, point, self.ctx.row_height());
+        if let Some((laid, spot)) = hit
+            && let Widget::Table(table) = laid.widget
+        {
+            self.press_table(laid, table, spot, point);
+            return;
         }
         let target = hit.filter(|(laid, _)| laid.widget.takes_focus());
         self.move_focus(target.and_then(|(laid, _)| laid.widget.key()), false);
@@ -420,6 +635,62 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         self.out.cursor = cursor(laid.widget, spot);
         self.out.used = true;
         self.press(laid, spot, point, shift);
+    }
+
+    fn press_table(
+        &mut self,
+        laid: &'l Laid<'w, M>,
+        table: &Table<'_, M>,
+        spot: Spot,
+        point: Point,
+    ) {
+        match spot {
+            Spot::Resize(column) => {
+                if !point.x.is_finite() {
+                    return;
+                }
+                let Part::Table { widths, .. } = &laid.part else {
+                    return;
+                };
+                let Some(&start_width) = widths.get(column) else {
+                    return;
+                };
+                self.move_focus(None, false);
+                self.ui.resize = Some(Resize {
+                    key: table.key,
+                    column,
+                    start_x: point.x,
+                    start_width,
+                });
+                self.out.cursor = Cursor::ResizeLeftRight;
+                self.used();
+            }
+            Spot::Header(column) if table.column_sortable(column) => {
+                self.move_focus(Some(table.header_key(column)), false);
+                self.out.cursor = Cursor::Hand;
+                self.out.used = true;
+                if let Some(on_sort) = &table.on_sort {
+                    self.send(on_sort.message(column));
+                }
+            }
+            Spot::Row { index, .. } if table.on_select.is_some() => {
+                self.move_focus(Some(table.key), false);
+                self.out.cursor = Cursor::Hand;
+                self.out.used = true;
+                if let Some(on_select) = &table.on_select {
+                    self.send(on_select.message(index));
+                }
+            }
+            Spot::Whole
+            | Spot::Option(_)
+            | Spot::Row { .. }
+            | Spot::Header(_)
+            | Spot::Down
+            | Spot::Up
+            | Spot::Text => {
+                self.move_focus(None, false);
+            }
+        }
     }
 
     /// A press on an enabled widget at `spot`.
@@ -449,6 +720,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 }
             }
             (Widget::Dropdown(choices), _, _) => self.toggle_open(key, choices),
+            (Widget::Menu(menu), _, _) => self.open_menu(menu, MenuAnchor::Widget),
             _ => {
                 self.ui.pressed = Some(key);
                 self.used();
@@ -457,6 +729,15 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn released(&mut self, point: Point) {
+        if matches!(self.ui.open, Some(Open::Menu { .. })) {
+            self.out.used = true;
+            return;
+        }
+        if self.ui.resize.take().is_some() {
+            self.update_hover(point);
+            self.used();
+            return;
+        }
         let Some(key) = self.ui.pressed.take() else {
             return;
         };
@@ -491,6 +772,10 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn wheel(&mut self, wheel: &WheelEvent) {
+        if matches!(self.ui.open, Some(Open::Menu { .. })) {
+            self.out.used = true;
+            return;
+        }
         let mut path = Vec::new();
         under(self.laid, wheel.point, &mut path);
         for laid in path.into_iter().rev() {
@@ -523,15 +808,28 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn key(&mut self, event: &KeyEvent) {
-        let focused = self.ui.focus.and_then(|key| self.laid.find(key));
+        let focused = self.ui.focus.and_then(|key| find_focus(self.laid, key));
         if event.state == KeyState::Released {
-            if let Some(laid) = focused {
+            if matches!(self.ui.open, Some(Open::Menu { .. })) {
+                return;
+            }
+            if let Some(Focused::Widget(laid)) = focused {
                 self.key_up(laid, event);
             }
             return;
         }
-        if self.ui.open.is_some() && self.popover_key(event) {
-            return;
+        if let Some(open) = self.ui.open {
+            match open {
+                Open::Dropdown { .. } => {
+                    if self.dropdown_key(event) {
+                        return;
+                    }
+                }
+                Open::Menu { .. } => match self.menu_key(event) {
+                    MenuKey::Handled | MenuKey::Ignored => return,
+                    MenuKey::Tab => {}
+                },
+            }
         }
         // While the input method composes, every key is its own, Tab included.
         if self
@@ -554,8 +852,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             self.tab(modifiers.shift);
             return;
         }
-        if let Some(laid) = focused {
-            self.focused_key(laid, event);
+        if let Some(focused) = focused {
+            self.focused_key(&focused, event);
         }
     }
 
@@ -571,14 +869,22 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
     }
 
-    fn focused_key(&mut self, laid: &'l Laid<'w, M>, event: &KeyEvent) {
+    fn focused_key(&mut self, focused: &Focused<'l, 'w, M>, event: &KeyEvent) {
         let named = match &event.key {
             KeyName::Named(named) => Some(*named),
             KeyName::Character(_) | KeyName::Other => None,
         };
         // A held key repeats. Moving through options and editing text repeat; acting on a
-        // button, a checkbox or a dropdown doesn't, but the key stays the widget's.
+        // button, a checkbox, a table heading or a menu button doesn't, but the key stays the
+        // widget's.
         let repeat = event.state == KeyState::Repeated;
+        let laid = match *focused {
+            Focused::TableHeader(laid, column) => {
+                self.table_header_key(laid, column, named, repeat);
+                return;
+            }
+            Focused::Widget(laid) => laid,
+        };
         match (laid.widget, named) {
             (Widget::Button(_) | Widget::Swatch(_), Some(NamedKey::Enter | NamedKey::Space))
             | (Widget::Checkbox(_), Some(NamedKey::Space)) => {
@@ -597,18 +903,47 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                     self.toggle_open(choices.key, choices);
                 }
             }
-            (Widget::List(list), Some(named)) => {
-                // The keys that move through a list stay its own at either end, as a
-                // segmented control's do.
-                self.out.used |= matches!(
-                    named,
-                    NamedKey::ArrowUp
-                        | NamedKey::ArrowDown
-                        | NamedKey::PageUp
-                        | NamedKey::PageDown
-                        | NamedKey::Home
-                        | NamedKey::End
-                );
+            (
+                Widget::Menu(menu),
+                Some(NamedKey::Enter | NamedKey::Space | NamedKey::ArrowDown | NamedKey::ArrowUp),
+            ) if matches!(menu.trigger, MenuTrigger::Button { .. }) && !menu.items.is_empty() => {
+                self.out.used = true;
+                if !repeat {
+                    self.open_menu(menu, MenuAnchor::Widget);
+                }
+            }
+            (Widget::List(_) | Widget::Table(_), Some(named)) => {
+                self.list_or_table_key(laid, named);
+            }
+            (Widget::TextField(_) | Widget::NumberField(_), _) => self.field_key(laid, event),
+            _ => {}
+        }
+    }
+
+    fn table_header_key(
+        &mut self,
+        laid: &'l Laid<'w, M>,
+        column: usize,
+        named: Option<NamedKey>,
+        repeat: bool,
+    ) {
+        if !matches!(named, Some(NamedKey::Enter | NamedKey::Space)) {
+            return;
+        }
+        self.out.used = true;
+        if !repeat
+            && let Widget::Table(table) = laid.widget
+            && table.column_sortable(column)
+            && let Some(on_sort) = &table.on_sort
+        {
+            self.send(on_sort.message(column));
+        }
+    }
+
+    fn list_or_table_key(&mut self, laid: &'l Laid<'w, M>, named: NamedKey) {
+        self.out.used |= is_list_nav_key(named);
+        match laid.widget {
+            Widget::List(list) => {
                 let bottom = list.rows.len().checked_sub(1);
                 let moved = move_in_list(list.selected, bottom, list.shown, named);
                 if let (Some(row), Some(on_select)) = (moved, &list.on_select) {
@@ -616,8 +951,28 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                     self.show_row(laid, row);
                 }
             }
-            (Widget::TextField(_) | Widget::NumberField(_), _) => self.field_key(laid, event),
-            _ => {}
+            Widget::Table(table) => {
+                let bottom = table.rows.len().checked_sub(1);
+                let moved = move_in_list(table.selected, bottom, table.shown, named);
+                if let (Some(row), Some(on_select)) = (moved, &table.on_select) {
+                    self.send(on_select.message(row));
+                    self.show_table_row(laid, row);
+                }
+            }
+            Widget::Text(_)
+            | Widget::Button(_)
+            | Widget::Checkbox(_)
+            | Widget::TextField(_)
+            | Widget::NumberField(_)
+            | Widget::Segmented(_)
+            | Widget::Dropdown(_)
+            | Widget::Swatch(_)
+            | Widget::Menu(_)
+            | Widget::Scroll(_)
+            | Widget::Stack(_)
+            | Widget::Grid(_)
+            | Widget::Fill
+            | Widget::Divider => {}
         }
     }
 
@@ -867,7 +1222,12 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                     self.ui.state.break_run(key);
                 }
                 self.ui.state.end_composing();
-                self.ui.open = None;
+                if let Some(Open::Menu { restore_focus, .. }) = self.ui.open.take() {
+                    self.ui.focus = restore_focus;
+                }
+                if self.ui.resize.take().is_some() {
+                    self.out.cursor = Cursor::Arrow;
+                }
                 self.ui.pressed = None;
                 self.ui.touch = None;
                 self.used();
@@ -955,12 +1315,11 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
 
     /// Keys for the open dropdown's list: the arrows move through it, Enter or Space picks,
     /// Escape closes it, and Tab closes it and moves on. Says whether the key was the list's.
-    fn popover_key(&mut self, event: &KeyEvent) -> bool {
-        let Some(open) = self.ui.open else {
+    fn dropdown_key(&mut self, event: &KeyEvent) -> bool {
+        let Some(Open::Dropdown { key, highlight }) = self.ui.open else {
             return false;
         };
-        let Some(Widget::Dropdown(choices)) = self.laid.find(open.key).map(|laid| laid.widget)
-        else {
+        let Some(Widget::Dropdown(choices)) = self.laid.find(key).map(|laid| laid.widget) else {
             return false;
         };
         let last = choices.options.len().saturating_sub(1);
@@ -968,13 +1327,13 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return false;
         };
         let highlight = match named {
-            NamedKey::ArrowDown => open.highlight.saturating_add(1).min(last),
-            NamedKey::ArrowUp => open.highlight.saturating_sub(1).min(last),
+            NamedKey::ArrowDown => highlight.saturating_add(1).min(last),
+            NamedKey::ArrowUp => highlight.saturating_sub(1).min(last),
             NamedKey::Home => 0,
             NamedKey::End => last,
             NamedKey::Enter | NamedKey::Space => {
                 if event.state == KeyState::Pressed {
-                    self.pick(open.key, open.highlight);
+                    self.pick(key, highlight);
                 }
                 return true;
             }
@@ -999,9 +1358,85 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | NamedKey::Alt
             | NamedKey::Meta => return false,
         };
-        self.ui.open = Some(Open { highlight, ..open });
+        self.ui.open = Some(Open::Dropdown { key, highlight });
         self.used();
         true
+    }
+
+    /// Keys for an open menu popover: arrows/Home/End move across enabled items, Enter/Space
+    /// activates, Escape closes and restores focus, and plain Tab closes and advances focus.
+    fn menu_key(&mut self, event: &KeyEvent) -> MenuKey {
+        let Some(open @ Open::Menu { key, highlight, .. }) = self.ui.open else {
+            return MenuKey::Ignored;
+        };
+        let Some(Widget::Menu(menu)) = self.laid.find(key).map(|laid| laid.widget) else {
+            return MenuKey::Ignored;
+        };
+        let KeyName::Named(named) = event.key else {
+            return MenuKey::Ignored;
+        };
+        if let MenuMove::Highlight(next) = menu_nav_target(menu, highlight, named) {
+            self.set_menu_highlight(open, next);
+            return MenuKey::Handled;
+        }
+        match named {
+            NamedKey::Enter | NamedKey::Space => {
+                self.out.used = true;
+                if event.state == KeyState::Pressed
+                    && let Some(index) = highlight
+                {
+                    self.activate_menu_item(open, index);
+                }
+                MenuKey::Handled
+            }
+            NamedKey::Escape => {
+                self.close_menu();
+                MenuKey::Handled
+            }
+            NamedKey::Tab
+                if !(event.modifiers.control || event.modifiers.alt || event.modifiers.meta) =>
+            {
+                self.close_menu();
+                MenuKey::Tab
+            }
+            NamedKey::Tab
+            | NamedKey::ArrowDown
+            | NamedKey::ArrowUp
+            | NamedKey::Home
+            | NamedKey::End
+            | NamedKey::Backspace
+            | NamedKey::Delete
+            | NamedKey::ArrowLeft
+            | NamedKey::ArrowRight
+            | NamedKey::PageUp
+            | NamedKey::PageDown
+            | NamedKey::Shift
+            | NamedKey::Control
+            | NamedKey::Alt
+            | NamedKey::Meta => MenuKey::Ignored,
+        }
+    }
+
+    fn set_menu_highlight(&mut self, open: Open, next: Option<usize>) {
+        self.out.used = true;
+        let Open::Menu {
+            key,
+            anchor,
+            highlight,
+            restore_focus,
+        } = open
+        else {
+            return;
+        };
+        if highlight != next {
+            self.ui.open = Some(Open::Menu {
+                key,
+                anchor,
+                highlight: next,
+                restore_focus,
+            });
+            self.out.redraw = true;
+        }
     }
 
     /// Picks option `row` of the open dropdown with `key`, and closes it.
@@ -1026,7 +1461,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     fn toggle_open(&mut self, key: Key, choices: &Choices<'_, M>) {
         self.ui.open = match self.ui.open {
             Some(_) => None,
-            None => Some(Open {
+            None => Some(Open::Dropdown {
                 key,
                 highlight: choices
                     .selected
@@ -1036,8 +1471,55 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         self.used();
     }
 
+    fn open_menu(&mut self, menu: &Menu<'_, M>, anchor: MenuAnchor) {
+        if menu.items.is_empty() {
+            return;
+        }
+        let restore_focus = match &menu.trigger {
+            MenuTrigger::Button { .. } => Some(menu.key),
+            MenuTrigger::Context(_) => self.ui.focus,
+        };
+        self.move_focus(Some(menu.key), false);
+        self.set_hover(None);
+        self.ui.pressed = None;
+        if self.ui.resize.take().is_some() {
+            self.out.cursor = Cursor::Arrow;
+        }
+        self.ui.touch = None;
+        self.ui.open = Some(Open::Menu {
+            key: menu.key,
+            anchor,
+            highlight: menu.first_enabled(),
+            restore_focus,
+        });
+        self.used();
+    }
+
+    fn close_menu(&mut self) {
+        let Some(Open::Menu { restore_focus, .. }) = self.ui.open.take() else {
+            return;
+        };
+        self.ui.focus = restore_focus;
+        self.used();
+    }
+
+    fn activate_menu_item(&mut self, open: Open, index: usize) {
+        self.out.used = true;
+        let Some(Widget::Menu(menu)) = self.laid.find(open.key()).map(|laid| laid.widget) else {
+            return;
+        };
+        if let Some(MenuItem::Action(MenuAction {
+            on_select: Some(message),
+            ..
+        })) = menu.items.get(index)
+        {
+            self.close_menu();
+            self.send(message.clone());
+        }
+    }
+
     /// The row of the open dropdown with `key` that `point` is on, if it is on the list.
-    fn popover_row(&self, key: Key, point: Point) -> Option<usize> {
+    fn dropdown_row(&self, key: Key, point: Point) -> Option<usize> {
         let laid = self.laid.find(key)?;
         let Widget::Dropdown(choices) = laid.widget else {
             return None;
@@ -1048,6 +1530,30 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             return None;
         }
         Some(fits(point.y - rect.y, self.ctx.control_height()).min(count.saturating_sub(1)))
+    }
+
+    /// The index of the item in the open menu that `point` lands on, if inside the popover.
+    fn menu_item_at(&self, open: Open, point: Point) -> Option<usize> {
+        let Open::Menu { key, anchor, .. } = open else {
+            return None;
+        };
+        let laid = self.laid.find(key)?;
+        let Widget::Menu(menu) = laid.widget else {
+            return None;
+        };
+        let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.ui.area)?;
+        if !contains(rect, point) {
+            return None;
+        }
+        let mut y = rect.y;
+        for (i, item) in menu.items.iter().enumerate() {
+            let next_y = y + menu_item_height(self.ctx, item);
+            if point.y < next_y {
+                return Some(i);
+            }
+            y = next_y;
+        }
+        menu.items.len().checked_sub(1)
     }
 
     fn tab(&mut self, back: bool) {
@@ -1089,6 +1595,9 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
         self.ui.state.end_composing();
         self.ui.open = None;
+        if self.ui.resize.take().is_some() {
+            self.out.cursor = Cursor::Arrow;
+        }
         self.ui.focus = to;
         self.out.redraw = true;
         let Some(key) = to else {
@@ -1108,15 +1617,17 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         }
     }
 
-    /// Scrolls every scroll area around the widget with `key` so it shows with its focus ring.
+    /// Scrolls every scroll area around the widget (or table header) with `key` so it shows with
+    /// its focus ring.
     fn show(&mut self, key: Key) {
         let mut path = Vec::new();
         if !path_to(self.laid, key, &mut path) {
             return;
         }
-        let Some(target) = path.last().map(|laid| laid.rect) else {
+        let Some(last) = path.last() else {
             return;
         };
+        let target = focused_rect(last, key);
         let ring = self.ctx.ring();
         let target = Rect {
             y: target.y - ring,
@@ -1149,6 +1660,31 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         self.scroll_to(area.key, area.offset, to);
     }
 
+    /// Scrolls a table's body viewport so row `row` shows below the pinned header.
+    fn show_table_row(&mut self, table: &Laid<'w, M>, row: usize) {
+        let Some(area) = scrolls(table, self.ctx) else {
+            return;
+        };
+        let Part::Table { header_height, .. } = table.part else {
+            return;
+        };
+        let body = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: (table.rect.height - header_height).max(0.0),
+        };
+        let height = area.step;
+        let target = Rect {
+            x: 0.0,
+            y: height * float(row) - area.offset,
+            width: 0.0,
+            height,
+        };
+        let to = reveal(body, target, area.offset).clamp(0.0, area.most);
+        self.scroll_to(area.key, area.offset, to);
+    }
+
     fn set_hover(&mut self, hover: Option<Hover>) {
         if self.ui.hover != hover {
             self.ui.hover = hover;
@@ -1171,6 +1707,60 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         part.metrics
             .boundary_nearest(point.x - left)
             .map_or(0, |boundary| boundary.offset)
+    }
+}
+
+/// Outcome of handling a key event while a menu popover is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuKey {
+    Handled,
+    Tab,
+    Ignored,
+}
+
+/// What holds keyboard focus: a widget directly, or a sortable column heading inside a table.
+enum Focused<'l, 'w, M> {
+    Widget(&'l Laid<'w, M>),
+    TableHeader(&'l Laid<'w, M>, usize),
+}
+
+fn is_list_nav_key(named: NamedKey) -> bool {
+    matches!(
+        named,
+        NamedKey::ArrowUp
+            | NamedKey::ArrowDown
+            | NamedKey::PageUp
+            | NamedKey::PageDown
+            | NamedKey::Home
+            | NamedKey::End
+    )
+}
+
+enum MenuMove {
+    Highlight(Option<usize>),
+    Other,
+}
+
+fn menu_nav_target<M>(menu: &Menu<'_, M>, highlight: Option<usize>, named: NamedKey) -> MenuMove {
+    match named {
+        NamedKey::ArrowDown => MenuMove::Highlight(menu.next_enabled(highlight)),
+        NamedKey::ArrowUp => MenuMove::Highlight(menu.prev_enabled(highlight)),
+        NamedKey::Home => MenuMove::Highlight(menu.first_enabled()),
+        NamedKey::End => MenuMove::Highlight(menu.last_enabled()),
+        NamedKey::Enter
+        | NamedKey::Escape
+        | NamedKey::Tab
+        | NamedKey::Space
+        | NamedKey::Backspace
+        | NamedKey::Delete
+        | NamedKey::ArrowLeft
+        | NamedKey::ArrowRight
+        | NamedKey::PageUp
+        | NamedKey::PageDown
+        | NamedKey::Shift
+        | NamedKey::Control
+        | NamedKey::Alt
+        | NamedKey::Meta => MenuMove::Other,
     }
 }
 
@@ -1287,6 +1877,15 @@ fn hit<'l, 'w, M>(
     {
         return Some(found);
     }
+    if matches!(
+        laid.widget,
+        Widget::Menu(Menu {
+            trigger: MenuTrigger::Context(_),
+            ..
+        })
+    ) {
+        return None;
+    }
     laid.widget.key()?;
     Some((laid, spot(laid, point, row_height)))
 }
@@ -1316,6 +1915,7 @@ fn spot<M>(laid: &Laid<'_, M>, point: Point, row_height: f32) -> Spot {
                 Spot::Whole
             }
         }
+        (Widget::Table(table), Part::Table { .. }) => table_spot(laid, table, row_height, point),
         (Widget::NumberField(_), Part::Field(part)) => {
             let text_box = field_box(rect, part);
             let right = text_box.x + text_box.width;
@@ -1334,8 +1934,78 @@ fn spot<M>(laid: &Laid<'_, M>, point: Point, row_height: f32) -> Spot {
     }
 }
 
+fn table_spot<M>(laid: &Laid<'_, M>, table: &Table<'_, M>, row_height: f32, point: Point) -> Spot {
+    let Part::Table {
+        widths,
+        header_height,
+        offset,
+        ..
+    } = &laid.part
+    else {
+        return Spot::Whole;
+    };
+    if point.y < laid.rect.y + *header_height {
+        return table_header_spot(table, laid.rect.x, widths, point.x);
+    }
+    if widths.is_empty() {
+        return Spot::Whole;
+    }
+    let index = fits(
+        point.y - (laid.rect.y + *header_height) + *offset,
+        row_height,
+    );
+    if index < table.rows.len() {
+        Spot::Row {
+            index,
+            key: table.row_key(index),
+        }
+    } else {
+        Spot::Whole
+    }
+}
+
+fn table_header_spot<M>(table: &Table<'_, M>, left_x: f32, widths: &[f32], point_x: f32) -> Spot {
+    if table.on_resize.is_some() {
+        let mut right = left_x;
+        for (column, &width) in widths.iter().enumerate() {
+            right += width;
+            if table.column_resizable(column) {
+                let left_half = (width / 4.0).min(RESIZE_HANDLE_HALF);
+                let right_half = widths
+                    .get(column + 1)
+                    .map_or(left_half, |&next| (next / 4.0).min(RESIZE_HANDLE_HALF));
+                if point_x >= right - left_half && point_x < right + right_half {
+                    return Spot::Resize(column);
+                }
+            }
+        }
+    }
+    let mut right = left_x;
+    for (column, &width) in widths.iter().enumerate() {
+        right += width;
+        if point_x < right {
+            return Spot::Header(column);
+        }
+    }
+    Spot::Whole
+}
+
 /// The cursor over `widget` at `spot`.
 fn cursor<M>(widget: &Widget<'_, M>, spot: Spot) -> Cursor {
+    if let Widget::Table(table) = widget {
+        return match spot {
+            Spot::Resize(_) => Cursor::ResizeLeftRight,
+            Spot::Header(col) if table.column_sortable(col) => Cursor::Hand,
+            Spot::Row { .. } if table.on_select.is_some() => Cursor::Hand,
+            Spot::Whole
+            | Spot::Option(_)
+            | Spot::Row { .. }
+            | Spot::Header(_)
+            | Spot::Down
+            | Spot::Up
+            | Spot::Text => Cursor::Arrow,
+        };
+    }
     if !widget.takes_focus() {
         return Cursor::Arrow;
     }
@@ -1380,6 +2050,30 @@ fn scrolls<M>(laid: &Laid<'_, M>, ctx: Ctx<'_>) -> Option<Scrollable> {
                 step: row,
             })
         }
+        (
+            Widget::Table(table),
+            Part::Table {
+                widths,
+                header_height,
+                offset,
+                ..
+            },
+        ) => {
+            let row = ctx.row_height();
+            let body_height = (laid.rect.height - *header_height).max(0.0);
+            let content = row * float(table.rows.len());
+            let most = if widths.is_empty() || table.shown == 0 {
+                0.0
+            } else {
+                (content - body_height).max(0.0)
+            };
+            Some(Scrollable {
+                key,
+                offset: *offset,
+                most,
+                step: row,
+            })
+        }
         (Widget::Scroll(_), Part::Scroll { offset, content }) => Some(Scrollable {
             key,
             offset: *offset,
@@ -1390,11 +2084,48 @@ fn scrolls<M>(laid: &Laid<'_, M>, ctx: Ctx<'_>) -> Option<Scrollable> {
     }
 }
 
-/// The laid widgets from `laid` down to the one with `key`, if it is there.
+fn find_focus<'l, 'w, M>(laid: &'l Laid<'w, M>, key: Key) -> Option<Focused<'l, 'w, M>> {
+    if laid.widget.key() == Some(key) {
+        return Some(Focused::Widget(laid));
+    }
+    if let Widget::Table(table) = laid.widget
+        && table.on_sort.is_some()
+    {
+        for (column, col) in table.columns.iter().enumerate() {
+            if col.sortable && table.header_key(column) == key {
+                return Some(Focused::TableHeader(laid, column));
+            }
+        }
+    }
+    laid.children
+        .iter()
+        .find_map(|child| find_focus(child, key))
+}
+
+fn focused_rect<M>(laid: &Laid<'_, M>, key: Key) -> Rect {
+    if let (Widget::Table(table), Part::Table { header_height, .. }) = (laid.widget, &laid.part)
+        && key != table.key
+    {
+        return Rect {
+            height: *header_height,
+            ..laid.rect
+        };
+    }
+    laid.rect
+}
+
+/// The laid widgets from `laid` down to the one holding focus `key`, if it is there.
 fn path_to<'l, 'w, M>(laid: &'l Laid<'w, M>, key: Key, path: &mut Vec<&'l Laid<'w, M>>) -> bool {
     path.push(laid);
-    if laid.widget.key() == Some(key) || laid.children.iter().any(|child| path_to(child, key, path))
-    {
+    let here = laid.widget.key() == Some(key)
+        || matches!(
+            laid.widget,
+            Widget::Table(table)
+                if table.on_sort.is_some()
+                    && (0..table.columns.len())
+                        .any(|c| table.column_sortable(c) && table.header_key(c) == key)
+        );
+    if here || laid.children.iter().any(|child| path_to(child, key, path)) {
         return true;
     }
     path.pop();
@@ -1403,6 +2134,19 @@ fn path_to<'l, 'w, M>(laid: &'l Laid<'w, M>, key: Key, path: &mut Vec<&'l Laid<'
 
 /// The keys of the widgets Tab stops at, in tree order.
 fn focus_order<M>(laid: &Laid<'_, M>, order: &mut Vec<Key>) {
+    if let Widget::Table(table) = laid.widget {
+        if table.on_sort.is_some() {
+            for (column, col) in table.columns.iter().enumerate() {
+                if col.sortable {
+                    order.push(table.header_key(column));
+                }
+            }
+        }
+        if table.body_takes_focus() {
+            order.push(table.key);
+        }
+        return;
+    }
     if laid.widget.takes_focus()
         && let Some(key) = laid.widget.key()
     {

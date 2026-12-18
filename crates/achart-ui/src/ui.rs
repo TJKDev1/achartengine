@@ -14,11 +14,11 @@ use crate::layout::{Ctx, FieldPart, Laid, Part, lay_out, x_at};
 use crate::measures::Measures;
 use crate::semantic::semantic;
 use crate::state::State;
-use crate::widget::Widget;
+use crate::widget::{MenuItem, Widget};
 
 /// What the widgets of one panel keep from one tree to the next: focus, hover, the pressed
-/// widget, the open dropdown, scroll offsets, and text fields' carets and undo histories, each
-/// by the widget's key.
+/// widget, the open dropdown or menu, active table column resize, scroll offsets, and text
+/// fields' carets and undo histories, each by the widget's key.
 ///
 /// A panel keeps one `Ui` and builds its widget tree from its own state whenever the host asks
 /// for a View or sends an Input. [`view`](Self::view) lays the tree out and draws it, and
@@ -45,6 +45,7 @@ pub struct Ui {
     pub(crate) hover: Option<Hover>,
     pub(crate) pressed: Option<Key>,
     pub(crate) open: Option<Open>,
+    pub(crate) resize: Option<Resize>,
     pub(crate) touch: Option<Touch>,
     pub(crate) area: Area,
     pub(crate) cursor: Cursor,
@@ -53,20 +54,22 @@ pub struct Ui {
 /// Theme roles that [`Ui`] draws and lays out its controls with (ADR 0061, ADR 0075).
 ///
 /// [`Default`] uses the standard widget roles (`color.text`, `color.selected-row`,
-/// `color.selected-row-text`, and the default control height for [`List`](crate::List) rows).
+/// `color.selected-row-text`, and the default control height for [`List`](crate::List) and
+/// [`Table`](crate::Table) rows).
 /// The command palette replaces them with its own tokens so a theme can restyle the palette
 /// alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Roles {
     /// Body text, headings, control labels, field text, preedit underlines, and carets.
     pub text: ColorToken,
-    /// Selected row fill in lists and dropdown popovers, and text field selection highlights.
+    /// Selected row fill in lists, tables and dropdown popovers, and text field selection
+    /// highlights.
     pub selected_row: ColorToken,
-    /// Selected row text in lists and dropdown popovers.
+    /// Selected row text in lists, tables and dropdown popovers.
     pub selected_row_text: ColorToken,
-    /// Optional length token for [`List`](crate::List) row height. `None`, or a non-finite or
-    /// non-positive resolved length, falls back to the default control height (`size.text-md`
-    /// line height plus twice `space.small`).
+    /// Optional length token for [`List`](crate::List) and [`Table`](crate::Table) row height.
+    /// `None`, or a non-finite or non-positive resolved length, falls back to the default control
+    /// height (`size.text-md` line height plus twice `space.small`).
     pub row_height: Option<LengthToken>,
 }
 
@@ -99,7 +102,7 @@ pub struct Frame {
     pub commands: Vec<Command>,
     /// The focused text field and its caret, where the host puts the input method's window.
     pub text_area: Option<TextArea>,
-    /// The open dropdown's list, drawn above everything on surface step 2.
+    /// The open dropdown's or menu's list, drawn above everything on surface step 2.
     pub popover: Option<Popover>,
     /// What the widgets are, for screen readers (#132): a group the size of the panel, holding
     /// a node for each widget. `None` unless [`Ui::set_semantic_tree`] asked for it, since
@@ -116,7 +119,7 @@ pub struct TextArea {
     pub caret: Rect,
 }
 
-/// A list drawn above the panel and everything else: an open dropdown's options.
+/// A list drawn above the panel and everything else: an open dropdown's options or an open menu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Popover {
     /// Where it is, in the panel's pixels. It may reach outside the panel.
@@ -151,6 +154,8 @@ pub enum Cursor {
     Hand,
     /// A text beam, over text the user can edit.
     Text,
+    /// A left-right arrow, over the edge of a table column the user can resize.
+    ResizeLeftRight,
 }
 
 /// The widget under the pointer, and which part of it.
@@ -167,8 +172,12 @@ pub(crate) enum Spot {
     Whole,
     /// A segmented control's option.
     Option(usize),
-    /// A list's row: its index, and its key, which hover follows when rows move.
+    /// A list or table row: its index, and its key, which hover follows when rows move.
     Row { index: usize, key: Key },
+    /// A table column's heading.
+    Header(usize),
+    /// A table column's right resize edge.
+    Resize(usize),
     /// A number field's button that steps down.
     Down,
     /// A number field's button that steps up.
@@ -177,11 +186,44 @@ pub(crate) enum Spot {
     Text,
 }
 
-/// The dropdown whose options show, and the option the keyboard is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Open {
+/// The open popover: either a dropdown's list or a menu.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Open {
+    /// An open dropdown's options, and the option the keyboard is on.
+    Dropdown { key: Key, highlight: usize },
+    /// An open menu, its anchor, highlighted item and the focus to restore when it closes.
+    Menu {
+        key: Key,
+        anchor: MenuAnchor,
+        highlight: Option<usize>,
+        restore_focus: Option<Key>,
+    },
+}
+
+impl Open {
+    pub(crate) const fn key(self) -> Key {
+        match self {
+            Self::Dropdown { key, .. } | Self::Menu { key, .. } => key,
+        }
+    }
+}
+
+/// Where an open menu's popover opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum MenuAnchor {
+    /// Anchored to the menu's trigger button.
+    Widget,
+    /// Anchored at the pointer position of a secondary click.
+    Point(Point),
+}
+
+/// An active drag of a table column's right edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Resize {
     pub(crate) key: Key,
-    pub(crate) highlight: usize,
+    pub(crate) column: usize,
+    pub(crate) start_x: f32,
+    pub(crate) start_width: f32,
 }
 
 /// The active touch finger and how it is acting on the tree.
@@ -205,8 +247,8 @@ pub(crate) enum TouchMode {
     Ignored,
 }
 
-/// A touch that started inside an overflowing list or scroll area and hasn't moved past the drag
-/// threshold yet.
+/// A touch that started inside an overflowing list, table body or scroll area and hasn't moved
+/// past the drag threshold yet.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PendingTouch {
     pub(crate) start: Point,
@@ -260,6 +302,9 @@ impl Ui {
             }
             self.state.end_composing();
             self.open = None;
+            if self.resize.take().is_some() {
+                self.cursor = Cursor::Arrow;
+            }
         }
         self.focus = key;
     }
@@ -304,8 +349,8 @@ impl Ui {
         let laid = self.lay_out(ctx, root);
         let look = self.look();
         let popover = self
-            .open_dropdown(&laid)
-            .and_then(|dropdown| popover(ctx, &look, dropdown, area.height));
+            .open_popover(&laid)
+            .and_then(|(widget, open)| popover(ctx, &look, widget, open, area));
         let frame = Frame {
             commands: draw(ctx, &look, &laid),
             text_area: self.text_area(ctx, &laid),
@@ -325,12 +370,13 @@ impl Ui {
         laid
     }
 
-    /// What drawing needs: focus and the open dropdown only while the panel has focus.
+    /// What drawing needs: focus and the open popover only while the panel has focus.
     pub(crate) fn look(&self) -> Look {
         Look {
             focus: self.focus.filter(|_| self.area.focused),
             hover: self.hover,
             open: self.open.filter(|_| self.area.focused),
+            resizing: self.resize.map(|resize| (resize.key, resize.column)),
             roles: self.roles,
         }
     }
@@ -343,6 +389,7 @@ impl Ui {
         seen.sort_unstable();
         let present = |key: Key| seen.binary_search(&key).is_ok();
         self.state.keep(present);
+        self.settle_open(laid, &present);
         if self.focus.is_some_and(|key| !present(key)) {
             self.focus = None;
         }
@@ -352,8 +399,14 @@ impl Ui {
         if self.pressed.is_some_and(|key| !present(key)) {
             self.pressed = None;
         }
-        if self.open.is_some_and(|open| !present(open.key)) {
-            self.open = None;
+        if let Some(resize) = self.resize {
+            let valid = laid.find(resize.key).is_some_and(|node| {
+                matches!(node.widget, Widget::Table(table) if table.column_resizable(resize.column))
+            });
+            if !valid {
+                self.resize = None;
+                self.cursor = Cursor::Arrow;
+            }
         }
         if let Some(touch) = &mut self.touch {
             match &mut touch.mode {
@@ -371,10 +424,52 @@ impl Ui {
         }
     }
 
-    fn open_dropdown<'a, 'w, M>(&self, laid: &'a Laid<'w, M>) -> Option<(&'a Laid<'w, M>, usize)> {
+    fn settle_open<M>(&mut self, laid: &Laid<'_, M>, present: &impl Fn(Key) -> bool) {
+        let Some(open) = self.open else {
+            return;
+        };
+        match open {
+            Open::Dropdown { key, .. } => {
+                if !present(key) {
+                    self.open = None;
+                }
+            }
+            Open::Menu {
+                key,
+                anchor,
+                mut highlight,
+                mut restore_focus,
+            } => {
+                if restore_focus.is_some_and(|prior| !present(prior)) {
+                    restore_focus = None;
+                }
+                let valid = laid.find(key).and_then(|node| {
+                    let Widget::Menu(menu) = node.widget else {
+                        return None;
+                    };
+                    (!menu.items.is_empty()).then_some(menu)
+                });
+                let Some(menu) = valid else {
+                    self.open = None;
+                    self.focus = restore_focus;
+                    return;
+                };
+                if highlight.is_some_and(|i| !menu.items.get(i).is_some_and(MenuItem::is_enabled)) {
+                    highlight = None;
+                }
+                self.open = Some(Open::Menu {
+                    key,
+                    anchor,
+                    highlight,
+                    restore_focus,
+                });
+            }
+        }
+    }
+
+    fn open_popover<'a, 'w, M>(&self, laid: &'a Laid<'w, M>) -> Option<(&'a Laid<'w, M>, Open)> {
         let open = self.look().open?;
-        laid.find(open.key)
-            .map(|dropdown| (dropdown, open.highlight))
+        laid.find(open.key()).map(|widget| (widget, open))
     }
 
     /// The focused field's rectangle and caret, while the panel has focus.
@@ -425,6 +520,20 @@ fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
             }
             Part::Rows { offset, .. } | Part::Scroll { offset, .. } => {
                 state.set_scroll(key, *offset);
+            }
+            Part::Table { offset, .. } => {
+                state.set_scroll(key, *offset);
+                if let Widget::Table(table) = laid.widget
+                    && table.on_sort.is_some()
+                {
+                    let headers = table
+                        .columns
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, col)| col.sortable)
+                        .map(|(column, _)| table.header_key(column));
+                    seen.extend(headers);
+                }
             }
             Part::None | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {}
         }

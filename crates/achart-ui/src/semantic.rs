@@ -14,11 +14,11 @@ use achart_draw::Rect;
 use achart_draw::semantic::{Node, Role};
 
 use crate::Key;
-use crate::draw::{Look, popover_rect};
+use crate::draw::{Look, menu_item_height, menu_popover_rect, popover_rect};
 use crate::layout::{Ctx, Laid, Part, float};
 use crate::number;
-use crate::ui::Area;
-use crate::widget::{Choices, List, NumberField, Widget};
+use crate::ui::{Area, MenuAnchor, Open};
+use crate::widget::{Choices, List, MenuItem, MenuTrigger, NumberField, Table, Widget};
 
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
@@ -48,20 +48,30 @@ impl Walk<'_, '_> {
     /// The node for `laid`, the `index`th widget in `parent`, or `None` for a fill or a divider.
     fn node<M>(&self, laid: &Laid<'_, M>, parent: Key, index: u64) -> Option<Node> {
         let id = laid.widget.key().unwrap_or_else(|| parent.child(index));
-        let mut node = node(self.ctx, laid, id)?;
+        let mut node = node(self.ctx, self.look, laid, id)?;
         node.states.focused = self.look.focused(id);
-        if self.look.open.is_some_and(|open| open.key == id) {
-            node.states.expanded = true;
-            node.children.extend(self.menu(laid, id));
-        }
         for (i, child) in (0_u64..).zip(&laid.children) {
             node.children.extend(self.node(child, id, i));
+        }
+        if let Some(open) = self.look.open.filter(|open| open.key() == id) {
+            node.states.expanded = true;
+            node.children.extend(self.popover_menu(laid, id, open));
         }
         Some(node)
     }
 
+    /// The open dropdown or menu as a semantic `Role::Menu` where its popover shows.
+    fn popover_menu<M>(&self, laid: &Laid<'_, M>, id: Key, open: Open) -> Option<Node> {
+        match open {
+            Open::Dropdown { .. } => self.dropdown_menu(laid, id),
+            Open::Menu {
+                anchor, highlight, ..
+            } => self.action_menu(laid, id, anchor, highlight),
+        }
+    }
+
     /// The open dropdown's options as a menu where the popover shows them.
-    fn menu<M>(&self, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
+    fn dropdown_menu<M>(&self, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
         let Widget::Dropdown(choices) = laid.widget else {
             return None;
         };
@@ -87,9 +97,44 @@ impl Walk<'_, '_> {
         }
         Some(menu)
     }
+
+    /// The open action menu as a `Role::Menu` with a `Role::MenuItem` for each action.
+    fn action_menu<M>(
+        &self,
+        laid: &Laid<'_, M>,
+        id: Key,
+        anchor: MenuAnchor,
+        highlight: Option<usize>,
+    ) -> Option<Node> {
+        let Widget::Menu(menu) = laid.widget else {
+            return None;
+        };
+        let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.area)?;
+        let menu_id = id.child(u64::MAX);
+        let mut node = Node::new(menu_id.0, Role::Menu, menu.label.as_ref(), rect);
+        let mut y = rect.y;
+        for (i, item) in menu.items.iter().enumerate() {
+            let height = menu_item_height(self.ctx, item);
+            if let MenuItem::Action(action) = item {
+                let item_rect = Rect { y, height, ..rect };
+                let mut entry = Node::new(
+                    menu_id.child(i as u64).0,
+                    Role::MenuItem,
+                    action.label.as_ref(),
+                    item_rect,
+                );
+                entry.value = String::from(action.shortcut.as_ref());
+                entry.states.disabled = action.on_select.is_none();
+                entry.states.focused = highlight == Some(i);
+                node.children.push(entry);
+            }
+            y += height;
+        }
+        Some(node)
+    }
 }
 
-fn node<M>(ctx: Ctx<'_>, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
+fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
     let rect = laid.rect;
     let new = |role: Role, name: &str| Node::new(id.0, role, name, rect);
     let mut node = match laid.widget {
@@ -125,12 +170,22 @@ fn node<M>(ctx: Ctx<'_>, laid: &Laid<'_, M>, id: Key) -> Option<Node> {
             node
         }
         Widget::List(list) => rows(new(Role::List, &list.label), list, laid, ctx.row_height()),
+        Widget::Table(table) => table_node(ctx, look, table, laid),
+        Widget::Menu(menu) => match &menu.trigger {
+            MenuTrigger::Button { .. } => new(Role::Button, &menu.label),
+            MenuTrigger::Context(_) => new(Role::Group, &menu.label),
+        },
         Widget::Scroll(_) => new(Role::ScrollArea, ""),
         Widget::Stack(_) | Widget::Grid(_) => new(Role::Group, ""),
         Widget::Fill | Widget::Divider => return None,
     };
-    node.states.disabled = takes_input(laid.widget) && !laid.widget.takes_focus();
+    node.states.disabled = takes_input(laid.widget) && !can_interact(laid.widget);
     Some(node)
+}
+
+/// Whether `widget` can receive user interaction: keyboard focus or table column resizing.
+fn can_interact<M>(widget: &Widget<'_, M>) -> bool {
+    widget.takes_focus() || matches!(widget, Widget::Table(table) if table.has_resizable_columns())
 }
 
 /// Whether `widget` is a control, which a screen reader reports as disabled when it can't be
@@ -144,7 +199,9 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Segmented(_)
         | Widget::Dropdown(_)
         | Widget::Swatch(_)
-        | Widget::List(_) => true,
+        | Widget::List(_)
+        | Widget::Table(_) => true,
+        Widget::Menu(menu) => matches!(menu.trigger, MenuTrigger::Button { .. }),
         Widget::Text(_)
         | Widget::Scroll(_)
         | Widget::Stack(_)
@@ -183,6 +240,99 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
         node.children.push(row_node);
     }
     node
+}
+
+/// A table's node with its header row (`Role::ColumnHeader` cells carrying `Sort`) and visible
+/// body rows (`Role::Cell` children).
+fn table_node<M>(ctx: Ctx<'_>, look: &Look, table: &Table<'_, M>, laid: &Laid<'_, M>) -> Node {
+    let mut node = Node::new(table.key.0, Role::Table, table.label.as_ref(), laid.rect);
+    let Part::Table {
+        widths,
+        header_height,
+        first,
+        offset,
+    } = &laid.part
+    else {
+        return node;
+    };
+    if !widths.is_empty() {
+        node.children.push(table_header_row(
+            look,
+            table,
+            laid.rect,
+            widths,
+            *header_height,
+        ));
+    }
+    let row_h = ctx.row_height();
+    let body_y = laid.rect.y + *header_height;
+    for i in table.shown_rows(*first) {
+        let row_rect = Rect {
+            y: body_y + row_h * float(i) - *offset,
+            height: row_h,
+            ..laid.rect
+        };
+        node.children
+            .push(table_body_row(table, i, row_rect, widths));
+    }
+    node
+}
+
+fn table_header_row<M>(
+    look: &Look,
+    table: &Table<'_, M>,
+    table_rect: Rect,
+    widths: &[f32],
+    header_height: f32,
+) -> Node {
+    let header_rect = Rect {
+        height: header_height,
+        ..table_rect
+    };
+    let mut header_row = Node::new(table.header_row_key().0, Role::Row, "", header_rect);
+    let mut x = table_rect.x;
+    for (column, (col, &col_w)) in table.columns.iter().zip(widths).enumerate() {
+        let cell_rect = Rect {
+            x,
+            y: header_rect.y,
+            width: col_w,
+            height: header_height,
+        };
+        let key = table.header_key(column);
+        let mut header = Node::new(key.0, Role::ColumnHeader, col.heading.as_ref(), cell_rect);
+        header.states.sort = col.sort;
+        header.states.focused = look.focused(key);
+        header.states.disabled = !table.column_sortable(column);
+        header_row.children.push(header);
+        x += col_w;
+    }
+    header_row
+}
+
+fn table_body_row<M>(table: &Table<'_, M>, index: usize, row_rect: Rect, widths: &[f32]) -> Node {
+    let row_key = table.row_key(index);
+    let mut row_node = Node::new(row_key.0, Role::Row, "", row_rect);
+    row_node.states.selected = table.selected == Some(index);
+    row_node.states.disabled = table.on_select.is_none();
+    let mut x = row_rect.x;
+    for (column, (col, &col_w)) in table.columns.iter().zip(widths).enumerate() {
+        let cell_rect = Rect {
+            x,
+            y: row_rect.y,
+            width: col_w,
+            height: row_rect.height,
+        };
+        let mut cell = Node::new(
+            row_key.child(column as u64).0,
+            Role::Cell,
+            col.heading.as_ref(),
+            cell_rect,
+        );
+        cell.value = String::from(table.rows.cell(index, column).as_ref());
+        row_node.children.push(cell);
+        x += col_w;
+    }
+    row_node
 }
 
 /// A segmented control's node with a radio node for each option.
