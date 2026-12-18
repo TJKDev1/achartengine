@@ -1356,6 +1356,19 @@ fn the_charts_item_moves_each_shown_chart_s_legend() {
     place(&mut app, None);
     let _drawn = app.draw(key);
     assert_eq!(origins(&app), [None, None], "back where each chart puts it");
+
+    // The host shows the first Charts item, so a later item's legend doesn't count.
+    let window = app.windows.open.get_mut(&key).unwrap();
+    let mut items = arranged(Vec::new(), None, None);
+    for (chart, legend) in [(left, None), (right, moved)] {
+        items.items.push(Item::Charts {
+            area: rect(0.0, 0.0, 800.0, 400.0),
+            chart: Some(chart),
+            legend,
+        });
+    }
+    window.panel_state.shell.arranged = Some(items);
+    assert_eq!(window.legend_origin(), None, "the shown item's legend");
 }
 
 #[test]

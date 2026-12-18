@@ -288,13 +288,16 @@ impl Arranged {
         })
     }
 
-    /// Where the charts' legends start, as the items' Charts item says, or `None` where each
-    /// chart puts its own.
+    /// Where the charts' legends start, as the Charts item [`charts`](Self::charts) shows says,
+    /// or `None` where each chart puts its own.
     pub(super) fn legend(&self) -> Option<Point> {
-        self.items.iter().find_map(|item| match *item {
-            Item::Charts { legend, .. } => legend,
-            Item::Drawing { .. } | Item::Panel { .. } => None,
-        })
+        self.items
+            .iter()
+            .find_map(|item| match *item {
+                Item::Charts { legend, .. } => Some(legend),
+                Item::Drawing { .. } | Item::Panel { .. } => None,
+            })
+            .flatten()
     }
 
     /// The panels the items show, bottom first, of those among `owned`.

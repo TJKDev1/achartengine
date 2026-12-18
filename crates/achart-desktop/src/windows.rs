@@ -1679,11 +1679,14 @@ impl Windows {
         else {
             return Ok(Vec::new());
         };
+        // Every view gets the origin, so a chart the items hide doesn't keep an old one.
         let legend = window.legend_origin();
+        for view in window.views.values_mut() {
+            view.set_legend_origin(legend);
+        }
         let mut commands = Vec::new();
         for (id, area) in window.chart_areas(size) {
             if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
-                view.set_legend_origin(legend);
                 let chart_theme = window.themed.charts.get(&id);
                 let mut drawn = match measured {
                     Some((app_theme, measure)) => {
