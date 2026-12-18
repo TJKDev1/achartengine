@@ -1,6 +1,6 @@
 use achart_abi::manifest::{Manifest, Permission, Role};
 use achart_abi::{ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
-use achart_core::{Licence, LicenceRule};
+use achart_core::{Licence, LicenceRule, Timestamp};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -78,6 +78,7 @@ fn a_log_line_reaches_the_nodes_log() {
         [LogLine {
             level: LogLevel::Warn,
             message: "slow input".into(),
+            step: None,
         }],
         "the line is in the log"
     );
@@ -254,7 +255,7 @@ fn the_log_keeps_its_newest_lines() {
     let logs = Logs::new();
     let shared = logs.clone();
     for line in 0..=MAX_LOG_LINES {
-        shared.push(LogLevel::Debug, &alloc::format!("line {line}"));
+        shared.push(LogLevel::Debug, &alloc::format!("line {line}"), None);
     }
     let lines = logs.take();
     assert_eq!(lines.len(), MAX_LOG_LINES, "the log is full");
@@ -266,17 +267,17 @@ fn the_log_keeps_its_newest_lines() {
 fn the_log_keeps_its_newest_bytes() {
     let logs = Logs::new();
     let half = "a".repeat(MAX_LOG_BYTES / 2);
-    logs.push(LogLevel::Info, &half);
-    logs.push(LogLevel::Info, &half);
+    logs.push(LogLevel::Info, &half, None);
+    logs.push(LogLevel::Info, &half, None);
     assert_eq!(logs.dropped(), 0, "two halves fill the log exactly");
-    logs.push(LogLevel::Info, "b");
+    logs.push(LogLevel::Info, "b", None);
     assert_eq!(
         logs.dropped(),
         1,
         "one more byte drops the oldest line, and only it"
     );
     // The log now holds half the cap and one byte, so another half drops the older half.
-    logs.push(LogLevel::Info, &half);
+    logs.push(LogLevel::Info, &half, None);
     assert_eq!(
         logs.dropped(),
         2,
@@ -287,7 +288,7 @@ fn the_log_keeps_its_newest_bytes() {
     assert_eq!(messages, ["b", half.as_str()], "the newest lines are kept");
 
     let full = "c".repeat(MAX_LOG_BYTES);
-    logs.push(LogLevel::Info, &full);
+    logs.push(LogLevel::Info, &full, None);
     assert_eq!(logs.dropped(), 2, "`take` frees the log's bytes");
     assert_eq!(logs.take().len(), 1, "a line of exactly the cap is kept");
 }
@@ -295,14 +296,15 @@ fn the_log_keeps_its_newest_bytes() {
 #[test]
 fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
     let logs = Logs::new();
-    logs.push(LogLevel::Info, "earlier");
-    logs.push(LogLevel::Info, &"a".repeat(MAX_LOG_BYTES + 1));
+    logs.push(LogLevel::Info, "earlier", None);
+    logs.push(LogLevel::Info, &"a".repeat(MAX_LOG_BYTES + 1), None);
     assert_eq!(logs.dropped(), 1, "the long line is counted as dropped");
     assert_eq!(
         logs.take(),
         [LogLine {
             level: LogLevel::Info,
             message: "earlier".into(),
+            step: None,
         }],
         "the long line didn't push out the earlier one"
     );
@@ -312,7 +314,7 @@ fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
 fn the_byte_cap_counts_the_message_after_replacing_characters() {
     // Each NUL becomes U+FFFD, three bytes, so the message grows past the cap.
     let logs = Logs::new();
-    logs.push(LogLevel::Info, &"\0".repeat(MAX_LOG_BYTES / 3 + 1));
+    logs.push(LogLevel::Info, &"\0".repeat(MAX_LOG_BYTES / 3 + 1), None);
     assert_eq!(logs.dropped(), 1, "the replaced message is too long");
     assert!(logs.take().is_empty(), "and isn't kept");
 }
@@ -335,7 +337,7 @@ fn control_and_bidi_characters_are_replaced() {
         ),
     ];
     for (message, shown) in cases {
-        logs.push(LogLevel::Info, message);
+        logs.push(LogLevel::Info, message, None);
         let lines = logs.take();
         let Some(line) = lines.first() else {
             panic!("{message:?} wasn't logged");
@@ -387,4 +389,50 @@ fn services_show_whether_they_measure_without_showing_how() {
     assert!(alloc::format!("{services:?}").contains("measure: None"));
     let measuring = services.with_measure(alloc::rc::Rc::new(Nothing));
     assert!(alloc::format!("{measuring:?}").contains("measure: Some(Measurer)"));
+}
+
+#[test]
+fn log_lines_carry_the_links_step_time_and_restore_it_on_drop() {
+    let logs = Logs::new();
+    let services_a = HostServices::new(logs.clone(), Grants::default());
+    let link_a = services_a.link();
+    let services_b = HostServices::new(logs.clone(), Grants::default());
+    let limits = Limits {
+        fuel: 100,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut plugin_a = TestRuntime.instantiate(&(), limits, services_a).unwrap();
+    let mut plugin_b = TestRuntime.instantiate(&(), limits, services_b).unwrap();
+
+    call(&mut plugin_a, &log(LogLevel::Info, "before"));
+    {
+        let _outer = link_a.enter_step(Timestamp(10));
+        call(&mut plugin_a, &log(LogLevel::Info, "outer-1"));
+        // Another instance sharing `logs` has its own link, so its log carries no step.
+        call(&mut plugin_b, &log(LogLevel::Info, "other"));
+        {
+            let _inner = link_a.enter_step(Timestamp(20));
+            call(&mut plugin_a, &log(LogLevel::Info, "inner"));
+        }
+        call(&mut plugin_a, &log(LogLevel::Info, "outer-2"));
+    }
+    call(&mut plugin_a, &log(LogLevel::Info, "after"));
+
+    let entry = |message: &str, step| LogLine {
+        level: LogLevel::Info,
+        message: message.into(),
+        step,
+    };
+    assert_eq!(
+        logs.take(),
+        [
+            entry("before", None),
+            entry("outer-1", Some(Timestamp(10))),
+            entry("other", None),
+            entry("inner", Some(Timestamp(20))),
+            entry("outer-2", Some(Timestamp(10))),
+            entry("after", None),
+        ]
+    );
 }

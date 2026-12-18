@@ -24,7 +24,7 @@ use core::cell::RefCell;
 
 use super::{MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, Logs, Plugin, PluginError, Runtime};
+use crate::{Grants, HostServices, Limits, LogLine, Logs, Plugin, PluginError, Runtime};
 
 /// Fuel for each message and its host calls: `alloc`, `call` and `free` cost one each, and each
 /// host call two more.
@@ -888,4 +888,68 @@ fn services_show_whether_they_take_shell_calls() {
     assert!(format!("{services:?}").contains("shell: None"));
     let shell = services.with_shell(Rc::new(RefCell::new(Recorder::default())));
     assert!(format!("{shell:?}").contains("shell: Some(Actions)"));
+}
+
+#[test]
+fn shell_messages_log_without_a_step() {
+    let logs = Logs::new();
+    let actions = Rc::new(RefCell::new(Recorder::default()));
+    let services = HostServices::new(logs.clone(), Grants::default())
+        .with_measure(Rc::new(OnePixel))
+        .with_shell(Rc::<RefCell<Recorder>>::clone(&actions));
+    let mut fixture = Fixture::with_services(
+        services,
+        &[
+            ShellResponse::Done,
+            ShellResponse::Done,
+            ShellResponse::Done,
+            ShellResponse::Viewed(ShellViewed::default()),
+            handled(),
+            ShellResponse::Done,
+            ShellResponse::Saved(Vec::new()),
+        ],
+        actions,
+    );
+    let names = [
+        "start",
+        "theme",
+        "installed",
+        "view",
+        "input",
+        "command",
+        "save",
+    ];
+    fixture.calls(
+        names
+            .iter()
+            .map(|&message| {
+                vec![HostRequest::Log {
+                    level: LogLevel::Info,
+                    message,
+                }]
+            })
+            .collect(),
+    );
+    fixture.shell.start(None).unwrap();
+    fixture.shell.theme(ThemeValues::default()).unwrap();
+    fixture.shell.installed(Installed::default()).unwrap();
+    fixture.shell.view(window_view()).unwrap();
+    fixture.shell.input(press()).unwrap();
+    fixture
+        .shell
+        .command(ShellCommand {
+            command: "toggle".into(),
+            window: WindowId(1),
+        })
+        .unwrap();
+    fixture.shell.save().unwrap();
+    let expected: Vec<LogLine> = names
+        .into_iter()
+        .map(|message| LogLine {
+            level: LogLevel::Info,
+            message: message.into(),
+            step: None,
+        })
+        .collect();
+    assert_eq!(logs.take(), expected);
 }

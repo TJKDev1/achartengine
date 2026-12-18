@@ -172,7 +172,10 @@ impl<P: Plugin> PluginCatalog<P> {
             encode_update(&mut context, &[], &results).map_err(|error| node_error(&error))?;
         let read_licence = self.link.read_licence();
         read_licence.set(Some(Licence::default()));
-        let (response, _spent) = exchange(&mut self.plugin, self.fuel, &request);
+        let (response, _spent) = {
+            let _step = self.link.enter_step(now);
+            exchange(&mut self.plugin, self.fuel, &request)
+        };
         read_licence.set(None);
         match response? {
             Response::Changes { outputs, rng, .. } if outputs.is_empty() => {

@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 
 use super::{PanelCallError, PluginPanel, SharedPlugin};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, Logs, PluginError, PluginNode, Runtime};
+use crate::{Grants, HostServices, Limits, LogLine, Logs, PluginError, PluginNode, Runtime};
 
 /// Fuel for each message: `alloc`, `call` and `free` cost one each, and each host call two more
 /// (`free` for the call, `alloc` for the answer).
@@ -782,5 +782,87 @@ fn a_failed_message_is_metered_without_its_fuel() {
             slowest: None,
         },
         "the trapped plugin's gauge can't be read, and the meter has no clock"
+    );
+}
+
+fn info_log(message: &str) -> Vec<u8> {
+    HostRequest::Log {
+        level: LogLevel::Info,
+        message,
+    }
+    .encode()
+    .unwrap()
+}
+
+fn info_line(message: &str, step: Option<Timestamp>) -> LogLine {
+    LogLine {
+        level: LogLevel::Info,
+        message: message.into(),
+        step,
+    }
+}
+
+fn logging_panel(responses: &[Vec<u8>], messages: &[&str]) -> (Fixture, Logs) {
+    let logs = Logs::new();
+    let services = HostServices::new(logs.clone(), Grants::default()).with_measure(Rc::new(HalfEm));
+    let fixture = Fixture::with_services(services, responses, FUEL + 2);
+    fixture.calls(messages.iter().map(|m| vec![info_log(m)]).collect());
+    (fixture, logs)
+}
+
+#[test]
+fn panel_messages_log_without_a_step_while_updates_carry_the_step_time() {
+    let changes = Response::Changes {
+        outputs: Vec::new(),
+        rng: Rng::new(1),
+        update_again: false,
+    };
+    let (mut fixture, logs) = logging_panel(
+        &[
+            p(&PanelResponse::Done),
+            p(&PanelResponse::Viewed(viewed())),
+            p(&PanelResponse::Handled(handled())),
+            changes.encode().unwrap(),
+            p(&PanelResponse::Viewed(viewed())),
+            Response::Error("update failed".into()).encode().unwrap(),
+            p(&PanelResponse::Handled(handled())),
+        ],
+        &[
+            "theme",
+            "view-before",
+            "input-before",
+            "update-ok",
+            "view-after",
+            "update-err",
+            "input-after-err",
+        ],
+    );
+    fixture.panel.theme(ThemeValues::default()).unwrap();
+    fixture.panel.view(view()).unwrap();
+    fixture.panel.input(click()).unwrap();
+    let mut rng = Rng::new(1);
+    fixture
+        .node
+        .update(&mut Context::new(Timestamp(12), &mut rng, true), &[])
+        .unwrap();
+    fixture.panel.view(view()).unwrap();
+    assert!(
+        fixture
+            .node
+            .update(&mut Context::new(Timestamp(34), &mut rng, false), &[])
+            .is_err()
+    );
+    fixture.panel.input(click()).unwrap();
+    assert_eq!(
+        logs.take(),
+        [
+            info_line("theme", None),
+            info_line("view-before", None),
+            info_line("input-before", None),
+            info_line("update-ok", Some(Timestamp(12))),
+            info_line("view-after", None),
+            info_line("update-err", Some(Timestamp(34))),
+            info_line("input-after-err", None),
+        ]
     );
 }
