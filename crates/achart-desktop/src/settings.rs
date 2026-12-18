@@ -14,9 +14,10 @@ mod file;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, Read as _};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use achart_abi::{Setting, Settings};
 use achart_host::manifest::valid_id;
@@ -24,21 +25,40 @@ use achart_host::settings_schema::{InvalidSetting, InvalidSettings, Problem, Set
 use achart_host::{Chord, SettingsForm};
 
 use crate::keymap::{KeyOverrides, Owner, chord_from_text, chord_text};
-use crate::storage::write_synced;
 
-/// The user's preferences, read from a file and written back to it, whole, on each change.
+/// The user's preferences, read from a file and written back to it on each change.
 ///
-/// A write goes to a file beside it, which is flushed to disk and renamed over the old one, as
-/// [`FileStorage`](crate::FileStorage) writes a store, so a crash leaves the old preferences or
-/// the new ones. The file is text an editor can open; [ADR 0056] describes it.
+/// A write goes to a unique file beside it (`<name>.<pid>.<n>.partial`), which is flushed to
+/// disk and renamed over the old one, so a crash leaves the old preferences or the new ones
+/// and two processes don't share one temporary file. Before a save, the file is read again if
+/// it changed on disk since it was opened or last saved, so hand edits outside this handle are
+/// kept. The file is text an editor can open; [ADR 0056] describes it.
 ///
 /// [ADR 0056]: https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0056-keymap-and-preferences.md
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct Preferences {
     path: PathBuf,
     values: Values,
     /// The lines of the file that didn't read when it was opened, until the next save.
     damaged: Vec<DamagedLine>,
+    /// The raw bytes last read from or written to `path`, or `None` if no file was there.
+    on_disk: Option<Vec<u8>>,
+}
+
+impl PartialEq for Preferences {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.values == other.values && self.damaged == other.damaged
+    }
+}
+
+impl fmt::Debug for Preferences {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Preferences")
+            .field("path", &self.path)
+            .field("values", &self.values)
+            .field("damaged", &self.damaged)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A line of the preferences file that didn't read, which [`Preferences::open`] left out.
@@ -48,15 +68,6 @@ pub struct DamagedLine {
     pub line: usize,
     /// What the line should have been.
     pub expected: &'static str,
-}
-
-/// What the file holds.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Values {
-    app: Settings,
-    /// Each plugin's, by id. A plugin with no settings saved isn't listed.
-    plugins: BTreeMap<String, Settings>,
-    keys: KeyOverrides,
 }
 
 /// The form for the app's settings or a plugin's, from [`Preferences::pages`].
@@ -116,8 +127,7 @@ impl Preferences {
     /// [`PreferencesError::Io`] if the file exists and can't be read,
     /// [`PreferencesError::TooLarge`] if it's larger than [`MAX_BYTES`](Self::MAX_BYTES), and
     /// [`PreferencesError::Version`] if it's of another layout. The file is left as it is, so
-    /// the user can look at it; an app that carries on uses [`empty`](Self::empty), whose first
-    /// save replaces it.
+    /// the user can look at it; an app that carries on uses [`empty`](Self::empty).
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, PreferencesError> {
         let path = path.into();
         let bytes = match read_at_most(&path, Self::MAX_BYTES) {
@@ -131,6 +141,7 @@ impl Preferences {
                 path,
                 values: parsed.values,
                 damaged: parsed.damaged,
+                on_disk: Some(bytes),
             }),
             Err(damage) => Err(PreferencesError::Version {
                 path,
@@ -146,14 +157,18 @@ impl Preferences {
         &self.damaged
     }
 
-    /// No preferences, kept in the file at `path` from the first change on. The file isn't
-    /// read.
+    /// No preferences in memory yet, tied to `path` without reading it.
+    ///
+    /// Saving checks `path` first: if a valid `version = 1` file exists there, the edit merges on
+    /// top of it; if the file is unreadable, damaged, oversized or another version, the save
+    /// fails and leaves the file alone.
     #[must_use]
     pub fn empty(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),
             values: Values::default(),
             damaged: Vec::new(),
+            on_disk: None,
         }
     }
 
@@ -186,23 +201,24 @@ impl Preferences {
     ///
     /// # Errors
     ///
-    /// [`PreferencesError::Invalid`] if they don't pass `schema`'s check, and
-    /// [`PreferencesError::Io`] if the file can't be written. Either way nothing changes.
+    /// [`PreferencesError::Invalid`] if they don't pass `schema`'s check,
+    /// [`PreferencesError::Io`] if the file can't be read or written or changed into one with
+    /// damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`] if it
+    /// changed on disk into an unreadable layout or size. Nothing changes on error.
     pub fn set_app(
         &mut self,
         schema: &SettingsSchema,
         settings: Settings,
     ) -> Result<(), PreferencesError> {
         schema.check(&settings).map_err(PreferencesError::Invalid)?;
-        let others = self
-            .values
-            .app
-            .iter()
-            .filter(|(name, _)| schema.field(name).is_none());
-        let app = others.fold(settings, |app, (name, value)| app.with(name, value.clone()));
-        let mut values = self.values.clone();
-        values.app = app;
-        self.save(values)
+        self.update(|values| {
+            let others = values
+                .app
+                .iter()
+                .filter(|(name, _)| schema.field(name).is_none());
+            values.app = others.fold(settings, |app, (name, value)| app.with(name, value.clone()));
+            true
+        })
     }
 
     /// Saves `value` as the app's setting `name`, a field of `schema`, and leaves every other
@@ -213,8 +229,9 @@ impl Preferences {
     /// # Errors
     ///
     /// [`PreferencesError::Invalid`] if `schema` has no field `name` or the value doesn't fit
-    /// it, and [`PreferencesError::Io`] if the file can't be written. Either way nothing
-    /// changes.
+    /// it, [`PreferencesError::Io`] if the file can't be read or written or changed into one
+    /// with damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`]
+    /// if it changed on disk into an unreadable layout or size. Nothing changes on error.
     pub fn set_app_value(
         &mut self,
         schema: &SettingsSchema,
@@ -227,13 +244,13 @@ impl Preferences {
             .ok_or(Problem::Unknown)
             .and_then(|field| field.check(Some(&value)))
             .map_err(|problem| invalid(name, problem))?;
-        if self.values.app.get(name) == Some(&value) {
-            return Ok(());
-        }
-        let app = self.values.app.clone().with(name, value);
-        let mut values = self.values.clone();
-        values.app = app;
-        self.save(values)
+        self.update(|values| {
+            if values.app.get(name) == Some(&value) {
+                return false;
+            }
+            values.app = std::mem::take(&mut values.app).with(name, value);
+            true
+        })
     }
 
     /// Takes the app's setting `name` out of the file, so its field's default applies again.
@@ -242,7 +259,9 @@ impl Preferences {
     ///
     /// # Errors
     ///
-    /// [`PreferencesError::Io`] if the file can't be written. Nothing changes then.
+    /// [`PreferencesError::Io`] if the file can't be read or written or changed into one with
+    /// damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`] if it
+    /// changed on disk into an unreadable layout or size. Nothing changes then.
     pub fn reset_app_value(&mut self, name: &str) -> Result<(), PreferencesError> {
         self.reset_app_values(&[name])
     }
@@ -250,20 +269,19 @@ impl Preferences {
     /// Takes every app setting in `names` out of the file in one save, writing nothing if none
     /// was saved.
     pub(crate) fn reset_app_values(&mut self, names: &[&str]) -> Result<(), PreferencesError> {
-        if names.iter().all(|name| self.values.app.get(name).is_none()) {
-            return Ok(());
-        }
-        let app = self
-            .values
-            .app
-            .iter()
-            .filter(|&(saved, _)| !names.contains(&saved))
-            .fold(Settings::new(), |kept, (saved, value)| {
-                kept.with(saved, value.clone())
-            });
-        let mut values = self.values.clone();
-        values.app = app;
-        self.save(values)
+        self.update(|values| {
+            if names.iter().all(|name| values.app.get(name).is_none()) {
+                return false;
+            }
+            values.app = values
+                .app
+                .iter()
+                .filter(|&(saved, _)| !names.contains(&saved))
+                .fold(Settings::new(), |kept, (saved, value)| {
+                    kept.with(saved, value.clone())
+                });
+            true
+        })
     }
 
     /// Saves `settings` as those new nodes of `plugin` start with.
@@ -282,9 +300,10 @@ impl Preferences {
         schema
             .check_for(&settings, Some(plugin))
             .map_err(PreferencesError::Invalid)?;
-        let mut values = self.values.clone();
-        values.plugins.insert(plugin.into(), settings);
-        self.save(values)
+        self.update(|values| {
+            values.plugins.insert(plugin.into(), settings);
+            true
+        })
     }
 
     /// The user's changes to the keybindings, for [`Keymap::new`](crate::Keymap::new).
@@ -299,8 +318,10 @@ impl Preferences {
     ///
     /// [`PreferencesError::InvalidChord`] if a chord isn't one [`chord_from_text`] reads back,
     /// [`PreferencesError::InvalidId`] if a command names a plugin or command by something that
-    /// isn't an id, and [`PreferencesError::Io`] if the file can't be written. Either way
-    /// nothing changes.
+    /// isn't an id, [`PreferencesError::Io`] if the file can't be read or written or changed
+    /// into one with damaged lines, and [`PreferencesError::Version`] or
+    /// [`PreferencesError::TooLarge`] if it changed on disk into an unreadable layout or size.
+    /// Nothing changes on error.
     pub fn set_keys(&mut self, keys: KeyOverrides) -> Result<(), PreferencesError> {
         for change in keys.iter() {
             if chord_from_text(&chord_text(&change.chord)).as_ref() != Some(&change.chord) {
@@ -313,9 +334,10 @@ impl Preferences {
                 check_id(&command.command)?;
             }
         }
-        let mut values = self.values.clone();
-        values.keys = keys;
-        self.save(values)
+        self.update(|values| {
+            values.keys = keys;
+            true
+        })
     }
 
     /// The forms of a settings screen: the app's, for its `app` schema, then one for each
@@ -339,23 +361,179 @@ impl Preferences {
         core::iter::once(app_page).chain(plugin_pages).collect()
     }
 
-    /// Writes `values` to the file and keeps them, or keeps the old ones if the write fails.
-    fn save(&mut self, values: Values) -> Result<(), PreferencesError> {
-        let io_error = |path: &Path| {
-            let path = path.to_path_buf();
-            move |error| PreferencesError::Io { path, error }
-        };
-        if let Some(folder) = self.path.parent() {
-            fs::create_dir_all(folder).map_err(io_error(folder))?;
+    /// Checks whether the file on disk changed since the last read or save, applies `edit` to
+    /// the current values, and writes the result when `edit` returns `true`.
+    fn update(&mut self, edit: impl FnOnce(&mut Values) -> bool) -> Result<(), PreferencesError> {
+        match self.check_disk()? {
+            DiskState::Unchanged => {
+                let mut values = self.values.clone();
+                if edit(&mut values) {
+                    self.write_values(values)?;
+                }
+                Ok(())
+            }
+            DiskState::Changed { mut values, bytes } => {
+                if edit(&mut values) {
+                    return self.write_values(values);
+                }
+                self.values = values;
+                self.on_disk = bytes;
+                self.damaged.clear();
+                Ok(())
+            }
         }
-        let mut partial = self.path.clone().into_os_string();
-        partial.push(".partial");
-        let partial = PathBuf::from(partial);
-        write_synced(&partial, file::write(&values).as_bytes()).map_err(io_error(&partial))?;
-        fs::rename(&partial, &self.path).map_err(io_error(&self.path))?;
+    }
+
+    /// Re-reads the file if its bytes differ from `self.on_disk`. A file that changed into one
+    /// with another version, past [`MAX_BYTES`](Self::MAX_BYTES) or with damaged lines is
+    /// refused so a save never wipes out a hand edit the user hasn't finished fixing.
+    fn check_disk(&self) -> Result<DiskState, PreferencesError> {
+        let bytes = match read_at_most(&self.path, Self::MAX_BYTES) {
+            Ok(Some(bytes)) => Some(bytes),
+            Ok(None) => {
+                return Err(PreferencesError::TooLarge {
+                    path: self.path.clone(),
+                });
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(io_error(&self.path, error)),
+        };
+        if bytes == self.on_disk {
+            return Ok(DiskState::Unchanged);
+        }
+        let values = match &bytes {
+            None => Values::default(),
+            Some(raw) => parse_clean(&self.path, raw)?,
+        };
+        Ok(DiskState::Changed { values, bytes })
+    }
+
+    /// Writes `values` to the file and keeps them, or keeps the old ones if the write fails.
+    fn write_values(&mut self, values: Values) -> Result<(), PreferencesError> {
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder).map_err(|error| io_error(folder, error))?;
+        }
+        let bytes = file::write(&values).into_bytes();
+        replace_file(&self.path, &bytes)?;
         self.values = values;
+        self.on_disk = Some(bytes);
         self.damaged.clear();
         Ok(())
+    }
+}
+
+/// What the file holds.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Values {
+    app: Settings,
+    /// Each plugin's, by id. A plugin with no settings saved isn't listed.
+    plugins: BTreeMap<String, Settings>,
+    keys: KeyOverrides,
+}
+
+/// What is on disk at the start of a save, compared with what this handle last saw.
+enum DiskState {
+    /// The file on disk still matches what this handle last read or wrote.
+    Unchanged,
+    /// The file was created, edited or removed outside this handle.
+    Changed {
+        values: Values,
+        bytes: Option<Vec<u8>>,
+    },
+}
+
+/// Parses `bytes` and refuses any damaged line, so a save never drops an edited file's lines.
+fn parse_clean(path: &Path, bytes: &[u8]) -> Result<Values, PreferencesError> {
+    let parsed = file::parse(bytes).map_err(|damage| PreferencesError::Version {
+        path: path.to_path_buf(),
+        line: damage.line,
+    })?;
+    if let Some(&first) = parsed.damaged.first() {
+        return Err(io_error(
+            path,
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("line {}: expected {}", first.line, first.expected),
+            ),
+        ));
+    }
+    Ok(parsed.values)
+}
+
+/// Writes `bytes` to a unique temporary file beside `path`, flushes it to disk and renames it
+/// over `path`. Removes the temporary file if writing, flushing or renaming fails.
+fn replace_file(path: &Path, bytes: &[u8]) -> Result<(), PreferencesError> {
+    let (partial, file) = create_partial(path)?;
+    let written = write_and_sync(file, bytes)
+        .map_err(|error| io_error(&partial, error))
+        .and_then(|()| fs::rename(&partial, path).map_err(|error| io_error(path, error)));
+    if written.is_err() {
+        // The write or rename already failed; that error says more than cleaning up.
+        let _ignored = fs::remove_file(&partial);
+    }
+    written
+}
+
+/// Writes `bytes` to `file`, waits until they're on disk, and closes it so Windows can rename
+/// or remove the file.
+fn write_and_sync(mut file: File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Gives each save a temporary file name of its own within this process.
+static NEXT_PARTIAL: AtomicU64 = AtomicU64::new(0);
+
+/// How many sequence numbers a save tries if stale temporary files are already on disk.
+const MAX_PARTIAL_ATTEMPTS: usize = 64;
+
+/// Creates a brand-new temporary file beside `path` using this process's id and a fresh
+/// sequence number.
+fn create_partial(path: &Path) -> Result<(PathBuf, File), PreferencesError> {
+    create_partial_with(path, std::process::id(), || {
+        NEXT_PARTIAL.fetch_add(1, Ordering::Relaxed)
+    })
+}
+
+/// Creates `<path>.<pid>.<n>.partial` with `create_new`, advancing `next_seq` if a stale file
+/// with that name is already on disk.
+fn create_partial_with(
+    path: &Path,
+    pid: u32,
+    mut next_seq: impl FnMut() -> u64,
+) -> Result<(PathBuf, File), PreferencesError> {
+    for _ in 0..MAX_PARTIAL_ATTEMPTS {
+        let partial = partial_path(path, pid, next_seq());
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)
+        {
+            Ok(file) => return Ok((partial, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(io_error(&partial, error)),
+        }
+    }
+    Err(io_error(
+        path,
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "couldn't pick an unused temporary file name",
+        ),
+    ))
+}
+
+/// `<path>.<pid>.<seq>.partial`.
+fn partial_path(path: &Path, pid: u32, seq: u64) -> PathBuf {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(format!(".{pid}.{seq}.partial"));
+    PathBuf::from(partial)
+}
+
+fn io_error(path: &Path, error: io::Error) -> PreferencesError {
+    PreferencesError::Io {
+        path: path.to_path_buf(),
+        error,
     }
 }
 

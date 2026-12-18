@@ -60,7 +60,11 @@ fn changes_are_saved_and_read_back() {
     assert_eq!(reopened.app(&app), light);
     assert_eq!(reopened.plugin("achart.sma", &sma), period);
     assert_eq!(reopened.keys(), &keys);
-    assert!(!folder.join("nested/preferences.toml.partial").exists());
+    assert_eq!(
+        file_names(&folder.join("nested")),
+        ["preferences.toml"],
+        "no partial files stay behind"
+    );
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -167,22 +171,33 @@ fn one_app_setting_is_written_alone_and_reset_alone() {
 fn a_set_or_reset_that_changes_nothing_writes_nothing() {
     let folder = empty_folder("prefs-one-value-same");
     let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let initial = "# untouched\nversion = 1\n[app]\n\"picker.pinned\" = \"src.kraken\"\n";
+    fs::write(&path, initial).unwrap();
     let pins = PINS.to_schema();
     let mut preferences = Preferences::open(&path).unwrap();
-    preferences
-        .set_app_value(&pins, "picker.pinned", "src.kraken")
-        .unwrap();
-    fs::remove_file(&path).unwrap();
     preferences.reset_app_value("mode").unwrap();
-    assert!(!path.exists(), "a reset of what isn't saved writes nothing");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        initial,
+        "a reset of what isn't saved writes nothing"
+    );
     preferences
         .set_app_value(&pins, "picker.pinned", "src.kraken")
         .unwrap();
-    assert!(!path.exists(), "a set of the value saved writes nothing");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        initial,
+        "a set of the value saved writes nothing"
+    );
     preferences
         .set_app_value(&pins, "picker.pinned", "src.sample")
         .unwrap();
-    assert!(path.exists(), "a set of another value writes");
+    assert_eq!(
+        app_lines(&path),
+        ["\"picker.pinned\" = \"src.sample\""],
+        "a set of another value writes"
+    );
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -425,6 +440,11 @@ fn a_file_that_cant_be_read_or_written_is_an_io_error() {
     assert!(matches!(error, PreferencesError::Io { .. }), "{error:?}");
     assert!(std::error::Error::source(&error).is_some());
     let mut preferences = Preferences::empty(folder.join("preferences.toml"));
+    let error = preferences.reset_app_value("mode").unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::Io { .. }),
+        "unreadable file fails even a no-op reset: {error:?}"
+    );
     let error = preferences.set_keys(KeyOverrides::new()).unwrap_err();
     assert!(error.to_string().contains("preferences.toml"), "{error}");
     fs::remove_dir_all(folder).unwrap();
@@ -473,4 +493,621 @@ fn errors_explain_themselves() {
     let error = PreferencesError::Invalid(invalid.clone());
     assert_eq!(error.to_string(), invalid.to_string());
     assert!(std::error::Error::source(&error).is_some());
+}
+
+/// The sorted file names currently in `folder`.
+fn file_names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn toggle_theme_keys() -> KeyOverrides {
+    let mut keys = KeyOverrides::new();
+    keys.set(
+        chord_from_text("control+t").unwrap(),
+        Some(CommandRef {
+            owner: Owner::App,
+            command: "toggle-theme".into(),
+        }),
+    );
+    keys
+}
+
+#[test]
+fn hand_edits_survive_set_and_reset_app_values() {
+    let folder = empty_folder("prefs-hand-edit-app-values");
+    let path = folder.join("preferences.toml");
+    let (app, pins, sma) = (APP.to_schema(), PINS.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+
+    fs::write(
+        &path,
+        "version = 1\n[app]\nmode = \"dark\"\ngrid = false\n\
+         [keys]\n\"control+t\" = \"app/toggle-theme\"\n\
+         [plugin.\"achart.sma\"]\nperiod = 42\n",
+    )
+    .unwrap();
+
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap();
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(reopened, preferences, "memory matches the merged file");
+    assert_eq!(
+        preferences.app(&pins).str("picker.pinned"),
+        Ok("src.kraken")
+    );
+    assert_eq!(preferences.app(&app).str("mode"), Ok("dark"));
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(false));
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(42));
+    assert_eq!(preferences.keys(), &toggle_theme_keys());
+
+    fs::write(
+        &path,
+        "version = 1\n[app]\nmode = \"dark\"\ntheme = \"stone\"\ngrid = false\n\
+         newer = 7\n\"picker.pinned\" = \"src.kraken\"\n\
+         [keys]\n\"control+t\" = \"app/toggle-theme\"\n\
+         [plugin.\"achart.sma\"]\nperiod = 42\n",
+    )
+    .unwrap();
+
+    preferences.reset_app_values(&["mode", "theme"]).unwrap();
+    assert_eq!(
+        app_lines(&path),
+        [
+            "grid = false",
+            "newer = 7",
+            "\"picker.pinned\" = \"src.kraken\""
+        ],
+        "reset removes only its keys and keeps hand edits"
+    );
+    assert_eq!(preferences.app(&app).str("mode"), Ok("system"));
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(false));
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(42));
+    assert_eq!(preferences.keys(), &toggle_theme_keys());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn hand_edits_survive_set_app_set_plugin_and_set_keys() {
+    let folder = empty_folder("prefs-hand-edit-sections");
+    let path = folder.join("preferences.toml");
+    let (app, pins, sma) = (APP.to_schema(), PINS.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+
+    fs::write(
+        &path,
+        "version = 1\n[app]\n\"picker.pinned\" = \"src.hand\"\n\
+         [keys]\n\"control+t\" = \"app/toggle-theme\"\n\
+         [plugin.\"achart.sma\"]\nperiod = 33\n",
+    )
+    .unwrap();
+    preferences
+        .set_app(&app, app.defaults().with("mode", "light"))
+        .unwrap();
+    assert_eq!(preferences.app(&app).str("mode"), Ok("light"));
+    assert_eq!(preferences.app(&pins).str("picker.pinned"), Ok("src.hand"));
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(33));
+    assert_eq!(preferences.keys(), &toggle_theme_keys());
+
+    fs::write(
+        &path,
+        "version = 1\n[app]\nmode = \"dark\"\n\
+         [keys]\n\"control+t\" = \"app/toggle-theme\"\n\
+         [plugin.\"other.sma\"]\nperiod = 99\n",
+    )
+    .unwrap();
+    preferences
+        .set_plugin("achart.sma", &sma, Settings::new().with("period", 15_i64))
+        .unwrap();
+    assert_eq!(preferences.app(&app).str("mode"), Ok("dark"));
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(15));
+    assert_eq!(preferences.plugin("other.sma", &sma).int("period"), Ok(99));
+    assert_eq!(preferences.keys(), &toggle_theme_keys());
+
+    fs::write(
+        &path,
+        "version = 1\n[app]\ngrid = false\n[plugin.\"achart.sma\"]\nperiod = 30\n",
+    )
+    .unwrap();
+    preferences.set_keys(toggle_theme_keys()).unwrap();
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(false));
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(30));
+    assert_eq!(preferences.keys(), &toggle_theme_keys());
+    assert_eq!(Preferences::open(&path).unwrap(), preferences);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn hand_created_file_after_open_on_empty_folder_is_kept() {
+    let folder = empty_folder("prefs-hand-created");
+    let path = folder.join("preferences.toml");
+    let (app, pins, sma) = (APP.to_schema(), PINS.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert!(!folder.exists(), "opening a missing file creates nothing");
+
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        &path,
+        "version = 1\n[app]\nmode = \"dark\"\n\
+         [keys]\n\"control+t\" = \"app/toggle-theme\"\n\
+         [plugin.\"achart.sma\"]\nperiod = 55\n",
+    )
+    .unwrap();
+
+    preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap();
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(reopened, preferences);
+    assert_eq!(reopened.app(&app).str("mode"), Ok("dark"));
+    assert_eq!(reopened.app(&pins).str("picker.pinned"), Ok("src.kraken"));
+    assert_eq!(reopened.plugin("achart.sma", &sma).int("period"), Ok(55));
+    assert_eq!(reopened.keys(), &toggle_theme_keys());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+fn assert_unchanged(
+    preferences: &Preferences,
+    snapshot: &Preferences,
+    expected_disk: &str,
+    label: &str,
+) {
+    assert_eq!(
+        fs::read_to_string(preferences.path()).unwrap(),
+        expected_disk,
+        "{label}: disk untouched"
+    );
+    assert_eq!(preferences, snapshot, "{label}: memory untouched");
+    assert_eq!(
+        preferences.on_disk, snapshot.on_disk,
+        "{label}: on_disk snapshot untouched"
+    );
+}
+
+#[test]
+fn hand_edit_to_damaged_version_or_oversized_file_is_refused_and_kept() {
+    let folder = empty_folder("prefs-hand-damaged");
+    let path = folder.join("preferences.toml");
+    let (app, pins) = (APP.to_schema(), PINS.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    let snapshot = preferences.clone();
+
+    for (label, text, expected_line) in [
+        ("typo line", "version = 1\n[app]\nmode = dark\n", "line 3"),
+        ("missing version", "not valid toml\n", "line 1"),
+    ] {
+        fs::write(&path, text).unwrap();
+        let error = preferences
+            .set_app_value(&pins, "picker.pinned", "src.kraken")
+            .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PreferencesError::Io { error, .. } if error.kind() == io::ErrorKind::InvalidData
+            ),
+            "{label}: {error:?}"
+        );
+        assert!(
+            error.to_string().contains(expected_line),
+            "{label}: {error}"
+        );
+        assert_unchanged(&preferences, &snapshot, text, label);
+    }
+
+    let newer = "version = 2\n[app]\nmode = \"light\"\n";
+    fs::write(&path, newer).unwrap();
+    let error = preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::Version { line: 1, .. }),
+        "version error: {error:?}"
+    );
+    assert_unchanged(&preferences, &snapshot, newer, "newer version");
+
+    let limit = usize::try_from(Preferences::MAX_BYTES).unwrap();
+    let oversized = format!("version = 1\n{}", "#".repeat(limit));
+    fs::write(&path, &oversized).unwrap();
+    let error = preferences
+        .set_app_value(&pins, "picker.pinned", "src.kraken")
+        .unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::TooLarge { .. }),
+        "oversized error: {error:?}"
+    );
+    assert_unchanged(&preferences, &snapshot, &oversized, "oversized");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn empty_handle_refuses_to_overwrite_unreadable_newer_file() {
+    let folder = empty_folder("prefs-empty-newer");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let newer = "version = 2\n[app]\nmode = \"light\"\n";
+    fs::write(&path, newer).unwrap();
+    let pins = PINS.to_schema();
+    let mut from_empty = Preferences::empty(&path);
+    assert!(matches!(
+        from_empty.set_app_value(&pins, "picker.pinned", "src.kraken"),
+        Err(PreferencesError::Version { line: 1, .. })
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+    assert_eq!(from_empty, Preferences::empty(&path));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn hand_editing_same_key_is_detected_for_same_length_and_noop_sync() {
+    let folder = empty_folder("prefs-hand-same-key");
+    let path = folder.join("preferences.toml");
+    let (app, pins) = (APP.to_schema(), PINS.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    preferences
+        .set_app_value(&pins, "picker.pinned", "aa")
+        .unwrap();
+
+    // Same-length change to `picker.pinned`, plus changing `mode` away from the cached value.
+    fs::write(
+        &path,
+        "version = 1\n[app]\ngrid = false\nmode = \"light\"\n\"picker.pinned\" = \"bb\"\n",
+    )
+    .unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    assert_eq!(preferences.app(&app).str("mode"), Ok("dark"));
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(false));
+    assert_eq!(preferences.app(&pins).str("picker.pinned"), Ok("bb"));
+    assert_eq!(Preferences::open(&path).unwrap(), preferences);
+
+    // If a hand edit already set the requested value and fixed an earlier damaged line, a no-op
+    // save refreshes memory without rewriting the file.
+    let damaged = "version = 1\n[app]\ntheme = dark\nmode = \"light\"\n";
+    fs::write(&path, damaged).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert_eq!(preferences.damaged_lines().len(), 1);
+    let cleaned = "# keep\nversion = 1\n[app]\ngrid = false\nmode = \"dark\"\n";
+    fs::write(&path, cleaned).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        cleaned,
+        "matching hand edit avoids rewriting"
+    );
+    assert_eq!(preferences.app(&app).str("mode"), Ok("dark"));
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(false));
+    assert_eq!(preferences.damaged_lines(), []);
+    assert_eq!(preferences.on_disk.as_deref(), Some(cleaned.as_bytes()));
+    assert_eq!(Preferences::open(&path).unwrap(), preferences);
+
+    // Rewriting the old damaged bytes back must be caught on the next save, proving the no-op
+    // sync updated the on-disk snapshot.
+    fs::write(&path, damaged).unwrap();
+    let error = preferences
+        .set_app_value(&app, "mode", "light")
+        .unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            PreferencesError::Io { error, .. } if error.kind() == io::ErrorKind::InvalidData
+        ),
+        "reverting to old damaged bytes is detected and refused: {error:?}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn externally_removed_file_is_recreated_on_next_save() {
+    let folder = empty_folder("prefs-removed");
+    let path = folder.join("preferences.toml");
+    let app = APP.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    preferences.set_app_value(&app, "grid", false).unwrap();
+
+    fs::remove_file(&path).unwrap();
+    preferences.reset_app_value("mode").unwrap();
+    assert!(!path.exists(), "resetting after deletion writes nothing");
+    assert_eq!(preferences.app(&app).str("mode"), Ok("system"));
+    assert_eq!(preferences, Preferences::empty(&path));
+
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    preferences.set_app_value(&app, "grid", false).unwrap();
+    fs::remove_file(&path).unwrap();
+    preferences.set_app_value(&app, "mode", "dark").unwrap();
+    assert!(path.exists(), "saving after deletion recreates the file");
+    assert_eq!(app_lines(&path), ["mode = \"dark\""]);
+    assert_eq!(preferences.app(&app).bool("grid"), Ok(true));
+    assert_eq!(Preferences::open(&path).unwrap(), preferences);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn partial_file_names_are_unique_and_skip_stale_files() {
+    let folder = empty_folder("prefs-partials");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("preferences.toml");
+
+    assert_eq!(
+        partial_path(Path::new("dir/preferences.toml"), 123, 7),
+        PathBuf::from("dir/preferences.toml.123.7.partial"),
+        "partial name includes pid and sequence"
+    );
+
+    let (first, first_file) = create_partial(&path).unwrap();
+    let (second, second_file) = create_partial(&path).unwrap();
+    let pid_part = format!(".{}.", std::process::id());
+    assert_ne!(first, second, "each write gets its own partial file");
+    for partial in [&first, &second] {
+        let name = partial.file_name().unwrap().to_str().unwrap();
+        assert!(name.contains(&pid_part), "partial includes pid: {name}");
+        assert!(name.ends_with(".partial"), "partial suffix: {name}");
+    }
+    drop((first_file, second_file));
+    fs::remove_file(&first).unwrap();
+    fs::remove_file(&second).unwrap();
+
+    let occupied = partial_path(&path, 42, 0);
+    fs::write(&occupied, "other").unwrap();
+    let mut seq = 0_u64;
+    let (picked, picked_file) = create_partial_with(&path, 42, || {
+        let current = seq;
+        seq += 1;
+        current
+    })
+    .unwrap();
+    assert_eq!(picked, partial_path(&path, 42, 1), "skips occupied partial");
+    drop(picked_file);
+    fs::remove_file(&picked).unwrap();
+    assert_eq!(
+        fs::read_to_string(&occupied).unwrap(),
+        "other",
+        "existing partial file is left untouched"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn create_partial_stops_at_attempt_limit_and_reports_missing_dir() {
+    let folder = empty_folder("prefs-partial-errors");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("preferences.toml");
+    let occupied = partial_path(&path, 42, 0);
+    fs::write(&occupied, "other").unwrap();
+
+    let mut attempts = 0_usize;
+    let exhausted = create_partial_with(&path, 42, || {
+        attempts += 1;
+        0
+    })
+    .unwrap_err();
+    assert_eq!(
+        attempts, MAX_PARTIAL_ATTEMPTS,
+        "stops after MAX_PARTIAL_ATTEMPTS without drawing an extra sequence"
+    );
+    assert!(
+        matches!(
+            &exhausted,
+            PreferencesError::Io {
+                path: error_path,
+                error,
+            } if error_path == &path && error.kind() == io::ErrorKind::AlreadyExists
+        ),
+        "exhausting attempts returns AlreadyExists for preferences path: {exhausted:?}"
+    );
+    assert_eq!(fs::read_to_string(&occupied).unwrap(), "other");
+
+    let missing_dir = folder.join("missing").join("preferences.toml");
+    let missing_err = create_partial_with(&missing_dir, 42, || 0).unwrap_err();
+    assert!(
+        matches!(
+            &missing_err,
+            PreferencesError::Io { error, .. } if error.kind() == io::ErrorKind::NotFound
+        ),
+        "missing folder fails immediately: {missing_err:?}"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn failed_rename_removes_its_partial_file() {
+    let folder = empty_folder("prefs-partial-cleanup");
+    let dir_target = folder.join("preferences.toml");
+    fs::create_dir_all(&dir_target).unwrap();
+    let error = replace_file(&dir_target, b"version = 1\n").unwrap_err();
+    assert!(
+        matches!(error, PreferencesError::Io { .. }),
+        "rename over directory fails: {error:?}"
+    );
+    assert!(error.to_string().contains("preferences.toml"), "{error}");
+    assert_eq!(
+        file_names(&folder),
+        ["preferences.toml"],
+        "failed rename cleans up its partial file"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(windows)]
+fn is_windows_sharing_error(error: &io::Error) -> bool {
+    // Windows rejects renaming over an open file with ERROR_ACCESS_DENIED (5) or opening a
+    // file mid-rename with ERROR_SHARING_VIOLATION (32).
+    error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32)
+}
+
+fn run_concurrent_writer(
+    path: &Path,
+    barrier: &std::sync::Barrier,
+    tag: &str,
+    steps: usize,
+) -> usize {
+    let schema = PINS.to_schema();
+    let mut prefs = Preferences::open(path).unwrap();
+    barrier.wait();
+    let mut ok = 0_usize;
+    for step in 0..steps {
+        let value = format!("{tag}-{step}");
+        match prefs.set_app_value(&schema, "picker.pinned", value) {
+            Ok(()) => ok += 1,
+            #[cfg(windows)]
+            Err(PreferencesError::Io { error, .. }) if is_windows_sharing_error(&error) => {}
+            Err(error) => panic!("{tag} step {step} failed: {error}"),
+        }
+    }
+    ok
+}
+
+#[test]
+fn concurrent_writers_never_mix_files_or_leave_partials() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let folder = empty_folder("prefs-concurrent");
+    let path = folder.join("preferences.toml");
+    let pins = PINS.to_schema();
+    let mut seed = Preferences::open(&path).unwrap();
+    seed.set_app_value(&pins, "picker.pinned", "seed").unwrap();
+
+    let barrier = Arc::new(Barrier::new(3));
+    let done = Arc::new(AtomicBool::new(false));
+    let first = {
+        let (path, barrier) = (path.clone(), Arc::clone(&barrier));
+        std::thread::spawn(move || run_concurrent_writer(&path, &barrier, "first", 40))
+    };
+    let second = {
+        let (path, barrier) = (path.clone(), Arc::clone(&barrier));
+        std::thread::spawn(move || run_concurrent_writer(&path, &barrier, "second", 40))
+    };
+    let reader = {
+        let (path, barrier, done) = (path.clone(), Arc::clone(&barrier), Arc::clone(&done));
+        std::thread::spawn(move || {
+            barrier.wait();
+            while !done.load(Ordering::Acquire) {
+                match Preferences::open(&path) {
+                    Ok(prefs) => {
+                        assert_eq!(
+                            prefs.damaged_lines(),
+                            [],
+                            "concurrent read saw damaged TOML"
+                        );
+                    }
+                    #[cfg(windows)]
+                    Err(PreferencesError::Io { error, .. }) if is_windows_sharing_error(&error) => {
+                    }
+                    Err(error) => panic!("concurrent read failed: {error}"),
+                }
+            }
+        })
+    };
+
+    let (first_ok, second_ok) = (first.join().unwrap(), second.join().unwrap());
+    done.store(true, Ordering::Release);
+    reader.join().unwrap();
+
+    #[cfg(not(windows))]
+    assert_eq!((first_ok, second_ok), (40, 40), "every unix save succeeds");
+    #[cfg(windows)]
+    assert!(first_ok > 0 && second_ok > 0, "both writers made progress");
+
+    let final_prefs = Preferences::open(&path).unwrap();
+    assert_eq!(final_prefs.damaged_lines(), [], "final file is clean TOML");
+    assert_eq!(
+        file_names(&folder),
+        ["preferences.toml"],
+        "no partial files remain after concurrent writes"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn debug_output_is_deterministic_across_writes() {
+    let empty_debug = format!("{:?}", Preferences::empty("preferences.toml"));
+    assert!(
+        !empty_debug.contains(".partial"),
+        "debug omits partial names: {empty_debug}"
+    );
+    assert!(
+        !empty_debug.contains(&std::process::id().to_string()),
+        "debug omits process id: {empty_debug}"
+    );
+
+    let folder = empty_folder("prefs-debug");
+    let path = folder.join("preferences.toml");
+    let app = APP.to_schema();
+    let mut first = Preferences::open(&path).unwrap();
+    first.set_app_value(&app, "mode", "dark").unwrap();
+    let first_debug = format!("{first:?}");
+
+    fs::remove_file(&path).unwrap();
+    let mut second = Preferences::open(&path).unwrap();
+    second.set_app_value(&app, "mode", "dark").unwrap();
+    assert_eq!(
+        format!("{second:?}"),
+        first_debug,
+        "debug output doesn't depend on the partial counter"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn equality_and_debug_ignore_raw_disk_bytes() {
+    let folder = empty_folder("prefs-eq-debug");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("preferences.toml");
+    let app = APP.to_schema();
+
+    let mut round_tripped = Preferences::open(&path).unwrap();
+    round_tripped.set_app_value(&app, "mode", "dark").unwrap();
+    round_tripped.reset_app_value("mode").unwrap();
+    assert!(round_tripped.on_disk.is_some());
+    assert_eq!(
+        round_tripped,
+        Preferences::empty(&path),
+        "resetting to empty matches Preferences::empty despite cached file bytes"
+    );
+
+    fs::write(&path, "version = 1\n[app]\nmode = \"dark\"\n").unwrap();
+    let lf = Preferences::open(&path).unwrap();
+    fs::write(
+        &path,
+        "# comment\r\nversion = 1\r\n[app]\r\nmode = \"dark\"\r\n",
+    )
+    .unwrap();
+    let crlf = Preferences::open(&path).unwrap();
+    assert_ne!(lf.on_disk, crlf.on_disk);
+    assert_eq!(lf, crlf, "LF and CRLF/commented files open equal");
+
+    let debug = format!("{lf:?}");
+    assert_eq!(debug, format!("{crlf:?}"));
+    assert!(debug.starts_with("Preferences {"), "{debug}");
+    assert!(debug.contains("path:"), "{debug}");
+    assert!(debug.contains("values:"), "{debug}");
+    assert!(debug.contains("damaged:"), "{debug}");
+    assert!(!debug.contains("on_disk"), "debug omits raw bytes: {debug}");
+
+    // Each compared field affects PartialEq independently.
+    assert_ne!(
+        Preferences::empty(&path),
+        Preferences::empty(folder.join("other.toml")),
+        "different path"
+    );
+    assert_ne!(lf, Preferences::empty(&path), "different values");
+    fs::write(&path, "version = 1\n[app]\ntheme = dark\n").unwrap();
+    let damaged = Preferences::open(&path).unwrap();
+    assert_eq!(damaged.values, Values::default());
+    assert_ne!(
+        damaged,
+        Preferences::empty(&path),
+        "different damaged lines"
+    );
+    fs::remove_dir_all(folder).unwrap();
 }

@@ -1,6 +1,6 @@
 # 0056: Keybindings, preferences and the theme in the desktop host
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, overlays and a mode, and a `ThemeStack` builds the theme), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings), [ADR 0064](0064-shell-role.md) (the host reserves chords, and keys reach a focused panel or shell before the keymap) and its amendment below (a chord's `primary` modifier, #474)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (the theme setting splits into a theme, overlays and a mode, and a `ThemeStack` builds the theme), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a plugin's preferences become the user's defaults, one layer of its settings), [ADR 0064](0064-shell-role.md) (the host reserves chords, and keys reach a focused panel or shell before the keymap) and its amendments below (a chord's `primary` modifier, #474; preserving external edits and unique temporary files on save, #483)
 - Date: 2026-12-10
 - Issue: #61
 
@@ -114,7 +114,9 @@ header that doesn't read costs the lines under it. The app shows the list, since
 writes the file without those lines. Only three things refuse the whole file and leave it
 alone: an error reading it, a file over 1 MiB, and a version line other than `version = 1`,
 which another version of the app wrote and this one can't know the meaning of. An app that
-carries on then starts from `Preferences::empty`, whose first save replaces the file.
+carries on then starts from `Preferences::empty`; per the #483 amendment below, saving checks the
+file on disk first and refuses to overwrite an unreadable, damaged, oversized or newer-version
+file.
 
 In `[keys]`, each name is a chord written as `control+shift+k`: the modifiers in the order
 `primary` (from the amendment below), `control`, `alt`, `shift`, `meta`, then a named key such
@@ -183,3 +185,22 @@ Ctrl+Z recorded on a Mac stays `control+z`, which is what the user pressed there
 A plugin built before this change never writes `16`, so its section still decodes. One that
 writes it doesn't load on a host from before the change, which refuses the sum, and no released
 host exists yet.
+
+## Amendment: preserving external edits and unique temporary files (#483)
+
+`Preferences` used to keep only the values read at `open` and write every save through a fixed
+`<name>.partial` path. A hand edit made while the app ran was lost on the next save, and two
+processes saving to the same folder shared one temporary file.
+
+`Preferences` now keeps the raw bytes last read from or written to disk (or `None` when no file
+was there). Before each save, it reads the file again and compares its bytes against that
+snapshot. If the file changed outside this handle, it parses the file on disk and applies the
+requested edit on top of a valid `version = 1` file (or on top of empty defaults if the file was
+removed). If the changed file can't be read, exceeds 1 MiB, names another version or holds any
+damaged line, the save returns an error and leaves both disk and memory untouched, keeping a file
+the user hasn't finished fixing or another version wrote. A handle created with
+`Preferences::empty` follows the same check on save.
+
+Each save writes to a unique temporary file beside the target (`<name>.<pid>.<n>.partial`)
+opened with `create_new`, advancing `<n>` past stale files, flushes it to disk, and renames it
+into place. If writing, flushing or renaming fails, the temporary file is removed.

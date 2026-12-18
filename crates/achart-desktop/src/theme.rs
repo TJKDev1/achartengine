@@ -164,7 +164,9 @@ impl Appearance {
     ///
     /// # Errors
     ///
-    /// [`PreferencesError::Io`] if the preferences file can't be written. Nothing changes then.
+    /// [`PreferencesError::Io`] if the preferences file can't be read or written or changed into
+    /// one with damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`]
+    /// if it changed on disk into an unreadable layout or size. Nothing changes then.
     pub fn reset(preferences: &mut Preferences) -> Result<(), PreferencesError> {
         preferences.reset_app_values(&[THEME_SETTING, OVERLAYS_SETTING, MODE_SETTING])
     }

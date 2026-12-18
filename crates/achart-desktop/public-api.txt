@@ -2140,7 +2140,6 @@ impl core::cmp::PartialEq for achart_desktop::Preferences
 pub fn achart_desktop::Preferences::eq(&self, &Self) -> bool
 impl core::fmt::Debug for achart_desktop::Preferences
 pub fn achart_desktop::Preferences::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for achart_desktop::Preferences
 impl core::marker::Forget for achart_desktop::Preferences
 impl core::marker::Freeze for achart_desktop::Preferences
 impl core::marker::Move for achart_desktop::Preferences
