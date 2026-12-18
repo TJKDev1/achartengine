@@ -7,15 +7,15 @@
 
 use achart_core::ColumnType;
 use achart_core::settings::{
-    GroupRole, LineStyle, Slider, StaticChoice, StaticField, StaticFieldKind, StaticGroup,
-    StaticPreset, StaticRename, StaticSettingsSchema, StaticSlider, StaticStep, StaticTransform,
-    StaticValue, StaticValuePair, StaticWhen,
+    GroupRole, Slider, StaticChoice, StaticField, StaticFieldKind, StaticGroup, StaticPreset,
+    StaticRename, StaticSettingsSchema, StaticSlider, StaticStep, StaticTransform, StaticValue,
+    StaticValuePair, StaticWhen,
 };
 
 use super::super::migration::number_bits;
+use super::super::token::{valid_colour, valid_line_style};
 use super::super::{
-    MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups, colour_rgba, f64_fits,
-    int_fits,
+    MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups, f64_fits, int_fits,
 };
 use crate::const_write::same_str;
 use crate::data::type_tag;
@@ -47,12 +47,25 @@ const SETTING_NAME_RULE: &str =
 ///
 /// A message naming the first rule the schema breaks.
 pub const fn check_static(schema: &StaticSettingsSchema) -> Result<(), &'static str> {
-    check_schema(schema, StyleGroups::Allowed)
+    check_schema(schema, StyleGroups::Allowed, None)
 }
 
-/// Checks `schema` for a plugin with `style_groups` and `permissions`.
+/// As [`check_static`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in colour and
+/// line-style defaults and presets.
 ///
-/// Beyond [`check_static`], this refuses style groups when `style_groups` is
+/// # Errors
+///
+/// A message naming the first rule the schema breaks.
+pub const fn check_static_for(
+    schema: &StaticSettingsSchema,
+    plugin: &str,
+) -> Result<(), &'static str> {
+    check_schema(schema, StyleGroups::Allowed, Some(plugin))
+}
+
+/// Checks `schema` for a plugin `plugin` with `style_groups` and `permissions`.
+///
+/// Beyond [`check_static_for`], this refuses style groups when `style_groups` is
 /// [`StyleGroups::Refused`] (for panel plugins), and refuses any `str` field whose `local`
 /// status wasn't set explicitly when `permissions` includes [`StaticPermission::Net`] or
 /// [`StaticPermission::UserHosts`] (ADR 0062).
@@ -62,10 +75,11 @@ pub const fn check_static(schema: &StaticSettingsSchema) -> Result<(), &'static 
 /// A message naming the first rule the schema breaks.
 pub const fn check_plugin_settings(
     schema: &StaticSettingsSchema,
+    plugin: &str,
     style_groups: StyleGroups,
     permissions: &[StaticPermission],
 ) -> Result<(), &'static str> {
-    if let Err(message) = check_schema(schema, style_groups) {
+    if let Err(message) = check_schema(schema, style_groups, Some(plugin)) {
         return Err(message);
     }
     if asks_for_network(permissions) {
@@ -78,6 +92,7 @@ pub const fn check_plugin_settings(
 const fn check_schema(
     schema: &StaticSettingsSchema,
     style_groups: StyleGroups,
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     if schema.version < 1 {
         return Err("a settings version must be at least 1");
@@ -89,13 +104,13 @@ const fn check_schema(
             " fields"
         ));
     }
-    if let Err(message) = check_groups(schema.groups, style_groups) {
+    if let Err(message) = check_groups(schema.groups, style_groups, plugin) {
         return Err(message);
     }
     if let Err(message) = check_all_when(schema.groups) {
         return Err(message);
     }
-    if let Err(message) = check_presets(schema.presets, schema.groups) {
+    if let Err(message) = check_presets(schema.presets, schema.groups, plugin) {
         return Err(message);
     }
     check_steps(schema.steps, schema.version)
@@ -127,6 +142,7 @@ pub(crate) const fn field_count(groups: &[StaticGroup]) -> usize {
 const fn check_groups(
     groups: &[StaticGroup],
     style_groups: StyleGroups,
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     let mut rest = groups;
     while let [group, later_groups @ ..] = rest {
@@ -149,7 +165,7 @@ const fn check_groups(
         if group.fields.is_empty() {
             return Err("a group must have at least one field");
         }
-        if let Err(message) = check_group_fields(group.fields, later_groups) {
+        if let Err(message) = check_group_fields(group.fields, later_groups, plugin) {
             return Err(message);
         }
         rest = later_groups;
@@ -160,10 +176,11 @@ const fn check_groups(
 const fn check_group_fields(
     fields: &[StaticField],
     later_groups: &[StaticGroup],
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     let mut rest = fields;
     while let [field, later_fields @ ..] = rest {
-        if let Err(message) = check_field(field) {
+        if let Err(message) = check_field(field, plugin) {
             return Err(message);
         }
         if name_in(field.name, later_fields) || name_in_groups(field.name, later_groups) {
@@ -175,7 +192,7 @@ const fn check_group_fields(
 }
 
 /// Checks a field on its own, leaving out name uniqueness and `when`.
-const fn check_field(field: &StaticField) -> Result<(), &'static str> {
+const fn check_field(field: &StaticField, plugin: Option<&str>) -> Result<(), &'static str> {
     if !valid_id(field.name) {
         return Err(SETTING_NAME_RULE);
     }
@@ -204,7 +221,7 @@ const fn check_field(field: &StaticField) -> Result<(), &'static str> {
         | StaticFieldKind::Choice { .. }
         | StaticFieldKind::Colour { .. }
         | StaticFieldKind::LineStyle { .. }
-        | StaticFieldKind::Column { .. } => check_non_number_field(field),
+        | StaticFieldKind::Column { .. } => check_non_number_field(field, plugin),
     }
 }
 
@@ -263,7 +280,10 @@ const fn check_f64_field(
     }
 }
 
-const fn check_non_number_field(field: &StaticField) -> Result<(), &'static str> {
+const fn check_non_number_field(
+    field: &StaticField,
+    plugin: Option<&str>,
+) -> Result<(), &'static str> {
     if field.slider.is_some() {
         return Err("only integer and f64 fields may have a slider");
     }
@@ -272,8 +292,11 @@ const fn check_non_number_field(field: &StaticField) -> Result<(), &'static str>
     }
     match field.kind {
         StaticFieldKind::Choice { default, options } => check_choice(default, options),
-        StaticFieldKind::Colour { default } if colour_rgba(default).is_none() => {
-            Err("a colour's default must be `#rrggbb` or `#rrggbbaa`")
+        StaticFieldKind::Colour { default } if !valid_colour(default, plugin) => {
+            Err("a colour's default must be a colour or a colour token")
+        }
+        StaticFieldKind::LineStyle { default } if !valid_line_style(default, plugin) => {
+            Err("a line style's default must be `solid`, `dashed`, `dotted` or a dash token")
         }
         StaticFieldKind::Column { default, .. } if default.is_empty() => {
             Err("a column's default must not be empty")
@@ -360,7 +383,7 @@ const fn check_when(
     }
     let mut rest = when.values;
     while let [value, later @ ..] = rest {
-        if !value_fits(*value, &dep.kind) {
+        if !value_fits(*value, &dep.kind, None) {
             return Err("each value of a `when` must be one its field can hold");
         }
         if value_in(*value, later) {
@@ -409,6 +432,7 @@ const fn can_be_depended_on(kind: &StaticFieldKind) -> bool {
 const fn check_presets(
     presets: &[StaticPreset],
     groups: &[StaticGroup],
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     if presets.len() > MAX_PRESETS {
         return Err(concat!(
@@ -419,7 +443,7 @@ const fn check_presets(
     }
     let mut rest = presets;
     while let [preset, later @ ..] = rest {
-        if let Err(message) = check_preset(preset, later, groups) {
+        if let Err(message) = check_preset(preset, later, groups, plugin) {
             return Err(message);
         }
         rest = later;
@@ -431,6 +455,7 @@ const fn check_preset(
     preset: &StaticPreset,
     later: &[StaticPreset],
     groups: &[StaticGroup],
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     if !valid_id(preset.name) {
         return Err("a preset's name must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'");
@@ -452,12 +477,13 @@ const fn check_preset(
             " values"
         ));
     }
-    check_preset_values(preset.values, groups)
+    check_preset_values(preset.values, groups, plugin)
 }
 
 const fn check_preset_values(
     values: &[(&str, StaticValue)],
     groups: &[StaticGroup],
+    plugin: Option<&str>,
 ) -> Result<(), &'static str> {
     let mut rest = values;
     while let [(name, value), later @ ..] = rest {
@@ -467,7 +493,7 @@ const fn check_preset_values(
         let Some(field) = input_field(groups, name) else {
             return Err("a preset may set input fields only");
         };
-        if !value_fits(*value, &field.kind) {
+        if !value_fits(*value, &field.kind, plugin) {
             return Err("each preset value must fit its field");
         }
         rest = later;
@@ -694,7 +720,7 @@ const fn choice_has(options: &[StaticChoice], value: &str) -> bool {
 }
 
 /// Whether `value` fits a field of `kind`.
-const fn value_fits(value: StaticValue, kind: &StaticFieldKind) -> bool {
+const fn value_fits(value: StaticValue, kind: &StaticFieldKind, plugin: Option<&str>) -> bool {
     match (value, kind) {
         (StaticValue::Int(val), StaticFieldKind::Int { min, max, .. }) => {
             *min <= val && val <= *max
@@ -707,10 +733,8 @@ const fn value_fits(value: StaticValue, kind: &StaticFieldKind) -> bool {
         (StaticValue::Str(val), StaticFieldKind::Choice { options, .. }) => {
             choice_has(options, val)
         }
-        (StaticValue::Str(val), StaticFieldKind::Colour { .. }) => colour_rgba(val).is_some(),
-        (StaticValue::Str(val), StaticFieldKind::LineStyle { .. }) => {
-            LineStyle::from_name(val).is_some()
-        }
+        (StaticValue::Str(val), StaticFieldKind::Colour { .. }) => valid_colour(val, plugin),
+        (StaticValue::Str(val), StaticFieldKind::LineStyle { .. }) => valid_line_style(val, plugin),
         (StaticValue::Str(val), StaticFieldKind::Column { .. }) => !val.is_empty(),
         (
             StaticValue::Bool(_),

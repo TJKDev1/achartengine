@@ -1871,7 +1871,7 @@ pub achart_abi::settings_schema::FieldKind::Int::slider: core::option::Option<ac
 pub achart_abi::settings_schema::FieldKind::Int::step: u64
 pub achart_abi::settings_schema::FieldKind::Int::unit: alloc::string::String
 pub achart_abi::settings_schema::FieldKind::LineStyle
-pub achart_abi::settings_schema::FieldKind::LineStyle::default: achart_core::settings::schema::LineStyle
+pub achart_abi::settings_schema::FieldKind::LineStyle::default: alloc::string::String
 pub achart_abi::settings_schema::FieldKind::Text
 pub achart_abi::settings_schema::FieldKind::Text::default: alloc::string::String
 impl core::clone::Clone for achart_abi::settings_schema::FieldKind
@@ -2002,6 +2002,7 @@ pub achart_abi::settings_schema::Field::name: alloc::string::String
 pub achart_abi::settings_schema::Field::when: core::option::Option<achart_abi::settings_schema::When>
 impl achart_abi::settings_schema::Field
 pub fn achart_abi::settings_schema::Field::check(&self, core::option::Option<&achart_core::settings::Setting>) -> core::result::Result<(), achart_abi::settings_schema::Problem>
+pub fn achart_abi::settings_schema::Field::check_for(&self, core::option::Option<&achart_core::settings::Setting>, core::option::Option<&str>) -> core::result::Result<(), achart_abi::settings_schema::Problem>
 pub fn achart_abi::settings_schema::Field::default_value(&self) -> achart_core::settings::Setting
 impl core::clone::Clone for achart_abi::settings_schema::Field
 pub fn achart_abi::settings_schema::Field::clone(&self) -> Self
@@ -2128,6 +2129,7 @@ pub achart_abi::settings_schema::SettingsSchema::steps: alloc::vec::Vec<achart_a
 pub achart_abi::settings_schema::SettingsSchema::version: u32
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_core::settings::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
+pub fn achart_abi::settings_schema::SettingsSchema::check_for(&self, &achart_core::settings::Settings, core::option::Option<&str>) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
 pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_core::settings::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
@@ -2135,6 +2137,7 @@ pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_core::settings::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::decode_for(&[u8], achart_abi::settings_schema::StyleGroups, core::option::Option<&str>) -> core::result::Result<Self, achart_abi::DecodeError>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema
@@ -2224,10 +2227,12 @@ pub trait achart_abi::settings_schema::ToSchema
 pub fn achart_abi::settings_schema::ToSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
 impl achart_abi::settings_schema::ToSchema for achart_core::settings::schema::StaticSettingsSchema
 pub fn achart_core::settings::schema::StaticSettingsSchema::to_schema(self) -> achart_abi::settings_schema::SettingsSchema
-pub const fn achart_abi::settings_schema::check_plugin_settings(&achart_core::settings::schema::StaticSettingsSchema, achart_abi::settings_schema::StyleGroups, &[achart_abi::manifest::StaticPermission]) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::settings_schema::check_plugin_settings(&achart_core::settings::schema::StaticSettingsSchema, &str, achart_abi::settings_schema::StyleGroups, &[achart_abi::manifest::StaticPermission]) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::settings_schema::check_static(&achart_core::settings::schema::StaticSettingsSchema) -> core::result::Result<(), &'static str>
+pub const fn achart_abi::settings_schema::check_static_for(&achart_core::settings::schema::StaticSettingsSchema, &str) -> core::result::Result<(), &'static str>
 pub const fn achart_abi::settings_schema::colour_rgba(&str) -> core::option::Option<[u8; 4]>
 pub const fn achart_abi::settings_schema::encode_static<const N: usize>(&achart_core::settings::schema::StaticSettingsSchema) -> core::result::Result<[u8; N], &'static str>
+pub const fn achart_abi::settings_schema::encode_static_for<const N: usize>(&achart_core::settings::schema::StaticSettingsSchema, core::option::Option<&str>) -> core::result::Result<[u8; N], &'static str>
 pub fn achart_abi::settings_schema::same_setting(&achart_core::settings::Setting, &achart_core::settings::Setting) -> bool
 pub const fn achart_abi::settings_schema::static_len(&achart_core::settings::schema::StaticSettingsSchema) -> usize
 pub mod achart_abi::shell
@@ -3422,6 +3427,7 @@ pub achart_abi::SettingsSchema::steps: alloc::vec::Vec<achart_abi::settings_sche
 pub achart_abi::SettingsSchema::version: u32
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::check(&self, &achart_core::settings::Settings) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
+pub fn achart_abi::settings_schema::SettingsSchema::check_for(&self, &achart_core::settings::Settings, core::option::Option<&str>) -> core::result::Result<(), achart_abi::settings_schema::InvalidSettings>
 pub fn achart_abi::settings_schema::SettingsSchema::defaults(&self) -> achart_core::settings::Settings
 pub fn achart_abi::settings_schema::SettingsSchema::field(&self, &str) -> core::option::Option<&achart_abi::settings_schema::Field>
 pub fn achart_abi::settings_schema::SettingsSchema::fields(&self) -> impl core::iter::traits::iterator::Iterator<Item = &achart_abi::settings_schema::Field>
@@ -3429,6 +3435,7 @@ pub fn achart_abi::settings_schema::SettingsSchema::fill_defaults(&self, achart_
 pub fn achart_abi::settings_schema::SettingsSchema::unknown<'a>(&self, &'a achart_core::settings::Settings) -> impl core::iter::traits::iterator::Iterator<Item = &'a str>
 impl achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::decode(&[u8], achart_abi::settings_schema::StyleGroups) -> core::result::Result<Self, achart_abi::DecodeError>
+pub fn achart_abi::settings_schema::SettingsSchema::decode_for(&[u8], achart_abi::settings_schema::StyleGroups, core::option::Option<&str>) -> core::result::Result<Self, achart_abi::DecodeError>
 impl core::clone::Clone for achart_abi::settings_schema::SettingsSchema
 pub fn achart_abi::settings_schema::SettingsSchema::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::settings_schema::SettingsSchema

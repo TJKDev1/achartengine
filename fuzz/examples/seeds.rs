@@ -1320,7 +1320,10 @@ const SDK_SCHEMA: StaticSettingsSchema = StaticSettingsSchema::new(&[
         "Style",
         &[
             StaticField::colour("colour", "Colour", "#ff8800"),
+            StaticField::colour("token_colour", "Token colour", "{color.series-2}"),
+            StaticField::colour("oklch_colour", "OKLCH", "oklch(0.62 0.15 160 / 0.5)"),
             StaticField::line_style("line", "Line", LineStyle::Dashed),
+            StaticField::line_style_token("dash", "Dash", "{dash.series-2}"),
             StaticField::text("title", "Title", "MA"),
         ],
     ),

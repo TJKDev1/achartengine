@@ -74,6 +74,18 @@ type Values = BTreeMap<String, Setting>;
 /// [`SettingsSchema::decode`] limits: never with the values times the steps.
 #[must_use]
 pub fn migrate(schema: &SettingsSchema, version: u32, values: Settings) -> Migration {
+    migrate_for(schema, version, values, None)
+}
+
+/// As [`migrate`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in colour and
+/// line-style fields when `plugin` is `Some`.
+#[must_use]
+pub fn migrate_for(
+    schema: &SettingsSchema,
+    version: u32,
+    values: Settings,
+    plugin: Option<&str>,
+) -> Migration {
     if version > schema.version {
         return Migration::Newer;
     }
@@ -116,7 +128,7 @@ pub fn migrate(schema: &SettingsSchema, version: u32, values: Settings) -> Migra
             apply_step(step, current_field, &mut values, &mut dropped);
         }
     }
-    let values = drop_unfit(&fields, values, &mut dropped);
+    let values = drop_unfit(&fields, values, &mut dropped, plugin);
     Migration::Current { values, dropped }
 }
 
@@ -335,13 +347,16 @@ fn drop_unfit(
     fields: &BTreeMap<&str, &Field>,
     values: Values,
     dropped: &mut Vec<Dropped>,
+    plugin: Option<&str>,
 ) -> Settings {
     values
         .into_iter()
         .fold(Settings::new(), |kept, (name, value)| {
             let fits = fields
                 .get(name.as_str())
-                .map_or(Err(Problem::Unknown), |field| field.check(Some(&value)));
+                .map_or(Err(Problem::Unknown), |field| {
+                    field.check_for(Some(&value), plugin)
+                });
             match fits {
                 Ok(()) => kept.with(name, value),
                 Err(problem) => {

@@ -8,7 +8,7 @@ use rmp::encode;
 use super::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
 use crate::data::type_tag;
 use crate::settings_schema::{
-    Choice, Field, FieldKind, Group, GroupRole, Importance, LineStyle, OutOfRange, Preset, Rename,
+    Choice, Field, FieldKind, Group, GroupRole, Importance, OutOfRange, Preset, Rename,
     SettingsSchema, Slider, Step, Transform, ValuePair, When,
 };
 use crate::{DecodeError, Setting, Settings};
@@ -73,7 +73,7 @@ fn average_style() -> Group {
             field(
                 "line",
                 FieldKind::LineStyle {
-                    default: LineStyle::Dashed,
+                    default: "dashed".into(),
                 },
             ),
             Field {
@@ -1261,7 +1261,7 @@ fn write_kind(bytes: &mut Vec<u8>, kind: &FieldKind) {
         FieldKind::Text { default } => write_str_kind(bytes, 3, default),
         FieldKind::Choice { default, options } => write_choice(bytes, default, options),
         FieldKind::Colour { default } => write_str_kind(bytes, 5, default),
-        FieldKind::LineStyle { default } => write_str_kind(bytes, 6, default.name()),
+        FieldKind::LineStyle { default } => write_str_kind(bytes, 6, default),
         FieldKind::Column { default, types } => write_column(bytes, default, types),
     }
 }

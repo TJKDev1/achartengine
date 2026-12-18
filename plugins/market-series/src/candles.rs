@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use crate::bars::{Ohlc, bar_shape, bind_bars, merged_bars};
 use achart_series::rows::{Columns, bar_width, input, to_f32};
-use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
 /// The colours of one direction of candles.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -94,12 +94,12 @@ pub fn candles(
 }
 
 /// The candle series as a [`Series`]: [`candles()`] of its one input, in the theme's candle
-/// colours.
+/// colours unless overridden by settings.
 ///
-/// Its one setting, `body_fraction`, is how much of the space between bars a body fills, 0.7
-/// unless set. The axis fits the highs and lows, and the legend shows the open, high, low and
-/// close. Each candle is a hit shape from its high to its low, as wide as its body, naming the
-/// last bar it merges.
+/// Its settings are `body_fraction` (0.7 unless set), `up_body`, `up_border`, `up_wick`,
+/// `down_body`, `down_border` and `down_wick` (the theme's candle colour tokens unless set). The
+/// axis fits the highs and lows, and the legend shows the open, high, low and close. Each candle
+/// is a hit shape from its high to its low, as wide as its body, naming the last bar it merges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Candles;
 
@@ -107,13 +107,15 @@ impl Candles {
     /// The candles' settings.
     pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
         "Style",
-        &[StaticField::f64(
-            "body_fraction",
-            "Body width",
-            0.7,
-            0.0..=1.0,
-            0.05,
-        )],
+        &[
+            StaticField::f64("body_fraction", "Body width", 0.7, 0.0..=1.0, 0.05),
+            StaticField::colour("up_body", "Up body", "{color.candle-up-body}").primary(),
+            StaticField::colour("up_border", "Up border", "{color.candle-up-border}"),
+            StaticField::colour("up_wick", "Up wick", "{color.candle-up-wick}"),
+            StaticField::colour("down_body", "Down body", "{color.candle-down-body}").primary(),
+            StaticField::colour("down_border", "Down border", "{color.candle-down-border}"),
+            StaticField::colour("down_wick", "Down wick", "{color.candle-down-wick}"),
+        ],
     )]);
 }
 
@@ -133,6 +135,16 @@ impl Series for Candles {
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
         let style = CandleStyle {
+            up: CandleColors {
+                body: paint_setting(settings, "up_body")?,
+                border: paint_setting(settings, "up_border")?,
+                wick: paint_setting(settings, "up_wick")?,
+            },
+            down: CandleColors {
+                body: paint_setting(settings, "down_body")?,
+                border: paint_setting(settings, "down_border")?,
+                wick: paint_setting(settings, "down_wick")?,
+            },
             body_fraction: to_f32(settings.f64("body_fraction")?),
             ..CandleStyle::default()
         };

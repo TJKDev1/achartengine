@@ -35,9 +35,11 @@
 //! | Copy | `[2, field: str, from: str]` |
 //!
 //! Importance is 0 for primary, 1 for secondary and 2 for advanced. A value is a bool, an
-//! integer, an `f64` or a str, as in [`Settings`]. Colour and line-style defaults that name a
-//! token come with #324; until then ADR 0040's rules apply. [`SettingsSchema::decode`] lists the
-//! rules a schema must follow.
+//! integer, an `f64` or a str, as in [`Settings`]. A colour may be hex, CSS `oklch(...)`, a
+//! non-host-only engine colour token `{color.*}`, or the plugin's own token
+//! `{plugin/<plugin>/<token>}`; a line style may be `solid`, `dashed`, `dotted`, an engine dash
+//! token `{dash.*}`, or the plugin's own token. [`SettingsSchema::decode`] lists the rules a
+//! schema must follow.
 //!
 //! The layout came with ABI version 11 (#314). ADR 0040's, the array of groups alone, is no
 //! longer read: a plugin built for version 10 is refused with its manifest.
@@ -87,6 +89,7 @@ macro_rules! column_types {
 mod declare;
 mod decode;
 mod migration;
+mod token;
 
 use achart_core::ColumnType;
 use alloc::string::String;
@@ -99,7 +102,7 @@ pub use declare::{
     GroupRole, Importance, LineStyle, Slider, StaticChoice, StaticField, StaticFieldKind,
     StaticGroup, StaticPreset, StaticRename, StaticSettingsSchema, StaticSlider, StaticStep,
     StaticTransform, StaticValue, StaticValuePair, StaticWhen, ToSchema, check_plugin_settings,
-    check_static, encode_static, static_len,
+    check_static, check_static_for, encode_static, encode_static_for, static_len,
 };
 pub(crate) use declare::{field_count, has_style_group, write_static_into};
 pub use decode::{MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups};
@@ -261,16 +264,18 @@ pub enum FieldKind {
         /// value.
         options: Vec<Choice>,
     },
-    /// A [`Setting::Str`] that is a colour, `#rrggbb` or `#rrggbbaa` in hex digits of either
-    /// case, which [`colour_rgba`] reads.
+    /// A [`Setting::Str`] that is a colour: `#rrggbb`, `#rrggbbaa`, CSS `oklch(...)`, a
+    /// non-host-only engine colour token such as `{color.series-2}`, or the plugin's own token
+    /// `{plugin/<plugin>/<token>}`.
     Colour {
         /// The default.
         default: String,
     },
-    /// A [`Setting::Str`] that is a [`LineStyle`]'s name.
+    /// A [`Setting::Str`] that is a [`LineStyle`]'s name, an engine dash token such as
+    /// `{dash.series-2}`, or the plugin's own token `{plugin/<plugin>/<token>}`.
     LineStyle {
         /// The default.
-        default: LineStyle,
+        default: String,
     },
     /// A [`Setting::Str`] that names a column of the node's input, such as `close` for an SMA.
     ///
@@ -339,15 +344,32 @@ impl SettingsSchema {
     /// Checks `settings` against the schema: each field's setting must be there and fit it, and
     /// there must be no setting the schema doesn't have.
     ///
+    /// Plugin tokens `{plugin/<plugin>/<token>}` aren't accepted without a plugin id; use
+    /// [`check_for`](Self::check_for) when checking settings for a plugin.
+    ///
     /// # Errors
     ///
     /// [`InvalidSettings`], listing every setting that doesn't fit: first the fields' in the
     /// schema's order, then the unknown ones by name.
     pub fn check(&self, settings: &Settings) -> Result<(), InvalidSettings> {
+        self.check_for(settings, None)
+    }
+
+    /// As [`check`](Self::check), accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in
+    /// colour and line-style fields when `plugin` is `Some`.
+    ///
+    /// # Errors
+    ///
+    /// As [`check`](Self::check).
+    pub fn check_for(
+        &self,
+        settings: &Settings,
+        plugin: Option<&str>,
+    ) -> Result<(), InvalidSettings> {
         let mut invalid = Vec::new();
         for group in &self.groups {
             for field in &group.fields {
-                if let Err(problem) = field.check(settings.get(&field.name)) {
+                if let Err(problem) = field.check_for(settings.get(&field.name), plugin) {
                     invalid.push(InvalidSetting {
                         name: field.name.clone(),
                         problem,
@@ -393,17 +415,30 @@ impl Field {
             FieldKind::Text { default }
             | FieldKind::Choice { default, .. }
             | FieldKind::Colour { default }
+            | FieldKind::LineStyle { default }
             | FieldKind::Column { default, .. } => Setting::Str(default.clone()),
-            FieldKind::LineStyle { default } => Setting::Str(default.name().into()),
         }
     }
 
     /// Checks the setting's value, or `None` if it isn't set.
     ///
+    /// Plugin tokens `{plugin/<plugin>/<token>}` aren't accepted without a plugin id; use
+    /// [`check_for`](Self::check_for) when checking a setting for a plugin.
+    ///
     /// # Errors
     ///
     /// The [`Problem`] with the value.
     pub fn check(&self, value: Option<&Setting>) -> Result<(), Problem> {
+        self.check_for(value, None)
+    }
+
+    /// As [`check`](Self::check), accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in
+    /// colour and line-style fields when `plugin` is `Some`.
+    ///
+    /// # Errors
+    ///
+    /// The [`Problem`] with the value.
+    pub fn check_for(&self, value: Option<&Setting>, plugin: Option<&str>) -> Result<(), Problem> {
         let value = value.ok_or(Problem::Missing)?;
         let wrong_type = Problem::WrongType {
             expected: self.kind.expected_type(),
@@ -420,8 +455,10 @@ impl Field {
             FieldKind::Choice { options, .. } => {
                 check_choice(as_str(value).ok_or(wrong_type)?, options)
             }
-            FieldKind::Colour { .. } => check_colour(as_str(value).ok_or(wrong_type)?),
-            FieldKind::LineStyle { .. } => check_line_style(as_str(value).ok_or(wrong_type)?),
+            FieldKind::Colour { .. } => check_colour(as_str(value).ok_or(wrong_type)?, plugin),
+            FieldKind::LineStyle { .. } => {
+                check_line_style(as_str(value).ok_or(wrong_type)?, plugin)
+            }
             FieldKind::Column { .. } => check_column(as_str(value).ok_or(wrong_type)?),
         }
     }
@@ -524,9 +561,11 @@ pub enum Problem {
     },
     /// A choice that isn't one of the options' values.
     NotAnOption,
-    /// A colour that isn't `#rrggbb` or `#rrggbbaa`.
+    /// A colour that isn't hex, CSS `oklch(...)`, a non-host-only engine colour token, or the
+    /// plugin's own token.
     NotAColour,
-    /// A line style that isn't one of [`LineStyle`]'s names.
+    /// A line style that isn't a [`LineStyle`] name, an engine dash token, or the plugin's own
+    /// token.
     NotALineStyle,
     /// An empty column name.
     NoColumn,
@@ -567,8 +606,10 @@ impl fmt::Display for Problem {
                 (false, false) => f.write_str("must be a number"),
             },
             Self::NotAnOption => f.write_str("must be one of its options"),
-            Self::NotAColour => f.write_str("must be a colour, `#rrggbb` or `#rrggbbaa`"),
-            Self::NotALineStyle => f.write_str("must be `solid`, `dashed` or `dotted`"),
+            Self::NotAColour => f.write_str("must be a colour or a colour token"),
+            Self::NotALineStyle => {
+                f.write_str("must be `solid`, `dashed`, `dotted` or a dash token")
+            }
             Self::NoColumn => f.write_str("must name a column"),
         }
     }
@@ -604,13 +645,16 @@ fn check_choice(value: &str, options: &[Choice]) -> Result<(), Problem> {
     check_that(picked, Problem::NotAnOption)
 }
 
-fn check_colour(value: &str) -> Result<(), Problem> {
-    check_that(colour_rgba(value).is_some(), Problem::NotAColour)
+fn check_colour(value: &str, plugin: Option<&str>) -> Result<(), Problem> {
+    check_that(
+        token::valid_colour_runtime(value, plugin),
+        Problem::NotAColour,
+    )
 }
 
-fn check_line_style(value: &str) -> Result<(), Problem> {
+fn check_line_style(value: &str, plugin: Option<&str>) -> Result<(), Problem> {
     check_that(
-        LineStyle::from_name(value).is_some(),
+        token::valid_line_style(value, plugin),
         Problem::NotALineStyle,
     )
 }

@@ -11,7 +11,7 @@ use achart_core::{
 };
 use achart_host::catalog::SERVICE;
 use achart_host::settings_schema::{SettingsSchema, same_setting};
-use achart_host::{InvalidEntry, Layer, Resolved, Source, check_entry, resolve};
+use achart_host::{InvalidEntry, Layer, Resolved, Source, check_entry_for, resolve_for};
 
 use super::{
     LayerTarget, Pending, StackError, Subject, TargetScope, Variant, encoded, layer_bytes,
@@ -180,7 +180,7 @@ impl Host {
     /// [`EntryError::NoCatalog`] if the plugin doesn't provide `source.catalog`,
     /// [`EntryError::NotASource`] if `open.source` has inputs, [`EntryError::NotOnChart`] if
     /// the chart doesn't own it, [`EntryError::Invalid`] if the entry's values don't fit the
-    /// plugin's schema ([`check_entry`]), [`EntryError::NoSuchTimeframe`] if `open.timeframe`
+    /// plugin's schema ([`check_entry_for`]), [`EntryError::NoSuchTimeframe`] if `open.timeframe`
     /// is past them, [`EntryError::NotStarted`] if a new node of the plugin doesn't start, and
     /// [`EntryError::Stack`] as for [`set_settings_layer`](Self::set_settings_layer), or with
     /// [`StackError::Overridden`] if one of the source's own symbol or timeframe layers sets a
@@ -190,7 +190,7 @@ impl Host {
     pub fn open_entry(&mut self, open: &OpenEntry<'_>) -> Result<OpenedEntry, EntryError> {
         self.check_source(open)?;
         let schema = self.schema_of(open.plugin)?;
-        check_entry(schema, open.entry).map_err(EntryError::Invalid)?;
+        check_entry_for(schema, open.entry, Some(open.plugin)).map_err(EntryError::Invalid)?;
         let values = open
             .entry
             .node_settings(open.timeframe)
@@ -501,7 +501,8 @@ impl Host {
             version: schema.version,
             values: top,
         });
-        Ok(resolve(schema, &layers))
+        let plugin = stack.first().map(|target| target.plugin.as_str());
+        Ok(resolve_for(schema, &layers, plugin))
     }
 
     /// Where the wires and series bindings of `old` go when `new` takes its place.

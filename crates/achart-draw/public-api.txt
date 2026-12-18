@@ -638,7 +638,7 @@ pub achart_draw::theme::ColorToken::Warning
 pub achart_draw::theme::ColorToken::Watermark
 impl achart_draw::theme::ColorToken
 pub const achart_draw::theme::ColorToken::ALL: [Self; 74]
-pub fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::ColorToken::is_host_only(self) -> bool
 pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
 pub const fn achart_draw::theme::ColorToken::name(self) -> &'static str
@@ -685,7 +685,7 @@ pub achart_draw::theme::DashToken::Series7
 pub achart_draw::theme::DashToken::Series8
 impl achart_draw::theme::DashToken
 pub const achart_draw::theme::DashToken::ALL: [Self; 11]
-pub fn achart_draw::theme::DashToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::DashToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::DashToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::DashToken
 pub fn achart_draw::theme::DashToken::clone(&self) -> Self
@@ -880,7 +880,7 @@ pub achart_draw::theme::LengthToken::TextXs
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
 pub const achart_draw::theme::LengthToken::ALL: [Self; 21]
-pub fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::LengthToken
 pub fn achart_draw::theme::LengthToken::clone(&self) -> Self
@@ -978,7 +978,7 @@ pub achart_draw::theme::MotionToken::Normal
 pub achart_draw::theme::MotionToken::Slow
 impl achart_draw::theme::MotionToken
 pub const achart_draw::theme::MotionToken::ALL: [Self; 3]
-pub fn achart_draw::theme::MotionToken::from_name(&str) -> core::option::Option<Self>
+pub const fn achart_draw::theme::MotionToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::MotionToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::MotionToken
 pub fn achart_draw::theme::MotionToken::clone(&self) -> Self
@@ -1569,7 +1569,10 @@ pub enum achart_draw::Dash
 pub achart_draw::Dash::Pattern(achart_draw::DashPattern)
 pub achart_draw::Dash::Token(achart_draw::theme::DashToken)
 impl achart_draw::Dash
+pub const achart_draw::Dash::DASHED: Self
+pub const achart_draw::Dash::DOTTED: Self
 pub const achart_draw::Dash::SOLID: Self
+pub const fn achart_draw::Dash::from_setting(&str) -> core::option::Option<Self>
 impl core::clone::Clone for achart_draw::Dash
 pub fn achart_draw::Dash::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::Dash
@@ -1644,6 +1647,8 @@ pub achart_draw::Paint::Color(achart_draw::Color)
 pub achart_draw::Paint::Raised(achart_draw::theme::ColorToken, u8)
 pub achart_draw::Paint::Surface(u8)
 pub achart_draw::Paint::Token(achart_draw::theme::ColorToken)
+impl achart_draw::Paint
+pub fn achart_draw::Paint::from_setting(&str) -> core::option::Option<Self>
 impl core::clone::Clone for achart_draw::Paint
 pub fn achart_draw::Paint::clone(&self) -> Self
 impl core::cmp::Eq for achart_draw::Paint
@@ -1706,6 +1711,7 @@ pub fn achart_draw::Color::from_oklch(achart_draw::Oklch) -> Self
 pub fn achart_draw::Color::to_oklab(self) -> achart_draw::Oklab
 pub fn achart_draw::Color::to_oklch(self) -> achart_draw::Oklch
 impl achart_draw::Color
+pub fn achart_draw::Color::parse(&str) -> core::option::Option<Self>
 pub const fn achart_draw::Color::rgb(u8, u8, u8) -> Self
 impl core::clone::Clone for achart_draw::Color
 pub fn achart_draw::Color::clone(&self) -> Self
@@ -1733,6 +1739,8 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::Color
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::Color
 pub struct achart_draw::DashPattern
 impl achart_draw::DashPattern
+pub const achart_draw::DashPattern::DASHED: Self
+pub const achart_draw::DashPattern::DOTTED: Self
 pub const achart_draw::DashPattern::MAX_LENGTHS: usize
 pub const achart_draw::DashPattern::SOLID: Self
 pub const fn achart_draw::DashPattern::is_solid(&self) -> bool

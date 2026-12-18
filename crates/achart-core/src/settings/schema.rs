@@ -274,15 +274,17 @@ pub enum StaticFieldKind {
         /// The options.
         options: &'static [StaticChoice],
     },
-    /// A colour, `#rrggbb` or `#rrggbbaa`.
+    /// A colour: `#rrggbb`, `#rrggbbaa`, CSS `oklch(...)`, an engine colour token such as
+    /// `{color.series-2}`, or a plugin's own token `{plugin/<plugin>/<token>}`.
     Colour {
         /// The default.
         default: &'static str,
     },
-    /// A line style.
+    /// A line style: `"solid"`, `"dashed"`, `"dotted"`, an engine dash token such as
+    /// `{dash.series-2}`, or a plugin's own token `{plugin/<plugin>/<token>}`.
     LineStyle {
         /// The default.
-        default: LineStyle,
+        default: &'static str,
     },
     /// The name of a column of the input.
     Column {
@@ -519,8 +521,8 @@ impl StaticFieldKind {
             Self::Text { default }
             | Self::Choice { default, .. }
             | Self::Colour { default }
+            | Self::LineStyle { default }
             | Self::Column { default, .. } => Setting::Str(default.into()),
-            Self::LineStyle { default } => Setting::Str(default.name().into()),
         }
     }
 }
@@ -605,15 +607,33 @@ impl StaticField {
         Self::new(name, label, StaticFieldKind::Choice { default, options })
     }
 
-    /// A colour setting, `#rrggbb` or `#rrggbbaa`.
+    /// A colour setting: `#rrggbb`, `#rrggbbaa`, CSS `oklch(...)`, an engine colour token such
+    /// as `"{color.series-2}"`, or a plugin's own token `"{plugin/<plugin>/<token>}"`.
     #[must_use]
     pub const fn colour(name: &'static str, label: &'static str, default: &'static str) -> Self {
         Self::new(name, label, StaticFieldKind::Colour { default })
     }
 
-    /// A line style setting.
+    /// A line style setting whose default is a literal [`LineStyle`].
     #[must_use]
     pub const fn line_style(name: &'static str, label: &'static str, default: LineStyle) -> Self {
+        Self::new(
+            name,
+            label,
+            StaticFieldKind::LineStyle {
+                default: default.name(),
+            },
+        )
+    }
+
+    /// A line style setting whose default is a line style name, an engine dash token such as
+    /// `"{dash.series-2}"`, or a plugin's own token `"{plugin/<plugin>/<token>}"`.
+    #[must_use]
+    pub const fn line_style_token(
+        name: &'static str,
+        label: &'static str,
+        default: &'static str,
+    ) -> Self {
         Self::new(name, label, StaticFieldKind::LineStyle { default })
     }
 

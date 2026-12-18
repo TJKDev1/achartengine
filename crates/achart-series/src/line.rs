@@ -10,7 +10,10 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::rows::{f64_column, fit, input, time_key, time_keyed, to_f32, visible};
-use crate::{Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale};
+use crate::{
+    Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale, dash_setting,
+    paint_setting,
+};
 
 /// Draws the `f64` column `column` of `dataset` as a line, one point per row.
 ///
@@ -39,19 +42,28 @@ pub fn line(
 
 /// The line series as a [`Series`]: [`line()`] through one `f64` column of its one input, in the
 /// theme's [`ColorToken::Line`], [`LengthToken::LineWidth`] wide and dashed as
-/// [`DashToken::Series1`].
+/// [`DashToken::Series1`] unless overridden by settings.
 ///
-/// Its one setting, `column`, names the column, `close` unless set. The axis fits that column,
-/// and the legend shows it. Each segment of the line is a hit shape naming the row it runs to.
+/// Its settings are `column` (`close` unless set), `color` (`{color.line}` unless set) and
+/// `line_style` (`{dash.series-1}` unless set). The axis fits that column, and the legend shows it.
+/// Each segment of the line is a hit shape naming the row it runs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Line;
 
 impl Line {
     /// The line's settings.
-    pub const SETTINGS: StaticSettingsSchema =
-        StaticSettingsSchema::new(&[StaticGroup::inputs("Inputs", &[COLUMN])]);
+    pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
+        StaticGroup::inputs("Inputs", &[COLUMN]),
+        StaticGroup::style(
+            "Style",
+            &[
+                StaticField::colour("color", "Colour", "{color.line}").primary(),
+                StaticField::line_style_token("line_style", "Line style", "{dash.series-1}"),
+            ],
+        ),
+    ]);
 
-    /// How the line is drawn.
+    /// How the line is drawn by default.
     pub const STROKE: Stroke = Stroke {
         color: Paint::Token(ColorToken::Line),
         width: Length::Token(LengthToken::LineWidth),
@@ -69,7 +81,7 @@ impl Series for Line {
     }
 
     fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
-        bind_column(settings, &[], Self::STROKE.color)
+        bind_column(settings, &[])
     }
 
     fn draw(
@@ -84,21 +96,23 @@ impl Series for Line {
             &frame.x,
             &frame.y,
         )?;
+        let stroke = Stroke {
+            color: paint_setting(settings, "color")?,
+            dash: dash_setting(settings, "line_style")?,
+            ..Self::STROKE
+        };
         Ok(Drawn {
-            commands: polylines(&runs, Self::STROKE),
+            commands: polylines(&runs, stroke),
             shapes: segment_shapes(&runs),
         })
     }
 }
 
 /// What a series through the `column` setting's column reads: that column of its one input,
-/// which its axis fits with `include` and its legend shows in `paint`.
-pub(crate) fn bind_column(
-    settings: &Settings,
-    include: &[f64],
-    paint: Paint,
-) -> Result<Bound, SeriesError> {
+/// which its axis fits with `include` and its legend shows in the `color` setting's paint.
+pub(crate) fn bind_column(settings: &Settings, include: &[f64]) -> Result<Bound, SeriesError> {
     let column = settings.str("column")?;
+    let paint = paint_setting(settings, "color")?;
     Ok(Bound {
         inputs: vec![time_keyed(&[column])],
         fit: fit(0, &[column], include),

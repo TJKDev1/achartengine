@@ -168,6 +168,37 @@ fn parse_setting_value_handles_choices_colours_styles_columns_and_text() {
 }
 
 #[test]
+fn parse_setting_value_accepts_oklch_and_engine_tokens() {
+    let schema = all_kinds_schema();
+    let field = |name: &str| schema.fields().find(|f| f.name == name).expect("field");
+    assert_eq!(
+        parse_setting_value(field("colour"), "oklch(0.6 0.15 240)", None),
+        Some(Setting::Str(String::from("oklch(0.6 0.15 240)"))),
+        "valid oklch colour"
+    );
+    assert_eq!(
+        parse_setting_value(field("colour"), "{color.series-2}", None),
+        Some(Setting::Str(String::from("{color.series-2}"))),
+        "valid engine colour token"
+    );
+    assert_eq!(
+        parse_setting_value(field("colour"), "{color.live}", None),
+        None,
+        "host-only colour token refused"
+    );
+    assert_eq!(
+        parse_setting_value(field("dash"), "{dash.series-2}", None),
+        Some(Setting::Str(String::from("{dash.series-2}"))),
+        "dash token parses"
+    );
+    assert_eq!(
+        parse_setting_value(field("dash"), "{color.line}", None),
+        None,
+        "colour token refused for dash"
+    );
+}
+
+#[test]
 fn parse_add_inputs_handles_positional_named_and_pane_suffixes() {
     let schema = indicator_schema();
     let tokens = vec![String::from("21"), String::from("smooth=on")];
@@ -421,11 +452,11 @@ fn parse_setting_query_scored_returns_match_tier_and_rejects_substrings() {
         None,
         "empty quoted setting name returns None"
     );
-    let exact = parse_setting_query_scored(active, "crosshair off", &["Crosshair"], None)
+    let exact = parse_setting_query_scored(active, "crosshair off", &["Crosshair"], None, None)
         .expect("exact setting parse");
-    let prefix = parse_setting_query_scored(active, "cross off", &["Crosshair"], None)
+    let prefix = parse_setting_query_scored(active, "cross off", &["Crosshair"], None, None)
         .expect("prefix setting parse");
-    let word = parse_setting_query_scored(active, "crosshair off", &["Show crosshair"], None)
+    let word = parse_setting_query_scored(active, "crosshair off", &["Show crosshair"], None, None)
         .expect("word-start setting parse");
     assert_eq!(exact.0.tier, MatchTier::Exact, "exact setting name tier");
     assert_eq!(prefix.0.tier, MatchTier::Prefix, "prefix setting name tier");
@@ -448,4 +479,195 @@ fn intents_trait_and_no_intents_behave_as_expected() {
     let rows = SampleIntents.parse(ctx);
     assert_eq!(rows.len(), 1, "custom Intents returns row");
     assert_eq!(rows[0].command, "alerts.create", "custom intent command");
+}
+
+#[test]
+fn parse_setting_value_for_validates_plugin_tokens() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let colour = schema
+        .fields()
+        .find(|f| f.name == "colour")
+        .expect("colour");
+    let dash = schema.fields().find(|f| f.name == "dash").expect("dash");
+
+    assert_eq!(
+        parse_setting_value_for(colour, "{plugin/acme.plug/alt}", None, Some("acme.plug")),
+        Some(Setting::from("{plugin/acme.plug/alt}")),
+        "own plugin colour token accepted"
+    );
+    assert_eq!(
+        parse_setting_value_for(dash, "{plugin/acme.plug/dash2}", None, Some("acme.plug")),
+        Some(Setting::from("{plugin/acme.plug/dash2}")),
+        "own plugin dash token accepted"
+    );
+    assert_eq!(
+        parse_setting_value_for(colour, "{plugin/other.plug/alt}", None, Some("acme.plug")),
+        None,
+        "foreign plugin colour token refused"
+    );
+    assert_eq!(
+        parse_setting_value_for(dash, "{plugin/other.plug/dash}", None, Some("acme.plug")),
+        None,
+        "foreign plugin dash token refused"
+    );
+    assert_eq!(
+        parse_setting_value_for(colour, "{plugin/acme.plug/alt}", None, None),
+        None,
+        "plugin token refused when plugin is None"
+    );
+}
+
+#[test]
+fn parse_setting_query_for_validates_plugin_tokens() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let colour = schema
+        .fields()
+        .find(|f| f.name == "colour")
+        .expect("colour");
+
+    assert_eq!(
+        parse_setting_query_for(
+            colour,
+            "colour {plugin/acme.plug/alt}",
+            &["Colour"],
+            None,
+            Some("acme.plug"),
+        ),
+        Some(Setting::from("{plugin/acme.plug/alt}")),
+        "setting query accepts own token"
+    );
+    assert_eq!(
+        parse_setting_query_for(
+            colour,
+            "colour {plugin/other.plug/alt}",
+            &["Colour"],
+            None,
+            Some("acme.plug"),
+        ),
+        None,
+        "setting query refuses foreign token"
+    );
+    assert_eq!(
+        parse_setting_query_for(
+            colour,
+            "colour {plugin/acme.plug/alt}",
+            &["Colour"],
+            None,
+            None,
+        ),
+        None,
+        "setting query refuses plugin token when plugin is None"
+    );
+}
+
+#[test]
+fn parse_schema_inputs_for_validates_named_and_default_tokens() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let named = [String::from("colour={plugin/acme.plug/named}")];
+    let parsed_named =
+        parse_schema_inputs_for(&schema, &named, FieldScope::InputsOnly, Some("acme.plug"))
+            .expect("named own token + own dash default");
+    assert_eq!(
+        parsed_named.get("colour"),
+        Some(&Setting::from("{plugin/acme.plug/named}")),
+        "named own token stored"
+    );
+    assert_eq!(
+        parsed_named.get("dash"),
+        Some(&Setting::from("{plugin/acme.plug/dash}")),
+        "omitted own-token default filled"
+    );
+    assert_eq!(
+        parse_schema_inputs_for(&schema, &named, FieldScope::InputsOnly, Some("other.plug")),
+        None,
+        "named acme token refused for other plugin"
+    );
+    assert_eq!(
+        parse_schema_inputs_for(&schema, &named, FieldScope::InputsOnly, None),
+        None,
+        "named acme token refused for None"
+    );
+
+    let hex_only = [String::from("colour=#112233")];
+    assert!(
+        parse_schema_inputs_for(
+            &schema,
+            &hex_only,
+            FieldScope::InputsOnly,
+            Some("acme.plug")
+        )
+        .is_some(),
+        "own dash default passes for owning plugin"
+    );
+    assert_eq!(
+        parse_schema_inputs_for(
+            &schema,
+            &hex_only,
+            FieldScope::InputsOnly,
+            Some("other.plug")
+        ),
+        None,
+        "acme dash default fails for other plugin"
+    );
+    assert_eq!(
+        parse_schema_inputs_for(&schema, &hex_only, FieldScope::InputsOnly, None),
+        None,
+        "acme dash default fails for None"
+    );
+}
+
+#[test]
+fn parse_schema_inputs_for_validates_positional_tokens() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let positional = [String::from("{plugin/acme.plug/pos}")];
+    let parsed_pos = parse_schema_inputs_for(
+        &schema,
+        &positional,
+        FieldScope::InputsOnly,
+        Some("acme.plug"),
+    )
+    .expect("positional own token + own dash default");
+    assert_eq!(
+        parsed_pos.get("colour"),
+        Some(&Setting::from("{plugin/acme.plug/pos}")),
+        "positional own token stored"
+    );
+    assert_eq!(
+        parse_schema_inputs_for(
+            &schema,
+            &positional,
+            FieldScope::InputsOnly,
+            Some("other.plug"),
+        ),
+        None,
+        "positional acme token refused for other plugin"
+    );
+}
+
+#[test]
+fn parse_add_inputs_for_checks_plugin_tokens_with_pane_suffix() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let add_tokens = [
+        String::from("{plugin/acme.plug/alt}"),
+        String::from("new"),
+        String::from("pane"),
+    ];
+    let added = parse_add_inputs_for(&schema, &add_tokens, PanePlace::Price, Some("acme.plug"))
+        .expect("add inputs accept own token");
+    assert_eq!(added.place, PanePlace::New, "pane suffix parsed");
+    assert_eq!(
+        added.inputs.get("colour"),
+        Some(&Setting::from("{plugin/acme.plug/alt}")),
+        "add input colour stored"
+    );
+    assert_eq!(
+        parse_add_inputs_for(&schema, &add_tokens, PanePlace::Price, Some("other.plug")),
+        None,
+        "add inputs refuse foreign plugin token"
+    );
+    assert_eq!(
+        parse_add_inputs_for(&schema, &add_tokens, PanePlace::Price, None),
+        None,
+        "add inputs refuse plugin token for None"
+    );
 }

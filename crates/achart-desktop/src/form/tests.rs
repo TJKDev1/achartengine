@@ -1,6 +1,4 @@
-use achart_abi::settings_schema::{
-    Choice, Field, FieldKind, Group, GroupRole, Importance, LineStyle, When,
-};
+use achart_abi::settings_schema::{Choice, Field, FieldKind, Group, GroupRole, Importance, When};
 use achart_abi::{Setting, Settings, SettingsCodec, SettingsSchema};
 use achart_chart::testing::leaves;
 use achart_core::{ChartId, ColumnSpec, ColumnType, NodeId, Schema, WindowId};
@@ -117,7 +115,7 @@ fn schema() -> SettingsSchema {
                         "line",
                         "Line",
                         FieldKind::LineStyle {
-                            default: LineStyle::Solid,
+                            default: "solid".into(),
                         },
                         Importance::Secondary,
                     ),
@@ -540,7 +538,7 @@ fn text_is_sent_on_enter_or_when_the_field_is_left_and_only_if_it_fits() {
     assert_eq!(app.edits, [], "a colour that isn't one isn't sent");
     let shown = app.texts();
     assert!(
-        shown.contains(&"Must be a colour, `#rrggbb` or `#rrggbbaa`".to_owned()),
+        shown.contains(&"Must be a colour or a colour token".to_owned()),
         "says why: {shown:?}"
     );
     assert!(
@@ -1192,4 +1190,76 @@ fn escape_drops_a_refused_draft_and_its_warning() {
         "the warning goes with it: {shown:?}"
     );
     assert_eq!(app.edits, []);
+}
+
+fn has_fill(commands: &[Command], paint: Paint) -> bool {
+    commands.iter().any(|cmd| match cmd {
+        Command::FillRects { color, .. } => *color == paint,
+        Command::Clip { commands, .. } => has_fill(commands, paint),
+        Command::FillTriangles { .. }
+        | Command::Segments { .. }
+        | Command::Polyline { .. }
+        | Command::StrokeRects { .. }
+        | Command::Text { .. } => false,
+    })
+}
+
+#[test]
+fn colour_and_line_style_fields_accept_oklch_engine_tokens_and_own_plugin_tokens() {
+    let mut app = App::new();
+    app.schema.groups[1].fields[0].kind = FieldKind::Colour {
+        default: "{color.series-2}".into(),
+    };
+    app.schema.groups[1].fields[1].kind = FieldKind::LineStyle {
+        default: "{dash.series-2}".into(),
+    };
+    app.settings = app
+        .schema
+        .defaults()
+        .with("colour", "{color.series-2}")
+        .with("line", "{dash.series-2}");
+    let form = SettingsForm::new_for(&app.schema, &app.settings, None, Some("acme.ma"));
+    let drawn = app
+        .screen
+        .draw(&plain(&form), &app.theme, window(), measure());
+    assert!(
+        has_fill(
+            &drawn.commands,
+            Paint::Token(achart_draw::theme::ColorToken::Series2)
+        ),
+        "swatch renders colour token paint"
+    );
+
+    let send = |value: &str| super::Applied {
+        messages: vec![super::Owned::Set(
+            "colour".into(),
+            Setting::Str(value.into()),
+        )],
+        used: true,
+        redraw: true,
+        cursor: super::Cursor::Arrow,
+    };
+    for value in [
+        "oklch(0.62 0.15 160)",
+        "{color.up}",
+        "{plugin/acme.ma/accent}",
+    ] {
+        let out = app.screen.apply(&form, send(value));
+        assert_eq!(
+            out.edits,
+            [FormEdit::Set {
+                field: "colour".into(),
+                value: Setting::Str(value.into()),
+            }],
+            "accepted colour: {value}"
+        );
+    }
+    for refused in [
+        "{color.live}",
+        "{plugin/other.ma/accent}",
+        "{dash.series-1}",
+    ] {
+        let out = app.screen.apply(&form, send(refused));
+        assert_eq!(out.edits, [], "refused colour: {refused}");
+    }
 }

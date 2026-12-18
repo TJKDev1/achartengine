@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 use crate::line::{COLUMN, LinePoint, bind_column, polylines, runs, segment_shapes};
 use crate::rows::{input, to_f32};
-use crate::{Bound, Drawn, Series, SeriesError, ValueScale};
+use crate::{Bound, Drawn, Series, SeriesError, ValueScale, dash_setting, paint_setting};
 
 /// How an area looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,12 +63,12 @@ pub fn area(
     Ok(area_commands(&runs(dataset, column, x, y)?, y, style))
 }
 
-/// The area series as a [`Series`]: [`area()`] in its default style, through one `f64` column of
-/// its one input.
+/// The area series as a [`Series`]: [`area()`] through one `f64` column of its one input.
 ///
-/// Its settings are `column`, the column, `close` unless set, and `base`, the value the fill
-/// reaches to, 0 unless set. The axis fits the column and the base, and the legend shows the
-/// column. Each segment of the line is a hit shape naming the row it runs to.
+/// Its settings are `column` (`close` unless set), `base` (0 unless set), `color` (`{color.line}`
+/// unless set), `line_style` (`{dash.series-1}` unless set) and `fill` (`{color.area-fill}`
+/// unless set). The axis fits the column and the base, and the legend shows the column. Each
+/// segment of the line is a hit shape naming the row it runs to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area;
 
@@ -76,7 +76,15 @@ impl Area {
     /// The area's settings.
     pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[
         StaticGroup::inputs("Inputs", &[COLUMN]),
-        StaticGroup::style("Style", &[BASE]),
+        StaticGroup::style(
+            "Style",
+            &[
+                BASE,
+                StaticField::colour("color", "Line colour", "{color.line}").primary(),
+                StaticField::line_style_token("line_style", "Line style", "{dash.series-1}"),
+                StaticField::colour("fill", "Fill", "{color.area-fill}"),
+            ],
+        ),
     ]);
 }
 
@@ -91,7 +99,7 @@ impl Series for Area {
 
     fn bind(&self, settings: &Settings) -> Result<Bound, SeriesError> {
         let base = settings.f64("base")?;
-        bind_column(settings, &[base], AreaStyle::default().line.color)
+        bind_column(settings, &[base])
     }
 
     fn draw(
@@ -100,9 +108,15 @@ impl Series for Area {
         inputs: &[&Dataset],
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
+        let default = AreaStyle::default();
         let style = AreaStyle {
+            line: Stroke {
+                color: paint_setting(settings, "color")?,
+                dash: dash_setting(settings, "line_style")?,
+                ..default.line
+            },
+            fill: paint_setting(settings, "fill")?,
             base: settings.f64("base")?,
-            ..AreaStyle::default()
         };
         let runs = runs(
             input(inputs, 0)?,

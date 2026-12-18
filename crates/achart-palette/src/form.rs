@@ -15,11 +15,11 @@ use alloc::vec::Vec;
 use achart_abi::SettingsCodec as _;
 use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace};
 use achart_abi::settings_schema::{
-    Field, FieldKind, GroupRole, LineStyle, Problem, SettingsSchema, colour_rgba,
+    Field, FieldKind, GroupRole, LineStyle, Problem, SettingsSchema,
 };
 use achart_core::{Setting, Settings};
+use achart_draw::Paint;
 use achart_draw::theme::ColorToken;
-use achart_draw::{Color, Paint};
 use achart_ui::{
     Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, Key, NumberField,
     Scroll, Stack, Swatch, TextField, TextStyle, Widget,
@@ -73,6 +73,19 @@ pub enum FormTarget {
     },
 }
 
+impl FormTarget {
+    /// Owning plugin id for plugin targets, or `None` for commands.
+    #[must_use]
+    pub fn plugin_id(&self) -> Option<&str> {
+        match self {
+            Self::AddPlugin { plugin_id, .. } | Self::PlanAddStep { plugin_id, .. } => {
+                Some(plugin_id.as_str())
+            }
+            Self::Command { .. } => None,
+        }
+    }
+}
+
 /// Interactive state of the palette's form level.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormState {
@@ -84,7 +97,7 @@ pub struct FormState {
     pub values: Settings,
     /// Uncommitted text drafts for text, colour and column fields.
     pub drafts: BTreeMap<String, String>,
-    /// Validation errors for fields whose draft or value failed [`Field::check`].
+    /// Validation errors for fields whose draft or value failed [`Field::check_for`].
     pub refused: BTreeMap<String, Problem>,
     /// Form-level validation error (such as exceeding the 1 KiB encoded arguments cap).
     pub error: Option<String>,
@@ -108,11 +121,12 @@ impl FormState {
     #[must_use]
     pub fn new(target: FormTarget, schema: SettingsSchema, initial: &Settings) -> Self {
         let scope = target_field_scope(&target);
+        let plugin = target.plugin_id();
         let mut values = Settings::new();
         for field in schema_fields(&schema, scope) {
             let value = initial
                 .get(&field.name)
-                .filter(|val| field.check(Some(val)).is_ok())
+                .filter(|val| field.check_for(Some(val), plugin).is_ok())
                 .cloned()
                 .unwrap_or_else(|| field.default_value());
             values = values.with(field.name.as_str(), value);
@@ -192,7 +206,7 @@ impl FormState {
             let Some(field) = self.find_field(field_name) else {
                 return false;
             };
-            field.check(Some(&value))
+            field.check_for(Some(&value), self.target.plugin_id())
         };
         if let Err(problem) = check_result {
             self.refused.insert(String::from(field_name), problem);
@@ -234,10 +248,12 @@ impl FormState {
         if !self.refused.is_empty() {
             return false;
         }
-        let fields_ok = self
-            .fields()
-            .into_iter()
-            .all(|field| field.check(self.values.get(&field.name)).is_ok());
+        let plugin = self.target.plugin_id();
+        let fields_ok = self.fields().into_iter().all(|field| {
+            field
+                .check_for(self.values.get(&field.name), plugin)
+                .is_ok()
+        });
         if !fields_ok {
             return false;
         }
@@ -563,10 +579,9 @@ fn colour_widget<'a, M: 'static>(
     wrap: fn(FormMessage) -> M,
 ) -> Widget<'a, M> {
     let paint = match value {
-        Setting::Str(hex) => colour_rgba(hex)
-            .map_or(Paint::Token(ColorToken::TextFaint), |[r, g, b, a]| {
-                Paint::Color(Color { r, g, b, a })
-            }),
+        Setting::Str(text) => {
+            Paint::from_setting(text).unwrap_or(Paint::Token(ColorToken::TextFaint))
+        }
         Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => Paint::Token(ColorToken::TextFaint),
     };
     let swatch = Widget::Swatch(Swatch {

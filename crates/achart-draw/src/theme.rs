@@ -38,6 +38,8 @@ pub use lengths::Lengths;
 pub use tokens::{ColorToken, Kind, Knob, LengthToken, MotionToken, Token};
 pub use value::{Value, ValueError};
 
+pub(crate) use value::parse_color;
+
 use token_map::TokenMap;
 
 /// A theme: the engine's base, layers on top of it, and the mode to draw in.

@@ -7,11 +7,12 @@ use alloc::vec::Vec;
 use core::ops::RangeInclusive;
 
 use super::migration::same_setting;
+use super::token::{valid_colour_runtime, valid_line_style};
 use super::{
     ADVANCED, BOOL, CHOICE, COLOUR, COLUMN, COPY, Choice, F64, Field, FieldKind, Group, GroupRole,
-    INPUTS, INT, Importance, LINE_STYLE, LINEAR_MAP, LineStyle, OutOfRange, PRIMARY, Preset,
-    Rename, SECONDARY, STYLE, SettingsSchema, Slider, Step, TEXT, Transform, VALUE_MAP, ValuePair,
-    When, colour_rgba, f64_fits, int_fits,
+    INPUTS, INT, Importance, LINE_STYLE, LINEAR_MAP, OutOfRange, PRIMARY, Preset, Rename,
+    SECONDARY, STYLE, SettingsSchema, Slider, Step, TEXT, Transform, VALUE_MAP, ValuePair, When,
+    f64_fits, int_fits,
 };
 use crate::data::read_type;
 use crate::manifest::valid_id;
@@ -51,7 +52,7 @@ pub enum StyleGroups {
 
 /// Limits a caller of [`read_schema`] imposes beyond the base schema rules.
 #[derive(Clone, Copy)]
-pub(crate) struct SchemaLimits {
+pub(crate) struct SchemaLimits<'a> {
     /// Whether style groups are allowed.
     pub(crate) style_groups: StyleGroups,
     /// Error message when a style group is refused.
@@ -60,16 +61,19 @@ pub(crate) struct SchemaLimits {
     pub(crate) max_fields: usize,
     /// Error message when a schema has more than `max_fields` fields.
     pub(crate) too_many_fields: &'static str,
+    /// The plugin whose `{plugin/<plugin>/<token>}` defaults and presets are accepted, if any.
+    pub(crate) plugin: Option<&'a str>,
 }
 
-impl SchemaLimits {
+impl<'a> SchemaLimits<'a> {
     /// The limits of a plugin's `achart.settings` section.
-    const fn settings(style_groups: StyleGroups) -> Self {
+    const fn settings(style_groups: StyleGroups, plugin: Option<&'a str>) -> Self {
         Self {
             style_groups,
             refused_style: "a panel's group: inputs, since a panel's looks come from its plugin tokens",
             max_fields: MAX_FIELDS,
             too_many_fields: concat!("a settings schema: at most ", max_fields!(), " fields"),
+            plugin,
         }
     }
 }
@@ -89,7 +93,11 @@ impl SettingsSchema {
     ///   integer's step is at least 1, and an `f64`'s is finite and above 0.
     /// - A choice's options have labels and values used once, and its default is one of the
     ///   values.
-    /// - A colour's default is a colour, and a column's default isn't empty.
+    /// - A colour's default is hex, CSS `oklch(...)`, a non-host-only engine colour token, or
+    ///   (with [`decode_for`](Self::decode_for)) the plugin's own token `{plugin/<plugin>/<token>}`.
+    /// - A line style's default is `solid`, `dashed`, `dotted`, an engine dash token, or (with
+    ///   [`decode_for`](Self::decode_for)) the plugin's own token.
+    /// - A column's default isn't empty.
     /// - Its settings version is from 1, and its steps lead to consecutive versions from 2 up,
     ///   the last to the schema's version.
     /// - A field's `when` names a bool or choice field earlier in the schema, and lists 1 to
@@ -108,16 +116,27 @@ impl SettingsSchema {
     /// - The lists stay within [`MAX_FIELDS`], [`MAX_OPTIONS`], [`MAX_PRESETS`] and
     ///   [`MAX_STEPS`].
     ///
-    /// Colour and line-style defaults that name a token come with #324; until then ADR 0040's
-    /// rules apply.
-    ///
     /// # Errors
     ///
     /// A [`DecodeError`] if `bytes` isn't exactly one schema that follows the layout and the
     /// rules.
     pub fn decode(bytes: &[u8], style_groups: StyleGroups) -> Result<Self, DecodeError> {
+        Self::decode_for(bytes, style_groups, None)
+    }
+
+    /// As [`decode`](Self::decode), accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}`
+    /// in colour and line-style defaults and presets when `plugin` is `Some`.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`](Self::decode).
+    pub fn decode_for(
+        bytes: &[u8],
+        style_groups: StyleGroups,
+        plugin: Option<&str>,
+    ) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(bytes);
-        let schema = read_schema(&mut reader, SchemaLimits::settings(style_groups))?;
+        let schema = read_schema(&mut reader, SchemaLimits::settings(style_groups, plugin))?;
         reader.end()?;
         Ok(schema)
     }
@@ -127,7 +146,7 @@ impl SettingsSchema {
 /// so a command's parameters schema can share the decoder (ADR 0075).
 pub(crate) fn read_schema(
     reader: &mut Reader<'_>,
-    limits: SchemaLimits,
+    limits: SchemaLimits<'_>,
 ) -> Result<SettingsSchema, DecodeError> {
     reader.fields(4, "a settings schema: an array of 4")?;
     let version = read_version(reader, 1, "a settings version: an integer from 1")?;
@@ -136,7 +155,7 @@ pub(crate) fn read_schema(
         ..SettingsSchema::default()
     };
     read_groups(reader, &mut schema, limits)?;
-    schema.presets = read_presets(reader, &schema)?;
+    schema.presets = read_presets(reader, &schema, limits.plugin)?;
     schema.steps = read_steps(reader, version)?;
     Ok(schema)
 }
@@ -159,7 +178,7 @@ fn read_version(
 fn read_groups(
     reader: &mut Reader<'_>,
     schema: &mut SettingsSchema,
-    limits: SchemaLimits,
+    limits: SchemaLimits<'_>,
 ) -> Result<(), DecodeError> {
     let len = reader.array("a settings schema's groups: an array")?;
     schema.groups = reader.vec_for(len);
@@ -173,7 +192,7 @@ fn read_groups(
 fn read_group(
     reader: &mut Reader<'_>,
     schema: &SettingsSchema,
-    limits: SchemaLimits,
+    limits: SchemaLimits<'_>,
 ) -> Result<Group, DecodeError> {
     reader.fields(3, "a group: an array of 3")?;
     let label = read_label(
@@ -196,7 +215,7 @@ fn read_group(
         if schema.fields().count() + group.fields.len() >= limits.max_fields {
             return Err(malformed(limits.too_many_fields, at));
         }
-        let field = read_field(reader, schema, &group.fields)?;
+        let field = read_field(reader, schema, &group.fields, limits.plugin)?;
         if name_taken(schema, &group.fields, &field.name) {
             return Err(malformed(EXPECTED_UNIQUE_NAME, at));
         }
@@ -205,7 +224,7 @@ fn read_group(
     Ok(group)
 }
 
-fn read_role(reader: &mut Reader<'_>, limits: SchemaLimits) -> Result<GroupRole, DecodeError> {
+fn read_role(reader: &mut Reader<'_>, limits: SchemaLimits<'_>) -> Result<GroupRole, DecodeError> {
     const EXPECTED: &str = "a group's role: 0 for inputs or 1 for style";
     let at = reader.at();
     let role = match reader.uint(EXPECTED)? {
@@ -225,12 +244,13 @@ fn read_field(
     reader: &mut Reader<'_>,
     schema: &SettingsSchema,
     group: &[Field],
+    plugin: Option<&str>,
 ) -> Result<Field, DecodeError> {
     reader.fields(7, "a field: an array of 7")?;
     Ok(Field {
         name: read_name(reader, EXPECTED_SETTING_NAME)?,
         label: read_label(reader, EXPECTED_FIELD_LABEL)?,
-        kind: read_kind(reader)?,
+        kind: read_kind(reader, plugin)?,
         importance: read_importance(reader)?,
         help: reader.str("a field's help: a str")?.into(),
         when: read_when(reader, schema, group)?,
@@ -324,7 +344,7 @@ fn read_name(reader: &mut Reader<'_>, expected: &'static str) -> Result<String, 
     Ok(name.into())
 }
 
-fn read_kind(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
+fn read_kind(reader: &mut Reader<'_>, plugin: Option<&str>) -> Result<FieldKind, DecodeError> {
     let at = reader.at();
     let fields = reader.array("a field's kind: an array")?;
     let tag = reader.uint("a field's kind: tag 0 to 7")?;
@@ -338,8 +358,8 @@ fn read_kind(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
             default: reader.str("a text's default: a str")?.into(),
         }),
         (CHOICE, 3) => read_choice(reader),
-        (COLOUR, 2) => read_colour(reader),
-        (LINE_STYLE, 2) => read_line_style(reader),
+        (COLOUR, 2) => read_colour(reader, plugin),
+        (LINE_STYLE, 2) => read_line_style(reader, plugin),
         (COLUMN, 3) => read_column(reader),
         _ => Err(malformed("a field's kind: tag 0 to 7, with its fields", at)),
     }
@@ -427,11 +447,11 @@ fn read_choice(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
     })
 }
 
-fn read_colour(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
-    const EXPECTED: &str = "a colour's default: `#rrggbb` or `#rrggbbaa`";
+fn read_colour(reader: &mut Reader<'_>, plugin: Option<&str>) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a colour's default: a colour or a colour token";
     let at = reader.at();
     let default = reader.str(EXPECTED)?;
-    if colour_rgba(default).is_none() {
+    if !valid_colour_runtime(default, plugin) {
         return Err(malformed(EXPECTED, at));
     }
     Ok(FieldKind::Colour {
@@ -439,13 +459,19 @@ fn read_colour(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
     })
 }
 
-fn read_line_style(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
-    const EXPECTED: &str = "a line style's default: `solid`, `dashed` or `dotted`";
+fn read_line_style(
+    reader: &mut Reader<'_>,
+    plugin: Option<&str>,
+) -> Result<FieldKind, DecodeError> {
+    const EXPECTED: &str = "a line style's default: `solid`, `dashed`, `dotted` or a dash token";
     let at = reader.at();
-    let default = LineStyle::from_name(reader.str(EXPECTED)?);
-    default
-        .map(|default| FieldKind::LineStyle { default })
-        .ok_or_else(|| malformed(EXPECTED, at))
+    let default = reader.str(EXPECTED)?;
+    if !valid_line_style(default, plugin) {
+        return Err(malformed(EXPECTED, at));
+    }
+    Ok(FieldKind::LineStyle {
+        default: default.into(),
+    })
 }
 
 fn read_column(reader: &mut Reader<'_>) -> Result<FieldKind, DecodeError> {
@@ -566,6 +592,7 @@ fn read_column_types(reader: &mut Reader<'_>) -> Result<Vec<ColumnType>, DecodeE
 fn read_presets(
     reader: &mut Reader<'_>,
     schema: &SettingsSchema,
+    plugin: Option<&str>,
 ) -> Result<Vec<Preset>, DecodeError> {
     let len = read_len(
         reader,
@@ -575,7 +602,7 @@ fn read_presets(
     let mut presets: Vec<Preset> = reader.vec_for(len);
     for _ in 0..len {
         let at = reader.at();
-        let preset = read_preset(reader, schema)?;
+        let preset = read_preset(reader, schema, plugin)?;
         if presets.iter().any(|other| other.name == preset.name) {
             return Err(malformed(
                 "a preset: one whose name no other preset has",
@@ -587,7 +614,11 @@ fn read_presets(
     Ok(presets)
 }
 
-fn read_preset(reader: &mut Reader<'_>, schema: &SettingsSchema) -> Result<Preset, DecodeError> {
+fn read_preset(
+    reader: &mut Reader<'_>,
+    schema: &SettingsSchema,
+    plugin: Option<&str>,
+) -> Result<Preset, DecodeError> {
     const EXPECTED_VALUES: &str = concat!("a preset's values: a map of at most ", max_fields!());
     const EXPECTED_VALUE: &str = "a preset's value: one that fits an input field, set once";
     reader.fields(3, "a preset: an array of 3")?;
@@ -609,8 +640,8 @@ fn read_preset(reader: &mut Reader<'_>, schema: &SettingsSchema) -> Result<Prese
         let at = reader.at();
         let field = reader.str(EXPECTED_VALUE)?;
         let value = read_setting(reader)?;
-        let fits =
-            input_field(schema, field).is_some_and(|input| input.check(Some(&value)).is_ok());
+        let fits = input_field(schema, field)
+            .is_some_and(|input| input.check_for(Some(&value), plugin).is_ok());
         if !fits || values.get(field).is_some() {
             return Err(malformed(EXPECTED_VALUE, at));
         }

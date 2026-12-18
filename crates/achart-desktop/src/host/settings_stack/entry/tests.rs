@@ -708,3 +708,75 @@ fn an_entry_of_another_plugin_resolves_the_charts_other_nodes_again() {
         "the SMA takes the chart's value for the new symbol"
     );
 }
+
+fn add_catalog_token_fields(host: &mut Host) {
+    use achart_host::settings_schema::{Field, FieldKind, Importance};
+
+    let schema = host
+        .plugins
+        .get_mut(CATALOG)
+        .expect("catalog plugin loaded")
+        .schema
+        .as_mut()
+        .expect("catalog plugin has schema");
+    let make = |name: &str, label: &str, kind| Field {
+        name: name.into(),
+        label: label.into(),
+        kind,
+        importance: Importance::Primary,
+        help: String::new(),
+        when: None,
+        local: false,
+    };
+    schema.groups[0].fields.push(make(
+        "tint",
+        "Tint",
+        FieldKind::Colour {
+            default: format!("{{plugin/{CATALOG}/tint}}"),
+        },
+    ));
+    schema.groups[0].fields.push(make(
+        "dash",
+        "Dash",
+        FieldKind::LineStyle {
+            default: format!("{{plugin/{CATALOG}/dash}}"),
+        },
+    ));
+}
+
+#[test]
+fn open_entry_accepts_own_plugin_tokens_and_refuses_foreign_tokens() {
+    let (mut host, chart_id, _) = charted("entry-plugin-tokens");
+    add_catalog_token_fields(&mut host);
+
+    let own_tint = format!("{{plugin/{CATALOG}/alt}}");
+    let own_dash = format!("{{plugin/{CATALOG}/dash2}}");
+    let mut own = entry("SYM011");
+    own.settings = own
+        .settings
+        .with("tint", own_tint.as_str())
+        .with("dash", own_dash.as_str());
+    let opened = host.open_entry(&open(&own, chart_id, None)).unwrap();
+    let stored = settings_of(&host, opened.node);
+    assert_eq!(stored.get("tint"), Some(&own_tint.into()), "own tint");
+    assert_eq!(stored.get("dash"), Some(&own_dash.into()), "own dash");
+
+    let revision = host.graph().revision();
+    let mut foreign = entry("SYM012");
+    foreign.settings = foreign.settings.with("tint", "{plugin/other.plug/alt}");
+    let refused = host
+        .open_entry(&open(&foreign, chart_id, Some(opened.node)))
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            EntryError::Invalid(InvalidEntry { ref invalid })
+                if invalid == &[InvalidValue {
+                    name: "tint".into(),
+                    problem: ValueProblem::Invalid(Problem::NotAColour),
+                }]
+        ),
+        "foreign plugin token refused: {refused:?}"
+    );
+    assert_eq!(host.graph().revision(), revision, "no graph edit");
+}

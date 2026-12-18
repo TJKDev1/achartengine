@@ -14,7 +14,7 @@ use core::ops::Range;
 use achart_series::rows::{
     F64Column, StrColumn, f64_column, fit, input, str_column, time_key, time_keyed, to_f32, visible,
 };
-use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
 /// How markers look.
 ///
@@ -108,7 +108,7 @@ pub fn markers(
 }
 
 /// The marker series as a [`Series`]: [`markers()`] for the events of its main input at the
-/// bars of its second, in the theme's colours.
+/// bars of its second, in the theme's colours unless overridden by settings.
 ///
 /// The main input needs a string column `position`, and a string column `text` when `labels` is
 /// on; the bars need `high` and `low`, which the axis fits. The legend shows nothing. Each
@@ -121,6 +121,8 @@ pub fn markers(
 /// - `gap`: the space between a bar and its marker, and between a marker and its label, 4
 ///   pixels unless set.
 /// - `text_size`: the labels' font size, 12 pixels unless set.
+/// - `above`: the colour of markers above bars, `{color.down}` unless set.
+/// - `below`: the colour of markers below bars, `{color.up}` unless set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Markers;
 
@@ -135,6 +137,8 @@ impl Markers {
                 StaticField::f64("size", "Size", 8.0, 1.0..=64.0, 1.0),
                 StaticField::f64("gap", "Gap", 4.0, 0.0..=64.0, 1.0),
                 StaticField::f64("text_size", "Text size", 12.0, 6.0..=72.0, 1.0),
+                StaticField::colour("above", "Above", "{color.down}").primary(),
+                StaticField::colour("below", "Below", "{color.up}").primary(),
             ],
         ),
     ]);
@@ -169,10 +173,11 @@ impl Series for Markers {
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
         let style = MarkerStyle {
+            above: paint_setting(settings, "above")?,
+            below: paint_setting(settings, "below")?,
             size: to_f32(settings.f64("size")?),
             gap: to_f32(settings.f64("gap")?),
             text_size: to_f32(settings.f64("text_size")?),
-            ..MarkerStyle::default()
         };
         let labels = settings.bool("labels")?;
         let (events, bars) = (input(inputs, 0)?, input(inputs, 1)?);

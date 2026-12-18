@@ -910,7 +910,7 @@ fn panel_plugin_settings_refuse_style_groups_and_non_network_allows_unmarked_str
         "inputs-only has no style group"
     );
     assert_eq!(
-        check_plugin_settings(&FULL, StyleGroups::Refused, &[]),
+        check_plugin_settings(&FULL, "acme.panel", StyleGroups::Refused, &[]),
         Err(
             "a panel's schema may have no style groups, since its looks come from its plugin \
              tokens"
@@ -931,7 +931,7 @@ fn panel_plugin_settings_refuse_style_groups_and_non_network_allows_unmarked_str
         },
     ];
     assert_eq!(
-        check_plugin_settings(&FULL, StyleGroups::Allowed, &non_net),
+        check_plugin_settings(&FULL, "acme.node", StyleGroups::Allowed, &non_net),
         Ok(()),
         "non-network plugins may leave str fields unmarked"
     );
@@ -954,7 +954,7 @@ fn network_plugins_must_mark_every_str_field_local_or_not_local() {
         for field in str_fields {
             let unmarked = one_group(Box::leak(Box::new([field])));
             assert_eq!(
-                check_plugin_settings(&unmarked, StyleGroups::Allowed, perms),
+                check_plugin_settings(&unmarked, "acme.net", StyleGroups::Allowed, perms),
                 Err(
                     "a plugin that asks for `net` or `user-hosts` must mark every str field \
                      `.local()` or `.not_local()`"
@@ -964,14 +964,14 @@ fn network_plugins_must_mark_every_str_field_local_or_not_local() {
             );
             let marked_local = one_group(Box::leak(Box::new([field.local()])));
             assert_eq!(
-                check_plugin_settings(&marked_local, StyleGroups::Allowed, perms),
+                check_plugin_settings(&marked_local, "acme.net", StyleGroups::Allowed, perms),
                 Ok(()),
                 "local {} with {perms:?}",
                 field.name
             );
             let marked_not_local = one_group(Box::leak(Box::new([field.not_local()])));
             assert_eq!(
-                check_plugin_settings(&marked_not_local, StyleGroups::Allowed, perms),
+                check_plugin_settings(&marked_not_local, "acme.net", StyleGroups::Allowed, perms),
                 Ok(()),
                 "not_local {} with {perms:?}",
                 field.name
@@ -983,7 +983,7 @@ fn network_plugins_must_mark_every_str_field_local_or_not_local() {
             StaticField::bool("b", "B", false),
         ])));
         assert_eq!(
-            check_plugin_settings(&non_str, StyleGroups::Allowed, perms),
+            check_plugin_settings(&non_str, "acme.net", StyleGroups::Allowed, perms),
             Ok(()),
             "non-str fields don't need local with {perms:?}"
         );

@@ -186,6 +186,14 @@ impl Color {
     pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b, a: 255 }
     }
+
+    /// Parses a literal colour written as `#rrggbb`, `#rrggbbaa`, or CSS `oklch(...)` (ADR 0061).
+    ///
+    /// Leading or trailing spaces aren't allowed, so a colour keeps one exact form.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        theme::parse_color(text)
+    }
 }
 
 /// A colour, given as a value or as a token the theme resolves when the host draws.
@@ -209,6 +217,23 @@ pub enum Paint {
     /// The surface `n` steps above the list's, which is how a panel fills a menu it draws. It
     /// stops at step 3, so a menu a panel draws in a dialog shares the dialog's surface.
     Surface(u8),
+}
+
+impl Paint {
+    /// Turns a colour setting value into a [`Paint`]: `#rrggbb`, `#rrggbbaa`, CSS `oklch(...)`,
+    /// or an engine colour token such as `"{color.series-2}"` (ADR 0062).
+    ///
+    /// Returns `None` for host-only tokens (`{color.live}`, `{color.paper}`), unknown or
+    /// non-colour tokens, malformed colours, and `{plugin/...}` tokens (which [`Paint`] doesn't
+    /// carry yet).
+    #[must_use]
+    pub fn from_setting(value: &str) -> Option<Self> {
+        if let Some(name) = value.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+            let token = ColorToken::from_name(name)?;
+            return (!token.is_host_only()).then_some(Self::Token(token));
+        }
+        Color::parse(value).map(Self::Color)
+    }
 }
 
 impl From<Color> for Paint {
@@ -273,6 +298,34 @@ pub enum Dash {
 impl Dash {
     /// A solid line, whatever the theme.
     pub const SOLID: Self = Self::Pattern(DashPattern::SOLID);
+    /// A dashed line (`4 2`), matching the `"dashed"` line style.
+    pub const DASHED: Self = Self::Pattern(DashPattern::DASHED);
+    /// A dotted line (`0 2`), matching the `"dotted"` line style.
+    pub const DOTTED: Self = Self::Pattern(DashPattern::DOTTED);
+
+    /// Turns a line-style setting value into a [`Dash`]: `"solid"`, `"dashed"`, `"dotted"`, or
+    /// an engine dash token such as `"{dash.series-2}"` (ADR 0062).
+    ///
+    /// Returns `None` for unknown or non-dash tokens, malformed values, and `{plugin/...}` tokens
+    /// (which [`Dash`] doesn't carry yet).
+    #[must_use]
+    pub const fn from_setting(value: &str) -> Option<Self> {
+        match value.as_bytes() {
+            b"solid" => Some(Self::SOLID),
+            b"dashed" => Some(Self::DASHED),
+            b"dotted" => Some(Self::DOTTED),
+            [b'{', inner @ .., b'}'] => {
+                let Ok(name) = core::str::from_utf8(inner) else {
+                    return None;
+                };
+                match DashToken::from_name(name) {
+                    Some(token) => Some(Self::Token(token)),
+                    None => None,
+                }
+            }
+            _ => None,
+        }
+    }
 }
 
 impl From<DashPattern> for Dash {
@@ -312,6 +365,18 @@ impl DashPattern {
     pub const SOLID: Self = Self {
         lengths: [0.0; Self::MAX_LENGTHS],
         count: 0,
+    };
+
+    /// A dashed line: draws 4 widths, skips 2.
+    pub const DASHED: Self = Self {
+        lengths: [4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        count: 2,
+    };
+
+    /// A dotted line: round dots spaced 2 widths apart.
+    pub const DOTTED: Self = Self {
+        lengths: [0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        count: 2,
     };
 
     /// The pattern that draws and skips `lengths` in turn, or [`DashPattern::SOLID`] if
@@ -424,11 +489,136 @@ impl From<WeightToken> for Weight {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dash, DashPattern, Weight};
-    use crate::theme::DashToken;
+    use super::{Color, Dash, DashPattern, Oklch, Paint, Weight};
+    use crate::theme::{ColorToken, DashToken};
 
     /// Lengths, the pattern's lengths they make if they make one, and the case's name.
     type DashCase = (&'static [f32], Option<&'static [f32]>, &'static str);
+
+    #[test]
+    fn color_parse_reads_hex_and_oklch_and_refuses_bad_forms() {
+        let oklch = Color::from_oklch(Oklch {
+            lightness: 0.62,
+            chroma: 0.15,
+            hue: 160.0,
+            alpha: 0.5,
+        });
+        let cases = [
+            ("#3366ff", Some(Color::rgb(0x33, 0x66, 0xff)), "six hex"),
+            (
+                "#3366FF80",
+                Some(Color {
+                    r: 0x33,
+                    g: 0x66,
+                    b: 0xff,
+                    a: 0x80,
+                }),
+                "eight uppercase hex",
+            ),
+            (
+                "oklch(0.62 0.15 160 / 0.5)",
+                Some(oklch),
+                "oklch with alpha",
+            ),
+            (
+                "OKLCH(62% 37.5% 160deg / 50%)",
+                Some(oklch),
+                "oklch with percentages and deg",
+            ),
+            ("oklch(none none none)", Some(Color::rgb(0, 0, 0)), "none"),
+            (" #3366ff", None, "leading space"),
+            ("#3366ff ", None, "trailing space"),
+            (" oklch(0.62 0.15 160)", None, "leading space before oklch"),
+            ("#36f", None, "short hex"),
+            ("oklch(0.62 0.15)", None, "too few oklch parts"),
+            ("oklch(0.62 0.15 160 / )", None, "empty alpha"),
+            ("{color.line}", None, "token is not a literal colour"),
+            ("red", None, "named colour"),
+        ];
+        for (text, expected, case) in cases {
+            assert_eq!(Color::parse(text), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn paint_from_setting_reads_literals_and_non_host_only_tokens() {
+        let cases = [
+            (
+                "#112233",
+                Some(Paint::Color(Color::rgb(0x11, 0x22, 0x33))),
+                "hex",
+            ),
+            (
+                "oklch(0 0 0)",
+                Some(Paint::Color(Color::rgb(0, 0, 0))),
+                "oklch",
+            ),
+            (
+                "{color.series-2}",
+                Some(Paint::Token(ColorToken::Series2)),
+                "series token",
+            ),
+            (
+                "{color.line}",
+                Some(Paint::Token(ColorToken::Line)),
+                "line token",
+            ),
+            ("{color.live}", None, "host-only live"),
+            ("{color.paper}", None, "host-only paper"),
+            ("{color.surface}", None, "old renamed token"),
+            ("{color.unknown}", None, "unknown colour token"),
+            ("{dash.series-1}", None, "dash token in colour"),
+            (
+                "{plugin/acme/accent}",
+                None,
+                "plugin token not in Paint yet",
+            ),
+            ("color.line", None, "unbraced token"),
+            ("{color.line", None, "unclosed brace"),
+        ];
+        for (text, expected, case) in cases {
+            assert_eq!(Paint::from_setting(text), expected, "{case}");
+        }
+        for token in ColorToken::ALL {
+            let text = alloc::format!("{{{}}}", token.name());
+            let expected = (!token.is_host_only()).then_some(Paint::Token(token));
+            assert_eq!(Paint::from_setting(&text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn dash_from_setting_reads_line_styles_and_dash_tokens() {
+        assert_eq!(DashPattern::DASHED.lengths(), &[4.0, 2.0], "dashed pattern");
+        assert_eq!(DashPattern::DOTTED.lengths(), &[0.0, 2.0], "dotted pattern");
+        assert_eq!(Dash::DASHED, Dash::Pattern(DashPattern::DASHED), "dashed");
+        assert_eq!(Dash::DOTTED, Dash::Pattern(DashPattern::DOTTED), "dotted");
+        let cases = [
+            ("solid", Some(Dash::SOLID), "solid"),
+            ("dashed", Some(Dash::DASHED), "dashed"),
+            ("dotted", Some(Dash::DOTTED), "dotted"),
+            (
+                "{dash.series-2}",
+                Some(Dash::Token(DashToken::Series2)),
+                "dash token",
+            ),
+            ("SOLID", None, "uppercase style"),
+            ("{dash.series-9}", None, "unknown dash token"),
+            ("{color.line}", None, "colour token in dash"),
+            ("{plugin/acme/dash}", None, "plugin token not in Dash yet"),
+            ("dash.series-1", None, "unbraced dash token"),
+        ];
+        for (text, expected, case) in cases {
+            assert_eq!(Dash::from_setting(text), expected, "{case}");
+        }
+        for token in DashToken::ALL {
+            let text = alloc::format!("{{{}}}", token.name());
+            assert_eq!(
+                Dash::from_setting(&text),
+                Some(Dash::Token(token)),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn dash_patterns_repeat_odd_lists_and_refuse_bad_ones() {

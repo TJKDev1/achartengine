@@ -12,6 +12,28 @@ Nothing has been released yet, so this section covers everything up to the first
 
 These change a public API or the plugin ABI. Only code written against `main` is affected.
 
+- **core, draw, abi, sdk, series, market-series, host, palette:** colour settings now accept CSS
+  `oklch(...)`, non-host-only engine colour tokens `{color.*}`, and a plugin's own tokens
+  `{plugin/<plugin>/<token>}` beside `#rrggbb` and `#rrggbbaa`, and line-style settings accept
+  engine dash tokens `{dash.*}` and `{plugin/<plugin>/<token>}` beside `solid`, `dashed` and
+  `dotted` (#324, ADR 0061, ADR 0062). `StaticFieldKind::LineStyle` and `FieldKind::LineStyle`
+  hold `&'static str` and `String` defaults instead of `LineStyle`; `StaticField::line_style_token`
+  declares a token default. `achart-draw` adds `Color::parse`, `Paint::from_setting`,
+  `Dash::from_setting`, `Dash::DASHED`, `Dash::DOTTED`, `DashPattern::DASHED` and
+  `DashPattern::DOTTED`, and makes `ColorToken::from_name`, `DashToken::from_name`,
+  `LengthToken::from_name` and `MotionToken::from_name` `const fn`. `achart-core` adds
+  `SettingError::invalid`, and `achart-series` and `achart-sdk` export `paint_setting` and
+  `dash_setting`. `check_plugin_settings` takes the plugin id, and `achart-abi`, `achart-host`
+  and `achart-palette` add `check_static_for`, `encode_static_for`, `SettingsSchema::decode_for`,
+  `SettingsSchema::check_for`, `Field::check_for`, `check_settings_for`, `check_entry_for`,
+  `resolve_for`, `migrate_for`, `SettingsForm::new_for`, `SettingsForm::plugin`,
+  `Resolved::plugin`, `FormTarget::plugin_id`, `parse_setting_value_for`,
+  `parse_schema_inputs_for`, `parse_add_inputs_for` and `parse_setting_query_for` to validate
+  `{plugin/<plugin>/<token>}` against the owning plugin while refusing unknown, wrong-kind,
+  host-only (`{color.live}`, `{color.paper}`) and other plugins' tokens. All eight native series
+  (`Line`, `Area`, `Baseline`, `Histogram`, `Candles`, `OhlcBars`, `Markers` and `VolumeProfile`)
+  gain colour and line-style settings with token defaults matching their prior drawing.
+
 - **abi:** `Response::Changes` gains an `update_again: bool` field, encoding as the 3-field
   `[1, outputs, rng]` when `false` and as `[1, outputs, rng, true]` when `true` so existing
   ABI version 11 plugins still decode with `update_again = false` (#459). Struct literals and

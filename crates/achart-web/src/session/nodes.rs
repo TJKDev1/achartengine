@@ -295,8 +295,9 @@ impl Session {
             return Err(WebError::UnknownKind(kind.to_owned()));
         };
         let filled = schema.fill_defaults(settings.clone());
+        // Native lite series and indicators do not have plugin-owned theme tokens.
         schema
-            .check(&filled)
+            .check_for(&filled, None)
             .map_err(|invalid| WebError::Settings {
                 kind: kind.to_owned(),
                 invalid,

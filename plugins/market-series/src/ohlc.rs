@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use crate::bars::{Ohlc, bar_shape, bind_bars, merged_bars};
 use achart_series::rows::{Columns, bar_width, input, to_f32};
-use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale};
+use achart_series::{Bound, Drawn, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
 /// How OHLC bars look.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -65,12 +65,12 @@ pub fn ohlc_bars(
 }
 
 /// The OHLC bar series as a [`Series`]: [`ohlc_bars()`] of its one input, in the theme's up and
-/// down colours.
+/// down colours unless overridden by settings.
 ///
-/// Its one setting, `tick_fraction`, is how much of the space between bars the open and close
-/// ticks span together, 0.7 unless set. The axis fits the highs and lows, and the legend shows
-/// the open, high, low and close. Each bar is a hit shape from its high to its low, as wide as
-/// its ticks, naming the last bar it merges.
+/// Its settings are `tick_fraction` (0.7 unless set), `up` (`{color.up}` unless set) and `down`
+/// (`{color.down}` unless set). The axis fits the highs and lows, and the legend shows the open,
+/// high, low and close. Each bar is a hit shape from its high to its low, as wide as its ticks,
+/// naming the last bar it merges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OhlcBars;
 
@@ -78,13 +78,11 @@ impl OhlcBars {
     /// The OHLC bars' settings.
     pub const SETTINGS: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
         "Style",
-        &[StaticField::f64(
-            "tick_fraction",
-            "Tick width",
-            0.7,
-            0.0..=1.0,
-            0.05,
-        )],
+        &[
+            StaticField::f64("tick_fraction", "Tick width", 0.7, 0.0..=1.0, 0.05),
+            StaticField::colour("up", "Up", "{color.up}").primary(),
+            StaticField::colour("down", "Down", "{color.down}").primary(),
+        ],
     )]);
 }
 
@@ -104,6 +102,8 @@ impl Series for OhlcBars {
         frame: &Frame,
     ) -> Result<Drawn, SeriesError> {
         let style = OhlcStyle {
+            up: paint_setting(settings, "up")?,
+            down: paint_setting(settings, "down")?,
             tick_fraction: to_f32(settings.f64("tick_fraction")?),
             ..OhlcStyle::default()
         };

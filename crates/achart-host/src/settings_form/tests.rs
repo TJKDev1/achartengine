@@ -8,8 +8,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{FormEntry, SettingsForm, TargetState, View, check_settings};
-use crate::settings_stack::{Layer, Source, resolve};
+use super::{FormEntry, SettingsForm, TargetState, View, check_settings, check_settings_for};
+use crate::settings_stack::{Layer, Source, resolve, resolve_for};
 
 const MA: StaticSettingsSchema = StaticSettingsSchema::new(&[
     StaticGroup::inputs(
@@ -59,7 +59,7 @@ fn check_settings_gives_back_settings_that_fit() {
 fn check_settings_names_every_setting_that_doesnt_fit() {
     let settings = ma().defaults().with("period", 0_i64).with("line", "wavy");
     let message = "the setting `period` must be from 1 to 500; \
-                   the setting `line` must be `solid`, `dashed` or `dotted`";
+                   the setting `line` must be `solid`, `dashed`, `dotted` or a dash token";
     assert_eq!(
         check_settings(&ma(), &settings.encode().unwrap()),
         Err(NodeError {
@@ -404,4 +404,53 @@ fn an_entry_applies_while_its_when_holds() {
     );
     let form = SettingsForm::new(&schema, &Settings::new().with("bands", true), None);
     assert_eq!(applies(&form), [true, true, true]);
+}
+
+#[test]
+fn check_settings_for_and_form_accept_tokens_for_matching_plugin() {
+    const STYLED: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
+        "Style",
+        &[
+            StaticField::colour("colour", "Colour", "{color.line}"),
+            StaticField::line_style_token("line", "Line", "{dash.series-1}"),
+        ],
+    )]);
+    let schema = STYLED.to_schema();
+    let own = schema
+        .defaults()
+        .with("colour", "{plugin/acme.ma/accent}")
+        .with("line", "{plugin/acme.ma/dash}");
+    let encoded = own.encode().unwrap();
+    assert_eq!(
+        check_settings_for(&schema, &encoded, Some("acme.ma")),
+        Ok(own.clone()),
+        "own plugin tokens fit"
+    );
+    assert!(
+        check_settings_for(&schema, &encoded, Some("other.ma")).is_err(),
+        "another plugin's tokens are refused"
+    );
+    assert!(
+        check_settings(&schema, &encoded).is_err(),
+        "plugin tokens without plugin id are refused"
+    );
+    let form = SettingsForm::new_for(&schema, &own, None, Some("acme.ma"));
+    assert_eq!(form.plugin(), Some("acme.ma"), "form tracks plugin id");
+    assert!(
+        entries(&form).all(|entry| entry.problem.is_none()),
+        "own plugin tokens have no form problem"
+    );
+    let layers = [Layer {
+        name: "Chart",
+        version: 1,
+        values: &encoded,
+    }];
+    let resolved = resolve_for(&schema, &layers, Some("acme.ma"));
+    assert_eq!(resolved.plugin(), Some("acme.ma"), "resolved tracks plugin");
+    let layered = SettingsForm::for_layer(&schema, &resolved, 0, View::Full, None);
+    assert_eq!(layered.plugin(), Some("acme.ma"), "for_layer tracks plugin");
+    assert!(
+        entries(&layered).all(|entry| entry.problem.is_none()),
+        "layered form accepts own plugin tokens"
+    );
 }

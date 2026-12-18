@@ -519,3 +519,96 @@ fn check_plan_rejects_shell_role_in_add_and_any_encode_error_in_set() {
         "set_value_fits_cap rejects non-ValueTooLarge encode errors such as invalid field names"
     );
 }
+
+fn token_plan_fixtures() -> (Vec<PlanPlugin>, Vec<PlanNode>) {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let plugins = vec![
+        PlanPlugin {
+            id: String::from("acme.plug"),
+            name: String::from("Acme"),
+            manifest: manifest_with("acme.plug", vec![]),
+            schema: schema.clone(),
+        },
+        PlanPlugin {
+            id: String::from("other.plug"),
+            name: String::from("Other"),
+            manifest: manifest_with("other.plug", vec![]),
+            schema,
+        },
+    ];
+    let nodes = vec![PlanNode {
+        node: 42,
+        plugin_id: String::from("acme.plug"),
+        name: String::from("Acme (1)"),
+    }];
+    (plugins, nodes)
+}
+
+#[test]
+fn check_plan_accepts_own_plugin_tokens_in_add_and_set_steps() {
+    let (plugins, nodes) = token_plan_fixtures();
+    let env = PlanEnvironment {
+        app_commands: &[],
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let allowed = check_plan(
+        &[
+            add_step("acme.plug", Settings::new(), PanePlace::Price),
+            add_step(
+                "acme.plug",
+                Settings::new()
+                    .with("colour", "{plugin/acme.plug/alt}")
+                    .with("dash", "{plugin/acme.plug/dash2}"),
+                PanePlace::New,
+            ),
+            set_step(42, "colour", Setting::from("{plugin/acme.plug/alt}")),
+            set_step(42, "dash", Setting::from("{plugin/acme.plug/dash2}")),
+        ],
+        &env,
+    );
+    assert_eq!(
+        allowed.runnable_count(),
+        4,
+        "own-plugin defaults, Add edits and Set edits are allowed"
+    );
+}
+
+#[test]
+fn check_plan_rejects_foreign_plugin_tokens_in_add_and_set_steps() {
+    let (plugins, nodes) = token_plan_fixtures();
+    let env = PlanEnvironment {
+        app_commands: &[],
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    assert_rejected(
+        &env,
+        vec![
+            (
+                add_step(
+                    "acme.plug",
+                    Settings::new().with("colour", "{plugin/other.plug/bad}"),
+                    PanePlace::Price,
+                ),
+                StepRejection::InvalidInputs,
+                "Invalid inputs",
+            ),
+            (
+                add_step("other.plug", Settings::new(), PanePlace::Price),
+                StepRejection::InvalidInputs,
+                "Invalid inputs",
+            ),
+            (
+                set_step(42, "colour", Setting::from("{plugin/other.plug/bad}")),
+                StepRejection::InvalidValue,
+                "Invalid value",
+            ),
+            (
+                set_step(42, "dash", Setting::from("{plugin/other.plug/dash}")),
+                StepRejection::InvalidValue,
+                "Invalid value",
+            ),
+        ],
+    );
+}

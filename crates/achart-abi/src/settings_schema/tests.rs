@@ -258,7 +258,7 @@ const BROKEN_FIELDS: &[(&str, StaticField, &str)] = &[
     (
         "a colour default that isn't one",
         StaticField::colour("c", "C", "orange"),
-        "a colour's default must be `#rrggbb` or `#rrggbbaa`",
+        "a colour's default must be a colour or a colour token",
     ),
     (
         "an empty column default",
@@ -540,13 +540,13 @@ const BROKEN_KINDS: [(&str, WriteKind, &str, usize); 15] = [
     (
         "a colour that isn't one",
         |b| str_kind(b, 5, "red"),
-        "a colour's default: `#rrggbb` or `#rrggbbaa`",
+        "a colour's default: a colour or a colour token",
         IN_KIND,
     ),
     (
         "a line style that isn't one",
         |b| str_kind(b, 6, "wavy"),
-        "a line style's default: `solid`, `dashed` or `dotted`",
+        "a line style's default: `solid`, `dashed`, `dotted` or a dash token",
         IN_KIND,
     ),
     (
@@ -680,7 +680,7 @@ fn str_kinds() -> [KindCase; 5] {
         (
             |b| str_kind(b, 6, "dotted"),
             FieldKind::LineStyle {
-                default: LineStyle::Dotted,
+                default: text("dotted"),
             },
             StaticField::line_style("f", "F", LineStyle::Dotted),
         ),
@@ -965,13 +965,10 @@ fn errors_name_the_setting_and_say_what_is_wrong() {
             "must be a number",
         ),
         (Problem::NotAnOption, "must be one of its options"),
-        (
-            Problem::NotAColour,
-            "must be a colour, `#rrggbb` or `#rrggbbaa`",
-        ),
+        (Problem::NotAColour, "must be a colour or a colour token"),
         (
             Problem::NotALineStyle,
-            "must be `solid`, `dashed` or `dotted`",
+            "must be `solid`, `dashed`, `dotted` or a dash token",
         ),
         (Problem::NoColumn, "must name a column"),
     ];

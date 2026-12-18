@@ -172,7 +172,7 @@ pub fn line(node: NodeId, column: &str, chart: ChartId) -> Series {
 /// If the bytes aren't UTF-8.
 pub fn decode(bytes: &[u8]) -> Result<Settings, String> {
     let column = core::str::from_utf8(bytes).map_err(|error| format!("{error}"))?;
-    Ok(Settings::new().with("column", column))
+    Ok(Line::SETTINGS.defaults().with("column", column))
 }
 
 /// Runs a series of kind [`LINE`] as `achart-series`' [`Line`], with settings [`decode`]

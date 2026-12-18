@@ -233,14 +233,31 @@ pub enum ValueProblem {
 /// the schema has, in a group of inputs, and fits it. An entry need not set every field, since
 /// its values go into one layer of the node's settings stack (ADR 0062).
 ///
+/// Plugin tokens `{plugin/<plugin>/<token>}` aren't accepted without a plugin id; use
+/// [`check_entry_for`] when checking entries for a plugin.
+///
 /// # Errors
 ///
 /// [`InvalidEntry`], listing every value that doesn't fit.
 pub fn check_entry(schema: &SettingsSchema, entry: &Entry) -> Result<(), InvalidEntry> {
+    check_entry_for(schema, entry, None)
+}
+
+/// As [`check_entry`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in colour and
+/// line-style fields when `plugin` is `Some`.
+///
+/// # Errors
+///
+/// As [`check_entry`].
+pub fn check_entry_for(
+    schema: &SettingsSchema,
+    entry: &Entry,
+    plugin: Option<&str>,
+) -> Result<(), InvalidEntry> {
     let timeframes = entry.timeframes.iter().map(|timeframe| &timeframe.settings);
     let invalid: Vec<InvalidValue> = core::iter::once(&entry.settings)
         .chain(timeframes)
-        .flat_map(|settings| check_values(schema, settings))
+        .flat_map(|settings| check_values(schema, settings, plugin))
         .collect();
     if invalid.is_empty() {
         Ok(())
@@ -249,7 +266,11 @@ pub fn check_entry(schema: &SettingsSchema, entry: &Entry) -> Result<(), Invalid
     }
 }
 
-fn check_values(schema: &SettingsSchema, settings: &Settings) -> Vec<InvalidValue> {
+fn check_values(
+    schema: &SettingsSchema,
+    settings: &Settings,
+    plugin: Option<&str>,
+) -> Vec<InvalidValue> {
     settings
         .iter()
         .filter_map(|(name, value)| {
@@ -259,7 +280,7 @@ fn check_values(schema: &SettingsSchema, settings: &Settings) -> Vec<InvalidValu
             });
             let problem = match field {
                 None => ValueProblem::Invalid(Problem::Unknown),
-                Some((role, field)) => match (field.check(Some(value)), role) {
+                Some((role, field)) => match (field.check_for(Some(value), plugin), role) {
                     (Err(problem), _) => ValueProblem::Invalid(problem),
                     (Ok(()), GroupRole::Style) => ValueProblem::NotAnInput,
                     (Ok(()), GroupRole::Inputs) => return None,

@@ -354,3 +354,105 @@ fn form_helpers_convert_numbers_and_place_control_maps_indices() {
         "1 -> New"
     );
 }
+
+#[test]
+fn form_accepts_own_plugin_tokens_on_plugin_targets() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let add_own = FormTarget::AddPlugin {
+        plugin_id: String::from("acme.plug"),
+        plugin_name: String::from("Acme"),
+        contained: true,
+        place: PanePlace::Price,
+    };
+    let plan_own = FormTarget::PlanAddStep {
+        step_id: 1,
+        plugin_id: String::from("acme.plug"),
+        plugin_name: String::from("Acme"),
+        place: PanePlace::New,
+    };
+    assert_eq!(add_own.plugin_id(), Some("acme.plug"), "AddPlugin id");
+    assert_eq!(plan_own.plugin_id(), Some("acme.plug"), "PlanAddStep id");
+
+    let initial_own = Settings::new()
+        .with("colour", "{plugin/acme.plug/alt}")
+        .with("dash", "{plugin/acme.plug/dash2}");
+    for target in [add_own.clone(), plan_own] {
+        let mut form = FormState::new(target, schema.clone(), &initial_own);
+        assert_eq!(
+            form.values.get("colour"),
+            Some(&Setting::from("{plugin/acme.plug/alt}")),
+            "initial own colour token kept"
+        );
+        assert_eq!(
+            form.values.get("dash"),
+            Some(&Setting::from("{plugin/acme.plug/dash2}")),
+            "initial own dash token kept"
+        );
+        assert!(form.validate_all(), "own tokens pass validate_all");
+        assert!(
+            form.set_value("colour", Setting::from("{plugin/acme.plug/third}")),
+            "own colour token edit accepted"
+        );
+        assert!(
+            !form.set_value("colour", Setting::from("{plugin/other.plug/bad}")),
+            "foreign colour token edit refused"
+        );
+        assert!(form.refused.contains_key("colour"), "foreign edit recorded");
+        assert!(!form.validate_all(), "refused edit blocks validate_all");
+    }
+
+    let mut default_own = FormState::new(add_own.clone(), schema.clone(), &Settings::new());
+    assert!(
+        default_own.validate_all(),
+        "own-plugin defaults pass validate_all"
+    );
+
+    let foreign_init = Settings::new().with("colour", "{plugin/other.plug/bad}");
+    let form_drop = FormState::new(add_own, schema, &foreign_init);
+    assert_eq!(
+        form_drop.values.get("colour"),
+        Some(&Setting::from("{plugin/acme.plug/accent}")),
+        "foreign initial token falls back to default"
+    );
+}
+
+#[test]
+fn form_refuses_plugin_tokens_for_other_plugins_and_commands() {
+    let schema = crate::test_support::plugin_token_schema("acme.plug");
+    let add_other = FormTarget::AddPlugin {
+        plugin_id: String::from("other.plug"),
+        plugin_name: String::from("Other"),
+        contained: true,
+        place: PanePlace::Price,
+    };
+    let cmd = FormTarget::Command {
+        owner: CommandOwner::Plugin(String::from("acme.plug")),
+        command_id: String::from("acme.run"),
+        command_title: String::from("Run"),
+    };
+    assert_eq!(cmd.plugin_id(), None, "Command has no plugin token scope");
+
+    let initial_own = Settings::new()
+        .with("colour", "{plugin/acme.plug/alt}")
+        .with("dash", "{plugin/acme.plug/dash2}");
+    for target in [add_other, cmd] {
+        let mut form = FormState::new(target, schema.clone(), &initial_own);
+        assert_eq!(
+            form.values.get("colour"),
+            Some(&Setting::from("{plugin/acme.plug/accent}")),
+            "acme initial token rejected for non-owning target"
+        );
+        assert!(
+            !form.validate_all(),
+            "acme default tokens fail validate_all on non-owning target"
+        );
+        assert!(
+            !form.set_value("colour", Setting::from("{plugin/acme.plug/edit}")),
+            "acme colour token edit refused on non-owning target"
+        );
+        assert!(
+            !form.set_value("dash", Setting::from("{plugin/acme.plug/dash2}")),
+            "acme dash token edit refused on non-owning target"
+        );
+    }
+}

@@ -137,9 +137,7 @@ const fn write_kind<const N: usize>(
         StaticFieldKind::Text { default } => write_str_kind(writer, TEXT, default),
         StaticFieldKind::Choice { default, options } => write_choice(writer, default, options),
         StaticFieldKind::Colour { default } => write_str_kind(writer, COLOUR, default),
-        StaticFieldKind::LineStyle { default } => {
-            write_str_kind(writer, LINE_STYLE, default.name());
-        }
+        StaticFieldKind::LineStyle { default } => write_str_kind(writer, LINE_STYLE, default),
         StaticFieldKind::Column { default, types } => write_column(writer, default, types),
     }
 }

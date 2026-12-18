@@ -32,7 +32,7 @@ fn closes(from: i64, values: &[f64]) -> Dataset {
 }
 
 fn settings() -> Vec<u8> {
-    Settings::new().with("column", "close").encode().unwrap()
+    Line::SETTINGS.defaults().encode().unwrap()
 }
 
 fn answer(series: &dyn Series, inputs: &mut SeriesInputs, request: &[u8]) -> Response {

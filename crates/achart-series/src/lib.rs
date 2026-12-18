@@ -29,7 +29,8 @@
 
 extern crate alloc;
 
-use achart_core::settings::SettingError;
+use achart_core::settings::{SettingError, Settings};
+use achart_draw::{Dash, Paint};
 use achart_view::{LinearScale, LogScale, YScale};
 use alloc::string::String;
 use core::fmt;
@@ -46,6 +47,30 @@ pub use baseline::{Baseline, BaselineStyle, baseline};
 pub use histogram::{Histogram, HistogramColors, HistogramStyle, histogram};
 pub use line::{Line, line};
 pub use series::{Bound, Drawn, LegendValue, RowShape, Series, Unfit};
+
+/// Reads the colour setting called `name` as a [`Paint`]: `#rrggbb`, `#rrggbbaa`, CSS
+/// `oklch(...)`, or a non-host-only engine colour token such as `"{color.series-2}"` (ADR 0062).
+///
+/// # Errors
+///
+/// If `name` isn't set, isn't a `str`, or isn't a colour or an engine colour token.
+pub fn paint_setting(settings: &Settings, name: &str) -> Result<Paint, SettingError> {
+    let value = settings.str(name)?;
+    Paint::from_setting(value)
+        .ok_or_else(|| SettingError::invalid(name, "a colour or a colour token"))
+}
+
+/// Reads the line-style setting called `name` as a [`Dash`]: `"solid"`, `"dashed"`, `"dotted"`,
+/// or an engine dash token such as `"{dash.series-2}"` (ADR 0062).
+///
+/// # Errors
+///
+/// If `name` isn't set, isn't a `str`, or isn't a line style or an engine dash token.
+pub fn dash_setting(settings: &Settings, name: &str) -> Result<Dash, SettingError> {
+    let value = settings.str(name)?;
+    Dash::from_setting(value)
+        .ok_or_else(|| SettingError::invalid(name, "a line style or a dash token"))
+}
 
 /// A scale that maps a value to a pixel position, such as a price to a y position.
 pub trait ValueScale {
@@ -117,10 +142,88 @@ mod test_support;
 
 #[cfg(test)]
 mod tests {
-    use super::{SeriesError, ValueScale};
+    use super::{SeriesError, ValueScale, dash_setting, paint_setting};
     use achart_core::Settings;
+    use achart_draw::theme::{ColorToken, DashToken};
+    use achart_draw::{Color, Dash, Paint};
     use achart_view::{LinearScale, LogScale, Span};
     use alloc::string::{String, ToString};
+
+    #[test]
+    fn paint_setting_reads_literals_and_tokens() {
+        let settings = Settings::new()
+            .with("hex", "#3366ff")
+            .with("oklch", "oklch(0 0 0)")
+            .with("tok", "{color.series-2}")
+            .with("host", "{color.live}")
+            .with("num", 1_i64);
+        assert_eq!(
+            paint_setting(&settings, "hex"),
+            Ok(Paint::Color(Color::rgb(0x33, 0x66, 0xff))),
+            "hex paint"
+        );
+        assert_eq!(
+            paint_setting(&settings, "oklch"),
+            Ok(Paint::Color(Color::rgb(0, 0, 0))),
+            "oklch paint"
+        );
+        assert_eq!(
+            paint_setting(&settings, "tok"),
+            Ok(Paint::Token(ColorToken::Series2)),
+            "token paint"
+        );
+        assert_eq!(
+            paint_setting(&settings, "missing").unwrap_err().to_string(),
+            "the setting `missing` is missing",
+            "missing paint"
+        );
+        assert_eq!(
+            paint_setting(&settings, "num").unwrap_err().to_string(),
+            "the setting `num` must be a str",
+            "wrong type paint"
+        );
+        assert_eq!(
+            paint_setting(&settings, "host").unwrap_err().to_string(),
+            "the setting `host` must be a colour or a colour token",
+            "host-only token refused"
+        );
+    }
+
+    #[test]
+    fn dash_setting_reads_line_styles_and_tokens() {
+        let settings = Settings::new()
+            .with("solid", "solid")
+            .with("dashed", "dashed")
+            .with("dotted", "dotted")
+            .with("dash_tok", "{dash.series-3}")
+            .with("bad_dash", "{color.line}");
+        assert_eq!(dash_setting(&settings, "solid"), Ok(Dash::SOLID), "solid");
+        assert_eq!(
+            dash_setting(&settings, "dashed"),
+            Ok(Dash::DASHED),
+            "dashed"
+        );
+        assert_eq!(
+            dash_setting(&settings, "dotted"),
+            Ok(Dash::DOTTED),
+            "dotted"
+        );
+        assert_eq!(
+            dash_setting(&settings, "dash_tok"),
+            Ok(Dash::Token(DashToken::Series3)),
+            "dash token"
+        );
+        assert_eq!(
+            dash_setting(&settings, "missing").unwrap_err().to_string(),
+            "the setting `missing` is missing",
+            "missing dash"
+        );
+        assert_eq!(
+            dash_setting(&settings, "bad_dash").unwrap_err().to_string(),
+            "the setting `bad_dash` must be a line style or a dash token",
+            "colour token refused in dash"
+        );
+    }
 
     #[test]
     fn errors_explain_themselves() {

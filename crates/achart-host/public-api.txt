@@ -1499,6 +1499,7 @@ pub achart_host::Resolved::warnings: alloc::vec::Vec<achart_host::Warning>
 impl achart_host::Resolved
 pub fn achart_host::Resolved::layer(&self, usize) -> core::option::Option<&achart_host::ReadLayer>
 pub fn achart_host::Resolved::layers(&self) -> &[achart_host::ReadLayer]
+pub fn achart_host::Resolved::plugin(&self) -> core::option::Option<&str>
 pub fn achart_host::Resolved::setters(&self, &str) -> &[usize]
 pub fn achart_host::Resolved::source(&self, &str) -> achart_host::Source
 impl core::clone::Clone for achart_host::Resolved
@@ -1562,6 +1563,8 @@ pub achart_host::SettingsForm::unknown: alloc::vec::Vec<alloc::string::String>
 impl<'a> achart_host::SettingsForm<'a>
 pub fn achart_host::SettingsForm<'a>::for_layer(&'a achart_abi::settings_schema::SettingsSchema, &achart_host::Resolved, usize, achart_host::View, core::option::Option<&'a achart_core::schema::Schema>) -> Self
 pub fn achart_host::SettingsForm<'a>::new(&'a achart_abi::settings_schema::SettingsSchema, &achart_core::settings::Settings, core::option::Option<&'a achart_core::schema::Schema>) -> Self
+pub fn achart_host::SettingsForm<'a>::new_for(&'a achart_abi::settings_schema::SettingsSchema, &achart_core::settings::Settings, core::option::Option<&'a achart_core::schema::Schema>, core::option::Option<&str>) -> Self
+pub fn achart_host::SettingsForm<'a>::plugin(&self) -> core::option::Option<&str>
 impl<'a> core::clone::Clone for achart_host::SettingsForm<'a>
 pub fn achart_host::SettingsForm<'a>::clone(&self) -> Self
 impl<'a> core::cmp::PartialEq for achart_host::SettingsForm<'a>
@@ -1868,15 +1871,19 @@ impl<B: achart_host::StorageBackend> achart_host::StorageBackend for achart_host
 pub fn achart_host::PaletteStorage<B>::clear(&mut self, &str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_host::PaletteStorage<B>::start(&mut self, &str, achart_host::StorageCall)
 pub fn achart_host::check_entry(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry) -> core::result::Result<(), achart_host::InvalidEntry>
+pub fn achart_host::check_entry_for(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry, core::option::Option<&str>) -> core::result::Result<(), achart_host::InvalidEntry>
 pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema, &[u8]) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
+pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSchema, &[u8], core::option::Option<&str>) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::copy_in(&mut dyn achart_host::Plugin, &[u8]) -> core::result::Result<achart_host::Region, achart_host::PluginError>
 pub fn achart_host::copy_out(&mut dyn achart_host::Plugin, achart_host::Region) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub fn achart_host::migrate(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings) -> achart_host::Migration
+pub fn achart_host::migrate_for(&achart_abi::settings_schema::SettingsSchema, u32, achart_core::settings::Settings, core::option::Option<&str>) -> achart_host::Migration
 pub fn achart_host::read_commands(&[u8]) -> core::result::Result<achart_abi::commands::Commands, achart_host::PluginError>
 pub fn achart_host::read_manifest(&[u8]) -> core::result::Result<achart_abi::manifest::Manifest, achart_host::PluginError>
 pub fn achart_host::read_services(&[u8]) -> core::result::Result<achart_abi::services::Services, achart_host::PluginError>
 pub fn achart_host::read_settings_schema(&[u8]) -> core::result::Result<core::option::Option<achart_abi::settings_schema::SettingsSchema>, achart_host::PluginError>
 pub fn achart_host::reload(&mut achart_core::graph::Graph, &str, &str, &mut dyn achart_core::description::NodeFactory) -> core::result::Result<alloc::vec::Vec<achart_core::graph::NodeId>, achart_host::ReloadError>
 pub fn achart_host::resolve(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>]) -> achart_host::Resolved
+pub fn achart_host::resolve_for(&achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>], core::option::Option<&str>) -> achart_host::Resolved
 pub fn achart_host::with_section(&[u8], &str, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, achart_host::PluginError>
 pub type achart_host::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>

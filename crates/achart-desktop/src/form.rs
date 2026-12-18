@@ -10,12 +10,12 @@
 use std::collections::BTreeMap;
 
 use achart_abi::panel::{Cursor, TextArea};
-use achart_abi::settings_schema::{FieldKind, Importance, LineStyle, Problem, colour_rgba};
+use achart_abi::settings_schema::{FieldKind, Importance, LineStyle, Problem};
 use achart_core::Setting;
 use achart_draw::input::{Input, Key as KeyName, KeyState, NamedKey, TextEvent};
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Color, Command, Paint, Point, Rect};
+use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
     Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, Key,
@@ -355,7 +355,7 @@ impl SettingsScreen {
     fn set(&mut self, form: &SettingsForm<'_>, field: String, value: Setting) -> Option<FormEdit> {
         let entry = entries(form).find(|entry| entry.field.name == field)?;
         self.kept.drafts.remove(&field);
-        if let Err(problem) = entry.field.check(Some(&value)) {
+        if let Err(problem) = entry.field.check_for(Some(&value), form.plugin()) {
             self.kept.refused.insert(field, problem);
             return None;
         }
@@ -377,7 +377,7 @@ impl SettingsScreen {
         let draft = self.kept.drafts.get(field)?;
         let entry = entries(form).find(|entry| entry.field.name == field)?;
         let value = Setting::Str(draft.trim().to_owned());
-        if let Err(problem) = entry.field.check(Some(&value)) {
+        if let Err(problem) = entry.field.check_for(Some(&value), form.plugin()) {
             self.kept.refused.insert(field.to_owned(), problem);
             return None;
         }
@@ -767,14 +767,12 @@ fn text_field<'f>(
     })
 }
 
-/// A colour's swatch, which asks for a picker, beside a text field for its hex digits.
+/// A colour's swatch, which asks for a picker, beside a text field for its colour value.
 fn colour<'f>(entry: &'f FormEntry<'_>, kept: &'f Kept, enabled: bool) -> Widget<'f, Message<'f>> {
     let name = entry.field.name.as_str();
     let faint = Paint::Token(ColorToken::TextFaint);
     let paint = match &entry.value {
-        Setting::Str(value) => {
-            colour_rgba(value).map_or(faint, |[r, g, b, a]| Paint::Color(Color { r, g, b, a }))
-        }
+        Setting::Str(value) => Paint::from_setting(value).unwrap_or(faint),
         Setting::Bool(_) | Setting::Int(_) | Setting::F64(_) => faint,
     };
     let swatch = Widget::Swatch(Swatch {

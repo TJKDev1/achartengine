@@ -55,6 +55,11 @@ fn getters_name_the_setting_that_is_missing_or_of_another_type() {
     for (result, expected) in cases {
         assert_eq!(result.map_err(message), Err(expected.into()));
     }
+    assert_eq!(
+        SettingError::invalid("color", "a colour or a colour token").to_string(),
+        "the setting `color` must be a colour or a colour token",
+        "invalid setting value error"
+    );
 }
 
 #[test]
@@ -140,6 +145,7 @@ fn a_declared_schema_gives_every_fields_default() {
                 StaticField::text("title", "Title", "SMA"),
                 StaticField::colour("color", "Colour", "#2962ff"),
                 StaticField::line_style("style", "Style", LineStyle::Dashed),
+                StaticField::line_style_token("dash", "Dash", "{dash.series-2}"),
             ],
         ),
     ]);
@@ -151,7 +157,8 @@ fn a_declared_schema_gives_every_fields_default() {
         .with("filled", true)
         .with("title", "SMA")
         .with("color", "#2962ff")
-        .with("style", "dashed");
+        .with("style", "dashed")
+        .with("dash", "{dash.series-2}");
     assert_eq!(SCHEMA.defaults(), expected);
 }
 
@@ -277,9 +284,7 @@ fn static_value_converts_to_setting_and_kind_reports_str_fields() {
             options: &[],
         },
         StaticFieldKind::Colour { default: "#000000" },
-        StaticFieldKind::LineStyle {
-            default: LineStyle::Solid,
-        },
+        StaticFieldKind::LineStyle { default: "solid" },
         StaticFieldKind::Column {
             default: "close",
             types: &[],

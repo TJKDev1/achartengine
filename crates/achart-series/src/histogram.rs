@@ -2,7 +2,7 @@
 //! from 0 or a MACD histogram around 0.
 
 use achart_core::settings::{
-    Settings, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema,
+    Settings, StaticChoice, StaticField, StaticGroup, StaticSettingsSchema, StaticValue,
 };
 use achart_core::{ColumnType, Dataset};
 use achart_draw::theme::ColorToken;
@@ -15,7 +15,7 @@ use crate::area::BASE;
 use crate::rows::{
     Columns, F64Column, bar_width, f64_column, fit, input, time_key, time_keyed, to_f32,
 };
-use crate::{Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale};
+use crate::{Bound, Drawn, LegendValue, RowShape, Series, SeriesError, ValueScale, paint_setting};
 
 /// How a histogram looks.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,12 +99,16 @@ pub fn histogram(
 /// # Settings
 ///
 /// - `column`: the column, `volume` unless set.
-/// - `colors`: `one` for every bar in [`ColorToken::Neutral`], `by-sign` for [`ColorToken::Up`]
-///   at or above the base and [`ColorToken::Down`] under it, or `by-bar` for
-///   [`ColorToken::VolumeUp`] and [`ColorToken::VolumeDown`] by whether the row closes at or
-///   above its open, which reads the `open` and `close` columns too. `one` unless set.
+/// - `colors`: `one` for every bar in `color`, `by-sign` for `above` at or above the base and
+///   `below` under it, or `by-bar` for `up` and `down` by whether the row closes at or above
+///   its open, which reads the `open` and `close` columns too. `one` unless set.
 /// - `base`: the value bars start from, 0 unless set.
 /// - `bar_fraction`: how much of the space between bars a bar fills, 0.7 unless set.
+/// - `color`: the bar colour when `colors` is `one`, `{color.neutral}` unless set.
+/// - `above` and `below`: the colours when `colors` is `by-sign`, `{color.up}` and `{color.down}`
+///   unless set.
+/// - `up` and `down`: the colours when `colors` is `by-bar`, `{color.volume-up}` and
+///   `{color.volume-down}` unless set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Histogram;
 
@@ -124,6 +128,17 @@ impl Histogram {
             &[
                 BASE,
                 StaticField::f64("bar_fraction", "Bar width", 0.7, 0.0..=1.0, 0.05),
+                StaticField::colour("color", "Colour", "{color.neutral}")
+                    .primary()
+                    .with_when("colors", &[StaticValue::Str("one")]),
+                StaticField::colour("above", "Above", "{color.up}")
+                    .with_when("colors", &[StaticValue::Str("by-sign")]),
+                StaticField::colour("below", "Below", "{color.down}")
+                    .with_when("colors", &[StaticValue::Str("by-sign")]),
+                StaticField::colour("up", "Up", "{color.volume-up}")
+                    .with_when("colors", &[StaticValue::Str("by-bar")]),
+                StaticField::colour("down", "Down", "{color.volume-down}")
+                    .with_when("colors", &[StaticValue::Str("by-bar")]),
             ],
         ),
     ]);
@@ -201,15 +216,15 @@ impl Series for Histogram {
 fn histogram_style(settings: &Settings) -> Result<HistogramStyle, SeriesError> {
     let colors = match settings.str("colors")? {
         "by-sign" => HistogramColors::BySign {
-            above: ColorToken::Up.into(),
-            below: ColorToken::Down.into(),
+            above: paint_setting(settings, "above")?,
+            below: paint_setting(settings, "below")?,
         },
         "by-bar" => HistogramColors::ByBar {
-            up: ColorToken::VolumeUp.into(),
-            down: ColorToken::VolumeDown.into(),
+            up: paint_setting(settings, "up")?,
+            down: paint_setting(settings, "down")?,
         },
         // `one`, and a value the schema doesn't list, which the host refuses before a draw.
-        _ => HistogramColors::One(ColorToken::Neutral.into()),
+        _ => HistogramColors::One(paint_setting(settings, "color")?),
     };
     Ok(HistogramStyle {
         colors,

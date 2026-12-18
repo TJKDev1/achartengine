@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 
 mod migrate;
 
-pub use migrate::{DropReason, Dropped, Migration, migrate};
+pub use migrate::{DropReason, Dropped, Migration, migrate, migrate_for};
 
 /// The most bytes a layer's values may take. A larger layer isn't decoded, and resolves as if it
 /// weren't there.
@@ -47,6 +47,8 @@ pub struct Resolved {
     /// The layers holding a value that fits each field, topmost first. A field no layer sets
     /// isn't here.
     setters: BTreeMap<String, Vec<usize>>,
+    /// The plugin id whose own tokens `{plugin/<plugin>/<token>}` were accepted, if any.
+    plugin: Option<String>,
 }
 
 /// Where a resolved value came from.
@@ -146,6 +148,12 @@ impl Resolved {
     pub fn layers(&self) -> &[ReadLayer] {
         &self.layers
     }
+
+    /// The plugin id whose own tokens `{plugin/<plugin>/<token>}` were accepted, if any.
+    #[must_use]
+    pub fn plugin(&self) -> Option<&str> {
+        self.plugin.as_deref()
+    }
 }
 
 /// Resolves `schema`'s settings from its defaults and `layers`, ordered from the bottom.
@@ -154,13 +162,27 @@ impl Resolved {
 /// fills it if none does. A layer from an older settings version is migrated first
 /// ([`migrate`]); one from a newer version, or one whose bytes are too large or don't decode,
 /// isn't applied. Each value skipped or dropped is a warning.
+///
+/// Plugin tokens `{plugin/<plugin>/<token>}` aren't accepted without a plugin id; use
+/// [`resolve_for`] when resolving layers for a plugin.
 #[must_use]
 pub fn resolve(schema: &SettingsSchema, layers: &[Layer<'_>]) -> Resolved {
+    resolve_for(schema, layers, None)
+}
+
+/// As [`resolve`], accepting `plugin`'s own tokens `{plugin/<plugin>/<token>}` in colour and
+/// line-style fields when `plugin` is `Some`.
+#[must_use]
+pub fn resolve_for(
+    schema: &SettingsSchema,
+    layers: &[Layer<'_>],
+    plugin: Option<&str>,
+) -> Resolved {
     let mut warnings = Vec::new();
     let read: Vec<ReadLayer> = layers
         .iter()
         .enumerate()
-        .map(|(index, layer)| read_layer(schema, index, layer, &mut warnings))
+        .map(|(index, layer)| read_layer(schema, index, layer, plugin, &mut warnings))
         .collect();
     let mut setters = BTreeMap::new();
     let settings = schema.fields().fold(Settings::new(), |settings, field| {
@@ -171,7 +193,7 @@ pub fn resolve(schema: &SettingsSchema, layers: &[Layer<'_>]) -> Resolved {
             .filter(|(_, layer)| {
                 applied(layer)
                     .and_then(|values| values.get(&field.name))
-                    .is_some_and(|value| field.check(Some(value)).is_ok())
+                    .is_some_and(|value| field.check_for(Some(value), plugin).is_ok())
             })
             .map(|(index, _)| index)
             .collect();
@@ -192,6 +214,7 @@ pub fn resolve(schema: &SettingsSchema, layers: &[Layer<'_>]) -> Resolved {
         warnings,
         layers: read,
         setters,
+        plugin: plugin.map(String::from),
     }
 }
 
@@ -208,6 +231,7 @@ fn read_layer(
     schema: &SettingsSchema,
     index: usize,
     layer: &Layer<'_>,
+    plugin: Option<&str>,
     warnings: &mut Vec<Warning>,
 ) -> ReadLayer {
     let mut warn = |kind| warnings.push(Warning { layer: index, kind });
@@ -216,7 +240,7 @@ fn read_layer(
             warn(kind);
             LayerValues::Unreadable
         }
-        Ok(decoded) => match migrate(schema, layer.version, decoded) {
+        Ok(decoded) => match migrate_for(schema, layer.version, decoded, plugin) {
             Migration::Newer => {
                 warn(WarningKind::Newer(layer.version));
                 LayerValues::Newer(layer.version)
@@ -225,7 +249,7 @@ fn read_layer(
                 for dropped in dropped {
                     warn(WarningKind::Dropped(dropped));
                 }
-                skipped(schema, &values).for_each(&mut warn);
+                skipped(schema, &values, plugin).for_each(&mut warn);
                 LayerValues::Applied(values)
             }
         },
@@ -249,10 +273,11 @@ fn decode(bytes: &[u8]) -> Result<Settings, WarningKind> {
 fn skipped<'a>(
     schema: &'a SettingsSchema,
     values: &'a Settings,
+    plugin: Option<&'a str>,
 ) -> impl Iterator<Item = WarningKind> + 'a {
-    let unfit = schema.fields().filter_map(|field| {
+    let unfit = schema.fields().filter_map(move |field| {
         let value: &Setting = values.get(&field.name)?;
-        let problem = field.check(Some(value)).err()?;
+        let problem = field.check_for(Some(value), plugin).err()?;
         Some(WarningKind::DoesNotFit {
             field: field.name.clone(),
             problem,

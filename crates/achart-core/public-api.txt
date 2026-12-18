@@ -169,7 +169,7 @@ pub achart_core::settings::StaticFieldKind::Int::max: i64
 pub achart_core::settings::StaticFieldKind::Int::min: i64
 pub achart_core::settings::StaticFieldKind::Int::step: u64
 pub achart_core::settings::StaticFieldKind::LineStyle
-pub achart_core::settings::StaticFieldKind::LineStyle::default: achart_core::settings::LineStyle
+pub achart_core::settings::StaticFieldKind::LineStyle::default: &'static str
 pub achart_core::settings::StaticFieldKind::Text
 pub achart_core::settings::StaticFieldKind::Text::default: &'static str
 impl achart_core::settings::StaticFieldKind
@@ -270,6 +270,8 @@ impl core::marker::UnsafeUnpin for achart_core::settings::StaticValue
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticValue
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticValue
 pub struct achart_core::settings::SettingError
+impl achart_core::settings::SettingError
+pub fn achart_core::settings::SettingError::invalid(&str, &str) -> Self
 impl core::clone::Clone for achart_core::settings::SettingError
 pub fn achart_core::settings::SettingError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::settings::SettingError
@@ -382,6 +384,7 @@ pub const fn achart_core::settings::StaticField::column(&'static str, &'static s
 pub const fn achart_core::settings::StaticField::f64(&'static str, &'static str, f64, core::ops::range::RangeInclusive<f64>, f64) -> Self
 pub const fn achart_core::settings::StaticField::int(&'static str, &'static str, i64, core::ops::range::RangeInclusive<i64>, u64) -> Self
 pub const fn achart_core::settings::StaticField::line_style(&'static str, &'static str, achart_core::settings::LineStyle) -> Self
+pub const fn achart_core::settings::StaticField::line_style_token(&'static str, &'static str, &'static str) -> Self
 pub const fn achart_core::settings::StaticField::local(self) -> Self
 pub const fn achart_core::settings::StaticField::not_local(self) -> Self
 pub const fn achart_core::settings::StaticField::primary(self) -> Self
@@ -2671,6 +2674,8 @@ impl core::marker::UnsafeUnpin for achart_core::SeriesId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::SeriesId
 impl core::panic::unwind_safe::UnwindSafe for achart_core::SeriesId
 pub struct achart_core::SettingError
+impl achart_core::settings::SettingError
+pub fn achart_core::settings::SettingError::invalid(&str, &str) -> Self
 impl core::clone::Clone for achart_core::settings::SettingError
 pub fn achart_core::settings::SettingError::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::settings::SettingError
