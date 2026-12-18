@@ -51,8 +51,6 @@ what = "A crosshair move over the standard chart, at 1,000,000 rows"
 milliseconds = 4.0
 checked_by = "benchmark"
 benchmarks = ["crosshair/1000000"]
-# Missed while each move refits every axis over every row in view.
-missed = 453
 
 [[budget]]
 what = "A crosshair move over a 2 by 2 layout of linked standard charts, 1,000 rows each"

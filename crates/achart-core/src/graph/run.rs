@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use super::wiring::{self, Edge};
-use super::{NodeError, NodeId, Ports, RunError};
+use super::{NodeError, NodeId, OutputSlot, Ports, RunError};
 use crate::change::Change;
 use crate::column::{ColumnValues, Timestamp};
 use crate::dataset::Dataset;
@@ -249,14 +249,18 @@ impl Failure {
 pub(super) fn input_datasets<'a>(
     ports: &'a [Ports],
     node: NodeId,
-    outputs: &'a [Vec<Option<Dataset>>],
+    outputs: &'a [Vec<Option<OutputSlot>>],
 ) -> Option<Vec<&'a Dataset>> {
     let sources = &ports.get(node.0)?.sources;
     let mut datasets = Vec::with_capacity(sources.len());
     for source in sources {
         let source = (*source)?;
         let from = source.from;
-        let dataset = outputs.get(from.node.0)?.get(from.port)?.as_ref();
+        let dataset = outputs
+            .get(from.node.0)?
+            .get(from.port)?
+            .as_ref()
+            .map(|slot| &slot.dataset);
         let resolved = match source.edge {
             Edge::Forward => dataset?,
             Edge::Feedback => dataset.or_else(|| wiring::empty_output(ports, from))?,

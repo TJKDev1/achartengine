@@ -646,3 +646,90 @@ fn a_series_bound_to_another_output_of_the_same_schema_draws_it() {
     assert_ne!(after, before, "drawn from the other output's rows");
     assert_eq!(after.shapes.len(), 2, "three rows, two segments");
 }
+
+#[test]
+fn separate_instances_never_share_versions_and_bound_with_version_requires_fit() {
+    let (mut first_graph, first_chart, first_id) = one_line();
+    let (mut second_graph, second_chart, second_id) = one_line();
+    let mut first = SeriesInstances::new();
+    let mut second = SeriesInstances::new();
+    first.before_frame(&mut first_graph, &mut Kinds, &[first_chart]);
+    second.before_frame(&mut second_graph, &mut Kinds, &[second_chart]);
+    assert_ne!(
+        first.version(first_id),
+        second.version(second_id),
+        "two SeriesInstances must not hand out colliding versions"
+    );
+    let (bound, version) = first.bound_with_version(first_id).unwrap();
+    assert_eq!(bound, first.bound(first_id).unwrap(), "same Bound");
+    assert_eq!(Some(version), first.version(first_id), "same version");
+    assert_eq!(
+        first.bound_with_version(SeriesId(99)),
+        None,
+        "unknown series is not bound"
+    );
+
+    let mut unfit = first_graph.series(first_id).unwrap().clone();
+    unfit.settings = b"missing_column".to_vec();
+    first_graph.set_series(first_id, unfit).unwrap();
+    first.before_frame(&mut first_graph, &mut Kinds, &[first_chart]);
+    assert_eq!(
+        first.bound_with_version(first_id),
+        None,
+        "unfit series returns None"
+    );
+}
+
+#[test]
+fn series_version_debug_is_opaque_and_chart_view_debug_is_deterministic() {
+    let (mut first_graph, first_chart, first_id) = one_line();
+    let (mut second_graph, second_chart, second_id) = one_line();
+    let mut first_series = SeriesInstances::new();
+    let mut second_series = SeriesInstances::new();
+    first_series.before_frame(&mut first_graph, &mut Kinds, &[first_chart]);
+    second_series.before_frame(&mut second_graph, &mut Kinds, &[second_chart]);
+    let first_version = first_series.version(first_id).unwrap();
+    let second_version = second_series.version(second_id).unwrap();
+    assert_ne!(first_version, second_version);
+    assert_eq!(alloc::format!("{first_version:?}"), "SeriesVersion(..)");
+    assert_eq!(alloc::format!("{second_version:?}"), "SeriesVersion(..)");
+
+    let chart_state = achart_view::Chart {
+        viewport: None,
+        panes: achart_view::PaneLayout::default(),
+        link: None,
+    };
+    let size = crate::Size::new(280, 120);
+    let mut first_view = crate::ChartView::new();
+    let mut second_view = crate::ChartView::new();
+    first_view
+        .draw(
+            &first_graph,
+            &mut first_series,
+            (first_chart, &chart_state),
+            size,
+        )
+        .unwrap();
+    second_view
+        .draw(
+            &second_graph,
+            &mut second_series,
+            (second_chart, &chart_state),
+            size,
+        )
+        .unwrap();
+    let first_debug = alloc::format!("{first_view:?}");
+    let second_debug = alloc::format!("{second_view:?}");
+    assert!(
+        first_debug.contains("SeriesVersion(..)"),
+        "kept series versions use opaque Debug: {first_debug}"
+    );
+    assert!(
+        first_debug.contains("OutputVersion(..)"),
+        "kept output versions use opaque Debug: {first_debug}"
+    );
+    assert_eq!(
+        first_debug, second_debug,
+        "ChartView Debug must not expose process-wide version counters"
+    );
+}

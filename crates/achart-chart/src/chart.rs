@@ -1,7 +1,7 @@
 //! A chart of the graph's series in its panes, which the user pans, zooms and reads with a
 //! crosshair (ADR 0065).
 
-use achart_core::{ChartId, Dataset, Graph, Series, SeriesId, Timestamp};
+use achart_core::{ChartId, Dataset, Graph, OutputVersion, Series, SeriesId, Timestamp};
 use achart_draw::input::{
     Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TouchEvent,
     WheelDelta, WheelEvent,
@@ -12,16 +12,16 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisId, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, Locale, NumberFormat, Pane,
-    PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions, Snap, Span, Target, Tick,
-    Viewport, XScale, YScale, ZoneOffsets, hit_test,
+    Area, AxisId, AxisScale, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, LinearScale, Locale,
+    LogScale, NumberFormat, Pane, PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions,
+    Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange, YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::mem;
 
-use crate::series::SeriesInstances;
+use crate::series::{SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
 
@@ -94,8 +94,10 @@ const DIVIDER_STROKE: Stroke = Stroke {
 /// Each pane draws its series in the graph's order, each in a clip to the pane, then the axes'
 /// labels, the crosshair and each pane's legend. A series is drawn again only when its frame,
 /// rows or settings changed; otherwise the chart draws its last list, kept for each placement.
-/// So the crosshair, a locale or a zone change redraws the labels and calls no series, and the
-/// pointer hit-tests the shapes of the last lists.
+/// Auto-scaled axes also keep their fitted value spans across frames while the viewport, axis
+/// scale, placed series and input datasets stay unchanged. So the crosshair, a locale or a zone
+/// change redraws the labels and calls no series or axis refit, and the pointer hit-tests the
+/// shapes of the last lists.
 ///
 /// The crosshair follows the pointer, snapped to the nearest row of the main input of the
 /// series the app [picks](Self::snap_to), the first series of the top pane unless it picks
@@ -126,6 +128,12 @@ pub struct ChartView {
     followed: Option<Timestamp>,
     /// The last draw of each placement, in draw order.
     kept: Vec<Kept>,
+    /// Fitted value spans of auto-scaled axes from the last frame, reused while the viewport,
+    /// axis scale, placed series, bound fits and input datasets stay unchanged.
+    axis_fits: Vec<KeptAxisFit>,
+    /// How many auto-scaled axes ran `YAxis::y_span` on this view, for cache hit tests.
+    #[cfg(test)]
+    axis_fits_computed: usize,
     /// What the pointer is over, from the shapes of the last draw.
     hovered: Option<Hit>,
     /// The y-axis widths measured on the last measured draw, so input and hit-testing line up
@@ -159,10 +167,130 @@ struct Placed {
 struct Kept {
     placement: Placed,
     /// The series' version at the draw: it changes with its settings, outputs and rows.
-    version: u64,
+    version: SeriesVersion,
     frame: Frame,
     /// What it drew, or `None` if the Draw failed.
     drawn: Option<Drawn>,
+}
+
+/// One bound series recorded in a [`KeptAxisFit`]: its id, its version at fit time, and how many
+/// input ports it contributed to `KeptAxisFit::inputs`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FittedSeries {
+    id: SeriesId,
+    version: SeriesVersion,
+    inputs: usize,
+}
+
+/// Fitted value span of one auto-scaled axis from the last frame, and what it was fitted from.
+#[derive(Clone, Debug)]
+struct KeptAxisFit {
+    pane: PaneId,
+    axis: AxisId,
+    scale: AxisScale,
+    start: Timestamp,
+    end: Timestamp,
+    /// Each bound series on the axis, in draw order.
+    series: Vec<FittedSeries>,
+    /// Output dataset versions of every bound series' inputs, flattened in `series` order.
+    inputs: Vec<Option<OutputVersion>>,
+    span: Option<Span>,
+}
+
+impl KeptAxisFit {
+    /// Fits auto-scaled `axis` in `pane` over `viewport`.
+    fn fit(reading: Reading<'_>, pane: PaneId, axis: &YAxis, viewport: &Viewport) -> Self {
+        let mut kept = Self {
+            pane,
+            axis: axis.id,
+            scale: AxisScale::Linear,
+            start: Timestamp(0),
+            end: Timestamp(0),
+            series: Vec::new(),
+            inputs: Vec::new(),
+            span: None,
+        };
+        kept.refit(reading, axis, viewport);
+        kept
+    }
+
+    /// Whether this entry belongs to `axis` of `pane`.
+    fn is_axis(&self, pane: PaneId, axis: AxisId) -> bool {
+        self.pane == pane && self.axis == axis
+    }
+
+    /// Refits auto-scaled `axis` over `viewport`, reusing `self`'s buffers across frames.
+    fn refit(&mut self, reading: Reading<'_>, axis: &YAxis, viewport: &Viewport) {
+        let Reading {
+            graph,
+            series,
+            chart,
+        } = reading;
+        self.scale = axis.scale;
+        self.start = viewport.start();
+        self.end = viewport.end();
+        self.series.clear();
+        self.inputs.clear();
+        let mut placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = Vec::new();
+        for (id, on, item) in graph.series_in_pane(chart, self.pane) {
+            if on == self.axis
+                && let Some((bound, version)) = series.bound_with_version(id)
+            {
+                self.series.push(FittedSeries {
+                    id,
+                    version,
+                    inputs: item.inputs.len(),
+                });
+                let mut datasets = Vec::with_capacity(item.inputs.len());
+                for &port in &item.inputs {
+                    self.inputs.push(graph.output_version(port));
+                    datasets.push(graph.output(port));
+                }
+                placed.push((bound, datasets));
+            }
+        }
+        let mut fits: Vec<SeriesFit<'_>> = Vec::with_capacity(placed.len());
+        for (bound, inputs) in &placed {
+            fits.push(SeriesFit {
+                fit: &bound.fit,
+                inputs,
+            });
+        }
+        self.span = axis.y_span(viewport, &fits);
+    }
+
+    /// Whether this kept span was fitted from the same axis scale, viewport range, bound series
+    /// versions and input dataset versions.
+    fn matches(&self, reading: Reading<'_>, axis: &YAxis, viewport: &Viewport) -> bool {
+        if self.scale != axis.scale || self.start != viewport.start() || self.end != viewport.end()
+        {
+            return false;
+        }
+        let mut expected_series = self.series.iter();
+        let mut expected_inputs = self.inputs.iter();
+        for (id, on, item) in reading.graph.series_in_pane(reading.chart, self.pane) {
+            if on != self.axis {
+                continue;
+            }
+            let Some((_, version)) = reading.series.bound_with_version(id) else {
+                continue;
+            };
+            let expected = FittedSeries {
+                id,
+                version,
+                inputs: item.inputs.len(),
+            };
+            if expected_series.next() != Some(&expected) {
+                return false;
+            }
+            for &port in &item.inputs {
+                if expected_inputs.next() != Some(&reading.graph.output_version(port)) {
+                    return false;
+                }
+            }
+        }
+        expected_series.next().is_none()
+    }
 }
 
 /// What changes how a measured draw sizes axis labels: the measurer's generation (which moves on
@@ -342,19 +470,6 @@ struct PaneScales<'a> {
     scales: Vec<(AxisId, YScale)>,
 }
 
-impl<'a> PaneScales<'a> {
-    /// `pane` of the chart `reading` reads, drawn in `span` of `plot`, with the y scale of each
-    /// of its axes that fits something.
-    fn new(reading: Reading<'_>, pane: &'a Pane, span: Span, plot: &'a Plot) -> Self {
-        Self {
-            pane,
-            span,
-            plot,
-            scales: pane_y_scales(reading, pane, span, &plot.viewport),
-        }
-    }
-}
-
 /// What a chart reads while it draws: the graph and what its series bound.
 #[derive(Clone, Copy)]
 struct Reading<'a> {
@@ -429,6 +544,9 @@ impl ChartView {
             fingers: Fingers::default(),
             followed: None,
             kept: Vec::new(),
+            axis_fits: Vec::new(),
+            #[cfg(test)]
+            axis_fits_computed: 0,
             hovered: None,
             axis_widths: AxisWidths::default(),
         }
@@ -763,7 +881,7 @@ impl ChartView {
 
     /// Draws the panes, value labels, dividers, time labels and crosshair inside `draw.plot`.
     fn draw_plot(
-        &self,
+        &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
         draw: PlotDraw<'_>,
@@ -815,7 +933,7 @@ impl ChartView {
     /// Computes each pane's y scales and formatted value-axis ticks, measuring each label when
     /// `labels` is given.
     fn prepare_panes<'a>(
-        &self,
+        &mut self,
         reading: Reading<'_>,
         chart: &'a Chart,
         (plot_y, viewport): (Span, &Viewport),
@@ -823,9 +941,10 @@ impl ChartView {
     ) -> Vec<PreparedPane<'a>> {
         let panes = chart.panes.panes();
         let spans = chart.panes.pane_spans(plot_y);
+        let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
         for (pane, span) in panes.iter().zip(spans) {
-            let scales = pane_y_scales(reading, pane, span, viewport);
+            let scales = self.pane_y_scales(reading, (pane, span), viewport, &mut used);
             let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
             prepared.push(PreparedPane {
                 pane,
@@ -834,7 +953,108 @@ impl ChartView {
                 axis_ticks,
             });
         }
+        self.axis_fits.truncate(used);
         prepared
+    }
+
+    /// The y scale of each axis of `pane` that fits something in `viewport`, across vertical
+    /// pixel span `span`, reusing matching auto-fitted spans in `self.axis_fits` and compacting
+    /// active entries into `self.axis_fits[..*used]`.
+    fn pane_y_scales(
+        &mut self,
+        reading: Reading<'_>,
+        (pane, span): (&Pane, Span),
+        viewport: &Viewport,
+        used: &mut usize,
+    ) -> Vec<(AxisId, YScale)> {
+        let pixels = Span::new(span.end, span.start);
+        let mut scales = Vec::with_capacity(pane.axes.len());
+        for axis in &pane.axes {
+            let values = match axis.y {
+                YRange::Fixed(fixed) => Some(fixed),
+                YRange::Auto => self.auto_axis_span(reading, (pane.id, axis), viewport, used),
+            };
+            if let Some(scale) =
+                values.and_then(|values| scale_for_span(axis.scale, values, pixels))
+            {
+                scales.push((axis.id, scale));
+            }
+        }
+        scales
+    }
+
+    /// Reuses a matching kept auto-fit span for `axis` in `self.axis_fits[*used..]`, or refits it
+    /// in place and advances `*used`.
+    fn auto_axis_span(
+        &mut self,
+        reading: Reading<'_>,
+        (pane, axis): (PaneId, &YAxis),
+        viewport: &Viewport,
+        used: &mut usize,
+    ) -> Option<Span> {
+        let slot = *used;
+        *used += 1;
+        let span = if let Some(offset) = self
+            .axis_fits
+            .get(slot..)
+            .and_then(|rest| rest.iter().position(|kept| kept.is_axis(pane, axis.id)))
+        {
+            if offset != 0 {
+                self.axis_fits.swap(slot, slot + offset);
+            }
+            let kept = self.axis_fits.get_mut(slot)?;
+            if kept.matches(reading, axis, viewport) {
+                return kept.span;
+            }
+            kept.refit(reading, axis, viewport);
+            kept.span
+        } else {
+            let kept = KeptAxisFit::fit(reading, pane, axis, viewport);
+            let span = kept.span;
+            let last = self.axis_fits.len();
+            self.axis_fits.push(kept);
+            // Move any unvisited entry at `slot` past `*used` so later panes can still match
+            // it without per-frame allocation.
+            if slot != last {
+                self.axis_fits.swap(slot, last);
+            }
+            span
+        };
+        #[cfg(test)]
+        {
+            self.axis_fits_computed += 1;
+        }
+        span
+    }
+
+    /// The kept auto-fit for `axis` if it still matches `reading` and `viewport`.
+    fn cached_axis_fit(
+        &self,
+        reading: Reading<'_>,
+        pane: PaneId,
+        axis: &YAxis,
+        viewport: &Viewport,
+    ) -> Option<&KeptAxisFit> {
+        self.axis_fits
+            .iter()
+            .find(|kept| kept.is_axis(pane, axis.id) && kept.matches(reading, axis, viewport))
+    }
+
+    /// The y scale for `axis` in `pane`, reusing a cached auto-fit span when valid.
+    fn axis_y_scale(
+        &self,
+        reading: Reading<'_>,
+        (pane, axis): (PaneId, &YAxis),
+        (pixels, viewport): (Span, &Viewport),
+    ) -> Option<YScale> {
+        let values = match axis.y {
+            YRange::Fixed(fixed) => Some(fixed),
+            YRange::Auto => match self.cached_axis_fit(reading, pane, axis, viewport) {
+                Some(kept) => kept.span,
+                None => KeptAxisFit::fit(reading, pane, axis, viewport).span,
+            },
+        }?;
+        scale_for_span(axis.scale, values, pixels)
     }
 
     /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
@@ -959,11 +1179,11 @@ impl ChartView {
             series,
             chart: id,
         };
-        let shown = PaneScales::new(reading, pane, span, &plot);
+        let pixels = Span::new(span.end, span.start);
         let value = pane
             .axes
             .iter()
-            .find_map(|axis| scale_of(&shown.scales, axis.id))
+            .find_map(|axis| self.axis_y_scale(reading, (pane.id, axis), (pixels, &plot.viewport)))
             .map(|scale| scale.value_at(py));
         let under = plot.scale.time_at(px);
         let time = self
@@ -1740,15 +1960,6 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
         .map(|&(_, scale)| scale)
 }
 
-/// The datasets of `series`' inputs, `None` for an output with none.
-fn inputs<'g>(graph: &'g Graph, series: &Series) -> Vec<Option<&'g Dataset>> {
-    let mut datasets = Vec::with_capacity(series.inputs.len());
-    for &port in &series.inputs {
-        datasets.push(graph.output(port));
-    }
-    datasets
-}
-
 /// The time key of `series`' main input, if it has a dataset keyed by time.
 fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
     let dataset = graph.output(*series.inputs.first()?)?;
@@ -1838,44 +2049,12 @@ fn pan_delta(span: i128, direction: Pan) -> i64 {
     }
 }
 
-/// The y scale of each axis of `pane` that fits something in `viewport`, across vertical pixel
-/// span `span`.
-fn pane_y_scales(
-    reading: Reading<'_>,
-    pane: &Pane,
-    span: Span,
-    viewport: &Viewport,
-) -> Vec<(AxisId, YScale)> {
-    let Reading {
-        graph,
-        series,
-        chart,
-    } = reading;
-    let pixels = Span::new(span.end, span.start);
-    let mut scales = Vec::with_capacity(pane.axes.len());
-    for axis in &pane.axes {
-        let mut placed: Vec<(&Bound, Vec<Option<&Dataset>>)> = Vec::new();
-        for (id, on, item) in graph.series_in_pane(chart, pane.id) {
-            if on == axis.id
-                && let Some(bound) = series.bound(id)
-            {
-                placed.push((bound, inputs(graph, item)));
-            }
-        }
-        let mut fits: Vec<SeriesFit<'_>> = Vec::with_capacity(placed.len());
-        for (bound, inputs) in &placed {
-            fits.push(SeriesFit {
-                fit: &bound.fit,
-                inputs,
-            });
-        }
-        // `None` draws nothing on this axis (see `YAxis::y_scale`); only a broken plugin makes
-        // values whose distance overflows.
-        if let Some(scale) = axis.y_scale(viewport, &fits, pixels) {
-            scales.push((axis.id, scale));
-        }
+/// Maps value span `values` onto pixel span `pixels` on `scale`, matching [`YAxis::y_scale`].
+fn scale_for_span(scale: AxisScale, values: Span, pixels: Span) -> Option<YScale> {
+    match scale {
+        AxisScale::Linear => LinearScale::new(values, pixels).ok().map(YScale::Linear),
+        AxisScale::Log => LogScale::new(values, pixels).ok().map(YScale::Log),
     }
-    scales
 }
 
 /// Measures `tick`'s label when `labels` is given.
