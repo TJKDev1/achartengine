@@ -19,7 +19,7 @@ use achart_workspace::{
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::Host;
-use crate::host::tests::{add, f64s, host, i64s, wasm};
+use crate::host::tests::{add, cached_host, f64s, host, i64s, wasm};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 
@@ -114,12 +114,11 @@ fn add_sma(host: &mut Host, period: i64) -> NodeId {
 /// A host with a seed other than [`Session`]'s, keeping stores under `stores`, with `plugins`
 /// loaded with every permission they ask for.
 fn reopening_host(stores: &Path, plugins: &[&str]) -> Host {
-    let mut host = Host::new(
+    let mut host = cached_host(
         99,
         FileStorage::new(stores, 1000),
         FileStorage::new(stores.with_extension("catalogs"), 1000),
-    )
-    .unwrap();
+    );
     for package in plugins {
         let wasm = wasm(package);
         let manifest = achart_host::read_manifest(&wasm).unwrap();

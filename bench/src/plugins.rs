@@ -46,6 +46,18 @@ pub enum Plugin {
 }
 
 impl Plugin {
+    /// Every plugin the scenarios use, built together in one cargo call.
+    const ALL: [Self; 8] = [
+        Self::Sma,
+        Self::Ema,
+        Self::Alert,
+        Self::Trendline,
+        Self::RandomWalk,
+        Self::Candles,
+        Self::Line,
+        Self::Panel,
+    ];
+
     /// The plugin's cargo package.
     #[must_use]
     pub const fn package(self) -> &'static str {
@@ -74,46 +86,56 @@ const STORE_QUOTA: usize = 1 << 20;
 
 /// The release build of `plugin` for `wasm32-unknown-unknown`, as the app ships it.
 ///
-/// The first call for `plugin` in a process runs `cargo build`, which does nothing when the
-/// build is up to date, and later calls on any thread take the module from memory. The build
-/// goes to `target/bench-plugins`, because the `cargo bench` running the benchmarks holds the
-/// lock on the workspace's own target directory.
+/// The first call in a process runs one `cargo build` for all benchmark plugins together, which
+/// compiles them in parallel and does nothing when the build is up to date; later calls on any
+/// thread take the module from memory. The build goes to `target/bench-plugins`, because the
+/// `cargo bench` running the benchmarks holds the lock on the workspace's own target directory.
 ///
 /// # Errors
 ///
-/// If cargo can't be run, the build fails, or the module can't be read.
+/// If cargo can't be run, the build fails, or a module can't be read.
 pub fn wasm(plugin: Plugin) -> Result<Vec<u8>, Error> {
     static BUILT: Mutex<BTreeMap<Plugin, Vec<u8>>> = Mutex::new(BTreeMap::new());
     // Held through the build, so tests on other threads wait for it instead of building the
-    // same plugin again. A thread that panicked while holding it left the map whole.
+    // plugins again. A thread that panicked while holding it left the map whole.
     let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(wasm) = built.get(&plugin) {
         return Ok(wasm.clone());
     }
     let workspace = workspace_dir()?;
     let target_dir = workspace.join("target/bench-plugins");
-    let package = plugin.package();
-    let status = Command::new(env!("CARGO"))
+    let mut command = Command::new(env!("CARGO"));
+    command
         .args(["build", "--locked", "--release"])
-        .args(["--target", "wasm32-unknown-unknown", "-p", package])
+        .args(["--target", "wasm32-unknown-unknown"]);
+    for each in Plugin::ALL {
+        command.args(["-p", each.package()]);
+    }
+    let status = command
         .arg("--target-dir")
         .arg(&target_dir)
+        .env("CARGO_INCREMENTAL", "0")
         .current_dir(&workspace)
         .status()
         .map_err(|error| Error::context("running cargo", error))?;
     if !status.success() {
-        return Err(Error::new(format!(
-            "building `{package}` for wasm32 failed; see cargo's output above"
-        )));
+        return Err(Error::new(
+            "building benchmark plugins for wasm32 failed; see cargo's output above",
+        ));
     }
-    let file = target_dir.join(format!(
-        "wasm32-unknown-unknown/release/{}.wasm",
-        package.replace('-', "_")
-    ));
-    let wasm =
-        std::fs::read(&file).map_err(|error| Error::context(&file.display().to_string(), error))?;
-    built.insert(plugin, wasm.clone());
-    Ok(wasm)
+    for each in Plugin::ALL {
+        let file = target_dir.join(format!(
+            "wasm32-unknown-unknown/release/{}.wasm",
+            each.package().replace('-', "_")
+        ));
+        let bytes = std::fs::read(&file)
+            .map_err(|error| Error::context(&file.display().to_string(), error))?;
+        built.insert(each, bytes);
+    }
+    built
+        .get(&plugin)
+        .cloned()
+        .ok_or_else(|| Error::new(format!("missing built module for `{}`", plugin.package())))
 }
 
 /// The workspace this crate is in: the folder above `bench/`.
@@ -162,10 +184,7 @@ impl Compiled {
     ///
     /// If wasmtime refuses the module.
     pub fn from_wasm(wasm: &[u8]) -> Result<Self, Error> {
-        let runtime = WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))?;
-        let module = runtime
-            .load(wasm)
-            .map_err(|error| Error::context("compiling", error))?;
+        let (runtime, module) = compile_module(wasm)?;
         let manifest = read_manifest(wasm).map_err(|error| Error::context("manifest", error))?;
         Ok(Self {
             runtime,
@@ -351,6 +370,35 @@ impl<H: HostCall + 'static> achart_host::Plugin for Shared<H> {
 
     fn fuel(&self) -> Result<u64, PluginError> {
         self.0.borrow().fuel()
+    }
+}
+
+/// Compiles `wasm` on a fresh runtime. Under `cfg(test)`, reuses modules compiled earlier in
+/// the same process so `achart-bench` unit tests don't recompile every plugin per scenario
+/// while keeping benchmarks (including Valgrind runs) isolated.
+fn compile_module(wasm: &[u8]) -> Result<(WasmtimeRuntime, Module), Error> {
+    #[cfg(test)]
+    {
+        static COMPILED: Mutex<BTreeMap<Vec<u8>, (WasmtimeRuntime, Module)>> =
+            Mutex::new(BTreeMap::new());
+        let mut cache = COMPILED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(cached) = cache.get(wasm) {
+            return Ok(cached.clone());
+        }
+        let runtime = WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))?;
+        let module = runtime
+            .load(wasm)
+            .map_err(|error| Error::context("compiling", error))?;
+        cache.insert(wasm.to_vec(), (runtime.clone(), module.clone()));
+        Ok((runtime, module))
+    }
+    #[cfg(not(test))]
+    {
+        let runtime = WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))?;
+        let module = runtime
+            .load(wasm)
+            .map_err(|error| Error::context("compiling", error))?;
+        Ok((runtime, module))
     }
 }
 

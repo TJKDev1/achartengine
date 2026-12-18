@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use achart_core::{
     Change, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError, NodeId, Schema,
@@ -193,6 +193,38 @@ pub fn build(cargo: &str, dir: &str, package: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("couldn't read {file}: {error}"))?;
     built.insert(package.into(), wasm.clone());
     Ok(wasm)
+}
+
+/// Key signing the module cache shared by test runs. The cache sits under
+/// `target/test-wasm-cache` and is discarded on `cargo clean`.
+const TEST_CACHE_KEY: [u8; 32] = *b"achart-host-wasmtime-test-cache!";
+
+/// A [`WasmtimeRuntime`] backed by a shared module cache under the workspace's
+/// `target/test-wasm-cache`, falling back to [`WasmtimeRuntime::new`] if the cache folder
+/// can't be opened. Each call returns its own engine so epoch ticks in one test never affect
+/// another, while compiled modules are reused across tests and across mutants in a
+/// `cargo mutants` run (ADR 0071).
+///
+/// # Errors
+///
+/// If wasmtime can't set up a compiler for this machine.
+pub fn cached_runtime() -> Result<WasmtimeRuntime, PluginError> {
+    let folder = test_cache_dir();
+    match folder.and_then(|dir| WasmtimeRuntime::with_cache(dir, &TEST_CACHE_KEY).ok()) {
+        Some(runtime) => Ok(runtime),
+        None => WasmtimeRuntime::new(),
+    }
+}
+
+/// The workspace's `target/test-wasm-cache` folder, resolved once per process.
+fn test_cache_dir() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        workspace_dir(env!("CARGO"), env!("CARGO_MANIFEST_DIR"))
+            .ok()
+            .map(|root| root.join("target").join("test-wasm-cache"))
+    })
+    .as_deref()
 }
 
 /// The root of the workspace that `dir` belongs to.
@@ -402,7 +434,7 @@ pub fn plugin_panel_in(
         .with_services(&manifest.id, services)
         .with_commands(&manifest.id, commands)
         .with_measure(measure);
-    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();
     let plugin = runtime
@@ -446,7 +478,7 @@ pub fn plugin_shell_in(
     let services = HostServices::new(host.logs.clone(), Grants::new(&manifest, &[]))
         .with_measure(measure)
         .with_shell(actions);
-    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let runtime = cached_runtime().map_err(|error| error.to_string())?;
     let module = runtime.load(wasm).map_err(|error| error.to_string())?;
     let link = services.link();
     let plugin = runtime
@@ -497,7 +529,7 @@ pub fn plugin_catalog_in(
         .with_bus(host.bus.clone())
         .with_services(&manifest.id, services)
         .for_catalog();
-    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();
     let plugin = runtime
@@ -559,7 +591,7 @@ pub fn plugin_palette_in(
         .with_bus(host.bus.clone())
         .with_services(&manifest.id, services)
         .for_palette();
-    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();
     let plugin = runtime
@@ -602,7 +634,7 @@ fn node_without_manifest(
     fuel: u64,
     services: HostServices,
 ) -> Result<(Box<dyn Node>, NodeLink), NodeError> {
-    let runtime = WasmtimeRuntime::new().map_err(|error| node_error(&error))?;
+    let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();
     let plugin = runtime
@@ -629,7 +661,7 @@ pub fn plugin_tool(
         return Err(format!("`{}` isn't a tool plugin", manifest.id));
     }
     let services = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
-    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let runtime = cached_runtime().map_err(|error| error.to_string())?;
     let module = runtime.load(wasm).map_err(|error| error.to_string())?;
     let plugin = runtime
         .instantiate(&module, start_limits(), services)
@@ -652,7 +684,7 @@ pub fn plugin_series(
     if !manifest.roles.contains(&Role::Series) {
         return Err(format!("`{}` isn't a series plugin", manifest.id));
     }
-    let runtime = WasmtimeRuntime::new().map_err(|error| error.to_string())?;
+    let runtime = cached_runtime().map_err(|error| error.to_string())?;
     let module = runtime.load(wasm).map_err(|error| error.to_string())?;
     PluginSeries::start(&runtime, &module, manifest.id, fuel).map_err(|error| error.to_string())
 }

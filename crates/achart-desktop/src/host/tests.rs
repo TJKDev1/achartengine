@@ -8,6 +8,7 @@ use achart_draw::Color;
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Invocation, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
+use achart_host_wasmtime::testing::cached_runtime;
 use achart_host_wasmtime::{WasmtimeRuntime, build_plugin};
 
 use super::Host;
@@ -22,14 +23,18 @@ pub(crate) fn wasm(package: &str) -> Vec<u8> {
     build_plugin!(package).unwrap()
 }
 
-/// A host keeping stores under `folder`.
+/// A host using the shared test module cache so repeated tests don't recompile plugins.
+pub(crate) fn cached_host(seed: u64, storage: FileStorage, catalog_storage: FileStorage) -> Host {
+    Host::with_runtime(seed, storage, catalog_storage, cached_runtime().unwrap())
+}
+
+/// A cached host keeping stores under `folder`.
 pub(crate) fn host(folder: &Path) -> Host {
-    Host::new(
+    cached_host(
         1,
         FileStorage::new(folder, 1000),
         FileStorage::new(folder.with_extension("catalogs"), 1000),
     )
-    .unwrap()
 }
 
 /// Loads `package` into `host` with every permission it asks for, and starts a node of it with
@@ -240,12 +245,11 @@ fn a_step_reports_the_nodes_that_failed() {
     storage
         .set("test.counter", "count".into(), vec![1, 2, 3])
         .unwrap();
-    let mut host = Host::new(
+    let mut host = cached_host(
         1,
         storage,
         FileStorage::new(folder.with_extension("catalogs"), 1000),
-    )
-    .unwrap();
+    );
     let counter = add(&mut host, "achart-test-plugin-counter");
     let error = host.step(Timestamp(1)).unwrap_err();
     assert!(
@@ -476,7 +480,12 @@ fn a_plugin_compiled_ahead_loads_from_the_module_cache() {
 #[test]
 fn a_host_without_a_module_cache_compiles_each_plugin() {
     let folder = empty_folder("no-module-cache");
-    let mut host = host(&folder);
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
     let _node = add(&mut host, "achart-test-plugin-random-walk");
     assert_eq!(host.compile_count(), 1, "loading compiled");
     host.module_compiler()
