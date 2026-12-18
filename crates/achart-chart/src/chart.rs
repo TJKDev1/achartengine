@@ -54,9 +54,9 @@ const PIXELS_PER_NOTCH: f64 = 100.0;
 const MIN_PINCH_SPREAD: f32 = 16.0;
 /// How far from a shape, in pixels, the pointer still hits it.
 const HIT_TOLERANCE: f64 = 4.0;
-/// Where a pane's legend starts by default, from the top-left corner of the pane's plot: the
-/// left edge and the top of its first line. [`ChartView::set_legend_origin`] moves it.
-const LEGEND_ORIGIN: Point = Point::new(4.0, 0.0);
+/// How far into a pane's plot its legend starts by default, at the plot's top.
+/// [`ChartView::set_legend_origin`] moves it.
+const LEGEND_INSET: f32 = 4.0;
 /// How far below the top of a legend line its text's baseline is, and how far apart the lines
 /// are.
 const LEGEND_BASELINE: f32 = 13.0;
@@ -121,7 +121,7 @@ pub struct ChartView {
     zone: ZoneOffsets,
     /// Whether to draw each pane's top-left value legend.
     show_legend: bool,
-    /// Where the legend starts, if the app moved it from [`LEGEND_ORIGIN`].
+    /// Where the legend starts, if the app moved it from [`LEGEND_INSET`].
     legend_origin: Option<Point>,
     /// Where the pointer is, while it's over the window.
     pointer: Option<Point>,
@@ -870,7 +870,7 @@ impl ChartView {
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
             let corner = point(pixels.0.start, span.min());
             let first = match self.legend_origin {
-                None => Point::new(corner.x + LEGEND_ORIGIN.x, corner.y + LEGEND_ORIGIN.y),
+                None => Point::new(corner.x + LEGEND_INSET, corner.y),
                 // Only the top pane's legend moves down: what a shell draws over the corner
                 // sits in the top pane.
                 Some(origin) => {
