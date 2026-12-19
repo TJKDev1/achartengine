@@ -219,3 +219,68 @@ fn an_on_dot_is_a_fan_of_triangles_round_the_middle_of_its_slot() {
         "the fan starts due east and turns down the screen first"
     );
 }
+
+/// Three rows whose ends hold a rise, a fall and no change.
+struct Changes;
+
+impl Rows for Changes {
+    fn len(&self) -> usize {
+        3
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, str> {
+        Cow::Owned(alloc::format!("R{index}"))
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        let (text, rising) = match index {
+            0 => ("+1%", Some(true)),
+            1 => ("-1%", Some(false)),
+            _ => ("0%", None),
+        };
+        RowParts {
+            end: vec![RowEnd::Change {
+                text: text.into(),
+                rising,
+            }],
+            ..RowParts::default()
+        }
+    }
+}
+
+#[test]
+fn a_change_takes_the_colour_of_its_direction() {
+    let draw = |selected: Option<usize>| {
+        render(
+            &Panel::new(
+                selected,
+                |selected: &Option<usize>| {
+                    Widget::list(Key(1), "Quotes", &Changes, *selected, Message::Selected)
+                },
+                |_, _| {},
+            )
+            .view()
+            .commands,
+        )
+    };
+    let plain = draw(None);
+    let line = |drawn: &str, text: &str| {
+        drawn
+            .lines()
+            .find(|line| line.contains(&alloc::format!("\"{text}\"")))
+            .map(alloc::string::String::from)
+    };
+    assert!(line(&plain, "+1%").is_some_and(|line| line.ends_with("UpText/Text")));
+    assert!(line(&plain, "-1%").is_some_and(|line| line.ends_with("DownText/Text")));
+    assert!(line(&plain, "0%").is_some_and(|line| line.ends_with("TextMuted/Text")));
+    let rise = draw(Some(0));
+    assert!(
+        line(&rise, "+1%").is_some_and(|line| line.ends_with("SelectedRowUp/Text")),
+        "{rise}"
+    );
+    let fall = draw(Some(1));
+    assert!(
+        line(&fall, "-1%").is_some_and(|line| line.ends_with("SelectedRowDown/Text")),
+        "{fall}"
+    );
+}

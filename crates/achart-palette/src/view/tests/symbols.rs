@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use achart_abi::catalog::{Entry, EntryKind};
 use achart_abi::palette::Scope;
@@ -98,13 +99,14 @@ fn picking_all_sources_widens_the_search_and_keeps_the_box_open() {
     );
 }
 
-/// Opens `@`, types `btc` and picks All sources.
+/// Opens `@`, types `btc` and picks All sources, the last row: Up from the first goes round to
+/// it.
 fn widened(ctx: &crate::rows::QueryContext<'_>, draw: &crate::view::DrawContext<'_>) -> Palette {
     let mut palette = Palette::new();
     palette.open(Some(Scope::Symbols), ctx);
     drop(palette.draw(placement(), draw));
     drop(commit(&mut palette, "btc", ctx, draw));
-    drop(palette.input(&named_key(NamedKey::ArrowDown), ctx, draw));
+    drop(palette.input(&named_key(NamedKey::ArrowUp), ctx, draw));
     drop(palette.input(&named_key(NamedKey::Enter), ctx, draw));
     assert_eq!(palette.symbol_search(), &SymbolSearch::AllSources);
     palette
@@ -167,15 +169,20 @@ fn leaving_or_opening_symbols_again_goes_back_to_the_pins() {
 }
 
 #[test]
-fn a_quote_shows_its_price_and_change_at_the_rows_end() {
-    let entries = vec![entry("cur", "BTCUSD")];
-    let quotes = vec![SymbolQuote {
+fn a_quote_shows_its_price_and_change_coloured_by_its_trend() {
+    let entries = vec![entry("cur", "A"), entry("cur", "B"), entry("cur", "C")];
+    let quote = |id: &str, trend| SymbolQuote {
         plugin_id: String::from("cur"),
-        entry_id: String::from("BTCUSD"),
-        price: String::from("67,412.50"),
-        change: String::from("+2.14%"),
-        trend: QuoteTrend::Up,
-    }];
+        entry_id: String::from(id),
+        price: String::from("10.00"),
+        change: String::from(id),
+        trend,
+    };
+    let quotes = vec![
+        quote("A", QuoteTrend::Up),
+        quote("B", QuoteTrend::Down),
+        quote("C", QuoteTrend::Flat),
+    ];
     let sources = Sources {
         catalog_entries: &entries,
         quotes: &quotes,
@@ -185,18 +192,404 @@ fn a_quote_shows_its_price_and_change_at_the_rows_end() {
     let mut palette = Palette::new();
     palette.open(Some(Scope::Symbols), &qctx(&sources, &history, 100));
     let groups = build_groups(palette.rows());
-    let end = groups
-        .first()
-        .and_then(|group| group.items.first())
-        .map(|item| item.parts.end.clone());
+    let ends: Vec<_> = groups
+        .iter()
+        .flat_map(|group| group.items.iter())
+        .map(|item| item.parts.end.get(..2).map(<[RowEnd<'_>]>::to_vec))
+        .collect();
+    let change = |text: &'static str, rising| RowEnd::Change {
+        text: text.into(),
+        rising,
+    };
+    let price = RowEnd::Text("10.00".into());
     assert_eq!(
-        end.as_deref().and_then(|end| end.get(..2)),
-        Some(
-            &[
-                RowEnd::Text("67,412.50".into()),
-                RowEnd::Text("+2.14%".into()),
-            ][..]
-        ),
+        ends,
+        [
+            Some(vec![price.clone(), change("A", Some(true))]),
+            Some(vec![price.clone(), change("B", Some(false))]),
+            Some(vec![price, change("C", None)]),
+        ],
         "price then change, before the origin"
+    );
+}
+
+fn tabbed_sources() -> (Vec<CatalogEntry>, Vec<SymbolSource>) {
+    let entries = vec![
+        entry("cur", "BTCUSD"),
+        entry("kraken", "XBTUSD"),
+        entry("binance", "BTCUSDT"),
+    ];
+    let mut binance = source("binance", false);
+    binance.pinned = true;
+    // Listed current, Kraken, Binance; Binance is pinned, so its tab comes first.
+    let tabs = vec![source("cur", true), source("kraken", false), binance];
+    (entries, tabs)
+}
+
+fn shift_tab() -> achart_draw::input::Input {
+    achart_draw::input::Input::Key(achart_draw::input::KeyEvent {
+        key: achart_draw::input::Key::Named(NamedKey::Tab),
+        unmodified: achart_draw::input::Key::Named(NamedKey::Tab),
+        state: achart_draw::input::KeyState::Pressed,
+        modifiers: achart_draw::input::Modifiers::SHIFT,
+    })
+}
+
+#[test]
+fn tab_steps_through_pinned_then_each_source_and_back() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    let titles = |palette: &Palette| -> Vec<String> {
+        palette.rows().iter().map(|row| row.title.clone()).collect()
+    };
+    assert_eq!(
+        titles(&palette),
+        ["BTCUSDT", "BTCUSD"],
+        "Pinned: the pins and the current source"
+    );
+    let source = |plugin: &str| SymbolSearch::Source(String::from(plugin));
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let stepped = palette.input(&named_key(NamedKey::Tab), &ctx, &draw);
+        assert!(stepped.used, "the box takes Tab");
+        assert_eq!(
+            stepped.effects,
+            vec![
+                PaletteEffect::SymbolSearchChanged(palette.symbol_search().clone()),
+                PaletteEffect::QueryChanged {
+                    scope: Some(Scope::Symbols),
+                    query: String::new(),
+                },
+            ]
+        );
+        seen.push((palette.symbol_search().clone(), titles(&palette)));
+    }
+    assert_eq!(
+        seen,
+        [
+            (source("binance"), vec![String::from("BTCUSDT")]),
+            (source("cur"), vec![String::from("BTCUSD")]),
+            (source("kraken"), vec![String::from("XBTUSD")]),
+            (SymbolSearch::CurrentAndPinned, titles(&palette)),
+        ],
+        "the pinned source first, then the others as listed, then round to Pinned"
+    );
+    drop(palette.input(&shift_tab(), &ctx, &draw));
+    assert_eq!(
+        palette.symbol_search(),
+        &source("kraken"),
+        "Shift Tab goes back"
+    );
+}
+
+#[test]
+fn outside_symbols_tab_steps_no_tab() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut unscoped = Palette::new();
+    unscoped.open(None, &ctx);
+    drop(unscoped.draw(placement(), &draw));
+    let tab = unscoped.input(&named_key(NamedKey::Tab), &ctx, &draw);
+    assert!(
+        !tab.effects
+            .iter()
+            .any(|effect| matches!(effect, PaletteEffect::SymbolSearchChanged(_))),
+        "outside @ there are no tabs"
+    );
+}
+
+#[test]
+fn the_pin_control_and_chord_pin_the_tabs_source() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    assert!(
+        palette.pin_pressed().is_empty(),
+        "the Pinned tab has no pin"
+    );
+    let said = |palette: &mut Palette| {
+        let frame = palette.draw(placement(), &draw);
+        frame.semantic.map(|root| {
+            let mut names = Vec::new();
+            collect(&root, &mut names);
+            names
+        })
+    };
+    let has = |names: &Option<Vec<String>>, name: &str| {
+        names
+            .as_ref()
+            .is_some_and(|names| names.iter().any(|seen| seen == name))
+    };
+    let first = said(&mut palette);
+    assert!(
+        has(&first, "Pinned") && has(&first, "kraken") && !has(&first, "Pin"),
+        "the tabs, and no pin control on Pinned: {first:?}"
+    );
+
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert!(
+        has(&said(&mut palette), "Unpin binance"),
+        "Binance is pinned"
+    );
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert!(has(&said(&mut palette), "Pin kraken"), "Kraken isn't");
+    let kraken = vec![PaletteEffect::TogglePin {
+        plugin: String::from("kraken"),
+    }];
+    assert_eq!(palette.pin_pressed(), kraken, "the chord");
+}
+
+#[test]
+fn clicks_on_the_pin_and_the_tabs_keep_the_keyboard_in_the_query() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    for _ in 0..3 {
+        drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    }
+    let kraken = vec![PaletteEffect::TogglePin {
+        plugin: String::from("kraken"),
+    }];
+    let clicked = click_exact(&mut palette, &ctx, &draw, "Pin kraken");
+    assert_eq!(clicked.effects, kraken, "the control");
+    let pinned = click_exact(&mut palette, &ctx, &draw, "Pinned");
+    assert_eq!(
+        pinned.effects.first(),
+        Some(&PaletteEffect::SymbolSearchChanged(
+            SymbolSearch::CurrentAndPinned
+        )),
+        "a click on a tab shows it"
+    );
+    let again = click_exact(&mut palette, &ctx, &draw, "Pinned");
+    assert!(again.effects.is_empty(), "the tab shown already");
+    let typed = commit(&mut palette, "btc", &ctx, &draw);
+    assert!(
+        typed.effects.iter().any(
+            |effect| matches!(effect, PaletteEffect::QueryChanged { query, .. } if query == "btc")
+        ),
+        "the query field keeps the keyboard after a click on the tabs"
+    );
+    let tab = palette.input(&named_key(NamedKey::Tab), &ctx, &draw);
+    assert!(
+        tab.effects
+            .contains(&PaletteEffect::SymbolSearchChanged(SymbolSearch::Source(
+                String::from("binance")
+            ))),
+        "and Tab still steps"
+    );
+}
+
+fn collect(node: &achart_draw::semantic::Node, out: &mut Vec<String>) {
+    out.push(node.name.clone());
+    for child in &node.children {
+        collect(child, out);
+    }
+}
+
+fn find_exact<'a>(
+    node: &'a achart_draw::semantic::Node,
+    name: &str,
+) -> Option<&'a achart_draw::semantic::Node> {
+    if node.name == name {
+        return Some(node);
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_exact(child, name))
+}
+
+/// Clicks the middle of the node named exactly `name`, returning the press's and the release's
+/// effects together.
+fn click_exact(
+    palette: &mut Palette,
+    ctx: &crate::rows::QueryContext<'_>,
+    draw: &crate::view::DrawContext<'_>,
+    name: &str,
+) -> crate::view::PaletteResponse {
+    let frame = palette.draw(placement(), draw);
+    let rect = frame
+        .semantic
+        .as_ref()
+        .and_then(|root| find_exact(root, name))
+        .map(|node| node.rect);
+    assert!(rect.is_some(), "{name} is drawn");
+    let rect = rect.unwrap_or(frame.rect);
+    let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let primary = achart_draw::input::Button::Primary;
+    let pressed = achart_draw::input::PointerAction::Pressed(primary);
+    let mut response = palette.input(&super::pointer(pressed, x, y), ctx, draw);
+    let released = achart_draw::input::PointerAction::Released(primary);
+    let lifted = palette.input(&super::pointer(released, x, y), ctx, draw);
+    response.effects.extend(lifted.effects);
+    response
+}
+
+const PRESSED: achart_draw::input::KeyState = achart_draw::input::KeyState::Pressed;
+
+fn tab_with(
+    modifiers: achart_draw::input::Modifiers,
+    state: achart_draw::input::KeyState,
+) -> achart_draw::input::Input {
+    achart_draw::input::Input::Key(achart_draw::input::KeyEvent {
+        key: achart_draw::input::Key::Named(NamedKey::Tab),
+        unmodified: achart_draw::input::Key::Named(NamedKey::Tab),
+        state,
+        modifiers,
+    })
+}
+
+#[test]
+fn only_a_bare_or_shifted_tab_press_steps() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    let held = |control, alt, meta| achart_draw::input::Modifiers {
+        shift: false,
+        control,
+        alt,
+        meta,
+    };
+    for (name, event) in [
+        ("Ctrl Tab", tab_with(held(true, false, false), PRESSED)),
+        ("Alt Tab", tab_with(held(false, true, false), PRESSED)),
+        ("Meta Tab", tab_with(held(false, false, true), PRESSED)),
+        (
+            "a release",
+            tab_with(
+                achart_draw::input::Modifiers::NONE,
+                achart_draw::input::KeyState::Released,
+            ),
+        ),
+    ] {
+        drop(palette.input(&event, &ctx, &draw));
+        assert_eq!(
+            palette.symbol_search(),
+            &SymbolSearch::CurrentAndPinned,
+            "{name} leaves the tabs"
+        );
+    }
+}
+
+#[test]
+fn after_all_sources_tab_starts_from_either_end_and_pin_does_nothing() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let source = |plugin: &str| SymbolSearch::Source(String::from(plugin));
+
+    let mut palette = widened(&ctx, &draw);
+    assert!(palette.pin_pressed().is_empty(), "All sources has no pin");
+    let frame = palette.draw(placement(), &draw);
+    let selected_tabs = frame
+        .semantic
+        .as_ref()
+        .and_then(|root| find_exact(root, "Sources"))
+        .map(|strip| {
+            strip
+                .children
+                .iter()
+                .filter(|option| option.states.selected)
+                .count()
+        });
+    assert_eq!(selected_tabs, Some(0), "no tab shows All sources");
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert_eq!(
+        palette.symbol_search(),
+        &source("binance"),
+        "Tab: the first source"
+    );
+
+    let mut palette = widened(&ctx, &draw);
+    drop(palette.input(&shift_tab(), &ctx, &draw));
+    assert_eq!(
+        palette.symbol_search(),
+        &source("kraken"),
+        "Shift Tab: the last"
+    );
+}
+
+#[test]
+fn a_tab_the_host_drops_goes_back_to_pinned() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert_eq!(
+        palette.symbol_search(),
+        &SymbolSearch::Source(String::from("binance"))
+    );
+    let fewer: Vec<SymbolSource> = tabs
+        .iter()
+        .filter(|tab| tab.plugin_id != "binance")
+        .cloned()
+        .collect();
+    let without = Sources {
+        symbol_tabs: &fewer,
+        ..sources
+    };
+    palette.refresh(&qctx(&without, &history, 100));
+    assert_eq!(palette.symbol_search(), &SymbolSearch::CurrentAndPinned);
+    assert!(palette.pin_pressed().is_empty(), "nothing left to pin");
+    assert_eq!(
+        palette
+            .rows()
+            .iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ["BTCUSDT", "BTCUSD"],
+        "the Pinned tab's rows: the current source, and Binance, which has no tab now"
     );
 }

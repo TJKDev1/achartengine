@@ -264,7 +264,8 @@ impl PaletteLayer {
             | PaletteEffect::UpdatePreview { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::SubmitAsk { .. }
-            | PaletteEffect::SymbolSearchChanged(_) => None,
+            | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::TogglePin { .. } => None,
         }
     }
 
