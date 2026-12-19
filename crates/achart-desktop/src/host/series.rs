@@ -5,7 +5,7 @@ use achart_abi::SettingsCodec as _;
 use achart_chart::{NativeSeries, SeriesInstance, SeriesInstances, SeriesKinds};
 use achart_core::{Change, ChartId, Dataset, Graph, Schema, SeriesId, Settings};
 use achart_draw::text::Measure;
-use achart_host::manifest::Role;
+use achart_host::manifest::{Manifest, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
     Limits, NoHostCalls, PluginSeries, Runtime, read_manifest, read_settings_schema,
@@ -22,11 +22,11 @@ use crate::DesktopError;
 pub(super) enum SeriesKind {
     /// A native series, made fresh for each series of the kind.
     Native(fn() -> Box<dyn Series>),
-    /// A series plugin's compiled module, display name and settings schema, if it declares one,
+    /// A series plugin's compiled module, manifest and settings schema, if it declares one,
     /// instantiated for each series of the kind.
     Plugin {
         module: <WasmtimeRuntime as Runtime>::Module,
-        display_name: String,
+        manifest: Manifest,
         schema: Option<SettingsSchema>,
     },
 }
@@ -51,9 +51,14 @@ impl SeriesKind {
 
     /// The series plugin's display name, or `None` for a native series.
     pub(super) fn display_name(&self) -> Option<&str> {
+        self.manifest().map(Manifest::display_name)
+    }
+
+    /// The series plugin's manifest, or `None` for a native series.
+    pub(super) fn manifest(&self) -> Option<&Manifest> {
         match self {
             Self::Native(_) => None,
-            Self::Plugin { display_name, .. } => Some(display_name.as_str()),
+            Self::Plugin { manifest, .. } => Some(manifest),
         }
     }
 }
@@ -82,19 +87,19 @@ impl Host {
         }
         let schema = read_settings_schema(wasm)?;
         let module = self.runtime.load(wasm)?;
-        let display_name = manifest.display_name().to_owned();
+        let id = manifest.id.clone();
         self.series_kinds.insert(
-            manifest.id.clone(),
+            id.clone(),
             SeriesKind::Plugin {
                 module,
-                display_name,
+                manifest,
                 schema,
             },
         );
         // Any series of this kind left unknown from an earlier open or undo starts on the next
         // frame now that the plugin is loaded.
-        self.series.drop_kind(&manifest.id);
-        Ok(manifest.id)
+        self.series.drop_kind(&id);
+        Ok(id)
     }
 
     /// Runs the graph's series of kind `kind` as the native series `start` makes, with their

@@ -879,3 +879,37 @@ fn a_reopened_workspace_migrates_saved_series_layers_to_a_newer_schema() {
         "v1 workspace layer migrated `color` to `stroke_color` under the upgraded series schema"
     );
 }
+
+#[test]
+fn a_loaded_series_plugin_has_a_manifest_and_no_grants() {
+    let folder = empty_folder("series-manifest");
+    let mut host = new_host(&folder);
+    host.add_native_series(NATIVE, || Box::new(Histogram))
+        .unwrap();
+    let candles = wasm("achart-plugin-candles");
+    let id = host.load_series_plugin(&candles).unwrap();
+
+    let manifest = host.manifest(&id).unwrap();
+    assert_eq!(
+        manifest,
+        &achart_host::read_manifest(&candles).unwrap(),
+        "the manifest is the one read from the module"
+    );
+    let grants = host.grants(&id).unwrap();
+    assert!(
+        grants.permissions().is_empty(),
+        "a series plugin runs with no permissions"
+    );
+    assert!(
+        host.manifest(NATIVE).is_none(),
+        "a native series has no manifest"
+    );
+    assert!(
+        host.grants(NATIVE).is_none(),
+        "a native series has no grants"
+    );
+    assert!(
+        host.manifest("achart.nothing").is_none(),
+        "an unknown id has none"
+    );
+}

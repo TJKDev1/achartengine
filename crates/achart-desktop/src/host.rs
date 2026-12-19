@@ -380,18 +380,25 @@ impl Host {
         &self.logs
     }
 
-    /// The manifest of the loaded plugin `plugin`.
+    /// The manifest of the loaded plugin `plugin`, a node plugin or a series plugin.
     #[must_use]
     pub fn manifest(&self, plugin: &str) -> Option<&Manifest> {
-        self.plugins.get(plugin).map(|loaded| &loaded.manifest)
+        if let Some(loaded) = self.plugins.get(plugin) {
+            return Some(&loaded.manifest);
+        }
+        self.series_kinds.get(plugin)?.manifest()
     }
 
     /// The permissions the loaded plugin `plugin` runs with: those its manifest asks for and the
-    /// user approved. `None` if no plugin with that id is loaded.
+    /// user approved. A series plugin runs with none (ADR 0065). `None` if no plugin with that
+    /// id is loaded.
     #[must_use]
     pub fn grants(&self, plugin: &str) -> Option<Grants> {
-        let loaded = self.plugins.get(plugin)?;
-        Some(Grants::new(&loaded.manifest, &loaded.approved))
+        if let Some(loaded) = self.plugins.get(plugin) {
+            return Some(Grants::new(&loaded.manifest, &loaded.approved));
+        }
+        let manifest = self.series_kinds.get(plugin)?.manifest()?;
+        Some(Grants::new(manifest, &[]))
     }
 
     /// Whether `node` is a live panel node in the graph.
