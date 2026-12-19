@@ -305,6 +305,7 @@ impl<T> core::panic::unwind_safe::UnwindSafe for achart_sdk::host::Token<T> wher
 pub fn achart_sdk::host::log(achart_abi::host_call::LogLevel, &str)
 pub fn achart_sdk::host::measure_text(&achart_draw::text::Run<'_>) -> core::result::Result<achart_draw::text::Metrics, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::orders() -> core::option::Option<achart_abi::manifest::Orders>
+pub fn achart_sdk::host::write_clipboard(&str) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub mod achart_sdk::palette
 pub use achart_sdk::palette::ASK_SERVICE
 pub use achart_sdk::palette::ASK_VERSION

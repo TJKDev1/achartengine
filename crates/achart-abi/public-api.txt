@@ -2843,6 +2843,8 @@ pub achart_abi::HostRequest::StorageSet::key: &'a str
 pub achart_abi::HostRequest::StorageSet::value: &'a [u8]
 pub achart_abi::HostRequest::Subscribe
 pub achart_abi::HostRequest::Subscribe::topic: &'a str
+pub achart_abi::HostRequest::WriteClipboard
+pub achart_abi::HostRequest::WriteClipboard::text: &'a str
 impl<'a> achart_abi::HostRequest<'a>
 pub fn achart_abi::HostRequest<'a>::decode(&'a [u8]) -> core::result::Result<Self, achart_abi::HostError>
 pub fn achart_abi::HostRequest<'a>::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

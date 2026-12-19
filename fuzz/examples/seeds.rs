@@ -901,6 +901,10 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             },
         ),
         (
+            "write_clipboard",
+            HostRequest::WriteClipboard { text: "BTCUSD" },
+        ),
+        (
             "measure_text_mono",
             HostRequest::MeasureText(Run {
                 content: "Buy 100 →",

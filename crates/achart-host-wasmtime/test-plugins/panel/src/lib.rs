@@ -6,14 +6,14 @@
 //! on its one output. The key `m` opens and closes a menu, drawn as the popover, and text the
 //! input method commits goes onto the label.
 //!
-//! With the setting `probe` set to true, the panel tries a storage call in each View and Input
-//! and a text measure in each update, and its title lists what the host answered, so a test
-//! can see which calls the host takes when. With `buttons` set to a number, it draws that many
-//! buttons in rows of ten, each with a label it measures, and only the first counts clicks, so
-//! a benchmark can view a panel of 100 widgets (ADR 0070). With `fail` set to `trap`, each View
-//! and Input traps, and with `spin`, each View measures text until the host stops it, so a
-//! host's tests fail a panel without depending on the machine's speed. The probe also notes
-//! where the pointer left the panel, and asks for a redraw to show it.
+//! With the setting `probe` set to true, the panel tries a storage call and a clipboard write in
+//! each View and Input, and a text measure and a clipboard write in each update, and its title
+//! lists what the host answered, so a test can see which calls the host takes when. With `buttons`
+//! set to a number, it draws that many buttons in rows of ten, each with a label it measures, and
+//! only the first counts clicks, so a benchmark can view a panel of 100 widgets (ADR 0070). With
+//! `fail` set to `trap`, each View and Input traps, and with `spin`, each View measures text until
+//! the host stops it, so a host's tests fail a panel without depending on the machine's speed. The
+//! probe also notes where the pointer left the panel, and asks for a redraw to show it.
 
 use achart_sdk::core::{
     Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
@@ -23,7 +23,7 @@ use achart_sdk::draw::input::{Button, Input as Event, Key, KeyState, PointerActi
 use achart_sdk::draw::text::{Measure, Metrics, Run};
 use achart_sdk::draw::theme::{ColorToken, FontToken, LengthToken, Lengths, WeightToken};
 use achart_sdk::draw::{Command, Font, Length, Point, Rect, Weight};
-use achart_sdk::host::{measure_text, storage};
+use achart_sdk::host::{measure_text, storage, write_clipboard};
 use achart_sdk::panel::{self, Cursor, Handled, Popover, TextArea, View, Viewed};
 use achart_sdk::{Panel, Permission, Settings};
 
@@ -132,7 +132,7 @@ impl Clicker {
         if self.fail == Fail::Trap {
             trap()?;
         }
-        self.probe_storage("input");
+        self.probe_calls("input");
         Ok(self.probe_left(event).then(|| Handled {
             redraw: true,
             ..Handled::default()
@@ -153,15 +153,26 @@ impl Clicker {
         false
     }
 
-    /// Tries a storage call, when the settings ask, and notes what the host answered.
-    fn probe_storage(&mut self, during: &str) {
+    /// Tries a storage call and a clipboard write, when the settings ask, and notes what the
+    /// host answered.
+    fn probe_calls(&mut self, during: &str) {
         if self.probe {
             let answer = match storage::get("key") {
                 Ok(_token) => "took the call".into(),
                 Err(error) => error.to_string(),
             };
             self.answers.push(format!("{during}: {answer}"));
+            self.probe_copy(during);
         }
+    }
+
+    /// Writes the label to the clipboard and notes what the host answered.
+    fn probe_copy(&mut self, during: &str) {
+        let answer = match write_clipboard(&self.label) {
+            Ok(()) => "copied".into(),
+            Err(error) => error.to_string(),
+        };
+        self.answers.push(format!("{during} copy: {answer}"));
     }
 }
 
@@ -209,6 +220,7 @@ impl Node for Clicker {
                 Err(error) => error.to_string(),
             };
             self.answers.push(format!("update: {answer}"));
+            self.probe_copy("update");
         }
         if self.written == Some(self.clicks) {
             return Ok(vec![Vec::new()]);
@@ -235,7 +247,7 @@ impl Panel for Clicker {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<Viewed, String> {
-        self.probe_storage("view");
+        self.probe_calls("view");
         fail(self.fail, measure)?;
         let layout = self.layout(lengths, measure);
         let Layout {
@@ -470,7 +482,7 @@ fn clicker(settings: &Settings) -> Result<Clicker, String> {
 achart_sdk::panel_plugin!(
     clicker,
     id = "test.panel",
-    permissions = [Permission::Storage]
+    permissions = [Permission::Storage, Permission::Clipboard]
 );
 
 #[cfg(test)]

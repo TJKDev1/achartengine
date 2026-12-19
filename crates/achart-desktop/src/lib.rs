@@ -47,6 +47,7 @@
 //!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod clipboard;
 mod dev_channel;
 mod dialog;
 mod folder_dialog;

@@ -2579,6 +2579,7 @@ pub fn achart_desktop::Host::module_compiler(&self) -> achart_host_wasmtime::com
 pub fn achart_desktop::Host::new(u64, achart_desktop::FileStorage, achart_desktop::FileStorage) -> core::result::Result<Self, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::preferences(&self) -> core::option::Option<&achart_desktop::Preferences>
 pub fn achart_desktop::Host::preferences_mut(&mut self) -> core::option::Option<&mut achart_desktop::Preferences>
+pub fn achart_desktop::Host::set_clipboard(&mut self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::clipboard::Clipboard>>)
 pub fn achart_desktop::Host::set_preferences(&mut self, achart_desktop::Preferences) -> core::option::Option<achart_desktop::Preferences>
 pub fn achart_desktop::Host::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::Host::settings_schemas(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::settings_schema::SettingsSchema)>
@@ -4046,7 +4047,6 @@ impl core::marker::UnsafeUnpin for achart_desktop::ReservedChords
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReservedChords
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReservedChords
 pub struct achart_desktop::Routed
-pub achart_desktop::Routed::paste: bool
 pub achart_desktop::Routed::redraw: bool
 pub achart_desktop::Routed::used: bool
 impl core::clone::Clone for achart_desktop::Routed
@@ -4641,7 +4641,6 @@ impl achart_desktop::Windows
 pub fn achart_desktop::Windows::context_press(&self, achart_desktop::WindowKey) -> core::option::Option<achart_desktop::ContextPress>
 pub fn achart_desktop::Windows::draw_window(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>, &achart_draw::theme::Theme) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::Windows::follow_shell(&mut self, &achart_desktop::Host) -> bool
-pub fn achart_desktop::Windows::paste(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, alloc::string::String) -> achart_desktop::Routed
 pub fn achart_desktop::Windows::run_command(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_desktop::CommandRef) -> core::result::Result<achart_desktop::CommandRun, achart_host::bus::commands::InvokeError>
 pub fn achart_desktop::Windows::set_keyboard_target(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_abi::shell::KeyboardTarget) -> core::result::Result<bool, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::set_title_bar(&mut self, achart_desktop::WindowKey, core::option::Option<achart_draw::Rect>) -> core::result::Result<(), achart_desktop::WindowError>

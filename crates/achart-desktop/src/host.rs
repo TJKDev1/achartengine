@@ -11,7 +11,7 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, Unreached,
+    Bus, Clipboard, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, Unreached,
     read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
@@ -28,6 +28,7 @@ pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
+use crate::clipboard::SystemClipboard;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
@@ -142,6 +143,8 @@ pub struct Host {
     dev_wake: Wake,
     /// The plugins [`begin_load`](Self::begin_load) is compiling on worker threads (#519).
     pub(crate) loads: Loads,
+    /// Where panels' copies go and the paste chord reads from (ADR 0009).
+    clipboard: Rc<RefCell<dyn Clipboard>>,
 }
 
 /// What a load reads from a plugin's module before compiling it: its manifest, the role its
@@ -266,6 +269,7 @@ impl Host {
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
+            clipboard: default_clipboard(),
         }
     }
 
@@ -286,6 +290,20 @@ impl Host {
     #[must_use]
     pub fn compile_count(&self) -> u64 {
         self.runtime.compile_count()
+    }
+
+    /// Puts panels' copies on `clipboard` and pastes from it, in place of the system clipboard
+    /// (ADR 0009). The nodes the host builds from now on write to it, so an app or a test sets
+    /// it before it adds any; a test gives a [`MemoryClipboard`](achart_host::MemoryClipboard)
+    /// so it never touches the machine's.
+    pub fn set_clipboard(&mut self, clipboard: Rc<RefCell<dyn Clipboard>>) {
+        self.clipboard = clipboard;
+    }
+
+    /// The text on the clipboard for a paste, or `None` if it holds none or can't be read.
+    pub(crate) fn clipboard_text(&self) -> Option<String> {
+        // One that can't be read counts as empty, so the paste chord goes on as a key.
+        self.clipboard.borrow_mut().read_text().ok().flatten()
     }
 
     /// Compiles the plugin in `wasm`, or takes it from the module cache, and returns its id,
@@ -599,6 +617,7 @@ impl Host {
             dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
+            clipboard: Rc::clone(&self.clipboard),
         }
     }
 
@@ -695,6 +714,16 @@ impl std::fmt::Debug for Host {
                 &self.series_kinds.keys().collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
+    }
+}
+
+/// The clipboard a host starts with: the system's, or in this crate's tests one in memory, so a
+/// test that copies or pastes without setting one never touches the machine's.
+fn default_clipboard() -> Rc<RefCell<dyn Clipboard>> {
+    if cfg!(test) {
+        Rc::new(RefCell::new(achart_host::MemoryClipboard::default()))
+    } else {
+        Rc::new(RefCell::new(SystemClipboard::default()))
     }
 }
 

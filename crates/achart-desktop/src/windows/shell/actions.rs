@@ -30,7 +30,7 @@ use crate::{DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, V
 
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
 /// `Shells` menu ([`ShellEffect::ShellChanged`]), or by a host-reserved chord
-/// ([`ShellEffect::Reserved`]) — while [`Windows::input`], [`Windows::text`], [`Windows::paste`],
+/// ([`ShellEffect::Reserved`]) — while [`Windows::input`], [`Windows::text`],
 /// [`Windows::shell_command`] or [`Windows::run_command`] ran (ADR 0064).
 ///
 /// The app takes them with [`Windows::take_shell_effects`] after each call.

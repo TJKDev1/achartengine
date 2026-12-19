@@ -139,8 +139,9 @@ pub struct Response<M> {
     pub redraw: bool,
     /// The pointer's cursor.
     pub cursor: Cursor,
-    /// Text a copy or a cut took from a text field, for the clipboard. The panel puts it there
-    /// with the clipboard permission; pasting arrives as committed text.
+    /// Text a copy or a cut took from a text field, for the clipboard. A plugin panel puts it
+    /// there with the SDK's `host::write_clipboard`, which needs the `clipboard` permission. A
+    /// paste needs nothing from the panel: the host sends the clipboard's text as committed text.
     pub copied: Option<String>,
 }
 

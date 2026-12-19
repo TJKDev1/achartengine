@@ -1633,11 +1633,7 @@ fn dropdown_from_frame(frame: &UiFrame, focus: Option<UiKey>, origin: Point) -> 
 }
 
 const fn consumed(redraw: bool) -> Routed {
-    Routed {
-        redraw,
-        used: true,
-        paste: false,
-    }
+    Routed { redraw, used: true }
 }
 
 const fn track_touch(plain: &mut PlainState, event: &TouchEvent) {

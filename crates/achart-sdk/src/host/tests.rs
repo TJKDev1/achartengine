@@ -603,6 +603,39 @@ fn natively_text_isnt_measured() {
 }
 
 #[test]
+fn a_clipboard_write_sends_its_text_and_takes_the_hosts_answer() {
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&sent);
+    let answer = with_native_host(
+        move |raw| {
+            seen.borrow_mut().extend_from_slice(raw);
+            Ok(HostResponse::Done.encode().unwrap())
+        },
+        || super::write_clipboard("BTCUSD"),
+    );
+    assert_eq!(answer, Ok(()));
+    assert_eq!(
+        HostRequest::decode(&sent.borrow()),
+        Ok(HostRequest::WriteClipboard { text: "BTCUSD" })
+    );
+    let denied = HostError {
+        kind: ErrorKind::Denied,
+        message: "no clipboard".into(),
+    };
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(denied.clone()).encode().unwrap(),
+            || { super::write_clipboard("x") }
+        ),
+        Err(denied)
+    );
+    assert_eq!(
+        super::write_clipboard("x"),
+        Err(failed("there's no host when a plugin runs natively"))
+    );
+}
+
+#[test]
 fn boundaries_past_the_run_are_dropped() {
     use achart_draw::text::{Boundary, Metrics};
 

@@ -129,6 +129,7 @@ pub achart_host::HostCallKind::StorageGet
 pub achart_host::HostCallKind::StorageKeys
 pub achart_host::HostCallKind::StorageSet
 pub achart_host::HostCallKind::Subscribe
+pub achart_host::HostCallKind::WriteClipboard
 impl core::clone::Clone for achart_host::HostCallKind
 pub fn achart_host::HostCallKind::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::HostCallKind
@@ -1275,6 +1276,7 @@ pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::with_bus(self, achart_host::Bus) -> Self
+pub fn achart_host::HostServices::with_clipboard(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::Clipboard>>) -> Self
 pub fn achart_host::HostServices::with_command_states(self, achart_host::Bus) -> Self
 pub fn achart_host::HostServices::with_commands(self, &str, achart_abi::commands::Commands) -> Self
 pub fn achart_host::HostServices::with_measure(self, alloc::rcs::rc::Rc<dyn achart_draw::text::Measure>) -> Self
@@ -1510,6 +1512,30 @@ impl core::marker::Unpin for achart_host::Logs
 impl core::marker::UnsafeUnpin for achart_host::Logs
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::Logs
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::Logs
+pub struct achart_host::MemoryClipboard
+pub achart_host::MemoryClipboard::text: core::option::Option<alloc::string::String>
+impl achart_host::Clipboard for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::read_text(&mut self) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn achart_host::MemoryClipboard::write_text(&mut self, &str) -> core::result::Result<(), alloc::string::String>
+impl core::clone::Clone for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::MemoryClipboard
+impl core::cmp::PartialEq for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::default() -> Self
+impl core::fmt::Debug for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::MemoryClipboard
+impl core::marker::Forget for achart_host::MemoryClipboard
+impl core::marker::Freeze for achart_host::MemoryClipboard
+impl core::marker::Move for achart_host::MemoryClipboard
+impl core::marker::Send for achart_host::MemoryClipboard
+impl core::marker::Sync for achart_host::MemoryClipboard
+impl core::marker::Unpin for achart_host::MemoryClipboard
+impl core::marker::UnsafeUnpin for achart_host::MemoryClipboard
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MemoryClipboard
+impl core::panic::unwind_safe::UnwindSafe for achart_host::MemoryClipboard
 pub struct achart_host::MemoryStorage
 impl achart_host::MemoryStorage
 pub fn achart_host::MemoryStorage::bytes(&self, &str) -> usize
@@ -2509,6 +2535,12 @@ pub const achart_host::MAX_UNREAD_SOCKET_BYTES: usize
 pub const achart_host::MAX_UNREAD_SOCKET_EVENTS: usize
 pub const achart_host::RECORDING_FORMAT_VERSION: u32
 pub const achart_host::RESERVED_HEADERS: [&str; 12]
+pub trait achart_host::Clipboard
+pub fn achart_host::Clipboard::read_text(&mut self) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn achart_host::Clipboard::write_text(&mut self, &str) -> core::result::Result<(), alloc::string::String>
+impl achart_host::Clipboard for achart_host::MemoryClipboard
+pub fn achart_host::MemoryClipboard::read_text(&mut self) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn achart_host::MemoryClipboard::write_text(&mut self, &str) -> core::result::Result<(), alloc::string::String>
 pub trait achart_host::HostCall
 pub fn achart_host::HostCall::host_call(&mut self, &mut dyn achart_host::Plugin, u32, u32) -> core::result::Result<u64, achart_host::PluginError>
 impl achart_host::HostCall for achart_host::HostServices

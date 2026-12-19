@@ -1,5 +1,7 @@
 use achart_abi::commands::{Command as AppCommand, Keybinding, MenuContext, MenuEntry};
 use achart_abi::panel::{Cursor, Event};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use achart_abi::shell::{Item, KeyboardTarget, ShellViewed};
@@ -13,7 +15,8 @@ use achart_draw::input::{
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Mode, Theme, Token, Value};
 use achart_draw::{Command, Point, Rect};
 use achart_host::{
-    Chord, ChordKey, Commands, InvokeError, PluginError, ShellFailure, read_manifest,
+    Chord, ChordKey, Commands, InvokeError, MemoryClipboard, PluginError, ShellFailure,
+    read_manifest,
 };
 use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
 use winit::dpi::LogicalSize;
@@ -634,28 +637,33 @@ fn a_chart_taking_the_keys_ends_the_shells_field() {
 }
 
 #[test]
-fn the_paste_chord_in_the_shells_field_asks_the_app_for_the_clipboard() {
+fn the_paste_chord_in_the_shells_field_pastes_the_clipboard() {
     let mut app = App::new("shell-paste", true);
+    let clipboard = MemoryClipboard {
+        text: Some("xy".into()),
+    };
+    app.host.set_clipboard(Rc::new(RefCell::new(clipboard)));
     let (key, _) = app.chart_window();
-    app.draw(key);
-    let nothing = app.windows.paste(&mut app.host, key, "no".into());
-    assert_eq!(nothing, Routed::default(), "the shell hasn't the keys");
     let chart = app.focus(key).unwrap();
     app.windows
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
         .unwrap();
     app.draw(key);
-    let routed = app.input(key, &paste_chord());
-    assert!(!routed.paste, "the shell has the keys but no field");
+    let _routed = app.input(key, &paste_chord());
+    app.draw(key);
+    assert!(!app.shows(key, "xy"), "the shell has the keys but no field");
     app.windows
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Chart(chart))
         .unwrap();
     app.type_symbol(key, "BTC 1h");
+    let _copy = app.input(key, &key_press(Key::Character("c".into())));
+    assert!(
+        !app.shows(key, "xy"),
+        "another key in the field doesn't paste"
+    );
     let routed = app.input(key, &paste_chord());
-    assert!(routed.paste && routed.used);
-    let routed = app.windows.paste(&mut app.host, key, "xy".into());
     assert!(routed.used);
-    assert!(app.shows(key, "xy"));
+    assert!(app.shows(key, "xy"), "pasted as typed text");
 }
 
 #[test]

@@ -108,6 +108,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
             }),
         ),
         (HostCallKind::CommandState, HostResponse::Done),
+        (HostCallKind::WriteClipboard, HostResponse::Done),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {

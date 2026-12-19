@@ -506,31 +506,6 @@ impl Windows {
         Ok(changed)
     }
 
-    /// Pastes `text` into the shell's focused text field in the window `key`, as committed
-    /// text, after [`Windows::input`] answered the platform's paste chord with
-    /// [`Routed::paste`]. The app reads the clipboard for it; the shell can read nothing else
-    /// of it, and can't write it (ADR 0064). Nothing uses it unless the shell still has the
-    /// window's keyboard.
-    pub fn paste(&mut self, host: &mut Host, key: WindowKey, text: String) -> Routed {
-        self.sync_shell_state(host, None);
-        let keys = self
-            .open
-            .get(&key)
-            .is_some_and(|window| window.panel_state.shell_keys(host.running_shell()));
-        if !keys {
-            return Routed::default();
-        }
-        let mut routed = Routed::default();
-        let send = ShellSend {
-            event: Event::Text(TextEvent::Commit(text)),
-            chart: None,
-            pointing: false,
-        };
-        self.send_shell(host, key, send, &mut routed);
-        self.sync_shell_state(host, None);
-        routed
-    }
-
     /// Runs the shell's own command `command` in the window `key`, answering any host calls
     /// (`17..=33`) the shell makes against `host` and `self` (ADR 0064, ADR 0075). Returns whether the
     /// windows should draw again, which they do after a command the shell carried out, one that
@@ -1101,7 +1076,6 @@ pub(super) fn send_to_shell(
     let routed = Routed {
         redraw: handled.redraw,
         used: handled.used,
-        ..Routed::default()
     };
     Some((routed, handled.cursor))
 }

@@ -231,11 +231,7 @@ fn hidden_touch_input(state: &mut HiddenMarks, event: &TouchEvent) -> Option<Rou
 }
 
 const fn consumed(redraw: bool) -> Routed {
-    Routed {
-        redraw,
-        used: true,
-        paste: false,
-    }
+    Routed { redraw, used: true }
 }
 
 /// Draws one title-bar mark for each panel in `hidden`, and the list of all of them with their

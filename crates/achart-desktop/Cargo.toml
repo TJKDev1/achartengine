@@ -49,6 +49,11 @@ winit = { version = "0.30.13", default-features = false, features = [
 # The native folder dialog an app opens to pick a workspace's folder (#478): the system's own on
 # Windows and macOS, and the XDG desktop portal on Linux, which needs no GTK.
 rfd = "0.18"
+# The system clipboard, which a panel's text fields copy to and paste from (ADR 0009, #461).
+# winit has none. Text only: the default `image-data` feature would pull in the image crate.
+arboard = { version = "3.7", default-features = false, features = [
+  "wayland-data-control",
+] }
 # The developer control channel's token, from the system's random source (ADR 0074, #516).
 getrandom = "0.4"
 # Plugins' network calls (ADRs 0022, 0024, 0025): blocking clients on worker threads that wake

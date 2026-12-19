@@ -19,6 +19,7 @@ use core::cell::RefCell;
 use core::fmt;
 
 use crate::bus::{InvokedBy, NotAToggle, Route, UNKNOWN_LICENCE};
+use crate::clipboard::Clipboard;
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
@@ -197,6 +198,13 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// frame. During an Input the panel may make any call its grants allow, with the licence of
 /// what its node read by its last Update.
 ///
+/// A clipboard write ([`HostRequest::WriteClipboard`]) puts a copy or a cut from a panel's
+/// text field on the clipboard [`with_clipboard`](Self::with_clipboard) gives (ADR 0009). The
+/// host takes it only during a panel's Input, and refuses it as Denied at any other time, from
+/// the shell, without the `clipboard` permission, and while what the node read forbids export,
+/// since the clipboard is one of the places export covers (ADR 0016). It is refused as Failed
+/// without a clipboard or if the platform's clipboard fails.
+///
 /// # The shell
 ///
 /// While the shell answers one of its messages, the services answer a log and a measure, and
@@ -265,6 +273,18 @@ pub struct HostServices {
     /// Where the plugin's reports of its toggle commands' states go: the bus its node shares,
     /// or for the shell, which gets no bus, the app's (ADR 0078).
     command_states: Option<Bus>,
+    /// Where a panel's copies go, if the app gave a clipboard (ADR 0009).
+    clipboard: Option<SharedClipboard>,
+}
+
+/// The app's clipboard, wrapped so that `HostServices` can derive `Debug`, which shows none of
+/// its text.
+struct SharedClipboard(Rc<RefCell<dyn Clipboard>>);
+
+impl fmt::Debug for SharedClipboard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Clipboard")
+    }
 }
 
 /// The app's shell actions, wrapped so that `HostServices` can derive `Debug`.
@@ -376,6 +396,7 @@ impl HostServices {
             measure: None,
             shell: None,
             command_states: None,
+            clipboard: None,
         }
     }
 
@@ -414,6 +435,14 @@ impl HostServices {
     #[must_use]
     pub fn with_measure(mut self, measure: Rc<dyn Measure>) -> Self {
         self.measure = Some(Measurer(measure));
+        self
+    }
+
+    /// The same services, writing a panel's copies to `clipboard` (ADR 0009). One clipboard
+    /// serves every plugin.
+    #[must_use]
+    pub fn with_clipboard(mut self, clipboard: Rc<RefCell<dyn Clipboard>>) -> Self {
+        self.clipboard = Some(SharedClipboard(clipboard));
         self
     }
 
@@ -596,12 +625,18 @@ impl HostServices {
     }
 
     /// The refusal of `call` for the panel message the plugin is answering, or `None` for a
-    /// call it may make then: a measure only during a panel message, and only a log or a
-    /// measure during a Theme or a View (ADR 0063).
+    /// call it may make then: a measure only during a panel message, a clipboard write only
+    /// during an Input, and only a log or a measure during a Theme or a View (ADR 0063,
+    /// ADR 0009).
     fn refuse_for_panel_message(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
         let measure = matches!(call, HostRequest::MeasureText(_));
+        let copy = matches!(call, HostRequest::WriteClipboard { .. });
         let log = matches!(call, HostRequest::Log { .. });
         match self.link.panel_message() {
+            None if copy => Some(refuse(
+                ErrorKind::Denied,
+                "the host writes the clipboard only while a panel handles an Input".into(),
+            )),
             None => measure.then(|| {
                 refuse(
                     ErrorKind::Denied,
@@ -662,9 +697,9 @@ impl HostServices {
     /// The refusal of `call` for a palette instance, or `None` for a call it may make
     /// (ADR 0075).
     ///
-    /// Publish, subscribe, service calls and handle-commands are refused here whatever the
-    /// plugin's grants, and [`for_palette`](Self::for_palette) also drops `bus`, `clipboard`,
-    /// `files: pick` and `read-graph` from its grants. Any future host call for `clipboard`,
+    /// Publish, subscribe, service calls, handle-commands and clipboard writes are refused here
+    /// whatever the plugin's grants, and [`for_palette`](Self::for_palette) also drops `bus`,
+    /// `clipboard`, `files: pick` and `read-graph` from its grants. Any future host call for
     /// `files` or `read-graph` belongs in the refused arm below.
     fn refuse_for_palette(&self, call: &HostRequest<'_>) -> Option<HostResponse> {
         if !self.link.is_palette() {
@@ -678,6 +713,10 @@ impl HostServices {
             | HostRequest::CommandState { .. } => Some(refuse(
                 ErrorKind::Denied,
                 "a palette instance serves the app and takes no other part in the bus".into(),
+            )),
+            HostRequest::WriteClipboard { .. } => Some(refuse(
+                ErrorKind::Denied,
+                "a palette instance may not write the clipboard".into(),
             )),
             HostRequest::Log { .. }
             | HostRequest::StorageGet { .. }
@@ -756,7 +795,45 @@ impl HostServices {
             HostRequest::CommandState { command, on } => {
                 done_or_refused(self.report_state(command, on))
             }
+            HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
         }
+    }
+
+    /// Puts `text` on the app's clipboard, or says why the host refuses to (ADR 0009).
+    fn write_clipboard(&self, text: &str) -> Result<(), HostError> {
+        let denied = |message: &str| HostError {
+            kind: ErrorKind::Denied,
+            message: message.into(),
+        };
+        if !self.grant_check().allows(&Permission::Clipboard) {
+            return Err(denied("the plugin wasn't granted the clipboard permission"));
+        }
+        // The clipboard is one of the places a licence's `export` covers (ADR 0016), and the
+        // copied text may hold the rows.
+        match self.held_licence().map(|licence| licence.export) {
+            Some(LicenceRule::Allowed) => {}
+            Some(LicenceRule::Forbidden) => {
+                return Err(denied(
+                    "the node has read rows whose licence forbids saving them on the machine",
+                ));
+            }
+            None => {
+                return Err(denied(
+                    "the host can't tell what the node has read, so it can't check its licence",
+                ));
+            }
+        }
+        let SharedClipboard(clipboard) = self.clipboard.as_ref().ok_or_else(|| HostError {
+            kind: ErrorKind::Failed,
+            message: "the app gives plugins no clipboard".into(),
+        })?;
+        clipboard
+            .borrow_mut()
+            .write_text(text)
+            .map_err(|message| HostError {
+                kind: ErrorKind::Failed,
+                message: format!("the clipboard couldn't be written: {message}"),
+            })
     }
 
     /// Records that the plugin's toggle `command` is `on`, or says why the host refuses to
@@ -819,7 +896,8 @@ impl HostServices {
             | HostRequest::EventStream { .. }
             | HostRequest::MeasureText(_)
             | HostRequest::Shell(_)
-            | HostRequest::CommandState { .. } => refuse(
+            | HostRequest::CommandState { .. }
+            | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
             ),

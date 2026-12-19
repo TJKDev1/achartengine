@@ -288,14 +288,14 @@ fn a_panel_draws_its_surface_its_list_and_an_error_mark_inside_its_clip() {
 }
 
 /// A host with the click, form and watchlist panels loaded, and the windows of an app on it.
-struct App {
-    host: Host,
-    windows: Windows,
+pub(super) struct App {
+    pub(super) host: Host,
+    pub(super) windows: Windows,
     theme: Theme,
 }
 
 impl App {
-    fn new(test: &str) -> Self {
+    pub(super) fn new(test: &str) -> Self {
         let mut host = host(&empty_folder(test));
         for package in [
             "achart-test-plugin-panel",
@@ -315,7 +315,7 @@ impl App {
     }
 
     /// Opens a window of one chart.
-    fn chart_window(&mut self) -> WindowKey {
+    pub(super) fn chart_window(&mut self) -> WindowKey {
         let new = NewChart {
             view: ChartView::new(),
             chart: Chart {
@@ -330,7 +330,7 @@ impl App {
     }
 
     /// Opens a panel of `plugin` in the window `key`, beside its chart, at [`AREA`].
-    fn panel(&mut self, key: WindowKey, plugin: &str) -> NodeId {
+    pub(super) fn panel(&mut self, key: WindowKey, plugin: &str) -> NodeId {
         let node = self
             .windows
             .open_panel(&mut self.host, key, plugin, panel_settings(plugin))
@@ -343,12 +343,12 @@ impl App {
         node
     }
 
-    fn draw(&mut self, key: WindowKey) -> Vec<Command> {
+    pub(super) fn draw(&mut self, key: WindowKey) -> Vec<Command> {
         self.windows
             .draw_panels(&mut self.host, key, SIZE, &self.theme)
     }
 
-    fn input(&mut self, key: WindowKey, input: &Input) -> Routed {
+    pub(super) fn input(&mut self, key: WindowKey, input: &Input) -> Routed {
         self.windows
             .input(&mut self.host, key, input, SIZE)
             .unwrap()
@@ -382,7 +382,7 @@ impl App {
     }
 
     /// How many Inputs the panel `node` answered since the last call.
-    fn inputs(&self, node: NodeId) -> u64 {
+    pub(super) fn inputs(&self, node: NodeId) -> u64 {
         let usage = self.host.meter(node).unwrap().take_panel();
         usage.map_or(0, |usage| usage.inputs.count)
     }
@@ -411,7 +411,7 @@ fn character(text: &str) -> Input {
 }
 
 /// The text each command of `commands` draws, inside clips too.
-fn texts(commands: &[Command]) -> Vec<String> {
+pub(super) fn texts(commands: &[Command]) -> Vec<String> {
     commands
         .iter()
         .flat_map(|command| match command {
@@ -613,7 +613,6 @@ fn a_press_on_a_panel_reaches_it_focuses_it_and_captures_the_pointer() {
         Routed {
             redraw: true,
             used: true,
-            paste: false,
         }
     );
     assert_eq!(app.windows.cursor(key), Cursor::Hand);
@@ -670,7 +669,6 @@ fn keys_go_to_the_focused_panel_and_its_popover_shows_only_while_it_has_focus() 
         Routed {
             redraw: true,
             used: true,
-            paste: false,
         },
         "the menu opens"
     );
@@ -806,7 +804,6 @@ fn text_goes_to_the_focused_panel_and_its_caret_places_the_input_method() {
         Routed {
             redraw: true,
             used: true,
-            paste: false,
         }
     );
     assert_eq!(texts(&app.draw(key)), ["Clicks! 0"]);
@@ -843,7 +840,7 @@ fn a_focused_text_field_keeps_the_letters_a_command_is_bound_to() {
     assert!(drawn.contains(&"s".to_owned()), "{drawn:?}");
 }
 
-fn key_named(named: NamedKey) -> Input {
+pub(super) fn key_named(named: NamedKey) -> Input {
     key(Key::Named(named), KeyState::Pressed)
 }
 

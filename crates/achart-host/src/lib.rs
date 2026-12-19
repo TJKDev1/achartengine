@@ -66,6 +66,7 @@
 extern crate alloc;
 
 mod bus;
+mod clipboard;
 mod event_stream;
 mod grants;
 mod link;
@@ -138,6 +139,7 @@ pub use bus::{
     MAX_QUEUED_BUS_MESSAGES, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands,
     Reply, Unreached,
 };
+pub use clipboard::{Clipboard, MemoryClipboard};
 pub use event_stream::{EVENT_STREAM_TYPE, ServerEvents};
 pub use grants::Grants;
 pub use link::{ArmState, NodeLink};

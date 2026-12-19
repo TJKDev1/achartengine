@@ -212,6 +212,7 @@
 //! | Measure text host call | `[16, content: str, size: f32, font, weight]` |
 //! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]` of 1 to 64 bytes, `[27, chart, timeframe: str]` of 1 to 16, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install, `[33, window, scope: uint or nil, anchor: rect or nil]` open palette; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full; scope `0` commands to `5` ask |
 //! | Command state host call | `[34, command: str, on: bool]`, whether one of the plugin's toggle commands is on (ADR 0078) |
+//! | Write clipboard host call | `[35, text: str]`, a panel's copy or cut (ADR 0009) |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |
@@ -228,7 +229,7 @@
 //! | Role | Manifest | Requests | Responses | Host calls |
 //! |------|----------|----------|-----------|------------|
 //! | Series ([ADR 0065](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0065-series-plugins.md)) | `3` | Bind `6`, Feed `7`, Draw series `8` | Bound `7`, Fed `8`, Series drawn `9` | none |
-//! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]` |
+//! | Panel ([ADR 0063](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0063-panel-role-and-achart-ui.md)) | `4` | Theme `9`, View `10`, Input `11` | Done `10`, Viewed `11`, Handled `12` | Measure text `16`, answered with the value form `[3, value: bin]`, and write clipboard `35` during an Input |
 //! | Shell ([ADR 0064](https://github.com/TJKDev1/achartengine/blob/main/docs/adr/0064-shell-role.md)) | `5` | Theme `9` and Input `11` as a panel's, Start `12`, Installed `13`, View `14`, Command `15`, Save `16` | Done `10`, Handled `12`, Viewed `13`, Saved `14` | `17` to `33` |
 //!
 //! A panel's Input is `[11, nil, event]` and the shell's `[11, window, event, chart or nil]`,

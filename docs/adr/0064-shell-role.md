@@ -439,10 +439,10 @@ decision left open:
   their plugin, beside every other command, so its menus and palette can offer them. The shell
   has no node on the bus, so a chord the keymap binds to one, or a Run command for one, goes to
   the shell as a Command.
-- **Paste reaches the app, which reads the clipboard.** The paste chord, the primary modifier
-  and V alone, while the shell has the keyboard and a focused text field, goes to neither the
-  shell nor the keymap: the app reads the clipboard's text and sends it as committed text. The
-  desktop host has no clipboard yet (#461).
+- **Paste reaches the host, which reads the clipboard.** On the paste chord, the primary
+  modifier and V alone, while the shell has the keyboard and a focused text field, the host
+  reads the clipboard and sends the shell its text as committed text in place of the key, as it
+  does for a panel (ADR 0009, #461). The shell gets the key when the clipboard holds no text.
 - **A View is asked again** when the View the window would send differs from the last one,
   which covers a resize, a symbol, a readout, a panel's title and the keyboard target; after a
   Theme, an Installed, a command or an Input answered with redraw, which may change any window;
