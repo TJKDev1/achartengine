@@ -42,6 +42,7 @@ pub mod net;
 pub(crate) mod results;
 pub mod service;
 pub mod shell;
+pub mod source;
 pub mod storage;
 
 /// Adds a line to the node's log, which the app can show. It needs no permission.

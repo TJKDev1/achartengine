@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone and the readout's parts)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -481,8 +481,9 @@ the corner.
 ## Amendment: what the shell's chrome needs from the host (#684 to #689)
 
 AChart's shell (achart-app PR #92) draws a top bar, a rail of drawing tools, a price header and
-a status bar. It needs a label for each chord, the list of tool plugins, the time zone and the
-readout's change apart from its value, and the messages carried none of them. The host now
+a status bar. It needs a label for each chord, the list of tool plugins, the time zone, the
+readout's change apart from its value, and each chart's source with its connection state. The
+messages carried none of them. The host now
 sends each, formatted, so no shell formats a chord, a number or an offset, or guesses a tool
 from its id.
 
@@ -526,6 +527,34 @@ row before is 0, and the change nil when either value is missing. The direction,
 or 2 flat, compares the values themselves, so a rise too small for the decimals still colours
 the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
 one string; nothing outside the shell role read it.
+
+**The source and its connection (#685).** A chart in View gains `source: [name: str,
+connection state or nil] or nil`, for the `BTC-PERP Kraken` header and the `Kraken · Connected`
+status bar. The source is the node that the series the readout reads takes its main input
+from, followed up to a node with no forward input, so a chart that shows an SMA of Kraken's
+bars names Kraken. At a node with several inputs the walk takes the lowest-numbered port that
+has a forward connection: port 0 when it is connected, so an indicator that reads Kraken's
+bars on its first input and another symbol's on its second names Kraken, and otherwise the
+next connected port. A source that mixes several feeds has no single name, and
+the lowest port is a rule a plugin author can see and order inputs by. The walk skips
+feedback edges (ADR 0042), which lead back down the graph, so a node that reads only its own
+later output is its own source; forward edges have no cycle, and the walk takes at most one
+step a node in any case. Its name is its plugin's display name from the manifest, or the
+node's kind without one. The source is nil when the first pane shows no series.
+
+Only the source knows how its connection stands: the host sees its sockets open and close, but
+not that a closed one waits out a backoff before it reconnects, or that a refused key ends it.
+So a node reports it with a new host call, Connection state, `[38, state]`, where the state is
+0 connected, 1 connecting, 2 reconnecting, 3 offline or 4 error, and the SDK's
+`host::source::set_connection_state` makes it. It needs no permission, since it says nothing
+about the data, and the host answers Done. It refuses it as Denied from a catalog, a palette
+instance and the shell, which feed no chart. The host keeps the latest report on the node's
+link until the next. Unlike a toggle's state (ADR 0078), a failed update doesn't clear it: a
+source reports only when its connection changes, and an update that runs out of fuel leaves
+the socket as it was. A node rebuilt by a restart, a replace or a reload starts with none. A source that never reports, such as one that reads a file, shows no state, nil in View.
+The journal holds no reports, and a developer recording notes the call by its kind,
+`connection_state`, tag 20. A change of state changes the View the window would send, so the
+shell gets a View again on the next frame, as for a new readout.
 
 **It stays in ABI 11.** The shell role's messages may change until the ABI is published
 (DESIGN §6.5), and a shell built before this change no longer decodes Installed or View, so

@@ -38,6 +38,7 @@ pub use call::{
     ShellCall, ShellCallAnswer,
 };
 
+use crate::ConnectionState;
 use crate::commands::{Chord, MenuContext};
 use crate::manifest::valid_id;
 use crate::message::ERROR;
@@ -461,6 +462,20 @@ pub struct WindowChart {
     /// its change since the row before, each written with the locale and the column's
     /// decimals (ADR 0076), or `None` when the chart has no series to read.
     pub readout: Option<Readout>,
+    /// Where the chart's data comes from, or `None` when the chart has no series to read.
+    pub source: Option<ChartSource>,
+}
+
+/// Where a chart's data comes from: the source node its first series reads, through any
+/// transforms between them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChartSource {
+    /// The name the app shows for the source's plugin: its manifest's display name, such as
+    /// `Kraken`, or its id without one.
+    pub name: String,
+    /// How the source's connection stands, as it last reported it, or `None` if it hasn't
+    /// reported since it started or last failed, as a source that reads a file never does.
+    pub connection: Option<ConnectionState>,
 }
 
 /// A panel of a window, as a View lists it.
@@ -791,7 +806,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
     }
     writer.array(view.charts.len());
     for chart in &view.charts {
-        writer.array(5);
+        writer.array(6);
         writer.uint(chart.id.0);
         writer.str(&chart.symbol);
         writer.str(&chart.timeframe);
@@ -801,6 +816,17 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
         }
         match &chart.readout {
             Some(readout) => write_readout(writer, readout),
+            None => writer.nil(),
+        }
+        match &chart.source {
+            Some(source) => {
+                writer.array(2);
+                writer.str(&source.name);
+                match source.connection {
+                    Some(state) => writer.uint(state.tag()),
+                    None => writer.nil(),
+                }
+            }
             None => writer.nil(),
         }
     }
@@ -926,8 +952,9 @@ fn read_direction(reader: &mut Reader<'_>) -> Result<ChangeDirection, DecodeErro
 
 fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError> {
     reader.fields(
-        5,
-        "a chart: [id, symbol: str, timeframe: str, link group or nil, readout or nil]",
+        6,
+        "a chart: [id, symbol: str, timeframe: str, link group or nil, readout or nil, source \
+         or nil]",
     )?;
     let id = read_chart(reader)?;
     let symbol = reader.str("a symbol: a str")?.into();
@@ -942,12 +969,39 @@ fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError
     } else {
         Some(read_readout(reader)?)
     };
+    let source = if reader.nil() {
+        None
+    } else {
+        Some(read_source(reader)?)
+    };
     Ok(WindowChart {
         id,
         symbol,
         timeframe,
         link,
         readout,
+        source,
+    })
+}
+
+/// Reads a chart's source as `[name: str, connection state or nil]`.
+fn read_source(reader: &mut Reader<'_>) -> Result<ChartSource, DecodeError> {
+    const EXPECTED: &str = "a connection state: 0 connected, 1 connecting, 2 reconnecting, \
+                            3 offline or 4 error, or nil";
+    reader.fields(2, "a chart's source: [name: str, connection state or nil]")?;
+    let name = reader.str("a source's name: a str")?.into();
+    if reader.nil() {
+        return Ok(ChartSource {
+            name,
+            connection: None,
+        });
+    }
+    let at = reader.at();
+    let connection =
+        ConnectionState::from_tag(reader.uint(EXPECTED)?).ok_or(malformed(EXPECTED, at))?;
+    Ok(ChartSource {
+        name,
+        connection: Some(connection),
     })
 }
 

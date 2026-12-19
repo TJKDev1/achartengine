@@ -495,7 +495,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 37, 0, 0xa0][..], 37), // tag 37, with a log's fields
+        (&[0x93, 39, 0, 0xa0][..], 39), // tag 39, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -737,6 +737,35 @@ fn the_command_state_layout_is_fixed() {
         (
             &[0x93, 34, 0xa1, b'x', 1],
             "whether the command is on: a bool at byte 4",
+        ),
+    ]);
+}
+
+#[test]
+fn the_connection_state_layout_is_fixed() {
+    use super::ConnectionState::{Connected, Connecting, Error, Offline, Reconnecting};
+    for (tag, state) in [
+        (0, Connected),
+        (1, Connecting),
+        (2, Reconnecting),
+        (3, Offline),
+        (4, Error),
+    ] {
+        let request = HostRequest::ConnectionState(state);
+        let bytes = request.encode().unwrap();
+        assert_eq!(bytes, [0x92, 38, tag], "{state:?}");
+        assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
+        assert_eq!(request.secrets(), None, "it carries no secrets");
+    }
+    assert_malformed(&[
+        (
+            &[0x93, 38, 0, 0],
+            "a connection state call: an array of 2 at byte 0",
+        ),
+        (
+            &[0x92, 38, 5],
+            "a connection state: 0 connected, 1 connecting, 2 reconnecting, 3 offline or 4 \
+             error at byte 2",
         ),
     ]);
 }

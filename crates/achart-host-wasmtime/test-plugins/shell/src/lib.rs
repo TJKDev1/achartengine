@@ -42,7 +42,8 @@
 //! - `open-palette-in-view`, after which every View tries to open the palette (denied);
 //! - `report`, which logs what reached the shell, so a host test can check it. From the last
 //!   Installed: each tool plugin's id and name, the active tool and each command's shortcut.
-//!   From the last View of the window it runs in: the time zone and each chart's readout.
+//!   From the last View of the window it runs in: the time zone, and each chart's readout and
+//!   source.
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -144,7 +145,7 @@ const REFUSED: &str = "refuse-shell";
 /// The View part of [`Tabs::report`]: its zone and each chart's readout, with `-` for a part it
 /// lacks.
 fn report_view(view: &WindowView) -> String {
-    let readouts: Vec<String> = view.charts.iter().map(report_readout).collect();
+    let readouts: Vec<String> = view.charts.iter().map(report_chart).collect();
     format!(
         "zone: {} {}; readouts: {}",
         view.zone.name,
@@ -153,23 +154,34 @@ fn report_view(view: &WindowView) -> String {
     )
 }
 
-/// A chart's readout as `report` logs it: `symbol=value amount percent direction`, with `-`
-/// for a part it lacks.
-fn report_readout(chart: &WindowChart) -> String {
-    let Some(readout) = &chart.readout else {
-        return format!("{}=-", chart.symbol);
+/// A chart as `report` logs it: `symbol=value amount percent direction from name connection`,
+/// with `-` for a part it lacks.
+fn report_chart(chart: &WindowChart) -> String {
+    let readout = match &chart.readout {
+        None => "-".to_owned(),
+        Some(readout) => match &readout.change {
+            None => format!("{} -", readout.value),
+            Some(change) => format!(
+                "{} {} {} {:?}",
+                readout.value,
+                change.amount,
+                change.percent.as_deref().unwrap_or("-"),
+                change.direction
+            ),
+        },
     };
-    let Some(change) = &readout.change else {
-        return format!("{}={} -", chart.symbol, readout.value);
+    format!("{}={readout} from {}", chart.symbol, report_source(chart))
+}
+
+/// A chart's source as `report` logs it: `name connection`, or `-` without one.
+fn report_source(chart: &WindowChart) -> String {
+    let Some(source) = &chart.source else {
+        return "-".to_owned();
     };
-    format!(
-        "{}={} {} {} {:?}",
-        chart.symbol,
-        readout.value,
-        change.amount,
-        change.percent.as_deref().unwrap_or("-"),
-        change.direction
-    )
+    match source.connection {
+        Some(connection) => format!("{} {connection:?}", source.name),
+        None => source.name.clone(),
+    }
 }
 
 /// The width of the panel dock, in pixels, at most a third of the content area.

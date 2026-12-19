@@ -32,6 +32,9 @@
 //! [`HostRequest::CommandState`] tells the host whether one of the plugin's toggle commands is
 //! on, so the app's menus and command palette can mark it (ADR 0078).
 //!
+//! [`HostRequest::ConnectionState`] tells the host how a source's connection to its data
+//! stands, so the app's status bar can show it (ADR 0064).
+//!
 //! [`HostRequest::MeasureText`] measures a run of text for a panel, and the host answers it at
 //! once with [`HostResponse::Value`], the one call that gets a value without a later Update
 //! (ADR 0063).
@@ -101,6 +104,8 @@ const MEASURE_TEXT: u64 = 16;
 const COMMAND_STATE: u64 = 34;
 /// Puts text on the clipboard, for a panel's copy and cut (ADR 0009).
 const WRITE_CLIPBOARD: u64 = 35;
+/// Says how a source's connection stands (ADR 0064).
+const CONNECTION_STATE: u64 = 38;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -282,6 +287,12 @@ pub enum HostRequest<'a> {
         /// Whether it is on.
         on: bool,
     },
+    /// Reports whether the node is connected to its data source, such as an exchange's
+    /// WebSocket (ADR 0064). It needs no permission, and the host answers
+    /// [`HostResponse::Done`]. Catalogs, palette instances and the shell are refused it. The
+    /// host keeps the latest report until the next or until the node is rebuilt, and the shell
+    /// shows it beside the charts the node is the source of.
+    ConnectionState(ConnectionState),
     /// Puts `text` on the system clipboard in place of what it held, for a copy or a cut in a
     /// panel's text field (ADR 0009). The host takes it only while a panel handles an Input,
     /// with the `clipboard` permission, and while what the node read allows export. It answers
@@ -405,6 +416,11 @@ impl<'a> HostRequest<'a> {
                 writer.uint(WRITE_CLIPBOARD);
                 writer.str(text);
             }
+            Self::ConnectionState(state) => {
+                writer.array(2);
+                writer.uint(CONNECTION_STATE);
+                writer.uint(state.tag());
+            }
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -436,6 +452,7 @@ impl<'a> HostRequest<'a> {
             | Self::MeasureText(_)
             | Self::Shell(_)
             | Self::CommandState { .. }
+            | Self::ConnectionState(_)
             | Self::WriteClipboard { .. } => None,
         }
     }
@@ -528,6 +545,19 @@ impl<'a> HostRequest<'a> {
                     command: reader.str("a command's id: a str")?,
                     on: reader.bool("whether the command is on: a bool")?,
                 }
+            }
+            CONNECTION_STATE => {
+                const EXPECTED: &str = "a connection state: 0 connected, 1 connecting, \
+                                        2 reconnecting, 3 offline or 4 error";
+                check_fields(fields, 2, "a connection state call: an array of 2")?;
+                let at = reader.at();
+                let state = ConnectionState::from_tag(reader.uint(EXPECTED)?).ok_or(
+                    DecodeError::Malformed {
+                        expected: EXPECTED,
+                        at,
+                    },
+                )?;
+                Self::ConnectionState(state)
             }
             WRITE_CLIPBOARD => {
                 check_fields(fields, 2, "a clipboard write: an array of 2")?;
@@ -990,6 +1020,51 @@ fn read_result(reader: &mut Reader<'_>) -> Result<CallResult, DecodeError> {
         }
     };
     Ok(CallResult { id, outcome })
+}
+
+/// Whether a source is connected to where its data comes from, as it reports with
+/// [`HostRequest::ConnectionState`] (ADR 0064).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectionState {
+    /// Connected, and data arrives.
+    Connected,
+    /// Connecting for the first time.
+    Connecting,
+    /// Connecting again after the connection dropped, such as while it waits out a backoff.
+    Reconnecting,
+    /// Not connected and not trying, such as when the network is down or the source was told
+    /// to stop.
+    Offline,
+    /// Not connected because of an error the source can't recover from by itself, such as a
+    /// refused key.
+    Error,
+}
+
+impl ConnectionState {
+    /// Its tag in a [`HostRequest::ConnectionState`] call and in the shell's View.
+    #[must_use]
+    pub const fn tag(self) -> u64 {
+        match self {
+            Self::Connected => 0,
+            Self::Connecting => 1,
+            Self::Reconnecting => 2,
+            Self::Offline => 3,
+            Self::Error => 4,
+        }
+    }
+
+    /// The state with tag `tag`, or `None` for a tag no state has.
+    #[must_use]
+    pub const fn from_tag(tag: u64) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Connected),
+            1 => Some(Self::Connecting),
+            2 => Some(Self::Reconnecting),
+            3 => Some(Self::Offline),
+            4 => Some(Self::Error),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]

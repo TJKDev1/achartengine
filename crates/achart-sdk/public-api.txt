@@ -178,6 +178,9 @@ pub fn achart_sdk::host::service::serve(&str) -> core::result::Result<achart_sdk
 pub mod achart_sdk::host::shell
 pub fn achart_sdk::host::shell::call(achart_abi::shell::call::ShellCall<'_>) -> core::result::Result<achart_abi::shell::call::ShellCallAnswer, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::shell::open_palette(achart_core::chart::WindowId, core::option::Option<achart_abi::palette::Scope>, core::option::Option<achart_draw::Rect>) -> core::result::Result<(), achart_abi::host_call::HostError>
+pub mod achart_sdk::host::source
+pub use achart_sdk::host::source::ConnectionState
+pub fn achart_sdk::host::source::set_connection_state(achart_abi::host_call::ConnectionState) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub mod achart_sdk::host::storage
 pub enum achart_sdk::host::storage::CacheError
 pub achart_sdk::host::storage::CacheError::Host(achart_abi::host_call::HostError)

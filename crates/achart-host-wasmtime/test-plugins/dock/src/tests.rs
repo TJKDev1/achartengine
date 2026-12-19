@@ -289,6 +289,7 @@ fn window_of(width: f32, watchlist: bool) -> WindowView {
             timeframe: "1h".into(),
             link: None,
             readout: None,
+            source: None,
         }],
         panels,
         keyboard: KeyboardTarget::Chart(ChartId(1)),
