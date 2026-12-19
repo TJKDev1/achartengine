@@ -328,38 +328,15 @@ impl Host {
         plugin: &str,
         your_defaults: YourDefaults<'_>,
     ) -> Result<Vec<(Vec<u8>, SettingsLayer)>, StackError> {
-        let key = |variant: &Variant| {
-            LayerTarget {
-                plugin: plugin.to_owned(),
-                scope: TargetScope::Defaults,
-                variant: variant.clone(),
-            }
-            .key()
-        };
+        let all = defaults_target(plugin, Variant::All).key();
         let has_node = self
             .graph
             .descriptions()
             .any(|(_, description)| description.kind == plugin);
-        if has_node || self.graph.layer(&key(&Variant::All)).is_some() {
+        if has_node || self.graph.layer(&all).is_some() {
             return Ok(Vec::new());
         }
-        let all = (Variant::All, your_defaults.values);
-        let variants = your_defaults
-            .variants
-            .iter()
-            .map(|(variant, values)| (variant.clone(), values));
-        let mut copy = Vec::new();
-        for (variant, values) in std::iter::once(all).chain(variants) {
-            if let Some(values) = layer_bytes(values)? {
-                let layer = SettingsLayer {
-                    scope: LayerScope::Workspace,
-                    version: your_defaults.version,
-                    values,
-                };
-                copy.push((key(&variant), layer));
-            }
-        }
-        Ok(copy)
+        defaults_layers(plugin, your_defaults)
     }
 
     /// Opens the entry in `node`, a node of its plugin: its values become the node's own layer.
@@ -532,6 +509,41 @@ impl Host {
             wires,
             series,
         }
+    }
+}
+
+/// The layers of a copy of `your_defaults` for `plugin`, with their keys: one for every symbol
+/// and timeframe and one for each variant, each left out if it holds no values. They keep the
+/// settings version the preferences file wrote them for, so the resolver migrates them.
+pub(super) fn defaults_layers(
+    plugin: &str,
+    your_defaults: YourDefaults<'_>,
+) -> Result<Vec<(Vec<u8>, SettingsLayer)>, StackError> {
+    let all = (Variant::All, your_defaults.values);
+    let variants = your_defaults
+        .variants
+        .iter()
+        .map(|(variant, values)| (variant.clone(), values));
+    let mut copy = Vec::new();
+    for (variant, values) in std::iter::once(all).chain(variants) {
+        if let Some(values) = layer_bytes(values)? {
+            let layer = SettingsLayer {
+                scope: LayerScope::Workspace,
+                version: your_defaults.version,
+                values,
+            };
+            copy.push((defaults_target(plugin, variant).key(), layer));
+        }
+    }
+    Ok(copy)
+}
+
+/// Your defaults' layer for `plugin` and `variant`.
+fn defaults_target(plugin: &str, variant: Variant) -> LayerTarget {
+    LayerTarget {
+        plugin: plugin.to_owned(),
+        scope: TargetScope::Defaults,
+        variant,
     }
 }
 
