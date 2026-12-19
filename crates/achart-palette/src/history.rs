@@ -10,7 +10,7 @@ use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use core::fmt;
 
-use achart_core::{NodeId, Timestamp};
+use achart_core::{NodeId, SeriesId, Timestamp};
 
 #[cfg(test)]
 mod tests;
@@ -27,13 +27,15 @@ const NANOS_PER_SECOND: u128 = 1_000_000_000;
 const HALF_LIFE_SECONDS: u128 = 7 * 86_400;
 const FRECENCY_SCALE: u128 = 1_000_000_000;
 
-const STORABLE_PREFIXES: [&str; 7] = [
+const STORABLE_PREFIXES: [&str; 9] = [
     "cmd:app:",
     "cmd:plugin:",
     "sym:",
     "add:",
     "set:app:",
     "set:node:",
+    "set:series:",
+    "set:defaults:",
     "ws:",
 ];
 
@@ -79,6 +81,18 @@ impl RowId {
     #[must_use]
     pub fn node_setting(node: NodeId, field: &str) -> Self {
         Self(format!("set:node:{}:{field}", node.index()))
+    }
+
+    /// Row id for a series setting on the current chart.
+    #[must_use]
+    pub fn series_setting(series: SeriesId, field: &str) -> Self {
+        Self(format!("set:series:{}:{field}", series.0))
+    }
+
+    /// Row id for a field of your defaults for `plugin`.
+    #[must_use]
+    pub fn default_setting(plugin: &str, field: &str) -> Self {
+        Self(format!("set:defaults:{plugin}:{field}"))
     }
 
     /// Row id for a workspace folder.
@@ -162,6 +176,7 @@ impl RowId {
                 .is_some_and(|tail| tail.starts_with(':'))
         };
         prefix_match("cmd:plugin:")
+            || prefix_match("set:defaults:")
             || prefix_match("sym:")
             || self.0.strip_prefix("add:") == Some(plugin)
     }

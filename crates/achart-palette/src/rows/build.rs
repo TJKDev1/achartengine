@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use achart_abi::SettingsCodec as _;
 use achart_abi::catalog::EntryKind;
 use achart_abi::palette::{MAX_ARGUMENT_STR_BYTES, MAX_ARGUMENTS_BYTES, PanePlace, Scope};
+use achart_abi::settings_schema::{Field, FieldKind};
 use achart_core::{NodeId, Setting, Settings, Timestamp};
 
 use crate::history::{History, RowId};
@@ -26,7 +27,7 @@ use crate::routing::shows_sent_to_banner;
 use super::tail::append_tail;
 use super::{
     AddPlugin, AppCommand, BuiltRows, CatalogEntry, CommandOwner, PaletteAction, PaletteRow,
-    PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin,
+    PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin, RowValue,
     SettingTarget, Sources, Workspace,
 };
 
@@ -536,12 +537,17 @@ fn check_intent_setting(
             && match (&setting.target, node) {
                 (SettingTarget::App, None) => true,
                 (SettingTarget::Node { node: target, .. }, Some(node)) => *target == node,
-                (SettingTarget::App, Some(_)) | (SettingTarget::Node { .. }, None) => false,
+                // An intent sets an app or a node setting, never a series' or your defaults.
+                (SettingTarget::App, Some(_))
+                | (SettingTarget::Node { .. }, None)
+                | (SettingTarget::Series { .. } | SettingTarget::Defaults { .. }, _) => false,
             }
     })?;
     let plugin = match &setting.target {
         SettingTarget::App => None,
-        SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
+        SettingTarget::Node { plugin_id, .. }
+        | SettingTarget::Series { plugin_id, .. }
+        | SettingTarget::Defaults { plugin_id, .. } => Some(plugin_id.as_str()),
     };
     setting.field.check_for(Some(&value), plugin).ok()?;
     Some(match node {
@@ -848,7 +854,9 @@ fn match_settings(
     for setting in ctx.sources.settings {
         let plugin = match &setting.target {
             SettingTarget::App => None,
-            SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
+            SettingTarget::Node { plugin_id, .. }
+            | SettingTarget::Series { plugin_id, .. }
+            | SettingTarget::Defaults { plugin_id, .. } => Some(plugin_id.as_str()),
         };
         let candidate = MatchCandidate {
             title: &setting.field.label,
@@ -1071,33 +1079,43 @@ fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOri
     let prefix = match &setting.target {
         SettingTarget::App => setting.group_label.clone(),
         SettingTarget::Node { node_name, .. } => node_name.clone(),
+        SettingTarget::Series { series_name, .. } => series_name.clone(),
+        SettingTarget::Defaults { plugin_name, .. } => format!("Defaults for {plugin_name}"),
     };
+    let field = setting.field.name.clone();
     let (hint, action) = match parsed {
         Some(value) => {
-            let formatted = format_setting_value(&value);
+            let label = value_label(&setting.field, &value);
             let action = match &setting.target {
-                SettingTarget::App => PaletteAction::SetAppSetting {
-                    field: setting.field.name.clone(),
-                    value,
-                },
+                SettingTarget::App => PaletteAction::SetAppSetting { field, value },
                 SettingTarget::Node { node, .. } => PaletteAction::SetNodeSetting {
                     node: *node,
-                    field: setting.field.name.clone(),
+                    field,
+                    value,
+                },
+                SettingTarget::Series { series, .. } => PaletteAction::SetSeriesSetting {
+                    series: *series,
+                    field,
+                    value,
+                },
+                SettingTarget::Defaults { plugin_id, .. } => PaletteAction::SetDefaultSetting {
+                    plugin: plugin_id.clone(),
+                    field,
                     value,
                 },
             };
-            (format!("{prefix} · set to {formatted}"), action)
+            (format!("{prefix} · set to {label}"), action)
         }
         None => (
-            format!("{prefix} · {}", format_setting_value(&setting.current)),
+            prefix,
             PaletteAction::OpenSettingInForm {
                 target: setting.target.clone(),
-                field: setting.field.name.clone(),
+                field,
             },
         ),
     };
     PaletteRow {
-        value: None,
+        value: current_value(&setting.field, &setting.current),
         id,
         kind: RowKind::Setting,
         icon: RowIcon::Setting,
@@ -1113,6 +1131,40 @@ fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOri
     }
 }
 
+/// What a setting's row shows at its end for `current` (the palette mock's SPEC §1): a switch
+/// for a boolean, otherwise the value as a form shows it, or nothing for an empty one.
+fn current_value(field: &Field, current: &Setting) -> Option<RowValue> {
+    if let Setting::Bool(on) = current {
+        return Some(RowValue::Switch(*on));
+    }
+    let label = value_label(field, current);
+    (!label.is_empty()).then_some(RowValue::Text(label))
+}
+
+/// `value` of `field` as a form shows it: a choice's label rather than its value, and a
+/// number with its unit.
+fn value_label(field: &Field, value: &Setting) -> String {
+    let plain = format_setting_value(value);
+    match &field.kind {
+        FieldKind::Choice { options, .. } => options
+            .iter()
+            .find(|option| option.value == plain)
+            .map_or(plain, |option| option.label.clone()),
+        FieldKind::Int { unit, .. } | FieldKind::F64 { unit, .. } => {
+            if unit.is_empty() {
+                plain
+            } else {
+                format!("{plain} {unit}")
+            }
+        }
+        FieldKind::Bool { .. }
+        | FieldKind::Text { .. }
+        | FieldKind::Colour { .. }
+        | FieldKind::LineStyle { .. }
+        | FieldKind::Column { .. } => plain,
+    }
+}
+
 fn setting_origin_and_order(
     setting: &PaletteSetting,
     sources: &Sources<'_>,
@@ -1120,12 +1172,22 @@ fn setting_origin_and_order(
     match &setting.target {
         SettingTarget::App => (RowOrigin::App, InstallOrder::App),
         SettingTarget::Node {
-            node_name,
+            node_name: name,
             plugin_id,
             ..
+        }
+        | SettingTarget::Series {
+            series_name: name,
+            plugin_id,
+            ..
+        }
+        | SettingTarget::Defaults {
+            plugin_name: name,
+            plugin_id,
         } => {
+            let fallback = name;
             let (name, bundled, installed_at) = lookup_plugin_meta(plugin_id, sources).unwrap_or((
-                node_name.as_str(),
+                fallback.as_str(),
                 false,
                 Timestamp(i64::MAX),
             ));
@@ -1194,7 +1256,7 @@ fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
         toggled_on: None,
         sensitive: false,
         can_be_default: true,
-        value: Some(workspace_status(ws)),
+        value: Some(RowValue::Text(workspace_status(ws))),
         action: PaletteAction::OpenWorkspace {
             folder: ws.folder.clone(),
         },
@@ -1215,6 +1277,10 @@ fn setting_row_id(setting: &PaletteSetting) -> RowId {
     match &setting.target {
         SettingTarget::App => RowId::app_setting(&setting.field.name),
         SettingTarget::Node { node, .. } => RowId::node_setting(*node, &setting.field.name),
+        SettingTarget::Series { series, .. } => RowId::series_setting(*series, &setting.field.name),
+        SettingTarget::Defaults { plugin_id, .. } => {
+            RowId::default_setting(plugin_id, &setting.field.name)
+        }
     }
 }
 

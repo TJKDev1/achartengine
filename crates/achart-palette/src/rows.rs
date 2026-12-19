@@ -19,7 +19,7 @@ use achart_abi::commands::Command;
 use achart_abi::manifest::Manifest;
 use achart_abi::palette::{PanePlace, Row as ProviderRow, Scope};
 use achart_abi::settings_schema::{Field, SettingsSchema};
-use achart_core::{NodeId, Setting, Settings, Timestamp};
+use achart_core::{NodeId, SeriesId, Setting, Settings, Timestamp};
 
 use crate::history::{History, RowId};
 use crate::query::Intents;
@@ -199,6 +199,33 @@ pub enum SettingTarget {
         /// Owning plugin id.
         plugin_id: String,
     },
+    /// A series' own layer (ADR 0065, #652), which `Host::set_layer_value` sets as it does a
+    /// node's.
+    Series {
+        /// The series on the current chart.
+        series: SeriesId,
+        /// Display name of the series.
+        series_name: String,
+        /// Owning plugin id.
+        plugin_id: String,
+    },
+    /// Your defaults for a plugin, which its next node starts from (ADR 0062): an edit writes
+    /// the preferences file and the workspace's copy as one undo step (#615).
+    Defaults {
+        /// The plugin.
+        plugin_id: String,
+        /// Display name of the plugin.
+        plugin_name: String,
+    },
+}
+
+/// What a row shows last at its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowValue {
+    /// Muted text, such as a workspace's "Current" or a setting's value.
+    Text(String),
+    /// A switch, on or off: a setting that is a boolean.
+    Switch(bool),
 }
 
 /// What picking a [`PaletteRow`] instructs the host to do.
@@ -264,6 +291,24 @@ pub enum PaletteAction {
     },
     /// Set an app preference value (`Preferences::set_app_value`).
     SetAppSetting {
+        /// Setting name.
+        field: String,
+        /// New validated value.
+        value: Setting,
+    },
+    /// Set a series' own settings layer value (`Host::set_layer_value`).
+    SetSeriesSetting {
+        /// Target series id.
+        series: SeriesId,
+        /// Setting name.
+        field: String,
+        /// New validated value.
+        value: Setting,
+    },
+    /// Set a value of your defaults for a plugin (ADR 0062, #615).
+    SetDefaultSetting {
+        /// The plugin.
+        plugin: String,
         /// Setting name.
         field: String,
         /// New validated value.
@@ -347,8 +392,9 @@ pub struct PaletteRow {
     pub sensitive: bool,
     /// Whether this row may become the default Enter target when a query is typed.
     pub can_be_default: bool,
-    /// Muted text the row shows last at its end, such as a workspace's "Current" or "3 charts".
-    pub value: Option<String>,
+    /// What the row shows last at its end: muted text, such as a workspace's "Current" or a
+    /// setting's value, or a switch for a setting that is on or off.
+    pub value: Option<RowValue>,
     /// Action performed when the user activates this row.
     pub action: PaletteAction,
 }
