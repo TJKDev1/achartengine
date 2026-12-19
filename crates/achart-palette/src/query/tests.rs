@@ -8,6 +8,7 @@ use achart_core::{Setting, Settings};
 
 use super::*;
 use crate::test_support::{all_kinds_schema, indicator_schema};
+use achart_abi::settings_schema::Choice;
 
 #[derive(Debug)]
 struct SampleIntents;
@@ -687,5 +688,143 @@ fn parse_add_inputs_for_checks_plugin_tokens_with_pane_suffix() {
         parse_add_inputs_for(&schema, &add_tokens, PanePlace::Price, None),
         None,
         "add inputs refuse plugin token for None"
+    );
+}
+
+/// An Inputs group of a `column` field, then the fields of `middle`, then a `period` of 1 to 500
+/// defaulting to `period`, as SMA and RSI declare theirs.
+fn column_first_schema(period: i64, middle: Vec<Field>) -> SettingsSchema {
+    let mut fields = vec![crate::test_support::field(
+        "column",
+        "Source",
+        FieldKind::Column {
+            default: String::from("close"),
+            types: Vec::new(),
+        },
+    )];
+    fields.extend(middle);
+    fields.push(crate::test_support::field(
+        "period",
+        "Period",
+        FieldKind::Int {
+            default: period,
+            min: 1,
+            max: 500,
+            step: 1,
+            slider: None,
+            unit: String::new(),
+        },
+    ));
+    SettingsSchema {
+        version: 1,
+        groups: vec![achart_abi::settings_schema::Group {
+            label: String::from("Inputs"),
+            role: GroupRole::Inputs,
+            fields,
+        }],
+        presets: Vec::new(),
+        steps: Vec::new(),
+    }
+}
+
+/// The inputs `words` parse to against `schema`, or `None` if refused.
+fn add_inputs(schema: &SettingsSchema, words: &[&str]) -> Option<Settings> {
+    let tokens: Vec<String> = words.iter().map(|word| String::from(*word)).collect();
+    parse_add_inputs(schema, &tokens, PanePlace::Price).map(|parsed| parsed.inputs)
+}
+
+/// `column` and `period` as settings.
+fn column_and_period(column: &str, period: i64) -> Settings {
+    Settings::new()
+        .with("column", Setting::Str(String::from(column)))
+        .with("period", Setting::Int(period))
+}
+
+#[test]
+fn a_bare_value_goes_to_the_first_field_that_takes_it() {
+    let sma = column_first_schema(20, Vec::new());
+    let rsi = column_first_schema(14, Vec::new());
+    let cases: [(&SettingsSchema, &[&str], Option<Settings>, &str); 6] = [
+        (&sma, &["7"], Some(column_and_period("close", 7)), "sma 7"),
+        (
+            &sma,
+            &["close", "7"],
+            Some(column_and_period("close", 7)),
+            "sma close 7",
+        ),
+        (
+            &sma,
+            &["7", "open"],
+            Some(column_and_period("open", 7)),
+            "sma 7 open",
+        ),
+        (
+            &rsi,
+            &["21"],
+            Some(column_and_period("close", 21)),
+            "rsi 21",
+        ),
+        (
+            &sma,
+            &["open"],
+            Some(column_and_period("open", 20)),
+            "sma open",
+        ),
+        (
+            &sma,
+            &["7", "open", "high"],
+            None,
+            "a third value no field takes",
+        ),
+    ];
+    for (schema, words, expected, case) in cases {
+        assert_eq!(add_inputs(schema, words), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_bare_word_goes_to_the_choice_that_has_it_before_a_column() {
+    let average = crate::test_support::field(
+        "average",
+        "Average",
+        FieldKind::Choice {
+            default: String::from("sma"),
+            options: vec![
+                Choice {
+                    value: String::from("sma"),
+                    label: String::from("Simple"),
+                },
+                Choice {
+                    value: String::from("ema"),
+                    label: String::from("Exponential"),
+                },
+            ],
+        },
+    );
+    let schema = column_first_schema(14, vec![average]);
+    assert_eq!(
+        add_inputs(&schema, &["ema", "9"]),
+        Some(column_and_period("close", 9).with("average", Setting::Str(String::from("ema")))),
+        "`ema` is an option of the choice, so the column keeps its default"
+    );
+    assert_eq!(
+        add_inputs(&schema, &["high", "ema"]),
+        Some(column_and_period("high", 14).with("average", Setting::Str(String::from("ema")))),
+        "a word no choice has names the column"
+    );
+}
+
+#[test]
+fn a_bare_value_no_field_takes_is_refused() {
+    let schema = indicator_schema();
+    assert_eq!(
+        add_inputs(&schema, &["fast"]),
+        None,
+        "neither the period nor the switch takes `fast`"
+    );
+    assert_eq!(
+        add_inputs(&schema, &["on", "21"]).map(|inputs| inputs.get("period").cloned()),
+        Some(Some(Setting::Int(21))),
+        "`on` sets the switch, and the number still finds the period after it"
     );
 }
