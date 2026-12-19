@@ -367,8 +367,9 @@ fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
         row.push(Widget::Fill);
         row.push(Widget::Button(Button {
             key: PIN_SOURCE,
+            // The pin alone, as in the mock; a screen reader reads the label.
             label: Cow::Owned(format!("{verb} {}", tab.name)),
-            icon: ButtonIcon::None,
+            icon: ButtonIcon::Only(Icon::PIN),
             kind: ButtonKind::Quiet,
             on_press: Some(UiMessage::TogglePin),
         }));

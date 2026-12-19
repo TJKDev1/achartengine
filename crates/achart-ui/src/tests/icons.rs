@@ -9,7 +9,7 @@ use achart_draw::{Command, Length, Paint};
 use crate::Icon;
 
 /// Every icon.
-const ICONS: [Icon; 28] = Icon::ALL;
+const ICONS: [Icon; 29] = Icon::ALL;
 
 /// Each icon's drawing in a 16-pixel square at (10, 20).
 fn icon_drawings() -> Vec<Vec<Command>> {
@@ -165,5 +165,54 @@ fn the_magnet_bends_round_the_bottom_from_its_left_arm_to_its_right() {
             _ => false,
         }),
         "left to right: {bend:?}"
+    );
+}
+
+#[test]
+fn the_pin_is_a_closed_head_over_a_needle_down_its_middle() {
+    let grid = achart_draw::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 16.0,
+        height: 16.0,
+    };
+    let lines: Vec<Vec<(f32, f32)>> = Icon::PIN
+        .commands(grid, ColorToken::Text)
+        .iter()
+        .filter_map(|command| match command {
+            Command::Polyline { points, .. } => Some(points.iter().map(|p| (p.x, p.y)).collect()),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::StrokeRects { .. }
+            | Command::Segments { .. }
+            | Command::Text { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    let [head, needle] = lines.as_slice() else {
+        panic!("a head and a needle: {lines:?}");
+    };
+    // The mock's path on its 16-unit grid: a cap 4 wide on top, a collar out to 4 and 12 at
+    // 8.5, closed back to the start.
+    assert_eq!(
+        head.as_slice(),
+        [
+            (6.0, 2.0),
+            (10.0, 2.0),
+            (9.5, 6.0),
+            (12.0, 8.5),
+            (4.0, 8.5),
+            (6.5, 6.0),
+            (6.0, 2.0)
+        ]
+    );
+    assert!(
+        head.iter().all(|(x, y)| head.contains(&(16.0 - x, *y))),
+        "the head mirrors about the middle"
+    );
+    assert_eq!(
+        needle.as_slice(),
+        [(8.0, 8.5), (8.0, 14.0)],
+        "the needle runs from the collar's middle down"
     );
 }
