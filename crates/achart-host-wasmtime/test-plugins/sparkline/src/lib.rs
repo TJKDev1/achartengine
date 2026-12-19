@@ -1,7 +1,7 @@
 //! A panel plugin for `achart-host-wasmtime`'s tests: a sparkline drawn with draw commands
 //! alone, exported with `panel_plugin!` (ADR 0063, DESIGN §10 T7).
 //!
-//! It keeps the closes of the bars on its one input port and draws the last [`SHOWN`] of them
+//! It keeps the closes of the bars on its one input port and draws the last 20 of them
 //! as a line inside a frame, inset by the theme's medium space. A drag pans it: each step of
 //! the line the pointer moves right shows one bar further back, and it stops at the first bar
 //! and at the latest. It hit-tests the pointer itself against where its last View drew, with
