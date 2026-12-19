@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::bus::{NotAToggle, Route, UNKNOWN_LICENCE};
+use crate::bus::{InvokedBy, NotAToggle, Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
@@ -202,7 +202,8 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// While the shell answers one of its messages, the services answer a log and a measure, and
 /// refuse every other call as Denied but the shell's own, 17 to 33 (ADR 0064, ADR 0075). Those go to the
 /// [`ShellActions`] [`with_shell`](Self::with_shell) gives, during an Input that
-/// [`acts`](achart_abi::shell::ShellInput::acts) or a Command, and are refused as Denied during
+/// [`acts`](achart_abi::shell::ShellInput::acts) or a Command, except a Command a developer
+/// tool started ([`InvokedBy::DeveloperTool`], ADR 0074). They are refused as Denied then, during
 /// any other message and from any plugin that isn't answering a shell message, and as Failed
 /// if the app gave no actions. A panel or command the app's last Installed didn't offer the
 /// shell is refused as Denied too, as [`ShellActions`] says. An answer is a value at once, `()`
@@ -1549,7 +1550,7 @@ fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
 
 /// The refusal of `call` while the shell answers `message`, or `None` for a call it may make
 /// then: a log, a measure or a command state during any message, and its own calls during an
-/// Input that acts or a Command (ADR 0064, ADR 0078).
+/// Input that acts or a Command a developer tool didn't start (ADR 0064, ADR 0074, ADR 0078).
 fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Option<HostResponse> {
     if matches!(
         call,
@@ -1563,14 +1564,22 @@ fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Op
             "the shell makes only log, measure, command state and its own calls".into(),
         ));
     }
-    (!message.acts()).then(|| {
-        refuse(
-            ErrorKind::Denied,
-            "the shell changes the app only while it handles a button press or release, a key \
-             press, typed text or one of its commands"
-                .into(),
-        )
-    })
+    if message.acts() {
+        return None;
+    }
+    let why = if matches!(
+        message,
+        ShellMessage::Command {
+            by: InvokedBy::DeveloperTool
+        }
+    ) {
+        "a developer tool started this command, and the shell changes the app only for the user \
+         (ADR 0074)"
+    } else {
+        "the shell changes the app only while it handles a button press or release, a key press, \
+         typed text or one of its commands"
+    };
+    Some(refuse(ErrorKind::Denied, why.into()))
 }
 
 fn refuse(kind: ErrorKind, message: String) -> HostResponse {

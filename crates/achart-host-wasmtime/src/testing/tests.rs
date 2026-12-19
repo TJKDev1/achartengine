@@ -209,10 +209,13 @@ fn a_shell_in_a_test_host_is_the_plugin() {
     shell.start(None).unwrap();
     let window = achart_core::WindowId(1);
     shell
-        .command(crate::testing::shell::ShellCommand {
-            command: "new-window".into(),
-            window,
-        })
+        .command(
+            crate::testing::shell::ShellCommand {
+                command: "new-window".into(),
+                window,
+            },
+            crate::testing::InvokedBy::User,
+        )
         .unwrap();
     assert_eq!(calls.borrow().calls, 1, "the call reached the actions");
     let lines = host.logs.take();
@@ -262,10 +265,13 @@ fn open_palette_through_wasmtime_is_allowed_in_command_and_denied_in_hover_and_v
     shell.start(None).unwrap();
     let window = achart_core::WindowId(1);
     let run = |s: &mut crate::testing::PluginShell<crate::WasmtimePlugin<_>>, cmd: &str| {
-        s.command(ShellCommand {
-            command: cmd.into(),
-            window,
-        })
+        s.command(
+            ShellCommand {
+                command: cmd.into(),
+                window,
+            },
+            crate::testing::InvokedBy::User,
+        )
         .unwrap();
     };
     run(&mut shell, "open-palette-scoped");
