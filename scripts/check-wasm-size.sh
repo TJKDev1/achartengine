@@ -7,6 +7,11 @@
 # - the watchlist panel also carries `achart-ui`. A widget tree is built at run time, so a panel
 #   or a shell links every widget's code whether it draws that widget or not; what only the host
 #   draws belongs behind a feature (#699).
+# - the shell test plugin carries the shell ABI's decoding, which every shell links whether it
+#   draws what it decodes or not. Between them, the watchlist and the shell cover what an app's
+#   shell links from the engine, so growth such as #700, #706 and #716 shows here (#732).
+#
+# It also fails if a module holds a path inside the home directory (scripts/wasm-paths.sh).
 #
 # When a change grows a plugin for a good reason, raise its budget in the same commit and say
 # why in the message.
@@ -14,11 +19,17 @@
 # Usage: scripts/check-wasm-size.sh   (needs cargo, jq and gzip)
 set -euo pipefail
 
+cd "$(dirname "$0")/.."
+# shellcheck source=scripts/wasm-paths.sh
+source scripts/wasm-paths.sh
+
 # Each plugin's package and budget, as `package:bytes` gzipped.
 budgets=(
   achart-plugin-sma:82000
-  # 202,091 bytes now, with about 2% to spare; the 207,480 it had with the row grid would fail.
-  achart-test-plugin-watchlist:206000
+  # 189,974 bytes measured on macOS after #732, with about 1% to spare.
+  achart-test-plugin-watchlist:192000
+  # 83,081 bytes measured on macOS after #732, with about 1% to spare.
+  achart-test-plugin-shell:84000
 )
 
 # Where cargo builds, which CARGO_TARGET_DIR or a config may move. tr strips Windows' CRs.
@@ -35,6 +46,7 @@ for entry in "${budgets[@]}"; do
   wasm=$target_dir/wasm32-unknown-unknown/release/${package//-/_}.wasm
   size=$(gzip -9c "$wasm" | wc -c | tr -d ' ')
   echo "$package: $size bytes gzipped (budget $budget)"
+  wasm_has_no_home_paths "$wasm" || over=1
   if [ "$size" -gt "$budget" ]; then
     echo "error: $package is over its size budget by $((size - budget)) bytes" >&2
     over=1

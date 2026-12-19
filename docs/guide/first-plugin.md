@@ -463,6 +463,55 @@ example.sma asks for []
 
 If you change the plugin, build the module again before you run the program.
 
+## Ship a smaller module
+
+A user downloads each plugin, and an app may bundle dozens, so the size of a release `.wasm` is
+worth a look before you publish one. Three settings in your workspace's `Cargo.toml` decide most
+of it, and they are yours to choose, since each one trades something away. #732 measured them on
+an app's shell plugin, gzipped, after the engine stopped linking float formatting into plugins:
+
+| Release profile | Gzipped | Change |
+|---|---|---|
+| `lto = "thin"`, `codegen-units = 1` | 160,895 bytes | |
+| and `strip = "symbols"` | 152,249 bytes | −8.6 KB |
+| and `opt-level = "s"`, `lto = "fat"` | 115,535 bytes | −36.7 KB more |
+| or `opt-level = "z"`, `lto = "fat"` | 109,742 bytes | −42.5 KB more |
+
+For example:
+
+```toml
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+```
+
+- **`strip`** removes the names section, which costs nothing at run time. A trap's backtrace then
+  shows function indexes instead of names, so keep an unstripped build for debugging.
+- **`opt-level`**: `"z"` is the smallest and `"s"` costs less speed. A plugin whose work runs on
+  every frame, such as a series that draws thousands of bars, has a time budget
+  ([ADR 0070](../adr/0070-performance-budgets.md)); measure it before choosing `"z"`. You can
+  set it for one package with `[profile.release.package.sma] opt-level = "z"`, which took the
+  shell above from 196,610 to 167,955 bytes when it still linked float formatting.
+- **`lto = "fat"`** links slower and gives a smaller module than `"thin"`.
+
+`wasm-opt -Oz` from binaryen saved only 3 KB more on that shell.
+
+A panic's message names its source file, and a dependency's file lives under `~/.cargo`, so a
+release module holds your home directory's path. Cargo's `trim-paths` setting isn't stable yet,
+so remap the paths when you build:
+
+```sh
+RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$HOME/.cargo=/cargo" \
+  cargo build -p sma --release --target wasm32-unknown-unknown
+```
+
+rustc uses the last prefix that matches, so the longer one goes last. The engine's own scripts
+do this in
+[`scripts/wasm-paths.sh`](https://github.com/TJKDev1/achartengine/blob/main/scripts/wasm-paths.sh),
+which also fails a build whose module still holds the path.
+
 ## Next steps
 
 - `achart_sdk::ComputePlugin` answers the host's requests natively, so you can test the plugin

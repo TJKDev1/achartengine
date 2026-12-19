@@ -21,6 +21,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+# Keeps the build machine's paths out of the modules (#732).
+# shellcheck source=scripts/wasm-paths.sh
+source scripts/wasm-paths.sh
 
 dist=web/dist
 target=wasm32-unknown-unknown
@@ -104,6 +107,7 @@ build_module() {
     "${wasm_features[@]}" \
     "$dist/${name}_bg.wasm" -o "$dist/${name}_bg.opt.wasm"
   mv -f "$dist/${name}_bg.opt.wasm" "$dist/${name}_bg.wasm"
+  wasm_has_no_home_paths "$dist/${name}_bg.wasm"
   local size gzipped
   size=$(wc -c <"$dist/${name}_bg.wasm" | tr -d '[:space:]')
   gzipped=$(gzip -9 -c "$dist/${name}_bg.wasm" | wc -c | tr -d '[:space:]')
