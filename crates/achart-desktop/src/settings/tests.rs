@@ -1613,3 +1613,25 @@ fn removing_rules_writes_once_and_only_the_rules_picked() {
     );
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn a_rule_names_its_rule_only_with_every_part_it_has_filled_in() {
+    let timeframe = |text: &str| DefaultsVariant::Timeframe(text.into());
+    let symbol = |text: &str| DefaultsVariant::Symbol(text.into());
+    let both = |symbol: &str, timeframe: &str| DefaultsVariant::Both {
+        symbol: symbol.into(),
+        timeframe: timeframe.into(),
+    };
+    assert!(names_its_rule(None), "every symbol and timeframe");
+    assert!(names_its_rule(Some(&timeframe("1h"))));
+    assert!(!names_its_rule(Some(&timeframe(""))));
+    assert!(names_its_rule(Some(&symbol("BTCUSDT"))));
+    assert!(!names_its_rule(Some(&symbol(""))));
+    assert!(names_its_rule(Some(&both("BTCUSDT", "1h"))));
+    assert!(!names_its_rule(Some(&both("", "1h"))), "an empty symbol");
+    assert!(
+        !names_its_rule(Some(&both("BTCUSDT", ""))),
+        "an empty timeframe"
+    );
+    assert!(!names_its_rule(Some(&both("", ""))));
+}

@@ -286,3 +286,33 @@ fn a_copy_of_only_a_variant_is_one_the_workspace_took() {
     assert_eq!(host.outdated_defaults_copies(&preferences), [SMA]);
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
+
+#[test]
+fn another_layer_of_the_plugin_is_no_part_of_the_copy() {
+    let (mut host, chart, path) = setup("copy-other-layer");
+    let chart_layer = LayerTarget {
+        plugin: SMA.into(),
+        scope: TargetScope::Chart(chart),
+        variant: Variant::All,
+    };
+    let thirty = Settings::new().with("period", 30);
+    host.set_settings_layer(&chart_layer, &thirty).unwrap();
+    let preferences = write_defaults(&path, 12, None);
+    let saved = saved_defaults(&host, &preferences);
+    host.add_resolved(SMA, Some(Owner::Chart(chart)), saved.as_your_defaults())
+        .unwrap();
+    assert_eq!(
+        copy_period(&host, Variant::All),
+        Some(Setting::Int(12)),
+        "a chart's layer isn't a copy the workspace took"
+    );
+    assert!(host.outdated_defaults_copies(&preferences).is_empty());
+
+    host.update_defaults_copy(SMA, saved.as_your_defaults())
+        .unwrap();
+    assert!(
+        host.settings_layer(&chart_layer).unwrap().is_some(),
+        "the update leaves the chart's layer"
+    );
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
