@@ -1,3 +1,5 @@
+mod fit;
+
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -184,7 +186,7 @@ fn palette_rect_positions_centred_and_anchored() {
         "exact centred"
     );
     assert!(
-        (c.width - 560.0).abs() < 0.01 && (c.height - 440.0).abs() < 0.01,
+        (c.width - 560.0).abs() < 0.01 && (c.height - 540.0).abs() < 0.01,
         "centred box uses preferred width and height"
     );
 
@@ -1135,11 +1137,13 @@ fn multi_group_lists_headings_selection_and_secondary_click() {
         1,
         "one PaletteSelectedRow fill"
     );
-    let h = find_role(sem, Role::ScrollArea)
-        .expect("Scroll")
-        .rect
-        .height;
-    assert!(h > 200.0 && h < 400.0, "search_tree scroll height");
+    let scroll = find_role(sem, Role::ScrollArea).expect("Scroll").rect;
+    let padding = theme.length(LengthToken::MediumSpace) + theme.length(LengthToken::FocusWidth);
+    let gap = frame.rect.y + frame.rect.height - (scroll.y + scroll.height + padding);
+    assert!(
+        gap.abs() < 0.01,
+        "the scroll area fits its three rows, and the box ends under it and the ring's room"
+    );
 
     let r = frame.rect;
     let sec = pointer(
@@ -1355,7 +1359,10 @@ fn app_command_form_validates_and_submits_arguments() {
         Role::ScrollArea,
     )
     .expect("form ScrollArea present");
-    assert!(sc.rect.height > 200.0, "form scroll height");
+    assert!(
+        sc.rect.height < 100.0 && ff.rect.height < 200.0,
+        "the form's scroll area and the box fit its two fields"
+    );
     drop(palette.input(&key_press(KeyName::Other), &ctx, &draw));
     assert!(
         matches!(palette.level(), PaletteLevel::Form { .. }),
@@ -2344,9 +2351,9 @@ fn palette_draws_with_palette_theme_tokens_in_single_and_multi_group() {
             matches!(
                 frame.commands.get(1),
                 Some(Command::Polyline { stroke, points })
-                    if stroke.color == Paint::Token(ColorToken::Border) && points.len() == 21
+                    if stroke.color == Paint::Token(ColorToken::Divider) && points.len() == 21
             ),
-            "default rounded border uses Border token in a closed 21-point loop"
+            "default rounded border uses the Divider token in a closed 21-point loop"
         );
         let selected = find_filled_rects(&frame.commands, ColorToken::PaletteSelectedRow);
         assert_eq!(selected.len(), 1, "selected row uses PaletteSelectedRow");
@@ -2479,7 +2486,7 @@ fn zero_huge_and_empty_box_radius_cases_render_safely() {
         matches!(
             sharp_frame.commands.get(1),
             Some(Command::StrokeRects { stroke, rects })
-                if stroke.color == Paint::Token(ColorToken::Border) && rects == &[sharp_frame.rect]
+                if stroke.color == Paint::Token(ColorToken::Divider) && rects == &[sharp_frame.rect]
         ),
         "radius 0 uses StrokeRects"
     );

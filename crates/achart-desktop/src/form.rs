@@ -18,8 +18,8 @@ use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{FormEntry, SettingsForm, Source, TargetState};
 use achart_ui::{
-    Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, Key,
-    NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Ui, Widget,
+    Area, Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler,
+    Key, NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Ui, Widget,
 };
 
 use crate::LogicalSize;
@@ -768,6 +768,8 @@ fn text_field<'f>(
         key: key_of(name, Part::Control),
         text,
         label: entry.field.label.as_str().into(),
+        placeholder: "".into(),
+        look: FieldLook::Box,
         on_change: enabled.then(|| Handler::new(move |text| Message::Draft(name, text))),
         on_submit: enabled.then_some(Message::Submit(name)),
     })

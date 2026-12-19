@@ -82,16 +82,15 @@ pub const fn scope_label(scope: Scope) -> &'static str {
     }
 }
 
-/// Placeholder text describing what the user can type in `scope`.
+/// The query field's placeholder in `scope`: `Search`, or `Question` in Ask. The scope badge
+/// before the field names the scope, so the word stays short (DESIGN-SYSTEM §4 in the app).
 #[must_use]
 pub const fn scope_placeholder(scope: Option<Scope>) -> &'static str {
     match scope {
-        None => "Type a command, symbol, indicator or setting...",
-        Some(Scope::Commands) => "Search commands...",
-        Some(Scope::Symbols) => "Search symbols...",
-        Some(Scope::Add) => "Add indicator or plugin...",
-        Some(Scope::Settings) => "Search settings...",
-        Some(Scope::Workspaces) => "Open workspace...",
-        Some(Scope::Ask) => "Ask a question...",
+        Some(Scope::Ask) => "Question",
+        None
+        | Some(
+            Scope::Commands | Scope::Symbols | Scope::Add | Scope::Settings | Scope::Workspaces,
+        ) => "Search",
     }
 }

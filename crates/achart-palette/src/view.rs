@@ -36,8 +36,9 @@ pub(crate) const FOLLOWUP_FIELD: Key = Key::named("palette.ask.followup");
 ///
 /// Defaults name the engine's palette tokens (`color.palette-surface`,
 /// `color.palette-selected-row`, `color.palette-text`, `radius.palette`, `width.palette`, and
-/// `height.palette-row`), each defaulting in the base theme to the corresponding trust screen role
-/// so a theme can restyle the palette alone or let it inherit trust-screen styling.
+/// `height.palette-row`), each defaulting in the base theme to the corresponding trust screen
+/// role so a theme can restyle the palette alone or let it inherit trust-screen styling. The box's
+/// outline is `color.divider`, the weight of the flat UI's other lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteStyle {
     /// Fill colour token of the palette box.
@@ -54,7 +55,8 @@ pub struct PaletteStyle {
     pub width: LengthToken,
     /// Result row height length token.
     pub row_height: LengthToken,
-    /// Maximum box height, in pixels.
+    /// Greatest box height, in pixels. The box fits its rows up to this height, and its list
+    /// scrolls past it.
     pub max_height: f32,
     /// Maximum number of visible rows per single-group list.
     pub max_group_rows: usize,
@@ -66,11 +68,11 @@ impl Default for PaletteStyle {
             surface: ColorToken::PaletteSurface,
             selected_row: ColorToken::PaletteSelectedRow,
             text: ColorToken::PaletteText,
-            border: ColorToken::Border,
+            border: ColorToken::Divider,
             radius: LengthToken::PaletteRadius,
             width: LengthToken::PaletteWidth,
             row_height: LengthToken::PaletteRowHeight,
-            max_height: 440.0,
+            max_height: 540.0,
             max_group_rows: 8,
         }
     }
@@ -282,6 +284,9 @@ pub(crate) struct PaletteState {
     pub(crate) wait: CatalogWait,
     pub(crate) rect: Rect,
     pub(crate) inner: Rect,
+    /// The height the widget tree was last laid out in: the tallest box's inside, which the
+    /// fitted [`inner`](Self::inner) may be shorter than.
+    pub(crate) room: f32,
     pub(crate) press: PressState,
     pub(crate) active_touch: Option<u64>,
     pub(crate) ime: ImeState,
@@ -340,6 +345,7 @@ impl Palette {
                 wait: CatalogWait::new(),
                 rect: empty_rect(),
                 inner: empty_rect(),
+                room: 0.0,
                 press: PressState::Idle,
                 active_touch: None,
                 ime: ImeState::Idle,
@@ -582,17 +588,30 @@ impl Palette {
         let padding = draw.theme.length(LengthToken::MediumSpace);
         let width = draw.theme.length(self.state.style.width);
         let radius = draw.theme.length(self.state.style.radius);
-        let rect = palette_rect(placement, width, self.state.style.max_height, margin);
-        let inner = inset_rect(rect, padding);
-        self.state.rect = rect;
-        self.state.inner = inner;
+        let tallest = palette_rect(placement, width, self.state.style.max_height, margin);
+        let inner_most = inset_rect(tallest, padding);
         let area = Area {
-            width: inner.width,
-            height: inner.height,
+            width: inner_most.width,
+            height: inner_most.height,
             focused: true,
         };
-        let widget_tree = tree::build_tree(&self.state, inner.height);
+        let widget_tree = tree::build_tree(&self.state, inner_most.height);
         let frame = self.ui.view(&widget_tree, area, &lengths, draw.measure);
+        drop(widget_tree);
+        // The box fits what it holds, from its top, up to the tallest the window allows; the
+        // scroll areas inside it keep their content within that.
+        let content = frame.height.clamp(0.0, inner_most.height);
+        let rect = Rect {
+            height: (content + 2.0 * padding).min(tallest.height),
+            ..tallest
+        };
+        let inner = Rect {
+            height: content,
+            ..inner_most
+        };
+        self.state.rect = rect;
+        self.state.inner = inner;
+        self.state.room = inner_most.height;
         assemble_frame(self.state.style, rect, inner, radius, frame)
     }
 

@@ -111,26 +111,15 @@ fn labels_and_placeholders_cover_every_scope() {
     );
     assert_eq!(scope_label(Scope::Ask), "Ask", "Ask label");
 
-    assert!(
-        !scope_placeholder(None).is_empty(),
-        "unscoped placeholder is non-empty"
-    );
+    assert_eq!(scope_placeholder(None), "Search", "unscoped");
     for scope in [
         Scope::Commands,
         Scope::Symbols,
         Scope::Add,
         Scope::Settings,
         Scope::Workspaces,
-        Scope::Ask,
     ] {
-        assert!(
-            !scope_placeholder(Some(scope)).is_empty(),
-            "scoped placeholder is non-empty"
-        );
-        assert_ne!(
-            scope_placeholder(Some(scope)),
-            scope_placeholder(None),
-            "each scope has its own placeholder"
-        );
+        assert_eq!(scope_placeholder(Some(scope)), "Search", "{scope:?}");
     }
+    assert_eq!(scope_placeholder(Some(Scope::Ask)), "Question", "Ask");
 }
