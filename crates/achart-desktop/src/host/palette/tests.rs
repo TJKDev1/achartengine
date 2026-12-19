@@ -259,7 +259,7 @@ fn a_plugin_that_serves_one_contract_is_listed_for_that_one() {
         "serving one contract passes the host's check, got {started:?}"
     );
     host.close_palette_providers();
-    provide(&mut host, vec![provided(ASK_SERVICE, 1)]);
+    provide(&mut host, vec![provided(ASK_SERVICE, 2)]);
     let listed: Vec<(bool, bool)> = host
         .palette_providers()
         .iter()
@@ -274,7 +274,8 @@ fn a_plugin_built_for_another_contract_version_does_not_start() {
     let mut host = host(&folder, &[]);
     provide(
         &mut host,
-        vec![provided(SEARCH_SERVICE, 2), provided(ASK_SERVICE, 2)],
+        // Ask 0.1 is from before the plugin command step (#512).
+        vec![provided(SEARCH_SERVICE, 2), provided(ASK_SERVICE, 1)],
     );
     assert!(host.palette_providers().is_empty(), "not listed");
     let started = host.open_palette_provider(PALETTE, yours(&defaults("local")));

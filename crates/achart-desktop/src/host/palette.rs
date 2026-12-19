@@ -30,8 +30,10 @@ pub(super) type PaletteStores = Rc<RefCell<PaletteStorage<MemoryStorage>>>;
 /// The most each provider may keep in its palette store.
 pub(super) const PALETTE_STORE_BYTES: usize = 1 << 20;
 
-/// The contract versions the host takes: `^0.1` of each (ADR 0075).
-const CONTRACT_RANGE: &str = "^0.1";
+/// The contract versions the host takes (ADR 0075): `^0.1` of `palette.search` and `^0.2` of
+/// `palette.ask`, which gained the plugin command step (#512).
+const SEARCH_RANGE: &str = "^0.1";
+const ASK_RANGE: &str = "^0.2";
 
 /// A running palette instance and the settings it started with, which
 /// [`set_approval`](Host::set_approval) starts it with again.
@@ -69,8 +71,8 @@ pub struct PaletteProviderFailed {
 
 impl Host {
     /// The loaded plugins that serve `palette.search` or `palette.ask` at a version the host
-    /// takes, `^0.1`, in id order. A plugin built for another version of both is left out,
-    /// and gets no palette request.
+    /// takes, `^0.1` of search and `^0.2` of Ask, in id order. A plugin built for another
+    /// version of both is left out, and gets no palette request.
     #[must_use]
     pub fn palette_providers(&self) -> Vec<PaletteProvider> {
         self.plugins
@@ -126,7 +128,8 @@ impl Host {
         if !serves(loaded, SEARCH_SERVICE) && !serves(loaded, ASK_SERVICE) {
             return Err(DesktopError::Node(NodeError {
                 message: format!(
-                    "`{plugin}` serves neither {SEARCH_SERVICE} nor {ASK_SERVICE} at {CONTRACT_RANGE}"
+                    "`{plugin}` serves neither {SEARCH_SERVICE} at {SEARCH_RANGE} nor {ASK_SERVICE} at \
+                     {ASK_RANGE}"
                 ),
             }));
         }
@@ -269,7 +272,12 @@ impl Host {
 
 /// Whether `loaded` serves `service` at a version the host takes.
 fn serves(loaded: &super::Loaded, service: &str) -> bool {
-    let Ok(range) = VersionRange::parse(CONTRACT_RANGE) else {
+    let range = if service == ASK_SERVICE {
+        ASK_RANGE
+    } else {
+        SEARCH_RANGE
+    };
+    let Ok(range) = VersionRange::parse(range) else {
         return false;
     };
     loaded

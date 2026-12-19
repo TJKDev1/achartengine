@@ -1,5 +1,6 @@
 - **desktop:** `Host` runs the palette's providers outside the graph (ADR 0075):
-  `palette_providers` lists the plugins that serve `palette.search` or `palette.ask` at `^0.1`,
+  `palette_providers` lists the plugins that serve `palette.search` at `^0.1` or `palette.ask`
+  at `^0.2`,
   `open_palette_provider`, `close_palette_providers` and `step_palette_providers` start, stop
   and run their instances, each with a store of its own in memory that is cleared when the
   plugin's module changes, and `palette_refused_permissions` says what the host refused one.
