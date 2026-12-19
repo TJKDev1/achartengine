@@ -175,8 +175,9 @@ its series draw again on the next frame, without a reopen or a restart. The jour
 node taken out and put back, so a replay matches.
 
 A chart none of whose series can draw, because a series kind isn't loaded or a node upstream of
-what they read is unbuilt, still draws its grid and axes. The window draws over it the missing
-plugin's name, "removed" if the user removed it and "missing" otherwise, and a Restore button
+what they read is unbuilt, still draws its grid and axes. The window draws over it "Nothing to
+draw", the missing plugin's name with "removed" if the user removed it and "missing" otherwise,
+and a Restore button
 (`Host::missing_plugin`). Restore reports `ShellEffect::RestorePlugin` for the app to load the
 plugin again.
 
