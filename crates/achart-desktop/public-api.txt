@@ -1651,6 +1651,7 @@ pub achart_desktop::AddToChart::inputs: &'a achart_core::settings::Settings
 pub achart_desktop::AddToChart::pane: achart_desktop::PaneChoice
 pub achart_desktop::AddToChart::plugin: &'a str
 pub achart_desktop::AddToChart::series: &'a str
+pub achart_desktop::AddToChart::your_defaults: achart_desktop::YourDefaults<'a>
 impl<'a> core::clone::Clone for achart_desktop::AddToChart<'a>
 pub fn achart_desktop::AddToChart<'a>::clone(&self) -> Self
 impl<'a> core::fmt::Debug for achart_desktop::AddToChart<'a>

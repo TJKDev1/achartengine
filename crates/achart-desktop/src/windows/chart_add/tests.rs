@@ -8,7 +8,8 @@ use achart_view::{Chart, ChartLayout, PaneLayout};
 use crate::host::tests::{host, wasm};
 use crate::tests::empty_folder;
 use crate::{
-    AddToChart, AddToChartError, AddedToChart, Host, NewChart, PaneChoice, WindowKey, Windows,
+    AddToChart, AddToChartError, AddedToChart, Host, LayerTarget, NewChart, PaneChoice,
+    TargetScope, Variant, WindowKey, Windows, YourDefaults,
 };
 
 /// The kind the tests draw the node's columns with.
@@ -70,6 +71,7 @@ impl App {
             chart: self.chart,
             pane,
             series: LINE,
+            your_defaults: no_defaults(),
         };
         self.windows.add_to_chart(&mut self.host, &add)
     }
@@ -122,6 +124,16 @@ impl App {
             .map(|(id, _)| id)
             .skip(1)
             .collect()
+    }
+}
+
+/// No defaults of yours: an empty preferences file.
+fn no_defaults() -> YourDefaults<'static> {
+    static NONE: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(Settings::new);
+    YourDefaults {
+        version: 1,
+        values: &NONE,
+        variants: &[],
     }
 }
 
@@ -247,6 +259,7 @@ fn an_add_is_refused_without_a_series_kind_a_chart_or_a_fitting_output() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: "missing",
+        your_defaults: no_defaults(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(
@@ -341,6 +354,7 @@ fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: LINE,
+        your_defaults: no_defaults(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(
@@ -388,6 +402,7 @@ fn a_plugin_that_isnt_compute_is_refused() {
         chart: app.chart,
         pane: PaneChoice::Price,
         series: LINE,
+        your_defaults: no_defaults(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(
@@ -414,5 +429,87 @@ fn an_overlay_follows_the_series_it_reads_after_a_reorder() {
             axis: AXIS,
         },
         "the pane of the source's line, which reads the overlay's input"
+    );
+}
+
+/// An SMA in the price pane, with no input values and `yours` as your defaults.
+fn sma_with_defaults<'a>(app: &App, yours: &'a Settings, none: &'a Settings) -> AddToChart<'a> {
+    let version = app
+        .host
+        .settings_schemas()
+        .find(|(id, _)| *id == SMA)
+        .map(|(_, schema)| schema.version)
+        .unwrap();
+    AddToChart {
+        plugin: SMA,
+        inputs: none,
+        chart: app.chart,
+        pane: PaneChoice::Price,
+        series: LINE,
+        your_defaults: YourDefaults {
+            version,
+            values: yours,
+            variants: &[],
+        },
+    }
+}
+
+/// The period of `node`'s settings.
+fn node_period(app: &App, node: NodeId) -> i64 {
+    let description = app.host.graph().description(node).unwrap();
+    Settings::decode(&description.settings)
+        .unwrap()
+        .int("period")
+        .unwrap()
+}
+
+/// The key of the workspace's copy of your defaults for the SMA.
+fn sma_copy() -> Vec<u8> {
+    LayerTarget {
+        plugin: SMA.into(),
+        scope: TargetScope::Defaults,
+        variant: Variant::All,
+    }
+    .key()
+}
+
+#[test]
+fn the_first_node_of_a_plugin_takes_your_defaults_and_one_undo_takes_both_back() {
+    let mut app = App::new("chart-add-your-defaults");
+    let (yours, none) = (Settings::new().with("period", 7_i64), Settings::new());
+    let add = sma_with_defaults(&app, &yours, &none);
+    let added = app.windows.add_to_chart(&mut app.host, &add).unwrap();
+    assert_eq!(
+        node_period(&app, added.node),
+        7,
+        "the node reads your default"
+    );
+    assert!(
+        app.host.graph().layer(&sma_copy()).is_some(),
+        "the workspace took the copy"
+    );
+    let Walked::Step { .. } = app.walk(true) else {
+        panic!("the add is a step to undo");
+    };
+    assert!(app.smas().is_empty(), "the node is gone");
+    assert!(
+        app.host.graph().layer(&sma_copy()).is_none(),
+        "and the copy with it"
+    );
+}
+
+#[test]
+fn a_second_node_reads_the_workspaces_copy_of_your_defaults() {
+    let mut app = App::new("chart-add-your-defaults-again");
+    let (yours, none) = (Settings::new().with("period", 7_i64), Settings::new());
+    let first = sma_with_defaults(&app, &yours, &none);
+    app.windows.add_to_chart(&mut app.host, &first).unwrap();
+    let changed = Settings::new().with("period", 30_i64);
+    let second = sma_with_defaults(&app, &changed, &none);
+    let added = app.windows.add_to_chart(&mut app.host, &second).unwrap();
+    assert_eq!(
+        node_period(&app, added.node),
+        7,
+        "the copy, not the preferences file again"
     );
 }

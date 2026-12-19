@@ -323,7 +323,7 @@ impl Host {
     /// The layers of the copy of `your_defaults` the workspace takes for `plugin`, with their
     /// keys, if it has neither a copy nor a node of the plugin (ADR 0062). They keep the
     /// settings version the preferences file wrote them for, so the resolver migrates them.
-    fn defaults_copy(
+    pub(super) fn defaults_copy(
         &self,
         plugin: &str,
         your_defaults: YourDefaults<'_>,

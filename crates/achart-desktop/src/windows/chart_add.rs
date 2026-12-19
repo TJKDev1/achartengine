@@ -17,7 +17,8 @@ impl Windows {
     ///
     /// - The chart owns the node and its series, so closing the chart removes them.
     /// - The node's settings are what its stack resolves to with the input values as its own
-    ///   layer on top (ADR 0062).
+    ///   layer on top (ADR 0062). If it is the workspace's first node of the plugin, the
+    ///   workspace first takes its copy of `add.your_defaults`, in the same group.
     /// - Each of the node's inputs is wired to the first output whose schema satisfies the
     ///   input's, in the order the graph lists the chart's series and then each series' inputs.
     ///   A moving average that reads `close` takes the source the candles read.
@@ -39,6 +40,8 @@ impl Windows {
     /// [`AddToChartError::NothingToDraw`] if its outputs have no `f64` column, and the graph's
     /// or the layout's refusals. Nothing changes then: the checks run before the first edit, and
     /// a refusal after it abandons the group, except with [`AddToChartError::NotTakenBack`].
+    /// `NoInputFits` is checked after the node starts, because a plugin declares its inputs in
+    /// its answer to Init, so that refusal starts the plugin and drops it.
     pub fn add_to_chart(
         &mut self,
         host: &mut Host,

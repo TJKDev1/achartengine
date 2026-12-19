@@ -16,7 +16,7 @@ use achart_host::settings_schema::SettingsSchema;
 use achart_host::{InvalidValue, check_input_values};
 use achart_view::LayoutError;
 
-use super::{Pending, StackError, Subject, encoded, layer_bytes, own_target};
+use super::{Pending, StackError, Subject, YourDefaults, encoded, layer_bytes, own_target};
 use crate::host::factory::{Linked, keep_links, node_error};
 use crate::host::{Host, SeriesKind};
 
@@ -39,6 +39,10 @@ pub struct AddToChart<'a> {
     /// `chart.line`. It must be loaded, and take the column in a `column` setting, as the line
     /// does.
     pub series: &'a str,
+    /// Your defaults for the plugin, from the preferences file. A workspace with no node of the
+    /// plugin copies them when this add makes its first, as opening a catalog's entry does
+    /// (ADR 0062), and the node resolves its settings over the copy.
+    pub your_defaults: YourDefaults<'a>,
 }
 
 /// Which pane a node added with [`Windows::add_to_chart`](crate::Windows::add_to_chart) shows
@@ -148,10 +152,21 @@ pub(crate) struct StartedAdd {
     /// `version`.
     own: Option<Vec<u8>>,
     version: u32,
+    /// The layers of the workspace's copy of your defaults, with their keys, if this add makes
+    /// the workspace's first node of the plugin.
+    copy: Vec<(Vec<u8>, SettingsLayer)>,
     /// The output that feeds each of the node's inputs, in their order.
     wires: Vec<OutputPort>,
     /// The undo step's label, such as `Add SMA`.
     pub(crate) label: String,
+}
+
+/// The settings a new node starts with, their version, and the copy of your defaults the
+/// workspace takes with it.
+struct AddSettings {
+    resolved: Vec<u8>,
+    version: u32,
+    copy: Vec<(Vec<u8>, SettingsLayer)>,
 }
 
 impl StartedAdd {
@@ -179,12 +194,16 @@ impl Host {
         if self.graph.chart(add.chart).is_none() {
             return Err(AddToChartError::NoSuchChart(add.chart));
         }
-        let (settings, version) = self.chart_add_settings(add)?;
+        let settings = self.chart_add_settings(add)?;
+        let own = layer_bytes(add.inputs)?;
         let description = NodeDescription {
             kind: add.plugin.to_owned(),
-            settings,
-            settings_version: version,
+            settings: settings.resolved,
+            settings_version: settings.version,
         };
+        // A plugin declares its inputs when it starts, in its answer to Init, so the wires can
+        // only be checked after the start, and a chart with nothing to feed the node starts it
+        // and drops it.
         let (built, linked) = self
             .start(&description)
             .map_err(|error| AddToChartError::NotStarted(node_error(error)))?;
@@ -193,8 +212,9 @@ impl Host {
             built,
             linked,
             description,
-            own: layer_bytes(add.inputs)?,
-            version,
+            own,
+            version: settings.version,
+            copy: settings.copy,
             wires,
             label: format!("Add {}", loaded.manifest.display_name()),
         })
@@ -209,6 +229,11 @@ impl Host {
         add: &AddToChart<'_>,
         placement: Placement,
     ) -> Result<AddedToChart, AddToChartError> {
+        for (key, layer) in started.copy {
+            self.graph
+                .set_layer(key, layer)
+                .map_err(StackError::Layer)?;
+        }
         let owner = Owner::Chart(add.chart);
         let node = self
             .graph
@@ -239,26 +264,39 @@ impl Host {
         })
     }
 
-    /// The settings a node of `add.plugin` on `add.chart` starts with, and their version:
-    /// what its stack resolves to with `add.inputs` on top. A plugin without a settings schema
-    /// takes no input values.
-    fn chart_add_settings(&self, add: &AddToChart<'_>) -> Result<(Vec<u8>, u32), AddToChartError> {
+    /// The settings a node of `add.plugin` on `add.chart` starts with: what its stack resolves
+    /// to with `add.inputs` on top, after the workspace takes its copy of your defaults if this
+    /// is its first node of the plugin. A plugin without a settings schema takes no input values
+    /// and has no defaults to copy.
+    fn chart_add_settings(&self, add: &AddToChart<'_>) -> Result<AddSettings, AddToChartError> {
         let Ok(schema) = self.schema_of(add.plugin) else {
             // An empty schema refuses every value as unknown.
             let invalid = check_input_values(&SettingsSchema::default(), add.inputs, None);
             if !invalid.is_empty() {
                 return Err(AddToChartError::Invalid(invalid));
             }
-            return Ok((encoded(&Settings::new())?, 1));
+            return Ok(AddSettings {
+                resolved: encoded(&Settings::new())?,
+                version: 1,
+                copy: Vec::new(),
+            });
         };
         let invalid = check_input_values(schema, add.inputs, Some(add.plugin));
         if !invalid.is_empty() {
             return Err(AddToChartError::Invalid(invalid));
         }
-        let pending = Pending::default();
+        let copy = self.defaults_copy(add.plugin, add.your_defaults)?;
+        let mut pending = Pending::default();
+        for (key, layer) in &copy {
+            pending.layers.insert(key.clone(), Some(layer.clone()));
+        }
         let stack = self.stack_of(add.plugin, Some(Owner::Chart(add.chart)), None, &pending);
         let resolved = self.resolve_over(schema, &stack, &pending, &encoded(add.inputs)?)?;
-        Ok((encoded(&resolved.settings)?, schema.version))
+        Ok(AddSettings {
+            resolved: encoded(&resolved.settings)?,
+            version: schema.version,
+            copy,
+        })
     }
 
     /// Adds a series of `add.series` at `placement` for each `f64` column of `node`'s outputs,
