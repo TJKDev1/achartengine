@@ -154,6 +154,28 @@ impl Sessions {
         self.entries.iter().map(|entry| entry.session)
     }
 
+    /// The session `time` is in, the last that opens at or before it, with the session before
+    /// that one if there is one, or `None` before the first open. A time in the closed gap
+    /// after a session, or after the last session, is in the session before it.
+    #[must_use]
+    pub fn opened_by(&self, time: Timestamp) -> Option<(Session, Option<Session>)> {
+        let opened = self
+            .entries
+            .partition_point(|entry| entry.session.open <= time);
+        let current = self.entries.get(opened.checked_sub(1)?)?.session;
+        let previous = opened
+            .checked_sub(2)
+            .and_then(|index| self.entries.get(index))
+            .map(|entry| entry.session);
+        Some((current, previous))
+    }
+
+    /// The last session, or `None` if there are none.
+    #[must_use]
+    pub fn last(&self) -> Option<Session> {
+        self.entries.last().map(|entry| entry.session)
+    }
+
     /// The session time of the first session's open, or `None` if there are no sessions.
     #[must_use]
     pub fn origin(&self) -> Option<i64> {

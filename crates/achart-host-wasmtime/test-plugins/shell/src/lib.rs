@@ -157,8 +157,7 @@ fn report_view(view: &WindowView) -> String {
 }
 
 /// A chart as `report` logs it: `symbol=value amount percent direction since reference from
-/// name connection`,
-/// with `-` for a part it lacks.
+/// name connection`, with `-` for a part it lacks.
 fn report_chart(chart: &WindowChart) -> String {
     let readout = match &chart.readout {
         None => "-".to_owned(),

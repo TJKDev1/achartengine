@@ -1314,7 +1314,9 @@ pub struct achart_view::Sessions
 impl achart_view::Sessions
 pub fn achart_view::Sessions::between(&self, achart_core::column::Timestamp, achart_core::column::Timestamp) -> Self
 pub fn achart_view::Sessions::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = achart_view::Session> + '_
+pub fn achart_view::Sessions::last(&self) -> core::option::Option<achart_view::Session>
 pub fn achart_view::Sessions::new(alloc::vec::Vec<achart_view::Session>) -> core::result::Result<Self, achart_view::SessionError>
+pub fn achart_view::Sessions::opened_by(&self, achart_core::column::Timestamp) -> core::option::Option<(achart_view::Session, core::option::Option<achart_view::Session>)>
 pub fn achart_view::Sessions::origin(&self) -> core::option::Option<i64>
 pub fn achart_view::Sessions::session_time(&self, achart_core::column::Timestamp) -> i64
 pub fn achart_view::Sessions::time_at(&self, i64) -> achart_core::column::Timestamp

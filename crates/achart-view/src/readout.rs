@@ -28,8 +28,9 @@ pub struct Readout {
 pub struct ReadoutChange {
     /// The difference, with the value's decimals and a `+` when it rose: `+1,822.2`.
     pub amount: String,
-    /// The difference as a percentage of the value before, with two decimals and a `+` when it
-    /// rose: `+1.92%`. `None` when the value before is 0, since no percentage of it exists.
+    /// The difference as a percentage of the reference's value, with two decimals and a `+`
+    /// when it rose: `+1.92%`. `None` when the reference's value is 0, since no percentage of
+    /// it exists.
     pub percent: Option<String>,
     /// Whether the value rose, fell or stayed, which a header colours the change by.
     pub direction: ChangeDirection,
@@ -42,8 +43,8 @@ pub struct ReadoutChange {
 pub enum ChangeSince {
     /// The row before the one shown: the reference when neither of the others reaches.
     Bar,
-    /// The last row before the open of the session the shown row is in, the previous
-    /// session's close, for a chart with a calendar's sessions.
+    /// The previous session's close: the last row before the open of the shown row's session.
+    /// Used when the chart has sessions.
     SessionClose,
     /// The last row at or before 24 hours before the shown row, for a market that is always
     /// open.
@@ -53,11 +54,11 @@ pub enum ChangeSince {
 /// Whether a value rose, fell or stayed since its reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeDirection {
-    /// Above the value before.
+    /// Above the reference's value.
     Up,
-    /// Below the value before.
+    /// Below the reference's value.
     Down,
-    /// Equal to the value before.
+    /// Equal to the reference's value.
     Flat,
 }
 
@@ -101,17 +102,17 @@ impl Readout {
 }
 
 impl ReadoutChange {
-    /// How far `value` moved from `previous`, both finite.
+    /// How far `value` moved from `reference`, both finite.
     fn new(
         locale: &Locale,
-        (value, previous): (f64, f64),
+        (value, reference): (f64, f64),
         since: ChangeSince,
         format: &NumberFormat,
     ) -> Self {
-        let amount = value - previous;
-        let direction = if value > previous {
+        let amount = value - reference;
+        let direction = if value > reference {
             ChangeDirection::Up
-        } else if value < previous {
+        } else if value < reference {
             ChangeDirection::Down
         } else {
             ChangeDirection::Flat
@@ -121,12 +122,12 @@ impl ReadoutChange {
             unit: Unit::Percent,
             ..NumberFormat::default()
         };
-        // Divide by `previous.abs()`, so the percent has the amount's sign even when `previous`
+        // Divide by `reference.abs()`, so the percent has the amount's sign even when `reference`
         // is negative.
-        let percent = (previous != 0.0).then(|| {
+        let percent = (reference != 0.0).then(|| {
             signed(
                 locale,
-                amount / previous.abs() * 100.0,
+                amount / reference.abs() * 100.0,
                 &percent_format,
                 direction,
             )

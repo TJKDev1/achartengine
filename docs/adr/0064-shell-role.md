@@ -522,7 +522,7 @@ previous session's close or a day before; see the amendment below. The amount us
 format: the column's decimals (ADR 0076), raised to the decimals the axis shows. The
 percent has two decimals. Each has a `+` when the value rose and the locale's minus when it
 fell. The percent is nil when the
-row before is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
+reference is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
 or 2 flat, compares the values themselves, so a rise too small for the decimals still colours
 the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
 one string; nothing outside the shell role read it.
@@ -568,21 +568,28 @@ change says which it picked.
 
 **The reference.** The readout's row is the crosshair's or the last, as before. On a chart
 with a calendar's sessions, the change is against the last row before the open of the session
-that row is in. That is the previous session's close, or a later row in the gap after it, such
-as after-hours trading, or the last row of an earlier session when the previous one has none,
-however old. A row in the gap before the next open belongs to the session it follows, and so
-does every row after the last session the chart was given. Without sessions, as for a market
-that is always open, the change is against the last row at or before 24 hours before the shown
-row's time; across a gap in the data, that is the last row before the gap. When neither row
-exists, as in the first session of the data or before the data reaches back a day, the change
-falls back to the row before the shown one. A 24-hour calendar still has sessions, so its
-change is since the previous session's close.
+that row is in. A row in the gap after a session's close belongs to that session. That row is
+labelled the previous session's close only when it lies in the session before or in the gap
+after it, so it may be an after-hours row. When it is older, as on weekly bars, after a session
+with no rows or in the first session of the data, the change is against the row before the
+shown one instead, labelled a bar. A row at or after the last session's close falls back the
+same way, so a calendar that lags the feed doesn't label yesterday's session as today's.
+
+Without sessions, as for a market that is always open, the change is against the last row at
+or before 24 hours before the shown row's time, labelled a day only when that row is under two
+days older than the shown row. Across a longer gap in the data, on weekly bars, or before the
+data reaches back a day, the change is against the row before, labelled a bar. The label always
+says what the change was measured from; it never names a session or a day the reference isn't
+in.
 
 **What the change says.** The change in View gains a fourth field, `since`: 0 the bar before, 1
 the previous session's close, or 2 a day before (`achart-view`'s `ChangeSince`). The shell
-labels it in its own words, such as "since close" and "24h", and nothing for a bar, so no
-wording sits in the engine. The host computes the change from the series, as it builds the
-readout; no host call is added, and ABI stays 11.
+labels it in its own words, such as "since prev. close" (an after-hours reference isn't the
+day's close, so "since close" would mislead) and "24h", and nothing for a bar, so no wording
+sits in the engine. On a 24-hour calendar, which still has sessions, the session-close label
+marks the calendar's session boundary, such as the start of its trading day. The host computes
+the change from the series as it builds the readout, finding the session with a binary search
+over the calendar; no host call is added, and ABI stays 11.
 
 **No setting yet.** A chart can't yet choose its reference. A per-chart setting (ADR 0062) can
 come later without changing the message, because `since` already says which reference was

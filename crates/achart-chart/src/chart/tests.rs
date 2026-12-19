@@ -4575,6 +4575,11 @@ const HOUR: i64 = DAY / 24;
 /// shows at its last row, on the sessions of `(open, close)` pairs if there are any: its
 /// amount and what it is measured from.
 fn last_change(times: Vec<i64>, on: &[(i64, i64)]) -> (String, ChangeSince) {
+    change_at(times, on, None)
+}
+
+/// As [`last_change`], at the row under a pointer at `x` pixels if it is given.
+fn change_at(times: Vec<i64>, on: &[(i64, i64)], x: Option<f32>) -> (String, ChangeSince) {
     let mut graph = Graph::new();
     let node = rows(&mut graph, times).unwrap();
     graph.step(Timestamp(0)).unwrap();
@@ -4584,6 +4589,11 @@ fn last_change(times: Vec<i64>, on: &[(i64, i64)]) -> (String, ChangeSince) {
         chart.view.set_sessions(sessions(on)).unwrap();
     }
     chart.draw(&mut graph, SIZE).unwrap();
+    if let Some(x) = x {
+        chart
+            .input(&graph, &pointer(PointerAction::Moved, x, 50.0), SIZE)
+            .unwrap();
+    }
     let change = chart.full_readout(&graph, SIZE).unwrap().change.unwrap();
     (change.amount, change.since)
 }
@@ -4626,9 +4636,25 @@ fn without_sessions_the_change_is_since_a_day_before() {
         "4 a day and an hour in, against 1, the last row an hour in or before"
     );
     assert_eq!(
-        last_change(vec![0, HOUR, 2 * DAY], &[]),
+        last_change(vec![0, 12 * HOUR, 2 * DAY], &[]),
         ("+1".into(), ChangeSince::Day),
-        "across a gap, the last row at or before a day back"
+        "the last row at or before a day back, 36 hours older"
+    );
+    assert_eq!(
+        last_change(vec![0, 2 * DAY], &[]),
+        // Two rows give the axis a decimal, which the amount takes.
+        ("+1.0".into(), ChangeSince::Bar),
+        "a row exactly two days older is no day's change"
+    );
+    assert_eq!(
+        last_change(vec![0, HOUR, 3 * DAY], &[]),
+        ("+1".into(), ChangeSince::Bar),
+        "across a gap, a row two days or more older is no day's change"
+    );
+    assert_eq!(
+        last_change(vec![0, 7 * DAY, 14 * DAY], &[]),
+        ("+1".into(), ChangeSince::Bar),
+        "weekly bars of an always-open market change week on week"
     );
     assert_eq!(
         last_change(vec![0, DAY, 2 * DAY], &[]),
@@ -4639,5 +4665,56 @@ fn without_sessions_the_change_is_since_a_day_before() {
         last_change(vec![0, HOUR, 2 * HOUR], &[]),
         ("+1".into(), ChangeSince::Bar),
         "data that doesn't reach a day back falls back to the row before"
+    );
+}
+
+#[test]
+fn a_session_label_holds_only_for_the_session_before() {
+    let on = [(0, 40), (100, 140), (1000, 1050)];
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 1000, 1010], &on),
+        ("+1".into(), ChangeSince::Bar),
+        "the session before had no rows, so 30 is no close of it"
+    );
+    let two = [(0, 40), (1000, 1050)];
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 1000, 1010, 1060], &two),
+        ("+1".into(), ChangeSince::Bar),
+        "a row after the last session's close has no session of its own"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 1000, 1010, 1050], &two),
+        ("+1".into(), ChangeSince::Bar),
+        "a row exactly at the last session's close is after it"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 100, 1000], &on),
+        ("+1".into(), ChangeSince::SessionClose),
+        "a session's only row, at its open, is its close"
+    );
+    let days: Vec<(i64, i64)> = (0..15)
+        .map(|day| (day * DAY, day * DAY + 8 * HOUR))
+        .collect();
+    assert_eq!(
+        last_change(vec![0, 7 * DAY, 14 * DAY], &days),
+        ("+1".into(), ChangeSince::Bar),
+        "weekly bars on daily sessions change week on week"
+    );
+}
+
+#[test]
+fn the_crosshairs_row_measures_from_its_own_session() {
+    let times = vec![0, 10, 20, 30, 1000, 1010, 1020, 1030, 1040];
+    let on = [(0, 40), (1000, 1050)];
+    assert_eq!(
+        last_change(times.clone(), &on),
+        ("+5".into(), ChangeSince::SessionClose),
+        "9 at 1,040 against 4"
+    );
+    // The rows sit 25 pixels apart from 24, so 149 is the row at 1,010.
+    assert_eq!(
+        change_at(times, &on, Some(149.0)),
+        ("+2".into(), ChangeSince::SessionClose),
+        "6 at 1,010 against 4"
     );
 }
