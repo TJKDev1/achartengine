@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders) and [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders) and [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once), and by its own [amendment](#amendment-removing-a-bundled-plugin-keeps-the-users-work-693) (removing a bundled plugin keeps the user's work)
 - Date: 2026-12-10
 - Issue: #59
 
@@ -149,3 +149,39 @@ drawings and series rows because a control is drawn over the chart.
   and an upgrade rule in `Approval::newly_asked`. Each is an exhaustive match, so the compiler
   points at all three.
 - The grants file has a format version, so a later format can read this one.
+
+## Amendment: removing a bundled plugin keeps the user's work (#693)
+
+achart-app #73 lets the user remove any bundled plugin, even one the app marks required, and
+restore it later. Removing an installed plugin with `Host::unload_plugin` takes its nodes and
+series out of the graph in one undo step, so a save drops them. For a bundled plugin that loses
+the user's charts: removing Candles would leave every chart without its series, and Restore
+couldn't bring them back. So the host gets a second way to unload, which keeps the work.
+
+`Host::unload_plugin_keeping` unloads the plugin as `unload_plugin` does: its catalog and palette
+instance close, its services and commands leave the bus (its catalog leaves search with them),
+its module goes, and it refuses in the same cases, a running shell included. The app stops the
+shell with `Host::stop_shell` first. Its nodes leave the graph into `Host::unbuilt_nodes` with
+their owners, settings layers and wires, through `Graph::unbuild`, as an open keeps the nodes of
+a missing plugin ([ADR 0074](0074-developer-control-channel.md)). Its series stay in the graph
+with their kind and settings, undrawn with `Problem::UnknownKind`
+([ADR 0065](0065-series-plugins.md)). No undo step is pushed; the history's steps that touch
+those nodes apply to the unbuilt entries, as they do after such an open. A save keeps both, so a
+workspace saved while the plugin is removed opens with it later.
+
+Loading a plugin, by `load_plugin`, `begin_load` or `load_series_plugin`, now builds its unbuilt
+nodes back into the graph with `Graph::rebuild_unbuilt`, whichever way they became unbuilt, and
+its series draw again on the next frame, without a reopen or a restart. The journal records each
+node taken out and put back, so a replay matches.
+
+A chart none of whose series can draw, because a series kind isn't loaded or a node upstream of
+what they read is unbuilt, still draws its grid and axes. The window draws over it the missing
+plugin's name, "removed" if the user removed it and "missing" otherwise, and a Restore button
+(`Host::missing_plugin`). Restore reports `ShellEffect::RestorePlugin` for the app to load the
+plugin again.
+
+With the shell removed, the plain window's host bar is the only chrome left, so it always has a
+Plugins button beside Shells, which reports `ShellEffect::PluginManager`. The bar has no
+shortcuts of its own, so the app's plugins chord (⇧⌘X) still reaches the app's keymap with the
+shell stopped. Swapping the shell back in with `Host::swap_shell` starts it with its saved
+state.

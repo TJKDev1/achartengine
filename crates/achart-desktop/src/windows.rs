@@ -6,6 +6,7 @@
 
 mod chart_add;
 pub(crate) mod edit;
+mod empty;
 mod inspect;
 mod panels;
 mod shell;
@@ -1421,6 +1422,13 @@ impl Windows {
             && let Input::Pointer(event) = &to_charts
             && self.divider_input(host, (key, size), event, &mut routed)?
         {
+            return Ok(routed);
+        }
+        if !taken
+            && !was_captured
+            && let Some(button) = self.empty_state_input(key, &to_charts)
+        {
+            routed.used = button.used;
             return Ok(routed);
         }
         self.charts_input(host.graph(), (key, size), (&to_charts, taken), &mut routed)?;

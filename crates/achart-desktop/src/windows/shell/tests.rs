@@ -1740,5 +1740,6 @@ mod hidden;
 mod inspect;
 mod palette;
 mod plain;
+mod removed;
 mod swap;
 mod view_data;

@@ -42,6 +42,11 @@ const RESTART_KEY: UiKey = UiKey::named("plain.restart");
 const RESET_KEY: UiKey = UiKey::named("plain.reset");
 const RETURN_KEY: UiKey = UiKey::named("plain.return");
 const SHELLS_KEY: UiKey = UiKey::named("plain.shells");
+const PLUGINS_KEY: UiKey = UiKey::named("plain.plugins");
+
+/// The label of the host bar's button that opens the plugin manager, which every mode of the
+/// bar shows so a user who removed their shell can still reach it (#693).
+const PLUGINS_LABEL: &str = "Plugins";
 
 const TITLE_BAR_SHELLS_LABEL: &str = "Shells";
 const ELLIPSIS: &str = "...";
@@ -782,6 +787,7 @@ impl Windows {
                     self.finish_shell_action(host);
                 }
                 PlainMessage::Return => self.exit_plain_escape(host),
+                PlainMessage::Plugins => self.effects.push(ShellEffect::PluginManager),
                 PlainMessage::SelectShell(index) => {
                     if let Some(choice) = choices.get(index).cloned()
                         && host.swap_shell_in_place(&choice)
@@ -1008,6 +1014,7 @@ enum PlainMessage {
     Restart,
     ResetLayout,
     Return,
+    Plugins,
     SelectShell(usize),
 }
 
@@ -1244,6 +1251,11 @@ impl BarModel {
             self.selected_shell,
             PlainMessage::SelectShell,
         ));
+        controls.push(Widget::button(
+            PLUGINS_KEY,
+            PLUGINS_LABEL,
+            PlainMessage::Plugins,
+        ));
         controls
     }
 }
@@ -1280,7 +1292,7 @@ fn shell_menu_entries(
 /// Chooses a 1-row or 2-row bar plan that keeps recovery controls inside `[0, inner_w]` and
 /// prevents `Widget::Text` from wrapping vertically.
 fn plan_bar(model: &BarModel, inner_w: f32, metrics: BarMetrics, measure: &dyn Measure) -> BarPlan {
-    let buttons_w = recovery_buttons_width(model, metrics, measure);
+    let buttons_w = trailing_buttons_width(model, metrics, measure);
     let shells_budget = (inner_w - buttons_w - metrics.gap).max(0.0);
     let (shell_labels, shells_w) =
         fit_dropdown_labels(&model.shell_options, shells_budget, metrics, measure);
@@ -1322,6 +1334,12 @@ fn plan_bar(model: &BarModel, inner_w: f32, metrics: BarMetrics, measure: &dyn M
         shell_labels,
         (inner_w, metrics, measure),
     )
+}
+
+/// The width of the bar's buttons beside `Shells`: Plugins, and Return or the recovery buttons.
+fn trailing_buttons_width(model: &BarModel, metrics: BarMetrics, measure: &dyn Measure) -> f32 {
+    let plugins = metrics.button_w(PLUGINS_LABEL, measure) + metrics.gap;
+    plugins + recovery_buttons_width(model, metrics, measure)
 }
 
 fn recovery_buttons_width(model: &BarModel, metrics: BarMetrics, measure: &dyn Measure) -> f32 {
@@ -1954,17 +1972,19 @@ mod tests {
         let none_model = sample_model(&["Charts"], &["None"], None, (false, false));
         let return_model = sample_model(&["Charts"], &["s"], None, (false, true));
         let recovery_model = sample_model(&["Charts"], &["s"], None, (true, false));
+        let plugins = bm.button_w(PLUGINS_LABEL, &Estimate) + bm.gap;
         assert_eq!(
-            recovery_buttons_width(&none_model, bm, &Estimate).to_bits(),
-            0.0_f32.to_bits()
+            trailing_buttons_width(&none_model, bm, &Estimate).to_bits(),
+            plugins.to_bits(),
+            "every bar has Plugins"
         );
         assert_eq!(
-            recovery_buttons_width(&return_model, bm, &Estimate).to_bits(),
-            61.0_f32.to_bits()
+            trailing_buttons_width(&return_model, bm, &Estimate).to_bits(),
+            (plugins + 61.0).to_bits()
         );
         assert_eq!(
-            recovery_buttons_width(&recovery_model, bm, &Estimate).to_bits(),
-            164.0_f32.to_bits()
+            trailing_buttons_width(&recovery_model, bm, &Estimate).to_bits(),
+            (plugins + 164.0).to_bits()
         );
     }
 
@@ -1978,7 +1998,7 @@ mod tests {
             (true, false),
         );
         let seg_w = bm.segmented_w(&model.tabs, &Estimate);
-        let buttons_w = recovery_buttons_width(&model, bm, &Estimate);
+        let buttons_w = trailing_buttons_width(&model, bm, &Estimate);
         let shells_w = bm.dropdown_w(&model.shell_options, &Estimate);
         let notice_extra = bm.gap + bm.text_w("abcde", &Estimate) + 1.0;
         let exact_one = seg_w + buttons_w + shells_w + 2.0 * bm.gap + notice_extra;
@@ -2027,13 +2047,15 @@ mod tests {
         assert_eq!(p_cut.notice.as_deref(), Some("a..."));
 
         let many = sample_model(
-            &["Charts", "TabA", "TabB", "TabC", "TabD", "TabE"],
+            &[
+                "Charts", "TabA", "TabB", "TabC", "TabD", "TabE", "TabF", "TabG", "TabH",
+            ],
             &["s"],
             Some("hi"),
             (false, true),
         );
         let tabs_drop_w = bm.dropdown_w(&many.tabs, &Estimate);
-        let ctrl_w = recovery_buttons_width(&many, bm, &Estimate)
+        let ctrl_w = trailing_buttons_width(&many, bm, &Estimate)
             + bm.dropdown_w(&many.shell_options, &Estimate);
         let notice_w = bm.gap + bm.text_w("hi", &Estimate) + 1.0;
         let exact_drop_one = tabs_drop_w + ctrl_w + 2.0 * bm.gap + notice_w;

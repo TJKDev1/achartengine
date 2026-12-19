@@ -1547,6 +1547,9 @@ pub achart_desktop::ShellEffect::PluginManager
 pub achart_desktop::ShellEffect::Reserved
 pub achart_desktop::ShellEffect::Reserved::action: achart_desktop::ReservedAction
 pub achart_desktop::ShellEffect::Reserved::window: achart_desktop::WindowKey
+pub achart_desktop::ShellEffect::RestorePlugin
+pub achart_desktop::ShellEffect::RestorePlugin::plugin: alloc::string::String
+pub achart_desktop::ShellEffect::RestorePlugin::window: achart_desktop::WindowKey
 pub achart_desktop::ShellEffect::RunCommand
 pub achart_desktop::ShellEffect::RunCommand::command: alloc::string::String
 pub achart_desktop::ShellEffect::RunCommand::node: core::option::Option<achart_core::graph::NodeId>
@@ -2725,6 +2728,13 @@ pub fn achart_desktop::Host::is_watched(&self, &str) -> bool
 pub fn achart_desktop::Host::unwatch_plugin_file(&mut self, &str) -> bool
 pub fn achart_desktop::Host::watch_plugin_file(&mut self, &str, std::path::PathBuf, achart_desktop::Approval) -> core::result::Result<(), achart_desktop::DesktopError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::missing_plugin(&self, achart_core::chart::ChartId) -> core::option::Option<achart_desktop::MissingPlugin>
+pub fn achart_desktop::Host::removed_plugins(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
+pub fn achart_desktop::Host::unconnected(&self) -> &[achart_core::graph::saved::Unconnected]
+pub fn achart_desktop::Host::unload_plugin(&mut self, &str) -> core::result::Result<achart_desktop::Unloaded, achart_desktop::UnloadError>
+pub fn achart_desktop::Host::unload_plugin_keeping(&mut self, &str) -> core::result::Result<achart_desktop::Kept, achart_desktop::UnloadError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::open_entry(&mut self, &achart_desktop::OpenEntry<'_>) -> core::result::Result<achart_desktop::OpenedEntry, achart_desktop::EntryError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
@@ -2748,10 +2758,6 @@ pub fn achart_desktop::Host::set_your_defaults(&mut self, &str, &achart_desktop:
 pub fn achart_desktop::Host::undo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
-impl achart_desktop::Host
-pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
-pub fn achart_desktop::Host::unconnected(&self) -> &[achart_core::graph::saved::Unconnected]
-pub fn achart_desktop::Host::unload_plugin(&mut self, &str) -> core::result::Result<achart_desktop::Unloaded, achart_desktop::UnloadError>
 impl core::fmt::Debug for achart_desktop::Host
 pub fn achart_desktop::Host::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Host
@@ -2919,6 +2925,29 @@ impl core::marker::Unpin for achart_desktop::InstalledPlugin
 impl core::marker::UnsafeUnpin for achart_desktop::InstalledPlugin
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::InstalledPlugin
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::InstalledPlugin
+pub struct achart_desktop::Kept
+pub achart_desktop::Kept::nodes: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Kept::rerouted: alloc::vec::Vec<achart_host::service_registry::Dependent>
+pub achart_desktop::Kept::series: alloc::vec::Vec<achart_core::series::SeriesId>
+impl core::clone::Clone for achart_desktop::Kept
+pub fn achart_desktop::Kept::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Kept
+impl core::cmp::PartialEq for achart_desktop::Kept
+pub fn achart_desktop::Kept::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::Kept
+pub fn achart_desktop::Kept::default() -> Self
+impl core::fmt::Debug for achart_desktop::Kept
+pub fn achart_desktop::Kept::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Kept
+impl core::marker::Forget for achart_desktop::Kept
+impl core::marker::Freeze for achart_desktop::Kept
+impl core::marker::Move for achart_desktop::Kept
+impl core::marker::Send for achart_desktop::Kept
+impl core::marker::Sync for achart_desktop::Kept
+impl core::marker::Unpin for achart_desktop::Kept
+impl core::marker::UnsafeUnpin for achart_desktop::Kept
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Kept
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Kept
 pub struct achart_desktop::KeyOverride
 pub achart_desktop::KeyOverride::chord: achart_abi::commands::chord::Chord
 pub achart_desktop::KeyOverride::command: core::option::Option<achart_desktop::CommandRef>
@@ -3115,6 +3144,27 @@ impl core::marker::Unpin for achart_desktop::ManagerRow
 impl core::marker::UnsafeUnpin for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ManagerRow
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ManagerRow
+pub struct achart_desktop::MissingPlugin
+pub achart_desktop::MissingPlugin::name: alloc::string::String
+pub achart_desktop::MissingPlugin::plugin: alloc::string::String
+pub achart_desktop::MissingPlugin::removed: bool
+impl core::clone::Clone for achart_desktop::MissingPlugin
+pub fn achart_desktop::MissingPlugin::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::MissingPlugin
+impl core::cmp::PartialEq for achart_desktop::MissingPlugin
+pub fn achart_desktop::MissingPlugin::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::MissingPlugin
+pub fn achart_desktop::MissingPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::MissingPlugin
+impl core::marker::Forget for achart_desktop::MissingPlugin
+impl core::marker::Freeze for achart_desktop::MissingPlugin
+impl core::marker::Move for achart_desktop::MissingPlugin
+impl core::marker::Send for achart_desktop::MissingPlugin
+impl core::marker::Sync for achart_desktop::MissingPlugin
+impl core::marker::Unpin for achart_desktop::MissingPlugin
+impl core::marker::UnsafeUnpin for achart_desktop::MissingPlugin
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::MissingPlugin
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::MissingPlugin
 pub struct achart_desktop::NamedShare
 pub achart_desktop::NamedShare::file: achart_workspace::share::ShareFile
 pub achart_desktop::NamedShare::name: alloc::string::String
