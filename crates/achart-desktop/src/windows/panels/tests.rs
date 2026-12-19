@@ -464,6 +464,37 @@ fn closing_a_panel_and_undoing_it_puts_it_back_in_its_window() {
 }
 
 #[test]
+fn a_save_after_undoing_a_panels_close_reopens_it_in_its_window() {
+    let mut app = App::new("panels-close-undo-save");
+    let key = app.chart_window();
+    let other = app.chart_window();
+    let node = app.panel(key, "test.panel");
+    assert_eq!(app.windows.close_panel(&mut app.host, key, node), Ok(None));
+    app.undo();
+    let folder = empty_folder("panels-close-undo-saved");
+    app.host
+        .save_workspace(&folder, &app.windows.saved())
+        .unwrap();
+
+    let mut reopened = App::new("panels-close-undo-reopen");
+    let opened = reopened.host.open_workspace(&folder).unwrap();
+    let panels: Vec<_> = opened
+        .windows
+        .iter()
+        .map(|window| (window.key, window.panels.clone()))
+        .collect();
+    assert_eq!(
+        panels,
+        [(key.0, vec![node]), (other.0, vec![])],
+        "the panel is back in the window that owns it"
+    );
+    assert_eq!(
+        reopened.host.graph().owner(node),
+        Some(Owner::Window(WindowId(key.0)))
+    );
+}
+
+#[test]
 fn a_window_of_a_panel_alone_opens_and_closes_with_it() {
     let mut app = App::new("panels-window-alone");
     let (key, node) = app

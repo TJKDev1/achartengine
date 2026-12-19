@@ -338,3 +338,81 @@ fn shell_states_map_round_trips_through_workspace_save_and_open() {
     );
     let _ = SIZE;
 }
+
+#[test]
+fn a_workspace_save_asks_the_running_shell_for_its_state() {
+    for fault in ["fail-save", "trap-save"] {
+        let mut app = App::new(&format!("shell-workspace-ask-{fault}"), true);
+        load_shell_b(&mut app);
+        let (key, _, right) = app.two_charts();
+        app.host.set_shell_state(SHELL_B, Some(vec![7, 8, 9]));
+        app.draw(key);
+        app.click(key, "ETH 1h");
+        let folder = empty_folder(&format!("shell-workspace-asked-{fault}"));
+        app.host
+            .save_workspace(&folder, &app.windows.saved())
+            .unwrap();
+        let expected = BTreeMap::from([
+            (SHELL.to_owned(), alone(&[(key, right)])),
+            (SHELL_B.to_owned(), vec![7, 8, 9]),
+        ]);
+        let mut reopened = App::new(&format!("shell-workspace-ask-{fault}-reopen"), false);
+        let _opened = reopened.host.open_workspace(&folder).unwrap();
+        assert_eq!(
+            reopened.host.shell_states(),
+            &expected,
+            "{fault}: the save asked the shell, and kept the other shell's state"
+        );
+
+        app.click(key, "BTC 1h");
+        assert!(app.host.shell_command(WindowId(key.0), fault));
+        app.host
+            .save_workspace(&folder, &app.windows.saved())
+            .unwrap();
+        let mut again = App::new(&format!("shell-workspace-ask-{fault}-again"), false);
+        let _opened = again.host.open_workspace(&folder).unwrap();
+        assert_eq!(
+            again.host.shell_states(),
+            &expected,
+            "{fault}: a failed Save keeps the previous state, and the save goes on"
+        );
+    }
+}
+
+#[test]
+fn opening_a_workspace_starts_the_running_shell_with_its_saved_state() {
+    let mut app = App::new("shell-workspace-open-restart", true);
+    let (key, _, right) = app.two_charts();
+    app.draw(key);
+    app.click(key, "ETH 1h");
+    let folder = empty_folder("shell-workspace-open-saved");
+    app.host
+        .save_workspace(&folder, &app.windows.saved())
+        .unwrap();
+    let saved = alone(&[(key, right)]);
+    let started = app.host.running_shell();
+
+    app.click(key, "BTC 1h");
+    let _opened = app.host.open_workspace(&folder).unwrap();
+    assert_ne!(app.host.running_shell(), started, "the shell started again");
+    assert!(app.host.save_shell_state());
+    assert_eq!(
+        app.host.shell_state(SHELL),
+        Some(saved.as_slice()),
+        "the shell runs the opened state, not the one it had before"
+    );
+
+    let unshelled = empty_folder("shell-workspace-open-none");
+    let mut plain = App::new("shell-workspace-open-plain", false);
+    plain
+        .host
+        .save_workspace(&unshelled, &plain.windows.saved())
+        .unwrap();
+    let _opened = app.host.open_workspace(&unshelled).unwrap();
+    assert!(app.host.save_shell_state());
+    assert_eq!(
+        app.host.shell_state(SHELL),
+        Some([].as_slice()),
+        "a workspace without the shell's state starts it with none"
+    );
+}
