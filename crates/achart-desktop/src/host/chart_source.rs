@@ -9,7 +9,7 @@ impl Host {
     /// The source of the series in pane `pane` of `chart` that the readout reads: the first
     /// whose legend has a value, as `ChartView::readout` picks it, or the first of the pane
     /// before any has bound. The source is the node the series' main input reads, followed up
-    /// each node's first input to a node with none. `None` if the pane shows no series or its
+    /// to a node with no forward input, as [`upstream_source`](Self::upstream_source) says. `None` if the pane shows no series or its
     /// main input reads no node.
     ///
     /// The name is its plugin's display name, or the node's kind when the plugin isn't loaded,
@@ -43,11 +43,12 @@ impl Host {
         })
     }
 
-    /// Follows first inputs from `node` up to a node with no inputs. Feedback edges are
-    /// skipped, since they lead back down the graph (ADR 0042), and the forward edges have no
-    /// cycle, so the walk ends.
+    /// Follows inputs from `node` up to a node with no forward input, taking at each node the
+    /// lowest-numbered input port that has a forward connection (ADR 0064). Feedback edges are skipped, since they lead back down the graph
+    /// (ADR 0042), and the forward edges have no cycle, so the walk ends; it takes at most one
+    /// step a node anyway, so a cycle a bug let in ends it too instead of hanging the frame.
     fn upstream_source(&self, mut node: NodeId) -> NodeId {
-        loop {
+        for _ in 0..self.graph.descriptions().count() {
             let first_input = self
                 .graph
                 .connections(node)
@@ -59,5 +60,6 @@ impl Host {
                 None => return node,
             }
         }
+        node
     }
 }
