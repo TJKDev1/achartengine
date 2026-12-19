@@ -3503,7 +3503,7 @@ fn an_open_palette_marks_a_plugins_toggle_and_follows_its_state() {
 }
 
 #[test]
-fn the_shadow_has_the_boxs_corners() {
+fn the_shadow_has_the_corners_of_the_box() {
     let history = History::new();
     let sources = Sources::default();
     let ctx = qctx(&sources, &history, 100);
@@ -3537,4 +3537,21 @@ fn the_shadow_has_the_boxs_corners() {
         Length::Pixels(0.0),
         "square"
     );
+    let box_rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 40.0,
+    };
+    for (radius, corner) in [
+        (f32::INFINITY, 0.0),
+        (f32::NAN, 0.0),
+        (6.0, 6.0),
+        (90.0, 20.0),
+    ] {
+        let Command::Shadow { radius: drawn, .. } = box_shadow(box_rect, radius) else {
+            panic!("a shadow");
+        };
+        assert_eq!(drawn, Length::Pixels(corner), "radius {radius}");
+    }
 }

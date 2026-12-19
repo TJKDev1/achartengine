@@ -800,7 +800,7 @@ fn assemble_frame(
 /// mock's raised card (#677). Its corners are the box's: `radius` cut to half the box's
 /// shorter side, or square when it isn't a length above 0.
 fn box_shadow(rect: Rect, radius: f32) -> Command {
-    let corner = if radius.is_finite() && radius > 0.0 {
+    let corner = if radius.is_finite() {
         radius.min(rect.width.min(rect.height) / 2.0).max(0.0)
     } else {
         0.0
