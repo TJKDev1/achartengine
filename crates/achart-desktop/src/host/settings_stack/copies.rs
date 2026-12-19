@@ -13,12 +13,11 @@ use super::entry::defaults_layers;
 use super::{
     LayerTarget, Pending, StackError, TargetScope, Variant, YourDefaults, defaults_prefix,
 };
-use crate::Preferences;
 use crate::host::Host;
 
 impl Host {
     /// The loaded plugins, by id, whose copy of your defaults in the workspace differs from the
-    /// one `preferences` holds, for the app to offer to update with
+    /// one the host's preferences hold, for the app to offer to update with
     /// [`update_defaults_copy`](Self::update_defaults_copy) when it opens the workspace (ADR
     /// 0062). The copy and the file differ if one holds values, for every symbol and timeframe
     /// or for a variant, that the other doesn't, read at the plugin's settings version.
@@ -27,8 +26,13 @@ impl Host {
     /// takes the file's then. One whose node was added before the file held your defaults is,
     /// since its copy is empty. One whose section in the file is for a newer settings version
     /// than the plugin's isn't, since the plugin can't read it.
+    ///
+    /// It lists none before the app hands the host its preferences.
     #[must_use]
-    pub fn outdated_defaults_copies(&self, preferences: &Preferences) -> Vec<String> {
+    pub fn outdated_defaults_copies(&self) -> Vec<String> {
+        let Some(preferences) = self.preferences() else {
+            return Vec::new();
+        };
         self.plugins
             .iter()
             .filter_map(|(plugin, loaded)| Some((plugin, loaded.schema.as_ref()?)))

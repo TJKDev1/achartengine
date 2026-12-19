@@ -298,14 +298,26 @@ edit like any other.
 node: opening a catalog's entry, adding to a chart, `Host::add_resolved` and `Host::add_node`,
 which take a `YourDefaults` from the app. The copy's layers and the add are one undo step, and
 a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node of
-the plugin or a layer of the copy, even only a variant's, takes no other. A panel a shell opens
-doesn't take one yet, since the shell's call doesn't carry the preferences (#633).
+the plugin or a layer of the copy, even only a variant's, takes no other.
 `Host::outdated_defaults_copies` lists the loaded plugins whose copy reads differently from the
 preferences file at the plugin's settings version: a value, or a variant, that one holds and the
 other doesn't. It leaves out a plugin with no node and no copy, and one whose section in the file
 is for a newer settings version. `Host::update_defaults_copy` makes the copy the file's, dropping
 the variants the file doesn't hold, in one undo group with the node replacements and series
 updates it causes.
+
+(Amended by #633.) The desktop host owns the preferences file. The app opens it at startup and
+hands it over with `Host::set_preferences`, then reads and changes it through
+`Host::preferences` and `preferences_mut`. A shell's call to open a panel goes straight to the
+host, so the host reads your defaults from the file it owns, the same file the app edits. A panel
+a shell opens takes a workspace copy of those defaults, as other adds do. The host's edits of your defaults
+(`Host::set_your_defaults`, `undo_with_preferences`, `redo_with_preferences`, `reset_chart`) and
+`Host::outdated_defaults_copies` use the file the host owns, and refuse an edit with
+`PreferencesError::NotHeld` before the app hands it over. The adds that take a `YourDefaults`
+keep taking it from the app, which reads it from `Host::preferences`, and the command palette's
+adds and providers read the host's file too. A shared `Rc<RefCell<Preferences>>` would also
+leave one file, but the borrow checker couldn't check its borrows, and the host already holds
+the graph every edit of your defaults goes with.
 
 An edit of your defaults changes a file outside the workspace, which the graph's history can't
 take back, so the step carries the file's change as an app edit of the desktop host's own. Its

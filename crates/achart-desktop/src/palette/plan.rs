@@ -348,7 +348,7 @@ fn run_step(
             inputs,
             place,
         } => {
-            let defaults = your_defaults(host, plan.add.preferences, plugin);
+            let defaults = your_defaults(host, plugin);
             let add = to_chart(&plan.add, chart, (plugin, inputs, *place), &defaults);
             windows
                 .add_to_chart(host, &add)

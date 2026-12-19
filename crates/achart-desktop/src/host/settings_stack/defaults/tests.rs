@@ -92,10 +92,9 @@ fn undo_and_redo_restore_the_file_and_the_copy_together() {
     let (mut host, path, node) = setup("defaults-undo-redo", true);
     let node = node.unwrap();
     let default = default_period(&host);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
 
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
-        .unwrap();
+    host.set_your_defaults(SMA, &Variant::All, &nine()).unwrap();
     let nine = Some(Setting::Int(9));
     assert_eq!(
         file_period(&host, &path),
@@ -109,7 +108,7 @@ fn undo_and_redo_restore_the_file_and_the_copy_together() {
         "the edit replaces the node"
     );
 
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     let Walked::Step { app_edits, .. } = undone else {
         panic!("the undo walked nothing");
     };
@@ -129,7 +128,7 @@ fn undo_and_redo_restore_the_file_and_the_copy_together() {
         "the undo puts the node back"
     );
 
-    let redone = host.redo_with_preferences(&mut preferences).unwrap();
+    let redone = host.redo_with_preferences().unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
     assert_eq!(
         file_period(&host, &path),
@@ -148,10 +147,9 @@ fn undo_and_redo_restore_the_file_and_the_copy_together() {
 fn a_workspace_without_a_copy_keeps_the_file_edit_as_a_step() {
     let (mut host, path, _) = setup("defaults-no-copy", false);
     let default = default_period(&host);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
 
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
-        .unwrap();
+    host.set_your_defaults(SMA, &Variant::All, &nine()).unwrap();
     assert_eq!(
         copy_period(&host),
         None,
@@ -159,7 +157,7 @@ fn a_workspace_without_a_copy_keeps_the_file_edit_as_a_step() {
     );
     assert!(host.graph().can_undo(), "the file's edit is a step");
 
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(file_period(&host, &path), default);
 }
@@ -173,10 +171,10 @@ fn a_file_that_cant_be_written_leaves_the_workspace_as_it_was() {
     let blocker = path.with_file_name("blocker");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&blocker, "").unwrap();
-    let mut preferences = Preferences::empty(blocker.join("preferences.toml"));
+    let _held = host.set_preferences(Preferences::empty(blocker.join("preferences.toml")));
 
     let error = host
-        .set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
+        .set_your_defaults(SMA, &Variant::All, &nine())
         .unwrap_err();
     assert!(matches!(error, DefaultsError::Preferences(_)), "{error:?}");
     assert_eq!(copy_period(&host), None, "the copy's edit is taken back");
@@ -192,14 +190,13 @@ fn a_file_that_cant_be_written_leaves_the_workspace_as_it_was() {
 fn an_undo_whose_file_cant_be_written_puts_the_workspace_back() {
     let (mut host, path, node) = setup("defaults-undo-unwritable", true);
     let node = node.unwrap();
-    let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
-        .unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
+    host.set_your_defaults(SMA, &Variant::All, &nine()).unwrap();
     // A folder where the file was, which reads as an error.
     fs::remove_file(&path).unwrap();
     fs::create_dir(&path).unwrap();
 
-    let error = host.undo_with_preferences(&mut preferences).unwrap_err();
+    let error = host.undo_with_preferences().unwrap_err();
     assert!(
         matches!(
             error,
@@ -224,15 +221,14 @@ fn an_undo_whose_file_cant_be_written_puts_the_workspace_back() {
 fn an_undo_leaves_a_value_set_again_since() {
     let (mut host, path, _) = setup("defaults-undo-since", true);
     let schema = host.schema_of(SMA).unwrap().clone();
-    let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
-        .unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
+    host.set_your_defaults(SMA, &Variant::All, &nine()).unwrap();
     let mut elsewhere = Preferences::open(&path).unwrap();
     elsewhere
         .set_plugin_fields(SMA, None, &schema, &[("period", Some(Setting::Int(12)))])
         .unwrap();
 
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(
         file_period(&host, &path),
@@ -249,10 +245,9 @@ fn an_undo_leaves_a_value_set_again_since() {
 #[test]
 fn a_value_that_doesnt_fit_makes_no_edit() {
     let (mut host, path, _) = setup("defaults-invalid", true);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let error = host
         .set_your_defaults(
-            &mut preferences,
             SMA,
             &Variant::All,
             &[("period", Some(Setting::Str("x".into())))],
@@ -333,9 +328,8 @@ fn a_workspace_with_a_series_of_the_plugin_takes_the_copy() {
             placements: Vec::new(),
         })
         .unwrap();
-    let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
-        .unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
+    host.set_your_defaults(SMA, &Variant::All, &nine()).unwrap();
     assert_eq!(copy_period(&host), Some(Setting::Int(9)));
     let settings = &host.graph().series(series).unwrap().settings;
     let period = Settings::decode(settings).unwrap().get("period").cloned();
@@ -385,7 +379,7 @@ fn an_error_says_what_went_wrong() {
 fn a_step_that_didnt_edit_your_defaults_walks_whatever_the_file_holds() {
     let (mut host, path, node) = setup("defaults-other-step", true);
     let node = node.unwrap();
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let workspace = LayerTarget {
         scope: TargetScope::Workspace,
         ..copy()
@@ -395,10 +389,10 @@ fn a_step_that_didnt_edit_your_defaults_walks_whatever_the_file_holds() {
     // A folder where the file would be, which reads as an error.
     fs::create_dir_all(&path).unwrap();
 
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(node_period(&host, node), default_period(&host));
-    let redone = host.redo_with_preferences(&mut preferences).unwrap();
+    let redone = host.redo_with_preferences().unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
     assert_eq!(node_period(&host, node), Setting::Int(7));
 }
@@ -407,16 +401,15 @@ fn a_step_that_didnt_edit_your_defaults_walks_whatever_the_file_holds() {
 fn an_undo_of_a_field_set_twice_puts_back_its_first_value() {
     let (mut host, path, _) = setup("defaults-twice", true);
     let default = default_period(&host);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let twice = [
         ("period", Some(Setting::Int(9))),
         ("period", Some(Setting::Int(12))),
     ];
-    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &twice)
-        .unwrap();
+    host.set_your_defaults(SMA, &Variant::All, &twice).unwrap();
     assert_eq!(file_period(&host, &path), Setting::Int(12));
 
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(
         file_period(&host, &path),
@@ -455,7 +448,7 @@ fn an_app_edit_from_before_variants_reads_as_one_of_every_symbol_and_timeframe()
 #[test]
 fn a_walk_skips_changes_that_set_your_defaults_couldnt_make() {
     let (mut host, path, _) = setup("defaults-forged", true);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let forged = [
         FieldChange {
             plugin: "evil.plugin".into(),
@@ -500,9 +493,9 @@ fn a_walk_skips_changes_that_set_your_defaults_couldnt_make() {
     graph.begin_group();
     record(graph, &forged);
     graph.end_group();
-    let undone = host.undo_with_preferences(&mut preferences).unwrap();
+    let undone = host.undo_with_preferences().unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
-    let redone = host.redo_with_preferences(&mut preferences).unwrap();
+    let redone = host.redo_with_preferences().unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
     assert!(!path.exists(), "nothing was written to the file");
 }
@@ -534,12 +527,11 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
     let (mut host, path, node) = setup("defaults-variant-undo", true);
     let node = node.unwrap();
     let default = default_period(&host);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let hour = Variant::Timeframe("1h".into());
     let period = Some(Setting::Int(9));
 
-    host.set_your_defaults(&mut preferences, SMA, &hour, &nine())
-        .unwrap();
+    host.set_your_defaults(SMA, &hour, &nine()).unwrap();
     assert_eq!(
         file_variants(&host, &path),
         [(hour.clone(), period.clone())],
@@ -558,11 +550,7 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
         "the node on a 1h chart takes the rule"
     );
 
-    assert!(
-        host.undo_with_preferences(&mut preferences)
-            .unwrap()
-            .is_step()
-    );
+    assert!(host.undo_with_preferences().unwrap().is_step());
     assert_eq!(
         file_variants(&host, &path),
         [],
@@ -571,11 +559,7 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
     assert_eq!(copy_variant_period(&host, hour.clone()), None);
     assert_eq!(node_period(&host, node), default);
 
-    assert!(
-        host.redo_with_preferences(&mut preferences)
-            .unwrap()
-            .is_step()
-    );
+    assert!(host.redo_with_preferences().unwrap().is_step());
     assert_eq!(
         file_variants(&host, &path),
         [(hour.clone(), period.clone())]
@@ -589,10 +573,9 @@ fn a_rule_for_another_timeframe_is_kept_and_reaches_no_other_chart() {
     let (mut host, path, node) = setup("defaults-variant-other", true);
     let node = node.unwrap();
     let default = default_period(&host);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     let four_hours = Variant::Timeframe("4h".into());
-    host.set_your_defaults(&mut preferences, SMA, &four_hours, &nine())
-        .unwrap();
+    host.set_your_defaults(SMA, &four_hours, &nine()).unwrap();
     assert_eq!(
         node_period(&host, node),
         default,
@@ -607,7 +590,7 @@ fn a_rule_for_another_timeframe_is_kept_and_reaches_no_other_chart() {
 #[test]
 fn a_rule_with_an_empty_symbol_or_timeframe_makes_no_edit() {
     let (mut host, path, _) = setup("defaults-empty-rule", true);
-    let mut preferences = Preferences::open(&path).unwrap();
+    let _held = host.set_preferences(Preferences::open(&path).unwrap());
     for variant in [
         Variant::Symbol(String::new()),
         Variant::Timeframe(String::new()),
@@ -616,9 +599,7 @@ fn a_rule_with_an_empty_symbol_or_timeframe_makes_no_edit() {
             timeframe: String::new(),
         },
     ] {
-        let error = host
-            .set_your_defaults(&mut preferences, SMA, &variant, &nine())
-            .unwrap_err();
+        let error = host.set_your_defaults(SMA, &variant, &nine()).unwrap_err();
         assert!(
             matches!(
                 error,
@@ -633,4 +614,37 @@ fn a_rule_with_an_empty_symbol_or_timeframe_makes_no_edit() {
     );
     assert!(!host.graph().can_undo(), "no step");
     assert!(!path.exists(), "nothing was written to the file");
+}
+
+#[test]
+fn a_host_without_preferences_edits_none_of_your_defaults() {
+    let (mut host, _, _) = setup("defaults-not-held", true);
+    let error = host
+        .set_your_defaults(SMA, &Variant::All, &nine())
+        .unwrap_err();
+    assert!(
+        matches!(error, DefaultsError::Preferences(PreferencesError::NotHeld)),
+        "{error:?}"
+    );
+    assert!(!host.graph().can_undo(), "the refused edit left no step");
+    assert!(host.outdated_defaults_copies().is_empty());
+
+    host.set_layer_value(&copy(), "period", Some(Setting::Int(9)))
+        .unwrap();
+    for walk in [Host::undo_with_preferences, Host::redo_with_preferences] {
+        let error = walk(&mut host).unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                PreferencesUndoError::Preferences { error, put_back: None }
+                    if matches!(**error, PreferencesError::NotHeld)
+            ),
+            "{error:?}"
+        );
+    }
+    assert!(host.graph().can_undo(), "the refused undo walked nothing");
+    assert_eq!(
+        PreferencesError::NotHeld.to_string(),
+        "the host holds no preferences"
+    );
 }

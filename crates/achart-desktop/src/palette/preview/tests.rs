@@ -54,7 +54,6 @@ pub(in crate::palette) struct App {
     pub(in crate::palette) key: WindowKey,
     pub(in crate::palette) chart: ChartId,
     pub(in crate::palette) layer: PaletteLayer,
-    pub(in crate::palette) preferences: Preferences,
     pub(in crate::palette) keymap: Keymap,
     pub(in crate::palette) theme: Theme,
     pub(in crate::palette) history: History,
@@ -98,6 +97,7 @@ impl App {
             .add_series(testing::line(source, "close", chart))
             .unwrap();
         host.graph_mut().end_group();
+        let _none = host.set_preferences(Preferences::empty(folder.join("preferences.toml")));
         let keymap = Keymap::with_primary(
             &app_commands(),
             &[],
@@ -110,7 +110,6 @@ impl App {
             key,
             chart,
             layer: PaletteLayer::new(),
-            preferences: Preferences::empty(folder.join("preferences.toml")),
             keymap,
             theme: Theme::new(Mode::Dark),
             history: History::new(),
@@ -224,10 +223,7 @@ impl App {
     }
 
     fn apply(&mut self, effect: &PaletteEffect) -> Option<Result<PaletteAdded, PaletteAddError>> {
-        let add = PaletteAdd {
-            series: LINE,
-            preferences: &self.preferences,
-        };
+        let add = PaletteAdd { series: LINE };
         self.layer
             .apply_add(&mut self.windows, &mut self.host, effect, &add)
     }
@@ -526,7 +522,9 @@ fn an_add_takes_your_defaults() {
     let mut app = App::new("palette-add-defaults");
     app.open_and_type("");
     let schema = app.host.schema_of(SMA).unwrap().clone();
-    app.preferences
+    app.host
+        .preferences_mut()
+        .unwrap()
         .set_plugin(SMA, &schema, schema.defaults().with("period", 30))
         .unwrap();
     let add = PaletteEffect::Activate(PaletteAction::AddPlugin {

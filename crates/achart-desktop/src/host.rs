@@ -28,12 +28,12 @@ pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
-use crate::DesktopError;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
 use crate::workspace::LeftOut;
+use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
@@ -116,6 +116,9 @@ pub struct Host {
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
     trust_mark: Option<TrustMark>,
+    /// The preferences file, which the host owns once the app hands it over (ADR 0062), so a
+    /// panel a shell opens reads your defaults from the one copy there is (#633).
+    preferences: Option<Preferences>,
     /// Each shell's saved state in this session, by plugin id (ADR 0064, #309).
     shell_states: BTreeMap<String, Vec<u8>>,
     /// The app's shell slot: unused, explicitly `"None"`, or a running/failed shell (ADR 0064).
@@ -251,6 +254,7 @@ impl Host {
             view_watch: None,
             file_dialogs: FileDialogs::default(),
             trust_mark: None,
+            preferences: None,
             shell_states: BTreeMap::new(),
             shell: ShellSlot::Unused,
             shell_version: 0,
@@ -526,7 +530,9 @@ impl Host {
     }
 
     /// Opens a panel of `plugin` in `window`, resolving its initial settings from its settings
-    /// stack if it declares a schema, or using empty settings if it declares none.
+    /// stack if it declares a schema, or using empty settings if it declares none. Its first
+    /// node in the workspace copies your defaults from the preferences the host owns, as
+    /// [`add_resolved`](Self::add_resolved) does (ADR 0062).
     pub(crate) fn open_panel_resolved(
         &mut self,
         plugin: &str,
@@ -539,10 +545,16 @@ impl Host {
         if loaded.role != Role::Panel {
             return Err(DesktopError::NotAPanel(plugin.to_owned()));
         }
-        if loaded.schema.is_some() {
-            // A shell's call reaches the host without the preferences file, so a panel it
-            // opens takes no copy of your defaults (#633).
-            return self.add_resolved(plugin, Some(Owner::Window(window)), YourDefaults::none());
+        if let Some(schema) = &loaded.schema {
+            let owner = Some(Owner::Window(window));
+            let Some(saved) = self
+                .preferences
+                .as_ref()
+                .map(|preferences| preferences.your_defaults(plugin, schema))
+            else {
+                return self.add_resolved(plugin, owner, YourDefaults::none());
+            };
+            return self.add_resolved(plugin, owner, saved.as_your_defaults());
         }
         let settings = Settings::new()
             .encode()
@@ -575,6 +587,7 @@ impl Host {
             view_watch: None,
             file_dialogs: FileDialogs::default(),
             trust_mark: None,
+            preferences: None,
             shell_states: BTreeMap::new(),
             shell: ShellSlot::Unused,
             shell_version: 0,
@@ -614,6 +627,47 @@ impl Host {
     /// never exposes the mark to any plugin or writes it into a workspace (ADR 0064).
     pub fn set_trust_mark(&mut self, mark: Option<TrustMark>) {
         self.trust_mark = mark;
+    }
+
+    /// Hands the host the preferences file, which it owns from then on (ADR 0062). The app
+    /// opens the file at startup and hands it over before it adds nodes or starts a shell, then
+    /// reads and changes it through [`preferences`](Self::preferences) and
+    /// [`preferences_mut`](Self::preferences_mut), so every add, including a panel a shell
+    /// opens, reads your defaults from the same file. Returns the preferences it held before.
+    pub fn set_preferences(&mut self, preferences: Preferences) -> Option<Preferences> {
+        self.preferences.replace(preferences)
+    }
+
+    /// The preferences file, or `None` before the app hands it over with
+    /// [`set_preferences`](Self::set_preferences).
+    #[must_use]
+    pub fn preferences(&self) -> Option<&Preferences> {
+        self.preferences.as_ref()
+    }
+
+    /// The preferences file, to change, or `None` before the app hands it over with
+    /// [`set_preferences`](Self::set_preferences). Change your defaults with
+    /// [`set_your_defaults`](Self::set_your_defaults) instead, which records the change in the
+    /// workspace's history.
+    pub fn preferences_mut(&mut self) -> Option<&mut Preferences> {
+        self.preferences.as_mut()
+    }
+
+    /// Runs `edit` with the host and the preferences it holds, or returns
+    /// [`PreferencesError::NotHeld`] as `not_held` makes it. The preferences are out of the host
+    /// while `edit` runs, so it can borrow both: `edit` reads and writes them through its
+    /// argument, since [`preferences`](Self::preferences) gives `None` until it returns.
+    pub(crate) fn with_preferences<T, E>(
+        &mut self,
+        not_held: impl FnOnce(PreferencesError) -> E,
+        edit: impl FnOnce(&mut Self, &mut Preferences) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let Some(mut preferences) = self.preferences.take() else {
+            return Err(not_held(PreferencesError::NotHeld));
+        };
+        let made = edit(self, &mut preferences);
+        self.preferences = Some(preferences);
+        made
     }
 
     /// The user's [`TrustMark`], if set.

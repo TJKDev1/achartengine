@@ -84,7 +84,9 @@ pub const PALETTE_PROVIDERS: StaticSettingsSchema = StaticSettingsSchema::new(&P
 /// this many, which a session of a few hundred pauses in typing reaches.
 const MAX_CACHED_ANSWERS: usize = 256;
 
-/// What the user picked for each provider, as [`PALETTE_PROVIDERS`] holds it.
+/// What the user picked for each provider, as [`PALETTE_PROVIDERS`] holds it. The default is
+/// what an empty file holds: every list empty.
+#[derive(Default)]
 struct Choices {
     as_you_type: BTreeSet<String>,
     question_only: BTreeSet<String>,
@@ -144,10 +146,9 @@ type CacheKey = (String, Option<u8>, String);
 /// What [`PaletteProviders::apply`] acts with.
 #[derive(Debug)]
 pub struct ProvidersContext<'a> {
-    /// The host that runs the providers' instances.
+    /// The host that runs the providers' instances, whose preferences hold the user's choices
+    /// for each provider.
     pub host: &'a mut Host,
-    /// The preferences that hold the user's choices for each provider.
-    pub preferences: &'a mut Preferences,
     /// The chart the palette opened over, whose context a question may carry.
     pub chart: Option<&'a ChartSnapshot>,
     /// The step time, which the budgets count from.
@@ -189,19 +190,15 @@ impl PaletteProviders {
     }
 
     /// Starts a palette instance of every provider loaded in `host`, as the palette opens, with
-    /// your defaults from `preferences` and the user's choices in [`PALETTE_PROVIDERS`].
+    /// your defaults from the host's preferences and the user's choices in [`PALETTE_PROVIDERS`].
     /// Returns the providers that didn't start, which show no rows until the palette opens
     /// again.
-    pub fn open(
-        &mut self,
-        host: &mut Host,
-        preferences: &Preferences,
-    ) -> Vec<(String, DesktopError)> {
+    pub fn open(&mut self, host: &mut Host) -> Vec<(String, DesktopError)> {
         self.close(host);
-        let choices = Choices::read(preferences);
+        let choices = host.preferences().map(Choices::read).unwrap_or_default();
         let mut failed = Vec::new();
         for provider in host.palette_providers() {
-            let defaults = your_defaults(host, preferences, &provider.plugin_id);
+            let defaults = your_defaults(host, &provider.plugin_id);
             match host.open_palette_provider(&provider.plugin_id, defaults.as_your_defaults()) {
                 Ok(()) => self.add(provider, &choices),
                 Err(error) => failed.push((provider.plugin_id, error)),
@@ -278,12 +275,7 @@ impl PaletteProviders {
         effect: &PaletteEffect,
         context: ProvidersContext<'_>,
     ) -> Result<bool, PreferencesError> {
-        let ProvidersContext {
-            host,
-            preferences,
-            chart,
-            now,
-        } = context;
+        let ProvidersContext { host, chart, now } = context;
         match effect {
             PaletteEffect::QueryChanged { scope, query } => {
                 self.query_changed(*scope, query, now);
@@ -296,7 +288,7 @@ impl PaletteProviders {
                 let _sent = self.send_search(host, plugin, search_request(*scope, query), now);
             }
             PaletteEffect::Activate(PaletteAction::RetryProvider { plugin }) => {
-                self.retry(host, preferences, plugin, now);
+                self.retry(host, plugin, now);
             }
             PaletteEffect::SubmitAsk {
                 plugin,
@@ -313,7 +305,7 @@ impl PaletteProviders {
                 self.ask(host, plugin, built.map(|built| built.request), now);
             }
             PaletteEffect::DisableSearchAsYouType { plugin } => {
-                self.set_search_as_you_type(preferences, plugin, false)?;
+                self.set_search_as_you_type(host, plugin, false)?;
             }
             PaletteEffect::Close => {
                 self.close(host);
@@ -326,16 +318,17 @@ impl PaletteProviders {
         Ok(true)
     }
 
-    /// Turns `plugin`'s "search as you type" on or off and saves it in `preferences`. Turning
-    /// it off forgets the request the provider holds.
+    /// Turns `plugin`'s "search as you type" on or off and saves it in the host's preferences.
+    /// Turning it off forgets the request the provider holds.
     ///
     /// # Errors
     ///
-    /// What [`Preferences::set_app_value`] reports. The choice holds while the palette is
-    /// open all the same.
+    /// [`PreferencesError::NotHeld`] if the host holds no preferences, and what
+    /// [`Preferences::set_app_value`] reports. The choice holds while the palette is open all the
+    /// same.
     pub fn set_search_as_you_type(
         &mut self,
-        preferences: &mut Preferences,
+        host: &mut Host,
         plugin: &str,
         on: bool,
     ) -> Result<(), PreferencesError> {
@@ -350,18 +343,21 @@ impl PaletteProviders {
                 self.searching.remove(plugin);
             }
         }
+        let preferences = host.preferences_mut().ok_or(PreferencesError::NotHeld)?;
         save_listed(preferences, SEARCH_AS_YOU_TYPE_SETTING, plugin, on)
     }
 
-    /// Sets what Ask sends `plugin` and saves it in `preferences`.
+    /// Sets what Ask sends `plugin` and saves it in the host's preferences.
     ///
     /// # Errors
     ///
-    /// What [`Preferences::set_app_value`] reports. Both lists are saved even when the first
-    /// fails, so a provider isn't left in both.
+    /// [`PreferencesError::NotHeld`] if the host holds no preferences, and what
+    /// [`Preferences::set_app_value`] reports. Both lists are saved even when the first fails,
+    /// so a provider isn't left in both. The choice holds while the palette is open all the
+    /// same.
     pub fn set_ask_sharing(
         &mut self,
-        preferences: &mut Preferences,
+        host: &mut Host,
         plugin: &str,
         sharing: AskSharing,
     ) -> Result<(), PreferencesError> {
@@ -372,6 +368,7 @@ impl PaletteProviders {
         {
             provider.sharing = sharing;
         }
+        let preferences = host.preferences_mut().ok_or(PreferencesError::NotHeld)?;
         let question_only = save_listed(
             preferences,
             ASK_QUESTION_ONLY_SETTING,
@@ -468,9 +465,9 @@ impl PaletteProviders {
 
     /// The user picked Retry on `plugin`'s failed row: starts its instance again if it
     /// stopped, and sends the current query again.
-    fn retry(&mut self, host: &mut Host, preferences: &Preferences, plugin: &str, now: Timestamp) {
+    fn retry(&mut self, host: &mut Host, plugin: &str, now: Timestamp) {
         // Starting a running instance does nothing, so this starts only one that stopped.
-        let defaults = your_defaults(host, preferences, plugin);
+        let defaults = your_defaults(host, plugin);
         if let Err(error) = host.open_palette_provider(plugin, defaults.as_your_defaults()) {
             if let Some(provider) = self.provider_mut(plugin) {
                 provider.refused = None;
@@ -722,8 +719,12 @@ fn licence_of(request: &AskRequest) -> Licence {
         .map_or_else(Licence::default, Dataset::licence)
 }
 
-/// Your defaults for `plugin` in `preferences`, or none for a plugin with no settings schema.
-fn your_defaults(host: &Host, preferences: &Preferences, plugin: &str) -> SavedDefaults {
+/// Your defaults for `plugin` in the host's preferences, or none for a plugin with no settings
+/// schema or a host that holds no preferences.
+fn your_defaults(host: &Host, plugin: &str) -> SavedDefaults {
+    let Some(preferences) = host.preferences() else {
+        return SavedDefaults::default();
+    };
     host.settings_schemas()
         .find(|(id, _)| *id == plugin)
         .map(|(_, schema): (&str, &SettingsSchema)| preferences.your_defaults(plugin, schema))

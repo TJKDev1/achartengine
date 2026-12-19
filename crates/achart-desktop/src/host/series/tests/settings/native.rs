@@ -122,8 +122,8 @@ fn a_native_series_redraws_through_its_layers_undo_and_reset() {
     );
 
     let folder = empty_folder("native-series-layers-prefs");
-    let mut prefs = Preferences::empty(folder.join("preferences.toml"));
-    let _reset = host.reset_chart(&mut prefs, chart).unwrap();
+    let _none = host.set_preferences(Preferences::empty(folder.join("preferences.toml")));
+    let _reset = host.reset_chart(chart).unwrap();
     assert_eq!(
         line_stroke(&mut host, &mut view, chart),
         DEFAULT_STROKE,
@@ -135,9 +135,8 @@ fn a_native_series_redraws_through_its_layers_undo_and_reset() {
 fn your_defaults_for_a_native_kind_draw_its_series() {
     let (mut host, chart, id, port) = native_line("native-series-your-defaults");
     let folder = empty_folder("native-series-your-defaults-prefs");
-    let mut prefs = Preferences::empty(folder.join("preferences.toml"));
+    let _none = host.set_preferences(Preferences::empty(folder.join("preferences.toml")));
     host.set_your_defaults(
-        &mut prefs,
         NATIVE_LINE,
         &Variant::All,
         &[("color", Some(Setting::from("#112233")))],
