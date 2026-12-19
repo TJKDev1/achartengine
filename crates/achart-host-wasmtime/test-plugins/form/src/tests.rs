@@ -302,7 +302,7 @@ fn the_cursor_follows_the_widget_under_the_pointer() {
         "the name field"
     );
     assert_eq!(
-        over(&mut native, 70.0, 66.0).cursor,
+        over(&mut native, 70.0, 80.0).cursor,
         Cursor::Hand,
         "the checkbox"
     );

@@ -157,9 +157,9 @@ writes these tokens in terms of them:
 | `knob.ink` | colour, per mode | the base's text | `color.text`, and the other end of every grey |
 | `knob.contrast` | number | 1 | How far `color.surface`, `color.border`, `color.grid` and `color.text-muted` step from canvas toward ink |
 | `knob.roundness` | number | 1 | `radius.*` |
-| `knob.density` | number | 1 | `space.*` |
-| `knob.weight` | number | 1 | `width.line`, `width.thin` and `width.drawing` |
-| `knob.text-scale` | number | 1 | `size.text*` |
+| `knob.density` | number | 1 | `space.*` and `size.control` |
+| `knob.weight` | number | 1 | `width.line`, `width.thin`, `width.drawing` and `width.icon` |
+| `knob.text-scale` | number | 1 | `size.text*` and `size.icon` |
 | `knob.motion` | number | 1 | `motion.*` |
 | `knob.fill-opacity` | number | 0.25 | `color.up-fill`, `color.down-fill` and `color.area-fill`, and `color.neutral-fill` at twice the knob |
 

@@ -209,7 +209,11 @@ const fn length(token: LengthToken) -> &'static str {
         LengthToken::TextSm => "11 * {knob.text-scale}",
         LengthToken::TextMd => "12 * {knob.text-scale}",
         LengthToken::TextLg => "14 * {knob.text-scale}",
-        LengthToken::TextXl => "16 * {knob.text-scale}",
+        // Icons sit beside text, so they grow with it, and their lines follow the other lines.
+        LengthToken::TextXl | LengthToken::IconSize => "16 * {knob.text-scale}",
+        LengthToken::IconLineWidth => "1.5 * {knob.weight}",
+        // A denser theme packs controls closer, so they shrink with the spaces between them.
+        LengthToken::ControlHeight => "28 * {knob.density}",
         LengthToken::SmallSpace => "4 * {knob.density}",
         LengthToken::MediumSpace => "8 * {knob.density}",
         LengthToken::LargeSpace => "16 * {knob.density}",

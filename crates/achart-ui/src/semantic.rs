@@ -91,7 +91,7 @@ impl Walk<'_, '_> {
         let rect = popover_rect(self.ctx, laid.rect, count, self.bounds);
         let menu_id = id.child(u64::MAX);
         let mut menu = Node::new(menu_id.0, Role::Menu, choices.label.as_ref(), rect);
-        let row = self.ctx.control_height();
+        let row = self.ctx.line_box();
         for (i, option) in (0_u64..).zip(&choices.options) {
             let item_rect = Rect {
                 y: rect.y + row * float(menu.children.len()),
@@ -189,7 +189,8 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
         },
         Widget::Scroll(_) => new(Role::ScrollArea, ""),
         Widget::Stack(_) | Widget::Grid(_) => new(Role::Group, ""),
-        Widget::Fill | Widget::Divider => return None,
+        // An icon is drawn beside text or inside a control that names it.
+        Widget::Icon(_) | Widget::Fill | Widget::Divider => return None,
     };
     node.states.disabled = takes_input(laid.widget) && !can_interact(laid.widget);
     Some(node)
@@ -215,6 +216,7 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Table(_) => true,
         Widget::Menu(menu) => matches!(menu.trigger, MenuTrigger::Button { .. }),
         Widget::Text(_)
+        | Widget::Icon(_)
         | Widget::Scroll(_)
         | Widget::Stack(_)
         | Widget::Grid(_)

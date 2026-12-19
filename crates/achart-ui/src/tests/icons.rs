@@ -7,19 +7,8 @@ use achart_draw::{Command, Length, Paint};
 
 use crate::Icon;
 
-/// Every icon, in the order `icon.rs` declares them.
-const ICONS: [Icon; 10] = [
-    Icon::SEARCH,
-    Icon::RUN,
-    Icon::SYMBOL,
-    Icon::FILE,
-    Icon::PANE,
-    Icon::SETTING,
-    Icon::LAYERS,
-    Icon::CHAT,
-    Icon::SHIELD,
-    Icon::WARNING,
-];
+/// Every icon.
+const ICONS: [Icon; 28] = Icon::ALL;
 
 /// Each icon's drawing in a 16-pixel square at (10, 20).
 fn icon_drawings() -> Vec<Vec<Command>> {
@@ -44,7 +33,7 @@ fn every_icon_draws_thin_lines_inside_its_square_in_its_colour() {
                 panic!("{icon:?} draws lines: {command:?}");
             };
             assert_eq!(stroke.color, Paint::Token(ColorToken::TextMuted));
-            assert_eq!(stroke.width, Length::Token(LengthToken::ThinLineWidth));
+            assert_eq!(stroke.width, Length::Token(LengthToken::IconLineWidth));
             assert!(points.len() >= 2, "{icon:?} has a line, not a point");
             // The square of `icon_drawings`, from (10, 20) to (26, 36).
             let inside = points
@@ -142,4 +131,48 @@ fn the_gear_has_eight_teeth_pointing_out_from_its_centre_45_degrees_apart() {
             "{tip:?}'s nearest is {nearest} squared"
         );
     }
+}
+
+#[test]
+fn the_magnet_bends_round_the_bottom_from_its_left_arm_to_its_right() {
+    let unit = achart_draw::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 16.0,
+        height: 16.0,
+    };
+    // On the mock's 16-unit grid: the arms from (4, 2.5) and (12, 2.5), joined by a half circle
+    // of radius 4 about (8, 7.5).
+    let commands = Icon::MAGNET.commands(unit, ColorToken::Text);
+    let Some(Command::Polyline { points, .. }) = commands.first() else {
+        panic!("the arms and bend come first: {commands:?}");
+    };
+    let (first, last) = (points.first(), points.last());
+    assert_eq!(
+        first.map(|p| (p.x, p.y)),
+        Some((4.0, 2.5)),
+        "the left arm's top"
+    );
+    assert_eq!(
+        last.map(|p| (p.x, p.y)),
+        Some((12.0, 2.5)),
+        "the right arm's top"
+    );
+    let bend: Vec<_> = points.iter().skip(1).take(points.len() - 2).collect();
+    assert_eq!(bend.len(), 9, "nine points round the bend");
+    for point in &bend {
+        let (dx, dy) = (point.x - 8.0, point.y - 7.5);
+        assert!(
+            (dx * dx + dy * dy - 16.0).abs() < 1e-3,
+            "4 from the centre: {point:?}"
+        );
+        assert!(dy >= -1e-4, "on the bottom half: {point:?}");
+    }
+    assert!(
+        bend.windows(2).all(|pair| match pair {
+            [a, b] => a.x < b.x,
+            _ => false,
+        }),
+        "left to right: {bend:?}"
+    );
 }

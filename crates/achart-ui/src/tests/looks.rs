@@ -212,6 +212,7 @@ fn button(key: u64, kind: ButtonKind, enabled: bool) -> Widget<'static, Message>
     Widget::Button(Button {
         key: Key(key),
         label: "Go".into(),
+        icon: crate::ButtonIcon::None,
         kind,
         on_press: enabled.then_some(Message::Pressed(1)),
     })

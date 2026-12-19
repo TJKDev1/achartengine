@@ -1366,8 +1366,12 @@ fn app_command_form_validates_and_submits_arguments() {
     )
     .expect("form ScrollArea present");
     assert!(
-        sc.rect.height < 100.0 && ff.rect.height < 200.0,
-        "the form's scroll area and the box fit its two fields"
+        // Far below the 540 the box may take: two fields' rows of `size.control` and the
+        // form's buttons.
+        sc.rect.height < 150.0 && ff.rect.height < 250.0,
+        "the form's scroll area and the box fit its two fields: {} {}",
+        sc.rect.height,
+        ff.rect.height
     );
     drop(palette.input(&key_press(KeyName::Other), &ctx, &draw));
     assert!(

@@ -911,9 +911,12 @@ impl core::marker::UnsafeUnpin for achart_draw::theme::Knob
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Knob
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Knob
 pub enum achart_draw::theme::LengthToken
+pub achart_draw::theme::LengthToken::ControlHeight
 pub achart_draw::theme::LengthToken::DrawingWidth
 pub achart_draw::theme::LengthToken::FocusWidth
 pub achart_draw::theme::LengthToken::HeadingRuleWidth
+pub achart_draw::theme::LengthToken::IconLineWidth
+pub achart_draw::theme::LengthToken::IconSize
 pub achart_draw::theme::LengthToken::LargeRadius
 pub achart_draw::theme::LengthToken::LargeSpace
 pub achart_draw::theme::LengthToken::LineWidth
@@ -933,7 +936,7 @@ pub achart_draw::theme::LengthToken::TextXl
 pub achart_draw::theme::LengthToken::TextXs
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
-pub const achart_draw::theme::LengthToken::ALL: [Self; 21]
+pub const achart_draw::theme::LengthToken::ALL: [Self; 24]
 pub const fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::LengthToken

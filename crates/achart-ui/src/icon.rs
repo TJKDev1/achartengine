@@ -1,4 +1,4 @@
-//! Small line drawings for list rows and fields, drawn in a square with theme tokens.
+//! Small line drawings for buttons, list rows and fields, drawn in a square with theme tokens.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -6,10 +6,12 @@ use core::fmt;
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Point, Rect, Stroke};
 
-/// A line drawing a list row may start with, or a field may show before its text, such as
-/// [`Icon::SEARCH`].
+/// A line drawing for a button, a list row or a field, or to stand alone as a
+/// [`Widget::Icon`](crate::Widget::Icon), such as [`Icon::SEARCH`].
 ///
-/// Each is drawn with thin lines in one colour inside a square, so it follows the theme.
+/// Each is drawn with `width.icon` lines in one colour inside a square, so it follows the theme.
+/// A button or a [`Picture`](crate::Picture) draws it `size.icon` square; a list row or a search
+/// field draws it a line of text high.
 #[derive(Clone, Copy)]
 pub struct Icon(&'static Drawing);
 
@@ -157,20 +159,276 @@ impl Icon {
         circles: &[],
     });
 
+    // From here on, the mock's icons, with its points on its 16-unit grid.
+    /// A plus: something to add.
+    pub const PLUS: Self = Self(&Drawing {
+        name: "plus",
+        lines: &[&[g(8.0, 3.5), g(8.0, 12.5)], &[g(3.5, 8.0), g(12.5, 8.0)]],
+        circles: &[],
+    });
+    /// A cross: close.
+    pub const CLOSE: Self = Self(&Drawing {
+        name: "close",
+        lines: &[&[g(4.5, 4.5), g(11.5, 11.5)], &[g(11.5, 4.5), g(4.5, 11.5)]],
+        circles: &[],
+    });
+    /// A sun: switch to the light theme.
+    pub const SUN: Self = Self(&Drawing {
+        name: "sun",
+        lines: &[
+            &[g(8.0, 1.0), g(8.0, 2.5)],
+            &[g(8.0, 13.5), g(8.0, 15.0)],
+            &[g(1.0, 8.0), g(2.5, 8.0)],
+            &[g(13.5, 8.0), g(15.0, 8.0)],
+            &[g(3.0, 3.0), g(4.0, 4.0)],
+            &[g(12.0, 12.0), g(13.0, 13.0)],
+            &[g(3.0, 13.0), g(4.0, 12.0)],
+            &[g(12.0, 4.0), g(13.0, 3.0)],
+        ],
+        circles: &[(g(8.0, 8.0), 3.0 / 16.0)],
+    });
+    // The mock draws the moon as two arcs of radius 6; these points lie on them.
+    /// A crescent moon: switch to the dark theme.
+    pub const MOON: Self = Self(&Drawing {
+        name: "moon",
+        lines: &[&[
+            g(6.0, 2.5),
+            g(3.9, 3.7),
+            g(2.4, 5.6),
+            g(1.8, 8.0),
+            g(2.2, 10.4),
+            g(3.5, 12.5),
+            g(5.6, 13.8),
+            g(8.0, 14.2),
+            g(10.4, 13.6),
+            g(12.3, 12.1),
+            g(13.5, 10.0),
+            g(10.3, 10.1),
+            g(7.5, 8.5),
+            g(5.9, 5.7),
+            g(6.0, 2.5),
+        ]],
+        circles: &[],
+    });
+    /// A chevron pointing down: something that opens below.
+    pub const CHEVRON_DOWN: Self = Self(&Drawing {
+        name: "chevron-down",
+        lines: &[&[g(4.0, 6.0), g(8.0, 10.0), g(12.0, 6.0)]],
+        circles: &[],
+    });
+    /// A chevron pointing right: something that opens a level of its own.
+    pub const CHEVRON_RIGHT: Self = Self(&Drawing {
+        name: "chevron-right",
+        lines: &[&[g(6.0, 4.0), g(10.0, 8.0), g(6.0, 12.0)]],
+        circles: &[],
+    });
+    /// Three dots in a row: more actions.
+    pub const MORE: Self = Self(&Drawing {
+        name: "more",
+        lines: &[],
+        circles: &[
+            (g(3.5, 8.0), 0.9 / 16.0),
+            (g(8.0, 8.0), 0.9 / 16.0),
+            (g(12.5, 8.0), 0.9 / 16.0),
+        ],
+    });
+    /// An eye: shown.
+    pub const EYE: Self = Self(&Drawing {
+        name: "eye",
+        lines: &[&[
+            g(1.5, 8.0),
+            g(3.0, 5.9),
+            g(5.3, 4.1),
+            g(8.0, 3.5),
+            g(10.7, 4.1),
+            g(13.0, 5.9),
+            g(14.5, 8.0),
+            g(13.0, 10.1),
+            g(10.7, 11.9),
+            g(8.0, 12.5),
+            g(5.3, 11.9),
+            g(3.0, 10.1),
+            g(1.5, 8.0),
+        ]],
+        circles: &[(g(8.0, 8.0), 2.0 / 16.0)],
+    });
+    /// A five-pointed star: a favourite.
+    pub const STAR: Self = Self(&Drawing {
+        name: "star",
+        lines: &[&[
+            g(8.0, 1.8),
+            g(9.9, 5.7),
+            g(14.2, 6.3),
+            g(11.1, 9.3),
+            g(11.8, 13.6),
+            g(8.0, 11.6),
+            g(4.2, 13.6),
+            g(4.9, 9.3),
+            g(1.8, 6.3),
+            g(6.1, 5.7),
+            g(8.0, 1.8),
+        ]],
+        circles: &[],
+    });
+    /// A pointer: the drawing tool that selects.
+    pub const CURSOR: Self = Self(&Drawing {
+        name: "cursor",
+        lines: &[&[
+            g(4.0, 2.5),
+            g(12.0, 7.5),
+            g(8.4, 8.4),
+            g(10.5, 13.0),
+            g(8.9, 13.7),
+            g(6.9, 9.2),
+            g(4.0, 11.8),
+            g(4.0, 2.5),
+        ]],
+        circles: &[],
+    });
+    /// A line between two handles: a trend line.
+    pub const TREND_LINE: Self = Self(&Drawing {
+        name: "trend-line",
+        lines: &[&[g(2.5, 13.5), g(13.5, 2.5)]],
+        circles: &[(g(3.0, 13.0), 1.3 / 16.0), (g(13.0, 3.0), 1.3 / 16.0)],
+    });
+    /// A level line: a horizontal line, or a window's minimise button.
+    pub const HORIZONTAL_LINE: Self = Self(&Drawing {
+        name: "horizontal-line",
+        lines: &[&[g(1.5, 8.0), g(14.5, 8.0)]],
+        circles: &[],
+    });
+    /// Four level lines: Fibonacci retracements.
+    pub const FIBONACCI: Self = Self(&Drawing {
+        name: "fibonacci",
+        lines: &[
+            &[g(2.0, 3.0), g(14.0, 3.0)],
+            &[g(2.0, 6.5), g(14.0, 6.5)],
+            &[g(2.0, 10.0), g(14.0, 10.0)],
+            &[g(2.0, 13.5), g(14.0, 13.5)],
+        ],
+        circles: &[],
+    });
+    /// A rectangle: the rectangle tool, or a window's maximise button.
+    pub const RECTANGLE: Self = Self(&Drawing {
+        name: "rectangle",
+        lines: &[&[
+            g(2.5, 4.0),
+            g(13.5, 4.0),
+            g(13.5, 12.0),
+            g(2.5, 12.0),
+            g(2.5, 4.0),
+        ]],
+        circles: &[],
+    });
+    /// A capital T: a text note.
+    pub const TEXT: Self = Self(&Drawing {
+        name: "text",
+        lines: &[&[g(3.0, 3.5), g(13.0, 3.5)], &[g(8.0, 3.5), g(8.0, 13.0)]],
+        circles: &[],
+    });
+    /// A brush stroke: freehand drawing.
+    pub const BRUSH: Self = Self(&Drawing {
+        name: "brush",
+        lines: &[&[
+            g(2.0, 13.0),
+            g(3.6, 12.7),
+            g(4.6, 11.7),
+            g(5.0, 10.0),
+            g(5.3, 8.8),
+            g(6.0, 8.0),
+            g(7.0, 8.0),
+            g(13.0, 2.0),
+        ]],
+        circles: &[],
+    });
+    /// A ruler: measure.
+    pub const RULER: Self = Self(&Drawing {
+        name: "ruler",
+        lines: &[
+            &[
+                g(2.0, 11.0),
+                g(11.0, 2.0),
+                g(14.0, 5.0),
+                g(5.0, 14.0),
+                g(2.0, 11.0),
+            ],
+            &[g(5.0, 8.0), g(6.5, 9.5)],
+            &[g(7.0, 6.0), g(8.5, 7.5)],
+            &[g(9.0, 4.0), g(10.5, 5.5)],
+        ],
+        circles: &[],
+    });
+    /// A horseshoe magnet: snap to prices.
+    pub const MAGNET: Self = Self(&Drawing {
+        name: "magnet",
+        // Two arms down from the top, joined round the bottom by a half circle of radius 4
+        // about (8, 7.5): `CIRCLE`'s steps 8 down to 0, as y points down.
+        lines: &[
+            &[
+                g(4.0, 2.5),
+                bend(CIRCLE[8]),
+                bend(CIRCLE[7]),
+                bend(CIRCLE[6]),
+                bend(CIRCLE[5]),
+                bend(CIRCLE[4]),
+                bend(CIRCLE[3]),
+                bend(CIRCLE[2]),
+                bend(CIRCLE[1]),
+                bend(CIRCLE[0]),
+                g(12.0, 2.5),
+            ],
+            &[g(4.0, 5.0), g(7.0, 5.0)],
+            &[g(9.0, 5.0), g(12.0, 5.0)],
+        ],
+        circles: &[],
+    });
+
+    /// Every icon, in the order they are declared.
+    pub const ALL: [Self; 28] = [
+        Self::SEARCH,
+        Self::RUN,
+        Self::SYMBOL,
+        Self::FILE,
+        Self::PANE,
+        Self::SETTING,
+        Self::LAYERS,
+        Self::CHAT,
+        Self::SHIELD,
+        Self::WARNING,
+        Self::PLUS,
+        Self::CLOSE,
+        Self::SUN,
+        Self::MOON,
+        Self::CHEVRON_DOWN,
+        Self::CHEVRON_RIGHT,
+        Self::MORE,
+        Self::EYE,
+        Self::STAR,
+        Self::CURSOR,
+        Self::TREND_LINE,
+        Self::HORIZONTAL_LINE,
+        Self::FIBONACCI,
+        Self::RECTANGLE,
+        Self::TEXT,
+        Self::BRUSH,
+        Self::RULER,
+        Self::MAGNET,
+    ];
+
     /// The icon's name, such as `search`, unique in the set.
     #[must_use]
     pub const fn name(self) -> &'static str {
         self.0.name
     }
 
-    /// The commands that draw the icon in `square`, in `color` with thin lines.
+    /// The commands that draw the icon in `square`, in `color` with `width.icon` lines.
     pub(crate) fn commands(self, square: Rect, color: ColorToken) -> Vec<Command> {
         let at = |(x, y): (f32, f32)| {
             Point::new(square.x + x * square.width, square.y + y * square.height)
         };
         let stroke = Stroke {
             color: color.into(),
-            width: Length::Token(LengthToken::ThinLineWidth),
+            width: Length::Token(LengthToken::IconLineWidth),
             dash: Dash::SOLID,
         };
         let circles = self.0.circles.iter().map(|&((x, y), radius)| {
@@ -247,6 +505,16 @@ const HUB_RADIUS: f32 = 0.2;
 const TOOTH_INNER: f32 = 0.3;
 /// Where the gear's teeth end, from its centre.
 const TOOTH_OUTER: f32 = 0.42;
+
+/// A point on the mock's 16-unit grid, as a fraction of the square.
+const fn g(x: f32, y: f32) -> (f32, f32) {
+    (x / 16.0, y / 16.0)
+}
+
+/// The point `(cos, sin)` of the way round the magnet's bend.
+const fn bend((cos, sin): (f32, f32)) -> (f32, f32) {
+    g(8.0 + 4.0 * cos, 7.5 + 4.0 * sin)
+}
 
 /// A gear's tooth pointing at `(cos, sin)` from the centre of the square.
 const fn tooth(cos: f32, sin: f32) -> [(f32, f32); 2] {

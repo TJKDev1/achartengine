@@ -209,6 +209,8 @@ Consequences).
 | `text-xs` to `text-xl` | `size.text-xs` to `size.text-xl` (new names) | 10, 11, 12, 14 and 16 times `{knob.text-scale}` |
 | `radius-control`, `radius-panel`, `radius-popover` | `radius.small`, `radius.medium`, `radius.large` (new) | 2, 4 and 8 times `{knob.roundness}` |
 | `line-hairline`, `line-series`, `line-drawing` | `width.thin`, `width.line`, `width.drawing` | As now |
+| `ctl` | `size.control` (new, #692) | `28 * {knob.density}`; buttons, fields, dropdowns, switches and segmented controls never get shorter than their text |
+| (none) | `size.icon`, `width.icon` (new, #690) | `16 * {knob.text-scale}` and `1.5 * {knob.weight}`, the mock's 16-pixel icons in 1.5-pixel lines |
 
 Refitting `color.text-muted` and `color.border` so they pass on dialogs makes both stronger than
 today in both modes, and muted text in dark mode noticeably so. `color.up` and `color.down` are

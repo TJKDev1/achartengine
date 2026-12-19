@@ -579,7 +579,8 @@ fn remember<M>(state: &mut State, laid: &Laid<'_, M>, seen: &mut Vec<Key>) {
                     seen.extend(headers);
                 }
             }
-            Part::None | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {}
+            Part::None | Part::Upright | Part::Lines { .. } | Part::Label(_) | Part::Options(_) => {
+            }
         }
     }
     for child in &laid.children {

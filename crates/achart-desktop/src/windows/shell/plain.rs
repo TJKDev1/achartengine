@@ -1224,6 +1224,7 @@ impl BarModel {
             controls.push(Widget::Button(Button {
                 key: RESTART_KEY,
                 label: Cow::Borrowed("Restart"),
+                icon: achart_ui::ButtonIcon::None,
                 kind: ButtonKind::Primary,
                 on_press: Some(PlainMessage::Restart),
             }));

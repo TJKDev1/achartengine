@@ -649,6 +649,7 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
         children.push(Widget::Button(achart_ui::Button {
             key: key_of(n),
             label: label.to_owned().into(),
+            icon: achart_ui::ButtonIcon::None,
             kind: match kind {
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
