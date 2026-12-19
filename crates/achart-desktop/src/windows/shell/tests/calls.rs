@@ -1224,7 +1224,7 @@ fn preferences_with_buttons(app: &App, test: &str, plugin: &str, buttons: i64) -
 }
 
 #[test]
-fn a_panel_a_shell_opens_takes_the_workspaces_copy_of_your_defaults() {
+fn a_shell_opened_panel_takes_the_workspaces_copy_of_your_defaults() {
     let mut app = App::new("shell-panel-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
@@ -1250,7 +1250,7 @@ fn a_panel_a_shell_opens_takes_the_workspaces_copy_of_your_defaults() {
 }
 
 #[test]
-fn a_panel_a_shell_opens_reads_your_defaults_the_host_just_set() {
+fn a_shell_opened_panel_reads_the_defaults_the_host_just_set() {
     let mut app = App::new("shell-panel-set-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
@@ -1265,7 +1265,7 @@ fn a_panel_a_shell_opens_reads_your_defaults_the_host_just_set() {
 }
 
 #[test]
-fn a_panel_a_shell_opens_reads_your_defaults_after_undo_and_redo() {
+fn a_shell_opened_panel_reads_your_defaults_after_undo_and_redo() {
     let mut app = App::new("shell-panel-walked-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
@@ -1300,7 +1300,7 @@ fn a_panel_a_shell_opens_reads_your_defaults_after_undo_and_redo() {
 }
 
 #[test]
-fn a_panel_a_shell_opens_without_preferences_takes_the_plugins_defaults() {
+fn a_shell_opened_panel_without_preferences_takes_the_plugins_defaults() {
     let mut app = App::new("shell-panel-no-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();

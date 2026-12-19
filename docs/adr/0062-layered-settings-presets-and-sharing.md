@@ -308,10 +308,9 @@ updates it causes.
 
 (Amended by #633.) The desktop host owns the preferences file. The app opens it at startup and
 hands it over with `Host::set_preferences`, then reads and changes it through
-`Host::preferences` and `preferences_mut`. A shell's call to open a panel doesn't pass through the
-app, so the host has to read your defaults itself, and with one owner it reads the file the app
-edits, not a copy that an edit outside the host would leave behind. A panel a shell opens takes
-your defaults from it as other adds do. The host's edits of your defaults
+`Host::preferences` and `preferences_mut`. A shell's call to open a panel goes straight to the
+host, so the host reads your defaults from the file it owns, the same file the app edits. A panel
+a shell opens takes a workspace copy of those defaults, as other adds do. The host's edits of your defaults
 (`Host::set_your_defaults`, `undo_with_preferences`, `redo_with_preferences`, `reset_chart`) and
 `Host::outdated_defaults_copies` use the file the host owns, and refuse an edit with
 `PreferencesError::NotHeld` before the app hands it over. The adds that take a `YourDefaults`

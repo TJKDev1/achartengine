@@ -5,5 +5,5 @@
   preferences, and refuse an edit with the new `PreferencesError::NotHeld` before the app hands
   them over. `PaletteAdd` and `ProvidersContext` lose their `preferences` field,
   `PaletteProviders::open` its parameter, and `PaletteProviders::set_search_as_you_type` and
-  `set_ask_sharing` take the `Host` in place of the preferences; they read and write the host's
+  `set_ask_sharing` take the `Host` in place of the preferences and read or write its preferences
   (#633).
