@@ -394,3 +394,39 @@ fn a_focused_row_is_laid_out_across_the_column_and_its_focus_ring() {
     );
     assert!(area.focused, "with the keyboard");
 }
+
+#[test]
+fn a_scrolled_band_moves_up_with_its_rows_and_pads_them() {
+    // A 6 px small space gives a 3 px pad, since with the default 4 px one `2 * pad` equals
+    // `2 + pad`; and a scroll of 5 tells `- scroll` from `+ scroll`.
+    let mut layer = achart_draw::theme::Layer::new("test");
+    let small = achart_draw::theme::Token::Length(LengthToken::SmallSpace);
+    layer.set(
+        small,
+        achart_draw::theme::Value::parse_for(small.kind(), "6").unwrap(),
+    );
+    let theme = Theme::default().with(layer);
+    let mut panel = panel(&theme);
+    panel.custom_row(&words(&["Before"]), &[]);
+    panel.custom_row(&words(&["Before too"]), &[]);
+    let start = panel.row_count();
+    panel.custom_row(&words(&["Inside"]), &[]);
+    panel.band(start, Some(ColorToken::Hover), ColorToken::Danger);
+    let row = &panel.rows[2];
+    let (row_top, row_height) = (row.top, row.laid.height);
+    let body_top = panel.top;
+    let scroll = 5.0;
+    let commands = panel.band_commands(body_top, 10_000.0, scroll);
+    let Some(Command::FillRects { rects, .. }) = commands.first() else {
+        panic!("the fill first: {commands:?}");
+    };
+    let rect = rects[0];
+    assert_eq!(
+        (rect.y.to_bits(), rect.height.to_bits()),
+        (
+            (body_top + row_top - scroll - 3.0).to_bits(),
+            (row_height + 6.0).to_bits()
+        ),
+        "the row's place less the scroll, with 3 px above and below"
+    );
+}
