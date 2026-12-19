@@ -313,7 +313,8 @@ impl PaletteProviders {
             PaletteEffect::Activate(_)
             | PaletteEffect::UpdatePreview { .. }
             | PaletteEffect::AbandonPreview
-            | PaletteEffect::RunPlan { .. } => return Ok(false),
+            | PaletteEffect::RunPlan { .. }
+            | PaletteEffect::SymbolSearchChanged(_) => return Ok(false),
         }
         Ok(true)
     }

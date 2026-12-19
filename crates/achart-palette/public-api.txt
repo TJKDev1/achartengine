@@ -220,6 +220,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::HistoryWa
 pub struct achart_palette::history::RowId(_)
 impl achart_palette::history::RowId
 pub fn achart_palette::history::RowId::add_plugin(&str) -> Self
+pub fn achart_palette::history::RowId::all_sources() -> Self
 pub fn achart_palette::history::RowId::app_command(&str) -> Self
 pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
@@ -1018,6 +1019,7 @@ pub achart_palette::rows::PaletteAction::RunPluginCommand
 pub achart_palette::rows::PaletteAction::RunPluginCommand::arguments: core::option::Option<achart_core::settings::Settings>
 pub achart_palette::rows::PaletteAction::RunPluginCommand::command: alloc::string::String
 pub achart_palette::rows::PaletteAction::RunPluginCommand::plugin: alloc::string::String
+pub achart_palette::rows::PaletteAction::SearchAllSources
 pub achart_palette::rows::PaletteAction::SearchProviderOnce
 pub achart_palette::rows::PaletteAction::SearchProviderOnce::plugin: alloc::string::String
 pub achart_palette::rows::PaletteAction::SearchProviderOnce::query: alloc::string::String
@@ -1073,6 +1075,28 @@ impl core::marker::Unpin for achart_palette::rows::ProviderStatus
 impl core::marker::UnsafeUnpin for achart_palette::rows::ProviderStatus
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::ProviderStatus
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::ProviderStatus
+pub enum achart_palette::rows::QuoteTrend
+pub achart_palette::rows::QuoteTrend::Down
+pub achart_palette::rows::QuoteTrend::Flat
+pub achart_palette::rows::QuoteTrend::Up
+impl core::clone::Clone for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::QuoteTrend
+impl core::cmp::PartialEq for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::rows::QuoteTrend
+impl core::marker::StructuralPartialEq for achart_palette::rows::QuoteTrend
+impl core::marker::Forget for achart_palette::rows::QuoteTrend
+impl core::marker::Freeze for achart_palette::rows::QuoteTrend
+impl core::marker::Move for achart_palette::rows::QuoteTrend
+impl core::marker::Send for achart_palette::rows::QuoteTrend
+impl core::marker::Sync for achart_palette::rows::QuoteTrend
+impl core::marker::Unpin for achart_palette::rows::QuoteTrend
+impl core::marker::UnsafeUnpin for achart_palette::rows::QuoteTrend
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::QuoteTrend
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::QuoteTrend
 pub enum achart_palette::rows::RowGroup
 pub achart_palette::rows::RowGroup::Add
 pub achart_palette::rows::RowGroup::Ask
@@ -1114,6 +1138,7 @@ pub achart_palette::rows::RowIcon::File
 pub achart_palette::rows::RowIcon::Intent
 pub achart_palette::rows::RowIcon::Metric
 pub achart_palette::rows::RowIcon::Plugin
+pub achart_palette::rows::RowIcon::Search
 pub achart_palette::rows::RowIcon::Setting
 pub achart_palette::rows::RowIcon::Symbol
 pub achart_palette::rows::RowIcon::Trust
@@ -1139,6 +1164,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowIcon
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowIcon
 pub enum achart_palette::rows::RowKind
 pub achart_palette::rows::RowKind::Add
+pub achart_palette::rows::RowKind::AllSources
 pub achart_palette::rows::RowKind::Ask
 pub achart_palette::rows::RowKind::Command
 pub achart_palette::rows::RowKind::Intent
@@ -1214,6 +1240,32 @@ impl core::marker::Unpin for achart_palette::rows::SettingTarget
 impl core::marker::UnsafeUnpin for achart_palette::rows::SettingTarget
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SettingTarget
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SettingTarget
+pub enum achart_palette::rows::SymbolSearch
+pub achart_palette::rows::SymbolSearch::AllSources
+pub achart_palette::rows::SymbolSearch::CurrentAndPinned
+pub achart_palette::rows::SymbolSearch::Source(alloc::string::String)
+impl achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::reached<'a>(&self, &'a [achart_palette::rows::SymbolSource]) -> alloc::vec::Vec<&'a str>
+pub fn achart_palette::rows::SymbolSearch::reaches(&self, &[achart_palette::rows::SymbolSource], &str) -> bool
+impl core::clone::Clone for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolSearch
+impl core::cmp::PartialEq for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::eq(&self, &Self) -> bool
+impl core::default::Default for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::default() -> Self
+impl core::fmt::Debug for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolSearch
+impl core::marker::Forget for achart_palette::rows::SymbolSearch
+impl core::marker::Freeze for achart_palette::rows::SymbolSearch
+impl core::marker::Move for achart_palette::rows::SymbolSearch
+impl core::marker::Send for achart_palette::rows::SymbolSearch
+impl core::marker::Sync for achart_palette::rows::SymbolSearch
+impl core::marker::Unpin for achart_palette::rows::SymbolSearch
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolSearch
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolSearch
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolSearch
 pub struct achart_palette::rows::AddPlugin
 pub achart_palette::rows::AddPlugin::aliases: alloc::vec::Vec<alloc::string::String>
 pub achart_palette::rows::AddPlugin::bundled: bool
@@ -1345,6 +1397,7 @@ pub achart_palette::rows::PaletteRow::icon: achart_palette::rows::RowIcon
 pub achart_palette::rows::PaletteRow::id: achart_palette::history::RowId
 pub achart_palette::rows::PaletteRow::kind: achart_palette::rows::RowKind
 pub achart_palette::rows::PaletteRow::origin: achart_palette::rows::RowOrigin
+pub achart_palette::rows::PaletteRow::quote: core::option::Option<achart_palette::rows::SymbolQuote>
 pub achart_palette::rows::PaletteRow::sensitive: bool
 pub achart_palette::rows::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::rows::PaletteRow::title: alloc::string::String
@@ -1465,8 +1518,10 @@ pub achart_palette::rows::Sources::chart_snapshot: core::option::Option<&'a acha
 pub achart_palette::rows::Sources::chart_symbol: core::option::Option<&'a str>
 pub achart_palette::rows::Sources::chart_timeframe: core::option::Option<&'a str>
 pub achart_palette::rows::Sources::plugin_commands: &'a [achart_palette::rows::PluginCommand]
+pub achart_palette::rows::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::rows::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
 pub achart_palette::rows::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
+pub achart_palette::rows::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]
 pub achart_palette::rows::Sources::trust_notices: &'a [achart_palette::rows::TrustNotice]
 pub achart_palette::rows::Sources::workspaces: &'a [achart_palette::rows::Workspace]
 impl<'a> core::clone::Clone for achart_palette::rows::Sources<'a>
@@ -1485,6 +1540,51 @@ impl<'a> core::marker::Unpin for achart_palette::rows::Sources<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_palette::rows::Sources<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::Sources<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::rows::Sources<'a>
+pub struct achart_palette::rows::SymbolQuote
+pub achart_palette::rows::SymbolQuote::change: alloc::string::String
+pub achart_palette::rows::SymbolQuote::entry_id: alloc::string::String
+pub achart_palette::rows::SymbolQuote::plugin_id: alloc::string::String
+pub achart_palette::rows::SymbolQuote::price: alloc::string::String
+pub achart_palette::rows::SymbolQuote::trend: achart_palette::rows::QuoteTrend
+impl core::clone::Clone for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolQuote
+impl core::cmp::PartialEq for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolQuote
+impl core::marker::Forget for achart_palette::rows::SymbolQuote
+impl core::marker::Freeze for achart_palette::rows::SymbolQuote
+impl core::marker::Move for achart_palette::rows::SymbolQuote
+impl core::marker::Send for achart_palette::rows::SymbolQuote
+impl core::marker::Sync for achart_palette::rows::SymbolQuote
+impl core::marker::Unpin for achart_palette::rows::SymbolQuote
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolQuote
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolQuote
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolQuote
+pub struct achart_palette::rows::SymbolSource
+pub achart_palette::rows::SymbolSource::current: bool
+pub achart_palette::rows::SymbolSource::name: alloc::string::String
+pub achart_palette::rows::SymbolSource::pinned: bool
+pub achart_palette::rows::SymbolSource::plugin_id: alloc::string::String
+impl core::clone::Clone for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolSource
+impl core::cmp::PartialEq for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolSource
+impl core::marker::Forget for achart_palette::rows::SymbolSource
+impl core::marker::Freeze for achart_palette::rows::SymbolSource
+impl core::marker::Move for achart_palette::rows::SymbolSource
+impl core::marker::Send for achart_palette::rows::SymbolSource
+impl core::marker::Sync for achart_palette::rows::SymbolSource
+impl core::marker::Unpin for achart_palette::rows::SymbolSource
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolSource
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolSource
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolSource
 pub struct achart_palette::rows::TrustNotice
 pub achart_palette::rows::TrustNotice::bundled: bool
 pub achart_palette::rows::TrustNotice::installed_at: achart_core::column::Timestamp
@@ -1529,6 +1629,7 @@ impl core::marker::UnsafeUnpin for achart_palette::rows::Workspace
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::Workspace
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::Workspace
 pub fn achart_palette::rows::build_rows(core::option::Option<achart_abi::palette::Scope>, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
+pub fn achart_palette::rows::build_rows_with(core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::SymbolSearch, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
 pub mod achart_palette::scope
 pub use achart_palette::scope::Scope
 pub struct achart_palette::scope::ParsedQuery<'a>
@@ -1575,6 +1676,7 @@ pub achart_palette::view::PaletteEffect::SubmitAsk
 pub achart_palette::view::PaletteEffect::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::view::PaletteEffect::SubmitAsk::question: alloc::string::String
 pub achart_palette::view::PaletteEffect::SubmitAsk::thread: u64
+pub achart_palette::view::PaletteEffect::SymbolSearchChanged(achart_palette::rows::SymbolSearch)
 pub achart_palette::view::PaletteEffect::UpdatePreview
 pub achart_palette::view::PaletteEffect::UpdatePreview::inputs: achart_core::settings::Settings
 pub achart_palette::view::PaletteEffect::UpdatePreview::place: achart_abi::palette::ask::PanePlace
@@ -1680,6 +1782,7 @@ pub fn achart_palette::view::Palette::selected_row(&self) -> core::option::Optio
 pub fn achart_palette::view::Palette::set_pending_catalogs(&mut self, impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>)
 pub fn achart_palette::view::Palette::set_show_plugin_ids(&mut self, bool)
 pub const fn achart_palette::view::Palette::show_plugin_ids(&self) -> bool
+pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_palette::rows::SymbolSearch
 pub fn achart_palette::view::Palette::tick(&mut self, &achart_palette::rows::QueryContext<'_>) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::undo_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::with_style(achart_palette::view::PaletteStyle) -> Self
@@ -2259,6 +2362,7 @@ pub achart_palette::PaletteAction::RunPluginCommand
 pub achart_palette::PaletteAction::RunPluginCommand::arguments: core::option::Option<achart_core::settings::Settings>
 pub achart_palette::PaletteAction::RunPluginCommand::command: alloc::string::String
 pub achart_palette::PaletteAction::RunPluginCommand::plugin: alloc::string::String
+pub achart_palette::PaletteAction::SearchAllSources
 pub achart_palette::PaletteAction::SearchProviderOnce
 pub achart_palette::PaletteAction::SearchProviderOnce::plugin: alloc::string::String
 pub achart_palette::PaletteAction::SearchProviderOnce::query: alloc::string::String
@@ -2305,6 +2409,7 @@ pub achart_palette::PaletteEffect::SubmitAsk
 pub achart_palette::PaletteEffect::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::PaletteEffect::SubmitAsk::question: alloc::string::String
 pub achart_palette::PaletteEffect::SubmitAsk::thread: u64
+pub achart_palette::PaletteEffect::SymbolSearchChanged(achart_palette::rows::SymbolSearch)
 pub achart_palette::PaletteEffect::UpdatePreview
 pub achart_palette::PaletteEffect::UpdatePreview::inputs: achart_core::settings::Settings
 pub achart_palette::PaletteEffect::UpdatePreview::place: achart_abi::palette::ask::PanePlace
@@ -2393,6 +2498,28 @@ impl core::marker::Unpin for achart_palette::wait::QueryState
 impl core::marker::UnsafeUnpin for achart_palette::wait::QueryState
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::wait::QueryState
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::wait::QueryState
+pub enum achart_palette::QuoteTrend
+pub achart_palette::QuoteTrend::Down
+pub achart_palette::QuoteTrend::Flat
+pub achart_palette::QuoteTrend::Up
+impl core::clone::Clone for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::QuoteTrend
+impl core::cmp::PartialEq for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::QuoteTrend
+pub fn achart_palette::rows::QuoteTrend::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::rows::QuoteTrend
+impl core::marker::StructuralPartialEq for achart_palette::rows::QuoteTrend
+impl core::marker::Forget for achart_palette::rows::QuoteTrend
+impl core::marker::Freeze for achart_palette::rows::QuoteTrend
+impl core::marker::Move for achart_palette::rows::QuoteTrend
+impl core::marker::Send for achart_palette::rows::QuoteTrend
+impl core::marker::Sync for achart_palette::rows::QuoteTrend
+impl core::marker::Unpin for achart_palette::rows::QuoteTrend
+impl core::marker::UnsafeUnpin for achart_palette::rows::QuoteTrend
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::QuoteTrend
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::QuoteTrend
 pub enum achart_palette::RowGroup
 pub achart_palette::RowGroup::Add
 pub achart_palette::RowGroup::Ask
@@ -2434,6 +2561,7 @@ pub achart_palette::RowIcon::File
 pub achart_palette::RowIcon::Intent
 pub achart_palette::RowIcon::Metric
 pub achart_palette::RowIcon::Plugin
+pub achart_palette::RowIcon::Search
 pub achart_palette::RowIcon::Setting
 pub achart_palette::RowIcon::Symbol
 pub achart_palette::RowIcon::Trust
@@ -2459,6 +2587,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowIcon
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowIcon
 pub enum achart_palette::RowKind
 pub achart_palette::RowKind::Add
+pub achart_palette::RowKind::AllSources
 pub achart_palette::RowKind::Ask
 pub achart_palette::RowKind::Command
 pub achart_palette::RowKind::Intent
@@ -2657,6 +2786,32 @@ impl core::marker::Unpin for achart_palette::plan::StepStatus
 impl core::marker::UnsafeUnpin for achart_palette::plan::StepStatus
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::plan::StepStatus
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::StepStatus
+pub enum achart_palette::SymbolSearch
+pub achart_palette::SymbolSearch::AllSources
+pub achart_palette::SymbolSearch::CurrentAndPinned
+pub achart_palette::SymbolSearch::Source(alloc::string::String)
+impl achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::reached<'a>(&self, &'a [achart_palette::rows::SymbolSource]) -> alloc::vec::Vec<&'a str>
+pub fn achart_palette::rows::SymbolSearch::reaches(&self, &[achart_palette::rows::SymbolSource], &str) -> bool
+impl core::clone::Clone for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolSearch
+impl core::cmp::PartialEq for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::eq(&self, &Self) -> bool
+impl core::default::Default for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::default() -> Self
+impl core::fmt::Debug for achart_palette::rows::SymbolSearch
+pub fn achart_palette::rows::SymbolSearch::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolSearch
+impl core::marker::Forget for achart_palette::rows::SymbolSearch
+impl core::marker::Freeze for achart_palette::rows::SymbolSearch
+impl core::marker::Move for achart_palette::rows::SymbolSearch
+impl core::marker::Send for achart_palette::rows::SymbolSearch
+impl core::marker::Sync for achart_palette::rows::SymbolSearch
+impl core::marker::Unpin for achart_palette::rows::SymbolSearch
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolSearch
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolSearch
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolSearch
 pub enum achart_palette::WaitResolution
 pub achart_palette::WaitResolution::Idle
 pub achart_palette::WaitResolution::RunFirst
@@ -3332,6 +3487,7 @@ pub fn achart_palette::view::Palette::selected_row(&self) -> core::option::Optio
 pub fn achart_palette::view::Palette::set_pending_catalogs(&mut self, impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>)
 pub fn achart_palette::view::Palette::set_show_plugin_ids(&mut self, bool)
 pub const fn achart_palette::view::Palette::show_plugin_ids(&self) -> bool
+pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_palette::rows::SymbolSearch
 pub fn achart_palette::view::Palette::tick(&mut self, &achart_palette::rows::QueryContext<'_>) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::undo_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::with_style(achart_palette::view::PaletteStyle) -> Self
@@ -3411,6 +3567,7 @@ pub achart_palette::PaletteRow::icon: achart_palette::rows::RowIcon
 pub achart_palette::PaletteRow::id: achart_palette::history::RowId
 pub achart_palette::PaletteRow::kind: achart_palette::rows::RowKind
 pub achart_palette::PaletteRow::origin: achart_palette::rows::RowOrigin
+pub achart_palette::PaletteRow::quote: core::option::Option<achart_palette::rows::SymbolQuote>
 pub achart_palette::PaletteRow::sensitive: bool
 pub achart_palette::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::PaletteRow::title: alloc::string::String
@@ -3681,6 +3838,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::RankKey
 pub struct achart_palette::RowId(_)
 impl achart_palette::history::RowId
 pub fn achart_palette::history::RowId::add_plugin(&str) -> Self
+pub fn achart_palette::history::RowId::all_sources() -> Self
 pub fn achart_palette::history::RowId::app_command(&str) -> Self
 pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
@@ -3757,8 +3915,10 @@ pub achart_palette::Sources::chart_snapshot: core::option::Option<&'a achart_pal
 pub achart_palette::Sources::chart_symbol: core::option::Option<&'a str>
 pub achart_palette::Sources::chart_timeframe: core::option::Option<&'a str>
 pub achart_palette::Sources::plugin_commands: &'a [achart_palette::rows::PluginCommand]
+pub achart_palette::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
 pub achart_palette::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
+pub achart_palette::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]
 pub achart_palette::Sources::trust_notices: &'a [achart_palette::rows::TrustNotice]
 pub achart_palette::Sources::workspaces: &'a [achart_palette::rows::Workspace]
 impl<'a> core::clone::Clone for achart_palette::rows::Sources<'a>
@@ -3777,6 +3937,51 @@ impl<'a> core::marker::Unpin for achart_palette::rows::Sources<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_palette::rows::Sources<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::Sources<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::rows::Sources<'a>
+pub struct achart_palette::SymbolQuote
+pub achart_palette::SymbolQuote::change: alloc::string::String
+pub achart_palette::SymbolQuote::entry_id: alloc::string::String
+pub achart_palette::SymbolQuote::plugin_id: alloc::string::String
+pub achart_palette::SymbolQuote::price: alloc::string::String
+pub achart_palette::SymbolQuote::trend: achart_palette::rows::QuoteTrend
+impl core::clone::Clone for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolQuote
+impl core::cmp::PartialEq for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SymbolQuote
+pub fn achart_palette::rows::SymbolQuote::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolQuote
+impl core::marker::Forget for achart_palette::rows::SymbolQuote
+impl core::marker::Freeze for achart_palette::rows::SymbolQuote
+impl core::marker::Move for achart_palette::rows::SymbolQuote
+impl core::marker::Send for achart_palette::rows::SymbolQuote
+impl core::marker::Sync for achart_palette::rows::SymbolQuote
+impl core::marker::Unpin for achart_palette::rows::SymbolQuote
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolQuote
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolQuote
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolQuote
+pub struct achart_palette::SymbolSource
+pub achart_palette::SymbolSource::current: bool
+pub achart_palette::SymbolSource::name: alloc::string::String
+pub achart_palette::SymbolSource::pinned: bool
+pub achart_palette::SymbolSource::plugin_id: alloc::string::String
+impl core::clone::Clone for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::SymbolSource
+impl core::cmp::PartialEq for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::SymbolSource
+pub fn achart_palette::rows::SymbolSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::SymbolSource
+impl core::marker::Forget for achart_palette::rows::SymbolSource
+impl core::marker::Freeze for achart_palette::rows::SymbolSource
+impl core::marker::Move for achart_palette::rows::SymbolSource
+impl core::marker::Send for achart_palette::rows::SymbolSource
+impl core::marker::Sync for achart_palette::rows::SymbolSource
+impl core::marker::Unpin for achart_palette::rows::SymbolSource
+impl core::marker::UnsafeUnpin for achart_palette::rows::SymbolSource
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::SymbolSource
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::SymbolSource
 pub struct achart_palette::TrustNotice
 pub achart_palette::TrustNotice::bundled: bool
 pub achart_palette::TrustNotice::installed_at: achart_core::column::Timestamp
@@ -3833,6 +4038,7 @@ pub fn achart_palette::query::NoIntents::parse(&self, achart_palette::query::Int
 pub fn achart_palette::ask_disclosure(achart_palette::routing::AskDisclosure<'_>) -> alloc::string::String
 pub fn achart_palette::build_ask_request(&str, achart_palette::routing::AskSharing, core::option::Option<&achart_palette::routing::ChartSnapshot>, u64) -> core::option::Option<achart_palette::routing::BuiltAskRequest>
 pub fn achart_palette::build_rows(core::option::Option<achart_abi::palette::Scope>, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
+pub fn achart_palette::build_rows_with(core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::SymbolSearch, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
 pub fn achart_palette::catalog_queries<'a>(impl core::iter::traits::collect::IntoIterator<Item = (&'a str, &'a achart_abi::manifest::Manifest)>, core::option::Option<achart_abi::palette::Scope>, &str) -> alloc::vec::Vec<(alloc::string::String, alloc::string::String)>
 pub fn achart_palette::check_plan(&[achart_abi::palette::ask::PlanStep], &achart_palette::plan::PlanEnvironment<'_>) -> achart_palette::plan::CheckedPlan
 pub fn achart_palette::containment_rejection(&achart_abi::manifest::Manifest) -> core::option::Option<achart_palette::policy::ContainmentReason>

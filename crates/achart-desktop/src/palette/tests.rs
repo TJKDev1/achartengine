@@ -288,7 +288,8 @@ fn ran(effects: &[PaletteEffect]) -> Vec<&PaletteAction> {
             | PaletteEffect::UpdatePreview { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
-            | PaletteEffect::SubmitAsk { .. } => None,
+            | PaletteEffect::SubmitAsk { .. }
+            | PaletteEffect::SymbolSearchChanged(_) => None,
         })
         .collect()
 }

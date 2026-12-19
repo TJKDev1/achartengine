@@ -754,6 +754,7 @@ pub fn run_palette_command(
         | PaletteAction::SetNodeSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchAllSources
         | PaletteAction::SearchProviderOnce { .. }
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::SubmitAsk { .. }

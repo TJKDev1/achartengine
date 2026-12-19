@@ -390,6 +390,7 @@ const fn row_kind_storable(kind: RowKind) -> bool {
         | RowKind::Setting
         | RowKind::Workspace => true,
         RowKind::Intent
+        | RowKind::AllSources
         | RowKind::Provider
         | RowKind::ProviderSearch
         | RowKind::ProviderProblem

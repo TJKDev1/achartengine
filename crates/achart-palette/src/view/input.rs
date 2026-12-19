@@ -19,7 +19,7 @@ use crate::form::{FormMessage, FormState, FormTarget};
 use crate::history::RowId;
 use crate::plan::{PlanEnvironment, PlanPlugin};
 use crate::policy::is_contained;
-use crate::rows::{CommandOwner, PaletteAction, QueryContext};
+use crate::rows::{CommandOwner, PaletteAction, QueryContext, SymbolSearch};
 use crate::scope::parse_scope;
 use crate::wait::{EnterDecision, QueryState, SelectionState};
 
@@ -440,11 +440,20 @@ impl Palette {
         let _cancelled = self.state.wait.cancel();
         self.ui.set_focus(Some(QUERY_FIELD));
         self.refresh(ctx);
+        let mut effects = Vec::new();
+        // Leaving `@` stops its catalogs, so `@` typed again starts on the Pinned tab.
+        let symbols = core::mem::take(&mut self.state.symbols);
+        if symbols != SymbolSearch::CurrentAndPinned {
+            effects.push(PaletteEffect::SymbolSearchChanged(
+                SymbolSearch::CurrentAndPinned,
+            ));
+        }
+        effects.push(PaletteEffect::QueryChanged {
+            scope: None,
+            query: self.state.query.clone(),
+        });
         PaletteResponse {
-            effects: vec![PaletteEffect::QueryChanged {
-                scope: None,
-                query: self.state.query.clone(),
-            }],
+            effects,
             used: true,
             redraw: true,
             ..PaletteResponse::default()
@@ -889,6 +898,7 @@ impl Palette {
             PaletteAction::SubmitAsk { plugin, question } => {
                 self.start_ask_session(&plugin, question, ctx)
             }
+            PaletteAction::SearchAllSources => self.search_all_sources(ctx),
             PaletteAction::OpenAddForm {
                 plugin,
                 inputs,
@@ -914,6 +924,22 @@ impl Palette {
                 effects
             }
         }
+    }
+
+    /// Widens the `@` search to every source and keeps the box open on the same query, so the
+    /// user picks from what the other catalogs answer.
+    fn search_all_sources(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        self.state.symbols = SymbolSearch::AllSources;
+        self.state.user_moved_selection = false;
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.refresh(ctx);
+        vec![
+            PaletteEffect::SymbolSearchChanged(SymbolSearch::AllSources),
+            PaletteEffect::QueryChanged {
+                scope: self.state.scope,
+                query: self.state.query.clone(),
+            },
+        ]
     }
 
     fn enter_add_form(
@@ -1133,6 +1159,7 @@ fn ask_plugin_of(action: &PaletteAction) -> Option<&str> {
         | PaletteAction::SetNodeSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchAllSources
         | PaletteAction::SearchProviderOnce { .. }
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::ReviewPlugin { .. }

@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711; the `@` scope's sources, pins and prices, #708)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -686,3 +686,46 @@ command keeps the sensitive check, since the other kinds act on what a picked ro
 `OpenSymbol` names the timeframe by its string, not its index into the entry's list, so the
 app's parser doesn't need the entry's list order, and a timeframe the entry doesn't offer drops
 the row, as a typed `btc 4h` gives no symbol row for an entry without `4h`.
+
+## Amendment: the `@` scope's sources, pins and prices (#708)
+
+"Symbols outside `@`" above says the `@` scope runs the current chart's source and the pinned
+sources, and a tab's source when the user moves to it, but the palette had no sources, pins or
+tabs to say which entries those are. Its symbol rows also had no price.
+
+**Sources and pins.** The host passes `Sources::symbol_tabs`, one `SymbolSource` per plugin whose
+catalog lists symbols, with whether the user pinned it and whether the current chart's symbol
+comes from it. The user pins a source, not an entry, as in ADR 0067's picker, so the pin is on
+the source, and the app passes the pins it already keeps for its picker; the palette keeps no
+second store. A `SymbolSearch` says which sources a search in `@` reaches: the current one and the
+pins (where `@` opens, the Pinned tab), all of them, or one tab's. `SymbolSearch::reached` lists
+the catalogs the host runs. In `@` the palette shows only the entries of the sources the search
+reaches. An entry from a plugin the host didn't list as a tab shows under every search but another
+source's tab, so a host that lists no tabs sees every entry, as before.
+
+**All sources.** While a query is typed, the search reaches the current source and the pins, and
+another source exists, `@` puts an "All sources" row after its symbols, above the fixed tail. An
+empty query lists what the running catalogs hold, and the user widens it from a tab (#708's
+second part). It is never the row Enter runs, since it
+starts catalogs that may send the query over the network. Picking it widens the search to every
+source, keeps the box open on the same query, and emits `SymbolSearchChanged`, so the host starts
+the other catalogs, then `QueryChanged`, so it sends them the query. The search goes back to the
+current source and the pins each time the palette opens and when the user leaves `@`, whose
+catalogs stop then.
+
+**Prices.** A symbol row shows its last price and change from `Sources::quotes`, each a
+`SymbolQuote` for one source's entry that the host formats from what it already holds: an open
+chart's last bar or the watchlist's. The palette asks no plugin for a price, and an entry the host
+holds no quote for shows none. A catalog with network gets no more text than the table above
+gives it, and a quote request would be one more message to it per row shown.
+
+**Providers' symbols.** A `palette.search` row whose action is a symbol opens the entry the host
+already holds with exactly that symbol, from the current source first, then a pinned one, then
+any, and shows its icon and price. A symbol the host holds no entry for keeps `OpenSymbol`, which
+asks the catalogs only when the user picks it. In `@` only an entry from a source the search
+reaches counts, so a row on one source's tab doesn't open another source's entry.
+
+**Left for later.** The tab strip and its pin control, Tab and Mod P, a coloured change and the
+symbol's drill-in level (its timeframes, Add alert, Compare with current) build on the view's
+drill-in (#681) and are #708's second part.
+

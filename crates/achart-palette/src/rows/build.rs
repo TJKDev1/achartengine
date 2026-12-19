@@ -27,13 +27,24 @@ use super::tail::append_tail;
 use super::{
     AddPlugin, AppCommand, BuiltRows, CatalogEntry, CommandOwner, PaletteAction, PaletteRow,
     PaletteSetting, PluginCommand, QueryContext, RowGroup, RowIcon, RowKind, RowOrigin,
-    SettingTarget, Sources, Workspace,
+    SettingTarget, Sources, SymbolQuote, SymbolSearch, SymbolSource, Workspace,
 };
 
 /// Builds the full ordered row list, default Enter target and `"Sent to"` disclosures for `scope`
-/// and `query`.
+/// and `query`, with the `@` scope reaching the current source and the pins.
 #[must_use]
 pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> BuiltRows {
+    build_rows_with(scope, &SymbolSearch::CurrentAndPinned, query, ctx)
+}
+
+/// As [`build_rows`], with `symbols` picking which sources' entries the `@` scope shows.
+#[must_use]
+pub fn build_rows_with(
+    scope: Option<Scope>,
+    symbols: &SymbolSearch,
+    query: &str,
+    ctx: &QueryContext<'_>,
+) -> BuiltRows {
     let body = query.trim();
     let sent_to = collect_sent_to(ctx.sources, scope);
     let aliases = if body.is_empty() {
@@ -44,9 +55,9 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
     let mut rows = Vec::new();
     let mut default_enter = None;
     if body.is_empty() {
-        append_empty_query_rows(scope, ctx, &mut rows);
+        append_empty_query_rows(scope, symbols, ctx, &mut rows);
     } else if scope != Some(Scope::Ask) {
-        let default_id = append_matched_rows(scope, body, ctx, &aliases, &mut rows);
+        let default_id = append_matched_rows((scope, symbols), body, ctx, &aliases, &mut rows);
         default_enter = default_id
             .and_then(|id| rows.iter().position(|row| row.id == id))
             .map(|index| {
@@ -58,7 +69,7 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
                 }
             });
     }
-    append_tail(scope, body, ctx.sources, &aliases, &mut rows);
+    append_tail((scope, symbols), body, ctx.sources, &aliases, &mut rows);
     BuiltRows {
         rows,
         default_enter,
@@ -106,13 +117,14 @@ fn collect_sent_to(sources: &Sources<'_>, scope: Option<Scope>) -> Vec<(String, 
 
 fn append_empty_query_rows(
     scope: Option<Scope>,
+    symbols: &SymbolSearch,
     ctx: &QueryContext<'_>,
     out: &mut Vec<PaletteRow>,
 ) {
     match scope {
         None => append_recent_rows(ctx, out),
         Some(Scope::Commands) => append_all_commands(ctx, out),
-        Some(Scope::Symbols) => append_all_symbols(ctx, out),
+        Some(Scope::Symbols) => append_all_symbols(symbols, ctx, out),
         Some(Scope::Add) => append_all_add_plugins(ctx, out),
         Some(Scope::Settings) => append_all_settings(ctx, out),
         Some(Scope::Workspaces) => append_all_workspaces(ctx, out),
@@ -171,7 +183,7 @@ fn resolve_recent_row(id: &RowId, sources: &Sources<'_>) -> Option<(InstallOrder
     {
         return Some((
             plugin_order(entry.installed_at, &entry.plugin_id),
-            catalog_entry_row(entry, None),
+            catalog_entry_row(entry, None, sources.quotes),
         ));
     }
     if let Some(plugin) = sources
@@ -222,13 +234,14 @@ fn append_all_commands(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
     sort_unmatched_and_push(ranked, out);
 }
 
-fn append_all_symbols(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
+fn append_all_symbols(symbols: &SymbolSearch, ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
     let ranked = ctx
         .sources
         .catalog_entries
         .iter()
+        .filter(|entry| symbols.reaches(ctx.sources.symbol_tabs, &entry.plugin_id))
         .map(|entry| {
-            let mut row = catalog_entry_row(entry, None);
+            let mut row = catalog_entry_row(entry, None, ctx.sources.quotes);
             row.can_be_default = false;
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             (
@@ -304,7 +317,7 @@ fn sort_unmatched_and_push(
 }
 
 fn append_matched_rows(
-    scope: Option<Scope>,
+    (scope, symbols): (Option<Scope>, &SymbolSearch),
     body: &str,
     ctx: &QueryContext<'_>,
     aliases: &AliasContext,
@@ -321,7 +334,12 @@ fn append_matched_rows(
         match_commands(body, ctx, aliases, &mut scored);
     }
     if include(Scope::Symbols) {
-        match_symbols(body, ctx, &mut scored);
+        // In `@` a symbol comes from the sources the search reaches; outside it, from every
+        // entry the host holds: the local index and the catalogs with no network.
+        let reached = |plugin: &str| {
+            scope != Some(Scope::Symbols) || symbols.reaches(ctx.sources.symbol_tabs, plugin)
+        };
+        match_symbols(body, ctx, reached, &mut scored);
     }
     if include(Scope::Add) {
         match_add_plugins(body, ctx, aliases, &mut scored);
@@ -340,7 +358,41 @@ fn append_matched_rows(
             .map(|(_, row)| row.id.clone())
     });
     push_grouped_rows(scored, out);
+    if scope == Some(Scope::Symbols) {
+        append_all_sources_row(symbols, ctx.sources.symbol_tabs, out);
+    }
     default_id
+}
+
+/// Appends "All sources" after the `@` scope's symbols when the search reaches only the current
+/// source and the pins and another source exists. It is never the row Enter runs.
+fn append_all_sources_row(
+    symbols: &SymbolSearch,
+    sources: &[SymbolSource],
+    out: &mut Vec<PaletteRow>,
+) {
+    if *symbols != SymbolSearch::CurrentAndPinned
+        || sources
+            .iter()
+            .all(|source| symbols.reaches(sources, &source.plugin_id))
+    {
+        return;
+    }
+    out.push(PaletteRow {
+        id: RowId::all_sources(),
+        kind: RowKind::AllSources,
+        icon: RowIcon::Search,
+        origin: RowOrigin::App,
+        group: RowGroup::Symbols,
+        title: String::from("All sources"),
+        hint: String::new(),
+        shortcut: None,
+        toggled_on: None,
+        quote: None,
+        sensitive: false,
+        can_be_default: false,
+        action: PaletteAction::SearchAllSources,
+    });
 }
 
 /// Groups already-sorted rows by [`RowGroup`], ordering groups by each group's best [`RankKey`]
@@ -456,6 +508,7 @@ fn validate_intent(
         hint: intent.hint,
         shortcut: checked.shortcut,
         toggled_on: None,
+        quote: None,
         sensitive: checked.sensitive,
         can_be_default: !checked.sensitive,
         action: checked.action,
@@ -740,8 +793,18 @@ fn pick_better_match<T>(
     }
 }
 
-fn match_symbols(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
-    for entry in ctx.sources.catalog_entries {
+fn match_symbols(
+    body: &str,
+    ctx: &QueryContext<'_>,
+    reached: impl Fn(&str) -> bool,
+    out: &mut Vec<(RankKey, PaletteRow)>,
+) {
+    for entry in ctx
+        .sources
+        .catalog_entries
+        .iter()
+        .filter(|entry| reached(&entry.plugin_id))
+    {
         let Some((sym_query, tf_index)) = parse_symbol_timeframe(&entry.entry, body) else {
             // Fall back to direct full-text match on title/detail when there's no timeframe split.
             if let Some(score) = match_catalog_text(body, entry) {
@@ -777,7 +840,7 @@ fn push_symbol_row(
     ctx: &QueryContext<'_>,
     out: &mut Vec<(RankKey, PaletteRow)>,
 ) {
-    let row = catalog_entry_row(entry, timeframe);
+    let row = catalog_entry_row(entry, timeframe, ctx.sources.quotes);
     let frecency = ctx.history.frecency(&row.id, ctx.now);
     let order = plugin_order(entry.installed_at, &entry.plugin_id);
     out.push((rank_key(score, frecency, order, &row.id), row));
@@ -909,6 +972,7 @@ fn app_command_row(entry: &AppCommand, arguments: Option<Settings>) -> PaletteRo
         hint,
         shortcut: entry.shortcut.clone(),
         toggled_on: entry.toggled_on,
+        quote: None,
         sensitive,
         can_be_default: !sensitive,
         action,
@@ -946,13 +1010,18 @@ fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> Pal
         hint,
         shortcut: entry.shortcut.clone(),
         toggled_on: entry.toggled_on,
+        quote: None,
         sensitive,
         can_be_default: !sensitive,
         action,
     }
 }
 
-fn catalog_entry_row(entry: &CatalogEntry, timeframe: Option<usize>) -> PaletteRow {
+pub(super) fn catalog_entry_row(
+    entry: &CatalogEntry,
+    timeframe: Option<usize>,
+    quotes: &[SymbolQuote],
+) -> PaletteRow {
     let icon = match &entry.entry.kind {
         EntryKind::Symbol(_) => RowIcon::Symbol,
         EntryKind::File => RowIcon::File,
@@ -982,6 +1051,10 @@ fn catalog_entry_row(entry: &CatalogEntry, timeframe: Option<usize>) -> PaletteR
         hint,
         shortcut: None,
         toggled_on: None,
+        quote: quotes
+            .iter()
+            .find(|quote| quote.plugin_id == entry.plugin_id && quote.entry_id == entry.entry.id)
+            .cloned(),
         sensitive: false,
         can_be_default: true,
         action: PaletteAction::OpenCatalogEntry {
@@ -1009,6 +1082,7 @@ fn add_plugin_row(plugin: &AddPlugin, parsed: Option<ParsedAdd>) -> PaletteRow {
         hint,
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: true,
         action,
@@ -1100,6 +1174,7 @@ fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOri
         hint,
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: true,
         action,
@@ -1174,6 +1249,7 @@ fn workspace_row(ws: &Workspace) -> PaletteRow {
         hint: ws.folder.clone(),
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: true,
         action: PaletteAction::OpenWorkspace {

@@ -41,6 +41,7 @@ fn sample_row(id: RowId, kind: RowKind, sensitive: bool) -> PaletteRow {
         hint: String::new(),
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive,
         can_be_default: !sensitive,
         action: PaletteAction::NoOp,

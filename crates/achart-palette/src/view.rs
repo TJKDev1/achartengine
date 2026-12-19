@@ -25,7 +25,9 @@ use achart_ui::{Area, Cursor, Key, Roles, TextArea, Ui};
 use crate::form::FormState;
 use crate::history::RowId;
 use crate::plan::{CheckedPlan, CheckedStep, PlanEnvironment, check_plan};
-use crate::rows::{BuiltRows, PaletteAction, PaletteRow, QueryContext, build_rows};
+use crate::rows::{
+    BuiltRows, PaletteAction, PaletteRow, QueryContext, SymbolSearch, build_rows_with,
+};
 use crate::wait::{CatalogWait, WaitResolution};
 
 pub(crate) const QUERY_FIELD: Key = Key::named("palette.query");
@@ -169,6 +171,11 @@ pub enum PaletteEffect {
     },
     /// Abandon any open preview undo group.
     AbandonPreview,
+    /// The sources the `@` scope's search reaches changed. The host runs the catalogs
+    /// [`SymbolSearch::reached`] names and stops the others. The [`Self::QueryChanged`] that
+    /// follows sends them the query, and the host passes the ones still loading to
+    /// [`Palette::set_pending_catalogs`] as for any query, so Enter waits on them.
+    SymbolSearchChanged(SymbolSearch),
     /// Run the enabled allowed steps of an Ask plan inside one undo group.
     RunPlan {
         /// Ordered runnable steps.
@@ -274,6 +281,8 @@ pub(crate) struct PaletteState {
     pub(crate) open: bool,
     pub(crate) style: PaletteStyle,
     pub(crate) scope: Option<Scope>,
+    /// Which sources the `@` scope's search reaches.
+    pub(crate) symbols: SymbolSearch,
     pub(crate) query: String,
     pub(crate) level: PaletteLevel,
     pub(crate) rows: BuiltRows,
@@ -336,6 +345,7 @@ impl Palette {
                 open: false,
                 style,
                 scope: None,
+                symbols: SymbolSearch::CurrentAndPinned,
                 query: String::new(),
                 level: PaletteLevel::Search,
                 rows: BuiltRows::default(),
@@ -363,6 +373,7 @@ impl Palette {
     pub fn open(&mut self, scope: Option<Scope>, ctx: &QueryContext<'_>) {
         self.state.open = true;
         self.state.scope = scope;
+        self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
         self.state.selected_id = None;
@@ -384,6 +395,7 @@ impl Palette {
         }
         self.state.open = false;
         self.state.scope = None;
+        self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
         self.state.rows = BuiltRows::default();
@@ -409,6 +421,12 @@ impl Palette {
     #[must_use]
     pub const fn scope(&self) -> Option<Scope> {
         self.state.scope
+    }
+
+    /// Which sources a search in the `@` scope reaches: the catalogs the host runs there.
+    #[must_use]
+    pub const fn symbol_search(&self) -> &SymbolSearch {
+        &self.state.symbols
     }
 
     /// Current query body text (excluding any stripped scope prefix).
@@ -471,7 +489,12 @@ impl Palette {
 
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
-        self.state.rows = build_rows(self.state.scope, &self.state.query, ctx);
+        self.state.rows = build_rows_with(
+            self.state.scope,
+            &self.state.symbols,
+            &self.state.query,
+            ctx,
+        );
         self.state.groups = tree::build_groups(&self.state.rows.rows);
         if self.state.user_moved_selection {
             if let Some(id) = &self.state.selected_id

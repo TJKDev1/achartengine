@@ -1,6 +1,7 @@
 mod fit;
 mod grid;
 mod groups;
+mod symbols;
 
 use alloc::format;
 use alloc::string::String;
@@ -27,7 +28,8 @@ use crate::plan::{PlanEnvironment, PlanPlugin};
 use crate::query::NoIntents;
 use crate::routing::AskSharing;
 use crate::rows::{
-    AppCommand, PaletteAction, PluginCommand, ProviderStatus, QueryContext, SearchProvider, Sources,
+    AppCommand, PaletteAction, PluginCommand, ProviderStatus, QueryContext, SearchProvider,
+    Sources, build_rows,
 };
 use crate::test_support::{
     HalfEm, add_plugin, app_cmd, ask_provider, command_with, dark_theme, indicator_schema,

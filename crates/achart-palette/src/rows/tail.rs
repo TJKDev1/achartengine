@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use achart_abi::catalog::Problem;
+use achart_abi::catalog::{EntryKind, Problem};
 use achart_abi::palette::{
     MAX_QUERY_BYTES, MAX_SEARCH_ROWS, MAX_SYMBOL_BYTES, Row as ProviderRow, RowAction, Scope,
 };
@@ -20,21 +20,28 @@ use crate::routing::{
     SearchRoute, ask_disclosure, preview_ask_disclosure, route_search_provider, truncate_utf8,
 };
 
-use super::build::{ArgumentStringCap, validate_command_args};
+use super::build::{ArgumentStringCap, catalog_entry_row, validate_command_args};
 use super::{
-    AskProvider, PaletteAction, PaletteRow, ProviderStatus, RowGroup, RowIcon, RowKind, RowOrigin,
-    SearchProvider, Sources, TrustNotice,
+    AskProvider, CatalogEntry, PaletteAction, PaletteRow, ProviderStatus, RowGroup, RowIcon,
+    RowKind, RowOrigin, SearchProvider, Sources, SymbolQuote, SymbolSearch, SymbolSource,
+    TrustNotice,
 };
 
 struct TailQuery<'a> {
     scope: Option<Scope>,
     body: &'a str,
     aliases: &'a AliasContext,
+    /// Which sources the `@` scope's search reaches.
+    symbols: &'a SymbolSearch,
+    /// Catalog entries and prices the host holds, for a provider's symbol rows.
+    entries: &'a [CatalogEntry],
+    symbol_tabs: &'a [SymbolSource],
+    quotes: &'a [SymbolQuote],
 }
 
 /// Appends the fixed tail in deterministic order: search providers, Ask rows, then trust rows.
 pub(super) fn append_tail(
-    scope: Option<Scope>,
+    (scope, symbols): (Option<Scope>, &SymbolSearch),
     body: &str,
     sources: &Sources<'_>,
     aliases: &AliasContext,
@@ -44,6 +51,10 @@ pub(super) fn append_tail(
         scope,
         body,
         aliases,
+        symbols,
+        entries: sources.catalog_entries,
+        symbol_tabs: sources.symbol_tabs,
+        quotes: sources.quotes,
     };
     let mut denied_trust: Vec<DeniedTrust> = Vec::new();
     if scope != Some(Scope::Ask) && !body.is_empty() {
@@ -137,10 +148,24 @@ fn build_provider_row(
         return None;
     }
     let (action, sensitive) = provider_row_action(provider, &row.action, query)?;
+    // A symbol the host already holds an entry for opens that entry, as the user's own symbol
+    // row would, with its price. Any other symbol goes to the catalogs only on pick.
+    let known = if let PaletteAction::OpenSymbol { symbol } = &action {
+        known_entry(symbol, query)
+    } else {
+        None
+    };
+    let (icon, quote, action) = match known {
+        Some(entry) => {
+            let entry_row = catalog_entry_row(entry, None, query.quotes);
+            (entry_row.icon, entry_row.quote, entry_row.action)
+        }
+        None => (RowIcon::Plugin, None, action),
+    };
     Some(PaletteRow {
         id: RowId::provider(&provider.plugin_id, &row.id),
         kind: RowKind::Provider,
-        icon: RowIcon::Plugin,
+        icon,
         origin: provider_origin(provider),
         group: RowGroup::Provider {
             plugin_id: provider.plugin_id.clone(),
@@ -150,10 +175,37 @@ fn build_provider_row(
         hint: row.hint.clone(),
         shortcut: None,
         toggled_on: None,
+        quote,
         sensitive,
         can_be_default: false,
         action,
     })
+}
+
+/// The entry whose symbol is exactly `symbol`, from the current chart's source first, then the
+/// pinned ones, then any, each in the order the host passed them, or `None`. In `@` only the
+/// sources the search reaches count, so a row never opens an entry its tab hides.
+fn known_entry<'a>(symbol: &str, query: &TailQuery<'a>) -> Option<&'a CatalogEntry> {
+    let source_rank = |plugin: &str| {
+        let source = query
+            .symbol_tabs
+            .iter()
+            .find(|source| source.plugin_id == plugin);
+        match source {
+            Some(source) if source.current => 0_u8,
+            Some(source) if source.pinned => 1,
+            Some(_) | None => 2,
+        }
+    };
+    query
+        .entries
+        .iter()
+        .filter(|entry| matches!(&entry.entry.kind, EntryKind::Symbol(own) if own == symbol))
+        .filter(|entry| {
+            query.scope != Some(Scope::Symbols)
+                || query.symbols.reaches(query.symbol_tabs, &entry.plugin_id)
+        })
+        .min_by_key(|entry| source_rank(&entry.plugin_id))
 }
 
 fn provider_row_action(
@@ -235,6 +287,7 @@ fn manual_search_row(provider: &SearchProvider, scope: Option<Scope>, body: &str
         hint: String::from("Send current query once"),
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: false,
         action: PaletteAction::SearchProviderOnce {
@@ -264,6 +317,7 @@ fn provider_retry_row(provider: &SearchProvider, message: &str) -> PaletteRow {
         hint,
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: false,
         action: PaletteAction::RetryProvider {
@@ -316,6 +370,7 @@ fn append_ask_providers(body: &str, sources: &Sources<'_>, out: &mut Vec<Palette
             hint: disclosure,
             shortcut: None,
             toggled_on: None,
+            quote: None,
             sensitive: false,
             can_be_default: false,
             action: PaletteAction::SubmitAsk {
@@ -385,6 +440,7 @@ fn append_trust_rows(
             hint,
             shortcut: None,
             toggled_on: None,
+            quote: None,
             sensitive: false,
             can_be_default: false,
             action,
