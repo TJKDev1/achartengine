@@ -728,7 +728,8 @@ reaches counts, so a row on one source's tab doesn't open another source's entry
 **Tabs and pins.** Under the head `@` shows its tabs: Pinned, then each pinned source, then the
 others, each in the order the host listed them, by name. Tab and Shift Tab step through them and
 round, a click shows one, and each emits `SymbolSearchChanged` and `QueryChanged` as All sources
-does. On a source's tab a Pin or Unpin control, named with the source, and the app's `palette.pin`
+does. On a source's tab a pin control labelled "Pin <source>", drawn on and read as checked while
+the source is pinned, and the app's `palette.pin`
 command on the chord the app binds it to, emit `TogglePin` with the source. In `@` Tab steps
 through the tabs and doesn't reach the control, so from the keyboard that chord is the way to pin,
 and an app offering pins binds it. The mock's Mod P is the app's `palette` chord already. The app
@@ -736,8 +737,8 @@ saves the pin where its picker keeps pins and passes the new ones on the next re
 stays on the same source. When the host stops listing the source a tab shows, the palette goes
 back to the Pinned tab, and the host reads which catalogs to run from `symbol_search`.
 
-**The current source first.** Rows that match equally well rank the current chart's source's
-symbol first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
+**The current source first.** Rows that match equally well rank the symbol from the current
+chart's source first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
 Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries this as
 `in_context`, after the match and before frecency, as the mock's rank key has it.
 

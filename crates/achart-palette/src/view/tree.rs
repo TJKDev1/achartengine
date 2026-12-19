@@ -372,12 +372,12 @@ fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
         .and_then(|index| index.checked_sub(1))
         .and_then(|index| palette.tabs.get(index));
     if let Some(tab) = source_tab {
-        let verb = if tab.pinned { "Unpin" } else { "Pin" };
         row.push(Widget::Fill);
         row.push(Widget::Button(Button {
             key: PIN_SOURCE,
-            // The pin alone, as in the mock; a screen reader reads the label.
-            label: Cow::Owned(format!("{verb} {}", tab.name)),
+            // The pin icon alone; a screen reader reads the label. The label stays the same,
+            // and whether the source is pinned is the button's state: on and checked.
+            label: Cow::Owned(format!("Pin {}", tab.name)),
             icon: ButtonIcon::Only(Icon::PIN),
             // A pinned source's pin is drawn on, as a selected option; an unpinned one plain.
             kind: if tab.pinned {

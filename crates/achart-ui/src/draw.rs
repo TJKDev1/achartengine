@@ -560,14 +560,7 @@ impl Painter<'_, '_> {
                 self.hover_fill(hovered, rect);
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
             }
-            (ButtonKind::On, true) => {
-                self.push(fill(ColorToken::SelectedOption, rect));
-                self.push(outline(
-                    ColorToken::SelectedOptionEdge,
-                    LengthToken::ThinLineWidth,
-                    rect,
-                ));
-            }
+            (ButtonKind::On, true) => self.selected_chrome(rect),
             (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
         }
         text
@@ -715,13 +708,18 @@ impl Painter<'_, '_> {
         self.ring(choices.key, rect);
     }
 
-    fn selected_option(&mut self, option: &str, rect: Rect, enabled: bool) {
+    /// A selected option's fill and outline, which a button that is on shares.
+    fn selected_chrome(&mut self, rect: Rect) {
         self.push(fill(ColorToken::SelectedOption, rect));
         self.push(outline(
             ColorToken::SelectedOptionEdge,
             LengthToken::ThinLineWidth,
             rect,
         ));
+    }
+
+    fn selected_option(&mut self, option: &str, rect: Rect, enabled: bool) {
+        self.selected_chrome(rect);
         let text = if enabled {
             ColorToken::SelectedOptionText
         } else {

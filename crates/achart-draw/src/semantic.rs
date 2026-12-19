@@ -97,7 +97,7 @@ pub struct States {
     pub focused: bool,
     /// It is selected, such as a row in a list or a chosen option.
     pub selected: bool,
-    /// It is ticked, for a checkbox.
+    /// It is ticked or on, for a checkbox, a toggle button or a row with an on-dot or switch.
     pub checked: bool,
     /// It is open, such as a dropdown showing its choices.
     pub expanded: bool,

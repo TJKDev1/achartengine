@@ -72,8 +72,8 @@ pub enum InstallOrder {
 pub struct RankKey {
     /// Quality of the text match.
     pub match_score: MatchScore,
-    /// Whether the row fits what the palette opened over: a symbol from the source of the
-    /// current chart's symbol, so `btc` on a Coinbase chart puts Coinbase's BTC first.
+    /// Whether the row is a symbol from the current chart's source, so `btc` on a Coinbase chart
+    /// puts Coinbase's BTC first.
     pub in_context: bool,
     /// Frecency boost from [`History::frecency`](crate::History::frecency), or `0` for unused or
     /// sensitive entries.

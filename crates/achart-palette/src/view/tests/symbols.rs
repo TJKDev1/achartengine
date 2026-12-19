@@ -354,8 +354,8 @@ fn the_pin_control_and_chord_pin_the_tabs_source() {
 
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
     assert!(
-        has(&said(&mut palette), "Unpin binance"),
-        "Binance is pinned"
+        has(&said(&mut palette), "Pin binance"),
+        "the label stays Pin while Binance is pinned"
     );
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
@@ -627,7 +627,7 @@ fn a_pinned_sources_pin_is_drawn_on_and_an_unpinned_ones_plain() {
     };
     // Binance's tab: it's pinned.
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
-    let pinned = look(&mut palette, "Unpin binance");
+    let pinned = look(&mut palette, "Pin binance");
     // Kraken's tab: it isn't.
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
@@ -638,4 +638,71 @@ fn a_pinned_sources_pin_is_drawn_on_and_an_unpinned_ones_plain() {
         (1, Some(false)),
         "the tab alone; the pin is plain"
     );
+}
+
+/// The polylines drawn inside `rect`, as point lists.
+fn lines_in(commands: &[achart_draw::Command], rect: achart_draw::Rect) -> Vec<Vec<(f32, f32)>> {
+    let mut out = Vec::new();
+    for command in commands {
+        match command {
+            achart_draw::Command::Polyline { points, .. }
+                if points.iter().all(|p| {
+                    p.x >= rect.x
+                        && p.x <= rect.x + rect.width
+                        && p.y >= rect.y
+                        && p.y <= rect.y + rect.height
+                }) =>
+            {
+                out.push(points.iter().map(|p| (p.x, p.y)).collect());
+            }
+            achart_draw::Command::Clip { commands, .. } => out.extend(lines_in(commands, rect)),
+            achart_draw::Command::Polyline { .. }
+            | achart_draw::Command::FillRects { .. }
+            | achart_draw::Command::FillTriangles { .. }
+            | achart_draw::Command::StrokeRects { .. }
+            | achart_draw::Command::Segments { .. }
+            | achart_draw::Command::Text { .. } => {}
+        }
+    }
+    out
+}
+
+#[test]
+fn the_pin_control_draws_the_pushpin() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    // `Icon::PIN`'s head: seven points round and closed, 8 units wide for 6.5 high on its
+    // 16-unit grid, whatever size the button draws it.
+    let heads = |palette: &mut Palette| {
+        let frame = palette.draw(placement(), &draw);
+        let everywhere = achart_draw::Rect {
+            x: -1.0e6,
+            y: -1.0e6,
+            width: 2.0e6,
+            height: 2.0e6,
+        };
+        lines_in(&frame.commands, everywhere)
+            .into_iter()
+            .filter(|line| {
+                let xs = line.iter().map(|p| p.0);
+                let ys = line.iter().map(|p| p.1);
+                let width = xs.clone().fold(f32::MIN, f32::max) - xs.fold(f32::MAX, f32::min);
+                let height = ys.clone().fold(f32::MIN, f32::max) - ys.fold(f32::MAX, f32::min);
+                line.len() == 7
+                    && line.first() == line.last()
+                    && (width / height - 8.0 / 6.5).abs() < 0.01
+            })
+            .count()
+    };
+    assert_eq!(heads(&mut palette), 0, "the Pinned tab has no pin control");
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    assert_eq!(heads(&mut palette), 1, "a source's tab shows the pushpin");
 }
