@@ -102,6 +102,8 @@ fn an_open_workspace_intent_names_a_known_folder() {
     let workspaces = vec![Workspace {
         folder: String::from("/ws/swing"),
         name: String::from("Swing"),
+        current: false,
+        charts: 1,
     }];
     let sources = Sources {
         workspaces: &workspaces,

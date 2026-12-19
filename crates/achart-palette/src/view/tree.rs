@@ -122,6 +122,9 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     {
         end.push(owner);
     }
+    if let Some(value) = &row.value {
+        end.push(RowEnd::Text(Cow::Owned(value.clone())));
+    }
     RowParts {
         icon: Some(row_icon(row.icon)),
         hint: Cow::Owned(row.hint.clone()),

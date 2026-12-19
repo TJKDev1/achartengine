@@ -1402,6 +1402,7 @@ pub achart_palette::rows::PaletteRow::sensitive: bool
 pub achart_palette::rows::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::rows::PaletteRow::title: alloc::string::String
 pub achart_palette::rows::PaletteRow::toggled_on: core::option::Option<bool>
+pub achart_palette::rows::PaletteRow::value: core::option::Option<alloc::string::String>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -1609,6 +1610,8 @@ impl core::marker::UnsafeUnpin for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::TrustNotice
 pub struct achart_palette::rows::Workspace
+pub achart_palette::rows::Workspace::charts: usize
+pub achart_palette::rows::Workspace::current: bool
 pub achart_palette::rows::Workspace::folder: alloc::string::String
 pub achart_palette::rows::Workspace::name: alloc::string::String
 impl core::clone::Clone for achart_palette::rows::Workspace
@@ -3572,6 +3575,7 @@ pub achart_palette::PaletteRow::sensitive: bool
 pub achart_palette::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::PaletteRow::title: alloc::string::String
 pub achart_palette::PaletteRow::toggled_on: core::option::Option<bool>
+pub achart_palette::PaletteRow::value: core::option::Option<alloc::string::String>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -4006,6 +4010,8 @@ impl core::marker::UnsafeUnpin for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::TrustNotice
 pub struct achart_palette::Workspace
+pub achart_palette::Workspace::charts: usize
+pub achart_palette::Workspace::current: bool
 pub achart_palette::Workspace::folder: alloc::string::String
 pub achart_palette::Workspace::name: alloc::string::String
 impl core::clone::Clone for achart_palette::rows::Workspace

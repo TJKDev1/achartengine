@@ -357,6 +357,8 @@ pub struct PaletteRow {
     pub sensitive: bool,
     /// Whether this row may become the default Enter target when a query is typed.
     pub can_be_default: bool,
+    /// Muted text the row shows last at its end, such as a workspace's "Current" or "3 charts".
+    pub value: Option<String>,
     /// Action performed when the user activates this row.
     pub action: PaletteAction,
 }
@@ -535,10 +537,15 @@ pub struct PaletteSetting {
 /// A workspace folder searchable in the `~` scope or unscoped search.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
-    /// Folder path or identifier used to open the workspace.
+    /// Folder path or identifier used to open the workspace. The palette never matches the
+    /// query against it, so a path's words such as `btc` don't make the workspace a match.
     pub folder: String,
-    /// Display name shown in the palette.
+    /// Display name shown in the palette, which the query matches.
     pub name: String,
+    /// Whether this is the workspace open now, which its row says as "Current".
+    pub current: bool,
+    /// How many charts the workspace holds, which its row says when it isn't the current one.
+    pub charts: usize,
 }
 
 /// Current status of a `palette.search` provider for the active query.

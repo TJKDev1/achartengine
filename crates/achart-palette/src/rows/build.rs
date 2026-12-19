@@ -204,7 +204,7 @@ fn resolve_recent_row(id: &RowId, sources: &Sources<'_>) -> Option<(InstallOrder
         .workspaces
         .iter()
         .find(|w| RowId::workspace(&w.folder) == *id)
-        .map(|ws| (InstallOrder::App, workspace_row(ws)))
+        .map(|ws| (InstallOrder::App, workspace_row(ws, sources.workspaces)))
 }
 
 fn append_all_commands(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
@@ -295,7 +295,7 @@ fn append_all_workspaces(ctx: &QueryContext<'_>, out: &mut Vec<PaletteRow>) {
         .workspaces
         .iter()
         .map(|ws| {
-            let mut row = workspace_row(ws);
+            let mut row = workspace_row(ws, ctx.sources.workspaces);
             row.can_be_default = false;
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             (frecency, InstallOrder::App, row)
@@ -499,6 +499,7 @@ fn validate_intent(
         }
     };
     Some(PaletteRow {
+        value: None,
         id: RowId::intent(&intent.id),
         kind: RowKind::Intent,
         icon: RowIcon::Intent,
@@ -939,9 +940,10 @@ fn match_settings(
 
 fn match_workspaces(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
     for ws in ctx.sources.workspaces {
-        let score = better_score(match_text(body, &ws.name), match_text(body, &ws.folder));
-        if let Some(score) = score {
-            let row = workspace_row(ws);
+        // The name only: a folder path's words would make a workspace the match for anything
+        // its path holds, such as `btc` in `~/Desks/btc-swing`.
+        if let Some(score) = match_text(body, &ws.name) {
+            let row = workspace_row(ws, ctx.sources.workspaces);
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             out.push((rank_key(score, frecency, InstallOrder::App, &row.id), row));
         }
@@ -963,6 +965,7 @@ fn app_command_row(entry: &AppCommand, arguments: Option<Settings>) -> PaletteRo
         },
     };
     PaletteRow {
+        value: None,
         id: RowId::app_command(&entry.command.id),
         kind: RowKind::Command,
         icon: RowIcon::Command,
@@ -996,6 +999,7 @@ fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> Pal
         },
     };
     PaletteRow {
+        value: None,
         id: RowId::plugin_command(&entry.plugin_id, &entry.command.id),
         kind: RowKind::Command,
         icon: RowIcon::Command,
@@ -1037,6 +1041,7 @@ pub(super) fn catalog_entry_row(
     // The source's name is the row's origin, which the palette shows at the row's end.
     let hint = entry.entry.detail.clone();
     PaletteRow {
+        value: None,
         id: RowId::catalog_entry(&entry.plugin_id, &entry.entry.id),
         kind: RowKind::Symbol,
         icon,
@@ -1068,6 +1073,7 @@ pub(super) fn catalog_entry_row(
 fn add_plugin_row(plugin: &AddPlugin, parsed: Option<ParsedAdd>) -> PaletteRow {
     let (hint, action) = add_hint_and_action(plugin, parsed);
     PaletteRow {
+        value: None,
         id: RowId::add_plugin(&plugin.plugin_id),
         kind: RowKind::Add,
         icon: RowIcon::Add,
@@ -1165,6 +1171,7 @@ fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOri
         ),
     };
     PaletteRow {
+        value: None,
         id,
         kind: RowKind::Setting,
         icon: RowIcon::Setting,
@@ -1238,7 +1245,18 @@ fn lookup_plugin_meta<'a>(
         .map(|c| (c.plugin_name.as_str(), c.bundled, c.installed_at))
 }
 
-fn workspace_row(ws: &Workspace) -> PaletteRow {
+/// `ws`'s row. Its hint is empty, unless another of `all` has its name: then it's the folder,
+/// so the user can tell which one Enter opens.
+fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
+    let namesakes = all
+        .iter()
+        .filter(|other| other.name.eq_ignore_ascii_case(&ws.name))
+        .count();
+    let hint = if namesakes > 1 {
+        ws.folder.clone()
+    } else {
+        String::new()
+    };
     PaletteRow {
         id: RowId::workspace(&ws.folder),
         kind: RowKind::Workspace,
@@ -1246,15 +1264,26 @@ fn workspace_row(ws: &Workspace) -> PaletteRow {
         origin: RowOrigin::App,
         group: RowGroup::Workspaces,
         title: ws.name.clone(),
-        hint: ws.folder.clone(),
+        hint,
         shortcut: None,
         toggled_on: None,
         quote: None,
         sensitive: false,
         can_be_default: true,
+        value: Some(workspace_status(ws)),
         action: PaletteAction::OpenWorkspace {
             folder: ws.folder.clone(),
         },
+    }
+}
+
+/// What a workspace's row says at its end: "Current" for the one open now, otherwise how many
+/// charts it holds (the palette mock's SPEC §1).
+fn workspace_status(ws: &Workspace) -> String {
+    match (ws.current, ws.charts) {
+        (true, _) => String::from("Current"),
+        (false, 1) => String::from("1 chart"),
+        (false, count) => format!("{count} charts"),
     }
 }
 

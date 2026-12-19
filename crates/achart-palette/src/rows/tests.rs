@@ -33,6 +33,15 @@ impl Intents for TestIntents {
     }
 }
 
+fn workspace(folder: &str, name: &str, current: bool, charts: usize) -> Workspace {
+    Workspace {
+        folder: String::from(folder),
+        name: String::from(name),
+        current,
+        charts,
+    }
+}
+
 fn qctx<'a>(sources: &'a Sources<'a>, history: &'a History, now: i64) -> QueryContext<'a> {
     QueryContext {
         sources,
@@ -209,10 +218,7 @@ fn empty_query_lists_recent_excluding_sensitive_and_never_sets_default_enter() {
             toggled_on: None,
         },
     ];
-    let ws = vec![Workspace {
-        folder: String::from("/home/swing"),
-        name: String::from("Swing"),
-    }];
+    let ws = vec![workspace("/home/swing", "Swing", false, 2)];
     let settings = vec![PaletteSetting {
         target: SettingTarget::App,
         group_label: String::from("Appearance"),
@@ -702,10 +708,7 @@ fn scoped_empty_queries_and_style_only_add_and_plugin_sensitivity() {
         field: field("crosshair", "Crosshair", FieldKind::Bool { default: true }),
         current: Setting::Bool(true),
     }];
-    let ws = vec![Workspace {
-        folder: String::from("/w/alpha"),
-        name: String::from("AlphaWS"),
-    }];
+    let ws = vec![workspace("/w/alpha", "AlphaWS", true, 1)];
     let sources = Sources {
         plugin_commands: &plug_cmds,
         catalog_entries: &entries,
@@ -1905,5 +1908,73 @@ fn a_plugin_setting_alias_that_names_a_symbol_ranks_as_a_keyword() {
         titles,
         ["App length", "Bit coin", "Length"],
         "the app's alias stays a title, the plugin's drops below a fuzzy label"
+    );
+}
+
+#[test]
+fn a_workspace_row_says_current_or_its_chart_count_and_its_path_never_matches() {
+    let ws = vec![
+        workspace("/desks/btc-swing", "Swing", true, 3),
+        workspace("/desks/fx", "FX desk", false, 1),
+        workspace("/desks/rates", "Rates", false, 4),
+    ];
+    let sources = Sources {
+        workspaces: &ws,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 200);
+    let rows = build_rows(Some(Scope::Workspaces), "", &ctx).rows;
+    let shown: Vec<(&str, &str, Option<&str>)> = rows
+        .iter()
+        .map(|row| (row.title.as_str(), row.hint.as_str(), row.value.as_deref()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Swing", "", Some("Current")),
+            ("FX desk", "", Some("1 chart")),
+            ("Rates", "", Some("4 charts")),
+        ],
+        "no path in the hint; Current, or the chart count, at the end"
+    );
+    assert!(
+        build_rows(None, "btc", &ctx).rows.is_empty(),
+        "btc in a path finds no workspace"
+    );
+    assert!(build_rows(None, "desks", &ctx).rows.is_empty());
+    let fx = build_rows(None, "fx", &ctx);
+    assert_eq!(
+        fx.default_enter
+            .and_then(|i| fx.rows.get(i))
+            .map(|row| row.title.as_str()),
+        Some("FX desk"),
+        "the name still matches"
+    );
+}
+
+#[test]
+fn workspaces_of_the_same_name_show_their_folders() {
+    let ws = vec![
+        workspace("/desks/a/Swing", "Swing", false, 2),
+        workspace("/desks/b/swing", "swing", false, 1),
+        workspace("/desks/fx", "FX", true, 1),
+    ];
+    let sources = Sources {
+        workspaces: &ws,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 200);
+    let hints: Vec<(String, String)> = build_rows(Some(Scope::Workspaces), "", &ctx)
+        .rows
+        .into_iter()
+        .map(|row| (row.title, row.hint))
+        .collect();
+    assert!(hints.contains(&(String::from("Swing"), String::from("/desks/a/Swing"))));
+    assert!(hints.contains(&(String::from("swing"), String::from("/desks/b/swing"))));
+    assert!(
+        hints.contains(&(String::from("FX"), String::new())),
+        "{hints:?}"
     );
 }
