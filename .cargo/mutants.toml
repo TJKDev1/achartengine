@@ -117,7 +117,13 @@ exclude_re = [
 # forward, to `web/package/src/chart.rs` and to `web-sys`, and need a browser to run: natively,
 # wasm-bindgen's JS values and web-sys's calls abort. `chart.rs` and the modules it calls are
 # tested natively, and the browser test (#348) runs the forwarding.
+# The developer channel client's Windows pipe code and its macOS and BSD peer check
+# (`getpeereid.rs`) don't build on Linux, where CI's mutants run, so every mutant in them would
+# pass untested. The test jobs run them: `client/windows/tests.rs` on Windows, and the client's
+# tests against a real socket on macOS.
 exclude_globs = [
+  "crates/achart-dev-channel/src/client/windows.rs",
+  "crates/achart-dev-channel/src/client/unix/getpeereid.rs",
   "web/package/src/exports.rs",
   "web/package/src/canvas.rs",
   "crates/achart-frontend-wgpu/src/renderer.rs",

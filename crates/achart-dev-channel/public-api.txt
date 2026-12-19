@@ -1,0 +1,315 @@
+pub mod achart_dev_channel
+pub enum achart_dev_channel::ClientError
+pub achart_dev_channel::ClientError::BadAddress(alloc::string::String)
+pub achart_dev_channel::ClientError::BadAnswer(achart_dev_channel::ParseError)
+pub achart_dev_channel::ClientError::Closed
+pub achart_dev_channel::ClientError::HelloRefused(achart_dev_channel::ErrorAnswer)
+pub achart_dev_channel::ClientError::Io(core::io::error::Error)
+pub achart_dev_channel::ClientError::Line(achart_dev_channel::LineError)
+pub achart_dev_channel::ClientError::NotSameUser
+pub achart_dev_channel::ClientError::PeerCheck(core::io::error::Error)
+pub achart_dev_channel::ClientError::RequestTooLong
+pub achart_dev_channel::ClientError::Unreachable(core::io::error::Error)
+pub achart_dev_channel::ClientError::UnsupportedProtocol
+pub achart_dev_channel::ClientError::UnsupportedProtocol::host: u32
+pub achart_dev_channel::ClientError::WrongId
+pub achart_dev_channel::ClientError::WrongId::got: u64
+pub achart_dev_channel::ClientError::WrongId::sent: u64
+pub achart_dev_channel::ClientError::WrongProcess
+pub achart_dev_channel::ClientError::WrongProcess::actual: u32
+pub achart_dev_channel::ClientError::WrongProcess::expected: u32
+impl core::convert::From<achart_dev_channel::LineError> for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::from(achart_dev_channel::LineError) -> Self
+impl core::convert::From<core::io::error::Error> for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::from(core::io::error::Error) -> Self
+impl core::error::Error for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_dev_channel::ClientError
+impl core::marker::Freeze for achart_dev_channel::ClientError
+impl core::marker::Move for achart_dev_channel::ClientError
+impl core::marker::Send for achart_dev_channel::ClientError
+impl core::marker::Sync for achart_dev_channel::ClientError
+impl core::marker::Unpin for achart_dev_channel::ClientError
+impl core::marker::UnsafeUnpin for achart_dev_channel::ClientError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::ClientError
+impl !core::panic::unwind_safe::UnwindSafe for achart_dev_channel::ClientError
+pub enum achart_dev_channel::DiscoveryError
+pub achart_dev_channel::DiscoveryError::Io(core::io::error::Error)
+pub achart_dev_channel::DiscoveryError::NoFile
+pub achart_dev_channel::DiscoveryError::Parse(achart_dev_channel::ParseError)
+pub achart_dev_channel::DiscoveryError::UnsupportedFormat(u32)
+impl core::convert::From<achart_dev_channel::ParseError> for achart_dev_channel::DiscoveryError
+pub fn achart_dev_channel::DiscoveryError::from(achart_dev_channel::ParseError) -> Self
+impl core::error::Error for achart_dev_channel::DiscoveryError
+pub fn achart_dev_channel::DiscoveryError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_dev_channel::DiscoveryError
+pub fn achart_dev_channel::DiscoveryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::DiscoveryError
+pub fn achart_dev_channel::DiscoveryError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_dev_channel::DiscoveryError
+impl core::marker::Freeze for achart_dev_channel::DiscoveryError
+impl core::marker::Move for achart_dev_channel::DiscoveryError
+impl core::marker::Send for achart_dev_channel::DiscoveryError
+impl core::marker::Sync for achart_dev_channel::DiscoveryError
+impl core::marker::Unpin for achart_dev_channel::DiscoveryError
+impl core::marker::UnsafeUnpin for achart_dev_channel::DiscoveryError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::DiscoveryError
+impl !core::panic::unwind_safe::UnwindSafe for achart_dev_channel::DiscoveryError
+pub enum achart_dev_channel::ErrorKind
+pub achart_dev_channel::ErrorKind::BadRequest
+pub achart_dev_channel::ErrorKind::Busy
+pub achart_dev_channel::ErrorKind::Failed
+pub achart_dev_channel::ErrorKind::Licence
+pub achart_dev_channel::ErrorKind::NotFound
+pub achart_dev_channel::ErrorKind::Other(alloc::string::String)
+pub achart_dev_channel::ErrorKind::Refused
+pub achart_dev_channel::ErrorKind::UnknownOp
+impl achart_dev_channel::ErrorKind
+pub const achart_dev_channel::ErrorKind::ALL: [Self; 7]
+pub fn achart_dev_channel::ErrorKind::from_name(&str) -> Self
+pub fn achart_dev_channel::ErrorKind::name(&self) -> &str
+impl core::clone::Clone for achart_dev_channel::ErrorKind
+pub fn achart_dev_channel::ErrorKind::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::ErrorKind
+impl core::cmp::PartialEq for achart_dev_channel::ErrorKind
+pub fn achart_dev_channel::ErrorKind::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::ErrorKind
+pub fn achart_dev_channel::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::ErrorKind
+pub fn achart_dev_channel::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::ErrorKind
+impl core::marker::Forget for achart_dev_channel::ErrorKind
+impl core::marker::Freeze for achart_dev_channel::ErrorKind
+impl core::marker::Move for achart_dev_channel::ErrorKind
+impl core::marker::Send for achart_dev_channel::ErrorKind
+impl core::marker::Sync for achart_dev_channel::ErrorKind
+impl core::marker::Unpin for achart_dev_channel::ErrorKind
+impl core::marker::UnsafeUnpin for achart_dev_channel::ErrorKind
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::ErrorKind
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::ErrorKind
+pub enum achart_dev_channel::LineError
+pub achart_dev_channel::LineError::Io(core::io::error::Error)
+pub achart_dev_channel::LineError::NotUtf8
+pub achart_dev_channel::LineError::TooLong
+pub achart_dev_channel::LineError::Truncated
+impl core::convert::From<achart_dev_channel::LineError> for achart_dev_channel::ClientError
+pub fn achart_dev_channel::ClientError::from(achart_dev_channel::LineError) -> Self
+impl core::convert::From<core::io::error::Error> for achart_dev_channel::LineError
+pub fn achart_dev_channel::LineError::from(core::io::error::Error) -> Self
+impl core::error::Error for achart_dev_channel::LineError
+pub fn achart_dev_channel::LineError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_dev_channel::LineError
+pub fn achart_dev_channel::LineError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::LineError
+pub fn achart_dev_channel::LineError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_dev_channel::LineError
+impl core::marker::Freeze for achart_dev_channel::LineError
+impl core::marker::Move for achart_dev_channel::LineError
+impl core::marker::Send for achart_dev_channel::LineError
+impl core::marker::Sync for achart_dev_channel::LineError
+impl core::marker::Unpin for achart_dev_channel::LineError
+impl core::marker::UnsafeUnpin for achart_dev_channel::LineError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::LineError
+impl !core::panic::unwind_safe::UnwindSafe for achart_dev_channel::LineError
+pub enum achart_dev_channel::ParseError
+pub achart_dev_channel::ParseError::Invalid(&'static str)
+pub achart_dev_channel::ParseError::Missing(&'static str)
+pub achart_dev_channel::ParseError::NotJson(achart_json::SyntaxError)
+pub achart_dev_channel::ParseError::NotObject
+impl core::clone::Clone for achart_dev_channel::ParseError
+pub fn achart_dev_channel::ParseError::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::ParseError
+impl core::cmp::PartialEq for achart_dev_channel::ParseError
+pub fn achart_dev_channel::ParseError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_dev_channel::ParseError> for achart_dev_channel::DiscoveryError
+pub fn achart_dev_channel::DiscoveryError::from(achart_dev_channel::ParseError) -> Self
+impl core::error::Error for achart_dev_channel::ParseError
+pub fn achart_dev_channel::ParseError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_dev_channel::ParseError
+pub fn achart_dev_channel::ParseError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::ParseError
+pub fn achart_dev_channel::ParseError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::ParseError
+impl core::marker::Forget for achart_dev_channel::ParseError
+impl core::marker::Freeze for achart_dev_channel::ParseError
+impl core::marker::Move for achart_dev_channel::ParseError
+impl core::marker::Send for achart_dev_channel::ParseError
+impl core::marker::Sync for achart_dev_channel::ParseError
+impl core::marker::Unpin for achart_dev_channel::ParseError
+impl core::marker::UnsafeUnpin for achart_dev_channel::ParseError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::ParseError
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::ParseError
+pub struct achart_dev_channel::Answer
+pub achart_dev_channel::Answer::id: u64
+pub achart_dev_channel::Answer::result: core::result::Result<achart_json::Json, achart_dev_channel::ErrorAnswer>
+impl achart_dev_channel::Answer
+pub fn achart_dev_channel::Answer::from_line(&str) -> core::result::Result<Self, achart_dev_channel::ParseError>
+pub fn achart_dev_channel::Answer::to_line(&self) -> alloc::string::String
+impl core::clone::Clone for achart_dev_channel::Answer
+pub fn achart_dev_channel::Answer::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::Answer
+impl core::cmp::PartialEq for achart_dev_channel::Answer
+pub fn achart_dev_channel::Answer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::Answer
+pub fn achart_dev_channel::Answer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::Answer
+impl core::marker::Forget for achart_dev_channel::Answer
+impl core::marker::Freeze for achart_dev_channel::Answer
+impl core::marker::Move for achart_dev_channel::Answer
+impl core::marker::Send for achart_dev_channel::Answer
+impl core::marker::Sync for achart_dev_channel::Answer
+impl core::marker::Unpin for achart_dev_channel::Answer
+impl core::marker::UnsafeUnpin for achart_dev_channel::Answer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Answer
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Answer
+pub struct achart_dev_channel::Client
+impl achart_dev_channel::Client
+pub fn achart_dev_channel::Client::connect(&achart_dev_channel::Discovery, &str) -> core::result::Result<Self, achart_dev_channel::ClientError>
+pub fn achart_dev_channel::Client::host(&self) -> &achart_dev_channel::HelloAnswer
+pub fn achart_dev_channel::Client::request(&mut self, &str, core::option::Option<achart_json::Json>) -> core::result::Result<core::result::Result<achart_json::Json, achart_dev_channel::ErrorAnswer>, achart_dev_channel::ClientError>
+impl core::fmt::Debug for achart_dev_channel::Client
+pub fn achart_dev_channel::Client::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_dev_channel::Client
+impl core::marker::Freeze for achart_dev_channel::Client
+impl core::marker::Move for achart_dev_channel::Client
+impl core::marker::Send for achart_dev_channel::Client
+impl core::marker::Sync for achart_dev_channel::Client
+impl core::marker::Unpin for achart_dev_channel::Client
+impl core::marker::UnsafeUnpin for achart_dev_channel::Client
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Client
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Client
+pub struct achart_dev_channel::Discovery
+pub achart_dev_channel::Discovery::address: alloc::string::String
+pub achart_dev_channel::Discovery::app: alloc::string::String
+pub achart_dev_channel::Discovery::engine: alloc::string::String
+pub achart_dev_channel::Discovery::pid: u32
+pub achart_dev_channel::Discovery::protocol: u32
+pub achart_dev_channel::Discovery::token: alloc::string::String
+impl achart_dev_channel::Discovery
+pub fn achart_dev_channel::Discovery::parse(&str) -> core::result::Result<Self, achart_dev_channel::DiscoveryError>
+pub fn achart_dev_channel::Discovery::read(&std::path::Path) -> core::result::Result<Self, achart_dev_channel::DiscoveryError>
+pub fn achart_dev_channel::Discovery::to_text(&self) -> alloc::string::String
+impl core::clone::Clone for achart_dev_channel::Discovery
+pub fn achart_dev_channel::Discovery::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::Discovery
+impl core::cmp::PartialEq for achart_dev_channel::Discovery
+pub fn achart_dev_channel::Discovery::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::Discovery
+pub fn achart_dev_channel::Discovery::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::Discovery
+impl core::marker::Forget for achart_dev_channel::Discovery
+impl core::marker::Freeze for achart_dev_channel::Discovery
+impl core::marker::Move for achart_dev_channel::Discovery
+impl core::marker::Send for achart_dev_channel::Discovery
+impl core::marker::Sync for achart_dev_channel::Discovery
+impl core::marker::Unpin for achart_dev_channel::Discovery
+impl core::marker::UnsafeUnpin for achart_dev_channel::Discovery
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Discovery
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Discovery
+pub struct achart_dev_channel::ErrorAnswer
+pub achart_dev_channel::ErrorAnswer::kind: achart_dev_channel::ErrorKind
+pub achart_dev_channel::ErrorAnswer::message: alloc::string::String
+impl core::clone::Clone for achart_dev_channel::ErrorAnswer
+pub fn achart_dev_channel::ErrorAnswer::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::ErrorAnswer
+impl core::cmp::PartialEq for achart_dev_channel::ErrorAnswer
+pub fn achart_dev_channel::ErrorAnswer::eq(&self, &Self) -> bool
+impl core::error::Error for achart_dev_channel::ErrorAnswer
+impl core::fmt::Debug for achart_dev_channel::ErrorAnswer
+pub fn achart_dev_channel::ErrorAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_dev_channel::ErrorAnswer
+pub fn achart_dev_channel::ErrorAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::ErrorAnswer
+impl core::marker::Forget for achart_dev_channel::ErrorAnswer
+impl core::marker::Freeze for achart_dev_channel::ErrorAnswer
+impl core::marker::Move for achart_dev_channel::ErrorAnswer
+impl core::marker::Send for achart_dev_channel::ErrorAnswer
+impl core::marker::Sync for achart_dev_channel::ErrorAnswer
+impl core::marker::Unpin for achart_dev_channel::ErrorAnswer
+impl core::marker::UnsafeUnpin for achart_dev_channel::ErrorAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::ErrorAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::ErrorAnswer
+pub struct achart_dev_channel::Hello
+pub achart_dev_channel::Hello::client: alloc::string::String
+pub achart_dev_channel::Hello::id: u64
+pub achart_dev_channel::Hello::protocol: u32
+pub achart_dev_channel::Hello::token: alloc::string::String
+impl achart_dev_channel::Hello
+pub fn achart_dev_channel::Hello::from_line(&str) -> core::result::Result<Self, achart_dev_channel::ParseError>
+pub fn achart_dev_channel::Hello::to_line(&self) -> alloc::string::String
+impl core::clone::Clone for achart_dev_channel::Hello
+pub fn achart_dev_channel::Hello::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::Hello
+impl core::cmp::PartialEq for achart_dev_channel::Hello
+pub fn achart_dev_channel::Hello::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::Hello
+pub fn achart_dev_channel::Hello::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::Hello
+impl core::marker::Forget for achart_dev_channel::Hello
+impl core::marker::Freeze for achart_dev_channel::Hello
+impl core::marker::Move for achart_dev_channel::Hello
+impl core::marker::Send for achart_dev_channel::Hello
+impl core::marker::Sync for achart_dev_channel::Hello
+impl core::marker::Unpin for achart_dev_channel::Hello
+impl core::marker::UnsafeUnpin for achart_dev_channel::Hello
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Hello
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Hello
+pub struct achart_dev_channel::HelloAnswer
+pub achart_dev_channel::HelloAnswer::app: alloc::string::String
+pub achart_dev_channel::HelloAnswer::engine: alloc::string::String
+pub achart_dev_channel::HelloAnswer::ops: alloc::vec::Vec<alloc::string::String>
+pub achart_dev_channel::HelloAnswer::protocol: u32
+impl achart_dev_channel::HelloAnswer
+pub fn achart_dev_channel::HelloAnswer::from_json(&achart_json::Json) -> core::result::Result<Self, achart_dev_channel::ParseError>
+pub fn achart_dev_channel::HelloAnswer::to_json(&self) -> achart_json::Json
+impl core::clone::Clone for achart_dev_channel::HelloAnswer
+pub fn achart_dev_channel::HelloAnswer::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::HelloAnswer
+impl core::cmp::PartialEq for achart_dev_channel::HelloAnswer
+pub fn achart_dev_channel::HelloAnswer::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::HelloAnswer
+pub fn achart_dev_channel::HelloAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::HelloAnswer
+impl core::marker::Forget for achart_dev_channel::HelloAnswer
+impl core::marker::Freeze for achart_dev_channel::HelloAnswer
+impl core::marker::Move for achart_dev_channel::HelloAnswer
+impl core::marker::Send for achart_dev_channel::HelloAnswer
+impl core::marker::Sync for achart_dev_channel::HelloAnswer
+impl core::marker::Unpin for achart_dev_channel::HelloAnswer
+impl core::marker::UnsafeUnpin for achart_dev_channel::HelloAnswer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::HelloAnswer
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::HelloAnswer
+pub struct achart_dev_channel::Request
+pub achart_dev_channel::Request::args: core::option::Option<achart_json::Json>
+pub achart_dev_channel::Request::id: u64
+pub achart_dev_channel::Request::op: alloc::string::String
+impl achart_dev_channel::Request
+pub fn achart_dev_channel::Request::from_line(&str) -> core::result::Result<Self, achart_dev_channel::ParseError>
+pub fn achart_dev_channel::Request::to_line(&self) -> alloc::string::String
+impl core::clone::Clone for achart_dev_channel::Request
+pub fn achart_dev_channel::Request::clone(&self) -> Self
+impl core::cmp::Eq for achart_dev_channel::Request
+impl core::cmp::PartialEq for achart_dev_channel::Request
+pub fn achart_dev_channel::Request::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_dev_channel::Request
+pub fn achart_dev_channel::Request::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_dev_channel::Request
+impl core::marker::Forget for achart_dev_channel::Request
+impl core::marker::Freeze for achart_dev_channel::Request
+impl core::marker::Move for achart_dev_channel::Request
+impl core::marker::Send for achart_dev_channel::Request
+impl core::marker::Sync for achart_dev_channel::Request
+impl core::marker::Unpin for achart_dev_channel::Request
+impl core::marker::UnsafeUnpin for achart_dev_channel::Request
+impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Request
+impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Request
+pub const achart_dev_channel::DISCOVERY_FILE: &str
+pub const achart_dev_channel::DISCOVERY_FORMAT: u32
+pub const achart_dev_channel::MAX_ANSWER_LINE: usize
+pub const achart_dev_channel::MAX_REQUEST_LINE: usize
+pub const achart_dev_channel::PROTOCOL: u32
+pub fn achart_dev_channel::read_line(&mut impl alloc::io::buf_read::BufRead, usize) -> core::result::Result<core::option::Option<alloc::string::String>, achart_dev_channel::LineError>

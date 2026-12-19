@@ -1,0 +1,64 @@
+//! The client's socket and user check on macOS and Linux: a Unix domain socket, and the peer's
+//! user id from `getpeereid` or `SO_PEERCRED`.
+
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+
+use super::ClientError;
+use crate::discovery::Discovery;
+
+// The two ways to read the peer's user live in files of their own, so CI's mutation testing,
+// which runs on Linux, can leave out the one it can't build (`.cargo/mutants.toml`).
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+mod getpeereid;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod so_peercred;
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+use getpeereid::peer_user;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use so_peercred::peer_user;
+
+pub(super) type Stream = UnixStream;
+
+/// A user id.
+pub(super) type User = libc::uid_t;
+
+/// Connects to the socket at `address`, which must be an absolute path, so the client's working
+/// folder never decides which socket it reaches.
+pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
+    let path = Path::new(address);
+    if !path.is_absolute() {
+        return Err(ClientError::BadAddress(address.to_owned()));
+    }
+    let stream = UnixStream::connect(path).map_err(ClientError::Unreachable)?;
+    // The client has no timeout yet (#609). In tests a client stuck waiting for an answer, such
+    // as one a broken line never ends, fails the test in 2 s instead of hanging it.
+    #[cfg(test)]
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .map_err(ClientError::Unreachable)?;
+    Ok(stream)
+}
+
+/// The user the socket's other end runs as. The socket has no process to check against the
+/// `pid` in `channel.json`, and doesn't need one: the peer's user comes from the kernel.
+pub(super) fn server_user(stream: &Stream, _discovery: &Discovery) -> Result<User, ClientError> {
+    peer_user(stream.as_raw_fd()).map_err(ClientError::PeerCheck)
+}
+
+/// The user this process runs as.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Windows, where reading the user can fail"
+)]
+#[expect(
+    unsafe_code,
+    reason = "geteuid is a libc call; ADR 0074 compares it with the host's user"
+)]
+pub(super) fn current_user() -> Result<User, ClientError> {
+    // The effective user, which is what getpeereid and SO_PEERCRED give for the host.
+    // SAFETY: geteuid takes no arguments, can't fail and touches no memory of ours.
+    Ok(unsafe { libc::geteuid() })
+}

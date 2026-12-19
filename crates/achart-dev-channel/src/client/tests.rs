@@ -1,0 +1,459 @@
+//! The client against a fake host on a real Unix socket.
+
+#![cfg(unix)]
+
+use std::error::Error as _;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use super::*;
+use crate::message::ErrorKind;
+
+/// How long the fake host waits for a line. A client that sends no line, or one without its
+/// `\n`, fails the test after this instead of hanging it, since the client has no timeout of
+/// its own yet (#609). The client's socket in tests times out after 2 s as well.
+const HOST_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// A host that serves one connection and returns the lines it read.
+struct FakeHost {
+    path: PathBuf,
+    thread: JoinHandle<Vec<String>>,
+}
+
+impl FakeHost {
+    /// Listens on a fresh socket and answers each line the client sends with `answer`, closing
+    /// the connection when it returns `None` or the client closes.
+    fn start(case: &str, answer: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "achart-dev-channel-{}-{case}.sock",
+            std::process::id()
+        ));
+        drop(std::fs::remove_file(&path));
+        let listener = UnixListener::bind(&path).unwrap();
+        let thread = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            // macOS refuses the option once the client has closed, and then there is nothing
+            // left to wait for.
+            drop(stream.set_read_timeout(Some(HOST_READ_TIMEOUT)));
+            let mut writer = stream.try_clone().unwrap();
+            let mut lines = Vec::new();
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else {
+                    // Timed out or broken: close, so the client sees the end of the stream.
+                    drop(writer.shutdown(std::net::Shutdown::Both));
+                    break;
+                };
+                let reply = answer(&line);
+                lines.push(line);
+                let Some(reply) = reply else { break };
+                // The client may have gone after reading part of a long reply.
+                drop(writer.write_all(reply.as_bytes()));
+            }
+            lines
+        });
+        Self { path, thread }
+    }
+
+    fn discovery(&self) -> Discovery {
+        discovery_at(self.path.to_str().unwrap())
+    }
+
+    /// Waits for the connection to end and returns the lines the host read. Drop the client
+    /// first, or this waits for it to close.
+    fn lines(self) -> Vec<String> {
+        let lines = self.thread.join().unwrap();
+        drop(std::fs::remove_file(&self.path));
+        lines
+    }
+}
+
+fn discovery_at(address: &str) -> Discovery {
+    Discovery {
+        protocol: PROTOCOL,
+        pid: std::process::id(),
+        app: "AChart 0.3.0".to_owned(),
+        engine: "0.1.0".to_owned(),
+        address: address.to_owned(),
+        token: TOKEN.to_owned(),
+    }
+}
+
+fn hello_answer() -> HelloAnswer {
+    HelloAnswer {
+        protocol: PROTOCOL,
+        app: "AChart 0.3.0".to_owned(),
+        engine: "0.1.0".to_owned(),
+        ops: vec!["app.info".to_owned(), "graph.nodes".to_owned()],
+    }
+}
+
+/// Answers a hello with the right token, and any request with its op name.
+fn host_answer(line: &str) -> Option<String> {
+    if let Ok(hello) = Hello::from_line(line) {
+        let result = if hello.token == TOKEN {
+            Ok(hello_answer().to_json())
+        } else {
+            Err(ErrorAnswer {
+                kind: ErrorKind::Refused,
+                message: "wrong token".to_owned(),
+            })
+        };
+        return Some(
+            Answer {
+                id: hello.id,
+                result,
+            }
+            .to_line(),
+        );
+    }
+    let request = Request::from_line(line).ok()?;
+    let result = Ok(Json::Str(request.op));
+    Some(
+        Answer {
+            id: request.id,
+            result,
+        }
+        .to_line(),
+    )
+}
+
+#[test]
+fn says_hello_and_gets_answers_in_order() {
+    let host = FakeHost::start("round-trip", host_answer);
+    let mut client = Client::connect(&host.discovery(), "achart-dev test").unwrap();
+    assert_eq!(*client.host(), hello_answer(), "the hello's answer");
+    let first = client.request("app.info", None).unwrap();
+    let args = Json::Object(vec![("node".to_owned(), Json::Number("3".to_owned()))]);
+    let second = client.request("graph.nodes", Some(args.clone())).unwrap();
+    assert_eq!(first, Ok(Json::Str("app.info".to_owned())), "first answer");
+    assert_eq!(
+        second,
+        Ok(Json::Str("graph.nodes".to_owned())),
+        "second answer"
+    );
+    drop(client);
+
+    let lines = host.lines();
+    let hello = Hello::from_line(&lines[0]).unwrap();
+    assert_eq!(hello.id, 1, "the hello's id");
+    assert_eq!(hello.token, TOKEN, "the hello carries the token");
+    assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
+    assert_eq!(hello.client, "achart-dev test", "the client's name");
+    let requests: Vec<_> = lines[1..]
+        .iter()
+        .map(|line| Request::from_line(line).unwrap())
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            Request {
+                id: 2,
+                op: "app.info".to_owned(),
+                args: None
+            },
+            Request {
+                id: 3,
+                op: "graph.nodes".to_owned(),
+                args: Some(args)
+            },
+        ],
+        "requests with rising ids"
+    );
+}
+
+#[test]
+fn a_host_of_another_user_never_gets_the_token() {
+    let host = FakeHost::start("other-user", host_answer);
+    let someone_else = platform::current_user().unwrap().wrapping_add(1);
+    let result = Client::connect_as(&host.discovery(), "test", &someone_else);
+    assert!(
+        matches!(result, Err(ClientError::NotSameUser)),
+        "refused: {result:?}"
+    );
+    assert_eq!(host.lines(), Vec::<String>::new(), "the host read nothing");
+}
+
+#[test]
+fn a_refused_hello_is_an_error() {
+    let host = FakeHost::start("refused", host_answer);
+    let mut discovery = host.discovery();
+    discovery.token = "f".repeat(64);
+    let result = Client::connect(&discovery, "test");
+    assert!(
+        matches!(&result, Err(ClientError::HelloRefused(error)) if error.kind == ErrorKind::Refused),
+        "refused: {result:?}"
+    );
+    drop(result);
+    assert_eq!(host.lines().len(), 1, "the host read the hello alone");
+}
+
+#[test]
+fn an_answer_over_16_mib_is_refused() {
+    let host = FakeHost::start("too-long", |_| {
+        let mut line = " ".repeat(MAX_ANSWER_LINE + 1);
+        line.push('\n');
+        Some(line)
+    });
+    let result = Client::connect(&host.discovery(), "test");
+    assert!(
+        matches!(result, Err(ClientError::Line(LineError::TooLong))),
+        "refused: {result:?}"
+    );
+    drop(result);
+    host.lines();
+}
+
+#[test]
+fn an_answer_with_another_id_is_refused() {
+    let host = FakeHost::start("wrong-id", |line| {
+        let hello = Hello::from_line(line).ok()?;
+        Some(
+            Answer {
+                id: hello.id + 8,
+                result: Ok(hello_answer().to_json()),
+            }
+            .to_line(),
+        )
+    });
+    let result = Client::connect(&host.discovery(), "test");
+    assert!(
+        matches!(result, Err(ClientError::WrongId { sent: 1, got: 9 })),
+        "refused: {result:?}"
+    );
+    drop(result);
+    host.lines();
+}
+
+#[test]
+fn a_host_that_closes_before_answering_is_reported() {
+    let host = FakeHost::start("closed", |line| {
+        Hello::from_line(line).ok()?;
+        host_answer(line)
+    });
+    let mut client = Client::connect(&host.discovery(), "test").unwrap();
+    let result = client.request("app.info", None);
+    assert!(
+        matches!(result, Err(ClientError::Closed)),
+        "closed: {result:?}"
+    );
+    drop(client);
+    host.lines();
+}
+
+#[test]
+fn a_request_of_exactly_1_mib_is_sent_and_one_byte_more_is_not() {
+    let host = FakeHost::start("long-request", host_answer);
+    let mut client = Client::connect(&host.discovery(), "test").unwrap();
+    // The line of a request with empty text arguments, without its `\n`. Ids 2 and 3, which the
+    // two requests get, have the same length.
+    let empty = Request {
+        id: 2,
+        op: "app.info".to_owned(),
+        args: Some(Json::Str(String::new())),
+    };
+    let room = MAX_REQUEST_LINE - (empty.to_line().len() - 1);
+
+    let over = client.request("app.info", Some(Json::Str("x".repeat(room + 1))));
+    assert!(
+        matches!(over, Err(ClientError::RequestTooLong)),
+        "one byte over 1 MiB: {over:?}"
+    );
+    let at_cap = client.request("app.info", Some(Json::Str("x".repeat(room))));
+    assert_eq!(
+        at_cap.unwrap(),
+        Ok(Json::Str("app.info".to_owned())),
+        "exactly 1 MiB"
+    );
+    drop(client);
+    let lines = host.lines();
+    assert_eq!(lines.len(), 2, "the hello and the request at the cap");
+    assert_eq!(lines[1].len(), MAX_REQUEST_LINE, "the request's line");
+}
+
+#[test]
+fn a_hello_answer_with_another_protocol_is_refused() {
+    let host = FakeHost::start("host-protocol", |line| {
+        let hello = Hello::from_line(line).ok()?;
+        let mut answer = hello_answer();
+        answer.protocol = PROTOCOL + 1;
+        Some(
+            Answer {
+                id: hello.id,
+                result: Ok(answer.to_json()),
+            }
+            .to_line(),
+        )
+    });
+    let result = Client::connect(&host.discovery(), "test");
+    assert!(
+        matches!(result, Err(ClientError::UnsupportedProtocol { host }) if host == PROTOCOL + 1),
+        "refused: {result:?}"
+    );
+    drop(result);
+    host.lines();
+}
+
+#[test]
+fn checks_the_discovery_file_before_connecting() {
+    let mut discovery = discovery_at("/nonexistent/achart-dev-channel.sock");
+    let unreachable = Client::connect(&discovery, "test");
+    assert!(
+        matches!(unreachable, Err(ClientError::Unreachable(_))),
+        "no socket: {unreachable:?}"
+    );
+
+    discovery.protocol = PROTOCOL + 1;
+    let newer = Client::connect(&discovery, "test");
+    assert!(
+        matches!(newer, Err(ClientError::UnsupportedProtocol { host }) if host == PROTOCOL + 1),
+        "checked before connecting: {newer:?}"
+    );
+
+    discovery.protocol = PROTOCOL;
+    discovery.address = "channel.sock".to_owned();
+    let relative = Client::connect(&discovery, "test");
+    assert!(
+        matches!(relative, Err(ClientError::BadAddress(_))),
+        "relative path: {relative:?}"
+    );
+}
+
+#[test]
+fn only_a_missing_or_refusing_socket_means_dev_mode_is_off() {
+    let cases = [
+        (
+            io::ErrorKind::NotFound,
+            "the app isn't running with dev mode on",
+        ),
+        (
+            io::ErrorKind::ConnectionRefused,
+            "the app isn't running with dev mode on",
+        ),
+        (
+            io::ErrorKind::PermissionDenied,
+            "can't connect to the app's channel",
+        ),
+    ];
+    for (kind, message) in cases {
+        let error = ClientError::Unreachable(io::Error::from(kind));
+        assert!(
+            error.to_string().starts_with(message),
+            "{kind}: `{error}` should start with `{message}`"
+        );
+    }
+}
+
+#[test]
+fn the_socket_peer_is_this_process_user() {
+    let file =
+        std::env::temp_dir().join(format!("achart-dev-channel-{}-owner", std::process::id()));
+    std::fs::write(&file, b"").unwrap();
+    let owner = std::fs::metadata(&file).unwrap().uid();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        platform::current_user().unwrap(),
+        owner,
+        "the user that owns the files this process creates"
+    );
+
+    let (client_end, _host_end) = UnixStream::pair().unwrap();
+    let peer = platform::server_user(&client_end, &discovery_at("/unused")).unwrap();
+    assert_eq!(peer, owner, "the peer's user");
+}
+
+/// Checks each error's message starts with the text given, and whether it has a source.
+fn check_errors(cases: Vec<(ClientError, &str, bool)>) {
+    for (error, message, has_source) in cases {
+        assert!(
+            error.to_string().starts_with(message),
+            "`{error}` should start with `{message}`"
+        );
+        assert_eq!(error.source().is_some(), has_source, "source of {error}");
+    }
+}
+
+#[test]
+fn connect_errors_say_what_failed_and_keep_their_cause() {
+    check_errors(vec![
+        (
+            ClientError::UnsupportedProtocol { host: 2 },
+            "the app speaks protocol 2 and this client speaks 1",
+            false,
+        ),
+        (
+            ClientError::BadAddress("x".to_owned()),
+            "\"x\" isn't a local channel address",
+            false,
+        ),
+        (
+            ClientError::Unreachable(io::Error::from(io::ErrorKind::NotFound)),
+            "the app isn't running with dev mode on",
+            true,
+        ),
+        (
+            ClientError::PeerCheck(io::Error::from(io::ErrorKind::PermissionDenied)),
+            "can't read the channel host's user",
+            true,
+        ),
+        (
+            ClientError::NotSameUser,
+            "the channel's host runs as another user",
+            false,
+        ),
+        (
+            ClientError::WrongProcess {
+                expected: 4,
+                actual: 8,
+            },
+            "the channel's pipe belongs to process 8, not the app's process 4",
+            false,
+        ),
+    ]);
+}
+
+#[test]
+fn answer_errors_say_what_failed_and_keep_their_cause() {
+    let refused = ErrorAnswer {
+        kind: ErrorKind::Refused,
+        message: "wrong token".to_owned(),
+    };
+    check_errors(vec![
+        (
+            ClientError::HelloRefused(refused),
+            "the app refused the connection: refused: wrong token",
+            true,
+        ),
+        (
+            ClientError::RequestTooLong,
+            "the request is over 1048576 bytes",
+            false,
+        ),
+        (ClientError::Closed, "the app closed the connection", false),
+        (
+            ClientError::Line(LineError::TooLong),
+            "can't read the answer: the line is longer than allowed",
+            true,
+        ),
+        (
+            ClientError::BadAnswer(ParseError::NotObject),
+            "the answer is malformed: not a JSON object",
+            true,
+        ),
+        (
+            ClientError::WrongId { sent: 2, got: 3 },
+            "the answer to request 2 has id 3",
+            false,
+        ),
+        (
+            ClientError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+            "can't write to the app",
+            true,
+        ),
+    ]);
+}

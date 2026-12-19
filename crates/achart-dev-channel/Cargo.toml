@@ -1,0 +1,32 @@
+[package]
+name = "achart-dev-channel"
+description = "Message types, discovery file and blocking client of AChartEngine's developer control channel."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-json = { path = "../achart-json", version = "0.0.0" }
+
+# Peer credentials of the socket's other end, to check the host runs as the same user (ADR 0074).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The named pipe's server process and its user, to check the host runs as the same user (ADR 0074).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
