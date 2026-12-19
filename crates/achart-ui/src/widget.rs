@@ -159,6 +159,11 @@ pub enum ButtonKind {
     /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
     /// look like the main action.
     Destructive,
+    /// A toggle that is on, such as a pin that holds: drawn as a segmented control's selected
+    /// option, filled with `color.selected-option`, outlined with `color.selected-option-edge`
+    /// and labelled in `color.selected-option-text`. The same toggle when off is
+    /// [`Quiet`](Self::Quiet). A screen reader hears it as checked.
+    On,
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it
@@ -404,6 +409,15 @@ pub enum RowEnd<'a> {
     /// that is on or off. A screen reader hears the row as checked when it's on, and "on" or
     /// "off" in its value. The row handles what pressing it does.
     Switch(bool),
+    /// A price's change, such as `+2.14%`, in `color.up-text` when `rising` is `Some(true)`,
+    /// `color.down-text` when `Some(false)`, and `color.text-muted` when `None` (on a selected
+    /// row, `color.selected-row-up` and `color.selected-row-down`).
+    Change {
+        /// The change as the row shows it.
+        text: Cow<'a, str>,
+        /// Which way the price moved, or `None` for no change.
+        rising: Option<bool>,
+    },
 }
 
 impl<S: AsRef<str>, const N: usize> Rows for [S; N] {

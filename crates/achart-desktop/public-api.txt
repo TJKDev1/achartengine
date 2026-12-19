@@ -4827,6 +4827,7 @@ pub const achart_desktop::PALETTE_HISTORY: achart_core::settings::schema::Static
 pub const achart_desktop::PALETTE_HISTORY_FILE: &str
 pub const achart_desktop::PALETTE_HISTORY_SETTING: &str
 pub const achart_desktop::PALETTE_PROVIDERS: achart_core::settings::schema::StaticSettingsSchema
+pub const achart_desktop::PIN_COMMAND: &str
 pub const achart_desktop::PLUGINS_FOLDER: &str
 pub const achart_desktop::PRESETS_FOLDER: &str
 pub const achart_desktop::SEARCH_AS_YOU_TYPE_SETTING: &str

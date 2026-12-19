@@ -15,7 +15,6 @@ use alloc::vec::Vec;
 use achart_draw::Rect;
 use achart_draw::semantic::{Node, Role};
 
-use crate::Key;
 use crate::draw::{Look, menu_item_height, menu_popover_rect, popover_rect};
 use crate::layout::{Ctx, Laid, Part, float};
 use crate::number;
@@ -23,6 +22,7 @@ use crate::ui::{Area, MenuAnchor, Open};
 use crate::widget::{Choices, List, MenuItem, MenuTrigger, NumberField, Table, Widget};
 #[cfg(feature = "row-parts")]
 use crate::widget::{RowEnd, RowParts};
+use crate::{ButtonKind, Key};
 
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
@@ -151,7 +151,12 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     let new = |role: Role, name: &str| Node::new(id.0, role, name, rect);
     let mut node = match laid.widget {
         Widget::Text(text) => new(Role::Text, &text.content),
-        Widget::Button(button) => new(Role::Button, &button.label),
+        Widget::Button(button) => {
+            let mut node = new(Role::Button, &button.label);
+            // A toggle that is on reads as pressed, as a checked button.
+            node.states.checked = button.kind == ButtonKind::On;
+            node
+        }
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
         Widget::Checkbox(checkbox) => {
             let mut node = new(Role::Checkbox, &checkbox.label);
@@ -277,7 +282,7 @@ fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
     }
     for part in &parts.end {
         match part {
-            RowEnd::Text(text) => said.push(text.as_ref().into()),
+            RowEnd::Text(text) | RowEnd::Change { text, .. } => said.push(text.as_ref().into()),
             RowEnd::Selected(text) => {
                 if selected {
                     said.push(text.as_ref().into());

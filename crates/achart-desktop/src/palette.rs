@@ -102,6 +102,11 @@ pub const PALETTE_COMMANDS: [PaletteCommand; 7] = [
 /// The app's undo command, whose chord abandons a preview while the palette is open.
 pub const UNDO_COMMAND: &str = "undo";
 
+/// The app's command whose chord pins or unpins the source whose tab the `@` scope shows. Tab
+/// steps through the tabs there, so this chord is the keyboard's way to pin. Outside a source's
+/// tab the chord reaches the box as any key.
+pub const PIN_COMMAND: &str = "palette.pin";
+
 /// The palette command whose id is `command`, if it is one of [`PALETTE_COMMANDS`].
 #[must_use]
 pub fn palette_command(command: &str) -> Option<PaletteCommand> {
@@ -445,6 +450,12 @@ impl PaletteLayer {
         }
         if is_app_command(context.keymap, key, UNDO_COMMAND) {
             let effects = self.palette.undo_pressed();
+            if !effects.is_empty() {
+                return PaletteLayerResponse::handled(effects);
+            }
+        }
+        if is_app_command(context.keymap, key, PIN_COMMAND) {
+            let effects = self.palette.pin_pressed();
             if !effects.is_empty() {
                 return PaletteLayerResponse::handled(effects);
             }

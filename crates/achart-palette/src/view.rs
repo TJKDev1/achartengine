@@ -26,7 +26,7 @@ use crate::form::FormState;
 use crate::history::RowId;
 use crate::plan::{CheckedPlan, CheckedStep, PlanEnvironment, check_plan};
 use crate::rows::{
-    BuiltRows, PaletteAction, PaletteRow, QueryContext, SymbolSearch, build_rows_with,
+    BuiltRows, PaletteAction, PaletteRow, QueryContext, SymbolSearch, SymbolSource, build_rows_with,
 };
 use crate::wait::{CatalogWait, WaitResolution};
 
@@ -171,6 +171,13 @@ pub enum PaletteEffect {
     },
     /// Abandon any open preview undo group.
     AbandonPreview,
+    /// The user pinned or unpinned the source `plugin` with the pin control or the app's
+    /// `palette.pin` command. The host saves the pins where its symbol picker keeps them and
+    /// passes the new ones in [`Sources::symbol_tabs`](crate::Sources) on the next refresh.
+    TogglePin {
+        /// Source plugin id.
+        plugin: String,
+    },
     /// The sources the `@` scope's search reaches changed. The host runs the catalogs
     /// [`SymbolSearch::reached`] names and stops the others. The [`Self::QueryChanged`] that
     /// follows sends them the query, and the host passes the ones still loading to
@@ -283,6 +290,9 @@ pub(crate) struct PaletteState {
     pub(crate) scope: Option<Scope>,
     /// Which sources the `@` scope's search reaches.
     pub(crate) symbols: SymbolSearch,
+    /// The `@` scope's source tabs after the Pinned one: the pinned sources, then the others,
+    /// each in the order the host listed them. Empty outside `@`.
+    pub(crate) tabs: Vec<SymbolSource>,
     pub(crate) query: String,
     pub(crate) level: PaletteLevel,
     pub(crate) rows: BuiltRows,
@@ -308,6 +318,20 @@ impl PaletteState {
         self.selected_id
             .as_ref()
             .and_then(|id| self.rows.index_of(id))
+    }
+
+    /// The index of the tab the `@` search shows among the Pinned tab (0) and the source tabs,
+    /// or `None` after All sources, which no tab shows.
+    pub(crate) fn tab_index(&self) -> Option<usize> {
+        match &self.symbols {
+            SymbolSearch::CurrentAndPinned => Some(0),
+            SymbolSearch::AllSources => None,
+            SymbolSearch::Source(plugin) => self
+                .tabs
+                .iter()
+                .position(|tab| tab.plugin_id == *plugin)
+                .map(|index| index + 1),
+        }
     }
 
     pub(crate) fn selected_row(&self) -> Option<&PaletteRow> {
@@ -346,6 +370,7 @@ impl Palette {
                 style,
                 scope: None,
                 symbols: SymbolSearch::CurrentAndPinned,
+                tabs: Vec::new(),
                 query: String::new(),
                 level: PaletteLevel::Search,
                 rows: BuiltRows::default(),
@@ -489,6 +514,20 @@ impl Palette {
 
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
+        self.state.tabs = if self.state.scope == Some(Scope::Symbols) {
+            let listed = ctx.sources.symbol_tabs.iter();
+            let (pinned, others): (Vec<_>, Vec<_>) = listed.cloned().partition(|tab| tab.pinned);
+            pinned.into_iter().chain(others).collect()
+        } else {
+            Vec::new()
+        };
+        // A source the host no longer lists has no tab to show, so the search goes back to the
+        // Pinned tab, which the host reads from `symbol_search`.
+        if let SymbolSearch::Source(plugin) = &self.state.symbols
+            && !self.state.tabs.iter().any(|tab| tab.plugin_id == *plugin)
+        {
+            self.state.symbols = SymbolSearch::CurrentAndPinned;
+        }
         self.state.rows = build_rows_with(
             self.state.scope,
             &self.state.symbols,
@@ -579,6 +618,21 @@ impl Palette {
         {
             state.preview_active = false;
             return vec![PaletteEffect::AbandonPreview];
+        }
+        Vec::new()
+    }
+
+    /// Pins or unpins the source whose tab the `@` scope shows, as the pin control does, when the
+    /// host's `palette.pin` chord is pressed. Returns [`PaletteEffect::TogglePin`], or nothing
+    /// on the Pinned tab, after All sources or outside `@`.
+    pub fn pin_pressed(&mut self) -> Vec<PaletteEffect> {
+        if self.state.scope == Some(Scope::Symbols)
+            && matches!(self.state.level, PaletteLevel::Search)
+            && let SymbolSearch::Source(plugin) = &self.state.symbols
+        {
+            return vec![PaletteEffect::TogglePin {
+                plugin: plugin.clone(),
+            }];
         }
         Vec::new()
     }

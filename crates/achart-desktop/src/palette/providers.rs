@@ -314,7 +314,8 @@ impl PaletteProviders {
             | PaletteEffect::UpdatePreview { .. }
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
-            | PaletteEffect::SymbolSearchChanged(_) => return Ok(false),
+            | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::TogglePin { .. } => return Ok(false),
         }
         Ok(true)
     }

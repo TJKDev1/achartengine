@@ -9,13 +9,15 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::PlanStep;
 use achart_ui::{
-    Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Icon, Key,
-    List, RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
+    Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Handler,
+    Icon, Key, List, RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
 };
 
 use crate::form::{FormMessage, form_tree};
 use crate::plan::{CheckedPlan, CheckedStep};
-use crate::rows::{PaletteAction, PaletteRow, RowGroup, RowIcon, RowKind, RowOrigin, RowValue};
+use crate::rows::{
+    PaletteAction, PaletteRow, QuoteTrend, RowGroup, RowIcon, RowKind, RowOrigin, RowValue,
+};
 use crate::scope::{scope_label, scope_placeholder};
 
 use super::{AskSession, FOLLOWUP_FIELD, PALETTE_LIST, PaletteLevel, PaletteState, QUERY_FIELD};
@@ -25,6 +27,8 @@ const RESULTS_SCROLL: Key = Key::named("palette.results.scroll");
 const ASK_SCROLL: Key = Key::named("palette.ask.scroll");
 const ASK_BACK: Key = Key::named("palette.ask.back");
 const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
+pub(crate) const SYMBOL_TABS: Key = Key::named("palette.symbols.tabs");
+pub(crate) const PIN_SOURCE: Key = Key::named("palette.symbols.pin");
 /// The Ask follow-up field's placeholder and name.
 const FOLLOW_UP: &str = "Follow-up";
 
@@ -108,7 +112,14 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     let mut end = Vec::new();
     if let Some(quote) = &row.quote {
         end.push(RowEnd::Text(Cow::Owned(quote.price.clone())));
-        end.push(RowEnd::Text(Cow::Owned(quote.change.clone())));
+        end.push(RowEnd::Change {
+            text: Cow::Owned(quote.change.clone()),
+            rising: match quote.trend {
+                QuoteTrend::Up => Some(true),
+                QuoteTrend::Down => Some(false),
+                QuoteTrend::Flat => None,
+            },
+        });
     }
     if row.toggled_on == Some(true) {
         end.push(RowEnd::Dot);
@@ -254,6 +265,8 @@ pub(crate) enum UiMessage {
     TogglePlanStep(u32),
     EditPlanAddStep(u32),
     RunPlan,
+    SymbolTab(usize),
+    TogglePin,
 }
 
 /// A reckoning of the height the head, dividers, gaps and footer take around a level's scroll
@@ -281,6 +294,9 @@ pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMe
 fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     let mut column = Vec::new();
     column.push(search_header(palette));
+    if let Some(tabs) = source_tabs(palette) {
+        column.push(tabs);
+    }
     append_sent_to_bars(palette, &mut column);
     column.push(Widget::Divider);
     let list_height = list_room(height);
@@ -326,6 +342,58 @@ fn search_header(palette: &PaletteState) -> Widget<'_, UiMessage> {
         padding: Gap::None,
         children: row,
     })
+}
+
+/// The `@` scope's tabs: Pinned, then each source by name, and the pin control on a source's
+/// tab. `None` outside `@` or when the host lists no sources.
+fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
+    if palette.tabs.is_empty() {
+        return None;
+    }
+    let options = core::iter::once(Cow::Borrowed("Pinned"))
+        .chain(
+            palette
+                .tabs
+                .iter()
+                .map(|tab| Cow::Borrowed(tab.name.as_str())),
+        )
+        .collect();
+    let mut row = vec![Widget::Segmented(Choices {
+        key: SYMBOL_TABS,
+        options,
+        // One past the last chooses none: All sources shows every source.
+        selected: palette.tab_index().unwrap_or(palette.tabs.len() + 1),
+        label: Cow::Borrowed("Sources"),
+        on_select: Some(Handler::new(UiMessage::SymbolTab)),
+    })];
+    // The Pinned tab is the 0th, so a source's tab is the one before it in `tabs`.
+    let source_tab = palette
+        .tab_index()
+        .and_then(|index| index.checked_sub(1))
+        .and_then(|index| palette.tabs.get(index));
+    if let Some(tab) = source_tab {
+        row.push(Widget::Fill);
+        row.push(Widget::Button(Button {
+            key: PIN_SOURCE,
+            // The pin icon alone; a screen reader reads the label. The label stays the same,
+            // and whether the source is pinned is the button's state: on and checked.
+            label: Cow::Owned(format!("Pin {}", tab.name)),
+            icon: ButtonIcon::Only(Icon::PIN),
+            // A pinned source's pin is drawn on, as a selected option; an unpinned one plain.
+            kind: if tab.pinned {
+                ButtonKind::On
+            } else {
+                ButtonKind::Quiet
+            },
+            on_press: Some(UiMessage::TogglePin),
+        }));
+    }
+    Some(Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: row,
+    }))
 }
 
 fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a, UiMessage>>) {

@@ -524,6 +524,7 @@ impl Painter<'_, '_> {
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
             (ButtonKind::Secondary | ButtonKind::Quiet, true) => self.look.roles.text,
             (ButtonKind::Destructive, true) => ColorToken::DownText,
+            (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
         match (kind, enabled) {
             (ButtonKind::Primary, true) => {
@@ -534,7 +535,13 @@ impl Painter<'_, '_> {
                 };
                 self.push(fill(color, rect));
             }
-            (ButtonKind::Primary | ButtonKind::Secondary | ButtonKind::Destructive, false) => {
+            (
+                ButtonKind::Primary
+                | ButtonKind::Secondary
+                | ButtonKind::Destructive
+                | ButtonKind::On,
+                false,
+            ) => {
                 self.push(outline(
                     ColorToken::TextFaint,
                     LengthToken::ThinLineWidth,
@@ -553,6 +560,7 @@ impl Painter<'_, '_> {
                 self.hover_fill(hovered, rect);
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
             }
+            (ButtonKind::On, true) => self.selected_chrome(rect),
             (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
         }
         text
@@ -700,13 +708,18 @@ impl Painter<'_, '_> {
         self.ring(choices.key, rect);
     }
 
-    fn selected_option(&mut self, option: &str, rect: Rect, enabled: bool) {
+    /// A selected option's fill and outline, which a button that is on shares.
+    fn selected_chrome(&mut self, rect: Rect) {
         self.push(fill(ColorToken::SelectedOption, rect));
         self.push(outline(
             ColorToken::SelectedOptionEdge,
             LengthToken::ThinLineWidth,
             rect,
         ));
+    }
+
+    fn selected_option(&mut self, option: &str, rect: Rect, enabled: bool) {
+        self.selected_chrome(rect);
         let text = if enabled {
             ColorToken::SelectedOptionText
         } else {
@@ -1262,6 +1275,7 @@ impl Painter<'_, '_> {
             (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Destructive, true) => {
                 ColorToken::TextMuted
             }
+            (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
         self.push(Command::Polyline {
             stroke: stroke(chevron_color, LengthToken::ThinLineWidth),
