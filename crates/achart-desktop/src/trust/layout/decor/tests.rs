@@ -499,3 +499,151 @@ fn a_filled_buttons_label_is_only_the_text_inside_it() {
         "Name, beside the button on its line, isn't drawn again"
     );
 }
+
+#[test]
+fn a_wrapped_bullet_stays_inside_the_column() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    // One-letter words wrap within a letter of the width they get, so a line that took the dot
+    // and its gap as room would reach past the column.
+    let text = vec!["a"; 400].join(" ");
+    panel.bullet(&text, ColorToken::Danger);
+    let lines: Vec<(Point, f32, String)> = last(&panel)
+        .iter()
+        .filter_map(|command| match command {
+            Command::Text {
+                origin,
+                content,
+                size: Length::Pixels(size),
+                ..
+            } => Some((*origin, *size, content.clone())),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    assert!(lines.len() > 1, "the text wraps");
+    for (origin, size, content) in lines {
+        // `Halves`: each letter or space is half the font size wide.
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a line has far fewer than 2^24 letters"
+        )]
+        let end = origin.x + content.chars().count() as f32 * size / 2.0;
+        assert!(
+            end <= panel.width + 0.01,
+            "a line ends at {end}, past the column's {}",
+            panel.width
+        );
+    }
+}
+
+#[test]
+fn a_band_exactly_at_the_columns_top_is_drawn() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    panel.custom_row(&words(&["Before"]), &[]);
+    let start = panel.row_count();
+    panel.custom_row(&words(&["Inside"]), &[]);
+    panel.band(start, Some(ColorToken::Hover), ColorToken::Danger);
+    let (body_top, row_top) = (panel.top, panel.rows[1].top);
+    // The scroll that puts the row's top exactly at the edge `band_commands` allows: computed
+    // with its own sums, so rounding can't move it past the edge.
+    let mut scroll = row_top + super::super::SLACK;
+    for _ in 0..8 {
+        let edge = body_top + row_top - scroll + super::super::SLACK;
+        if edge.to_bits() == body_top.to_bits() {
+            break;
+        }
+        scroll = if edge > body_top {
+            scroll.next_up()
+        } else {
+            scroll.next_down()
+        };
+    }
+    assert_eq!(
+        (body_top + row_top - scroll + super::super::SLACK).to_bits(),
+        body_top.to_bits(),
+        "found the edge"
+    );
+    assert_eq!(
+        panel.band_commands(body_top, 10_000.0, scroll).len(),
+        2,
+        "a band right at the edge is in view"
+    );
+    let row_end = body_top + row_top + panel.rows[1].laid.height;
+    assert_eq!(
+        panel
+            .band_commands(body_top, row_end - super::super::SLACK, 0.0)
+            .len(),
+        2,
+        "a band whose end is right at the bottom edge is in view"
+    );
+}
+
+#[test]
+fn a_quiet_button_after_a_word_lines_its_label_up_where_it_started() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    let (buttons, ids) = button_row(&[(ID, "Kraken", ButtonKind::Quiet)], true);
+    let tree = row(Gap::Medium, vec![Widget::text("Name".to_owned()), buttons]);
+    panel.custom_row(&tree, &ids);
+    let before = panel.rows.last().unwrap().laid.controls[0].1;
+    let (label_before, ..) = text_of(&last(&panel), "Kraken").unwrap();
+    panel.align_first_label();
+    let after = panel.rows.last().unwrap().laid.controls[0].1;
+    let (label, ..) = text_of(&last(&panel), "Kraken").unwrap();
+    assert!(before.x > 0.0, "the button isn't at the row's start");
+    assert_eq!(
+        label.x.to_bits(),
+        before.x.to_bits(),
+        "the label moves to where the button was"
+    );
+    assert_eq!(
+        after.x.to_bits(),
+        (before.x - (label_before.x - before.x)).to_bits(),
+        "the button moves left by the label's inset"
+    );
+}
+
+#[test]
+fn a_bullets_text_wraps_in_the_width_left_after_the_dot() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    let font = theme.length(LengthToken::TextMd);
+    let size = (font * 0.4).round();
+    let gap = theme.length(LengthToken::SmallSpace) * 2.0;
+    let room = panel.width - size - gap;
+    // `Halves`: each letter or space is half the font size wide. "a", a space and a word of
+    // `letters` need just more than `room`, but no more than the room the dot would leave if
+    // its size were added rather than taken away.
+    let half = font / 2.0;
+    let mut letters = 1_usize;
+    while width_of(letters + 2, half) <= room {
+        letters += 1;
+    }
+    assert!(
+        width_of(letters + 2, half) <= room + 2.0 * size,
+        "the words fit only in the wrong width"
+    );
+    panel.bullet(&format!("a {}", "b".repeat(letters)), ColorToken::Danger);
+    let lines = last(&panel)
+        .iter()
+        .filter(|command| matches!(command, Command::Text { .. }))
+        .count();
+    assert_eq!(lines, 2, "the second word wraps to its own line");
+}
+
+/// How wide `count` letters are when each is `half` wide.
+fn width_of(count: usize, half: f32) -> f32 {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a line has far fewer than 2^24 letters"
+    )]
+    let count = count as f32;
+    count * half
+}

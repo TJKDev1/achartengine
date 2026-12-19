@@ -403,4 +403,6 @@ fn line<M>(children: Vec<Widget<'static, M>>) -> Widget<'static, M> {
 }
 
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod tests;

@@ -1,0 +1,24 @@
+fill Surface1 [40.00 14.00 640.00 492.00]
+polyline Border (40.00 14.00) (680.00 14.00) (680.00 506.00) (40.00 506.00) (40.00 14.00)
+fill Text [47.00 119.00 158.00 34.00]
+text "Plugins" (54.00 45.00) Text Token(Strong)
+text "Install…" (572.00 45.00) Text Token(Text)
+text "×" (650.00 45.00) Text Token(Text)
+text "Built in" (54.00 71.00) Text Token(Strong)
+text "Candles" (54.00 101.00) Text Token(Text)
+text "Removed · 4 charts" (126.00 101.00) TextMuted Token(Text)
+outline Border [622.00 84.00 44.00 28.00]
+text "Undo" (632.00 101.00) Text Token(Text)
+text "Removed Candles" (54.00 139.00) Background Token(Text)
+text "Undo" (164.00 139.00) Background Token(Strong)
+text "Installed" (54.00 169.00) Text Token(Strong)
+text "0" (660.00 169.00) TextMuted Token(Text)
+text "1 built in" (54.00 481.00) TextMuted Token(Text)
+text "Restore defaults" (560.00 481.00) Text Token(Text)
+line Text (560.00 482.80)-(656.00 482.80)
+control 8 [562.00 28.00 68.00 28.00]
+control 2 [640.00 28.00 26.00 28.00]
+control 8589934592 [44.00 84.00 62.00 28.00]
+control 4294967296 [622.00 84.00 44.00 28.00]
+control 4 [154.00 122.00 44.00 28.00]
+control 3 [550.00 464.00 116.00 28.00]

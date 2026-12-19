@@ -1,0 +1,38 @@
+fill Surface1 [40.00 14.00 640.00 492.00]
+polyline Border (40.00 14.00) (680.00 14.00) (680.00 506.00) (40.00 506.00) (40.00 14.00)
+text "Plugins" (54.00 45.00) Text Token(Strong)
+text "Install…" (572.00 45.00) Text Token(Text)
+text "×" (650.00 45.00) Text Token(Text)
+text "Built in" (54.00 71.00) Text Token(Strong)
+text "Candles" (54.00 101.00) Text Token(Text)
+text "Series · 4 charts" (126.00 101.00) TextMuted Token(Text)
+text "Required" (542.00 101.00) TextMuted Token(Text)
+outline Border [610.00 84.00 56.00 28.00]
+text "Remove" (620.00 101.00) Text Token(Text)
+outline Border [536.00 89.00 60.00 18.00]
+text "Kraken" (54.00 139.00) Text Token(Text)
+text "Series · 2 charts" (120.00 139.00) TextMuted Token(Text)
+text "Network" (548.00 139.00) TextMuted Token(Text)
+outline Border [610.00 122.00 56.00 28.00]
+text "Remove" (620.00 139.00) Text Token(Text)
+outline Border [542.00 127.00 54.00 18.00]
+text "Connect to these servers, and no others" (72.00 159.00) TextMuted Token(Text)
+text "Keep its own data on this computer" (72.00 171.00) TextMuted Token(Text)
+text "Line" (54.00 201.00) Text Token(Text)
+text "Removed · was not used" (108.00 201.00) TextMuted Token(Text)
+outline Border [604.00 184.00 62.00 28.00]
+text "Restore" (614.00 201.00) Text Token(Text)
+text "Installed" (54.00 231.00) Text Token(Strong)
+text "0" (660.00 231.00) TextMuted Token(Text)
+text "3 built in" (54.00 481.00) TextMuted Token(Text)
+text "Restore defaults" (560.00 481.00) Text Token(Text)
+line Text (560.00 482.80)-(656.00 482.80)
+control 8 [562.00 28.00 68.00 28.00]
+control 2 [640.00 28.00 26.00 28.00]
+control 8589934592 [44.00 84.00 62.00 28.00]
+control 4294967296 [610.00 84.00 56.00 28.00]
+control 8589934593 [44.00 122.00 56.00 28.00]
+control 4294967297 [610.00 122.00 56.00 28.00]
+control 8589934594 [44.00 184.00 44.00 28.00]
+control 4294967298 [604.00 184.00 62.00 28.00]
+control 3 [550.00 464.00 116.00 28.00]

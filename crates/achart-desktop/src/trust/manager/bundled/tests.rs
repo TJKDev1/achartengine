@@ -397,3 +397,48 @@ fn only_enter_confirms_a_one_line_confirmation() {
     );
     assert!(has(&manager, CONFIRM), "the confirmation stays open");
 }
+
+#[test]
+fn a_removed_row_says_removed_and_how_it_was_used() {
+    let mut line = removed(candles(ConfirmLevel::None));
+    line.usage = "was not used".into();
+    let shown = shown(&manager(line));
+    assert!(
+        shown.iter().any(|s| s == "Removed · was not used"),
+        "{shown:?}"
+    );
+    let mut unused = removed(candles(ConfirmLevel::None));
+    unused.usage = String::new();
+    assert!(
+        shown_of_one(unused).iter().any(|s| s == "Removed"),
+        "with no usage, Removed alone"
+    );
+}
+
+fn shown_of_one(row: BundledRow) -> Vec<String> {
+    shown(&manager(row))
+}
+
+#[test]
+fn the_row_being_confirmed_is_highlighted() {
+    let fills = |manager: &PluginManager| -> usize {
+        let screen = manager.draw(&Theme::default(), window(), measure());
+        screen
+            .commands
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    achart_draw::Command::FillRects {
+                        color: achart_draw::Paint::Token(achart_draw::theme::ColorToken::Hover),
+                        ..
+                    }
+                )
+            })
+            .count()
+    };
+    let mut manager = manager(candles(ConfirmLevel::Ask));
+    assert_eq!(fills(&manager), 0, "no row is highlighted at first");
+    let _opened = click(&mut manager, row_control(0));
+    assert_eq!(fills(&manager), 1, "the asking row is");
+}
