@@ -4,7 +4,7 @@
 //! The watchlist shows a table of symbols with the last close and the change from the close
 //! before it. Row `i` shows the bars that arrive on input port `i`, so the app wires a source
 //! for each symbol to its row's port; the setting `ports` says how many ports there are. The
-//! symbols themselves live in the plugin's store, under [`SYMBOLS_KEY`], so they outlast a
+//! symbols themselves live in the plugin's store, under the key `symbols`, so they outlast a
 //! settings edit, which replaces the node, and a restart. A text field above the table adds a
 //! symbol to the end of the list and stores the list again.
 //!
