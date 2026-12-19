@@ -1,0 +1,112 @@
+# 0093: Inspect finds what drew a pixel in a second draw that records parts
+
+- Status: accepted
+- Date: 2026-12-19
+- Issue: #618
+- Amends: [ADR 0060](0060-theme-layers-and-knobs.md) (an inspector reads a token's layer from
+  the theme a chart drew with), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (an
+  inspector finds a setting by its value)
+
+## Context
+
+The app's Inspect (achart-app `docs/SETTINGS.md` §7, VISION §4) points at a pixel and names what
+drew it: the series, the setting that chose its colour or dashes, the theme token behind it and
+the layer that set each. #337 lists it among what ADR 0062 doesn't give.
+
+Draw commands carry tokens (ADR 0039, ADR 0061), and the theme records which layer set each token
+(`Theme::source`, ADR 0060). The settings stack records which layer set each field
+(`Resolved::source` and `setters`, ADR 0062). What's missing is the link from a command to the
+series or chart part that emitted it, and from a command's paint to the setting that named it.
+`achart-view`'s hit-testing (ADR 0033) doesn't give it: it finds rows and drawings from shapes
+the series emit beside their commands, not the commands themselves, and the background, the
+axes, the dividers and the legend emit no shapes.
+
+The chart draws on every pointer move and every frame of a pan, within ADR 0070's 4 ms for 1,000
+rows in view. Inspect runs on a right-click, a few times a session. Whatever it records must
+cost nothing when nobody inspects, and a plugin series must be attributed without trusting it:
+it may draw any token, and it mustn't be able to claim another series' pixels.
+
+## Options
+
+1. **An id on every command.** `Command` gains a field naming its emitter, which the host fills
+   in. Every list carries it, every frontend and the ABI's command codec change, and a candle list
+   of 150 KB (ADR 0065) grows with it on every frame although nobody inspects it.
+2. **A side table on every draw.** The chart keeps, beside each list it draws, which range of
+   commands each part emitted. The commands stay as they are, but each frame allocates and fills
+   the table for nothing.
+3. **A side table filled only by an inspect draw.** The chart draws the frame again when asked to
+   inspect, this time recording which range of top-level commands each part emitted. A normal
+   draw passes no table, so it records nothing and allocates nothing. The series aren't run
+   again: the inspect draw has the same frame, rows and settings, so the chart reuses each
+   series' last list (ADR 0065).
+4. **Series tag their own commands with the setting.** The ABI would let a series say "this
+   command's colour is setting `up_body`". Exact, but every series and the SDK change, and a
+   plugin could name a setting that didn't choose the colour.
+
+## Decision
+
+Option 3, with settings found by value instead of option 4's tags.
+
+**Recording.** `ChartView::inspect` draws the chart as `draw_in_measured` would, in the same
+area and theme, with a table of marks: each mark is the index of the first top-level command a
+part emitted, and the part. The parts are the background, a series (its clipped list), the value
+labels of a pane, the dividers between panes, the time labels and the legend line of a series.
+The marks are pushed only when a table is passed, so `draw` and its variants keep their cost.
+The inspect draw leaves out the crosshair: it follows the pointer, so it lies under every point a
+user right-clicks and would hide what they point at. The inspect draw also moves the view's
+caches on by a frame, as any draw would. While an axis gutter is shrinking, the inspected frame
+can then be a gutter step narrower than the one on screen.
+
+**Attributing a plugin's commands.** The host already wraps each series' list in a clip to its
+pane (ADR 0065), and the chart emits that clip, so its mark names the series whatever the list
+holds. A series can only draw inside its own clip and its own mark, so it can't be taken for
+another series. Commands of a drawing tool (ADR 0038) and of panels (ADR 0063) are left to later
+work; the chart's own parts and its series are what Inspect needs first.
+
+**Finding the command under a point.** `achart_draw::inspect::topmost` walks a list from its last
+command to its first, so the first command that covers the point is the topmost one drawn, and
+goes into each clip with its offset and only where its rectangle holds the point. Each kind
+covers what it paints: a filled rectangle or triangle its inside, a segment or polyline the
+points within half its width (resolved from the theme), a rectangle's outline the band of its
+width inside the edge, and text the box of its advance, ascent and descent from `text::Measure`.
+A stroke also takes a tolerance in pixels, since a one-pixel line is hard to point at, and its
+dashes' gaps count as the line, since a user pointing at a dashed line means it. The walk is
+linear in the list, which holds a bounded number of marks per pixel column (DESIGN §5).
+
+**The token and its layer.** The command's tokens, colour first and then its width, dashes,
+size, font and weight, each resolve to their layer with `Theme::source` on the theme the chart
+drew with: the chart's own layer over the window's over the app's (ADR 0060). A colour the series
+gave as a literal has no token, and Inspect names the setting alone.
+
+**The setting and its layer.** A series reads a colour or dash setting as a string,
+`"{color.candle-up-body}"` or `"#26a69a"`, and turns it into the command's `Paint` or `Dash` with
+`Paint::from_setting` and `Dash::from_setting`. Inspect resolves the series' settings stack and
+names every field whose value reads as the command's paint or dash, in the settings' name order,
+with the layer that set it (`Resolved::source`) and every layer that holds one
+(`Resolved::setters`), as stack targets a form can open on. This needs nothing from the series,
+so a plugin series is attributed as a native one would be. The desktop host keeps settings stacks
+only for plugin kinds today, and the app ships its series as plugins, so a native series' pixels
+name the series and the tokens but no setting until native kinds get stacks. Matching by value
+finds nothing when a series computes a colour, such as a setting's colour at half its alpha, and
+names every field that holds the same value, such as an up body and border both set to `#26a69a`.
+The card then shows each candidate. A solid line names no line-style setting, since most strokes
+are solid whatever a style setting holds, and every `"solid"` field would match. Option 4 can
+follow for series that compute colours, as an addition the SDK writes.
+
+**The host's answer.** The desktop's `Windows::inspect` finds the chart under a window point,
+runs its inspect draw, and returns the chart, the part, the series if a series or its legend drew
+the pixel, the command's tokens with their theme layers, and the matching settings with their
+layers. A point on no command of a chart, such as the line between two charts, returns nothing.
+
+## Consequences
+
+- Drawing costs what it did. A test checks that a normal draw records no marks, and that an
+  inspect draw leaves the next normal draw's list as it was.
+- An inspect costs one chart draw with the series' lists reused, and a linear walk of its list,
+  about the cost of a crosshair move, within ADR 0070's 4 ms.
+- Every part the chart adds to its list needs a mark, or Inspect gives the part before it. The
+  chart's tests inspect each part.
+- Inspect costs nothing while off, which CI's instruction counts of the frame benchmarks
+  (ADR 0070) show on this change. A benchmark of the inspect draw itself is a follow-up issue.
+- Panels, the shell, drawing tools, the lines between a window's charts, settings stacks for
+  native series and keyboard Inspect (Shift+F10 on a focused object) are follow-up issues.

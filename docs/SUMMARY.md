@@ -86,4 +86,5 @@
   - [0077: Settings fields carry aliases and keywords, as commands do](adr/0077-search-terms-for-settings.md)
   - [0078: A toggle command reports its on state to the host](adr/0078-toggle-command-state.md)
   - [0079: Changing a loaded plugin's grants](adr/0079-changing-a-loaded-plugins-grants.md)
+  - [0093: Inspect finds what drew a pixel in a second draw that records parts](adr/0093-inspect-a-pixel.md)
   - [Template](adr/0000-template.md)

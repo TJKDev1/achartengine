@@ -84,6 +84,8 @@ Charts, plugin canvases and the widget library all emit these. Every frontend im
 
 A colour in a command is a `Paint`: a colour, a theme token such as `color.up`, a token raised some steps up the ladder of surfaces, or a step of that ladder, and a line width or font size is a `Length`, pixels or a token such as `width.line`. Text names a `Font`, always a token such as `font.ui`, and a `Weight`, and a line a `Dash`, a pattern or a token such as `dash.series-2` ([ADR 0061](adr/0061-theme-roles-surfaces-fonts-dashes.md)). The host resolves tokens against the theme when it draws, so a plugin's draw list doesn't depend on the theme and a theme change redraws without running a node ([ADR 0039](adr/0039-theme-tokens.md)). The built-in series default to tokens. The host puts a clip around each series' commands, to its pane, and a plugin's own clips intersect it ([ADR 0065](adr/0065-series-plugins.md)).
 
+**Inspect** finds what drew a pixel ([ADR 0093](adr/0093-inspect-a-pixel.md)). `inspect::topmost` walks a draw list from the top and returns the first command that covers a point, into clips with their offsets, counting a stroke's width and a tolerance and text's measured box. A chart records which part emitted which commands, a series' clipped list, its legend line, the background, labels or dividers, only in a second draw it makes when asked to inspect, which leaves out the crosshair that follows the pointer, so normal draws carry no ids and record nothing. The host names the command's tokens with their theme layers and the series' settings whose value reads as its paint or dash, with their settings layers.
+
 The crate's `input` module holds the events going the other way, from a frontend to the host, in the same pixels (§4.5, [ADR 0033](adr/0033-input-events-and-hit-testing.md)).
 
 ### 4.3 Widget library (`achart-ui`)
@@ -368,6 +370,7 @@ Everything the architecture must make possible. → names the role or core featu
 - Panels: watchlist, order book, DOM ladder, positions, trade journal
 - Toolbars, auto-generated settings forms from a plugin's config schema → host (§4.4: the settings schema and `SettingsForm`), widgets in `achart-ui` (ADR 0063)
 - Settings per workspace, window, chart, symbol or timeframe, presets, and shared themes, presets, study sets and setups → settings layers and share files (§4.4, §4.7)
+- Inspect: from a pixel to the series, setting and theme token that drew it, with the layers that set them → an inspect draw of the chart and `inspect::topmost` (§4.2, [ADR 0093](adr/0093-inspect-a-pixel.md))
 - Layouts, workspaces, whole UIs (`shell`, ADR 0064); multiple windows, chart grids
 
 **Output and platform**
