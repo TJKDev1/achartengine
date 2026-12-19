@@ -190,8 +190,15 @@ state.
 The plugin manager's "Built in" rows carry what the app knows about each plugin, including how
 to confirm its removal (`ConfirmLevel`), which the app picks from its own setting and from
 whether it marks the plugin required. `None` removes at once and shows "Removed X" with Undo,
-`Ask` turns the row into a one-line confirmation, and `TypeName` takes Remove only once the user
-typed the plugin's name exactly, in an `achart-ui` text field that keeps its own state between
-draws. The manager asks with `ManagerRequest::RemoveBundled`, `RestoreBundled` (Restore and
-Undo) and `RestoreDefaults`, and the app hands it the new rows with
+`Ask` turns the row into a one-line confirmation on a highlighted band, and `TypeName` opens a
+warning with the effects as a list and takes Remove, filled in `color.danger`, only once the
+user typed the plugin's name exactly, in an `achart-ui` text field that keeps its own state
+between draws. The manager asks with `ManagerRequest::RemoveBundled`, `RestoreBundled` (Restore
+and Undo), `RestoreDefaults` and `Install`, and the app hands it the new rows with
 `PluginManager::set_bundled` once it acted.
+
+A bundled row tags a plugin that may reach the network "Network", and a click on its name lists
+every grant in words under it, so the user can see what a bundled plugin may do. The heading
+carries Install… and ×, and the footer the count of bundled plugins and a Restore defaults link;
+Escape on the list closes it as × does. Pieces `achart-ui` lacks, such as tags and a filled
+danger button, are drawn over the rows by the panel until #724 adds them.

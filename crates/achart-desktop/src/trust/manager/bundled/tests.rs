@@ -5,13 +5,15 @@ use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, Te
 use achart_draw::theme::Theme;
 use achart_view::{ControlId, Target};
 
+use super::super::super::describe::describe;
 use super::super::super::layout::tests::{center_of, measure, texts};
 use super::super::tests::bundled;
 use super::super::{
     BundledRow, BundledState, ConfirmLevel, ManagerRequest, ManagerResponse, PluginManager,
 };
-use super::{CANCEL, CONFIRM, RESTORE_DEFAULTS, UNDO, row_control};
+use super::{CANCEL, CONFIRM, INSTALL, RESTORE_DEFAULTS, UNDO, details_control, row_control};
 use crate::LogicalSize;
+use achart_host::manifest::Permission;
 
 fn window() -> LogicalSize<u32> {
     LogicalSize::new(800, 900)
@@ -105,21 +107,38 @@ fn removing_without_confirm_asks_at_once_and_offers_undo() {
         "Remove asks the app at once"
     );
     manager.set_bundled(vec![removed(candles(ConfirmLevel::None))]);
-    let shown = shown(&manager);
+    let after = shown(&manager);
     assert!(
-        shown.iter().any(|s| s == "Removed Candles"),
-        "toast: {shown:?}"
+        after.iter().any(|s| s == "Removed Candles"),
+        "toast: {after:?}"
     );
-    assert!(
-        shown.iter().any(|s| s == "Restore"),
-        "the row offers Restore"
+    assert_eq!(
+        after.iter().filter(|s| *s == "Undo").count(),
+        2,
+        "the row and the toast offer Undo: {after:?}"
     );
     assert_eq!(
         click(&mut manager, UNDO).request,
         Some(ManagerRequest::RestoreBundled("app.candles".into())),
-        "Undo restores it"
+        "the toast's Undo restores it"
     );
     assert!(!has(&manager, UNDO), "the toast goes with its Undo");
+    assert!(
+        shown(&manager).iter().any(|s| s == "Restore"),
+        "the row offers Restore once Undo is gone"
+    );
+}
+
+#[test]
+fn the_rows_undo_restores_and_ends_the_toast() {
+    let mut manager = manager(candles(ConfirmLevel::None));
+    let _asked = click(&mut manager, row_control(0));
+    manager.set_bundled(vec![removed(candles(ConfirmLevel::None))]);
+    assert_eq!(
+        click(&mut manager, row_control(0)).request,
+        Some(ManagerRequest::RestoreBundled("app.candles".into()))
+    );
+    assert!(!has(&manager, UNDO), "the toast goes too");
 }
 
 #[test]
@@ -156,7 +175,7 @@ fn typing_the_name_exactly_is_the_only_way_to_remove() {
         "Remove Candles?",
         "Bars leave all 4 charts",
         "New charts draw no bars",
-        "Type Candles",
+        "Type",
     ] {
         assert!(warning.iter().any(|s| s == text), "{text:?} in {warning:?}");
     }
@@ -317,5 +336,52 @@ fn the_manager_controls_have_distinct_ids() {
     assert!(
         last_installed.0 < row_control(0).0,
         "a million installed rows stay below the bundled ids"
+    );
+}
+
+#[test]
+fn a_row_tags_network_access_and_its_name_lists_every_grant() {
+    let kraken = BundledRow {
+        name: "Kraken".into(),
+        granted: vec![
+            Permission::Net(vec!["api.kraken.com".into()]),
+            Permission::Storage,
+        ],
+        ..bundled("app.kraken", &[], false)
+    };
+    let mut manager = manager(kraken);
+    let shown_before = shown(&manager);
+    assert!(
+        shown_before.iter().any(|s| s == "Network"),
+        "{shown_before:?}"
+    );
+    assert!(
+        !shown_before.iter().any(|s| s == "Required"),
+        "only a required row says so"
+    );
+    let grant = describe(&Permission::Storage).summary;
+    assert!(!shown_before.contains(&grant), "grants start hidden");
+    let _shown = click(&mut manager, details_control(0));
+    assert!(
+        shown(&manager).contains(&grant),
+        "a click on the name lists them"
+    );
+    let _hidden = click(&mut manager, details_control(0));
+    assert!(
+        !shown(&manager).contains(&grant),
+        "a second click hides them"
+    );
+}
+
+#[test]
+fn the_heading_asks_to_install_and_the_cross_closes() {
+    let mut manager = manager(candles(ConfirmLevel::None));
+    assert_eq!(
+        click(&mut manager, INSTALL).request,
+        Some(ManagerRequest::Install)
+    );
+    assert_eq!(
+        click(&mut manager, super::super::CLOSE).request,
+        Some(ManagerRequest::Close)
     );
 }
