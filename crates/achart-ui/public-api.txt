@@ -46,6 +46,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::ButtonIcon
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::ButtonIcon
 pub enum achart_ui::ButtonKind
 pub achart_ui::ButtonKind::Destructive
+pub achart_ui::ButtonKind::On
 pub achart_ui::ButtonKind::Primary
 pub achart_ui::ButtonKind::Quiet
 pub achart_ui::ButtonKind::Secondary

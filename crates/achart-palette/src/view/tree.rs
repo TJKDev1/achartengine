@@ -370,7 +370,12 @@ fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
             // The pin alone, as in the mock; a screen reader reads the label.
             label: Cow::Owned(format!("{verb} {}", tab.name)),
             icon: ButtonIcon::Only(Icon::PIN),
-            kind: ButtonKind::Quiet,
+            // A pinned source's pin is drawn on, as a selected option; an unpinned one plain.
+            kind: if tab.pinned {
+                ButtonKind::On
+            } else {
+                ButtonKind::Quiet
+            },
             on_press: Some(UiMessage::TogglePin),
         }));
     }

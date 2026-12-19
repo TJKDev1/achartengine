@@ -272,6 +272,26 @@ fn a_destructive_button_fills_under_the_pointer_and_keeps_its_outline() {
 }
 
 #[test]
+fn a_button_that_is_on_looks_like_a_selected_option() {
+    let buttons = || {
+        Widget::column(vec![
+            button(1, ButtonKind::On, true),
+            button(2, ButtonKind::On, false),
+        ])
+    };
+    let expected = lines(
+        r#"
+        |fill SelectedOption 0,0 28x20
+        |outline SelectedOptionEdge/ThinLineWidth 0,0 28x20
+        |text "Go" 8,13 12px SelectedOptionText/Text
+        |outline TextFaint/ThinLineWidth 0,28 28x20
+        |text "Go" 8,41 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(looks(buttons, &[]), expected);
+}
+
+#[test]
 fn a_wide_button_centres_its_label() {
     let mut panel = fixed(|| Widget::column(vec![button(1, ButtonKind::Secondary, true)]));
     panel.area.width = 10.0;

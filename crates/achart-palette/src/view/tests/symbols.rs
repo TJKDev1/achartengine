@@ -596,3 +596,46 @@ fn a_tab_the_host_drops_goes_back_to_pinned() {
         "the Pinned tab's rows: the current source, and Binance, which has no tab now"
     );
 }
+
+#[test]
+fn a_pinned_sources_pin_is_drawn_on_and_an_unpinned_ones_plain() {
+    let (entries, tabs) = tabbed_sources();
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &tabs,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    // Each look: the selected-option fills drawn (the shown tab's, plus the pin's when on) and
+    // whether a screen reader hears the pin as checked.
+    let look = |palette: &mut Palette, name: &str| {
+        let frame = palette.draw(placement(), &draw);
+        let fills = super::count_token_fills(
+            &frame.commands,
+            achart_draw::theme::ColorToken::SelectedOption,
+        );
+        let checked = frame
+            .semantic
+            .as_ref()
+            .and_then(|root| find_exact(root, name))
+            .map(|pin| pin.states.checked);
+        (fills, checked)
+    };
+    // Binance's tab: it's pinned.
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    let pinned = look(&mut palette, "Unpin binance");
+    // Kraken's tab: it isn't.
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
+    let unpinned = look(&mut palette, "Pin kraken");
+    assert_eq!(pinned, (2, Some(true)), "the tab and the pin, which is on");
+    assert_eq!(
+        unpinned,
+        (1, Some(false)),
+        "the tab alone; the pin is plain"
+    );
+}
