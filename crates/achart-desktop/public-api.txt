@@ -112,6 +112,27 @@ impl core::marker::Unpin for achart_desktop::BoundBy
 impl core::marker::UnsafeUnpin for achart_desktop::BoundBy
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BoundBy
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BoundBy
+pub enum achart_desktop::BundledState
+pub achart_desktop::BundledState::Loaded
+pub achart_desktop::BundledState::Removed
+impl core::clone::Clone for achart_desktop::BundledState
+pub fn achart_desktop::BundledState::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::BundledState
+impl core::cmp::PartialEq for achart_desktop::BundledState
+pub fn achart_desktop::BundledState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::BundledState
+pub fn achart_desktop::BundledState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::BundledState
+impl core::marker::StructuralPartialEq for achart_desktop::BundledState
+impl core::marker::Forget for achart_desktop::BundledState
+impl core::marker::Freeze for achart_desktop::BundledState
+impl core::marker::Move for achart_desktop::BundledState
+impl core::marker::Send for achart_desktop::BundledState
+impl core::marker::Sync for achart_desktop::BundledState
+impl core::marker::Unpin for achart_desktop::BundledState
+impl core::marker::UnsafeUnpin for achart_desktop::BundledState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BundledState
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BundledState
 pub enum achart_desktop::CatalogRestart
 pub achart_desktop::CatalogRestart::Failed(achart_core::graph::NodeError)
 pub achart_desktop::CatalogRestart::NotOpen
@@ -205,6 +226,28 @@ impl core::marker::Unpin for achart_desktop::CommandRun
 impl core::marker::UnsafeUnpin for achart_desktop::CommandRun
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::CommandRun
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::CommandRun
+pub enum achart_desktop::ConfirmLevel
+pub achart_desktop::ConfirmLevel::Ask
+pub achart_desktop::ConfirmLevel::None
+pub achart_desktop::ConfirmLevel::TypeName
+impl core::clone::Clone for achart_desktop::ConfirmLevel
+pub fn achart_desktop::ConfirmLevel::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ConfirmLevel
+impl core::cmp::PartialEq for achart_desktop::ConfirmLevel
+pub fn achart_desktop::ConfirmLevel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ConfirmLevel
+pub fn achart_desktop::ConfirmLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::ConfirmLevel
+impl core::marker::StructuralPartialEq for achart_desktop::ConfirmLevel
+impl core::marker::Forget for achart_desktop::ConfirmLevel
+impl core::marker::Freeze for achart_desktop::ConfirmLevel
+impl core::marker::Move for achart_desktop::ConfirmLevel
+impl core::marker::Send for achart_desktop::ConfirmLevel
+impl core::marker::Sync for achart_desktop::ConfirmLevel
+impl core::marker::Unpin for achart_desktop::ConfirmLevel
+impl core::marker::UnsafeUnpin for achart_desktop::ConfirmLevel
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ConfirmLevel
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ConfirmLevel
 pub enum achart_desktop::ConfirmStyle
 pub achart_desktop::ConfirmStyle::Destructive
 pub achart_desktop::ConfirmStyle::Normal
@@ -699,6 +742,9 @@ pub enum achart_desktop::ManagerRequest
 pub achart_desktop::ManagerRequest::Close
 pub achart_desktop::ManagerRequest::Remove(alloc::string::String)
 pub achart_desktop::ManagerRequest::RemoveAnyway(alloc::string::String)
+pub achart_desktop::ManagerRequest::RemoveBundled(alloc::string::String)
+pub achart_desktop::ManagerRequest::RestoreBundled(alloc::string::String)
+pub achart_desktop::ManagerRequest::RestoreDefaults
 pub achart_desktop::ManagerRequest::Review(alloc::string::String)
 impl core::clone::Clone for achart_desktop::ManagerRequest
 pub fn achart_desktop::ManagerRequest::clone(&self) -> Self
@@ -2026,9 +2072,15 @@ impl core::marker::UnsafeUnpin for achart_desktop::Binding
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Binding
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Binding
 pub struct achart_desktop::BundledRow
+pub achart_desktop::BundledRow::confirm: achart_desktop::ConfirmLevel
+pub achart_desktop::BundledRow::effects: alloc::vec::Vec<alloc::string::String>
 pub achart_desktop::BundledRow::granted: alloc::vec::Vec<achart_desktop::PermissionText>
 pub achart_desktop::BundledRow::id: alloc::string::String
+pub achart_desktop::BundledRow::kind: alloc::string::String
+pub achart_desktop::BundledRow::name: alloc::string::String
 pub achart_desktop::BundledRow::required: bool
+pub achart_desktop::BundledRow::state: achart_desktop::BundledState
+pub achart_desktop::BundledRow::usage: alloc::string::String
 pub achart_desktop::BundledRow::version: alloc::string::String
 impl core::clone::Clone for achart_desktop::BundledRow
 pub fn achart_desktop::BundledRow::clone(&self) -> Self
@@ -3918,8 +3970,11 @@ pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dp
 pub fn achart_desktop::PluginManager::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
 pub fn achart_desktop::PluginManager::new(&[achart_desktop::Listed]) -> Self
 pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRow]
+pub fn achart_desktop::PluginManager::set_bundled(&mut self, alloc::vec::Vec<achart_desktop::BundledRow>)
+pub fn achart_desktop::PluginManager::set_installed(&mut self, &[achart_desktop::Listed])
 pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PluginManager::stage(&self) -> &achart_desktop::ManagerStage
+pub fn achart_desktop::PluginManager::text(&mut self, &achart_draw::input::TextEvent, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::ManagerResponse
 pub fn achart_desktop::PluginManager::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
 pub fn achart_desktop::PluginManager::with_bundled(self, alloc::vec::Vec<achart_desktop::BundledRow>) -> Self
 pub fn achart_desktop::PluginManager::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
@@ -3931,14 +3986,14 @@ impl core::fmt::Debug for achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for achart_desktop::PluginManager
 impl core::marker::Forget for achart_desktop::PluginManager
-impl core::marker::Freeze for achart_desktop::PluginManager
+impl !core::marker::Freeze for achart_desktop::PluginManager
 impl core::marker::Move for achart_desktop::PluginManager
 impl core::marker::Send for achart_desktop::PluginManager
-impl core::marker::Sync for achart_desktop::PluginManager
+impl !core::marker::Sync for achart_desktop::PluginManager
 impl core::marker::Unpin for achart_desktop::PluginManager
 impl core::marker::UnsafeUnpin for achart_desktop::PluginManager
-impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginManager
-impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginManager
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginManager
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginManager
 pub struct achart_desktop::Preferences
 impl achart_desktop::Preferences
 pub const achart_desktop::Preferences::MAX_BYTES: u64

@@ -186,3 +186,12 @@ Plugins button beside Shells, which reports `ShellEffect::PluginManager`. The ba
 shortcuts of its own, so the app's plugins chord (⇧⌘X) still reaches the app's keymap with the
 shell stopped. Swapping the shell back in with `Host::swap_shell` starts it with its saved
 state.
+
+The plugin manager's "Built in" rows carry what the app knows about each plugin, including how
+to confirm its removal (`ConfirmLevel`), which the app picks from its own setting and from
+whether it marks the plugin required. `None` removes at once and shows "Removed X" with Undo,
+`Ask` turns the row into a one-line confirmation, and `TypeName` takes Remove only once the user
+typed the plugin's name exactly, in an `achart-ui` text field that keeps its own state between
+draws. The manager asks with `ManagerRequest::RemoveBundled`, `RestoreBundled` (Restore and
+Undo) and `RestoreDefaults`, and the app hands it the new rows with
+`PluginManager::set_bundled` once it acted.

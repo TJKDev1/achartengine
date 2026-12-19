@@ -80,7 +80,7 @@ pub(crate) enum ButtonKind {
 pub(crate) type ButtonSpec<'a> = (ControlId, &'a str, ButtonKind);
 
 /// A widget tree of the trust screens, whose controls send the id they stand for.
-type Tree = Widget<'static, ControlId>;
+pub(crate) type Tree = Widget<'static, ControlId>;
 
 /// A row laid out at the column's left edge: what draws it, its controls, and its size.
 #[derive(Debug)]
@@ -158,6 +158,8 @@ pub(crate) struct Panel<'t> {
     next: f32,
     /// Whether toggles and buttons take clicks. Disabled ones are drawn faint and can't be hit.
     enabled: bool,
+    /// Whether the row being laid out has the keyboard, for [`focused_row`](Self::focused_row).
+    focused: bool,
 }
 
 impl<'t> Panel<'t> {
@@ -190,6 +192,7 @@ impl<'t> Panel<'t> {
             rows: Vec::new(),
             next: 0.0,
             enabled: true,
+            focused: false,
         }
     }
 
@@ -260,6 +263,38 @@ impl<'t> Panel<'t> {
     pub(crate) fn buttons(&mut self, buttons: &[ButtonSpec<'_>]) {
         let (tree, ids) = button_row(buttons, self.enabled);
         self.row_with(&tree, 0.0, &ids);
+    }
+
+    /// Adds a row of `tree` at the column's left edge. `ids` are its controls in key order
+    /// (`key_of(1)`, `key_of(2)` and on).
+    pub(crate) fn custom_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        self.row_with(tree, 0.0, ids);
+    }
+
+    /// Adds a row of `tree` as [`custom_row`](Self::custom_row) does, laid out with `ui` and with
+    /// the keyboard, so a text field in it shows its caret and what `ui` keeps of it.
+    pub(crate) fn focused_row(&mut self, ui: Ui, tree: &Tree, ids: &[ControlId]) {
+        let own = std::mem::replace(&mut self.ui, ui);
+        self.focused = true;
+        self.row_with(tree, 0.0, ids);
+        self.focused = false;
+        self.ui = own;
+    }
+
+    /// The area [`focused_row`](Self::focused_row) lays a row out in. Routing input to the row's
+    /// widgets needs the same one.
+    pub(crate) fn focused_row_area(&self) -> Area {
+        let ring = self.lengths.length(LengthToken::FocusWidth);
+        Area {
+            width: self.width + 2.0 * ring,
+            height: 0.0,
+            focused: true,
+        }
+    }
+
+    /// The theme's lengths the rows are laid out with.
+    pub(crate) fn lengths(&self) -> &Lengths {
+        &self.lengths
     }
 
     /// A small gap between groups of rows.
@@ -558,7 +593,7 @@ impl<'t> Panel<'t> {
         let area = Area {
             width: width + 2.0 * ring,
             height: 0.0,
-            focused: false,
+            focused: self.focused,
         };
         let frame = self.ui.view(tree, area, &self.lengths, self.measure);
         let root = frame
@@ -671,7 +706,7 @@ fn row(gap: Gap, children: Vec<Tree>) -> Tree {
 
 /// The key of a row's `n`th control. A row's tree is laid out on its own, so the keys only
 /// tell its own controls apart.
-fn key_of(n: u64) -> Key {
+pub(crate) fn key_of(n: u64) -> Key {
     Key::named("trust").child(n)
 }
 
