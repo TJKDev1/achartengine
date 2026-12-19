@@ -19,6 +19,8 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
+pub(crate) use loading::Loads;
+pub use loading::PluginLoaded;
 pub use series::decode_settings;
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
@@ -129,6 +131,38 @@ pub struct Host {
     dev_inbox: Option<Arc<Inbox>>,
     /// What the channel's connections ring for the event loop to answer their requests.
     dev_wake: Wake,
+    /// The plugins [`begin_load`](Self::begin_load) is compiling on worker threads (#519).
+    pub(crate) loads: Loads,
+}
+
+/// What a load reads from a plugin's module before compiling it: its manifest, the role its
+/// nodes take, and its settings schema, services and commands.
+struct ReadPlugin {
+    manifest: Manifest,
+    role: Role,
+    schema: Option<SettingsSchema>,
+    services: Services,
+    commands: Commands,
+}
+
+impl ReadPlugin {
+    /// Reads the plugin in `wasm`. Reading its sections takes far less than compiling it, so
+    /// a load does it on the event loop and reports a bad manifest at once.
+    fn from_wasm(wasm: &[u8]) -> Result<Self, DesktopError> {
+        let manifest = read_manifest(wasm)?;
+        // A panel is a node that also draws, so the panel role comes first.
+        let role = [Role::Panel, Role::Compute, Role::Sink, Role::Shell]
+            .into_iter()
+            .find(|role| manifest.roles.contains(role))
+            .ok_or_else(|| DesktopError::NotANode(manifest.id.clone()))?;
+        Ok(Self {
+            schema: read_settings_schema(wasm)?,
+            services: read_services(wasm)?,
+            commands: read_commands(wasm)?,
+            manifest,
+            role,
+        })
+    }
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -214,6 +248,7 @@ impl Host {
             app_command_states: BTreeMap::new(),
             dev_inbox: None,
             dev_wake: Wake::default(),
+            loads: Loads::default(),
         }
     }
 
@@ -249,27 +284,52 @@ impl Host {
     ///
     /// [`DesktopError::Plugin`] if the manifest, settings schema, services or commands don't
     /// read or wasmtime can't compile the module, [`DesktopError::NotANode`] if the plugin has
-    /// none of the compute, sink, panel and shell roles, and [`DesktopError::AlreadyLoaded`] if
-    /// a plugin with its id is loaded. A plugin that is only a shell has no nodes: the app starts
-    /// it with [`start_shell`](Self::start_shell).
+    /// none of the compute, sink, panel and shell roles, [`DesktopError::AlreadyLoaded`] if
+    /// a plugin with its id is loaded, and [`DesktopError::Compiling`] if
+    /// [`begin_load`](Self::begin_load) is compiling one with its id. A plugin that is only a
+    /// shell has no nodes: the app starts it with [`start_shell`](Self::start_shell).
+    ///
+    /// Compiling a plugin the module cache doesn't hold stalls every window while the event loop
+    /// waits: 404 ms for the SMA plugin (ADR 0071). An app that loads a plugin
+    /// while its windows are open, such as after an install, calls
+    /// [`begin_load`](Self::begin_load) instead.
     pub fn load_plugin(
         &mut self,
         wasm: &[u8],
         approved: &[Permission],
     ) -> Result<String, DesktopError> {
-        let manifest = read_manifest(wasm)?;
-        // A panel is a node that also draws, so the panel role comes first.
-        let role = [Role::Panel, Role::Compute, Role::Sink, Role::Shell]
-            .into_iter()
-            .find(|role| manifest.roles.contains(role))
-            .ok_or_else(|| DesktopError::NotANode(manifest.id.clone()))?;
-        if self.plugins.contains_key(&manifest.id) {
-            return Err(DesktopError::AlreadyLoaded(manifest.id));
-        }
-        let schema = read_settings_schema(wasm)?;
-        let services = read_services(wasm)?;
-        let commands = read_commands(wasm)?;
+        let read = ReadPlugin::from_wasm(wasm)?;
+        self.refuse_taken_id(&read.manifest.id)?;
         let module = self.runtime.load(wasm)?;
+        Ok(self.install_plugin(read, module, approved.to_vec()))
+    }
+
+    /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
+    fn refuse_taken_id(&self, id: &str) -> Result<(), DesktopError> {
+        if self.plugins.contains_key(id) {
+            return Err(DesktopError::AlreadyLoaded(id.to_owned()));
+        }
+        if self.loads.is_compiling(id) {
+            return Err(DesktopError::Compiling(id.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Puts the plugin `read` describes, compiled to `module`, among the loaded ones, with its
+    /// services and commands on the bus, and returns its id.
+    fn install_plugin(
+        &mut self,
+        read: ReadPlugin,
+        module: <WasmtimeRuntime as Runtime>::Module,
+        approved: Vec<Permission>,
+    ) -> String {
+        let ReadPlugin {
+            manifest,
+            role,
+            schema,
+            services,
+            commands,
+        } = read;
         // What's unmet is the app's to ask about, once it has loaded every plugin.
         let _unmet = self.bus.install_services(&manifest.id, services.clone());
         self.bus.install_commands(&manifest.id, commands.clone());
@@ -283,10 +343,10 @@ impl Host {
                 schema,
                 services,
                 commands,
-                approved: approved.to_vec(),
+                approved,
             },
         );
-        Ok(id)
+        id
     }
 
     /// Starts a node of the loaded plugin `plugin` with `settings`, adds it to the graph
@@ -487,6 +547,7 @@ impl Host {
             app_command_states: BTreeMap::new(),
             dev_inbox: None,
             dev_wake: Wake::default(),
+            loads: Loads::default(),
         }
     }
 
@@ -547,6 +608,7 @@ mod approval;
 mod catalog;
 mod dev_channel;
 pub(crate) mod factory;
+pub(crate) mod loading;
 mod panel;
 mod series;
 mod settings_stack;

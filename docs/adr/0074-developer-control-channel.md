@@ -440,7 +440,8 @@ copy. Three take longer and are kept off the frame where they can be:
 
 - `plugins.load` and `plugins.reload` compile the module on a worker thread, as ADR 0071's
   `module_compiler` does, and the loop only swaps the nodes once it is ready. `Host::load_plugin`
-  compiles on the loop today, 404 ms for the SMA plugin (ADR 0071); #519 moves it.
+  compiles on the loop, 404 ms for the SMA plugin (ADR 0071), so the channel uses
+  `Host::begin_load` (#519, see the amendment below).
 - `graph.hash` hashes every output it names on the loop, which takes time in proportion to their
   rows. For the large workspace of ADR 0070 it must fit one 8 ms frame, or it moves to a copy
   hashed on a worker.
@@ -499,6 +500,56 @@ since a node reads its invocations in its next update rather than in a call the 
 
 The desktop host's `Keymap::press`, `run_command`, `shell_command` and a shell's Run command pass
 `User`. The channel's `commands.run` (#516) passes `DeveloperTool`.
+
+## Amendment: loads that compile off the event loop (#519)
+
+`Host::load_plugin` reads a plugin's sections, compiles its module and puts it among the loaded
+plugins in one call on the event loop. A large plugin the module cache doesn't hold stalls every
+window for the compile, and a `plugins.load` from the channel, an install in the window or #261's
+watcher would each do it while the user works.
+
+**The split.** `Host::begin_load(wasm, approved)` does on the loop what is cheap and can be
+refused at once: it reads the manifest, settings schema, services and commands, picks the role,
+and refuses an id that is loaded (`AlreadyLoaded`) or compiling (`Compiling`). It then hands the
+bytes to a worker thread, which compiles them through the runtime's `ModuleCompiler`, or takes
+them from the module cache, sends the module back over a channel and rings a `Wake`, as the
+network's workers and the file dialogs do. The event loop wakes with its own event, calls
+`Host::finish_loads`, which puts each plugin among the loaded ones as `load_plugin` does, and
+passes each result to `App::plugin_loaded` (and `MultiWindowApp::plugin_loaded`), after which the
+bus delivers. The loop's share of a load is reading the sections, which steps over the code
+section without decoding it, and inserting the plugin into two maps and the bus; Cranelift's
+404 ms for the SMA plugin runs on the worker.
+
+**While it compiles.** The plugin isn't loaded: its manifest, grants and nodes aren't there, and
+`add_node` refuses it. `Host::is_compiling` says it is compiling, which the channel's
+`plugins.list` reports as the plugin's state. A second load of the same id, through either call,
+fails with `DesktopError::Compiling`, which the channel answers as `busy`.
+
+**Cancelling.** `Host::cancel_load`, or `Host::unload_plugin` on a plugin that is compiling,
+forgets the load. Cranelift can't be stopped, so the worker runs to the end; the module it sends
+carries the load's number, and `finish_loads` drops a module whose load was cancelled or begun
+again. Dropping the host drops the channel's receiver, so a worker that ends after the app closes
+sends into nothing. The module cache keeps what a cancelled load compiled, so loading the plugin
+again doesn't compile it again.
+
+**Errors.** A module that doesn't compile comes back as `DesktopError::Plugin` in
+`PluginLoaded::result`, and the host is as it was before the load began. No other load can take the id while the module compiles, since both calls refuse
+it with `Compiling`.
+
+**Order and determinism.** The journal doesn't record a load, because a load isn't a graph edit.
+Modules arrive in the order the workers finish, and `finish_loads` installs them between steps,
+so a step sees a plugin either loaded or not.
+
+**The synchronous call stays.** `load_plugin` keeps compiling on the caller's thread: a launch
+loads its plugins before the first frame, from the cache after the first launch (ADR 0071), and
+the tests and simple apps load before any window opens. The two share their code, and refuse each
+other's id while a load compiles.
+
+**Reloads.** `begin_load` refuses an id that is loaded, so it starts no reload itself. #261 adds
+the reload on the same machinery: it begins a compile of the new module for a loaded id, keeps
+the old module running while the worker compiles, and swaps the nodes (ADR 0034) when the new
+module arrives. A module that doesn't compile then leaves the old one running, and its error
+reaches the app as a load's does.
 
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

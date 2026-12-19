@@ -73,16 +73,25 @@ impl Host {
     ///
     /// The plugin's store on disk (both node and catalog storage) is left untouched.
     ///
+    /// A plugin that [`begin_load`](Self::begin_load) is still compiling isn't loaded yet:
+    /// unloading it cancels the load, as [`cancel_load`](Self::cancel_load) does, and returns
+    /// an empty [`Unloaded`].
+    ///
     /// # Errors
     ///
     /// Leaves the host unchanged on any error:
-    /// - [`UnloadError::NotLoaded`] if no plugin with id `id` is loaded (native series are not
-    ///   plugins),
+    /// - [`UnloadError::NotLoaded`] if no plugin with id `id` is loaded or compiling (native
+    ///   series are not plugins),
     /// - [`UnloadError::RunningShell`] if `id` is the active shell (running or failed),
     /// - [`UnloadError::Needed`] if any loaded plugin needs a service only `id` provides,
     /// - [`UnloadError::InRepair`] if a [repair](achart_core::Graph::begin_repair) is open on
     ///   the graph.
     pub fn unload_plugin(&mut self, id: &str) -> Result<Unloaded, UnloadError> {
+        // A plugin with node and series roles may be a loaded series plugin while its node
+        // load compiles; the series plugin then unloads below.
+        if self.cancel_load(id) && !self.series_kinds.contains_key(id) {
+            return Ok(Unloaded::default());
+        }
         let (has_plugin, has_series_plugin, rerouted) = self.check_unloadable(id)?;
 
         let nodes: Vec<NodeId> = if has_plugin {

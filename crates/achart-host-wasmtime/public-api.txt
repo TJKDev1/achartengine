@@ -23,6 +23,7 @@ pub struct achart_host_wasmtime::ModuleCompiler
 impl achart_host_wasmtime::ModuleCompiler
 pub fn achart_host_wasmtime::ModuleCompiler::compile_ahead(&self, &[u8]) -> core::result::Result<(), achart_host::runtime::PluginError>
 pub fn achart_host_wasmtime::ModuleCompiler::compile_count(&self) -> u64
+pub fn achart_host_wasmtime::ModuleCompiler::load(&self, &[u8]) -> core::result::Result<wasmtime::runtime::module::Module, achart_host::runtime::PluginError>
 impl core::clone::Clone for achart_host_wasmtime::ModuleCompiler
 pub fn achart_host_wasmtime::ModuleCompiler::clone(&self) -> Self
 impl core::fmt::Debug for achart_host_wasmtime::ModuleCompiler

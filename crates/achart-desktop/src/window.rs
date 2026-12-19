@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttrib
 
 use crate::DesktopError;
 use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
-use crate::host::Host;
+use crate::host::{Host, PluginLoaded};
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use frame::{Seen, next_frame, still_settling, with_frame};
@@ -141,6 +141,22 @@ pub trait App {
         _host: &mut Host,
         _id: DialogId,
         _answer: ShareAnswer,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// A load the app began with [`Host::begin_load`] ended. On success the plugin is loaded and
+    /// the app can add its nodes. On failure `loaded.result` holds why, such as the compile
+    /// error, for the app to tell the user. Returns whether the window should draw again. The default ignores it and
+    /// returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn plugin_loaded(
+        &mut self,
+        _host: &mut Host,
+        _loaded: PluginLoaded,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -384,6 +400,21 @@ pub trait MultiWindowApp {
         _host: &mut Host,
         _id: DialogId,
         _answer: ShareAnswer,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// A load that the app began with [`Host::begin_load`] ended, as [`App::plugin_loaded`]
+    /// says. Returns whether the windows should draw again. After it the bus delivers, as after
+    /// [`input`](Self::input).
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn plugin_loaded(
+        &mut self,
+        _host: &mut Host,
+        _loaded: PluginLoaded,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -635,6 +666,7 @@ pub fn run_windows(
     let proxy = event_loop.create_proxy();
     let dialog_proxy = proxy.clone();
     let channel_proxy = proxy.clone();
+    let load_proxy = proxy.clone();
     runner.host.network_wake().set(move || {
         // Once the loop has ended there's nothing to wake.
         let _ended = proxy.send_event(Woke::Network);
@@ -648,6 +680,9 @@ pub fn run_windows(
     // A request that came before the wake was set rang nothing, and its pending wake would
     // swallow every later ring, so it's answered now.
     runner.host.serve_dev_channel();
+    runner.host.loads.wake().set(move || {
+        let _ended = load_proxy.send_event(Woke::PluginCompiled);
+    });
     event_loop.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
 }
@@ -662,6 +697,8 @@ enum Woke {
     FileDialog,
     /// The developer channel has requests for the loop to answer, or it closed (ADR 0074).
     DevChannel,
+    /// A plugin that [`Host::begin_load`] compiles on a worker is ready to load (#519).
+    PluginCompiled,
 }
 
 /// Whether a step runs the app's `before_step`, which wakes its sources.
@@ -1128,6 +1165,14 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         answer: ShareAnswer,
     ) -> Result<bool, DesktopError> {
         self.app.share_chosen(host, id, answer)
+    }
+
+    fn plugin_loaded(
+        &mut self,
+        host: &mut Host,
+        loaded: PluginLoaded,
+    ) -> Result<bool, DesktopError> {
+        self.app.plugin_loaded(host, loaded)
     }
 
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
@@ -1756,6 +1801,13 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
+    fn finish_plugin_loads(&mut self) -> Result<(), DesktopError> {
+        if deliver_plugin_loads(&mut self.app, &mut self.host)? {
+            self.redraw_all();
+        }
+        Ok(())
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, failure: DesktopError) {
         if self.failure.is_none() {
             self.failure = Some(failure);
@@ -1787,12 +1839,21 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
                     self.fail(event_loop, failure);
                 }
             }
+            Woke::PluginCompiled => {
+                let loaded = self.finish_plugin_loads();
+                if let Err(failure) = loaded.and_then(|()| self.sync_windows(event_loop)) {
+                    self.fail(event_loop, failure);
+                }
+            }
         }
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.started = true;
-        if let Err(failure) = self.sync_windows(event_loop) {
+        // A module that arrived before the loop set its wake rang nothing, and its wake stays
+        // pending until a finish clears it, so the loop finishes such loads here.
+        let loaded = self.finish_plugin_loads();
+        if let Err(failure) = loaded.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
     }
@@ -1850,6 +1911,25 @@ fn deliver_file_answers<A: MultiWindowApp, P>(
         DialogAnswer::Folder(answer) => app.folder_chosen(host, id, answer)?,
         DialogAnswer::Share(answer) => app.share_chosen(host, id, answer)?,
     };
+    host.deliver();
+    redraw |= app.delivered(host)?;
+    Ok(redraw)
+}
+
+/// Loads the plugins whose modules arrived on `host`, gives `app` how each load ended, lets
+/// the bus deliver, and returns whether the windows should draw again.
+fn deliver_plugin_loads<A: MultiWindowApp>(
+    app: &mut A,
+    host: &mut Host,
+) -> Result<bool, DesktopError> {
+    let finished = host.finish_loads();
+    if finished.is_empty() {
+        return Ok(false);
+    }
+    let mut redraw = false;
+    for loaded in finished {
+        redraw |= app.plugin_loaded(host, loaded)?;
+    }
     host.deliver();
     redraw |= app.delivered(host)?;
     Ok(redraw)

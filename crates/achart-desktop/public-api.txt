@@ -244,6 +244,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DefaultsError
 pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::Chart(achart_chart::ChartError)
+pub achart_desktop::DesktopError::Compiling(alloc::string::String)
 pub achart_desktop::DesktopError::EventLoop(winit::error::EventLoopError)
 pub achart_desktop::DesktopError::Exit
 pub achart_desktop::DesktopError::Exit::failure: alloc::boxed::Box<achart_desktop::DesktopError>
@@ -2465,6 +2466,11 @@ pub fn achart_desktop::Host::answer_share_dialog(&mut self, achart_desktop::Dial
 pub fn achart_desktop::Host::choose_share(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::ShareRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
 pub fn achart_desktop::Host::take_share_dialog(&mut self) -> core::option::Option<achart_desktop::ShareDialog>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::begin_load(&mut self, alloc::vec::Vec<u8>, alloc::vec::Vec<achart_abi::manifest::Permission>) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::cancel_load(&mut self, &str) -> bool
+pub fn achart_desktop::Host::finish_loads(&mut self) -> alloc::vec::Vec<achart_desktop::PluginLoaded>
+pub fn achart_desktop::Host::is_compiling(&self, &str) -> bool
+impl achart_desktop::Host
 pub fn achart_desktop::Host::catalog_refused_permissions(&self, &str) -> alloc::vec::Vec<achart_abi::manifest::Permission>
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
@@ -3420,6 +3426,20 @@ impl<'a> core::marker::Unpin for achart_desktop::PluginForm<'a>
 impl<'a> core::marker::UnsafeUnpin for achart_desktop::PluginForm<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginForm<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginForm<'a>
+pub struct achart_desktop::PluginLoaded
+pub achart_desktop::PluginLoaded::plugin: alloc::string::String
+pub achart_desktop::PluginLoaded::result: core::result::Result<(), achart_desktop::DesktopError>
+impl core::fmt::Debug for achart_desktop::PluginLoaded
+pub fn achart_desktop::PluginLoaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PluginLoaded
+impl core::marker::Freeze for achart_desktop::PluginLoaded
+impl core::marker::Move for achart_desktop::PluginLoaded
+impl core::marker::Send for achart_desktop::PluginLoaded
+impl core::marker::Sync for achart_desktop::PluginLoaded
+impl core::marker::Unpin for achart_desktop::PluginLoaded
+impl core::marker::UnsafeUnpin for achart_desktop::PluginLoaded
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginLoaded
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginLoaded
 pub struct achart_desktop::PluginManager
 impl achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::bundled(&self) -> &[achart_desktop::BundledRow]
@@ -4260,6 +4280,7 @@ pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &ach
 pub fn achart_desktop::App::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::is_open(&self) -> bool
+pub fn achart_desktop::App::plugin_loaded(&mut self, &mut achart_desktop::Host, achart_desktop::PluginLoaded) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::share_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::ShareAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
@@ -4278,6 +4299,7 @@ pub fn achart_desktop::MultiWindowApp::folder_chosen(&mut self, &mut achart_desk
 pub fn achart_desktop::MultiWindowApp::frame(&self, achart_desktop::WindowKey) -> achart_workspace::WindowFrame
 pub fn achart_desktop::MultiWindowApp::frame_changed(&mut self, achart_desktop::WindowKey, achart_workspace::WindowFrame)
 pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::plugin_loaded(&mut self, &mut achart_desktop::Host, achart_desktop::PluginLoaded) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::share_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::ShareAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
