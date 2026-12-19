@@ -968,6 +968,26 @@ impl core::marker::Unpin for achart_desktop::Replaces
 impl core::marker::UnsafeUnpin for achart_desktop::Replaces
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Replaces
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Replaces
+pub enum achart_desktop::Requester
+pub achart_desktop::Requester::DeveloperTool(achart_desktop::ToolName)
+pub achart_desktop::Requester::User
+impl core::clone::Clone for achart_desktop::Requester
+pub fn achart_desktop::Requester::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Requester
+impl core::cmp::PartialEq for achart_desktop::Requester
+pub fn achart_desktop::Requester::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Requester
+pub fn achart_desktop::Requester::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Requester
+impl core::marker::Forget for achart_desktop::Requester
+impl core::marker::Freeze for achart_desktop::Requester
+impl core::marker::Move for achart_desktop::Requester
+impl core::marker::Send for achart_desktop::Requester
+impl core::marker::Sync for achart_desktop::Requester
+impl core::marker::Unpin for achart_desktop::Requester
+impl core::marker::UnsafeUnpin for achart_desktop::Requester
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Requester
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Requester
 pub enum achart_desktop::ReservedAction
 pub achart_desktop::ReservedAction::Panic
 pub achart_desktop::ReservedAction::Save
@@ -2935,6 +2955,7 @@ pub fn achart_desktop::PermissionPrompt::choose(&mut self, usize, achart_desktop
 pub fn achart_desktop::PermissionPrompt::confirm_live(&mut self)
 pub fn achart_desktop::PermissionPrompt::decision(&self) -> core::option::Option<&achart_desktop::Decision>
 pub fn achart_desktop::PermissionPrompt::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
+pub fn achart_desktop::PermissionPrompt::for_developer_tool(&achart_desktop::PluginFile, achart_desktop::Replaces, core::option::Option<&achart_desktop::Approval>, &str) -> Self
 pub fn achart_desktop::PermissionPrompt::input(&mut self, &achart_draw::input::Input, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> bool
 pub fn achart_desktop::PermissionPrompt::install(&achart_desktop::PluginFile, achart_desktop::Replaces, core::option::Option<&achart_desktop::Approval>) -> Self
 pub fn achart_desktop::PermissionPrompt::items(&self) -> &[achart_desktop::PromptItem]
@@ -2942,10 +2963,13 @@ pub fn achart_desktop::PermissionPrompt::paper_only(&mut self)
 pub fn achart_desktop::PermissionPrompt::plugin(&self) -> &str
 pub fn achart_desktop::PermissionPrompt::purpose(&self) -> &achart_desktop::Purpose
 pub fn achart_desktop::PermissionPrompt::refuse(&mut self)
+pub fn achart_desktop::PermissionPrompt::requester(&self) -> &achart_desktop::Requester
 pub fn achart_desktop::PermissionPrompt::review(&achart_desktop::InstalledPlugin) -> Self
+pub fn achart_desktop::PermissionPrompt::set_open_for(&mut self, core::time::Duration)
 pub fn achart_desktop::PermissionPrompt::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PermissionPrompt::set_user_hosts(&mut self, alloc::vec::Vec<alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub fn achart_desktop::PermissionPrompt::stage(&self) -> &achart_desktop::PromptStage
+pub fn achart_desktop::PermissionPrompt::takes_clicks(&self) -> bool
 pub fn achart_desktop::PermissionPrompt::toggle(&mut self, usize) -> bool
 pub fn achart_desktop::PermissionPrompt::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
 pub fn achart_desktop::PermissionPrompt::user_hosts(&self) -> &[alloc::string::String]
@@ -3713,6 +3737,27 @@ impl core::marker::Unpin for achart_desktop::ThemeStack
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeStack
+pub struct achart_desktop::ToolName(_)
+impl achart_desktop::ToolName
+pub fn achart_desktop::ToolName::as_str(&self) -> &str
+pub fn achart_desktop::ToolName::new(&str) -> Self
+impl core::clone::Clone for achart_desktop::ToolName
+pub fn achart_desktop::ToolName::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ToolName
+impl core::cmp::PartialEq for achart_desktop::ToolName
+pub fn achart_desktop::ToolName::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ToolName
+pub fn achart_desktop::ToolName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ToolName
+impl core::marker::Forget for achart_desktop::ToolName
+impl core::marker::Freeze for achart_desktop::ToolName
+impl core::marker::Move for achart_desktop::ToolName
+impl core::marker::Send for achart_desktop::ToolName
+impl core::marker::Sync for achart_desktop::ToolName
+impl core::marker::Unpin for achart_desktop::ToolName
+impl core::marker::UnsafeUnpin for achart_desktop::ToolName
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ToolName
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ToolName
 pub struct achart_desktop::TrustMark
 impl achart_desktop::TrustMark
 pub const achart_desktop::TrustMark::MAX_SYMBOL_BYTES: usize
@@ -3943,6 +3988,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::YourDefault
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::YourDefaults<'a>
 pub const achart_desktop::APPEARANCE: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::DEFAULTS_FOLDER: &str
+pub const achart_desktop::DEVELOPER_TOOL_CLICK_DELAY: core::time::Duration
 pub const achart_desktop::DOUBLE_CLICK: core::time::Duration
 pub const achart_desktop::FUEL_PER_REQUEST: u64
 pub const achart_desktop::MAX_BASES: usize

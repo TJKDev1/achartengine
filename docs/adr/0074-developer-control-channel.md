@@ -305,7 +305,11 @@ old module keeps running until the user answers. A reload of any other linked pl
 path and follows the same rules.
 
 **The prompt for a channel install.** The permission prompt that `plugins.load` or `plugins.reload`
-opens says "Asked for by a developer tool" under its heading. The request answers `ok` with
+opens says "Asked for by a developer tool" under its heading, and under that the name the
+client gave in its hello, in quotes since the host can't check it. The name loses its control,
+bidirectional and invisible format characters, each run of whitespace becomes one space, and it is
+cut to 40 characters, so it can't break a line, reorder the text around it or push the buttons
+off the panel. The request answers `ok` with
 `state: "waiting-for-user"`, and the client follows the plugin's state in `plugins.list`. One such
 prompt is open at a time: while it waits, another load or reload fails with `busy`. Its buttons
 ignore clicks for the first second it is open, so a click meant for the window behind it can't
