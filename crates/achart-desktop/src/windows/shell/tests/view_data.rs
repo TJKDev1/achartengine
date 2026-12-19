@@ -451,3 +451,113 @@ fn the_source_is_that_of_the_series_the_readout_reads() {
         "the series whose legend the readout reads"
     );
 }
+
+/// A native node with an input of each of `inputs`, and one output of times and closes. It
+/// changes nothing; the source tests only walk its wires.
+#[derive(Debug)]
+struct Merge {
+    inputs: Vec<achart_core::Schema>,
+}
+
+impl achart_core::Node for Merge {
+    fn inputs(&self) -> Vec<achart_core::Schema> {
+        self.inputs.clone()
+    }
+
+    fn outputs(&self) -> Vec<achart_core::Schema> {
+        vec![closes(true)]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut achart_core::Context<'_>,
+        _inputs: &[achart_core::Input<'_>],
+    ) -> Result<Vec<Vec<achart_core::Change>>, achart_core::NodeError> {
+        Ok(vec![Vec::new()])
+    }
+}
+
+/// Closes keyed by time, with a `time` column if `with_time`: the test exchange's output has
+/// none, and a feedback input needs one (ADR 0042).
+fn closes(with_time: bool) -> achart_core::Schema {
+    use achart_core::{ColumnSpec, ColumnType};
+    let mut columns = vec![ColumnSpec::new("close", ColumnType::F64)];
+    if with_time {
+        columns.insert(0, ColumnSpec::new("time", ColumnType::Timestamp));
+    }
+    achart_core::Schema {
+        columns,
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+/// A [`Merge`] of `inputs` in the host's graph.
+fn add_merge(app: &mut App, kind: &str, inputs: Vec<achart_core::Schema>) -> NodeId {
+    let description = achart_core::NodeDescription {
+        kind: kind.into(),
+        settings: no_settings(),
+        settings_version: 1,
+    };
+    app.host
+        .graph_mut()
+        .add_node(Box::new(Merge { inputs }), description)
+}
+
+/// The name of the source of the only chart's first pane.
+fn source_name(app: &App, chart: achart_core::ChartId) -> Option<String> {
+    app.host
+        .chart_source(chart, PaneId(0))
+        .map(|source| source.name)
+}
+
+#[test]
+fn a_node_with_two_inputs_leads_to_the_source_of_its_lowest_connected_one() {
+    let mut app = App::new("shell-source-two-inputs", true);
+    let (_, chart) = app.chart_window();
+    let exchange = add_exchange(&mut app);
+    let walk = super::calls::load_random_walk_on_chart(&mut app, chart);
+    let merge = add_merge(&mut app, "test.merge", vec![closes(false), closes(false)]);
+    show_close(&mut app, chart, merge);
+    let graph = app.host.graph_mut();
+    graph.connect(walk.output(0), merge.input(1)).unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("test.random-walk"),
+        "port 1 is the only one connected"
+    );
+    let graph = app.host.graph_mut();
+    graph.connect(exchange.output(0), merge.input(0)).unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("Test exchange"),
+        "port 0 comes before port 1, whichever was connected first"
+    );
+}
+
+#[test]
+fn the_walk_to_the_source_skips_a_feedback_edge() {
+    let mut app = App::new("shell-source-feedback", true);
+    let (_, chart) = app.chart_window();
+    let exchange = add_exchange(&mut app);
+    // `merge` takes its port 0 back from `after`, which reads `merge`: a loop the walk must
+    // not follow, since port 0 comes first.
+    let merge = add_merge(&mut app, "test.merge", vec![closes(true), closes(false)]);
+    let after = add_merge(&mut app, "test.after", vec![closes(true)]);
+    show_close(&mut app, chart, merge);
+    let graph = app.host.graph_mut();
+    graph.connect(exchange.output(0), merge.input(1)).unwrap();
+    graph.connect(merge.output(0), after.input(0)).unwrap();
+    graph
+        .connect_feedback(after.output(0), merge.input(0))
+        .unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("Test exchange"),
+        "the forward input on port 1"
+    );
+
+    // With only the feedback edge left, `merge` reads nothing forward, so it is the source.
+    let _taken = app.host.graph_mut().disconnect(merge.input(1));
+    assert_eq!(source_name(&app, chart).as_deref(), Some("test.merge"));
+}

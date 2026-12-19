@@ -531,10 +531,16 @@ one string; nothing outside the shell role read it.
 **The source and its connection (#685).** A chart in View gains `source: [name: str,
 connection state or nil] or nil`, for the `BTC-PERP Kraken` header and the `Kraken · Connected`
 status bar. The source is the node that the series the readout reads takes its main input
-from, followed up each node's first input, over forward edges only, to a node with no inputs, so a
-chart that shows an SMA of Kraken's bars names Kraken. Its name is its plugin's display name
-from the manifest, or the node's kind without one. The source is nil when the first pane shows
-no series.
+from, followed up to a node with no forward input, so a chart that shows an SMA of Kraken's
+bars names Kraken. At a node with several inputs the walk takes the lowest-numbered port that
+has a forward connection: port 0 when it is connected, so an indicator that reads Kraken's
+bars on its first input and another symbol's on its second names Kraken, and otherwise the
+next connected port. A source that mixes several feeds has no single name, and
+the lowest port is a rule a plugin author can see and order inputs by. The walk skips
+feedback edges (ADR 0042), which lead back down the graph, so a node that reads only its own
+later output is its own source; forward edges have no cycle, and the walk takes at most one
+step a node in any case. Its name is its plugin's display name from the manifest, or the
+node's kind without one. The source is nil when the first pane shows no series.
 
 Only the source knows how its connection stands: the host sees its sockets open and close, but
 not that a closed one waits out a backoff before it reconnects, or that a refused key ends it.

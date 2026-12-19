@@ -118,7 +118,7 @@ fn load_plugin(app: &mut App, package: &str) -> String {
     app.host.load_plugin(&bytes, &manifest.permissions).unwrap()
 }
 
-fn load_random_walk_on_chart(app: &mut App, chart: ChartId) -> NodeId {
+pub(super) fn load_random_walk_on_chart(app: &mut App, chart: ChartId) -> NodeId {
     let id = load_plugin(app, "achart-test-plugin-random-walk");
     app.host
         .add_resolved(&id, Some(GraphOwner::Chart(chart)), YourDefaults::none())
