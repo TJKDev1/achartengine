@@ -58,7 +58,7 @@ pub fn volume_profile(
     let lows = f64_column(profile, "low")?;
     let highs = f64_column(profile, "high")?;
     let volumes = f64_column(profile, "volume")?;
-    let fraction = style.row_fraction.clamp(0.0, 1.0);
+    let fraction = style.row_fraction.max(0.0).min(1.0);
     let rects: Vec<Rect> = lows
         .iter()
         .zip(highs.iter())

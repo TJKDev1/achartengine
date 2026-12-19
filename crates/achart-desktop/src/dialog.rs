@@ -633,7 +633,7 @@ fn lay_out(
         width: size.width as f32,
         height: size.height as f32,
     };
-    let width = (window.width - 2.0 * margin).clamp(0.0, MAX_WIDTH);
+    let width = (window.width - 2.0 * margin).max(0.0).min(MAX_WIDTH);
     let inner_width = (width - 2.0 * padding).max(0.0);
     let body = lay(
         theme,

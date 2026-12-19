@@ -678,6 +678,6 @@ fn f64_to_i64(value: f64, min: i64, max: i64) -> i64 {
     } else {
         value - 0.5
     };
-    let clamped = rounded.clamp(i64_to_f64(min), i64_to_f64(max));
+    let clamped = rounded.max(i64_to_f64(min)).min(i64_to_f64(max));
     (clamped as i64).clamp(min, max)
 }

@@ -792,8 +792,8 @@ pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margi
         None => ((win_w - width) / 2.0, margin),
     };
     Rect {
-        x: raw_x.clamp(0.0, (win_w - width).max(0.0)),
-        y: raw_y.clamp(0.0, (win_h - height).max(0.0)),
+        x: raw_x.max(0.0).min((win_w - width).max(0.0)),
+        y: raw_y.max(0.0).min((win_h - height).max(0.0)),
         width,
         height,
     }
@@ -932,7 +932,7 @@ fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {
 /// The box and its inside cut to `content` high, from the top, never past the tallest box the
 /// window allows. The scroll areas inside keep longer content within that.
 fn fit_box(tallest_box: Rect, room: Rect, content: f32, padding: f32) -> (Rect, Rect) {
-    let content = content.clamp(0.0, room.height);
+    let content = content.max(0.0).min(room.height);
     let rect = Rect {
         height: (content + 2.0 * padding).min(tallest_box.height),
         ..tallest_box

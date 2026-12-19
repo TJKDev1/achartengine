@@ -1474,7 +1474,7 @@ fn bar_geometry(
 ) -> BarGeometry {
     let width = pixels(size.width);
     let height = pixels(size.height);
-    let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).clamp(0.0, height));
+    let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).max(0.0).min(height));
     let rows_h = if rows <= 1 {
         metrics.control_h()
     } else {

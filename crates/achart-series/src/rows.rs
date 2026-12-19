@@ -216,7 +216,7 @@ pub fn visible(times: &[Timestamp], x: &XScale) -> Range<usize> {
 /// A `fraction` outside 0 to 1 is clamped to that range.
 #[must_use]
 pub fn bar_width(spacing: f32, fraction: f32) -> f32 {
-    (spacing * fraction.clamp(0.0, 1.0)).max(1.0)
+    (spacing * fraction.max(0.0).min(1.0)).max(1.0)
 }
 
 /// Conservative half-open value range whose pixels on `y` are guaranteed to be finite `f32`s.

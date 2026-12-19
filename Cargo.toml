@@ -94,6 +94,8 @@ renamed_function_params = "deny"
 same_name_method = "deny"
 unnecessary_self_imports = "deny"
 self_named_module_files = "allow"
+# clippy.toml disallows `f32::clamp` and `f64::clamp` (#732), and this lint asks for them.
+manual_clamp = "allow"
 # Panics that `unwrap_used` doesn't see: use `get`, iterators or checked ranges instead.
 indexing_slicing = "deny"
 string_slice = "deny"

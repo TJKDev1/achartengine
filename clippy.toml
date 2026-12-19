@@ -84,6 +84,10 @@ disallowed-methods = [
   { path = "f32::powi", reason = "precision is unspecified and may vary by platform; use `libm` or exact arithmetic" },
   { path = "f32::cbrt", reason = "std transcendentals differ by platform; use `libm`" },
   { path = "f32::hypot", reason = "std transcendentals differ by platform; use `libm`" },
+  # Plugins link the engine's crates, and f32::clamp's panic message, for limits that cross,
+  # formats both floats, which links core's float formatting into the plugin (#732).
+  { path = "f32::clamp", reason = "panics when min > max and links float formatting into plugins; use `value.max(min).min(max)`" },
+  { path = "f64::clamp", reason = "panics when min > max and links float formatting into plugins; use `value.max(min).min(max)`" },
 ]
 disallowed-types = [
   { path = "std::collections::HashMap", reason = "iteration order is random; use BTreeMap or IndexMap" },

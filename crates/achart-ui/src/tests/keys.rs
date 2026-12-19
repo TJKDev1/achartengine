@@ -56,7 +56,7 @@ const SHIFT_META: Modifiers = Modifiers {
 };
 
 /// Character keys in a focused text field: whether the field keeps each, and why.
-fn character_keys() -> [(Input, bool, &'static str); 9] {
+fn character_keys() -> [(Input, bool, &'static str); 10] {
     [
         (
             character("s", Modifiers::NONE),
@@ -76,6 +76,11 @@ fn character_keys() -> [(Input, bool, &'static str); 9] {
         ),
         (typed("F", "f", SHIFT_ALT), false, "the same with Shift"),
         (
+            typed("Ø", "o", SHIFT_ALT),
+            true,
+            "a capital typed with Option",
+        ),
+        (
             character("z", Modifiers::ALT),
             false,
             "Alt+Z, a chord, not undo",
@@ -83,6 +88,48 @@ fn character_keys() -> [(Input, bool, &'static str); 9] {
         (typed("ą", "a", ALT_GR), true, "AltGr+A on a Polish layout"),
         (typed("@", "q", ALT_GR), true, "AltGr+Q on a German layout"),
         (character("s", Modifiers::CONTROL), false, "save, a chord"),
+    ]
+}
+
+/// Character keys on layouts whose own letters aren't ASCII, compared without Unicode's case
+/// tables (#732).
+fn non_ascii_keys() -> [(Input, bool, &'static str); 7] {
+    [
+        (
+            typed("Č", "č", SHIFT_ALT),
+            false,
+            "Alt+Shift with its own letter on a Croatian layout",
+        ),
+        (
+            character("ф", Modifiers::ALT),
+            false,
+            "Alt with its own letter on a Russian layout",
+        ),
+        (
+            typed("Ф", "ф", SHIFT_ALT),
+            false,
+            "Alt+Shift with its own letter on a Russian layout",
+        ),
+        (
+            typed("Ü", "ü", SHIFT_ALT),
+            false,
+            "Alt+Shift with its own letter on a German layout",
+        ),
+        (
+            typed("°", "ü", SHIFT_ALT),
+            true,
+            "Shift+Option+Ü typing a degree sign on a German Mac",
+        ),
+        (
+            typed("Σ", "σ", SHIFT_ALT),
+            false,
+            "Alt+Shift with its own letter on a Greek layout",
+        ),
+        (
+            typed("ä", "ü", Modifiers::ALT),
+            true,
+            "another letter on a key whose own isn't ASCII",
+        ),
     ]
 }
 
@@ -110,7 +157,11 @@ fn other_keys() -> [(Input, bool, &'static str); 8] {
 
 #[test]
 fn a_focused_field_keeps_the_keys_that_type_and_lets_chords_go_on() {
-    for (event, kept, case) in character_keys().into_iter().chain(other_keys()) {
+    let keys = character_keys()
+        .into_iter()
+        .chain(non_ascii_keys())
+        .chain(other_keys());
+    for (event, kept, case) in keys {
         let mut panel = form_panel();
         panel.ui.set_focus(Some(NAME));
         let response = panel.input(&event);

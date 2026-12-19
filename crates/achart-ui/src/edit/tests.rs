@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::text::{Boundary, Metrics};
 
-use super::{Caret, Edited, key, replace, stops};
+use super::{Caret, Edited, key, lower_case, replace, stops};
 use crate::history::EditKind;
 
 /// The boundaries a measurer would give for `text`, one per character, with `e` and a combining
@@ -425,5 +425,52 @@ fn a_key_that_types_is_no_command() {
             (Caret::at(1), Edited::default()),
             "{event:?}"
         );
+    }
+}
+
+#[test]
+fn letters_fold_to_lower_case_in_the_blocks_layouts_use() {
+    let cases = [
+        ('A', 'a', "ASCII's first capital"),
+        ('Z', 'z', "and its last"),
+        ('@', '@', "before the ASCII capitals"),
+        ('[', '[', "after them"),
+        ('a', 'a', "a small letter"),
+        ('À', 'à', "Latin-1's first capital"),
+        ('Ö', 'ö', "before the multiplication sign"),
+        ('×', '×', "the multiplication sign has no case"),
+        ('Ø', 'ø', "after it"),
+        ('Þ', 'þ', "Latin-1's last capital"),
+        ('ß', 'ß', "sharp s, a small letter"),
+        ('Α', 'α', "Greek's first capital"),
+        ('Ρ', 'ρ', "before the gap"),
+        ('Σ', 'σ', "after it"),
+        ('Ω', 'ω', "Greek's last capital"),
+        ('Ѐ', 'ѐ', "Cyrillic's first capital"),
+        ('Џ', 'џ', "the last of the first block"),
+        ('А', 'а', "the basic capitals"),
+        ('Я', 'я', "and their last"),
+        ('Ā', 'ā', "Latin Extended-A's first capital"),
+        ('ā', 'ā', "and its small letter"),
+        ('Č', 'č', "Croatian"),
+        ('Į', 'į', "the last even capital before İ"),
+        ('İ', 'İ', "İ has no pair one apart"),
+        ('ı', 'ı', "nor has ı"),
+        ('Ķ', 'ķ', "the last even capital before the odd run"),
+        ('Ĺ', 'ĺ', "the first odd capital"),
+        ('Ň', 'ň', "and the last of that run"),
+        ('ň', 'ň', "a small letter in the odd run"),
+        ('Ŋ', 'ŋ', "the even run again"),
+        ('Ő', 'ő', "Hungarian"),
+        ('Ŷ', 'ŷ', "the last of that run"),
+        ('Ÿ', 'Ÿ', "Ÿ, whose small letter is in Latin-1"),
+        ('Ź', 'ź', "the last odd run"),
+        ('Ž', 'ž', "and its last capital"),
+        ('ſ', 'ſ', "long s, past the pairs"),
+        ('Ґ', 'ґ', "Ukrainian"),
+        ('ς', 'σ', "the final sigma"),
+    ];
+    for (letter, lower, case) in cases {
+        assert_eq!(lower_case(letter), lower, "{case}");
     }
 }

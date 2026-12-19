@@ -122,7 +122,7 @@ fn alpha_byte(alpha: f32) -> u8 {
         clippy::cast_sign_loss,
         reason = "the value is from 0.5 to 255.5, so it truncates to 0 to 255"
     )]
-    let byte = (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let byte = (alpha.max(0.0).min(1.0) * 255.0 + 0.5) as u8;
     byte
 }
 

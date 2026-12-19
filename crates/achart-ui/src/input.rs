@@ -419,7 +419,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             let Some(area) = scrolls(laid, self.ctx) else {
                 continue;
             };
-            let to = (area.offset + delta).clamp(0.0, area.most);
+            let to = crate::within(area.offset + delta, 0.0, area.most);
             if self.scroll_to(area.key, area.offset, to) {
                 return;
             }
@@ -789,7 +789,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             if self.scroll_to(
                 area.key,
                 area.offset,
-                (area.offset - dy).clamp(0.0, area.most),
+                crate::within(area.offset - dy, 0.0, area.most),
             ) {
                 self.out.used = true;
                 return;
@@ -1700,7 +1700,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             width: 0.0,
             height,
         };
-        let to = reveal(body, target, area.offset).clamp(0.0, area.most);
+        let to = crate::within(reveal(body, target, area.offset), 0.0, area.most);
         self.scroll_to(area.key, area.offset, to);
     }
 

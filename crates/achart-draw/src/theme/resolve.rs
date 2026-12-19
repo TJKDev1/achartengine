@@ -560,7 +560,7 @@ fn fit(kind: Kind, operand: Operand) -> Result<Operand, Reason> {
             Ok(Operand::Length(pixels.max(0.0)))
         }
         (Kind::Duration, Operand::Duration(millis) | Operand::Number(millis)) => {
-            Ok(Operand::Duration(millis.clamp(0.0, f64::from(u32::MAX))))
+            Ok(Operand::Duration(millis.max(0.0).min(f64::from(u32::MAX))))
         }
         (Kind::Weight, Operand::Weight(weight) | Operand::Number(weight)) => {
             Ok(Operand::Weight(rounded_weight(weight)))

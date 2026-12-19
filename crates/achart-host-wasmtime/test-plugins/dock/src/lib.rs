@@ -478,7 +478,7 @@ impl Split {
 /// doesn't fit.
 fn fit_dock(dock_width: f32, room: f32) -> f32 {
     let widest = (room - GRIP - MIN_CHARTS).max(MIN_DOCK);
-    dock_width.clamp(MIN_DOCK, widest)
+    dock_width.max(MIN_DOCK).min(widest)
 }
 
 /// Makes `shell_call`, logs it with the host's answer, and returns the answer.

@@ -318,16 +318,16 @@ fn cross(a: Point, b: Point, p: Point) -> f32 {
 
 /// Whether `point` is within `reach` of the segment from `a` to `b`.
 ///
-/// An end that isn't finite makes the squared length infinite or NaN, so `along` or the nearest
-/// point is NaN and the final comparison is false: such a segment covers nothing.
+/// An end that isn't finite makes the squared length infinite or NaN, so the nearest point isn't
+/// finite and the final comparison is false: such a segment covers nothing.
 fn near_segment(a: Point, b: Point, point: Point, reach: f32) -> bool {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length_squared = dx * dx + dy * dy;
-    let along = if length_squared > 0.0 {
-        (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    // A segment with both ends in one place divides 0 by 0, and `max` turns that NaN into 0,
+    // the end `a`.
+    let along = (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared)
+        .max(0.0)
+        .min(1.0);
     let (nearest_x, nearest_y) = (a.x + along * dx, a.y + along * dy);
     let (off_x, off_y) = (point.x - nearest_x, point.y - nearest_y);
     off_x * off_x + off_y * off_y <= reach * reach

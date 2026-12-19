@@ -148,7 +148,7 @@ impl Inter {
 )]
 fn subpixel_step(fraction: f32) -> u8 {
     let steps = f32::from(SUBPIXEL_STEPS);
-    (fraction * steps).floor().clamp(0.0, steps - 1.0) as u8
+    (fraction * steps).floor().max(0.0).min(steps - 1.0) as u8
 }
 
 #[cfg(test)]
