@@ -1138,6 +1138,8 @@ fn without_bounds_a_menu_stays_inside_the_area() {
         None,
         // Bounds that don't count, 100 down so that using them would move the menu.
         Some(rect(0.0, 100.0, f32::NAN, 400.0)),
+        // Not finite, though its size is: each half of the check refuses bounds on its own.
+        Some(rect(f32::NAN, 100.0, 300.0, 400.0)),
         Some(rect(0.0, 100.0, 300.0, 0.0)),
         Some(rect(0.0, 100.0, 0.0, 400.0)),
     ] {
