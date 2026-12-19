@@ -10,14 +10,14 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
-    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart,
-    WindowPanel, WindowView, ZoneLabel,
+    ChartSource, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
+    PanelPlugin, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin,
+    WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
-use crate::DecodeError;
 use crate::commands::{Chord, ChordKey, MenuContext};
 use crate::panel::tests::{events, fill, pointer, rect, theme_values};
 use crate::panel::{Cursor, Event, Handled, PanelRequest, PanelResponse, TextArea, ThemeValues};
+use crate::{ConnectionState, DecodeError};
 
 fn input(event: Event) -> ShellRequest {
     ShellRequest::Input(ShellInput {
@@ -107,6 +107,10 @@ fn window_view() -> WindowView {
                         direction: ChangeDirection::Up,
                     }),
                 }),
+                source: Some(ChartSource {
+                    name: "Kraken".into(),
+                    connection: Some(ConnectionState::Reconnecting),
+                }),
             },
             WindowChart {
                 id: ChartId(4),
@@ -114,6 +118,10 @@ fn window_view() -> WindowView {
                 timeframe: "5m".into(),
                 link: None,
                 readout: None,
+                source: Some(ChartSource {
+                    name: "achart.csv".into(),
+                    connection: None,
+                }),
             },
         ],
         panels: vec![WindowPanel {
@@ -405,6 +413,10 @@ fn the_view_layout_is_fixed() {
                     direction: ChangeDirection::Down,
                 }),
             }),
+            source: Some(ChartSource {
+                name: "k".into(),
+                connection: Some(ConnectionState::Offline),
+            }),
         }],
         panels: vec![WindowPanel {
             node: 6,
@@ -422,9 +434,11 @@ fn the_view_layout_is_fixed() {
     expected.extend(f32_bytes(2.0));
     expected.extend(rect_bytes(3.0));
     expected.push(0xc0);
-    expected.extend([0x91, 0x95, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
+    expected.extend([0x91, 0x96, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
     // The readout: ["9", ["-1", nil, down]].
     expected.extend([0x92, 0xa1, b'9', 0x93, 0xa2, b'-', b'1', 0xc0, 1]);
+    // The source: ["k", offline].
+    expected.extend([0x92, 0xa1, b'k', 3]);
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
     expected.extend([0x92, 1, 4]);
     expected.extend([0x92, 0xa1, b'z', 0xa1, b'o']);
@@ -441,6 +455,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
             timeframe: String::new(),
             link: Some(LinkGroup(8)),
             readout: None,
+            source: None,
         }],
         panels: Vec::new(),
         keyboard: KeyboardTarget::Shell,
@@ -448,7 +463,7 @@ fn a_view_writes_a_link_group_and_each_keyboard_target() {
     });
     let bytes = linked.encode().unwrap();
     let mut tail = rect_bytes(5.0);
-    tail.extend([0x91, 0x95, 4, 0xa0, 0xa0, 8, 0xc0, 0x90, 0x91, 0]);
+    tail.extend([0x91, 0x96, 4, 0xa0, 0xa0, 8, 0xc0, 0xc0, 0x90, 0x91, 0]);
     tail.extend(UTC_BYTES);
     assert!(bytes.ends_with(&tail), "{bytes:x?}");
     let panel = ShellRequest::View(WindowView {
@@ -1154,4 +1169,36 @@ fn each_direction_decodes_from_its_tag_and_round_trips() {
             "{direction:?} round-trips"
         );
     }
+}
+
+#[test]
+fn a_charts_source_has_a_known_connection_state() {
+    let view = ShellRequest::View(window_view()).encode().unwrap();
+    // The first chart's source is ["Kraken", reconnecting].
+    let kraken = [0x92, 0xa6, b'K', b'r', b'a', b'k', b'e', b'n', 2];
+    let start = view
+        .windows(kraken.len())
+        .position(|window| window == kraken)
+        .unwrap();
+    let state = start + kraken.len() - 1;
+    let mut unknown = view.clone();
+    unknown[state] = 5;
+    assert_eq!(
+        ShellRequest::decode(&unknown),
+        Err(DecodeError::Malformed {
+            expected: "a connection state: 0 connected, 1 connecting, 2 reconnecting, 3 offline \
+                       or 4 error, or nil",
+            at: state
+        })
+    );
+    let mut no_name = view.get(..start).unwrap().to_vec();
+    no_name.extend([0x91, 0xa0]);
+    no_name.extend(view.get(state + 1..).unwrap());
+    assert_eq!(
+        ShellRequest::decode(&no_name),
+        Err(DecodeError::Malformed {
+            expected: "a chart's source: [name: str, connection state or nil]",
+            at: start
+        })
+    );
 }

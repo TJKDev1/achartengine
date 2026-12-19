@@ -2515,6 +2515,26 @@ impl core::marker::Unpin for achart_abi::shell::ShellResponse
 impl core::marker::UnsafeUnpin for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ShellResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellResponse
+pub struct achart_abi::shell::ChartSource
+pub achart_abi::shell::ChartSource::connection: core::option::Option<achart_abi::ConnectionState>
+pub achart_abi::shell::ChartSource::name: alloc::string::String
+impl core::clone::Clone for achart_abi::shell::ChartSource
+pub fn achart_abi::shell::ChartSource::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::shell::ChartSource
+impl core::cmp::PartialEq for achart_abi::shell::ChartSource
+pub fn achart_abi::shell::ChartSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::shell::ChartSource
+pub fn achart_abi::shell::ChartSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::shell::ChartSource
+impl core::marker::Forget for achart_abi::shell::ChartSource
+impl core::marker::Freeze for achart_abi::shell::ChartSource
+impl core::marker::Move for achart_abi::shell::ChartSource
+impl core::marker::Send for achart_abi::shell::ChartSource
+impl core::marker::Sync for achart_abi::shell::ChartSource
+impl core::marker::Unpin for achart_abi::shell::ChartSource
+impl core::marker::UnsafeUnpin for achart_abi::shell::ChartSource
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ChartSource
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ChartSource
 pub struct achart_abi::shell::CommandName<'a>
 pub achart_abi::shell::CommandName::id: &'a str
 pub achart_abi::shell::CommandName::plugin: core::option::Option<&'a str>
@@ -2696,6 +2716,7 @@ pub struct achart_abi::shell::WindowChart
 pub achart_abi::shell::WindowChart::id: achart_core::chart::ChartId
 pub achart_abi::shell::WindowChart::link: core::option::Option<achart_view::layout::LinkGroup>
 pub achart_abi::shell::WindowChart::readout: core::option::Option<achart_view::readout::Readout>
+pub achart_abi::shell::WindowChart::source: core::option::Option<achart_abi::shell::ChartSource>
 pub achart_abi::shell::WindowChart::symbol: alloc::string::String
 pub achart_abi::shell::WindowChart::timeframe: alloc::string::String
 impl core::clone::Clone for achart_abi::shell::WindowChart
@@ -2790,6 +2811,33 @@ pub const achart_abi::shell::MAX_TIMEFRAME_BYTES: usize
 pub mod achart_abi::tags
 pub const achart_abi::tags::LIVE_ORDERS: &str
 pub const achart_abi::tags::ORDERS: &str
+pub enum achart_abi::ConnectionState
+pub achart_abi::ConnectionState::Connected
+pub achart_abi::ConnectionState::Connecting
+pub achart_abi::ConnectionState::Error
+pub achart_abi::ConnectionState::Offline
+pub achart_abi::ConnectionState::Reconnecting
+impl achart_abi::ConnectionState
+pub const fn achart_abi::ConnectionState::from_tag(u64) -> core::option::Option<Self>
+pub const fn achart_abi::ConnectionState::tag(self) -> u64
+impl core::clone::Clone for achart_abi::ConnectionState
+pub fn achart_abi::ConnectionState::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::ConnectionState
+impl core::cmp::PartialEq for achart_abi::ConnectionState
+pub fn achart_abi::ConnectionState::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::ConnectionState
+pub fn achart_abi::ConnectionState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::ConnectionState
+impl core::marker::StructuralPartialEq for achart_abi::ConnectionState
+impl core::marker::Forget for achart_abi::ConnectionState
+impl core::marker::Freeze for achart_abi::ConnectionState
+impl core::marker::Move for achart_abi::ConnectionState
+impl core::marker::Send for achart_abi::ConnectionState
+impl core::marker::Sync for achart_abi::ConnectionState
+impl core::marker::Unpin for achart_abi::ConnectionState
+impl core::marker::UnsafeUnpin for achart_abi::ConnectionState
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::ConnectionState
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::ConnectionState
 pub enum achart_abi::DecodeError
 pub achart_abi::DecodeError::InvalidDataset(achart_core::dataset::DatasetError)
 pub achart_abi::DecodeError::Malformed
@@ -2856,6 +2904,7 @@ pub achart_abi::HostRequest::Connect
 pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
 pub achart_abi::HostRequest::Connect::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
 pub achart_abi::HostRequest::Connect::url: &'a str
+pub achart_abi::HostRequest::ConnectionState(achart_abi::ConnectionState)
 pub achart_abi::HostRequest::EventStream
 pub achart_abi::HostRequest::EventStream::headers: alloc::vec::Vec<(&'a str, &'a str)>
 pub achart_abi::HostRequest::EventStream::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>

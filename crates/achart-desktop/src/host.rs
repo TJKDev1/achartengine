@@ -758,6 +758,7 @@ fn default_clipboard() -> Rc<RefCell<dyn Clipboard>> {
 
 mod approval;
 mod catalog;
+mod chart_source;
 mod chart_type;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
