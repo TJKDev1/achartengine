@@ -383,3 +383,22 @@ fn a_demoted_alias_still_says_why_and_a_sensitive_one_only_by_prefix() {
         "demoted and sensitive"
     );
 }
+
+#[test]
+fn the_best_alias_is_named_and_the_first_of_equals() {
+    let context = AliasContext::new();
+    let closer = [String::from("splitter"), String::from("split")];
+    let candidate = aliased("Layout: two charts", &closer, &[]);
+    assert_eq!(
+        matched_alias("split", &candidate, &context),
+        Some("split"),
+        "the exact alias over the prefix"
+    );
+    let equal = [String::from("split up"), String::from("split it")];
+    let candidate = aliased("Layout: two charts", &equal, &[]);
+    assert_eq!(
+        matched_alias("split", &candidate, &context),
+        Some("split up"),
+        "two prefixes: the first"
+    );
+}
