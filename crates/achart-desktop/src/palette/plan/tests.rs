@@ -347,3 +347,25 @@ fn each_error_says_what_failed() {
         assert_eq!(error.to_string(), text);
     }
 }
+
+#[test]
+fn a_plan_shows_what_it_adds_with_and_the_apps_commands() {
+    let app = App::new("plan-debug");
+    let app_commands = plan_commands();
+    let mut run = run_app_command;
+    let plan = PalettePlan {
+        add: PaletteAdd {
+            series: LINE,
+            preferences: &app.preferences,
+        },
+        app: &app_commands,
+        run_app_command: &mut run,
+    };
+    let shown = format!("{plan:?}");
+    assert!(
+        shown.starts_with("PalettePlan { add: PaletteAdd {"),
+        "{shown}"
+    );
+    assert!(shown.contains("\"mark\""), "{shown}");
+    assert!(shown.ends_with(", .. }"), "{shown}");
+}
