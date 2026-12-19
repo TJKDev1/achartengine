@@ -298,8 +298,10 @@ edit like any other.
 node: opening a catalog's entry, adding to a chart, `Host::add_resolved` and `Host::add_node`,
 which take a `YourDefaults` from the app. The copy's layers and the add are one undo step, and
 a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node of
-the plugin or a layer of the copy, even only a variant's, takes no other. A panel a shell opens
-doesn't take one yet, since the shell's call doesn't carry the preferences (#633).
+the plugin or a layer of the copy, even only a variant's, takes no other. A shell's call to open a
+panel doesn't pass through the app, so the host holds a copy of the preferences file, which the
+app hands over with `Host::set_preferences` and the host's own edits of your defaults refresh. A
+panel a shell opens takes your defaults from it (#633).
 `Host::outdated_defaults_copies` lists the loaded plugins whose copy reads differently from the
 preferences file at the plugin's settings version: a value, or a variant, that one holds and the
 other doesn't. It leaves out a plugin with no node and no copy, and one whose section in the file

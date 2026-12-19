@@ -126,6 +126,7 @@ impl Host {
             .and_then(|()| self.remove_from_your_defaults(preferences, file))
             .map_err(|error| self.abandon_defaults(error));
         self.graph.end_group();
+        self.set_preferences(preferences);
         made
     }
 

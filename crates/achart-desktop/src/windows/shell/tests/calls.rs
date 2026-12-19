@@ -17,7 +17,7 @@ use achart_abi::shell::{
     CommandName, FormView, KeyboardTarget, SettingsTarget, SettingsVariant, ShellCall,
     ShellCallAnswer,
 };
-use achart_abi::{ErrorKind, HostError, Setting, SettingsCodec};
+use achart_abi::{ErrorKind, HostError, Setting, Settings, SettingsCodec};
 use achart_chart::ChartView;
 use achart_core::{
     AxisId, ChartId, NodeId, Owner as GraphOwner, PaneId, Placement as SeriesPlacement, Series,
@@ -29,20 +29,22 @@ use achart_draw::input::{
 use achart_draw::theme::{ColorToken, Layer, Token, Value};
 use achart_draw::{Point, Rect};
 use achart_host::{
-    Commands, Invocation, InvokedBy, ShellActions, ShellFailure, View, read_manifest, with_section,
+    Commands, Invocation, InvokedBy, LayerValues, ShellActions, ShellFailure, View, read_manifest,
+    with_section,
 };
 use achart_series::Line;
 use achart_view::{Direction, LinkGroup, Place};
 use winit::dpi::PhysicalSize;
 
 use super::{App, SHELL, key_press, moved, new_chart, press, secondary, texts};
-use crate::YourDefaults;
 use crate::host::tests::{f64s, no_settings, wake_and_step, wasm};
+use crate::tests::empty_folder;
 use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
     CommandRef, CommandRun, KeyOverrides, Keymap, LayerTarget, Owner, ShellEffect, Subject,
     TargetScope, Variant, WindowError, WindowKey,
 };
+use crate::{Preferences, YourDefaults};
 
 fn act(app: &mut App, call: ShellCall<'_>) -> Result<ShellCallAnswer, HostError> {
     act_shell_call(&mut app.windows, &mut app.host, call)
@@ -1169,6 +1171,146 @@ fn open_panel_resolves_settings_schema_and_routes_node_commands() {
     );
     app.windows.close_panel(&mut app.host, key, panel).unwrap();
     assert!(!app.host.is_panel(panel), "removed panel is no longer live");
+}
+
+/// Opens a panel of `plugin` in `key`'s window through the shell's call, and returns its node.
+fn open_panel(app: &mut App, key: WindowKey, plugin: &str) -> NodeId {
+    let call = ShellCall::OpenPanel {
+        window: WindowId(key.0),
+        plugin,
+    };
+    let Ok(ShellCallAnswer::Node(number)) = act(app, call) else {
+        panic!("expected Node answer");
+    };
+    NodeId::from_index(usize::try_from(number).unwrap())
+}
+
+/// The value of `buttons` the node `panel` resolves to.
+fn buttons(app: &App, panel: NodeId) -> Option<Setting> {
+    app.host
+        .resolve_settings(Subject::Node(panel))
+        .unwrap()
+        .settings
+        .get("buttons")
+        .cloned()
+}
+
+/// The value of `buttons` in the workspace's copy of your defaults for `plugin`, if it holds one.
+fn copied_buttons(app: &App, plugin: &str) -> Option<Setting> {
+    let copy = LayerTarget {
+        plugin: plugin.to_owned(),
+        scope: TargetScope::Defaults,
+        variant: Variant::All,
+    };
+    match app.host.settings_layer(&copy).unwrap() {
+        None => None,
+        Some(LayerValues::Applied(values)) => values.get("buttons").cloned(),
+        Some(other) => panic!("the copy doesn't read: {other:?}"),
+    }
+}
+
+/// Preferences in `test`'s folder whose your defaults for `plugin` set `buttons`.
+fn preferences_with_buttons(app: &App, test: &str, plugin: &str, buttons: i64) -> Preferences {
+    let mut preferences = Preferences::empty(empty_folder(test).join("preferences.toml"));
+    let schema = app.host.schema_of(plugin).unwrap();
+    preferences
+        .set_plugin(
+            plugin,
+            schema,
+            Settings::new().with("buttons", Setting::Int(buttons)),
+        )
+        .unwrap();
+    preferences
+}
+
+#[test]
+fn a_panel_a_shell_opens_takes_the_workspaces_copy_of_your_defaults() {
+    let mut app = App::new("shell-panel-defaults", false);
+    let rich = load_schema_cmd_panel(&mut app);
+    let (key, _) = app.chart_window();
+    let preferences = preferences_with_buttons(&app, "shell-panel-defaults-file", &rich, 7);
+    app.host.set_preferences(&preferences);
+
+    let first = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, first), Some(Setting::Int(7)));
+    assert_eq!(copied_buttons(&app, &rich), Some(Setting::Int(7)));
+
+    // The file changes, but the workspace keeps the copy it took.
+    let changed = preferences_with_buttons(&app, "shell-panel-defaults-changed", &rich, 9);
+    app.host.set_preferences(&changed);
+    let second = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, second), Some(Setting::Int(7)));
+
+    undo(&mut app);
+    assert!(!app.host.is_panel(second));
+    assert_eq!(copied_buttons(&app, &rich), Some(Setting::Int(7)));
+    undo(&mut app);
+    assert!(!app.host.is_panel(first), "undo takes the panel away");
+    assert_eq!(copied_buttons(&app, &rich), None, "and the copy with it");
+}
+
+#[test]
+fn a_panel_a_shell_opens_reads_your_defaults_the_host_just_set() {
+    let mut app = App::new("shell-panel-set-defaults", false);
+    let rich = load_schema_cmd_panel(&mut app);
+    let (key, _) = app.chart_window();
+    let mut preferences =
+        Preferences::empty(empty_folder("shell-panel-set-defaults-file").join("preferences.toml"));
+    app.host
+        .set_your_defaults(
+            &mut preferences,
+            &rich,
+            &Variant::All,
+            &[("buttons", Some(Setting::Int(4)))],
+        )
+        .unwrap();
+    let panel = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, panel), Some(Setting::Int(4)));
+}
+
+#[test]
+fn a_panel_a_shell_opens_reads_your_defaults_after_undo_and_redo() {
+    let mut app = App::new("shell-panel-walked-defaults", false);
+    let rich = load_schema_cmd_panel(&mut app);
+    let (key, _) = app.chart_window();
+    let mut preferences = Preferences::empty(
+        empty_folder("shell-panel-walked-defaults-file").join("preferences.toml"),
+    );
+    let set = [("buttons", Some(Setting::Int(4)))];
+    app.host
+        .set_your_defaults(&mut preferences, &rich, &Variant::All, &set)
+        .unwrap();
+    let walked = app.host.undo_with_preferences(&mut preferences).unwrap();
+    assert!(
+        matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
+        "the undo edits only the file: {walked:?}"
+    );
+    let walked = app.host.redo_with_preferences(&mut preferences).unwrap();
+    assert!(
+        matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
+        "the redo edits only the file: {walked:?}"
+    );
+    let redone = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, redone), Some(Setting::Int(4)), "after redo");
+
+    undo(&mut app);
+    let walked = app.host.undo_with_preferences(&mut preferences).unwrap();
+    assert!(
+        matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
+        "the undo edits only the file: {walked:?}"
+    );
+    let undone = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, undone), Some(Setting::Int(1)), "after undo");
+}
+
+#[test]
+fn a_panel_a_shell_opens_without_preferences_takes_the_plugins_defaults() {
+    let mut app = App::new("shell-panel-no-defaults", false);
+    let rich = load_schema_cmd_panel(&mut app);
+    let (key, _) = app.chart_window();
+    let panel = open_panel(&mut app, key, &rich);
+    assert_eq!(buttons(&app, panel), Some(Setting::Int(1)));
+    assert_eq!(copied_buttons(&app, &rich), None);
 }
 
 #[test]

@@ -115,6 +115,7 @@ impl Host {
             .and_then(|()| self.write_your_defaults(preferences, plugin, variant, fields))
             .map_err(|error| self.abandon_defaults(error));
         self.graph.end_group();
+        self.set_preferences(preferences);
         made
     }
 
@@ -135,7 +136,9 @@ impl Host {
         preferences: &mut Preferences,
     ) -> Result<Walked, PreferencesUndoError> {
         let walked = self.undo();
-        self.walk_preferences(preferences, walked, Self::redo)
+        let made = self.walk_preferences(preferences, walked, Self::redo);
+        self.set_preferences(preferences);
+        made
     }
 
     /// Makes the latest undone step again, as [`redo`](Self::redo) does, and its changes in the
@@ -151,7 +154,9 @@ impl Host {
         preferences: &mut Preferences,
     ) -> Result<Walked, PreferencesUndoError> {
         let walked = self.redo();
-        self.walk_preferences(preferences, walked, Self::undo)
+        let made = self.walk_preferences(preferences, walked, Self::undo);
+        self.set_preferences(preferences);
+        made
     }
 
     /// Makes the preferences file's changes among `walked`'s app edits, and returns the rest.
