@@ -103,7 +103,7 @@ fn an_open_workspace_intent_names_a_known_folder() {
         folder: String::from("/ws/swing"),
         name: String::from("Swing"),
         current: false,
-        charts: 1,
+        charts: Some(1),
     }];
     let sources = Sources {
         workspaces: &workspaces,

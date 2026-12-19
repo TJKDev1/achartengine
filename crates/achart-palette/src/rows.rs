@@ -605,8 +605,10 @@ pub struct Workspace {
     pub name: String,
     /// Whether this is the workspace open now, which its row says as "Current".
     pub current: bool,
-    /// How many charts the workspace holds, which its row says when it isn't the current one.
-    pub charts: usize,
+    /// How many charts the workspace holds, or `None` if the app doesn't know, such as when its
+    /// summary failed or hasn't loaded. A row that isn't current shows this count, and nothing
+    /// when it's `None`.
+    pub charts: Option<usize>,
 }
 
 /// Current status of a `palette.search` provider for the active query.

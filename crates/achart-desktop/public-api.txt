@@ -2740,6 +2740,7 @@ pub fn achart_desktop::Host::open_entry(&mut self, &achart_desktop::OpenEntry<'_
 impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
+pub fn achart_desktop::Host::workspace_summary(&std::path::Path) -> core::result::Result<achart_desktop::WorkspaceSummary, achart_desktop::WorkspaceError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::outdated_defaults_copies(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_desktop::Host::update_defaults_copy(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::StackError>
@@ -4782,6 +4783,28 @@ impl core::marker::Unpin for achart_desktop::Windows
 impl core::marker::UnsafeUnpin for achart_desktop::Windows
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Windows
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::Windows
+#[non_exhaustive] pub struct achart_desktop::WorkspaceSummary
+pub achart_desktop::WorkspaceSummary::charts: usize
+pub achart_desktop::WorkspaceSummary::name: alloc::string::String
+pub achart_desktop::WorkspaceSummary::saved: core::option::Option<std::time::SystemTime>
+pub achart_desktop::WorkspaceSummary::windows: usize
+impl core::clone::Clone for achart_desktop::WorkspaceSummary
+pub fn achart_desktop::WorkspaceSummary::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::WorkspaceSummary
+impl core::cmp::PartialEq for achart_desktop::WorkspaceSummary
+pub fn achart_desktop::WorkspaceSummary::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::WorkspaceSummary
+pub fn achart_desktop::WorkspaceSummary::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::WorkspaceSummary
+impl core::marker::Forget for achart_desktop::WorkspaceSummary
+impl core::marker::Freeze for achart_desktop::WorkspaceSummary
+impl core::marker::Move for achart_desktop::WorkspaceSummary
+impl core::marker::Send for achart_desktop::WorkspaceSummary
+impl core::marker::Sync for achart_desktop::WorkspaceSummary
+impl core::marker::Unpin for achart_desktop::WorkspaceSummary
+impl core::marker::UnsafeUnpin for achart_desktop::WorkspaceSummary
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WorkspaceSummary
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WorkspaceSummary
 pub struct achart_desktop::YourDefaults<'a>
 pub achart_desktop::YourDefaults::values: &'a achart_core::settings::Settings
 pub achart_desktop::YourDefaults::variants: &'a [(achart_desktop::Variant, achart_core::settings::Settings)]

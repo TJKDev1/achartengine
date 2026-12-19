@@ -1,9 +1,10 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use std::{error, fmt};
 
 use achart_core::{
@@ -55,6 +56,23 @@ pub struct Opened {
     /// Parts of `workspace.json` that didn't fit and were read as defaults, such as a chart's
     /// viewport whose range was empty ([`ReadWorkspace::warnings`], #369).
     pub warnings: Vec<ReadWarning>,
+}
+
+/// What a saved workspace holds, for a row in a list of workspaces, as
+/// [`Host::workspace_summary`] reads it without opening the workspace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WorkspaceSummary {
+    /// The name of the workspace's folder, with any part that isn't UTF-8 replaced, or the
+    /// whole path when it ends in no name, as `foo/..` does.
+    pub name: String,
+    /// How many charts the workspace's graph has, counting those no window shows, which
+    /// opening it reports in [`Opened::unshown`].
+    pub charts: usize,
+    /// How many windows the workspace has.
+    pub windows: usize,
+    /// When `workspace.json` was last written, or `None` if the system doesn't say.
+    pub saved: Option<SystemTime>,
 }
 
 /// Why a workspace couldn't be opened or saved.
@@ -218,6 +236,45 @@ impl Host {
             dropped_drawings,
             unshown,
             warnings,
+        })
+    }
+
+    /// What the workspace in `folder` holds, read from its `workspace.json` without opening it,
+    /// for a row in a list of workspaces (#734).
+    ///
+    /// It loads no plugin, runs nothing and writes nothing: a file in an older format version
+    /// is converted in memory, as [`open_workspace`](Self::open_workspace) does, and not
+    /// written back. It takes no `self`, so the app can summarise any folder, including ones it
+    /// hasn't opened. It doesn't load the graph, so a summary doesn't promise the workspace
+    /// opens: one whose node ids are out of order still fails to open with
+    /// [`WorkspaceError::Load`].
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::Io`] if `workspace.json` is missing or can't be read,
+    /// [`WorkspaceError::Newer`] if it has a format version above [`FORMAT_VERSION`], and
+    /// [`WorkspaceError::Read`] if it is damaged, as for [`open_workspace`](Self::open_workspace).
+    pub fn workspace_summary(folder: &Path) -> Result<WorkspaceSummary, WorkspaceError> {
+        let path = folder.join(WORKSPACE_FILE);
+        let io_error = |error| WorkspaceError::Io {
+            path: path.clone(),
+            error,
+        };
+        // One open file gives both the text and its time, so a save that renames a new file
+        // over it between the two can't mix one file's counts with another's time.
+        let mut file = File::open(&path).map_err(io_error)?;
+        let text = io::read_to_string(&mut file).map_err(io_error)?;
+        let saved = file.metadata().and_then(|meta| meta.modified()).ok();
+        let ReadWorkspace { workspace, .. } = Workspace::from_json(&text).map_err(read_error)?;
+        let name = folder.file_name().map_or_else(
+            || folder.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        Ok(WorkspaceSummary {
+            name,
+            charts: workspace.graph.charts.len(),
+            windows: workspace.windows.len(),
+            saved,
         })
     }
 
