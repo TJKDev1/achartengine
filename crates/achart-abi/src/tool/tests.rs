@@ -67,7 +67,34 @@ fn every_command() -> Vec<Command> {
     let mut commands = shapes();
     commands.push(outlines());
     commands.extend(texts());
+    commands.extend(shadows());
     commands
+}
+
+/// A shadow in theme tokens and one in pixels and a colour.
+fn shadows() -> [Command; 2] {
+    let rect = Rect {
+        x: 1.0,
+        y: 2.0,
+        width: 30.0,
+        height: 40.0,
+    };
+    [
+        Command::Shadow {
+            rect,
+            radius: LengthToken::LargeRadius.into(),
+            color: ColorToken::Shadow.into(),
+            offset: LengthToken::ShadowOffset.into(),
+            blur: LengthToken::ShadowBlur.into(),
+        },
+        Command::Shadow {
+            rect,
+            radius: Length::Pixels(0.0),
+            color: Color::rgb(1, 2, 3).into(),
+            offset: Length::Pixels(-2.5),
+            blur: Length::Pixels(8.0),
+        },
+    ]
 }
 
 /// Rectangle outlines, one of them reaching up from its corner.
@@ -721,6 +748,37 @@ fn the_clip_layout_is_fixed() {
 }
 
 #[test]
+fn the_shadow_layout_is_fixed() {
+    let [shadow, _] = shadows();
+    let drawn = Response::Drawn(Drawn {
+        commands: vec![shadow],
+        parts: Vec::new(),
+    });
+    // [7, [1.0, 2.0, 30.0, 40.0], [1, "radius.large"], [1, "color.shadow"],
+    //  [1, "shadow.offset"], [1, "shadow.blur"]]
+    let mut command = vec![0x96, 7, 0x94];
+    for field in [1.0_f32, 2.0, 30.0, 40.0] {
+        command.push(0xca);
+        command.extend_from_slice(&field.to_be_bytes());
+    }
+    for name in [
+        "radius.large",
+        "color.shadow",
+        "shadow.offset",
+        "shadow.blur",
+    ] {
+        command.extend_from_slice(&[0x92, 1, 0xa0 | u8::try_from(name.len()).unwrap()]);
+        command.extend_from_slice(name.as_bytes());
+    }
+    assert_eq!(drawn.encode().unwrap(), drawn_with(&command));
+    // A shadow with a field missing is refused.
+    let mut short = command.clone();
+    short[0] = 0x95;
+    short.truncate(short.len() - "shadow.blur".len() - 3);
+    assert!(Response::decode(&drawn_with(&short)).is_err());
+}
+
+#[test]
 fn clips_nest_at_most_32_deep() {
     assert_eq!(MAX_CLIP_DEPTH, 32, "the limit the decoder's message names");
     let deepest = clips(MAX_CLIP_DEPTH);
@@ -1018,4 +1076,32 @@ fn fonts_weights_and_dashes_outside_the_layout_are_refused() {
         ),
         "text of six fields"
     );
+}
+
+#[test]
+fn a_draw_list_holds_at_most_16_shadows_clips_included() {
+    let [shadow, _] = shadows();
+    let drawn = |count: usize, clipped: usize| {
+        let mut commands = vec![shadow.clone(); count];
+        commands.push(Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 10.0,
+                height: 10.0,
+            },
+            commands: vec![shadow.clone(); clipped],
+        });
+        Response::Drawn(Drawn {
+            commands,
+            parts: Vec::new(),
+        })
+        .encode()
+        .unwrap()
+    };
+    assert!(Response::decode(&drawn(16, 0)).is_ok(), "16 at the top");
+    assert!(Response::decode(&drawn(10, 6)).is_ok(), "16 with a clip's");
+    assert!(Response::decode(&drawn(17, 0)).is_err(), "17 at the top");
+    assert!(Response::decode(&drawn(10, 7)).is_err(), "17 with a clip's");
 }

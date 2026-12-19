@@ -165,6 +165,7 @@ fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -421,7 +422,8 @@ pub(super) fn texts(commands: &[Command]) -> Vec<String> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
-            | Command::StrokeRects { .. } => Vec::new(),
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => Vec::new(),
         })
         .collect()
 }

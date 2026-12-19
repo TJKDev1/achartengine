@@ -203,6 +203,7 @@ mod tests {
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
                 | Command::Text { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .collect()

@@ -17,7 +17,7 @@
 use core::ops::Range;
 
 use achart_draw::theme::Theme;
-use achart_draw::{Color, Command, DashPattern, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Color, Command, DashPattern, Length, Paint, Point, Rect, Stroke, shadow};
 
 use crate::grid::Grid;
 use crate::text::{AtlasRect, SOLID_TEXEL, Text};
@@ -269,11 +269,40 @@ impl Mesh<'_> {
                 color,
                 ..
             } => self.push_text(*origin, content, *size, *color),
+            Command::Shadow {
+                rect,
+                radius,
+                color,
+                offset,
+                blur,
+            } => self.push_shadow(*rect, *radius, *color, [*offset, *blur]),
             Command::Clip {
                 offset,
                 rect,
                 commands,
             } => self.push_clip(*offset, *rect, commands),
+        }
+    }
+
+    /// Fills the bands of a shadow of `rect` moved down by `offset` and blurred by `blur`, which
+    /// every frontend draws alike ([`shadow::bands`]).
+    fn push_shadow(
+        &mut self,
+        rect: Rect,
+        radius: Length,
+        color: Paint,
+        [offset, blur]: [Length; 2],
+    ) {
+        let color = self.theme.paint(color, Theme::BACKGROUND_STEP);
+        let bands = shadow::bands(
+            rect,
+            self.theme.pixels(radius),
+            self.theme.pixels(offset),
+            self.theme.pixels(blur),
+            color,
+        );
+        for band in bands {
+            self.push_fill_triangles(Paint::Color(band.color), &band.triangles);
         }
     }
 
@@ -938,6 +967,42 @@ mod tests {
             color: RED,
             rects: vec![rect],
         }
+    }
+
+    #[test]
+    fn a_shadow_draws_as_its_bands_filled_from_the_outside_in() {
+        let theme = Theme::default();
+        let area = Rect {
+            x: 20.0,
+            y: 20.0,
+            width: 40.0,
+            height: 30.0,
+        };
+        let shadow = Command::Shadow {
+            rect: area,
+            radius: LengthToken::LargeRadius.into(),
+            color: ColorToken::Shadow.into(),
+            offset: LengthToken::ShadowOffset.into(),
+            blur: Length::Pixels(3.0),
+        };
+        let bands = achart_draw::shadow::bands(
+            area,
+            theme.length(LengthToken::LargeRadius),
+            theme.length(LengthToken::ShadowOffset),
+            3.0,
+            theme.color(ColorToken::Shadow),
+        );
+        let fills: Vec<Command> = bands
+            .into_iter()
+            .map(|band| Command::FillTriangles {
+                color: band.color.into(),
+                triangles: band.triangles,
+            })
+            .collect();
+        assert_eq!(fills.len(), 3, "a band for each pixel of blur");
+        let drawn = draw(&[shadow], 100.0, 100.0);
+        assert!(!drawn.is_empty());
+        assert_eq!(drawn, draw(&fills, 100.0, 100.0));
     }
 
     #[test]

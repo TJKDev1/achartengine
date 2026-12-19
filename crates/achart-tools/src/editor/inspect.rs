@@ -99,7 +99,8 @@ fn picked(command: &Command) -> Option<Color> {
     let paint = match command {
         Command::FillRects { color, .. }
         | Command::FillTriangles { color, .. }
-        | Command::Text { color, .. } => *color,
+        | Command::Text { color, .. }
+        | Command::Shadow { color, .. } => *color,
         Command::Segments { stroke, .. }
         | Command::Polyline { stroke, .. }
         | Command::StrokeRects { stroke, .. } => stroke.color,

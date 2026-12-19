@@ -57,6 +57,7 @@ pub(crate) fn texts(screen: &Screen) -> Vec<&str> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -69,15 +70,15 @@ pub(crate) fn all_tokens(screen: &Screen) -> bool {
     leaves(&screen.commands)
         .into_iter()
         .all(|command| match command {
-            Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
-                matches!(color, Paint::Token(_))
-            }
+            Command::FillRects { color, .. }
+            | Command::FillTriangles { color, .. }
+            | Command::Text { color, .. }
+            | Command::Shadow { color, .. } => matches!(color, Paint::Token(_)),
             Command::Segments { stroke, .. }
             | Command::Polyline { stroke, .. }
             | Command::StrokeRects { stroke, .. } => {
                 matches!(stroke.color, Paint::Token(_)) && matches!(stroke.width, Length::Token(_))
             }
-            Command::Text { color, .. } => matches!(color, Paint::Token(_)),
             Command::Clip { .. } => true,
         })
 }
@@ -167,7 +168,8 @@ fn lines_of(
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
-            | Command::StrokeRects { .. } => {}
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => {}
         }
     }
 }
@@ -330,6 +332,7 @@ fn find_badge_rect(commands: &[&Command], color: Color) -> Option<Rect> {
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
         | Command::Text { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     })
 }
@@ -349,6 +352,7 @@ fn find_symbol_text(commands: &[&Command], symbol: &str) -> Option<(Point, Color
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
         | Command::Text { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     })
 }
@@ -720,9 +724,10 @@ fn layout(screen: &Screen) -> Vec<String> {
                 let rects: Vec<String> = rects.iter().map(rect).collect();
                 format!("stroke {:?} {}", stroke.color, rects.join(", "))
             }
-            Command::FillTriangles { .. } | Command::Segments { .. } | Command::Clip { .. } => {
-                "other".into()
-            }
+            Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Shadow { .. }
+            | Command::Clip { .. } => "other".into(),
         })
         .collect();
     lines.extend(screen.controls.iter().map(|shape| match shape.shape {
@@ -1210,6 +1215,7 @@ fn wrapped_heading_with_trust_mark_keeps_body_below_all_heading_lines() {
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
                 | Command::Text { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .fold(0.0_f32, f32::max)

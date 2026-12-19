@@ -39,6 +39,7 @@ fn texts(commands: &[achart_draw::Command]) -> Vec<String> {
             achart_draw::Command::FillRects { .. }
             | achart_draw::Command::FillTriangles { .. }
             | achart_draw::Command::StrokeRects { .. }
+            | achart_draw::Command::Shadow { .. }
             | achart_draw::Command::Segments { .. }
             | achart_draw::Command::Polyline { .. } => {}
         }

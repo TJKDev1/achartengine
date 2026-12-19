@@ -803,6 +803,7 @@ fn painted(commands: &[Command]) -> Painted {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. }) => {
                 panic!("the shell draws only fills and text: {other:?}")
             }

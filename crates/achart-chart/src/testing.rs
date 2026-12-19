@@ -255,7 +255,8 @@ pub fn leaves(commands: &[Command]) -> Vec<&Command> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
-            | Command::Text { .. } => leaves.push(command),
+            | Command::Text { .. }
+            | Command::Shadow { .. } => leaves.push(command),
         }
     }
     leaves

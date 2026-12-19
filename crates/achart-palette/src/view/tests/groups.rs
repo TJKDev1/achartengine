@@ -55,6 +55,7 @@ fn dividers(frame: &PaletteFrame) -> usize {
                 | Command::FillRects { .. }
                 | Command::FillTriangles { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Polyline { .. }
                 | Command::Text { .. } => 0,
             })

@@ -49,7 +49,7 @@ use crate::panel::{
 };
 use crate::read::{Reader, malformed};
 use crate::tool::{
-    read_command, read_list, read_point, read_rect, write_bin, write_point, write_rect,
+    read_commands, read_list, read_point, read_rect, write_bin, write_point, write_rect,
 };
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -1119,7 +1119,7 @@ fn read_item(reader: &mut Reader<'_>) -> Result<Item, DecodeError> {
     Ok(match (reader.uint(EXPECTED)?, fields) {
         (DRAWING, 4) => Item::Drawing {
             step: read_step(reader)?,
-            commands: read_list(reader, "draw commands: an array", read_command)?,
+            commands: read_commands(reader)?,
             regions: read_list(reader, "regions: an array of rects", read_rect)?,
         },
         (CHARTS, 4) => Item::Charts {

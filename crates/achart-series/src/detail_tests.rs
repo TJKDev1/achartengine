@@ -61,6 +61,7 @@ fn assert_cmd_bits(a: &Command, b: &Command, ctx: &str) {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. },
             Command::FillRects { .. }
             | Command::StrokeRects { .. }
@@ -68,6 +69,7 @@ fn assert_cmd_bits(a: &Command, b: &Command, ctx: &str) {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. },
         ) => {}
     }

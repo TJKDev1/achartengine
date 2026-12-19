@@ -292,6 +292,7 @@ fn clipped_texts(cmds: &[Command]) -> Vec<(Rect, Vec<(&str, Point)>)> {
                         } => Some((content.as_str(), *origin)),
                         Command::FillRects { .. }
                         | Command::StrokeRects { .. }
+                        | Command::Shadow { .. }
                         | Command::Clip { .. }
                         | Command::FillTriangles { .. }
                         | Command::Segments { .. }
@@ -302,6 +303,7 @@ fn clipped_texts(cmds: &[Command]) -> Vec<(Rect, Vec<(&str, Point)>)> {
             }
             Command::FillRects { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. }
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
@@ -356,6 +358,7 @@ fn hidden_marks_exact_badge_geometry() {
         .filter_map(|c| match c {
             Command::FillRects { rects, .. } => rects.first().copied(),
             Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. }
             | Command::Clip { .. }
             | Command::FillTriangles { .. }
