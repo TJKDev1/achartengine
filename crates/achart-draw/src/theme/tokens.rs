@@ -25,6 +25,9 @@ pub enum ColorToken {
     Chrome,
     /// Over everything behind a dialog, see-through.
     Scrim,
+    /// The shadow a raised surface, such as a popover or the command palette, casts at full
+    /// strength, see-through (#677).
+    Shadow,
     /// The mark of real-money trading. Host-only: only the host draws it, outside every plugin's
     /// area, and only trusted layers set it (ADR 0061).
     Live,
@@ -169,7 +172,7 @@ pub enum ColorToken {
 
 impl ColorToken {
     /// Every colour token, in the order theme files list them.
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 75] = [
         Self::Background,
         Self::Surface1,
         Self::Surface2,
@@ -177,6 +180,7 @@ impl ColorToken {
         Self::Surface4,
         Self::Chrome,
         Self::Scrim,
+        Self::Shadow,
         Self::Live,
         Self::Paper,
         Self::Text,
@@ -258,6 +262,7 @@ impl ColorToken {
             Self::Surface4 => "color.surface-4",
             Self::Chrome => "color.chrome",
             Self::Scrim => "color.scrim",
+            Self::Shadow => "color.shadow",
             Self::Live => "color.live",
             Self::Paper => "color.paper",
             Self::Text => "color.text",
@@ -422,11 +427,15 @@ pub enum LengthToken {
     /// The command palette's row height, twice [`TextMd`](Self::TextMd) (24 pixels) in the base
     /// (ADR 0075).
     PaletteRowHeight,
+    /// How far down a raised surface's shadow falls, 12 pixels (#677).
+    ShadowOffset,
+    /// How far a raised surface's shadow fades out, 32 pixels (#677).
+    ShadowBlur,
 }
 
 impl LengthToken {
     /// Every length token, in the order theme files list them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::LineWidth,
         Self::ThinLineWidth,
         Self::FocusWidth,
@@ -448,6 +457,8 @@ impl LengthToken {
         Self::PaletteRadius,
         Self::PaletteWidth,
         Self::PaletteRowHeight,
+        Self::ShadowOffset,
+        Self::ShadowBlur,
     ];
 
     /// The token's name in theme files, such as `width.line`.
@@ -475,6 +486,8 @@ impl LengthToken {
             Self::PaletteRadius => "radius.palette",
             Self::PaletteWidth => "width.palette",
             Self::PaletteRowHeight => "height.palette-row",
+            Self::ShadowOffset => "shadow.offset",
+            Self::ShadowBlur => "shadow.blur",
         }
     }
 

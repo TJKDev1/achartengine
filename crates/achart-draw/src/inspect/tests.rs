@@ -486,6 +486,60 @@ fn literal_text() -> Command {
 }
 
 #[test]
+fn a_shadows_tokens_are_its_colour_offset_blur_and_radius() {
+    let cases: [(Command, Vec<Token>, &str); 2] = [
+        (
+            Command::Shadow {
+                rect: rect(0.0, 0.0, 1.0, 1.0),
+                radius: LengthToken::LargeRadius.into(),
+                color: ColorToken::Shadow.into(),
+                offset: LengthToken::ShadowOffset.into(),
+                blur: LengthToken::ShadowBlur.into(),
+            },
+            vec![
+                ColorToken::Shadow.into(),
+                LengthToken::ShadowOffset.into(),
+                LengthToken::ShadowBlur.into(),
+                LengthToken::LargeRadius.into(),
+            ],
+            "shadow: colour, offset, blur, radius",
+        ),
+        (
+            Command::Shadow {
+                rect: rect(0.0, 0.0, 1.0, 1.0),
+                radius: Length::Pixels(4.0),
+                color: Paint::Color(Color::rgb(0, 0, 0)),
+                offset: LengthToken::ShadowOffset.into(),
+                blur: Length::Pixels(8.0),
+            },
+            vec![LengthToken::ShadowOffset.into()],
+            "shadow in pixels but its offset",
+        ),
+    ];
+    for (command, expected, case) in cases {
+        assert_eq!(tokens(&command), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_shadow_covers_nothing_so_the_surface_over_it_is_found() {
+    let shadow = Command::Shadow {
+        rect: rect(10.0, 10.0, 20.0, 20.0),
+        radius: Length::Pixels(0.0),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Pixels(4.0),
+        blur: Length::Pixels(8.0),
+    };
+    assert_eq!(found(core::slice::from_ref(&shadow), 20.0, 20.0), None);
+    let under = fill(ColorToken::Background, vec![rect(0.0, 0.0, 100.0, 100.0)]);
+    let commands = [under, shadow];
+    assert_eq!(
+        found(&commands, 20.0, 36.0).map(|(index, _)| index),
+        Some(0)
+    );
+}
+
+#[test]
 fn tokens_list_colour_first_then_width_dash_and_text_tokens() {
     let cases: [(Command, Vec<Token>, &str); 6] = [
         (

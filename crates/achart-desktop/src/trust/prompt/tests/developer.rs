@@ -268,6 +268,7 @@ fn label_colors(screen: &Screen, label: &str) -> Vec<Paint> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()

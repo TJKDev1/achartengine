@@ -4,7 +4,8 @@
 //! [`Command`]s, and every frontend draws exactly these. Positions are in pixels from the top
 //! left of the surface, with y growing downward.
 //!
-//! These are the primitives the series need, and a clip that also moves what it holds.
+//! These are the primitives the series need, a clip that also moves what it holds, and the
+//! shadow under a raised surface ([`shadow`]).
 //! Circles, general paths, images, other transforms and layer groups from DESIGN §4.2 get added
 //! when something draws them.
 //!
@@ -33,6 +34,7 @@ pub mod input;
 pub mod inspect;
 mod oklch;
 pub mod semantic;
+pub mod shadow;
 pub mod text;
 pub mod theme;
 
@@ -132,6 +134,30 @@ pub enum Command {
         rect: Rect,
         /// The commands to draw.
         commands: Vec<Command>,
+    },
+    /// Draws the soft shadow a raised surface, such as a popover or the command palette, casts
+    /// on what lies under it. Draw it before the surface, which covers its inside.
+    ///
+    /// The shadow is `rect` with corners of `radius`, moved down by `offset` and blurred by
+    /// `blur`: it reaches `blur` pixels past the moved shape's edge, fading out, and is `color`
+    /// at full strength `blur` pixels inside it. Every frontend draws it as the same
+    /// [`shadow::bands`]: nested rounded shapes, filled from the outside in, so it costs a few
+    /// dozen fills and gives the same pixels everywhere.
+    ///
+    /// A rectangle with no width or height, or a field that isn't finite, draws nothing. A
+    /// negative radius or blur counts as 0, and a shadow with no blur is a hard copy of the
+    /// shape.
+    Shadow {
+        /// The surface that casts the shadow.
+        rect: Rect,
+        /// The surface's corner radius.
+        radius: Length,
+        /// The shadow colour at full strength, such as the theme's `color.shadow`.
+        color: Paint,
+        /// How far down the shadow falls, such as the theme's `shadow.offset`.
+        offset: Length,
+        /// How far the shadow's edge fades, such as the theme's `shadow.blur`.
+        blur: Length,
     },
 }
 

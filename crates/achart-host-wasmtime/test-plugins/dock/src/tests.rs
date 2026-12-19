@@ -408,6 +408,7 @@ fn button_fill(items: &[Item]) -> Option<Paint> {
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     })
 }

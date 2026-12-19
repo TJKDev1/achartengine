@@ -146,7 +146,7 @@ fn the_query_field_has_no_outline_or_ring_and_a_magnifier() {
     });
     assert!(magnifier, "the search field's magnifier");
     assert!(
-        matches!(frame.commands.get(1), Some(Command::Polyline { stroke, .. })
+        matches!(frame.commands.get(2), Some(Command::Polyline { stroke, .. })
             if stroke.color == Paint::Token(ColorToken::Divider)),
         "the box's outline, drawn after its fill, is in color.divider"
     );

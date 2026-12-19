@@ -136,7 +136,8 @@ fn style_of(command: &Command) -> (Option<Paint>, Option<Dash>) {
     match command {
         Command::FillRects { color, .. }
         | Command::FillTriangles { color, .. }
-        | Command::Text { color, .. } => (Some(*color), None),
+        | Command::Text { color, .. }
+        | Command::Shadow { color, .. } => (Some(*color), None),
         Command::Segments { stroke, .. }
         | Command::Polyline { stroke, .. }
         | Command::StrokeRects { stroke, .. } => (Some(stroke.color), Some(stroke.dash)),

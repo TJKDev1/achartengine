@@ -157,7 +157,8 @@ fn texts(commands: &[Command]) -> Vec<String> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
-            | Command::StrokeRects { .. } => Vec::new(),
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => Vec::new(),
         })
         .collect()
 }

@@ -354,6 +354,7 @@ fn texts(commands: &[Command]) -> Vec<String> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -1202,6 +1203,7 @@ fn has_fill(commands: &[Command], paint: Paint) -> bool {
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Text { .. } => false,
     })
 }

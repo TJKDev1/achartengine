@@ -474,6 +474,7 @@ impl<'t> Panel<'t> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => false,
         })
     }
@@ -706,6 +707,7 @@ pub(crate) fn visit(node: &Node, each: &mut impl FnMut(&Node)) {
 
 /// `commands` moved by `dx` and `dy`, so a row laid out at the origin lands where the panel
 /// puts it and the screen stays a flat list a test can read.
+#[expect(clippy::too_many_lines, reason = "one arm for each command")]
 pub(crate) fn translated(commands: Vec<Command>, dx: f32, dy: f32) -> Vec<Command> {
     let point = |p: Point| Point::new(p.x + dx, p.y + dy);
     let rect = |r: Rect| Rect {
@@ -753,6 +755,19 @@ pub(crate) fn translated(commands: Vec<Command>, dx: f32, dy: f32) -> Vec<Comman
                 color,
                 font,
                 weight,
+            },
+            Command::Shadow {
+                rect: casting,
+                radius,
+                color,
+                offset,
+                blur,
+            } => Command::Shadow {
+                rect: rect(casting),
+                radius,
+                color,
+                offset,
+                blur,
             },
             Command::Clip {
                 offset,

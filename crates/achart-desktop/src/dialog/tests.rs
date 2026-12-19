@@ -151,6 +151,7 @@ fn filled(screen: &Screen, color: ColorToken) -> Vec<Rect> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .flatten()
@@ -185,6 +186,7 @@ fn outlined(screen: &Screen, color: ColorToken) -> Vec<Rect> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => {}
         }
     }
@@ -222,6 +224,7 @@ fn text_colors(screen: &Screen, label: &str) -> Vec<ColorToken> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -241,6 +244,7 @@ fn text_origins(screen: &Screen, label: &str) -> Vec<Point> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()

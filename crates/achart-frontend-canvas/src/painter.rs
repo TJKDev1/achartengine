@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, Theme};
-use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight};
+use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight, shadow};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
 use crate::font::css_font;
@@ -117,11 +117,34 @@ impl<'a, C: Canvas2d> Painter<'a, C> {
                 };
                 self.text(*origin, content, font, *color);
             }
+            Command::Shadow {
+                rect,
+                radius,
+                color,
+                offset,
+                blur,
+            } => self.shadow(*rect, *radius, *color, [*offset, *blur]),
             Command::Clip {
                 offset,
                 rect,
                 commands,
             } => self.clip(*offset, *rect, commands),
+        }
+    }
+
+    /// Fills the bands of a shadow of `rect` moved down by `offset` and blurred by `blur`, which
+    /// every frontend draws alike ([`shadow::bands`]).
+    fn shadow(&mut self, rect: Rect, radius: Length, color: Paint, [offset, blur]: [Length; 2]) {
+        let color = self.theme.paint(color, Theme::BACKGROUND_STEP);
+        let bands = shadow::bands(
+            rect,
+            self.theme.pixels(radius),
+            self.theme.pixels(offset),
+            self.theme.pixels(blur),
+            color,
+        );
+        for band in bands {
+            self.fill_triangles(Paint::Color(band.color), &band.triangles);
         }
     }
 

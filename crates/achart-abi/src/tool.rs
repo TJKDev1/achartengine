@@ -38,11 +38,17 @@ const POLYLINE: u64 = 3;
 const TEXT: u64 = 4;
 const CLIP: u64 = 5;
 const STROKE_RECTS: u64 = 6;
+const SHADOW: u64 = 7;
 
 /// How deep clips may nest in a draw list a plugin sends. Each clip is a call deeper in the
 /// decoder and the frontends, so the limit keeps a hostile list from running out of stack. A
 /// widget tree needs a few levels, such as a scroll area in a panel in the host's clip.
 pub const MAX_CLIP_DEPTH: usize = 32;
+
+/// How many shadows one draw list a plugin sends may hold, inside its clips too. A frontend fills
+/// up to 32 bands for each shadow, so a short command costs many fills, and a list of
+/// thousands would stall the frame. A popover or a card needs one.
+pub const MAX_SHADOWS: usize = 16;
 
 /// The tags of [`Shape`]'s variants.
 const DISC: u64 = 0;
@@ -263,7 +269,7 @@ pub(crate) fn write_drawn(writer: &mut Writer, drawn: &Drawn) {
 
 pub(crate) fn read_drawn(reader: &mut Reader<'_>) -> Result<Drawn, DecodeError> {
     Ok(Drawn {
-        commands: read_list(reader, "draw commands: an array", read_command)?,
+        commands: read_commands(reader)?,
         parts: read_list(reader, "a drawing's parts: an array", read_part_shape)?,
     })
 }
@@ -322,14 +328,12 @@ fn read_part(reader: &mut Reader<'_>) -> Result<Part, DecodeError> {
 pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
     match command {
         Command::FillRects { color, rects } => {
-            writer.array(3);
-            writer.uint(FILL_RECTS);
+            write_head(writer, 3, FILL_RECTS);
             write_paint(writer, *color);
             write_rects(writer, rects);
         }
         Command::FillTriangles { color, triangles } => {
-            writer.array(3);
-            writer.uint(FILL_TRIANGLES);
+            write_head(writer, 3, FILL_TRIANGLES);
             write_paint(writer, *color);
             writer.array(triangles.len());
             for triangle in triangles {
@@ -337,8 +341,7 @@ pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
             }
         }
         Command::Segments { stroke, segments } => {
-            writer.array(3);
-            writer.uint(SEGMENTS);
+            write_head(writer, 3, SEGMENTS);
             write_stroke(writer, *stroke);
             writer.array(segments.len());
             for &segment in segments {
@@ -346,14 +349,12 @@ pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
             }
         }
         Command::Polyline { stroke, points } => {
-            writer.array(3);
-            writer.uint(POLYLINE);
+            write_head(writer, 3, POLYLINE);
             write_stroke(writer, *stroke);
             write_points(writer, points);
         }
         Command::StrokeRects { stroke, rects } => {
-            writer.array(3);
-            writer.uint(STROKE_RECTS);
+            write_head(writer, 3, STROKE_RECTS);
             write_stroke(writer, *stroke);
             write_rects(writer, rects);
         }
@@ -364,22 +365,58 @@ pub(crate) fn write_command(writer: &mut Writer, command: &Command) {
             color,
             font,
             weight,
-        } => {
-            writer.array(7);
-            writer.uint(TEXT);
-            write_point(writer, *origin);
-            writer.str(content);
-            write_length(writer, *size);
-            write_paint(writer, *color);
-            write_font(writer, *font);
-            write_weight(writer, *weight);
-        }
+        } => write_text(writer, (*origin, content), *size, *color, (*font, *weight)),
+        Command::Shadow {
+            rect,
+            radius,
+            color,
+            offset,
+            blur,
+        } => write_shadow(writer, *rect, *color, [*radius, *offset, *blur]),
         Command::Clip {
             offset,
             rect,
             commands,
         } => write_clip(writer, *offset, *rect, commands),
     }
+}
+
+/// Writes the start of a command: an array of `fields`, the first of them its `tag`.
+fn write_head(writer: &mut Writer, fields: usize, tag: u64) {
+    writer.array(fields);
+    writer.uint(tag);
+}
+
+/// Writes text as `[4, origin: point, content: str, size: length, color: paint, font, weight]`.
+fn write_text(
+    writer: &mut Writer,
+    (origin, content): (Point, &str),
+    size: Length,
+    color: Paint,
+    (font, weight): (Font, Weight),
+) {
+    write_head(writer, 7, TEXT);
+    write_point(writer, origin);
+    writer.str(content);
+    write_length(writer, size);
+    write_paint(writer, color);
+    write_font(writer, font);
+    write_weight(writer, weight);
+}
+
+/// Writes a shadow as `[7, rect, radius: length, color: paint, offset: length, blur: length]`.
+fn write_shadow(
+    writer: &mut Writer,
+    rect: Rect,
+    color: Paint,
+    [radius, offset, blur]: [Length; 3],
+) {
+    write_head(writer, 6, SHADOW);
+    write_rect(writer, rect);
+    write_length(writer, radius);
+    write_paint(writer, color);
+    write_length(writer, offset);
+    write_length(writer, blur);
 }
 
 /// Writes a clip as `[5, offset: point, rect, [command, ...]]`.
@@ -394,6 +431,34 @@ fn write_clip(writer: &mut Writer, offset: Point, rect: Rect, commands: &[Comman
     }
 }
 
+/// Reads a list of draw commands, refusing one with more than [`MAX_SHADOWS`] shadows.
+pub(crate) fn read_commands(reader: &mut Reader<'_>) -> Result<Vec<Command>, DecodeError> {
+    const EXPECTED: &str = "draw commands: an array with at most 16 shadows";
+    let at = reader.at();
+    let commands = read_list(reader, "draw commands: an array", read_command)?;
+    if shadows(&commands) > MAX_SHADOWS {
+        return Err(malformed(EXPECTED, at));
+    }
+    Ok(commands)
+}
+
+/// How many shadows `commands` hold, inside their clips too.
+fn shadows(commands: &[Command]) -> usize {
+    commands
+        .iter()
+        .map(|command| match command {
+            Command::Shadow { .. } => 1,
+            Command::Clip { commands, .. } => shadows(commands),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. } => 0,
+        })
+        .fold(0, usize::saturating_add)
+}
+
 /// Reads a draw command.
 pub(crate) fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeError> {
     read_command_in(reader, 0)
@@ -401,7 +466,7 @@ pub(crate) fn read_command(reader: &mut Reader<'_>) -> Result<Command, DecodeErr
 
 /// Reads a command that sits inside `depth` clips.
 fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, DecodeError> {
-    const EXPECTED: &str = "a draw command: tag 0 to 6, with its fields";
+    const EXPECTED: &str = "a draw command: tag 0 to 7, with its fields";
     let at = reader.at();
     let fields = reader.array(EXPECTED)?;
     let tag = reader.uint(EXPECTED)?;
@@ -444,6 +509,13 @@ fn read_command_in(reader: &mut Reader<'_>, depth: usize) -> Result<Command, Dec
         (STROKE_RECTS, 3) => Ok(Command::StrokeRects {
             stroke: read_stroke(reader)?,
             rects: read_list_min_bytes(reader, "rectangles: an array", RECT_BYTES, read_rect)?,
+        }),
+        (SHADOW, 6) => Ok(Command::Shadow {
+            rect: read_rect(reader)?,
+            radius: read_length(reader)?,
+            color: read_paint(reader)?,
+            offset: read_length(reader)?,
+            blur: read_length(reader)?,
         }),
         _ => Err(malformed(EXPECTED, at)),
     }
@@ -891,6 +963,17 @@ pub(crate) fn command_bytes(command: &Command) -> usize {
             .saturating_add(paint_bytes(*color))
             .saturating_add(font_bytes(*font))
             .saturating_add(weight_bytes(*weight)),
+        Command::Shadow {
+            radius,
+            color,
+            offset,
+            blur,
+            ..
+        } => (2 + RECT_BYTES)
+            .saturating_add(length_bytes(*radius))
+            .saturating_add(paint_bytes(*color))
+            .saturating_add(length_bytes(*offset))
+            .saturating_add(length_bytes(*blur)),
         Command::Clip { commands, .. } => (2 + POINT_BYTES + RECT_BYTES)
             .saturating_add(array_len_bytes(commands.len()))
             .saturating_add(

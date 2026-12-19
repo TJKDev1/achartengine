@@ -33,6 +33,7 @@ fn text_colors(commands: &[Command]) -> Vec<(String, Paint)> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -48,6 +49,7 @@ fn segment_colors(commands: &[Command]) -> Vec<Paint> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
