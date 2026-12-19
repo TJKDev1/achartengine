@@ -150,3 +150,18 @@ tokens, so this finds a setting only where a panel paints with a colour field of
 such as a swatch. The shell has no settings stack, and the lines between charts no settings, so
 both name their tokens alone. The host's own controls drawn over the shell's title bar, the
 Shells button and the marks of hidden panels, aren't plugin content and name nothing.
+
+**Drawings.** The editor of ADR 0038 draws a pane's drawings into a layer that a host draws over
+the chart's series, so `Editor::inspect` finds them as the chart finds its parts: it draws the
+pane's drawings again, noting the index of each drawing's first command, and names the drawing
+whose commands hold the command on top, or the new drawing being placed. `Editor::draw` passes no
+table and records nothing. A host that draws the layer asks it before the chart, since the
+drawings lie over the series. The desktop doesn't draw drawings yet, so `Windows::inspect` has
+nothing to ask until it does.
+
+A drawing has no settings stack: its looks are its tool's, from the drawing tokens of ADR 0039,
+and a colour of its own lives in its state, which only the tool reads (ADR 0038's amendment for
+#212). The editor can't read the state, so it names the colour by what the command draws with: a
+command in a literal colour drew with the one the user picked, which tools use only for that, and
+a command with a token drew in the theme's. A tool that draws a literal colour of its own would
+be named as if the user picked it; option 4's tags would tell the two apart, if a tool needs it.

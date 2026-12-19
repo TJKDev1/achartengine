@@ -10,6 +10,11 @@ use alloc::vec::Vec;
 
 use crate::{Drag, Look, Part, Tool, ToolError};
 
+mod inspect;
+
+pub use inspect::InspectedDrawing;
+use inspect::Marked;
+
 /// Creates, selects, drags and deletes the drawings on one pane of a chart, from input events.
 ///
 /// Call [`handle`](Self::handle) with each event on the pane's plot, and the [`Plot`] it is. A
@@ -228,7 +233,25 @@ impl Editor {
         tools: &[&dyn Tool],
         plot: &Plot<'_>,
     ) -> Result<Layer, ToolError> {
+        self.draw_marked(graph, tools, plot, None)
+    }
+
+    /// As [`draw`](Self::draw), noting in `marks`, if given, the index of each drawing's first
+    /// command and which drawing it is. A normal draw passes `None` and records nothing
+    /// (ADR 0093).
+    fn draw_marked(
+        &self,
+        graph: &Graph,
+        tools: &[&dyn Tool],
+        plot: &Plot<'_>,
+        mut marks: Option<&mut Vec<(usize, Marked)>>,
+    ) -> Result<Layer, ToolError> {
         let mut layer = Layer::default();
+        let mut mark = |layer: &Layer, drawing| {
+            if let Some(marks) = marks.as_deref_mut() {
+                marks.push((layer.commands.len(), drawing));
+            }
+        };
         for (id, axis, drawing) in graph.drawings_in_pane(plot.chart, plot.pane) {
             let (Some(tool), Some(frame)) = (find(tools, &drawing.tool), plot.frame_of(axis))
             else {
@@ -245,6 +268,7 @@ impl Editor {
             };
             match tool.draw(state, frame, look) {
                 Ok(drawn) => {
+                    mark(&layer, Marked::Drawing(id));
                     layer.commands.extend(drawn.commands);
                     layer.shapes.extend(drawn.parts.iter().map(|part| HitShape {
                         target: target(id, part.part),
@@ -262,6 +286,7 @@ impl Editor {
             let tool = find_known(tools, &gesture.tool)?;
             // A new drawing can't be hit until it is made, so its shapes are left out.
             let drawn = tool.draw(&gesture.draft, plot.frame, Look::Selected)?;
+            mark(&layer, Marked::Placing);
             layer.commands.extend(drawn.commands);
         }
         Ok(layer)
