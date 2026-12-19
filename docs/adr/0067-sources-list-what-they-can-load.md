@@ -218,8 +218,9 @@ call lacked, as narrow as the call needed: `net` with the one host, `secrets` wi
 `storage`, or `bus` with the one topic. `PluginCatalog::refused_permissions` and the desktop
 host's `Host::catalog_refused_permissions` give the app that record. It holds each permission
 once, at most 16 of them, and covers the calls since the latest request reached the catalog. A
-new request, such as the next query or page, clears it. New grants load the plugin again, which
-closes its catalog, so the next one starts with none. Refusals during `InitCatalog` stay in the
+new request, such as the next query or page, clears it. New grants restart the catalog
+(`Host::set_approval`, [ADR 0079](0079-changing-a-loaded-plugins-grants.md)), and the restarted
+catalog starts with none. Refusals during `InitCatalog` stay in the
 record until the first request clears it. Calls refused for other reasons, such as a bus call
 no catalog may make, aren't recorded, since no grant would allow them.
 

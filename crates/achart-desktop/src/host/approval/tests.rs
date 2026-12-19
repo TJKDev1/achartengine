@@ -152,8 +152,18 @@ fn widening_allows_the_catalogs_next_call() {
     let first = ask(&host, "", None);
     assert_eq!(problem(&answer(&mut host, &first)), Problem::Denied);
     assert_eq!(
+        host.catalog_refused_permissions(CATALOG),
+        [Permission::Net(vec![server.clone()])],
+        "the host refused the old catalog's fetch"
+    );
+    assert_eq!(
         host.set_approval(CATALOG, &approving(&server)).unwrap(),
         restarted_catalog()
+    );
+    assert_eq!(
+        host.catalog_refused_permissions(CATALOG),
+        [],
+        "the restarted catalog has refused nothing"
     );
     let next = ask(&host, "", None);
     assert_eq!(page(answer(&mut host, &next)).0, ["AAA"], "granted now");

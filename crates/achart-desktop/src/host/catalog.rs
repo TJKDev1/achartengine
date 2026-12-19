@@ -131,13 +131,14 @@ impl Host {
     ///
     /// The app offers to review the plugin's grants only when a `Denied` answer comes with a
     /// permission here, and names it (ADR 0067). [`PluginCatalog::refused_permissions`] says
-    /// what counts. Reloading the plugin with new grants closes its catalog, so the catalog the
-    /// app opens next has none.
+    /// what counts. A catalog that [`set_approval`](Self::set_approval) or
+    /// [`restart_catalog`](Self::restart_catalog) starts again starts with none, as does one
+    /// the app opens again.
     #[must_use]
     pub fn catalog_refused_permissions(&self, plugin: &str) -> Vec<Permission> {
         self.catalogs
             .get(plugin)
-            .map(PluginCatalog::refused_permissions)
+            .map(|open| open.catalog.refused_permissions())
             .unwrap_or_default()
     }
 
