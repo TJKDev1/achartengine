@@ -17,6 +17,7 @@ use crate::host::{LayerTarget, StackError, TargetScope, Variant};
 use crate::{DesktopError, Host};
 
 use super::folder::{NamedShare, ReadSetup, ShareFileError, UserShareFolders};
+use super::keep::{Keep, LineNeed, SetupKeep, emptied, kept_file, kept_setup};
 use super::preview::{
     ImportPreview, ImportTarget, PluginIssue, SetupImportTarget, SetupNeeds, file_settings_version,
     issue_plugin, to_host_variant,
@@ -94,6 +95,8 @@ pub enum ShareImportError {
     NoChartSource(ChartId),
     /// Graph refused a layout chart or window edit.
     Chart(ChartError),
+    /// The kept lines include a line without the line it needs.
+    NeedsLine(Box<LineNeed>),
     /// A workspace edit failed partway and rolling back the undo group also failed.
     NotTakenBack {
         /// The edit failure that triggered rollback.
@@ -128,6 +131,10 @@ impl fmt::Display for ShareImportError {
                 write!(f, "{chart} has no source node to wire `chart` inputs from")
             }
             Self::Chart(error) => write!(f, "{error}"),
+            Self::NeedsLine(need) => {
+                let LineNeed { line, needs } = need.as_ref();
+                write!(f, "can't import {line} without {needs}, which was left out")
+            }
             Self::NotTakenBack { edit, undo } => {
                 write!(f, "{edit}, and rolling back the group failed: {undo}")
             }
@@ -147,15 +154,20 @@ impl std::error::Error for ShareImportError {
             Self::TargetMismatch { .. }
             | Self::WrongPlugin { .. }
             | Self::NoSuchChart(_)
-            | Self::NoChartSource(_) => None,
+            | Self::NoChartSource(_)
+            | Self::NeedsLine(_) => None,
         }
     }
 }
 
 impl Host {
-    /// Imports `file` named `name` at `target`, validating target and copy destination up front,
-    /// applying all workspace edits atomically inside one labeled undo group (ADR 0062), and
-    /// copying into `folders` once workspace edits succeed.
+    /// Imports the lines of `file` named `name` that `keep` keeps at `target`, validating target
+    /// and copy destination up front, applying all workspace edits atomically inside one labeled
+    /// undo group (ADR 0062), and copying the kept lines into `folders` once workspace edits
+    /// succeed. [`Keep::All`] imports the whole file.
+    ///
+    /// When `keep` leaves out every line the file has, nothing is applied or copied and no undo
+    /// group is recorded.
     ///
     /// Note: [`achart_workspace::share::StudyNode::preset`] (pending #330) and
     /// [`achart_workspace::share::LayoutWindow`]'s `direction`/`order`/`shares` and
@@ -164,33 +176,48 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// A [`ShareImportError`] if target or destination validation fails, copying fails, or a
-    /// workspace edit fails (in which case the undo group is abandoned so the graph stays
-    /// unchanged and no destination file is written on graph failure).
+    /// A [`ShareImportError`] if target or destination validation fails, `keep` keeps a line
+    /// without the line it needs ([`ShareImportError::NeedsLine`], before any change), copying
+    /// fails, or a workspace edit fails (in which case the undo group is abandoned so the graph
+    /// stays unchanged and no destination file is written on graph failure).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the file, its name, the kept lines, the target and the copy folders are \
+                  independent inputs; a struct holding them would exist only for this call"
+    )]
     pub fn import_share(
         &mut self,
         name: &str,
         file: &ShareFile,
+        keep: &Keep,
         target: &ImportTarget,
         folders: Option<&UserShareFolders>,
     ) -> Result<ImportOutcome, ShareImportError> {
         validate_target(file, target)?;
         validate_copy_destination(name, file, folders)?;
+        let kept = kept_file(file, keep).map_err(ShareImportError::NeedsLine)?;
         let label = import_label(name, file);
-        self.apply_share(
-            file,
-            target,
+        let opts = if emptied(file, &kept) {
+            ApplyOptions {
+                copy: None,
+                group_label: None,
+                extra_needs: None,
+            }
+        } else {
             ApplyOptions {
                 copy: Some((name, folders)),
                 group_label: Some(&label),
                 extra_needs: None,
-            },
-        )
+            }
+        };
+        self.apply_share(&kept, target, opts)
     }
 
-    /// Imports a loaded setup folder, validating all copy destinations up front, applying all
-    /// requested workspace edits inside one labeled undo group, and copying its theme, overlays,
-    /// defaults and presets into `folders` once workspace edits succeed.
+    /// Imports the lines of a loaded setup folder that `keep` keeps, validating all copy
+    /// destinations up front, applying all requested workspace edits inside one labeled undo
+    /// group, and copying its theme, overlays, defaults and presets into `folders` once workspace
+    /// edits succeed. [`SetupKeep::All`] imports the whole setup; a file left with none of its
+    /// lines is neither applied nor copied.
     ///
     /// Note: [`achart_workspace::share::StudyNode::preset`] (pending #330) and
     /// [`achart_workspace::share::LayoutWindow`]'s `direction`/`order`/`shares` and
@@ -199,16 +226,23 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// A [`ShareImportError`] if destination validation, any workspace edit, or any copy fails.
-    /// On failure during workspace edits or copying, every graph edit made so far in the setup is
-    /// rolled back atomically.
+    /// A [`ShareImportError`] if `keep` keeps a line without the line it needs, or destination
+    /// validation, any workspace edit, or any copy fails. On failure during workspace edits or
+    /// copying, every graph edit made so far in the setup is rolled back atomically.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the setup, its name, the kept lines, the target and the copy folders are \
+                  independent inputs; a struct holding them would exist only for this call"
+    )]
     pub fn import_setup(
         &mut self,
         name: &str,
         setup: &ReadSetup,
+        keep: &SetupKeep,
         target: &SetupImportTarget,
         folders: Option<&UserShareFolders>,
     ) -> Result<SetupImportOutcome, ShareImportError> {
+        let setup = &kept_setup(setup, keep).map_err(ShareImportError::NeedsLine)?;
         validate_setup_destinations(setup, folders)?;
         let setup_needs = self.check_setup_needs(setup);
         let mut outcome = SetupImportOutcome::default();

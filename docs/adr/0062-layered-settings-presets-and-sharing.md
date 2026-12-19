@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps) and #600 (an import applies only the preview lines the user keeps)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -514,6 +514,20 @@ of change apart from the rest, since data alone can still steer them:
 - a change to a str field of a plugin granted `net` or `user-hosts`, since such a field may say
   where data goes;
 - each node a study set adds whose plugin holds any permission, with the permissions.
+
+Each line of the preview can be unticked. A line is one plugin's values on one layer, one theme
+token, one node a study set adds or one chart a layout adds; a layer's values go together, so
+leaving a line out never leaves a layer half-applied. The import takes the lines the user kept
+and applies a copy of the file without the others, through the same code as a whole-file import,
+which keeps every line. A file left with none of its lines is neither applied nor copied, since
+an empty copy would replace the user's file of that name.
+
+Only study nodes depend on each other in this format: a node that reads another node's output
+needs it. Themes, overlays, presets, defaults and layouts don't refer to each other. The preview
+lists each such need, and an import that keeps a node without the node it reads is refused
+before anything changes. Dropping the dependent node on its own would apply less than the user
+ticked without saying so; refusing lets the app untick dependents with the line they need, so
+what the user sees ticked is what the import applies.
 
 Importing into a workspace is one undo group of host edits. Importing a theme, preset or defaults
 file copies it into the user's folders, leaving the file it came from as it was. Exporting
