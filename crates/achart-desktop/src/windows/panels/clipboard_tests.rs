@@ -125,7 +125,8 @@ fn a_copy_in_a_panels_field_reaches_the_hosts_clipboard() {
 
 #[test]
 fn a_paste_past_the_limit_goes_on_as_the_key() {
-    for (len, pastes) in [(MAX_PASTE_BYTES, true), (MAX_PASTE_BYTES + 1, false)] {
+    assert_eq!(MAX_PASTE_BYTES, 65_536, "64 KiB");
+    for (len, pastes) in [(65_536, true), (65_537, false)] {
         let long = "a".repeat(len);
         let (mut app, _clipboard) = with_clipboard("panels-paste-long", Some(&long));
         let key = app.chart_window();
@@ -138,4 +139,20 @@ fn a_paste_past_the_limit_goes_on_as_the_key() {
         let routed = app.input(key, &primary_chord("v"));
         assert_eq!(routed.redraw, pastes, "{len} bytes");
     }
+}
+
+#[test]
+fn another_key_in_a_panels_text_field_doesnt_paste() {
+    let (mut app, _clipboard) = with_clipboard("panels-no-paste-key", Some("xy"));
+    let key = app.chart_window();
+    let node = app.panel(key, "test.panel");
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    app.draw(key);
+    assert!(app.host.panel_viewed(node).unwrap().text_area.is_some());
+    for chord in [primary_chord("c"), primary_chord("x")] {
+        let _routed = app.input(key, &chord);
+    }
+    assert_eq!(texts(&app.draw(key)), ["Clicks 0"], "nothing pasted");
 }

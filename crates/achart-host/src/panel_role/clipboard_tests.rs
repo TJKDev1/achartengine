@@ -214,3 +214,15 @@ fn a_write_is_denied_after_an_update_whose_licence_the_host_doesnt_know() {
     );
     assert_eq!(clipboard.borrow().text, None, "the clipboard holds nothing");
 }
+
+#[test]
+fn the_services_show_whether_they_have_a_clipboard_and_not_its_text() {
+    let clipboard = Rc::new(RefCell::new(MemoryClipboard {
+        text: Some("BTCUSD".into()),
+    }));
+    let shown = alloc::format!("{:?}", with_clipboard(&[], clipboard));
+    assert!(shown.contains("clipboard: Some(Clipboard)"), "{shown}");
+    assert!(!shown.contains("BTCUSD"), "{shown}");
+    let none = alloc::format!("{:?}", without_clipboard(&[]));
+    assert!(none.contains("clipboard: None"), "{none}");
+}

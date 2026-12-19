@@ -41,3 +41,6 @@ impl Clipboard for MemoryClipboard {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

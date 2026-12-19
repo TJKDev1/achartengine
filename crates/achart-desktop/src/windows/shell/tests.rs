@@ -656,6 +656,11 @@ fn the_paste_chord_in_the_shells_field_pastes_the_clipboard() {
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Chart(chart))
         .unwrap();
     app.type_symbol(key, "BTC 1h");
+    let _copy = app.input(key, &key_press(Key::Character("c".into())));
+    assert!(
+        !app.shows(key, "xy"),
+        "another key in the field doesn't paste"
+    );
     let routed = app.input(key, &paste_chord());
     assert!(routed.used);
     assert!(app.shows(key, "xy"), "pasted as typed text");
