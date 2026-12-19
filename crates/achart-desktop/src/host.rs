@@ -23,7 +23,7 @@ pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{UnloadError, Unloaded};
 
 use crate::DesktopError;
-use crate::folder_dialog::FolderDialogs;
+use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
@@ -100,7 +100,7 @@ pub struct Host {
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
     /// The folder dialog the app asked for, until it has the answer (#478).
-    pub(crate) folder_dialogs: FolderDialogs,
+    pub(crate) file_dialogs: FileDialogs,
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
     trust_mark: Option<TrustMark>,
@@ -191,7 +191,7 @@ impl Host {
             // The font is built into the renderer, so it doesn't fail to load in practice.
             measurer: TextMeasurer::new().ok().map(Rc::new),
             view_watch: None,
-            folder_dialogs: FolderDialogs::default(),
+            file_dialogs: FileDialogs::default(),
             trust_mark: None,
             shell_states: BTreeMap::new(),
             shell: ShellSlot::Unused,
@@ -460,7 +460,7 @@ impl Host {
             series: SeriesInstances::new(),
             measurer: None,
             view_watch: None,
-            folder_dialogs: FolderDialogs::default(),
+            file_dialogs: FileDialogs::default(),
             trust_mark: None,
             shell_states: BTreeMap::new(),
             shell: ShellSlot::Unused,

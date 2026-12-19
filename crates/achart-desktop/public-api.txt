@@ -1027,6 +1027,34 @@ impl core::marker::Unpin for achart_desktop::SetupWarning
 impl core::marker::UnsafeUnpin for achart_desktop::SetupWarning
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupWarning
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupWarning
+pub enum achart_desktop::ShareAnswer
+pub achart_desktop::ShareAnswer::BadFile
+pub achart_desktop::ShareAnswer::BadFile::error: achart_desktop::ShareFileError
+pub achart_desktop::ShareAnswer::BadFile::path: std::path::PathBuf
+pub achart_desktop::ShareAnswer::BadSetup
+pub achart_desktop::ShareAnswer::BadSetup::error: achart_desktop::SetupError
+pub achart_desktop::ShareAnswer::BadSetup::folder: std::path::PathBuf
+pub achart_desktop::ShareAnswer::Cancelled
+pub achart_desktop::ShareAnswer::Exists(std::path::PathBuf)
+pub achart_desktop::ShareAnswer::Failed(core::io::error::Error)
+pub achart_desktop::ShareAnswer::File
+pub achart_desktop::ShareAnswer::File::path: std::path::PathBuf
+pub achart_desktop::ShareAnswer::File::share: alloc::boxed::Box<achart_workspace::share::ReadShare>
+pub achart_desktop::ShareAnswer::Save(std::path::PathBuf)
+pub achart_desktop::ShareAnswer::Setup
+pub achart_desktop::ShareAnswer::Setup::folder: std::path::PathBuf
+pub achart_desktop::ShareAnswer::Setup::setup: alloc::boxed::Box<achart_desktop::ReadSetup>
+impl core::fmt::Debug for achart_desktop::ShareAnswer
+pub fn achart_desktop::ShareAnswer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::ShareAnswer
+impl core::marker::Freeze for achart_desktop::ShareAnswer
+impl core::marker::Move for achart_desktop::ShareAnswer
+impl core::marker::Send for achart_desktop::ShareAnswer
+impl core::marker::Sync for achart_desktop::ShareAnswer
+impl core::marker::Unpin for achart_desktop::ShareAnswer
+impl core::marker::UnsafeUnpin for achart_desktop::ShareAnswer
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareAnswer
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareAnswer
 pub enum achart_desktop::ShareExportError
 pub achart_desktop::ShareExportError::DuplicateName(alloc::string::String)
 pub achart_desktop::ShareExportError::DuplicateNode(achart_core::graph::NodeId)
@@ -1114,6 +1142,28 @@ impl core::marker::Unpin for achart_desktop::ShareImportError
 impl core::marker::UnsafeUnpin for achart_desktop::ShareImportError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareImportError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareImportError
+pub enum achart_desktop::SharePurpose
+pub achart_desktop::SharePurpose::OpenFile
+pub achart_desktop::SharePurpose::OpenSetup
+pub achart_desktop::SharePurpose::SaveFile
+pub achart_desktop::SharePurpose::SaveFile::name: alloc::string::String
+impl core::clone::Clone for achart_desktop::SharePurpose
+pub fn achart_desktop::SharePurpose::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::SharePurpose
+impl core::cmp::PartialEq for achart_desktop::SharePurpose
+pub fn achart_desktop::SharePurpose::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::SharePurpose
+pub fn achart_desktop::SharePurpose::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SharePurpose
+impl core::marker::Forget for achart_desktop::SharePurpose
+impl core::marker::Freeze for achart_desktop::SharePurpose
+impl core::marker::Move for achart_desktop::SharePurpose
+impl core::marker::Send for achart_desktop::SharePurpose
+impl core::marker::Sync for achart_desktop::SharePurpose
+impl core::marker::Unpin for achart_desktop::SharePurpose
+impl core::marker::UnsafeUnpin for achart_desktop::SharePurpose
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SharePurpose
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SharePurpose
 pub enum achart_desktop::ShellChoice
 pub achart_desktop::ShellChoice::None
 pub achart_desktop::ShellChoice::Plugin(alloc::string::String)
@@ -2126,6 +2176,10 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::answer_folder_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::FolderAnswer>
 pub fn achart_desktop::Host::choose_folder(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::FolderRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
 pub fn achart_desktop::Host::take_folder_dialog(&mut self) -> core::option::Option<achart_desktop::FolderDialog>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::answer_share_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::ShareAnswer>
+pub fn achart_desktop::Host::choose_share(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::ShareRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
+pub fn achart_desktop::Host::take_share_dialog(&mut self) -> core::option::Option<achart_desktop::ShareDialog>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
@@ -3153,6 +3207,48 @@ impl core::marker::Unpin for achart_desktop::SetupImportTarget
 impl core::marker::UnsafeUnpin for achart_desktop::SetupImportTarget
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SetupImportTarget
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SetupImportTarget
+pub struct achart_desktop::ShareDialog
+pub achart_desktop::ShareDialog::id: achart_desktop::DialogId
+pub achart_desktop::ShareDialog::parent: core::option::Option<achart_desktop::WindowKey>
+pub achart_desktop::ShareDialog::request: achart_desktop::ShareRequest
+impl core::clone::Clone for achart_desktop::ShareDialog
+pub fn achart_desktop::ShareDialog::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ShareDialog
+impl core::cmp::PartialEq for achart_desktop::ShareDialog
+pub fn achart_desktop::ShareDialog::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ShareDialog
+pub fn achart_desktop::ShareDialog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ShareDialog
+impl core::marker::Forget for achart_desktop::ShareDialog
+impl core::marker::Freeze for achart_desktop::ShareDialog
+impl core::marker::Move for achart_desktop::ShareDialog
+impl core::marker::Send for achart_desktop::ShareDialog
+impl core::marker::Sync for achart_desktop::ShareDialog
+impl core::marker::Unpin for achart_desktop::ShareDialog
+impl core::marker::UnsafeUnpin for achart_desktop::ShareDialog
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareDialog
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareDialog
+pub struct achart_desktop::ShareRequest
+pub achart_desktop::ShareRequest::purpose: achart_desktop::SharePurpose
+pub achart_desktop::ShareRequest::start: core::option::Option<std::path::PathBuf>
+pub achart_desktop::ShareRequest::title: alloc::string::String
+impl core::clone::Clone for achart_desktop::ShareRequest
+pub fn achart_desktop::ShareRequest::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ShareRequest
+impl core::cmp::PartialEq for achart_desktop::ShareRequest
+pub fn achart_desktop::ShareRequest::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ShareRequest
+pub fn achart_desktop::ShareRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ShareRequest
+impl core::marker::Forget for achart_desktop::ShareRequest
+impl core::marker::Freeze for achart_desktop::ShareRequest
+impl core::marker::Move for achart_desktop::ShareRequest
+impl core::marker::Send for achart_desktop::ShareRequest
+impl core::marker::Sync for achart_desktop::ShareRequest
+impl core::marker::Unpin for achart_desktop::ShareRequest
+impl core::marker::UnsafeUnpin for achart_desktop::ShareRequest
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ShareRequest
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ShareRequest
 pub struct achart_desktop::ShellContext<'a>
 pub achart_desktop::ShellContext::actions: core::option::Option<alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::shell_role::ShellActions>>>
 pub achart_desktop::ShellContext::app: &'a achart_abi::commands::Commands
@@ -3561,6 +3657,7 @@ pub const achart_desktop::PALETTE_HISTORY_SETTING: &str
 pub const achart_desktop::PLUGINS_FOLDER: &str
 pub const achart_desktop::PRESETS_FOLDER: &str
 pub const achart_desktop::SETUP_MANIFEST: &str
+pub const achart_desktop::SHARE_EXTENSION: &str
 pub const achart_desktop::SHELL: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::SHELL_SETTING: &str
 pub const achart_desktop::THEMES_FOLDER: &str
@@ -3576,6 +3673,7 @@ pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &ach
 pub fn achart_desktop::App::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::input(&mut self, &mut achart_desktop::Host, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::is_open(&self) -> bool
+pub fn achart_desktop::App::share_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::ShareAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
 pub fn achart_desktop::App::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>
@@ -3591,6 +3689,7 @@ pub fn achart_desktop::MultiWindowApp::file_drop(&mut self, &mut achart_desktop:
 pub fn achart_desktop::MultiWindowApp::focused(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, bool) -> bool
 pub fn achart_desktop::MultiWindowApp::folder_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::FolderAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::input(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, &achart_draw::input::Input, dpi::LogicalSize<u32>) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::share_chosen(&mut self, &mut achart_desktop::Host, achart_desktop::DialogId, achart_desktop::ShareAnswer) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::step_failed(&mut self, achart_desktop::DesktopError) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::system_mode_changed(&mut self, achart_draw::theme::Mode) -> bool
 pub fn achart_desktop::MultiWindowApp::take_title_bar_press(&mut self, achart_desktop::WindowKey) -> bool
