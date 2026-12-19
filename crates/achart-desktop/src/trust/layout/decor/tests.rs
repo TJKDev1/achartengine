@@ -430,3 +430,72 @@ fn a_scrolled_band_moves_up_with_its_rows_and_pads_them() {
         "the row's place less the scroll, with 3 px above and below"
     );
 }
+
+#[test]
+fn the_footer_label_sits_on_the_buttons_line() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    panel.footer_label("5 built in");
+    let screen = panel.finish(&[(ID, "Restore defaults", ButtonKind::Link)]);
+    let (label, ..) = text_of(&screen.commands, "5 built in").unwrap();
+    let (button, ..) = text_of(&screen.commands, "Restore defaults").unwrap();
+    assert_eq!(
+        label.y.to_bits(),
+        button.y.to_bits(),
+        "the label's baseline is the button's"
+    );
+}
+
+#[test]
+fn a_band_scrolled_partly_above_the_column_isnt_drawn() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    panel.custom_row(&words(&["Before"]), &[]);
+    let start = panel.row_count();
+    panel.custom_row(&words(&["Inside"]), &[]);
+    panel.band(start, Some(ColorToken::Hover), ColorToken::Danger);
+    let row_top = panel.rows[1].top;
+    let body_top = panel.top;
+    assert_eq!(
+        panel.band_commands(body_top, 10_000.0, row_top).len(),
+        2,
+        "scrolled to its row's top, the band is drawn"
+    );
+    assert!(
+        panel
+            .band_commands(body_top, 10_000.0, row_top + 1.0)
+            .is_empty(),
+        "a pixel further, its row's top is out of view, and so is the band"
+    );
+}
+
+#[test]
+fn a_filled_buttons_label_is_only_the_text_inside_it() {
+    let theme = Theme::default();
+    let mut panel = panel(&theme);
+    let (buttons, ids) = button_row(&[(ID, "Remove", ButtonKind::Secondary)], true);
+    let tree = row(Gap::Medium, vec![Widget::text("Name".to_owned()), buttons]);
+    panel.custom_row(&tree, &ids);
+    let before = last(&panel).len();
+    panel.fill_button(ID, ColorToken::Danger, ColorToken::OnAccent);
+    let commands = last(&panel);
+    let added: Vec<&str> = commands
+        .get(before..)
+        .unwrap()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Text { content, .. } => Some(content.as_str()),
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        added,
+        ["Remove"],
+        "Name, beside the button on its line, isn't drawn again"
+    );
+}
