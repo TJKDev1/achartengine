@@ -644,12 +644,8 @@ impl Preferences {
         }
         if let Some(old) = old_version_1 {
             let copy = version_1_path(&self.path);
-            match fs::symlink_metadata(&copy) {
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    replace_file(&copy, &old)?;
-                }
-                Err(error) => return Err(io_error(&copy, error)),
+            if !fs::exists(&copy).map_err(|error| io_error(&copy, error))? {
+                replace_file(&copy, &old)?;
             }
         }
         let bytes = file::write(&values).into_bytes();
