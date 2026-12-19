@@ -456,7 +456,7 @@ fn decode(bytes: &[u8]) -> Option<Vec<FieldChange>> {
     while !rest.is_empty() {
         let plugin = text(&mut rest)?;
         let variant = if with_variants {
-            decode_variant(&mut rest)?
+            decode_variant(&mut rest).ok()?
         } else {
             None
         };
@@ -479,20 +479,22 @@ fn text(rest: &mut &[u8]) -> Option<String> {
     std::str::from_utf8(next(rest)?).ok().map(str::to_owned)
 }
 
-/// The variant [`encode`] wrote next in `rest`: `Some(None)` for every symbol and timeframe,
-/// and `None` if the bytes don't read.
-fn decode_variant(rest: &mut &[u8]) -> Option<Option<DefaultsVariant>> {
-    let variant = match next(rest)? {
+/// The variant [`encode`] wrote next in `rest`, `None` for every symbol and timeframe, or `Err`
+/// if the bytes don't read.
+fn decode_variant(rest: &mut &[u8]) -> Result<Option<DefaultsVariant>, ()> {
+    let kind = next(rest).ok_or(())?;
+    let mut text = || text(rest).ok_or(());
+    let variant = match kind {
         b"all" => None,
-        b"timeframe" => Some(DefaultsVariant::Timeframe(text(rest)?)),
-        b"symbol" => Some(DefaultsVariant::Symbol(text(rest)?)),
+        b"timeframe" => Some(DefaultsVariant::Timeframe(text()?)),
+        b"symbol" => Some(DefaultsVariant::Symbol(text()?)),
         b"both" => Some(DefaultsVariant::Both {
-            symbol: text(rest)?,
-            timeframe: text(rest)?,
+            symbol: text()?,
+            timeframe: text()?,
         }),
-        _ => return None,
+        _ => return Err(()),
     };
-    Some(variant)
+    Ok(variant)
 }
 
 /// The value [`value_bytes`] wrote for `field`, `None` for none, or `Err` if the bytes don't

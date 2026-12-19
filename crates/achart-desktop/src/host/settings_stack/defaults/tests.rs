@@ -304,30 +304,6 @@ fn an_app_edit_reads_back_and_others_are_skipped() {
     assert!(is_preferences(&bytes));
     assert_eq!(decode(&bytes), Some(changes), "the bytes read back");
 
-    let nine = Settings::new().with("period", 9_i64).encode().unwrap();
-    let mut expected_1 = b"28:achart-desktop.preferences.1,10:achart.sma,6:period,0:,".to_vec();
-    expected_1.extend(format!("{}:", nine.len()).bytes());
-    expected_1.extend(&nine);
-    expected_1.push(b',');
-    assert_eq!(
-        decode(&expected_1),
-        Some(vec![FieldChange {
-            plugin: SMA.into(),
-            variant: None,
-            field: "period".into(),
-            before: None,
-            after: Some(Setting::Int(9)),
-        }]),
-        "a version 1 edit reads as one of every symbol and timeframe"
-    );
-    let unknown_variant =
-        b"28:achart-desktop.preferences.2,10:achart.sma,5:range,1:x,6:period,0:,0:,";
-    assert_eq!(
-        decode(unknown_variant),
-        None,
-        "an unknown variant doesn't read"
-    );
-
     let later = b"28:achart-desktop.preferences.3,".to_vec();
     assert!(is_preferences(&later), "a later version is the file's too");
     assert_eq!(decode(&later), None, "a later version is skipped");
@@ -446,6 +422,33 @@ fn an_undo_of_a_field_set_twice_puts_back_its_first_value() {
 }
 
 #[test]
+fn an_app_edit_from_before_variants_reads_as_one_of_every_symbol_and_timeframe() {
+    let nine = Settings::new().with("period", 9_i64).encode().unwrap();
+    let mut expected_1 = b"28:achart-desktop.preferences.1,10:achart.sma,6:period,0:,".to_vec();
+    expected_1.extend(format!("{}:", nine.len()).bytes());
+    expected_1.extend(&nine);
+    expected_1.push(b',');
+    assert_eq!(
+        decode(&expected_1),
+        Some(vec![FieldChange {
+            plugin: SMA.into(),
+            variant: None,
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(9)),
+        }]),
+        "a version 1 edit reads as one of every symbol and timeframe"
+    );
+    let unknown_variant =
+        b"28:achart-desktop.preferences.2,10:achart.sma,5:range,1:x,6:period,0:,0:,";
+    assert_eq!(
+        decode(unknown_variant),
+        None,
+        "an unknown variant doesn't read"
+    );
+}
+
+#[test]
 fn a_walk_skips_changes_that_set_your_defaults_couldnt_make() {
     let (mut host, path, _) = setup("defaults-forged", true);
     let mut preferences = Preferences::open(&path).unwrap();
@@ -529,7 +532,6 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
     let default = default_period(&host);
     let mut preferences = Preferences::open(&path).unwrap();
     let hour = Variant::Timeframe("1h".into());
-    let four_hours = Variant::Timeframe("4h".into());
     let period = Some(Setting::Int(9));
 
     host.set_your_defaults(&mut preferences, SMA, &hour, &nine())
@@ -552,24 +554,11 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
         "the node on a 1h chart takes the rule"
     );
 
-    host.set_your_defaults(&mut preferences, SMA, &four_hours, &nine())
-        .unwrap();
-    assert_eq!(
-        node_period(&host, node),
-        Setting::Int(9),
-        "a rule for another timeframe doesn't reach the chart"
+    assert!(
+        host.undo_with_preferences(&mut preferences)
+            .unwrap()
+            .is_step()
     );
-    assert_eq!(
-        file_variants(&host, &path),
-        [(hour.clone(), period.clone()), (four_hours, period.clone())]
-    );
-
-    host.undo_with_preferences(&mut preferences).unwrap();
-    assert_eq!(
-        file_variants(&host, &path),
-        [(hour.clone(), period.clone())]
-    );
-    host.undo_with_preferences(&mut preferences).unwrap();
     assert_eq!(
         file_variants(&host, &path),
         [],
@@ -578,11 +567,35 @@ fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
     assert_eq!(copy_variant_period(&host, hour.clone()), None);
     assert_eq!(node_period(&host, node), default);
 
-    host.redo_with_preferences(&mut preferences).unwrap();
+    assert!(
+        host.redo_with_preferences(&mut preferences)
+            .unwrap()
+            .is_step()
+    );
     assert_eq!(
         file_variants(&host, &path),
         [(hour.clone(), period.clone())]
     );
     assert_eq!(copy_variant_period(&host, hour), period);
     assert_eq!(node_period(&host, node), Setting::Int(9));
+}
+
+#[test]
+fn a_rule_for_another_timeframe_is_kept_and_reaches_no_other_chart() {
+    let (mut host, path, node) = setup("defaults-variant-other", true);
+    let node = node.unwrap();
+    let default = default_period(&host);
+    let mut preferences = Preferences::open(&path).unwrap();
+    let four_hours = Variant::Timeframe("4h".into());
+    host.set_your_defaults(&mut preferences, SMA, &four_hours, &nine())
+        .unwrap();
+    assert_eq!(
+        node_period(&host, node),
+        default,
+        "a rule for another timeframe doesn't reach the 1h chart"
+    );
+    assert_eq!(
+        file_variants(&host, &path),
+        [(four_hours, Some(Setting::Int(9)))]
+    );
 }

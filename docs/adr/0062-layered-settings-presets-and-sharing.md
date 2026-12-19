@@ -296,9 +296,12 @@ edit like any other.
 
 An edit of your defaults changes a file outside the workspace, which the graph's history can't
 take back, so the step carries the file's change as an app edit of the desktop host's own. Its
-bytes start with the tag `achart-desktop.preferences.1`, as the windows'
+bytes start with the tag `achart-desktop.preferences.2`, as the windows'
 layout edits start with theirs ([ADR 0066](0066-windows-in-workspace-json.md)), and hold each
-field the edit changed in the file, with its value before and after. The host writes the file
+field the edit changed in the file, with its variant and its value before and after. The
+variant is written as in a layer's key, its kind and then its symbol, timeframe or both. A saved
+history may hold edits tagged `achart-desktop.preferences.1`, from before the file had variants,
+whose fields are all of your defaults for every symbol and timeframe; a walk reads them so. The host writes the file
 after the graph's edits of the copy and the replaces they cause, in the same group, and abandons
 the group if the write fails, so either both change or neither does. A workspace that hasn't
 taken a copy of the plugin's defaults gets a step holding only the app edit, so Ctrl+Z takes back
@@ -314,9 +317,10 @@ and leaves any other value alone. The saved history
 an undo after reopening the workspace restores the file too. A workspace someone sent carries the
 sender's history, so an undo in it can set the receiver's defaults: a field the receiver's file
 doesn't hold matches a step that added it. A walk therefore writes only what an edit of your
-defaults could: a plugin that is loaded, and a value that fits its field. Until the preferences
-file reaches version 2 (#329), it holds no variants, and an edit of your defaults is for every
-symbol and timeframe.
+defaults could: a plugin that is loaded, a variant that names a symbol and a timeframe that aren't
+empty, and a value that fits its field. An edit of your defaults is for every symbol and
+timeframe or for one of the variants (#329), so the app's settings screen can set "for BTC/USD"
+or "on 1h charts" there.
 
 **Resetting a chart** (#617) removes every value that applies to it: the chart's layers, the own
 layers of each node and series it owns, all with every variant, and the variants for the chart's
@@ -331,8 +335,9 @@ and the other charts it reaches before the edit, for the app's preview and its t
 Your defaults' variants live in the preferences file too. The reset takes them out of it as an
 edit of your defaults does: an app edit in the group, the file written last and the group
 abandoned if the write fails, so `undo_with_preferences` puts back the file, the layers and the
-nodes together. Version 1 of the file holds no variants, and your defaults for every symbol and
-timeframe reach every chart, so until #329 a reset leaves the file as it is.
+nodes together. It removes the variants of every plugin for the chart's symbol, its timeframe
+or both, whole, and leaves your defaults for every symbol and timeframe, which reach every chart
+(#329).
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
 placements of every other series, in the same group as the edit that removes it; so does a

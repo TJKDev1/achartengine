@@ -285,3 +285,54 @@ fn the_files_variants_apply_while_the_workspace_has_no_copy() {
         }]
     );
 }
+
+#[test]
+fn rules_saved_in_the_preferences_file_are_the_forms_narrower_layers() {
+    let folder = empty_folder("without-node-preferences-rules");
+    let (host, chart) = charted("without-node-preferences-rules-host");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("preferences.toml");
+    std::fs::write(
+        &path,
+        "version = 2\n[settings-versions]\n\"achart.sma\" = 1\n\
+         [plugin.\"achart.sma\"]\nperiod = 30\n\
+         [plugin.\"achart.sma\".timeframe.\"1h\"]\nperiod = 50\n\
+         [plugin.\"achart.sma\".symbol.\"BTCUSDT\".timeframe.\"1h\"]\nperiod = 9\n\
+         [plugin.\"achart.sma\".timeframe.\"4h\"]\nperiod = 70\n",
+    )
+    .unwrap();
+    let preferences = crate::Preferences::open(&path).unwrap();
+    let saved = preferences.your_defaults(SMA, host.schema_of(SMA).unwrap());
+    let defaults = defaults();
+    let request = FormWithoutNode {
+        plugin: SMA,
+        owner: Some(Owner::Chart(chart)),
+        your_defaults: saved.as_your_defaults(),
+        target: &defaults,
+    };
+    let form = host.form_without_node(&request, View::Full, None).unwrap();
+    assert_eq!(entry(&form, "period").value, Setting::Int(9));
+    let both = target(
+        TargetScope::Defaults,
+        Variant::Both {
+            symbol: "BTCUSDT".into(),
+            timeframe: "1h".into(),
+        },
+    );
+    let hour = target(TargetScope::Defaults, Variant::Timeframe("1h".into()));
+    let (nine, fifty) = (Setting::Int(9), Setting::Int(50));
+    assert_eq!(
+        form.narrower("period"),
+        vec![
+            Narrower {
+                target: &both,
+                value: &nine,
+            },
+            Narrower {
+                target: &hour,
+                value: &fifty,
+            },
+        ],
+        "the rules for BTC 1h charts and for 1h charts win, the 4h one doesn't apply"
+    );
+}

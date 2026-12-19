@@ -418,36 +418,45 @@ impl Preferences {
         Ok(changes)
     }
 
-    /// Takes each of `fields`, a plugin and one of its fields, out of your defaults for every
-    /// symbol and timeframe, in one save across every plugin, and returns what changed: each
-    /// field the file held, with its value before. Nothing is written if the file holds none of
-    /// them.
+    /// Whether your defaults in the file, as last read, hold a rule `applies` picks: values of
+    /// any plugin for a symbol, a timeframe or both.
+    pub(crate) fn has_rules(&self, applies: impl Fn(&DefaultsVariant) -> bool) -> bool {
+        self.values
+            .plugins
+            .values()
+            .flat_map(|section| section.variants.keys())
+            .any(applies)
+    }
+
+    /// Takes every rule `applies` picks out of your defaults, each plugin's values for a symbol,
+    /// a timeframe or both, in one save across every plugin, and returns what changed: each
+    /// field the rules held, with its value before. Nothing is written if the file holds none.
     ///
     /// # Errors
     ///
     /// As [`set_plugin`](Self::set_plugin) for the file. Nothing changes then.
-    pub(crate) fn remove_plugin_fields(
+    pub(crate) fn remove_rules(
         &mut self,
-        fields: &[(String, String)],
+        applies: impl Fn(&DefaultsVariant) -> bool,
     ) -> Result<Vec<FieldChange>, PreferencesError> {
         let mut changes = Vec::new();
         self.update(|values| {
-            for (plugin, field) in fields {
-                let Some(section) = values.plugins.get_mut(plugin) else {
-                    continue;
-                };
-                let Some(before) = section.values.get(field).cloned() else {
-                    continue;
-                };
-                section.values = with_field(&section.values, field, None);
-                drop_if_empty(values, plugin);
-                changes.push(FieldChange {
-                    plugin: plugin.clone(),
-                    field: field.clone(),
-                    before: Some(before),
-                    after: None,
-                });
+            for (plugin, section) in &mut values.plugins {
+                let (removed, kept) = std::mem::take(&mut section.variants)
+                    .into_iter()
+                    .partition(|(variant, _)| applies(variant));
+                section.variants = kept;
+                for (variant, settings) in removed {
+                    changes.extend(settings.iter().map(|(field, before)| FieldChange {
+                        plugin: plugin.clone(),
+                        variant: Some(variant.clone()),
+                        field: field.into(),
+                        before: Some(before.clone()),
+                        after: None,
+                    }));
+                }
             }
+            values.plugins.retain(|_, section| !section.is_empty());
             Ok(!changes.is_empty())
         })?;
         Ok(changes)

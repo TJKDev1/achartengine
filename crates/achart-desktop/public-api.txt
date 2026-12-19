@@ -2448,7 +2448,7 @@ pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
 impl achart_desktop::Host
 pub fn achart_desktop::Host::redo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
-pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
+pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &achart_desktop::Variant, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
 pub fn achart_desktop::Host::undo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
