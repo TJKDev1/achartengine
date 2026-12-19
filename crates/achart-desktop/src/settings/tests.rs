@@ -1486,6 +1486,7 @@ fn a_step_over_a_version_1_section_that_holds_another_value_is_left_alone() {
     let mut preferences = Preferences::open(&path).unwrap();
     let stale = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(40)),
