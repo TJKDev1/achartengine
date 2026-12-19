@@ -259,6 +259,19 @@ fn the_same_grants_restart_nothing() {
     );
 }
 
+/// Feeds `from`'s output into `to`'s input.
+fn wire(host: &mut Host, from: NodeId, to: NodeId) {
+    host.graph_mut()
+        .connect(
+            OutputPort {
+                node: from,
+                port: 0,
+            },
+            InputPort { node: to, port: 0 },
+        )
+        .unwrap();
+}
+
 /// Adds a node of the plugin in `mode`, and steps the graph so its store call finishes.
 fn add(host: &mut Host, mode: &str) -> NodeId {
     let settings = Settings::new()
@@ -319,18 +332,7 @@ fn a_chain_of_the_plugins_nodes_starts_again_once() {
     // The filter comes first in id order, so going by id would build it twice.
     let filter = add(&mut host, "filter");
     let source = add(&mut host, "symbols");
-    host.graph_mut()
-        .connect(
-            OutputPort {
-                node: source,
-                port: 0,
-            },
-            InputPort {
-                node: filter,
-                port: 0,
-            },
-        )
-        .unwrap();
+    wire(&mut host, source, filter);
     let _before = host.take_journal();
     let regranted = host.set_approval(CATALOG, &[Permission::Storage]).unwrap();
     assert_eq!(regranted.restarted, [filter, source]);
@@ -357,20 +359,21 @@ fn a_chain_of_the_plugins_nodes_starts_again_once() {
 }
 
 #[test]
-fn a_node_that_doesnt_start_again_is_removed() {
+fn only_the_node_that_doesnt_start_again_is_removed() {
     let folder = empty_folder("approval-removed");
     let mut host = host(&folder, &[Permission::Storage]);
-    let kept = add(&mut host, "symbols");
+    let source = add(&mut host, "symbols");
     let stored = add(&mut host, "stored");
+    wire(&mut host, source, stored);
     let regranted = host.set_approval(CATALOG, &[]).unwrap();
-    assert_eq!(regranted.restarted, [kept]);
+    assert_eq!(regranted.restarted, [source], "the source starts again");
     let [NotRestarted { node, error }] = regranted.removed.as_slice() else {
         panic!("one node removed, got {regranted:?}");
     };
     assert_eq!(*node, stored);
     assert!(error.to_string().contains("storage"), "{error}");
     let nodes: Vec<NodeId> = host.graph().descriptions().map(|(id, _)| id).collect();
-    assert_eq!(nodes, [kept], "the node that needs its store is gone");
+    assert_eq!(nodes, [source], "the filter that needs its store is gone");
 }
 
 #[test]

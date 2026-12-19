@@ -11,14 +11,15 @@ use super::Host;
 use super::factory::{keep_links, node_error};
 use crate::DesktopError;
 
-/// What [`Host::set_approval`] started again with the plugin's new grants.
+/// The result of applying a plugin's new grants with [`Host::set_approval`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Regranted {
     /// The plugin's nodes built again from their descriptions, in id order, in one undo step.
     /// The nodes downstream of them start over too, as after [`Graph::restart`].
     pub restarted: Vec<NodeId>,
     /// The plugin's nodes that didn't start again, which the same undo step removes so that
-    /// none runs on with the grants it had.
+    /// none runs on with the grants it had. A node of the plugin is also removed when a node of
+    /// another plugin downstream of it doesn't start again.
     pub removed: Vec<NotRestarted>,
     /// What happened to the plugin's catalog.
     pub catalog: CatalogRestart,
@@ -61,8 +62,9 @@ impl Host {
     /// so do the service requests the old instance held, once the last of its network
     /// requests has finished. The restarts are one undo step,
     /// labelled `Restart` and the plugin's name: an undo builds the nodes again with the grants
-    /// they have then, since the grants aren't in the history. If the grants don't change,
-    /// nothing starts again.
+    /// they have then, since the grants aren't in the history. During a
+    /// [repair](achart_core::Graph::begin_repair) the restarts leave no undo step, as every
+    /// edit of a repair. If the grants don't change, nothing starts again.
     ///
     /// # Errors
     ///
@@ -118,16 +120,11 @@ impl Host {
         let mut covered = BTreeSet::new();
         let mut removed = Vec::new();
         for node in roots_first(&self.graph, &nodes) {
-            if covered.contains(&node) {
-                continue;
+            // A node is gone if an earlier restart removed it.
+            let pending = !covered.contains(&node) && self.graph.description(node).is_some();
+            if pending && self.restart_or_remove(plugin, node, &mut removed) {
+                covered.extend(downstream(&self.graph, node));
             }
-            match self.restart(node) {
-                Ok(()) => covered.extend(downstream(&self.graph, node)),
-                Err(error) => removed.push(NotRestarted { node, error }),
-            }
-        }
-        for failed in &removed {
-            let _removed = self.graph.remove(failed.node);
         }
         keep_links(&mut self.links, Vec::new());
         self.graph.end_group();
@@ -137,10 +134,46 @@ impl Host {
             .collect();
         (restarted, removed)
     }
+
+    /// Builds `node` and the nodes downstream of it again. A node of `plugin` that fails to
+    /// build is removed and added to `removed`, and the restart tried again without it. A node
+    /// of another plugin that fails is left as it is, and `node` is removed instead, so no node
+    /// of `plugin` runs on with its old grants. Returns whether `node` started again.
+    fn restart_or_remove(
+        &mut self,
+        plugin: &str,
+        node: NodeId,
+        removed: &mut Vec<NotRestarted>,
+    ) -> bool {
+        loop {
+            let Err(error) = self.restart(node) else {
+                return true;
+            };
+            let failed = match &error {
+                RestartError::NoSuchNode { node: failed }
+                | RestartError::Build { node: failed, .. }
+                | RestartError::OtherPorts { node: failed } => *failed,
+            };
+            let ours = self
+                .graph
+                .description(failed)
+                .is_some_and(|description| description.kind == plugin);
+            let failed = if ours { failed } else { node };
+            let _removed = self.graph.remove(failed);
+            removed.push(NotRestarted {
+                node: failed,
+                error,
+            });
+            // Each turn removes a node, so the loop ends.
+            if failed == node {
+                return false;
+            }
+        }
+    }
 }
 
-/// `nodes` with those no other of them reaches first, then the rest, each part in id order.
-/// Nodes on a cycle reach each other, so they all come in the second part.
+/// `nodes` ordered so that those no other node of the list reaches come first, each part in id
+/// order. Nodes on a cycle reach each other, so they come after those roots.
 fn roots_first(graph: &Graph, nodes: &[NodeId]) -> Vec<NodeId> {
     let reached: BTreeSet<NodeId> = nodes
         .iter()

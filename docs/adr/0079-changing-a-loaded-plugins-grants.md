@@ -43,8 +43,8 @@ Where the restart goes in the history:
    for load time ([ADR 0045](0045-undo-history-across-reload-and-replay.md)), and a replay has
    to restart the same nodes at the same step, so this needs a new kind of edit in the core.
 
-What happens to a node that doesn't start again, such as one whose Init needs a permission the
-user took away:
+What happens to a node of the plugin that doesn't start again, such as one whose Init needs a
+permission the user took away:
 
 1. **Remove it in the same undo step**, and report it, so no node runs on with the old grants.
 2. **Leave the old instance running.** The revoked permission would keep working.
@@ -57,7 +57,10 @@ Option 1 in each case.
 gives with the old ones. If they're equal, nothing restarts. Otherwise the host restarts the
 plugin's nodes in one undo group: those no other node of the plugin feeds first, each with
 `Graph::restart`, which builds the nodes downstream too, so a chain of the plugin's nodes starts
-again once. A node whose restart fails is removed in the same group. Then the host restarts the
+again once. A restart fails as a whole and names the node that didn't build. If that node is
+the plugin's, the host removes it in the same group and tries the restart again without it, so
+a source stays when only a filter of the plugin below it fails. If it is another plugin's, the
+host leaves it and removes the plugin's node it restarted from instead. Then the host restarts the
 plugin's catalog if it is open. `Regranted` lists the nodes restarted, those removed and why,
 and whether the catalog restarted. A narrowed grant then holds from the plugin's next host call,
 since no old instance runs again.
