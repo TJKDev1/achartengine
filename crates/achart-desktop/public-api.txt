@@ -2753,6 +2753,70 @@ impl core::marker::Unpin for achart_desktop::ImportPreview
 impl core::marker::UnsafeUnpin for achart_desktop::ImportPreview
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ImportPreview
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ImportPreview
+pub struct achart_desktop::InspectedSetting
+pub achart_desktop::InspectedSetting::field: alloc::string::String
+pub achart_desktop::InspectedSetting::setters: alloc::vec::Vec<achart_desktop::LayerTarget>
+pub achart_desktop::InspectedSetting::source: core::option::Option<achart_desktop::LayerTarget>
+pub achart_desktop::InspectedSetting::subject: achart_desktop::Subject
+impl core::clone::Clone for achart_desktop::InspectedSetting
+pub fn achart_desktop::InspectedSetting::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::InspectedSetting
+pub fn achart_desktop::InspectedSetting::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::InspectedSetting
+pub fn achart_desktop::InspectedSetting::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::InspectedSetting
+impl core::marker::Forget for achart_desktop::InspectedSetting
+impl core::marker::Freeze for achart_desktop::InspectedSetting
+impl core::marker::Move for achart_desktop::InspectedSetting
+impl core::marker::Send for achart_desktop::InspectedSetting
+impl core::marker::Sync for achart_desktop::InspectedSetting
+impl core::marker::Unpin for achart_desktop::InspectedSetting
+impl core::marker::UnsafeUnpin for achart_desktop::InspectedSetting
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::InspectedSetting
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::InspectedSetting
+pub struct achart_desktop::InspectedToken
+pub achart_desktop::InspectedToken::layer: core::option::Option<alloc::string::String>
+pub achart_desktop::InspectedToken::origin: achart_draw::theme::Origin
+pub achart_desktop::InspectedToken::token: achart_draw::theme::tokens::Token
+pub achart_desktop::InspectedToken::value: achart_draw::theme::value::Value
+impl core::clone::Clone for achart_desktop::InspectedToken
+pub fn achart_desktop::InspectedToken::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::InspectedToken
+pub fn achart_desktop::InspectedToken::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::InspectedToken
+pub fn achart_desktop::InspectedToken::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::InspectedToken
+impl core::marker::Forget for achart_desktop::InspectedToken
+impl core::marker::Freeze for achart_desktop::InspectedToken
+impl core::marker::Move for achart_desktop::InspectedToken
+impl core::marker::Send for achart_desktop::InspectedToken
+impl core::marker::Sync for achart_desktop::InspectedToken
+impl core::marker::Unpin for achart_desktop::InspectedToken
+impl core::marker::UnsafeUnpin for achart_desktop::InspectedToken
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::InspectedToken
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::InspectedToken
+pub struct achart_desktop::Inspection
+pub achart_desktop::Inspection::chart: achart_core::chart::ChartId
+pub achart_desktop::Inspection::command: achart_draw::Command
+pub achart_desktop::Inspection::part: achart_chart::chart::inspect::Part
+pub achart_desktop::Inspection::settings: alloc::vec::Vec<achart_desktop::InspectedSetting>
+pub achart_desktop::Inspection::tokens: alloc::vec::Vec<achart_desktop::InspectedToken>
+impl core::clone::Clone for achart_desktop::Inspection
+pub fn achart_desktop::Inspection::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::Inspection
+pub fn achart_desktop::Inspection::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::Inspection
+pub fn achart_desktop::Inspection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Inspection
+impl core::marker::Forget for achart_desktop::Inspection
+impl core::marker::Freeze for achart_desktop::Inspection
+impl core::marker::Move for achart_desktop::Inspection
+impl core::marker::Send for achart_desktop::Inspection
+impl core::marker::Sync for achart_desktop::Inspection
+impl core::marker::Unpin for achart_desktop::Inspection
+impl core::marker::UnsafeUnpin for achart_desktop::Inspection
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Inspection
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Inspection
 pub struct achart_desktop::InstalledPlugin
 pub achart_desktop::InstalledPlugin::approval: core::option::Option<achart_desktop::Approval>
 pub achart_desktop::InstalledPlugin::file: achart_desktop::PluginFile
@@ -4435,6 +4499,8 @@ pub fn achart_desktop::Windows::take_title_bar_press(&mut self, achart_desktop::
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::hidden_panels_open(&self, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::hidden_privileged_panels(&self, &achart_desktop::Host, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_desktop::HiddenPanel>
+impl achart_desktop::Windows
+pub fn achart_desktop::Windows::inspect(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), achart_draw::Point, &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<achart_desktop::Inspection>, achart_desktop::DesktopError>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::shells_menu_open(&self, achart_desktop::WindowKey) -> bool

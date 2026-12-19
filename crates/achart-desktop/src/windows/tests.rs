@@ -1584,6 +1584,7 @@ fn a_window_with_panels_stays_open_without_charts() {
     );
 }
 
+mod inspect;
 mod theme;
 
 #[test]

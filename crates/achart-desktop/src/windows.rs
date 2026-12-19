@@ -6,9 +6,11 @@
 
 mod chart_add;
 pub(crate) mod edit;
+mod inspect;
 mod panels;
 mod shell;
 
+pub use inspect::{InspectedSetting, InspectedToken, Inspection};
 pub use panels::{PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
