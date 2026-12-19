@@ -10,8 +10,8 @@
 use achart_draw::theme::{ColorToken, Lengths};
 use achart_host::manifest::Permission;
 use achart_ui::{
-    Axis, Button, ButtonKind, FieldLook, Gap, Handler, Response, Stack, TextField, TextStyle, Ui,
-    Widget,
+    Axis, Button, ButtonIcon, ButtonKind, FieldLook, Gap, Handler, Response, Stack, TextField,
+    TextStyle, Ui, Widget,
 };
 use achart_view::ControlId;
 
@@ -340,12 +340,14 @@ fn typed_tree<M: Clone + 'static>(
             key: key_of(2),
             label: "Cancel".into(),
             kind: ButtonKind::Quiet,
+            icon: ButtonIcon::None,
             on_press: Some(cancel),
         }),
         Widget::Button(Button {
             key: key_of(3),
             label: "Remove".into(),
             kind: ButtonKind::Destructive,
+            icon: ButtonIcon::None,
             on_press: named.then_some(submit),
         }),
     ])
@@ -385,6 +387,7 @@ fn button(n: u64, id: ControlId, label: &str, kind: ButtonKind) -> Tree {
         key: key_of(n),
         label: label.to_owned().into(),
         kind,
+        icon: ButtonIcon::None,
         on_press: Some(id),
     })
 }
