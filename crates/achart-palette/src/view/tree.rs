@@ -15,7 +15,7 @@ use achart_ui::{
 
 use crate::form::{FormMessage, form_tree};
 use crate::plan::{CheckedPlan, CheckedStep};
-use crate::rows::{PaletteAction, PaletteRow, RowGroup, RowIcon, RowKind, RowOrigin};
+use crate::rows::{PaletteAction, PaletteRow, RowGroup, RowIcon, RowKind, RowOrigin, RowValue};
 use crate::scope::{scope_label, scope_placeholder};
 
 use super::{AskSession, FOLLOWUP_FIELD, PALETTE_LIST, PaletteLevel, PaletteState, QUERY_FIELD};
@@ -122,8 +122,10 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     {
         end.push(owner);
     }
-    if let Some(value) = &row.value {
-        end.push(RowEnd::Text(Cow::Owned(value.clone())));
+    match &row.value {
+        Some(RowValue::Text(text)) => end.push(RowEnd::Text(Cow::Owned(text.clone()))),
+        Some(RowValue::Switch(on)) => end.push(RowEnd::Switch(*on)),
+        None => {}
     }
     RowParts {
         icon: Some(row_icon(row.icon)),
@@ -181,6 +183,8 @@ const fn opens_a_level(action: &PaletteAction) -> bool {
         | PaletteAction::AddPlugin { .. }
         | PaletteAction::SetAppSetting { .. }
         | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::SetSeriesSetting { .. }
+        | PaletteAction::SetDefaultSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
         | PaletteAction::SearchAllSources

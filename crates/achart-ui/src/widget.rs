@@ -400,6 +400,10 @@ pub enum RowEnd<'a> {
     Keys(Vec<Cow<'a, str>>),
     /// A dot in the row's text colour: a toggle that is on.
     Dot,
+    /// A switch, on or off, as a [`Checkbox`] with [`CheckLook::Switch`] draws it: a setting
+    /// that is on or off. A screen reader hears the row as checked when it's on, and "on" or
+    /// "off" in its value. The row handles what pressing it does.
+    Switch(bool),
 }
 
 impl<S: AsRef<str>, const N: usize> Rows for [S; N] {

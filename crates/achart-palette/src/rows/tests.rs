@@ -1927,7 +1927,13 @@ fn a_workspace_row_says_current_or_its_chart_count_and_its_path_never_matches() 
     let rows = build_rows(Some(Scope::Workspaces), "", &ctx).rows;
     let shown: Vec<(&str, &str, Option<&str>)> = rows
         .iter()
-        .map(|row| (row.title.as_str(), row.hint.as_str(), row.value.as_deref()))
+        .map(|row| {
+            let value = match &row.value {
+                Some(RowValue::Text(text)) => Some(text.as_str()),
+                Some(RowValue::Switch(_)) | None => None,
+            };
+            (row.title.as_str(), row.hint.as_str(), value)
+        })
         .collect();
     assert_eq!(
         shown,
@@ -1976,5 +1982,213 @@ fn workspaces_of_the_same_name_show_their_folders() {
     assert!(
         hints.contains(&(String::from("FX"), String::new())),
         "{hints:?}"
+    );
+}
+
+fn app_setting(name: &str, label: &str, kind: FieldKind, current: Setting) -> PaletteSetting {
+    PaletteSetting {
+        target: SettingTarget::App,
+        group_label: String::from("Chart"),
+        field: field(name, label, kind),
+        current,
+    }
+}
+
+/// A switch, a choice, a number with a unit and an empty text, all app settings.
+fn labelled_settings() -> Vec<PaletteSetting> {
+    let choice = |value: &str, label: &str| achart_abi::settings_schema::Choice {
+        value: String::from(value),
+        label: String::from(label),
+    };
+    vec![
+        app_setting(
+            "crosshair",
+            "Crosshair",
+            FieldKind::Bool { default: true },
+            Setting::Bool(false),
+        ),
+        app_setting(
+            "shell",
+            "Shell",
+            FieldKind::Choice {
+                default: String::from("shell.default"),
+                options: vec![
+                    choice("shell.default", "Standard"),
+                    choice("shell.t10", "T10"),
+                ],
+            },
+            Setting::Str(String::from("shell.default")),
+        ),
+        app_setting(
+            "lookback",
+            "Lookback",
+            FieldKind::Int {
+                default: 14,
+                min: 1,
+                max: 500,
+                step: 1,
+                slider: None,
+                unit: String::from("bars"),
+            },
+            Setting::Int(21),
+        ),
+        app_setting(
+            "note",
+            "Note",
+            FieldKind::Text {
+                default: String::new(),
+            },
+            Setting::Str(String::new()),
+        ),
+    ]
+}
+
+#[test]
+fn a_setting_row_shows_its_value_at_its_end_as_a_form_does() {
+    let settings = labelled_settings();
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let shown: Vec<(String, String, Option<RowValue>)> =
+        build_rows(Some(Scope::Settings), "", &ctx)
+            .rows
+            .into_iter()
+            .map(|row| (row.title, row.hint, row.value))
+            .collect();
+    let text = |s: &str| Some(RowValue::Text(String::from(s)));
+    assert_eq!(
+        shown,
+        [
+            (
+                String::from("Crosshair"),
+                String::from("Chart"),
+                Some(RowValue::Switch(false))
+            ),
+            (
+                String::from("Lookback"),
+                String::from("Chart"),
+                text("21 bars")
+            ),
+            (String::from("Note"), String::from("Chart"), None),
+            (
+                String::from("Shell"),
+                String::from("Chart"),
+                text("Standard")
+            ),
+        ],
+        "a switch, a choice's label, a number's unit, nothing for an empty value, no trailing dot"
+    );
+    let set = build_rows(Some(Scope::Settings), "shell t10", &ctx);
+    let row = set.rows.first();
+    assert_eq!(
+        row.map(|row| row.hint.as_str()),
+        Some("Chart · set to T10"),
+        "a value typed names the choice by its label"
+    );
+    assert_eq!(
+        row.and_then(|row| row.value.clone()),
+        text("Standard"),
+        "and shows the current"
+    );
+}
+
+/// A series' switch and a field of your defaults for SMA.
+fn series_and_defaults() -> Vec<PaletteSetting> {
+    let period = || {
+        field(
+            "period",
+            "Period",
+            FieldKind::Int {
+                default: 14,
+                min: 1,
+                max: 500,
+                step: 1,
+                slider: None,
+                unit: String::new(),
+            },
+        )
+    };
+    vec![
+        PaletteSetting {
+            target: SettingTarget::Series {
+                series: SeriesId(7),
+                series_name: String::from("Candles"),
+                plugin_id: String::from("achart.candles"),
+            },
+            group_label: String::from("Style"),
+            field: field("wicks", "Wicks", FieldKind::Bool { default: true }),
+            current: Setting::Bool(true),
+        },
+        PaletteSetting {
+            target: SettingTarget::Defaults {
+                plugin_id: String::from("achart.sma"),
+                plugin_name: String::from("SMA"),
+            },
+            group_label: String::from("Inputs"),
+            field: period(),
+            current: Setting::Int(20),
+        },
+    ]
+}
+
+#[test]
+fn series_settings_and_your_defaults_get_rows_that_set_them() {
+    let settings = series_and_defaults();
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let wicks = build_rows(Some(Scope::Settings), "wicks off", &ctx);
+    let row = wicks.rows.first().cloned();
+    assert_eq!(
+        row.as_ref().map(|row| (row.id.as_str(), row.hint.as_str())),
+        Some(("set:series:7:wicks", "Candles · set to off"))
+    );
+    assert_eq!(
+        row.map(|row| row.action),
+        Some(PaletteAction::SetSeriesSetting {
+            series: SeriesId(7),
+            field: String::from("wicks"),
+            value: Setting::Bool(false),
+        })
+    );
+    let period = build_rows(Some(Scope::Settings), "period 30", &ctx);
+    let row = period.rows.first().cloned();
+    assert_eq!(
+        row.as_ref().map(|row| (row.id.as_str(), row.hint.as_str())),
+        Some((
+            "set:defaults:achart.sma:period",
+            "Defaults for SMA · set to 30"
+        ))
+    );
+    assert_eq!(
+        row.as_ref().map(|row| row.action.clone()),
+        Some(PaletteAction::SetDefaultSetting {
+            plugin: String::from("achart.sma"),
+            field: String::from("period"),
+            value: Setting::Int(30),
+        })
+    );
+    assert!(
+        matches!(row.map(|row| row.origin), Some(RowOrigin::Plugin { name, .. }) if name == "SMA"),
+        "the plugin is the row's origin"
+    );
+}
+
+#[test]
+fn rows_of_series_settings_and_your_defaults_are_remembered_until_the_plugin_goes() {
+    let id = RowId::default_setting("achart.sma", "period");
+    assert!(id.is_storable() && RowId::series_setting(SeriesId(7), "wicks").is_storable());
+    let mut history = History::new();
+    assert!(history.record(&id, Sensitivity::Normal, Timestamp(1)));
+    history.remove_plugin("achart.sma");
+    assert!(
+        history.get(&id).is_none(),
+        "removing the plugin forgets its defaults' rows"
     );
 }

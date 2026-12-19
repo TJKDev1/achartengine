@@ -757,6 +757,8 @@ pub fn run_palette_command(
         | PaletteAction::OpenAddForm { .. }
         | PaletteAction::SetAppSetting { .. }
         | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::SetSeriesSetting { .. }
+        | PaletteAction::SetDefaultSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
         | PaletteAction::SearchAllSources

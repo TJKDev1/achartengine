@@ -219,3 +219,53 @@ fn an_on_dot_is_a_fan_of_triangles_round_the_middle_of_its_slot() {
         "the fan starts due east and turns down the screen first"
     );
 }
+
+/// Two setting rows, one on and one off, each with a switch at its end.
+struct Switches;
+
+impl Rows for Switches {
+    fn len(&self) -> usize {
+        2
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, str> {
+        Cow::Borrowed(if index == 0 { "Crosshair" } else { "Grid" })
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        RowParts {
+            end: vec![RowEnd::Switch(index == 0)],
+            ..RowParts::default()
+        }
+    }
+}
+
+fn switches() -> Panel<()> {
+    Panel::new(
+        (),
+        |()| Widget::list(Key(1), "Settings", &Switches, None, Message::Selected),
+        |(), _| {},
+    )
+}
+
+#[test]
+fn a_switch_at_a_rows_end_draws_as_a_checkbox_switch_and_reads_as_checked() {
+    let commands = render(&switches().view().commands);
+    // A switch is twice a line wide at the row's end: 292 - 24 = 268. On fills the track in
+    // the accent; off fills it in the track colour and outlines it.
+    assert!(
+        commands.contains("fill Accent 268,4 24x12")
+            && commands.contains("fill Track 268,24 24x12")
+            && commands.contains("outline Border/ThinLineWidth 268,24 24x12"),
+        "{commands}"
+    );
+    let tree = switches().tree();
+    let checked: Vec<(bool, &str)> = tree
+        .children
+        .iter()
+        .flat_map(|list| list.children.iter())
+        .filter(|node| node.role == Role::Row)
+        .map(|node| (node.states.checked, node.value.as_str()))
+        .collect();
+    assert_eq!(checked, [(true, "on"), (false, "off")]);
+}
