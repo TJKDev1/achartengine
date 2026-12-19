@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on) and [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 and #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -153,7 +153,7 @@ version 11 with the others (#314).
 | Theme | 9 | as a panel's (ADR 0063) | done | 10 |
 | Input | 11 | `[11, window, event]`, as a panel's with the window set | `[12, handled, redraw, wake, cursor]`, wake always false | 12 |
 | Start | 12 | its saved state or nil | done | 10 |
-| Installed | 13 | the installed panel plugins with their names, and every command with its title and chord | done | 10 |
+| Installed | 13 | the installed panel and tool plugins with their names, the active tool, and every command with its title, chords and their labels | done | 10 |
 | View | 14 | a window: its size, the content area, the title-bar area or nil, its charts, its panels and the keyboard target | the window's items, a text area or nil | 13 |
 | Command | 15 | one of the shell's own commands, with its window | done | 10 |
 | Save | 16 | nothing | its state as bytes | 14 |
@@ -477,3 +477,31 @@ the corner.
   shows that chart alone; across a layout of several it sends nil.
 - **It stays in ABI 11.** The shell role's messages may change until the ABI is published (DESIGN
   §6.5), and only shells send Charts items.
+
+## Amendment: what the shell's chrome needs from the host (#684 and #689)
+
+AChart's shell (achart-app PR #92) draws a top bar, a rail of drawing tools and a status bar.
+It needs a label for each chord and the list of tool plugins, and Installed carried neither.
+The host now sends both, so no shell formats a chord or guesses a tool from its id.
+
+**Chord labels (#684).** Installed's command gains `chord labels: [str]` after its chords, one
+for each chord in the same order, written as the host's platform writes them: `⌘K` on macOS
+and `Ctrl+K` elsewhere, as the palette's rows show them. A command whose labels don't match its
+chords one for one doesn't decode. The other option was to send the platform in View and have
+the SDK format chords. That would put a copy of the desktop's `chord_label` into every shell,
+and a shell built against an older SDK would label new keys wrongly. A label from the host
+always matches the palette's. The SDK's `InstalledCommand::shortcut` gives the first label, which a button shows.
+
+**Tool plugins and the active tool (#689).** Installed gains `tools: [[plugin: str, name: str]]`
+and `active tool: str or nil`, so a rail lists the drawing tools without guessing them from a
+`tool.` id prefix and marks the one that is active. The name is the manifest's display name or
+the id. An active tool that `tools` doesn't list doesn't decode. The desktop host lists the tool
+plugins the app loads with `Host::load_tool_plugin`, and the app sets the active tool with
+`Host::set_active_tool`, which refuses a tool it didn't load; a change sends Installed again, as
+a toggle's state does (ADR 0078), so a rail that is open marks it on its next View. A tool's
+icon joins its entry once achart-ui has icons (#690). The desktop doesn't draw with tool
+plugins yet (#696).
+
+**It stays in ABI 11.** The shell role's messages may change until the ABI is published
+(DESIGN §6.5), and a shell built before this change no longer decodes Installed, so shells
+rebuild.

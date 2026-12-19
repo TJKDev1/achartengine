@@ -113,6 +113,10 @@ pub struct Host {
     chart_type_shown: Option<ChartId>,
     /// An instance of each of the graph's series.
     series: SeriesInstances,
+    /// The tool plugins the app loaded, each a kind of drawing, by id (ADR 0048).
+    tool_plugins: BTreeMap<String, Manifest>,
+    /// The tool plugin the app made active, if any, which Installed names (ADR 0064).
+    active_tool: Option<String>,
     /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
@@ -261,6 +265,8 @@ impl Host {
             chart_types: BTreeSet::new(),
             chart_type_shown: None,
             series: SeriesInstances::new(),
+            tool_plugins: BTreeMap::new(),
+            active_tool: None,
             // The font is built into the renderer, so it doesn't fail to load in practice.
             measurer: TextMeasurer::new().ok().map(Rc::new),
             view_watch: None,
@@ -453,7 +459,7 @@ impl Host {
         let stepped = graph.step(now);
         self.record_dev_usage(now);
         self.deliver();
-        self.refresh_command_states();
+        self.refresh_installed_states();
         stepped.map_err(DesktopError::Step)
     }
 
@@ -612,6 +618,8 @@ impl Host {
             chart_types: BTreeSet::new(),
             chart_type_shown: None,
             series: SeriesInstances::new(),
+            tool_plugins: BTreeMap::new(),
+            active_tool: None,
             measurer: None,
             view_watch: None,
             file_dialogs: FileDialogs::default(),
@@ -752,6 +760,7 @@ mod series;
 mod settings_stack;
 mod shell;
 mod toggle;
+mod tools;
 mod unload;
 mod watch;
 

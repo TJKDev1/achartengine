@@ -281,6 +281,7 @@ pub achart_desktop::DesktopError::NotANode(alloc::string::String)
 pub achart_desktop::DesktopError::NotAPanel(alloc::string::String)
 pub achart_desktop::DesktopError::NotASeries(alloc::string::String)
 pub achart_desktop::DesktopError::NotAShell(alloc::string::String)
+pub achart_desktop::DesktopError::NotATool(alloc::string::String)
 pub achart_desktop::DesktopError::Plugin(achart_host::runtime::PluginError)
 pub achart_desktop::DesktopError::Preferences(achart_desktop::PreferencesError)
 pub achart_desktop::DesktopError::Reload(achart_desktop::ReloadRefused)
@@ -2583,6 +2584,10 @@ impl core::marker::UnsafeUnpin for achart_desktop::HiddenPanel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::HiddenPanel
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::HiddenPanel
 pub struct achart_desktop::Host
+impl achart_desktop::Host
+pub fn achart_desktop::Host::active_tool(&self) -> core::option::Option<&str>
+pub fn achart_desktop::Host::load_tool_plugin(&mut self, &[u8]) -> core::result::Result<alloc::string::String, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::set_active_tool(&mut self, core::option::Option<&str>) -> core::result::Result<(), achart_desktop::DesktopError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_native_series(&mut self, &str, fn() -> alloc::boxed::Box<dyn achart_series::series::Series>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::Host::before_frame(&mut self, &[achart_core::chart::ChartId])

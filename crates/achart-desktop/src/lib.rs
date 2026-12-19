@@ -193,6 +193,8 @@ pub enum DesktopError {
     NotAShell(String),
     /// The plugin has no series role, so it can't draw a series.
     NotASeries(String),
+    /// No tool plugin of this id is loaded, so it can't be the active tool.
+    NotATool(String),
     /// A plugin with this id is loaded already.
     AlreadyLoaded(String),
     /// A load of a plugin with this id is compiling (#519). The app waits for
@@ -243,6 +245,7 @@ impl fmt::Display for DesktopError {
             Self::NotAPanel(id) => write!(f, "`{id}` isn't a panel plugin"),
             Self::NotAShell(id) => write!(f, "`{id}` isn't a shell plugin"),
             Self::NotASeries(id) => write!(f, "`{id}` isn't a series plugin"),
+            Self::NotATool(id) => write!(f, "no tool plugin `{id}` is loaded"),
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
@@ -290,6 +293,7 @@ impl std::error::Error for DesktopError {
             | Self::NotAPanel(_)
             | Self::NotAShell(_)
             | Self::NotASeries(_)
+            | Self::NotATool(_)
             | Self::AlreadyLoaded(_)
             | Self::Compiling(_)
             | Self::UnknownPlugin(_)

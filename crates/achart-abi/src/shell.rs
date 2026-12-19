@@ -7,7 +7,8 @@
 //! - **Theme**, with [`ThemeValues`] as a panel gets them, answered with Done;
 //! - **Input**, with a [`ShellInput`]: one event in a window, answered with a [`Handled`];
 //! - **Start**, with the state it saved last or `None`, answered with Done;
-//! - **Installed**, with the [`Installed`] panel plugins and commands, answered with Done;
+//! - **Installed**, with the [`Installed`] panel and tool plugins, the active tool and the
+//!   commands, answered with Done;
 //! - **View**, with a [`WindowView`] of one window, answered with a [`ShellViewed`];
 //! - **Command**, with one of the shell's own commands as a [`ShellCommand`], answered with
 //!   Done;
@@ -85,8 +86,9 @@ pub enum ShellRequest {
     /// Starts the shell with the state it saved last in this workspace, or `None`, answered
     /// with [`ShellResponse::Done`]. The first message the shell gets.
     Start(Option<Vec<u8>>),
-    /// The installed panel plugins and every command, sent after Start and again when a plugin
-    /// is installed or removed or the keymap changes. The shell answers [`ShellResponse::Done`].
+    /// The installed panel and tool plugins, the active tool and every command, sent after
+    /// Start and again when a plugin is installed or removed, the keymap changes, a toggle's
+    /// state changes or another tool becomes active. The shell answers [`ShellResponse::Done`].
     Installed(Installed),
     /// Asks the shell to arrange one window, answered with [`ShellResponse::Viewed`].
     View(WindowView),
@@ -127,7 +129,7 @@ impl ShellRequest {
                 }
             }
             Self::Installed(installed) => {
-                writer.array(3);
+                writer.array(5);
                 writer.uint(INSTALLED);
                 write_installed(&mut writer, installed);
             }
@@ -167,7 +169,7 @@ impl ShellRequest {
             } else {
                 Some(reader.bin("a saved state: a bin or nil")?.to_vec())
             }),
-            (INSTALLED, 3) => Self::Installed(read_installed(&mut reader)?),
+            (INSTALLED, 5) => Self::Installed(read_installed(&mut reader)?),
             (VIEW, 9) => Self::View(read_window_view(&mut reader)?),
             (COMMAND, 3) => Self::Command(ShellCommand {
                 command: read_id(&mut reader, EXPECTED_COMMAND_ID)?.into(),
@@ -315,14 +317,31 @@ impl ShellInput {
     }
 }
 
-/// The installed plugins that have a panel, and every command, which an Installed request
-/// carries so the shell can offer "add panel", a list of commands and context menus.
+/// The installed plugins that have a panel or a tool, the active tool, and every command, which
+/// an Installed request carries so the shell can offer "add panel", a rail of drawing tools, a
+/// list of commands and context menus.
+///
+/// [`active_tool`](Self::active_tool) names one of [`tools`](Self::tools) or nothing; an
+/// Installed that breaks this doesn't decode.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Installed {
     /// Each plugin with the panel role, by its id.
     pub panels: Vec<PanelPlugin>,
     /// Every command of the app and of the installed plugins.
     pub commands: Vec<InstalledCommand>,
+    /// Each plugin with the tool role, by its id (ADR 0048).
+    pub tools: Vec<ToolPlugin>,
+    /// The id of the tool the next press on a chart draws with, or `None` when no tool is
+    /// active.
+    pub active_tool: Option<String>,
+}
+
+impl Installed {
+    /// Whether `plugin` is the active tool, so a rail marks its button.
+    #[must_use]
+    pub fn is_active_tool(&self, plugin: &str) -> bool {
+        self.active_tool.as_deref() == Some(plugin)
+    }
 }
 
 /// A plugin with the panel role, which the shell may open with
@@ -335,7 +354,19 @@ pub struct PanelPlugin {
     pub name: String,
 }
 
+/// A plugin with the tool role, a kind of drawing (ADR 0048).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolPlugin {
+    /// The plugin's id, which is also the kind of the drawings it makes.
+    pub plugin: String,
+    /// The name the app shows for it: its manifest's display name, or its id without one.
+    pub name: String,
+}
+
 /// A command the user can run, with what the keymap binds it to and the context menus it is in.
+///
+/// [`chord_labels`](Self::chord_labels) has one label for each of [`chords`](Self::chords);
+/// a command that breaks this doesn't decode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledCommand {
     /// The plugin that offers it, or `None` for the app's own.
@@ -346,11 +377,23 @@ pub struct InstalledCommand {
     pub title: String,
     /// The chords that run it, as the keymap has them now, the user's changes included.
     pub chords: Vec<Chord>,
+    /// Each of [`chords`](Self::chords) written as the host's platform shows it, such as `⌘K`
+    /// on macOS and `Ctrl+K` elsewhere, in the same order, so a shell never formats a chord.
+    pub chord_labels: Vec<String>,
     /// The context menus it is in (ADR 0052).
     pub menus: Vec<MenuContext>,
     /// Whether the command, a toggle, is on, or `None` if it isn't a toggle or its state is
     /// unknown (ADR 0078).
     pub on: Option<bool>,
+}
+
+impl InstalledCommand {
+    /// The label of the first chord that runs the command, which a button or a menu row shows
+    /// as its shortcut, or `None` if no chord runs it.
+    #[must_use]
+    pub fn shortcut(&self) -> Option<&str> {
+        self.chord_labels.first().map(String::as_str)
+    }
 }
 
 /// One window, as a View request gives it to the shell to arrange.
@@ -572,7 +615,7 @@ fn read_input(reader: &mut Reader<'_>) -> Result<ShellInput, DecodeError> {
     })
 }
 
-/// Writes `panels, commands` into the caller's array.
+/// Writes `panels, commands, tools, active tool or nil` into the caller's array.
 fn write_installed(writer: &mut Writer, installed: &Installed) {
     writer.array(installed.panels.len());
     for panel in &installed.panels {
@@ -582,7 +625,7 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
     }
     writer.array(installed.commands.len());
     for command in &installed.commands {
-        writer.array(6);
+        writer.array(7);
         match &command.plugin {
             Some(plugin) => writer.str(plugin),
             None => writer.nil(),
@@ -593,6 +636,10 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
         for chord in &command.chords {
             chord.write(writer);
         }
+        writer.array(command.chord_labels.len());
+        for label in &command.chord_labels {
+            writer.str(label);
+        }
         writer.array(command.menus.len());
         for menu in &command.menus {
             writer.uint(menu.tag());
@@ -601,6 +648,16 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
             Some(on) => writer.bool(on),
             None => writer.nil(),
         }
+    }
+    writer.array(installed.tools.len());
+    for tool in &installed.tools {
+        writer.array(2);
+        writer.str(&tool.plugin);
+        writer.str(&tool.name);
+    }
+    match &installed.active_tool {
+        Some(tool) => writer.str(tool),
+        None => writer.nil(),
     }
 }
 
@@ -614,14 +671,47 @@ fn read_installed(reader: &mut Reader<'_>) -> Result<Installed, DecodeError> {
         })
     })?;
     let commands = read_list(reader, "commands: an array", read_installed_command)?;
-    Ok(Installed { panels, commands })
+    let tools = read_list(reader, "tool plugins: an array", |reader| {
+        reader.fields(2, "a tool plugin: [plugin: str, name: str]")?;
+        Ok(ToolPlugin {
+            plugin: read_plugin_id(reader)?.into(),
+            name: reader.str("a plugin's name: a str")?.into(),
+        })
+    })?;
+    let active_tool = read_active_tool(reader, &tools)?;
+    Ok(Installed {
+        panels,
+        commands,
+        tools,
+        active_tool,
+    })
+}
+
+/// Reads the active tool, which is nil or one of `tools`.
+fn read_active_tool(
+    reader: &mut Reader<'_>,
+    tools: &[ToolPlugin],
+) -> Result<Option<String>, DecodeError> {
+    const EXPECTED: &str = "the active tool: nil or the id of a listed tool plugin";
+    if reader.nil() {
+        return Ok(None);
+    }
+    let at = reader.at();
+    let active = reader.str(EXPECTED)?;
+    if tools.iter().any(|tool| tool.plugin == active) {
+        Ok(Some(active.into()))
+    } else {
+        Err(malformed(EXPECTED, at))
+    }
 }
 
 fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, DecodeError> {
     const EXPECTED_MENU: &str = "a context menu: 0 a chart's plot or 1 a node";
+    const EXPECTED_LABELS: &str = "chord labels: an array of one str for each chord";
     reader.fields(
-        6,
-        "a command: [plugin: str or nil, id: str, title: str, chords, menus, on: bool or nil]",
+        7,
+        "a command: [plugin: str or nil, id: str, title: str, chords, chord labels, menus, \
+         on: bool or nil]",
     )?;
     let plugin = if reader.nil() {
         None
@@ -631,6 +721,13 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
     let id = read_command_id(reader)?.into();
     let title = reader.str("a command's title: a str")?.into();
     let chords = read_list(reader, "chords: an array", Chord::read)?;
+    let at = reader.at();
+    let chord_labels = read_list(reader, EXPECTED_LABELS, |reader| {
+        Ok(String::from(reader.str(EXPECTED_LABELS)?))
+    })?;
+    if chord_labels.len() != chords.len() {
+        return Err(malformed(EXPECTED_LABELS, at));
+    }
     let menus = read_list(reader, "context menus: an array", |reader| {
         let at = reader.at();
         MenuContext::from_tag(reader.uint(EXPECTED_MENU)?).ok_or(malformed(EXPECTED_MENU, at))
@@ -645,6 +742,7 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
         id,
         title,
         chords,
+        chord_labels,
         menus,
         on,
     })

@@ -294,6 +294,7 @@ fn open_panel_call(
             | DesktopError::NotANode(_)
             | DesktopError::NotAShell(_)
             | DesktopError::NotASeries(_)
+            | DesktopError::NotATool(_)
             | DesktopError::AlreadyLoaded(_)
             | DesktopError::Compiling(_)
             | DesktopError::Reload(_)

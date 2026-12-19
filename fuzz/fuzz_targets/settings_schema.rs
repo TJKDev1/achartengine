@@ -12,7 +12,8 @@ use achart_abi::settings_schema::{
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|bytes: &[u8]| {
-    if let Ok(for_plugin) = SettingsSchema::decode_for(bytes, StyleGroups::Allowed, Some("acme.fuzz"))
+    if let Ok(for_plugin) =
+        SettingsSchema::decode_for(bytes, StyleGroups::Allowed, Some("acme.fuzz"))
     {
         assert_eq!(
             for_plugin.check_for(&for_plugin.defaults(), Some("acme.fuzz")),

@@ -140,7 +140,7 @@ impl Host {
         }
         self.graph.end_group();
         set.map_err(|error| ChartTypeError::Stack(StackError::Series(error)))?;
-        self.refresh_command_states();
+        self.refresh_installed_states();
         Ok(true)
     }
 
@@ -195,7 +195,7 @@ impl Host {
     /// sends the shell Installed again if that changed a mark.
     pub fn show_chart_type(&mut self, chart: Option<ChartId>) {
         self.chart_type_shown = chart;
-        self.refresh_command_states();
+        self.refresh_installed_states();
     }
 
     /// The state of the chart-type command of `kind`: whether `kind` draws the shown chart's
@@ -227,7 +227,7 @@ impl Host {
         } else {
             self.chart_types.remove(kind);
         }
-        self.refresh_command_states();
+        self.refresh_installed_states();
     }
 
     /// Whether a series of `kind` with `settings` reads only prices, from what `series` is

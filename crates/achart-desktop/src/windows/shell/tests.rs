@@ -1741,3 +1741,4 @@ mod inspect;
 mod palette;
 mod plain;
 mod swap;
+mod view_data;
