@@ -25,12 +25,13 @@
 //! chart has the keyboard, charts moving between windows, and linked charts following each
 //! other's crosshair and symbol across windows through the bus.
 //! The user's [`Preferences`] keep the app's settings, each plugin's and their changes to the
-//! keybindings in one file. [`PaletteHistoryFile`] keeps the command palette's recent picks beside
-//! it, outside every workspace, with [`PALETTE_HISTORY`] to turn it off in app settings (ADR
-//! 0075). A [`Keymap`] says which of the app's and the plugins' commands a
-//! key press runs. The theme, its overlays and the mode are app settings the user switches while
-//! the app runs, and a [`ThemeStack`] builds the theme from them and the theme files (ADR 0056,
-//! ADR 0060).
+//! keybindings in one file. A [`PaletteLayer`] draws the command palette over a window's shell
+//! and panels and takes the window's input while open, and [`PaletteHistoryFile`] keeps its
+//! recent picks beside the preferences, outside every workspace, with [`PALETTE_HISTORY`] to
+//! turn it off in app settings (ADR 0075). A [`Keymap`] says which of the app's and the
+//! plugins' commands a key press runs. The theme, its overlays and the mode are app settings
+//! the user switches while the app runs, and a [`ThemeStack`] builds the theme from them and
+//! the theme files (ADR 0056, ADR 0060).
 //!
 //! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
 //! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
@@ -40,8 +41,13 @@
 //! and turns the user's input into edits of it (ADR 0062). [`Dialogs`] shows the app's
 //! messages and confirms over its windows (#277, ADR 0059, ADR 0063).
 //!
+//! [`Host::open_dev_channel`] opens the developer control channel, a local socket through which
+//! the user's own developer tools steer the running app (ADR 0074); the [`DevChannel`] it returns
+//! closes the channel when dropped.
+//!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod dev_channel;
 mod dialog;
 mod folder_dialog;
 mod form;
@@ -50,6 +56,7 @@ mod host;
 mod install;
 mod keymap;
 mod net;
+mod palette;
 mod palette_history;
 mod settings;
 mod share;
@@ -68,6 +75,11 @@ pub use achart_abi::panel::{Cursor, TextArea};
 /// The plugin runtime and its module cache, which an app sets up and passes to
 /// [`Host::with_runtime`] (ADR 0071).
 pub use achart_host_wasmtime::{CacheError, MODULE_CACHE_BYTES, ModuleCompiler, WasmtimeRuntime};
+/// The palette's types an app passes to and takes from a [`PaletteLayer`] (ADR 0075).
+pub use achart_palette::{
+    AppCommand, CommandOwner, Intents, NoIntents, Palette, PaletteAction, PaletteEffect,
+    PaletteSetting, PluginCommand, QueryContext, SettingTarget, Sources,
+};
 /// Palette history and scope types used by [`PaletteHistoryFile`] and [`ShellEffect`] (ADR 0075).
 pub use achart_palette::{
     History, HistoryEntry, HistoryError, HistoryWarning, MAX_HISTORY_ENTRIES, PaletteRow, RowId,
@@ -78,6 +90,7 @@ pub use achart_workspace::{
     FramePosition, FrameSize, MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN,
     ThemeScope, ViewportProblem, WindowFrame, WindowsError, check_windows,
 };
+pub use dev_channel::{DevChannel, DevChannelError, HELLO_WITHIN, MAX_CONNECTIONS, OUT_FOLDER};
 pub use dialog::{
     Answer, Answered, Confirm, ConfirmId, ConfirmStyle, DialogError, DialogPart, DialogResponse,
     Dialogs,
@@ -103,6 +116,10 @@ pub use keymap::{
     PrimaryModifier, ReservedAction, ReservedChords, chord_from_text, chord_label, chord_text,
     default_shell_chord,
 };
+pub use palette::{
+    PALETTE_COMMANDS, PaletteCommand, PaletteContext, PaletteLayer, PaletteLayerFrame,
+    PaletteLayerResponse, PaletteSources, UNDO_COMMAND, palette_command, run_palette_command,
+};
 pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,
     PaletteHistoryFile, palette_history_enabled, palette_history_field,
@@ -127,9 +144,10 @@ pub use theme::{
     ThemeStack, appearance_fields,
 };
 pub use trust::{
-    BundledRow, Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage,
-    PermissionPrompt, PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState,
-    Screen, TrustMark, TrustMarkError, describe, describe_host,
+    BundledRow, Choice, DEVELOPER_TOOL_CLICK_DELAY, Decision, ManagerRequest, ManagerResponse,
+    ManagerRow, ManagerStage, PermissionPrompt, PermissionText, PluginManager, PromptItem,
+    PromptStage, Purpose, Requester, RowState, Screen, ToolName, TrustMark, TrustMarkError,
+    describe, describe_host,
 };
 pub use window::{
     App, DOUBLE_CLICK, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run,

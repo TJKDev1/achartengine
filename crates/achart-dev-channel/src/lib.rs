@@ -30,6 +30,9 @@ mod fields;
 mod line;
 mod message;
 
+/// The JSON value requests' arguments and answers carry, from `achart-json`, so a client or
+/// host builds them without depending on that crate itself.
+pub use achart_json::Json;
 pub use client::{Client, ClientError};
 pub use discovery::{DISCOVERY_FILE, DISCOVERY_FORMAT, Discovery, DiscoveryError};
 pub use line::{LineError, MAX_ANSWER_LINE, MAX_REQUEST_LINE, read_line};

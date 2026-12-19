@@ -1,4 +1,5 @@
 pub mod achart_dev_channel
+pub use achart_dev_channel::Json
 pub enum achart_dev_channel::ClientError
 pub achart_dev_channel::ClientError::BadAddress(alloc::string::String)
 pub achart_dev_channel::ClientError::BadAnswer(achart_dev_channel::ParseError)

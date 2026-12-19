@@ -71,6 +71,7 @@ dependencies = [
  "achart-abi",
  "achart-chart",
  "achart-core",
+ "achart-dev-channel",
  "achart-draw",
  "achart-frontend-wgpu",
  "achart-host",
@@ -80,11 +81,14 @@ dependencies = [
  "achart-ui",
  "achart-view",
  "achart-workspace",
+ "getrandom 0.4.3",
+ "libc",
  "rfd",
  "rustls",
  "rustls-platform-verifier",
  "tungstenite",
  "ureq",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
