@@ -49,10 +49,11 @@ pub use policy::{
     is_sensitive_plugin,
 };
 pub use query::{
-    FieldScope, IntentContext, IntentRow, Intents, NoIntents, ParsedAdd, find_timeframe_index,
-    format_setting_value, parse_add_inputs, parse_add_inputs_for, parse_command_arguments,
-    parse_schema_inputs, parse_schema_inputs_for, parse_setting_query, parse_setting_query_for,
-    parse_setting_value, parse_setting_value_for, parse_symbol_timeframe, split_words,
+    FieldScope, IntentAction, IntentContext, IntentRow, Intents, NoIntents, ParsedAdd,
+    find_timeframe_index, format_setting_value, parse_add_inputs, parse_add_inputs_for,
+    parse_command_arguments, parse_schema_inputs, parse_schema_inputs_for, parse_setting_query,
+    parse_setting_query_for, parse_setting_value, parse_setting_value_for, parse_symbol_timeframe,
+    split_words,
 };
 pub use rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, is_sensitive_match,

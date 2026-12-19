@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670; an intent opens a symbol or a workspace, adds a plugin or sets a setting, #711)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -656,3 +656,33 @@ The hook is a parameter of `receive`, not a second method beside it. If `receive
 signature, apps would compile unchanged and never learn that they have a preview to abandon. A
 parameter makes every caller say what runs before the edit. Any edit `receive` applies
 later, from a new topic, goes through the same hook.
+
+## Amendment: an intent does what a picked row does (#711)
+
+An intent's row could only run an app command. The palette mock's phrases need more: `btc 4h` opens a
+symbol on a timeframe, `open workspace swing` opens a workspace, `rsi 21` adds a plugin, `make it
+dark` sets a setting. The app could wrap each in a command of its own, but then the palette would
+check only that command's arguments, and the app would open the symbol or the workspace by a
+second path beside the one a picked row takes.
+
+**Decision.** `IntentRow` carries an `IntentAction` in place of its command and arguments. Each
+kind becomes the `PaletteAction` the row the user could have picked carries, after the same
+checks, and an intent that fails them is dropped:
+
+| `IntentAction` | Checked against | Becomes | Who runs it |
+|---|---|---|---|
+| `RunAppCommand` | the app's commands and the command's parameters (as before) | `RunAppCommand` | the app |
+| `OpenSymbol` | an entry in `Sources::catalog_entries`; a timeframe must be one the entry lists, named as a chart names it (`4h`) | `OpenCatalogEntry` with the timeframe's index | the app, by the path its symbol picker takes |
+| `OpenWorkspace` | a folder in `Sources::workspaces` | `OpenWorkspace` | the app, which owns workspaces (#506) |
+| `AddPlugin` | a plugin in `Sources::add_plugins`; inputs only its input fields, each passing its check, defaults filled, within 1 KiB | `AddPlugin` | the app, as for a typed Add (#504) |
+| `SetSetting` | a setting in `Sources::settings` of that app or node, the value passing its field's check | `SetAppSetting` or `SetNodeSetting` | the app, through `Preferences::set_app_value` or `Host::set_layer_value` |
+
+An intent can name only what the sources already hold, so it can't open a symbol no catalog
+listed, reach a plugin the user didn't install, or send anything to a plugin while the user types.
+The mock's other phrases are commands the app declares: an alert, a ratio or Compare, a
+definition, Save workspace as, removing or hiding a node. Those stay `RunAppCommand`. Only a
+command keeps the sensitive check, since the other kinds act on what a picked row could.
+
+`OpenSymbol` names the timeframe by its string, not its index into the entry's list, so the
+app's parser doesn't need the entry's list order, and a timeframe the entry doesn't offer drops
+the row, as a typed `btc 4h` gives no symbol row for an entry without `4h`.

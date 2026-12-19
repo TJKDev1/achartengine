@@ -6,7 +6,8 @@
 //! - a setting followed by a value (`crosshair off`).
 //!
 //! Domain-specific phrases (`alert btc 100k`, `eth vs btc`) live in the app through [`Intents`],
-//! which emits [`IntentRow`]s targeting app commands checked against the same schemas.
+//! which emits [`IntentRow`]s whose [`IntentAction`]s are checked against the same sources and
+//! schemas as the rows the user picks.
 
 use alloc::collections::BTreeSet;
 use alloc::format;
@@ -18,6 +19,7 @@ use achart_abi::catalog::{Entry, Timeframe};
 use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace, Scope};
 use achart_abi::settings_schema::{Field, FieldKind, GroupRole, LineStyle, SettingsSchema};
 use achart_abi::{Setting, Settings, SettingsCodec};
+use achart_core::NodeId;
 
 use crate::rank::{MatchScore, MatchTier, match_text};
 
@@ -48,9 +50,9 @@ pub struct IntentContext<'a> {
 
 /// A candidate row produced by an app's [`Intents`] parser (ADR 0075).
 ///
-/// Every intent runs one of the app's own commands, optionally with arguments, so the palette
-/// validates it against the app's command metadata and parameters schema before showing or running
-/// it.
+/// The palette checks an intent's [`IntentAction`] against the same sources and schemas as a row
+/// the user picked by hand, and drops one that fails, so an intent can do nothing a picked row
+/// couldn't.
 #[derive(Clone, Debug, PartialEq)]
 pub struct IntentRow {
     /// Stable identifier unique among intents for this query.
@@ -59,10 +61,66 @@ pub struct IntentRow {
     pub title: String,
     /// Secondary hint shown beside the title.
     pub hint: String,
-    /// The app command id this intent invokes.
-    pub command: String,
-    /// Optional arguments checked against the command's parameters schema.
-    pub arguments: Option<Settings>,
+    /// What picking the row does.
+    pub action: IntentAction,
+}
+
+/// What an [`IntentRow`] does when picked (ADR 0075's amendment for #711).
+///
+/// Each kind becomes the [`PaletteAction`](crate::PaletteAction) a row of that kind carries, so
+/// the host runs an intent the way it runs the row the user could have picked instead.
+#[derive(Clone, Debug, PartialEq)]
+pub enum IntentAction {
+    /// Runs one of the app's own commands, with arguments checked against its parameters
+    /// schema. Becomes [`PaletteAction::RunAppCommand`](crate::PaletteAction::RunAppCommand).
+    RunAppCommand {
+        /// The app command id.
+        command: String,
+        /// Arguments, or `None` for none.
+        arguments: Option<Settings>,
+    },
+    /// Opens a catalog entry from [`Sources::catalog_entries`](crate::Sources), optionally on
+    /// one of the timeframes the entry lists (`btc 4h`). Becomes
+    /// [`PaletteAction::OpenCatalogEntry`](crate::PaletteAction::OpenCatalogEntry), which the
+    /// app opens the way its symbol picker does.
+    OpenSymbol {
+        /// Source plugin id.
+        plugin: String,
+        /// Catalog entry id.
+        entry_id: String,
+        /// The timeframe as a chart names it ([`Timeframe::chart_timeframe`], such as `4h`),
+        /// which must be one the entry lists, or `None` for the entry's default.
+        timeframe: Option<String>,
+    },
+    /// Opens a workspace from [`Sources::workspaces`](crate::Sources) (`open workspace swing`).
+    /// Becomes [`PaletteAction::OpenWorkspace`](crate::PaletteAction::OpenWorkspace).
+    OpenWorkspace {
+        /// The workspace's folder, as [`Workspace::folder`](crate::Workspace) names it.
+        folder: String,
+    },
+    /// Adds a plugin from [`Sources::add_plugins`](crate::Sources) with inputs checked against
+    /// its input fields; fields left out take their defaults. Becomes
+    /// [`PaletteAction::AddPlugin`](crate::PaletteAction::AddPlugin).
+    AddPlugin {
+        /// Plugin id.
+        plugin: String,
+        /// Input values.
+        inputs: Settings,
+        /// Price pane or new pane.
+        place: PanePlace,
+    },
+    /// Sets a setting from [`Sources::settings`](crate::Sources) to a value its field accepts
+    /// (`make it dark`, `rsi period 21`). Becomes
+    /// [`PaletteAction::SetAppSetting`](crate::PaletteAction::SetAppSetting) for an app setting
+    /// or [`PaletteAction::SetNodeSetting`](crate::PaletteAction::SetNodeSetting) for a node's.
+    SetSetting {
+        /// The node on the current chart, or `None` for an app setting.
+        node: Option<NodeId>,
+        /// Setting name.
+        field: String,
+        /// New value.
+        value: Setting,
+    },
 }
 
 /// App-provided parser for domain-specific phrases that engine contracts do not define (ADR 0075).
@@ -285,6 +343,34 @@ pub fn parse_add_inputs_for(
         place,
         place_explicit,
     })
+}
+
+/// Checks Add `inputs` an app's intent gave against `schema`'s input fields: every key must name
+/// one, fields left out take their defaults, each value must pass [`Field::check_for`] for
+/// `plugin`, and the encoded inputs must fit [`MAX_ARGUMENTS_BYTES`]. Returns the filled inputs.
+pub(crate) fn check_add_inputs(
+    schema: &SettingsSchema,
+    inputs: Settings,
+    plugin: &str,
+) -> Option<Settings> {
+    let fields = eligible_fields(schema, FieldScope::InputsOnly);
+    if inputs
+        .iter()
+        .any(|(key, _)| !fields.iter().any(|field| field.name == key))
+    {
+        return None;
+    }
+    let mut values = inputs;
+    for field in &fields {
+        if values.get(&field.name).is_none() {
+            values = values.with(field.name.as_str(), field.default_value());
+        }
+        field
+            .check_for(values.get(&field.name), Some(plugin))
+            .ok()?;
+    }
+    let encoded = values.encode().ok()?;
+    (encoded.len() <= MAX_ARGUMENTS_BYTES).then_some(values)
 }
 
 /// Parses command arguments against a command's `parameters` schema and checks the 1 KiB cap.

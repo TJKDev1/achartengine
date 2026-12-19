@@ -8,13 +8,14 @@ use alloc::vec::Vec;
 use achart_abi::SettingsCodec as _;
 use achart_abi::catalog::EntryKind;
 use achart_abi::palette::{MAX_ARGUMENT_STR_BYTES, MAX_ARGUMENTS_BYTES, PanePlace, Scope};
-use achart_core::{Setting, Settings, Timestamp};
+use achart_core::{NodeId, Setting, Settings, Timestamp};
 
 use crate::history::{History, RowId};
 use crate::policy::is_sensitive_command;
 use crate::query::{
-    IntentContext, IntentRow, ParsedAdd, format_setting_value, parse_add_inputs_for,
-    parse_command_arguments, parse_setting_query_scored, parse_symbol_timeframe, split_words,
+    IntentAction, IntentContext, IntentRow, ParsedAdd, check_add_inputs, format_setting_value,
+    parse_add_inputs_for, parse_command_arguments, parse_setting_query_scored,
+    parse_symbol_timeframe, split_words,
 };
 use crate::rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
@@ -373,24 +374,106 @@ fn append_intents(
         chart_timeframe: ctx.sources.chart_timeframe,
     };
     for intent in ctx.intents.parse(intent_ctx) {
-        if let Some(row) = validate_intent(intent, body, ctx.sources.app_commands, aliases) {
+        if let Some(row) = validate_intent(intent, body, ctx.sources, aliases) {
             out.push(row);
         }
     }
 }
 
+/// What an intent's checked action runs, with the shortcut and sensitivity its row shows.
+struct CheckedIntent {
+    action: PaletteAction,
+    shortcut: Option<String>,
+    sensitive: bool,
+}
+
+impl CheckedIntent {
+    const fn plain(action: PaletteAction) -> Self {
+        Self {
+            action,
+            shortcut: None,
+            sensitive: false,
+        }
+    }
+}
+
+/// Turns `intent` into a Best match row if its action passes the checks a row of that kind
+/// passes when the user picks it, or `None` if it fails any (ADR 0075's amendment for #711).
 fn validate_intent(
     intent: IntentRow,
     body: &str,
-    app_commands: &[AppCommand],
+    sources: &Sources<'_>,
     aliases: &AliasContext,
 ) -> Option<PaletteRow> {
     if intent.id.is_empty() || intent.title.is_empty() {
         return None;
     }
+    let checked = match intent.action {
+        IntentAction::RunAppCommand { command, arguments } => {
+            check_intent_command(command, arguments, body, sources.app_commands, aliases)?
+        }
+        IntentAction::OpenSymbol {
+            plugin,
+            entry_id,
+            timeframe,
+        } => CheckedIntent::plain(check_intent_symbol(
+            plugin,
+            entry_id,
+            timeframe.as_deref(),
+            sources.catalog_entries,
+        )?),
+        IntentAction::OpenWorkspace { folder } => {
+            sources.workspaces.iter().find(|ws| ws.folder == folder)?;
+            CheckedIntent::plain(PaletteAction::OpenWorkspace { folder })
+        }
+        IntentAction::AddPlugin {
+            plugin,
+            inputs,
+            place,
+        } => {
+            let target = sources
+                .add_plugins
+                .iter()
+                .find(|candidate| candidate.plugin_id == plugin)?;
+            let inputs = check_add_inputs(&target.schema, inputs, &plugin)?;
+            CheckedIntent::plain(PaletteAction::AddPlugin {
+                plugin,
+                inputs,
+                place,
+            })
+        }
+        IntentAction::SetSetting { node, field, value } => {
+            CheckedIntent::plain(check_intent_setting(node, field, value, sources.settings)?)
+        }
+    };
+    Some(PaletteRow {
+        id: RowId::intent(&intent.id),
+        kind: RowKind::Intent,
+        icon: RowIcon::Intent,
+        origin: RowOrigin::App,
+        group: RowGroup::BestMatch,
+        title: intent.title,
+        hint: intent.hint,
+        shortcut: checked.shortcut,
+        toggled_on: None,
+        sensitive: checked.sensitive,
+        can_be_default: !checked.sensitive,
+        action: checked.action,
+    })
+}
+
+/// Checks an intent that runs an app command: the command must be registered, a sensitive one
+/// must match `body` as a typed command would, and the arguments must pass its schema.
+fn check_intent_command(
+    command: String,
+    arguments: Option<Settings>,
+    body: &str,
+    app_commands: &[AppCommand],
+    aliases: &AliasContext,
+) -> Option<CheckedIntent> {
     let target = app_commands
         .iter()
-        .find(|entry| entry.command.id == intent.command)?;
+        .find(|entry| entry.command.id == command)?;
     let cmd = &target.command;
     if cmd.flags.sensitive {
         let candidate = MatchCandidate {
@@ -403,24 +486,66 @@ fn validate_intent(
         };
         match_candidate(body, &candidate, aliases)?;
     }
-    let arguments =
-        validate_command_args(cmd, intent.arguments, ArgumentStringCap::Unbounded).ok()?;
-    Some(PaletteRow {
-        id: RowId::intent(&intent.id),
-        kind: RowKind::Intent,
-        icon: RowIcon::Intent,
-        origin: RowOrigin::App,
-        group: RowGroup::BestMatch,
-        title: intent.title,
-        hint: intent.hint,
+    let arguments = validate_command_args(cmd, arguments, ArgumentStringCap::Unbounded).ok()?;
+    Some(CheckedIntent {
+        action: PaletteAction::RunAppCommand { command, arguments },
         shortcut: target.shortcut.clone(),
-        toggled_on: None,
         sensitive: cmd.flags.sensitive,
-        can_be_default: !cmd.flags.sensitive,
-        action: PaletteAction::RunAppCommand {
-            command: intent.command,
-            arguments,
-        },
+    })
+}
+
+/// Checks an intent that opens a catalog entry: the entry must be in `entries`, and a timeframe
+/// must be one it lists, named exactly as a chart names it.
+fn check_intent_symbol(
+    plugin: String,
+    entry_id: String,
+    timeframe: Option<&str>,
+    entries: &[CatalogEntry],
+) -> Option<PaletteAction> {
+    let entry = entries
+        .iter()
+        .find(|entry| entry.plugin_id == plugin && entry.entry.id == entry_id)?;
+    let timeframe = match timeframe {
+        None => None,
+        Some(name) => Some(
+            entry
+                .entry
+                .timeframes
+                .iter()
+                .position(|tf| tf.chart_timeframe() == name)?,
+        ),
+    };
+    Some(PaletteAction::OpenCatalogEntry {
+        plugin,
+        entry_id,
+        timeframe,
+    })
+}
+
+/// Checks an intent that sets a setting: the setting must be in `settings` for that app or node,
+/// and the value must pass its field's check.
+fn check_intent_setting(
+    node: Option<NodeId>,
+    field: String,
+    value: Setting,
+    settings: &[PaletteSetting],
+) -> Option<PaletteAction> {
+    let setting = settings.iter().find(|setting| {
+        setting.field.name == field
+            && match (&setting.target, node) {
+                (SettingTarget::App, None) => true,
+                (SettingTarget::Node { node: target, .. }, Some(node)) => *target == node,
+                (SettingTarget::App, Some(_)) | (SettingTarget::Node { .. }, None) => false,
+            }
+    })?;
+    let plugin = match &setting.target {
+        SettingTarget::App => None,
+        SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
+    };
+    setting.field.check_for(Some(&value), plugin).ok()?;
+    Some(match node {
+        None => PaletteAction::SetAppSetting { field, value },
+        Some(node) => PaletteAction::SetNodeSetting { node, field, value },
     })
 }
 
