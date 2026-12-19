@@ -159,6 +159,11 @@ pub enum ButtonKind {
     /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
     /// look like the main action.
     Destructive,
+    /// A toggle that is on, such as a pin that holds: drawn as a segmented control's selected
+    /// option, filled with `color.selected-option`, outlined with `color.selected-option-edge`
+    /// and labelled in `color.selected-option-text`. The same toggle when off is
+    /// [`Quiet`](Self::Quiet). A screen reader hears it as checked.
+    On,
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it

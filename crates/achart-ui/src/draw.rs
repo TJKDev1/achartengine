@@ -524,6 +524,7 @@ impl Painter<'_, '_> {
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
             (ButtonKind::Secondary | ButtonKind::Quiet, true) => self.look.roles.text,
             (ButtonKind::Destructive, true) => ColorToken::DownText,
+            (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
         match (kind, enabled) {
             (ButtonKind::Primary, true) => {
@@ -534,7 +535,13 @@ impl Painter<'_, '_> {
                 };
                 self.push(fill(color, rect));
             }
-            (ButtonKind::Primary | ButtonKind::Secondary | ButtonKind::Destructive, false) => {
+            (
+                ButtonKind::Primary
+                | ButtonKind::Secondary
+                | ButtonKind::Destructive
+                | ButtonKind::On,
+                false,
+            ) => {
                 self.push(outline(
                     ColorToken::TextFaint,
                     LengthToken::ThinLineWidth,
@@ -552,6 +559,14 @@ impl Painter<'_, '_> {
             (ButtonKind::Destructive, true) => {
                 self.hover_fill(hovered, rect);
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
+            }
+            (ButtonKind::On, true) => {
+                self.push(fill(ColorToken::SelectedOption, rect));
+                self.push(outline(
+                    ColorToken::SelectedOptionEdge,
+                    LengthToken::ThinLineWidth,
+                    rect,
+                ));
             }
             (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
         }
@@ -1262,6 +1277,7 @@ impl Painter<'_, '_> {
             (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Destructive, true) => {
                 ColorToken::TextMuted
             }
+            (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
         self.push(Command::Polyline {
             stroke: stroke(chevron_color, LengthToken::ThinLineWidth),
