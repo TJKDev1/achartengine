@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -393,8 +393,9 @@ parameters before the host sends it. Only a command that declares parameters get
 and a plugin built before this change declares none, so it never sees one. A chord sends no
 arguments, and the plugin uses the schema's defaults.
 
-A command's on state, for a toggle such as the crosshair, is #509's to decide. Until then the
-palette shows an on mark only for the app's commands, whose state the app knows.
+A command's on state, for a toggle such as the crosshair, is
+[ADR 0078](0078-toggle-command-state.md)'s: a toggle carries flag `8`, a plugin reports its state
+with host call 34, and the palette marks the app's toggles and the plugins' alike.
 
 ### Plans
 
