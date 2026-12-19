@@ -1766,6 +1766,43 @@ fn form_enter_respects_ime_preedit_and_dropdown_focus() {
     );
 }
 
+#[test]
+fn an_open_dropdown_is_the_popover_not_a_box_command() {
+    let app_cmds = vec![AppCommand {
+        command: command_with("cmd.choice", "Pick Mode", CommandFlags::default())
+            .with_parameters(choice_only_schema()),
+        shortcut: None,
+        toggled_on: None,
+    }];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "pick mode", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    let closed = palette.draw(placement(), &draw);
+    assert!(
+        closed.popover.is_empty(),
+        "no list before the dropdown opens"
+    );
+
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    let open = palette.draw(placement(), &draw);
+    assert_eq!(open.popover.len(), 1, "the open list is the popover");
+    assert_eq!(
+        open.commands.len(),
+        closed.commands.len(),
+        "the list isn't among the box's commands"
+    );
+}
+
 fn empty_and_bool_param_commands() -> Vec<AppCommand> {
     let empty_schema = achart_abi::settings_schema::SettingsSchema {
         version: 1,
