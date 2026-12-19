@@ -8,7 +8,6 @@
 //! [`Host::load_plugin`] does, so a load never lands in the middle of a step.
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -129,14 +128,6 @@ fn send_module(sender: &Sender<Compiled>, wake: &Wake, compiled: Compiled) {
     // The receiver lives as long as the host; once it's gone no one wants the module.
     let _host_gone = sender.send(compiled);
     wake.ring();
-}
-
-impl fmt::Debug for Loads {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Loads")
-            .field("compiling", &self.compiling.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
-    }
 }
 
 impl Host {
