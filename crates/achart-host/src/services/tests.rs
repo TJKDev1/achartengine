@@ -532,4 +532,20 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
         Some(MAX_LOG_LINES as u64 + 7),
         "the newest is kept"
     );
+    // The bytes of the line that went are counted out, so a line that brings the history to
+    // exactly MAX_LOG_BYTES still fits beside the second.
+    let rest = "z".repeat(MAX_LOG_BYTES - big.len());
+    logs.push(LogLevel::Info, &rest, None);
+    let kept: Vec<usize> = logs
+        .history_after(MAX_LOG_LINES as u64 + 6)
+        .unwrap()
+        .lines
+        .iter()
+        .map(|line| line.line.message.len())
+        .collect();
+    assert_eq!(
+        kept,
+        [big.len(), rest.len()],
+        "the second long line and the one that fills the history"
+    );
 }

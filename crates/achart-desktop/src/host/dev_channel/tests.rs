@@ -423,6 +423,19 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
         "the page starts at the oldest line"
     );
 
+    let newest = number(get(&read, "next"));
+    let caught_up = ask(
+        &host,
+        "logs.read",
+        Some(args(&format!(r#"{{"after":{newest}}}"#))),
+    )
+    .unwrap();
+    assert_eq!(
+        get(&caught_up, "reset"),
+        &Json::Bool(false),
+        "a cursor at the newest line"
+    );
+    assert!(items(get(&caught_up, "lines")).is_empty(), "nothing new");
     let past = ask(&host, "logs.read", Some(args(r#"{"after":1000000}"#))).unwrap();
     assert_eq!(
         get(&past, "reset"),
@@ -444,4 +457,42 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
         1,
         "the update since it opened"
     );
+}
+
+#[test]
+fn commands_list_leaves_out_a_shells_commands() {
+    let (mut host, _channel) = opened("dev-shell-cmds");
+    let wasm = wasm("achart-test-plugin-shell");
+    host.load_plugin(&wasm, &[]).unwrap();
+    let commands = ask(&host, "commands.list", None).unwrap();
+    assert!(
+        items(get(&commands, "commands")).is_empty(),
+        "the shell's commands are the user's: {commands:?}"
+    );
+}
+
+#[test]
+fn logs_read_by_plugin_keeps_that_plugins_lines_and_refuses_a_large_limit() {
+    let (host, _channel, _node) = stepped_logger("dev-logs-plugin");
+    let read = ask(
+        &host,
+        "logs.read",
+        Some(args(r#"{"plugin":"test.logger"}"#)),
+    )
+    .unwrap();
+    let lines = items(get(&read, "lines"));
+    assert!(!lines.is_empty(), "the logger's lines");
+    assert!(
+        lines
+            .iter()
+            .all(|line| text(get(line, "plugin")) == "test.logger"),
+        "only the logger's"
+    );
+    let levels: Vec<&str> = lines.iter().map(|line| text(get(line, "level"))).collect();
+    assert!(
+        levels.contains(&"debug") && levels.contains(&"info"),
+        "levels by name: {levels:?}"
+    );
+    let too_many = ask(&host, "logs.read", Some(args(r#"{"limit":1001}"#))).unwrap_err();
+    assert_eq!(too_many.kind, ErrorKind::BadRequest, "{too_many}");
 }

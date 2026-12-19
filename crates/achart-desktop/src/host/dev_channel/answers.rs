@@ -583,6 +583,28 @@ mod tests {
     }
 
     #[test]
+    fn levels_and_edges_have_their_wire_names() {
+        let levels = [
+            LogLevel::Error,
+            LogLevel::Warn,
+            LogLevel::Info,
+            LogLevel::Debug,
+            LogLevel::Trace,
+        ]
+        .map(level_name);
+        assert_eq!(
+            levels,
+            ["error", "warn", "info", "debug", "trace"],
+            "levels"
+        );
+        assert_eq!(
+            [Edge::Forward, Edge::Feedback].map(edge_name),
+            ["forward", "feedback"],
+            "edges"
+        );
+    }
+
+    #[test]
     fn a_float_json_can_hold_stays_a_number() {
         assert_eq!(float(2.0), Json::Number("2.0".to_owned()), "finite");
         assert_eq!(float(f64::NAN), Json::Str("NaN".to_owned()), "NaN as text");

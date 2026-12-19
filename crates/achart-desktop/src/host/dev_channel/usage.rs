@@ -204,6 +204,7 @@ mod tests {
         history.nodes.insert(node, filled(11, 3));
         let cases = [
             (0, false, vec![11, 12, 13], "from the start"),
+            (10, false, vec![11, 12, 13], "just before its first"),
             (12, false, vec![13], "a cursor of its own"),
             (13, false, vec![], "the newest"),
             (14, true, vec![11, 12, 13], "past the newest"),
