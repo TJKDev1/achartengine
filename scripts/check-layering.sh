@@ -77,8 +77,8 @@ declare -A allowed=(
   # columns on, two that provide and call a service, one that offers commands and follows the
   # crosshair, a source that caches the older bars it fetches, achart-series' histogram as a
   # series and its next build, a button that counts its clicks as a panel drawn on its canvas, a
-  # settings form as a panel built with achart-ui, and a contained plugin whose toggle may be a
-  # plan step.
+  # settings form as a panel built with achart-ui, a watchlist built with achart-ui and a
+  # sparkline drawn on its canvas, and a contained plugin whose toggle may be a plan step.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
@@ -92,6 +92,8 @@ declare -A allowed=(
   [achart-test-plugin-palette]="achart-sdk"
   [achart-test-plugin-panel]="achart-sdk"
   [achart-test-plugin-shell]="achart-sdk"
+  [achart-test-plugin-sparkline]="achart-sdk"
+  [achart-test-plugin-watchlist]="achart-ui achart-sdk"
   [achart-test-plugin-listener]="achart-sdk"
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-marker]="achart-sdk"
@@ -164,6 +166,8 @@ declare -A forbidden=(
   [achart-test-plugin-history]="$engine_forbidden"
   [achart-test-plugin-palette]="$engine_forbidden"
   [achart-test-plugin-panel]="$engine_forbidden"
+  [achart-test-plugin-sparkline]="$engine_forbidden"
+  [achart-test-plugin-watchlist]="$engine_forbidden"
   [achart-test-plugin-listener]="$engine_forbidden"
   [achart-test-plugin-logger]="$engine_forbidden"
   [achart-test-plugin-random-walk]="$engine_forbidden"

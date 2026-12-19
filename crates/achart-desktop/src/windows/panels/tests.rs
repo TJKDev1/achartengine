@@ -287,7 +287,7 @@ fn a_panel_draws_its_surface_its_list_and_an_error_mark_inside_its_clip() {
     );
 }
 
-/// A host with the click and form panels loaded, and the windows of an app on it.
+/// A host with the click, form and watchlist panels loaded, and the windows of an app on it.
 struct App {
     host: Host,
     windows: Windows,
@@ -297,7 +297,11 @@ struct App {
 impl App {
     fn new(test: &str) -> Self {
         let mut host = host(&empty_folder(test));
-        for package in ["achart-test-plugin-panel", "achart-test-plugin-form"] {
+        for package in [
+            "achart-test-plugin-panel",
+            "achart-test-plugin-form",
+            "achart-test-plugin-watchlist",
+        ] {
             let wasm = wasm(package);
             let manifest = read_manifest(&wasm).unwrap();
             host.load_plugin(&wasm, &manifest.permissions).unwrap();
@@ -682,6 +686,34 @@ fn keys_go_to_the_focused_panel_and_its_popover_shows_only_while_it_has_focus() 
         "a key the panel doesn't use goes on to the keymap, not the chart"
     );
     assert_eq!(app.draw(key).len(), 2, "the panel and its popover");
+}
+
+#[test]
+fn a_letter_typed_in_the_watchlists_field_goes_to_the_panel_and_not_the_keymap() {
+    let mut app = App::new("panels-watchlist-keys");
+    let key = app.chart_window();
+    let node = app.panel(key, "test.watchlist");
+    app.draw(key);
+    // The field is the watchlist's first row, from 2 to 22 pixels down its area; its table
+    // starts at 30.
+    let (field_x, field_y) = (AREA.x + 50.0, AREA.y + 12.0);
+    let (table_x, table_y) = (AREA.x + 50.0, AREA.y + 40.0);
+    app.input(key, &press(table_x, table_y));
+    app.input(key, &release(table_x, table_y));
+    assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(node));
+    assert_eq!(
+        app.input(key, &character("k")),
+        Routed::default(),
+        "the table doesn't type, so the keymap gets the letter"
+    );
+    app.input(key, &press(field_x, field_y));
+    app.input(key, &release(field_x, field_y));
+    app.inputs(node);
+    let typed = app.input(key, &character("k"));
+    assert!(typed.used, "the field keeps the letter: {typed:?}");
+    assert_eq!(app.inputs(node), 1, "the panel got it");
+    let escape = app.input(key, &key_named(NamedKey::Escape));
+    assert!(!escape.used, "a key that doesn't type goes on");
 }
 
 #[test]
@@ -1276,12 +1308,17 @@ fn a_windows_theme_is_made_again_only_when_its_theme_or_measurer_changes() {
     assert_eq!(version(&mut sent, &layered, 1), 3, "kept");
 }
 
-/// The settings `plugin`'s panel opens with: the form's swatch, and none for the click panel.
+/// The settings `plugin`'s panel opens with: the form's swatch, one port and link group 1 for
+/// the watchlist, and none for the click panel.
 fn panel_settings(plugin: &str) -> Vec<u8> {
-    if plugin == "test.form" {
-        form_settings()
-    } else {
-        no_settings()
+    match plugin {
+        "test.form" => form_settings(),
+        "test.watchlist" => Settings::new()
+            .with("ports", 1_i64)
+            .with("group", 1_i64)
+            .encode()
+            .unwrap(),
+        _ => no_settings(),
     }
 }
 

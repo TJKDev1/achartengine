@@ -1,0 +1,29 @@
+[package]
+name = "achart-test-plugin-watchlist"
+description = "A panel plugin for achart-host-wasmtime's tests: a watchlist built with achart-ui, which publishes the symbol the user picks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }
+achart-ui = { path = "../../../achart-ui", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build as a panel beside the native panel.
+achart-host-wasmtime = { path = "../..", version = "0.0.0", features = [
+  "testing",
+] }

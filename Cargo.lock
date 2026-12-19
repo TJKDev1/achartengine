@@ -438,6 +438,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-sparkline"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-switch"
 version = "0.0.0"
 dependencies = [
@@ -451,6 +459,15 @@ version = "0.0.0"
 dependencies = [
  "achart-host-wasmtime",
  "achart-sdk",
+]
+
+[[package]]
+name = "achart-test-plugin-watchlist"
+version = "0.0.0"
+dependencies = [
+ "achart-host-wasmtime",
+ "achart-sdk",
+ "achart-ui",
 ]
 
 [[package]]
