@@ -322,11 +322,10 @@ impl TickPlan<'_> {
 
     /// The ticks at `candidates`, with labels for `step`.
     ///
-    /// A tick marks a new day if it starts a local day, or if it is a session open on a later
-    /// day than the tick before. It shows its date as on a [`TimeScale`](super::TimeScale),
-    /// and other ticks show the time of day. An afternoon session after a lunch break opens on
-    /// the same day, so its open shows the time, unless it is the first tick: with no tick
-    /// before, an open always shows its date.
+    /// A tick that starts a local day shows its date as on a [`TimeScale`](super::TimeScale),
+    /// and so does a session open on a later day than the tick before. Other ticks show the
+    /// time of day, so an afternoon open after a lunch break shows its time. The first tick has
+    /// no tick before it, so an open there shows its date.
     fn label(
         &self,
         step: TimeStep,
@@ -334,16 +333,16 @@ impl TickPlan<'_> {
         locale: &Locale,
     ) -> Vec<Tick<Timestamp>> {
         let mut ticks = Vec::with_capacity(candidates.len());
-        let mut previous: Option<Date> = None;
+        let mut previous_date: Option<Date> = None;
         for tick in candidates {
             let date = local_date(tick.time, self.zone);
-            let new_day = tick.opening && previous != Some(date);
+            let new_day = tick.opening && previous_date != Some(date);
             let parts = if new_day || starts_local_day(tick.time, self.zone) {
                 day_mark_parts(step, date)
             } else {
                 step.clock_parts()
             };
-            previous = Some(date);
+            previous_date = Some(date);
             ticks.push(Tick {
                 value: tick.time,
                 label: locale.time(tick.time, self.zone, parts),

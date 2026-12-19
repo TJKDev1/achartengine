@@ -85,10 +85,11 @@ impl TimeScale {
     ///
     /// A tick on the first instant of a local day shows the year (`2026`) on January 1, the
     /// month's name (`Mar`) on the first of a month, and the month and day (`Mar 15`) on other
-    /// days. Every tick of a step of a day or longer starts a day, and the others show the time
-    /// of day, as precise as the step. A 12 hour step over three days reads `12:00 PM`,
-    /// `Dec 18`, `12:00 PM`, `Dec 19`. A day whose midnight clocks skip gets no tick on its
-    /// first instant from a clock step longer than the skip, so it shows no date.
+    /// days. Day, week and month ticks always start a day. Clock steps show the time of day,
+    /// as precise as the step, except on the tick that starts a day: a 12 hour step over three
+    /// days reads `12:00 PM`, `Dec 18`, `12:00 PM`, `Dec 19`. If a zone skips midnight, as
+    /// clocks changing from 00:00 to 01:00 do, a clock step longer than the skip has no tick on
+    /// that day's first instant, so the day shows no date.
     ///
     /// The step is the shortest one at least `1 / target` of the domain long. Below a second
     /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to 12 hours, one and two
@@ -292,9 +293,9 @@ impl TimeStep {
         }
     }
 
-    /// The parts a tick that doesn't start a day shows: the time of day, down to the finest
-    /// unit a clock step changes. Every tick of a longer step starts a day and takes its parts
-    /// from [`day_mark_parts`], so for those steps this is only a fallback: the full date.
+    /// The parts of a tick that doesn't mark a new day: the time of day, down to the finest
+    /// unit a clock step changes. Day and month steps have no clock part. Their ticks mark a
+    /// day (see [`day_mark_parts`]), so they get the full date only if a caller skips that.
     pub(super) const fn clock_parts(self) -> TimeParts {
         match self {
             Self::Clock { label, .. } => label,

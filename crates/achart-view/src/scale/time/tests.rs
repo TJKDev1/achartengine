@@ -158,29 +158,29 @@ fn us_labels(start: Timestamp, end: Timestamp, target: usize) -> String {
 }
 
 #[test]
-fn ticks_that_start_a_day_show_the_unit_that_changed() {
+fn ticks_that_start_a_day_show_their_date() {
     let cases = [
-        // 48 hours in 4 parts: 12 hour steps, as on an hourly chart over several days (#594).
+        // 48 hours in 4 parts: 12 hour steps, as on an hourly chart over several days.
         (
             at(2026, 12, 17, 12, 0),
             at(2026, 12, 19, 12, 0),
             4,
             "12:00 PM Dec 18 12:00 PM Dec 19 12:00 PM",
-            "day",
+            "midnight shows the month and day",
         ),
         (
             at(2026, 11, 30, 12, 0),
             at(2026, 12, 2, 12, 0),
             4,
             "12:00 PM Dec 12:00 PM Dec 2 12:00 PM",
-            "month",
+            "the first of a month shows the month's name",
         ),
         (
             at(2026, 12, 31, 12, 0),
             at(2027, 1, 2, 12, 0),
             4,
             "12:00 PM 2027 12:00 PM Jan 2 12:00 PM",
-            "year",
+            "January 1 shows the year",
         ),
         (
             at(2026, 12, 18, 9, 0),
