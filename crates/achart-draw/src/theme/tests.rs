@@ -461,8 +461,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 124,
-        "74 colours, 21 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 127,
+        "74 colours, 24 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();
@@ -485,7 +485,10 @@ fn names_find_their_tokens() {
 
 fn knob_scale(token: LengthToken) -> f32 {
     match token {
-        LengthToken::LineWidth | LengthToken::ThinLineWidth | LengthToken::DrawingWidth => 0.5,
+        LengthToken::LineWidth
+        | LengthToken::ThinLineWidth
+        | LengthToken::DrawingWidth
+        | LengthToken::IconLineWidth => 0.5,
         LengthToken::FocusWidth
         | LengthToken::SelectedRowMarkWidth
         | LengthToken::SelectedOptionUnderlineWidth
@@ -496,8 +499,12 @@ fn knob_scale(token: LengthToken) -> f32 {
         | LengthToken::TextMd
         | LengthToken::TextLg
         | LengthToken::TextXl
+        | LengthToken::IconSize
         | LengthToken::PaletteRowHeight => 1.5,
-        LengthToken::SmallSpace | LengthToken::MediumSpace | LengthToken::LargeSpace => 0.75,
+        LengthToken::SmallSpace
+        | LengthToken::MediumSpace
+        | LengthToken::LargeSpace
+        | LengthToken::ControlHeight => 0.75,
         LengthToken::SmallRadius
         | LengthToken::MediumRadius
         | LengthToken::LargeRadius
@@ -516,11 +523,14 @@ fn lengths_follow_their_knobs() {
         (LengthToken::SelectedRowMarkWidth, 2.0),
         (LengthToken::SelectedOptionUnderlineWidth, 0.0),
         (LengthToken::HeadingRuleWidth, 0.0),
+        (LengthToken::IconLineWidth, 1.5),
         (LengthToken::TextXs, 10.0),
         (LengthToken::TextSm, 11.0),
         (LengthToken::TextMd, 12.0),
         (LengthToken::TextLg, 14.0),
         (LengthToken::TextXl, 16.0),
+        (LengthToken::IconSize, 16.0),
+        (LengthToken::ControlHeight, 28.0),
         (LengthToken::SmallSpace, 4.0),
         (LengthToken::MediumSpace, 8.0),
         (LengthToken::LargeSpace, 16.0),
@@ -1132,6 +1142,7 @@ fn a_base_value_too_wide_to_draw_takes_the_base_alone() {
             blamed(LengthToken::LineWidth),
             blamed(LengthToken::ThinLineWidth),
             blamed(LengthToken::DrawingWidth),
+            blamed(LengthToken::IconLineWidth),
         ],
         "each names the layer and the knob"
     );

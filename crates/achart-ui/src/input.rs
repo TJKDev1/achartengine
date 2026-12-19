@@ -960,6 +960,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 }
             }
             Widget::Text(_)
+            | Widget::Icon(_)
             | Widget::Button(_)
             | Widget::Checkbox(_)
             | Widget::TextField(_)
@@ -1545,7 +1546,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         if !contains(rect, point) {
             return None;
         }
-        Some(fits(point.y - rect.y, self.ctx.control_height()).min(count.saturating_sub(1)))
+        Some(fits(point.y - rect.y, self.ctx.line_box()).min(count.saturating_sub(1)))
     }
 
     /// The index of the item in the open menu that `point` lands on, if inside the popover.
@@ -2112,7 +2113,7 @@ fn scrolls<M>(laid: &Laid<'_, M>, ctx: Ctx<'_>) -> Option<Scrollable> {
             key,
             offset: *offset,
             most: (content - laid.rect.height).max(0.0),
-            step: ctx.control_height(),
+            step: ctx.line_box(),
         }),
         _ => None,
     }

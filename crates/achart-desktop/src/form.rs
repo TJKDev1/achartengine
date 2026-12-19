@@ -571,6 +571,7 @@ fn row<'f>(
         (true, _, _) => Widget::Button(Button {
             key: key_of(name, Part::Reset),
             label: "Reset".into(),
+            icon: achart_ui::ButtonIcon::None,
             kind: ButtonKind::Quiet,
             on_press: editable.then_some(Message::Reset(name)),
         }),

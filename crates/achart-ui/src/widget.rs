@@ -19,7 +19,7 @@ use core::fmt;
 use achart_draw::Paint;
 use achart_draw::semantic::Sort;
 
-use crate::Key;
+use crate::{Icon, Key};
 
 /// Makes a panel's message from a widget's new value, such as a text field's text. It may
 /// borrow what the tree borrows, such as the name of the setting a form's field edits.
@@ -49,6 +49,8 @@ impl<T, M> fmt::Debug for Handler<'_, T, M> {
 pub enum Widget<'a, M> {
     /// Text the user reads.
     Text(Text<'a>),
+    /// A line drawing `size.icon` square.
+    Icon(Picture),
     /// A button.
     Button(Button<'a, M>),
     /// A box the user ticks, or a switch.
@@ -77,7 +79,8 @@ pub enum Widget<'a, M> {
     Grid(Grid<'a, M>),
     /// Space that takes the width a row has left, pushing what follows it to the right.
     Fill,
-    /// A line between parts of a panel.
+    /// A line between parts of a panel: across a column, or upright between groups of a row,
+    /// as tall as the row less `space.small` above and below.
     Divider,
 }
 
@@ -104,17 +107,43 @@ pub enum TextStyle {
     Warning,
 }
 
-/// A button.
+/// An icon as a widget of its own, in the colour of a text style. The style only chooses the
+/// colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picture {
+    /// Which icon.
+    pub icon: Icon,
+    /// Its colour: a heading's or body text's is `color.text`, muted text's `color.text-muted`
+    /// and a warning's `color.down-text`.
+    pub style: TextStyle,
+}
+
+/// A button, `size.control` tall, or taller when its text needs it.
 #[derive(Debug)]
 pub struct Button<'a, M> {
     /// The button's key.
     pub key: Key,
-    /// Its label.
+    /// Its label. A button showing only its icon still has one, for screen readers.
     pub label: Cow<'a, str>,
+    /// An icon before the label, or in place of it.
+    pub icon: ButtonIcon,
     /// How much it stands out.
     pub kind: ButtonKind,
     /// The message a click or Space sends, or `None` to disable the button.
     pub on_press: Option<M>,
+}
+
+/// Where a [`Button`] shows its icon, if it has one: `size.icon` square in its label's colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonIcon {
+    /// The label alone.
+    #[default]
+    None,
+    /// The icon, then the label.
+    Before(Icon),
+    /// The icon alone, on a square button. A quiet one draws it in `color.text-muted` until the
+    /// pointer is over it, as a toolbar's icons are.
+    Only(Icon),
 }
 
 /// How much a [`Button`] stands out.
@@ -349,7 +378,7 @@ pub trait Rows {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowParts<'a> {
     /// A drawing before the text, in `color.text-muted`.
-    pub icon: Option<crate::Icon>,
+    pub icon: Option<Icon>,
     /// Secondary text right after the row's text, smaller and in `color.text-muted`, such as
     /// a command's inputs. Empty for none.
     pub hint: Cow<'a, str>,
@@ -846,13 +875,33 @@ impl<'a, M> Widget<'a, M> {
         })
     }
 
+    /// `icon` in `style`'s colour.
+    #[must_use]
+    pub const fn icon(icon: Icon, style: TextStyle) -> Self {
+        Self::Icon(Picture { icon, style })
+    }
+
     /// A secondary button that sends `on_press`.
     #[must_use]
     pub fn button(key: Key, label: impl Into<Cow<'a, str>>, on_press: M) -> Self {
         Self::Button(Button {
             key,
             label: label.into(),
+            icon: ButtonIcon::None,
             kind: ButtonKind::Secondary,
+            on_press: Some(on_press),
+        })
+    }
+
+    /// A quiet square button showing `icon`, named `label` for screen readers, that sends
+    /// `on_press`: a toolbar's or a rail's button.
+    #[must_use]
+    pub fn icon_button(key: Key, icon: Icon, label: impl Into<Cow<'a, str>>, on_press: M) -> Self {
+        Self::Button(Button {
+            key,
+            label: label.into(),
+            icon: ButtonIcon::Only(icon),
+            kind: ButtonKind::Quiet,
             on_press: Some(on_press),
         })
     }
@@ -1080,7 +1129,8 @@ impl<'a, M> Widget<'a, M> {
         })
     }
 
-    /// The key of the widget, if it has one: a container, text, a fill and a divider have none.
+    /// The key of the widget, if it has one: a container, text, an icon, a fill and a divider
+    /// have none.
     #[must_use]
     pub fn key(&self) -> Option<Key> {
         match self {
@@ -1095,7 +1145,12 @@ impl<'a, M> Widget<'a, M> {
             | Self::Table(Table { key, .. })
             | Self::Menu(Menu { key, .. })
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
-            Self::Text(_) | Self::Stack(_) | Self::Grid(_) | Self::Fill | Self::Divider => None,
+            Self::Text(_)
+            | Self::Icon(_)
+            | Self::Stack(_)
+            | Self::Grid(_)
+            | Self::Fill
+            | Self::Divider => None,
         }
     }
 
@@ -1116,6 +1171,7 @@ impl<'a, M> Widget<'a, M> {
                 MenuTrigger::Context(_) => false,
             },
             Self::Text(_)
+            | Self::Icon(_)
             | Self::Scroll(_)
             | Self::Stack(_)
             | Self::Grid(_)

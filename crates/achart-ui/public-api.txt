@@ -20,6 +20,30 @@ impl core::marker::Unpin for achart_ui::Axis
 impl core::marker::UnsafeUnpin for achart_ui::Axis
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Axis
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Axis
+pub enum achart_ui::ButtonIcon
+pub achart_ui::ButtonIcon::Before(achart_ui::Icon)
+pub achart_ui::ButtonIcon::None
+pub achart_ui::ButtonIcon::Only(achart_ui::Icon)
+impl core::clone::Clone for achart_ui::ButtonIcon
+pub fn achart_ui::ButtonIcon::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::ButtonIcon
+impl core::cmp::PartialEq for achart_ui::ButtonIcon
+pub fn achart_ui::ButtonIcon::eq(&self, &Self) -> bool
+impl core::default::Default for achart_ui::ButtonIcon
+pub fn achart_ui::ButtonIcon::default() -> Self
+impl core::fmt::Debug for achart_ui::ButtonIcon
+pub fn achart_ui::ButtonIcon::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::ButtonIcon
+impl core::marker::StructuralPartialEq for achart_ui::ButtonIcon
+impl core::marker::Forget for achart_ui::ButtonIcon
+impl core::marker::Freeze for achart_ui::ButtonIcon
+impl core::marker::Move for achart_ui::ButtonIcon
+impl core::marker::Send for achart_ui::ButtonIcon
+impl core::marker::Sync for achart_ui::ButtonIcon
+impl core::marker::Unpin for achart_ui::ButtonIcon
+impl core::marker::UnsafeUnpin for achart_ui::ButtonIcon
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::ButtonIcon
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::ButtonIcon
 pub enum achart_ui::ButtonKind
 pub achart_ui::ButtonKind::Destructive
 pub achart_ui::ButtonKind::Primary
@@ -221,6 +245,7 @@ pub achart_ui::Widget::Divider
 pub achart_ui::Widget::Dropdown(achart_ui::Choices<'a, M>)
 pub achart_ui::Widget::Fill
 pub achart_ui::Widget::Grid(achart_ui::Grid<'a, M>)
+pub achart_ui::Widget::Icon(achart_ui::Picture)
 pub achart_ui::Widget::List(achart_ui::List<'a, M>)
 pub achart_ui::Widget::Menu(achart_ui::Menu<'a, M>)
 pub achart_ui::Widget::NumberField(achart_ui::NumberField<'a, M>)
@@ -238,6 +263,8 @@ pub fn achart_ui::Widget<'a, M>::column(alloc::vec::Vec<Self>) -> Self
 pub fn achart_ui::Widget<'a, M>::context_menu(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, Self, alloc::vec::Vec<achart_ui::MenuItem<'a, M>>) -> Self
 pub fn achart_ui::Widget<'a, M>::dropdown(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, alloc::vec::Vec<alloc::borrow::Cow<'a, str>>, usize, impl core::ops::function::Fn(usize) -> M + 'a) -> Self
 pub fn achart_ui::Widget<'a, M>::grid(usize, alloc::vec::Vec<Self>) -> Self
+pub const fn achart_ui::Widget<'a, M>::icon(achart_ui::Icon, achart_ui::TextStyle) -> Self
+pub fn achart_ui::Widget<'a, M>::icon_button(achart_ui::Key, achart_ui::Icon, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, M) -> Self
 pub fn achart_ui::Widget<'a, M>::key(&self) -> core::option::Option<achart_ui::Key>
 pub fn achart_ui::Widget<'a, M>::list(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, &'a dyn achart_ui::Rows, core::option::Option<usize>, impl core::ops::function::Fn(usize) -> M + 'a) -> Self
 pub fn achart_ui::Widget<'a, M>::menu_button(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, alloc::vec::Vec<achart_ui::MenuItem<'a, M>>) -> Self
@@ -286,6 +313,7 @@ impl core::marker::UnsafeUnpin for achart_ui::Area
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Area
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Area
 pub struct achart_ui::Button<'a, M>
+pub achart_ui::Button::icon: achart_ui::ButtonIcon
 pub achart_ui::Button::key: achart_ui::Key
 pub achart_ui::Button::kind: achart_ui::ButtonKind
 pub achart_ui::Button::label: alloc::borrow::Cow<'a, str>
@@ -413,15 +441,34 @@ impl<'a, T, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Handler<'
 impl<'a, T, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Handler<'a, T, M>
 pub struct achart_ui::Icon(_)
 impl achart_ui::Icon
+pub const achart_ui::Icon::ALL: [Self; 28]
+pub const achart_ui::Icon::BRUSH: Self
 pub const achart_ui::Icon::CHAT: Self
+pub const achart_ui::Icon::CHEVRON_DOWN: Self
+pub const achart_ui::Icon::CHEVRON_RIGHT: Self
+pub const achart_ui::Icon::CLOSE: Self
+pub const achart_ui::Icon::CURSOR: Self
+pub const achart_ui::Icon::EYE: Self
+pub const achart_ui::Icon::FIBONACCI: Self
 pub const achart_ui::Icon::FILE: Self
+pub const achart_ui::Icon::HORIZONTAL_LINE: Self
 pub const achart_ui::Icon::LAYERS: Self
+pub const achart_ui::Icon::MAGNET: Self
+pub const achart_ui::Icon::MOON: Self
+pub const achart_ui::Icon::MORE: Self
 pub const achart_ui::Icon::PANE: Self
+pub const achart_ui::Icon::PLUS: Self
+pub const achart_ui::Icon::RECTANGLE: Self
+pub const achart_ui::Icon::RULER: Self
 pub const achart_ui::Icon::RUN: Self
 pub const achart_ui::Icon::SEARCH: Self
 pub const achart_ui::Icon::SETTING: Self
 pub const achart_ui::Icon::SHIELD: Self
+pub const achart_ui::Icon::STAR: Self
+pub const achart_ui::Icon::SUN: Self
 pub const achart_ui::Icon::SYMBOL: Self
+pub const achart_ui::Icon::TEXT: Self
+pub const achart_ui::Icon::TREND_LINE: Self
 pub const achart_ui::Icon::WARNING: Self
 pub const fn achart_ui::Icon::name(self) -> &'static str
 impl core::clone::Clone for achart_ui::Icon
@@ -540,6 +587,27 @@ impl<'a, M> core::marker::Unpin for achart_ui::NumberField<'a, M> where core::op
 impl<'a, M> core::marker::UnsafeUnpin for achart_ui::NumberField<'a, M> where core::option::Option<achart_ui::Handler<'a, f64, M>>: core::marker::UnsafeUnpin
 impl<'a, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::NumberField<'a, M>
 impl<'a, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::NumberField<'a, M>
+pub struct achart_ui::Picture
+pub achart_ui::Picture::icon: achart_ui::Icon
+pub achart_ui::Picture::style: achart_ui::TextStyle
+impl core::clone::Clone for achart_ui::Picture
+pub fn achart_ui::Picture::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::Picture
+impl core::cmp::PartialEq for achart_ui::Picture
+pub fn achart_ui::Picture::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_ui::Picture
+pub fn achart_ui::Picture::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::Picture
+impl core::marker::StructuralPartialEq for achart_ui::Picture
+impl core::marker::Forget for achart_ui::Picture
+impl core::marker::Freeze for achart_ui::Picture
+impl core::marker::Move for achart_ui::Picture
+impl core::marker::Send for achart_ui::Picture
+impl core::marker::Sync for achart_ui::Picture
+impl core::marker::Unpin for achart_ui::Picture
+impl core::marker::UnsafeUnpin for achart_ui::Picture
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Picture
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::Picture
 pub struct achart_ui::Popover
 pub achart_ui::Popover::commands: alloc::vec::Vec<achart_draw::Command>
 pub achart_ui::Popover::rect: achart_draw::Rect

@@ -597,6 +597,7 @@ fn button_widgets(buttons: &[ButtonSpec<'_>]) -> Vec<Tree> {
             Widget::Button(achart_ui::Button {
                 key: key_of(id),
                 label: label.to_owned().into(),
+                icon: achart_ui::ButtonIcon::None,
                 kind,
                 on_press: Some(id),
             })

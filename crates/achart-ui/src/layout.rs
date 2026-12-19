@@ -21,8 +21,8 @@ use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
 use crate::widget::{
-    Axis, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger, NumberField,
-    Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
+    Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
+    NumberField, Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
@@ -59,6 +59,8 @@ pub(crate) struct Laid<'w, M> {
 pub(crate) enum Part {
     /// Nothing more.
     None,
+    /// A divider standing upright between the groups of a row.
+    Upright,
     /// A text's or a checkbox label's lines, each with its width, and the font's ascent and
     /// line height.
     Lines {
@@ -205,18 +207,33 @@ impl<'a> Ctx<'a> {
         self.line
     }
 
-    /// How tall a control is: a line and the padding above and below it.
-    pub(crate) fn control_height(&self) -> f32 {
+    /// A line and the padding above and below it: the height of a list's, a table's, a menu's
+    /// and a dropdown popover's rows, and the least a control may be.
+    pub(crate) fn line_box(&self) -> f32 {
         self.line + 2.0 * self.pad_y()
     }
 
+    /// How tall a control is: `size.control`, or [`line_box`](Self::line_box) when its text
+    /// needs more, as with a large text scale and a dense theme.
+    pub(crate) fn control_height(&self) -> f32 {
+        self.length(LengthToken::ControlHeight).max(self.line_box())
+    }
+
+    /// The side of the square an icon is drawn in: `size.icon` when finite and positive, or a
+    /// line of text.
+    pub(crate) fn icon_side(&self) -> f32 {
+        Some(self.length(LengthToken::IconSize))
+            .filter(|pixels| pixels.is_finite() && *pixels > 0.0)
+            .unwrap_or(self.line)
+    }
+
     /// How tall a [`List`] row is: the resolved [`Roles::row_height`](crate::Roles::row_height)
-    /// token when finite and positive, or [`control_height`](Self::control_height).
+    /// token when finite and positive, or [`line_box`](Self::line_box).
     pub(crate) fn row_height(&self) -> f32 {
         self.row_height
             .map(|token| self.length(token))
             .filter(|pixels| pixels.is_finite() && *pixels > 0.0)
-            .unwrap_or_else(|| self.control_height())
+            .unwrap_or_else(|| self.line_box())
     }
 
     /// The side of a checkbox's box, a swatch's square, and the height of a switch.
@@ -352,6 +369,7 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
             }
         },
         Widget::Text(_)
+        | Widget::Icon(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::TextField(_)
@@ -402,7 +420,14 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     let label = |content: &str| ctx.measure(content, TextStyle::Body).advance;
     match widget {
         Widget::Text(text) => ctx.measure(&text.content, text.style).advance,
-        Widget::Button(button) => label(&button.label) + 2.0 * pad,
+        Widget::Icon(_) => ctx.icon_side(),
+        Widget::Button(button) => match button.icon {
+            ButtonIcon::None => label(&button.label) + 2.0 * pad,
+            ButtonIcon::Before(_) => {
+                ctx.icon_side() + ctx.space(Gap::Small) + label(&button.label) + 2.0 * pad
+            }
+            ButtonIcon::Only(_) => ctx.control_height(),
+        },
         Widget::Checkbox(checkbox) => {
             ctx.mark_width(checkbox.look) + ctx.space(Gap::Small) + label(&checkbox.label)
         }
@@ -444,9 +469,9 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             widest + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
         }
         Widget::Swatch(swatch) => ctx.mark_side() + ctx.space(Gap::Small) + label(&swatch.label),
-        Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill | Widget::Divider => {
-            0.0
-        }
+        // A line wide in a row; a column gives every widget its whole width anyway.
+        Widget::Divider => ctx.length(LengthToken::ThinLineWidth).max(0.0),
+        Widget::Scroll(_) | Widget::Stack(_) | Widget::Grid(_) | Widget::Fill => 0.0,
     }
 }
 
@@ -540,6 +565,7 @@ impl Placer<'_, '_> {
         let label = |content: &str| Part::Label(ctx.measure(content, TextStyle::Body).advance);
         match widget {
             Widget::Text(text) => self.text(widget, text, slot),
+            Widget::Icon(_) => leaf(ctx.icon_side(), Part::None),
             Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
@@ -600,7 +626,13 @@ impl Placer<'_, '_> {
         let indent = self.ctx.mark_width(checkbox.look) + self.ctx.space(Gap::Small);
         let metrics = self.ctx.measure(&checkbox.label, TextStyle::Body);
         let lines = wrap(&checkbox.label, &metrics, slot.width - indent);
-        let height = float(lines.len()) * metrics.height();
+        let label = float(lines.len()) * metrics.height();
+        // A switch is a control, so it is `size.control` tall and lines up with the fields
+        // beside it. It has no padding of its own, so its label alone sets the least height.
+        let height = match checkbox.look {
+            CheckLook::Box => label,
+            CheckLook::Switch => label.max(self.ctx.length(LengthToken::ControlHeight)),
+        };
         let part = Part::Lines {
             lines,
             ascent: metrics.ascent,
@@ -703,7 +735,7 @@ impl Placer<'_, '_> {
         let header_height = if widths.is_empty() {
             0.0
         } else {
-            self.ctx.control_height()
+            self.ctx.line_box()
         };
         let row = self.ctx.row_height();
         let body_height = row * float(table.shown);
@@ -857,7 +889,22 @@ impl Placer<'_, '_> {
             x += width + gap;
         }
         let height = centre(&mut placed, slot.y);
+        self.stand_dividers(&mut placed, slot.y, height);
         (placed, height)
+    }
+
+    /// Stands each divider of a row upright, as tall as the row less `space.small` above and
+    /// below, so the groups it parts read as separate.
+    fn stand_dividers<M>(&self, placed: &mut [Laid<'_, M>], top: f32, height: f32) {
+        let inset = self.ctx.space(Gap::Small);
+        let dividers = placed
+            .iter_mut()
+            .filter(|laid| matches!(laid.widget, Widget::Divider));
+        for divider in dividers {
+            divider.rect.y = top + inset;
+            divider.rect.height = (height - 2.0 * inset).max(0.0);
+            divider.part = Part::Upright;
+        }
     }
 
     fn grid<'w, M>(
@@ -959,6 +1006,7 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
             MenuTrigger::Context(child) => grows(child),
         },
         Widget::Text(_)
+        | Widget::Icon(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::NumberField(_)
@@ -980,7 +1028,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
             MenuTrigger::Button { .. } => false,
             MenuTrigger::Context(child) => wraps(child),
         },
-        Widget::Button(_)
+        Widget::Icon(_)
+        | Widget::Button(_)
         | Widget::TextField(_)
         | Widget::NumberField(_)
         | Widget::Segmented(_)

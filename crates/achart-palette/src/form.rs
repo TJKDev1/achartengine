@@ -21,8 +21,8 @@ use achart_core::{Setting, Settings};
 use achart_draw::Paint;
 use achart_draw::theme::ColorToken;
 use achart_ui::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler, Key,
-    NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
+    Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid,
+    Handler, Key, NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
 };
 
 use crate::query::FieldScope;
@@ -357,6 +357,7 @@ fn form_header<M: Clone + 'static>(form: &FormState, wrap: fn(FormMessage) -> M)
             Widget::Button(Button {
                 key: FORM_BACK,
                 label: Cow::Borrowed("Back"),
+                icon: ButtonIcon::None,
                 kind: ButtonKind::Quiet,
                 on_press: Some(wrap(FormMessage::Back)),
             }),
@@ -374,6 +375,7 @@ fn form_footer<M: Clone + 'static>(form: &FormState, wrap: fn(FormMessage) -> M)
             Widget::Button(Button {
                 key: FORM_SUBMIT,
                 label: Cow::Borrowed(form.submit_label()),
+                icon: ButtonIcon::None,
                 kind: ButtonKind::Primary,
                 on_press: Some(wrap(FormMessage::Confirm)),
             }),

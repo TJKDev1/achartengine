@@ -177,6 +177,7 @@ fn roles_restyle_text_controls_and_number_field_signs() {
             Widget::Button(Button {
                 key: Key(1),
                 label: "Quiet".into(),
+                icon: crate::ButtonIcon::None,
                 kind: ButtonKind::Quiet,
                 on_press: Some(Message::Pressed(1)),
             }),

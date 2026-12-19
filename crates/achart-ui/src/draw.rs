@@ -21,8 +21,9 @@ use crate::layout::{
 };
 use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
-    Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu, MenuAction,
-    MenuItem, MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
+    Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu,
+    MenuAction, MenuItem, MenuTrigger, NumberField, Picture, Swatch, Table, Text, TextField,
+    TextStyle, Widget,
 };
 
 #[cfg(feature = "row-parts")]
@@ -130,7 +131,7 @@ fn dropdown_popover<M>(
         return None;
     }
     let rect = popover_rect(ctx, dropdown.rect, choices.options.len(), room);
-    let row = ctx.control_height();
+    let row = ctx.line_box();
     let mut out = vec![
         fill(Paint::Surface(0), rect),
         outline(ColorToken::Border, LengthToken::ThinLineWidth, rect),
@@ -214,7 +215,7 @@ fn menu_popover<M>(
 /// The height of one entry in a menu popover.
 pub(crate) fn menu_item_height<M>(ctx: Ctx<'_>, item: &MenuItem<'_, M>) -> f32 {
     match item {
-        MenuItem::Action(_) => ctx.control_height(),
+        MenuItem::Action(_) => ctx.line_box(),
         MenuItem::Separator => menu_separator_height(ctx),
     }
 }
@@ -315,7 +316,7 @@ fn finite_non_neg(value: f32) -> f32 {
 /// Where a dropdown at `field` shows `count` options: below it, or above it when they don't
 /// fit below in `room` and do fit above.
 pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, room: Rect) -> Rect {
-    let total = ctx.control_height() * float(count);
+    let total = ctx.line_box() * float(count);
     let below = field.y + field.height;
     let fits_above = field.y - total >= room.y;
     let y = if below + total > room.y + room.height && fits_above {
@@ -360,6 +361,7 @@ impl Painter<'_, '_> {
         let rect = laid.rect;
         match laid.widget {
             Widget::Text(text) => self.text_part(text, rect, &laid.part),
+            Widget::Icon(picture) => self.picture(*picture, rect),
             Widget::Button(button) => {
                 if let Part::Label(label) = laid.part {
                     self.button(button, rect, label);
@@ -398,14 +400,40 @@ impl Painter<'_, '_> {
                     self.scroll(laid, offset, content);
                 }
             }
-            Widget::Divider => {
-                let y = rect.y + rect.height / 2.0;
-                let line = [Point::new(rect.x, y), Point::new(rect.x + rect.width, y)];
-                self.push(segments(ColorToken::Divider, vec![line]));
-            }
+            Widget::Divider => self.divider(rect, &laid.part),
             Widget::Stack(_) | Widget::Grid(_) => self.children(&laid.children),
             Widget::Fill => {}
         }
+    }
+
+    /// A line across the middle of `rect`, or down it when the divider stands in a row.
+    fn divider(&mut self, rect: Rect, part: &Part) {
+        let line = if matches!(part, Part::Upright) {
+            let x = rect.x + rect.width / 2.0;
+            [Point::new(x, rect.y), Point::new(x, rect.y + rect.height)]
+        } else {
+            let y = rect.y + rect.height / 2.0;
+            [Point::new(rect.x, y), Point::new(rect.x + rect.width, y)]
+        };
+        self.push(segments(ColorToken::Divider, vec![line]));
+    }
+
+    /// An icon widget, at the left of `rect` and centred down it.
+    fn picture(&mut self, picture: Picture, rect: Rect) {
+        let color = self.style_color(picture.style);
+        self.icon(picture.icon, rect, 0.0, color);
+    }
+
+    /// `icon` `size.icon` square, `indent` from the left of `rect` and centred down it.
+    fn icon(&mut self, icon: Icon, rect: Rect, indent: f32, color: ColorToken) {
+        let side = self.ctx.icon_side();
+        let square = Rect {
+            x: rect.x + indent,
+            y: rect.y + (rect.height - side) / 2.0,
+            width: side,
+            height: side,
+        };
+        self.out.extend(icon.commands(square, color));
     }
 
     fn text_part(&mut self, text: &Text<'_>, rect: Rect, part: &Part) {
@@ -433,11 +461,7 @@ impl Painter<'_, '_> {
         lines: &[(String, f32)],
         (ascent, line): (f32, f32),
     ) {
-        let color = match text.style {
-            TextStyle::Body | TextStyle::Heading => self.look.roles.text,
-            TextStyle::Muted => ColorToken::TextMuted,
-            TextStyle::Warning => ColorToken::DownText,
-        };
+        let color = self.style_color(text.style);
         let (size, weight) = text_look(text.style);
         let mut top = rect.y;
         for (content, _) in lines {
@@ -462,8 +486,29 @@ impl Painter<'_, '_> {
         let enabled = button.on_press.is_some();
         let hovered = enabled && self.look.hovered(button.key).is_some();
         let text = self.button_chrome(button.kind, enabled, hovered, rect);
-        let indent = ((rect.width - advance) / 2.0).max(0.0);
-        self.label(&button.label, rect, indent, (text, WeightToken::Text));
+        let side = self.ctx.icon_side();
+        match button.icon {
+            ButtonIcon::None => {
+                let indent = ((rect.width - advance) / 2.0).max(0.0);
+                self.label(&button.label, rect, indent, (text, WeightToken::Text));
+            }
+            ButtonIcon::Before(icon) => {
+                let gap = self.ctx.space(Gap::Small);
+                let indent = ((rect.width - side - gap - advance) / 2.0).max(0.0);
+                self.icon(icon, rect, indent, text);
+                let after = indent + side + gap;
+                self.label(&button.label, rect, after, (text, WeightToken::Text));
+            }
+            ButtonIcon::Only(icon) => {
+                // A toolbar's quiet icons stay muted until the pointer is over one.
+                let color = if button.kind == ButtonKind::Quiet && enabled && !hovered {
+                    ColorToken::TextMuted
+                } else {
+                    text
+                };
+                self.icon(icon, rect, (rect.width - side) / 2.0, color);
+            }
+        }
         self.ring(button.key, rect);
     }
 
@@ -525,7 +570,11 @@ impl Painter<'_, '_> {
             return;
         };
         let enabled = checkbox.on_toggle.is_some();
-        // The mark is a line tall, beside the label's first line.
+        // A switch is taller than its label, so the mark and the label sit in its middle.
+        let rect = Rect {
+            y: rect.y + ((rect.height - float(lines.len()) * line) / 2.0).max(0.0),
+            ..rect
+        };
         let mark = Rect {
             width: self.ctx.mark_width(checkbox.look),
             height: self.ctx.line_height(),
@@ -1373,6 +1422,15 @@ impl Painter<'_, '_> {
             height: rect.height + 2.0 * width,
         };
         self.push(outline(ColorToken::Focus, LengthToken::FocusWidth, around));
+    }
+
+    /// The colour of text, or an icon, in `style`.
+    fn style_color(&self, style: TextStyle) -> ColorToken {
+        match style {
+            TextStyle::Body | TextStyle::Heading => self.look.roles.text,
+            TextStyle::Muted => ColorToken::TextMuted,
+            TextStyle::Warning => ColorToken::DownText,
+        }
     }
 
     fn text_color(&self, enabled: bool) -> ColorToken {

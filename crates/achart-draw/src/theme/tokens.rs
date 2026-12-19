@@ -392,6 +392,8 @@ pub enum LengthToken {
     SelectedOptionUnderlineWidth,
     /// The line under a heading, 0 pixels in the base, so none is drawn.
     HeadingRuleWidth,
+    /// The lines of icons, 1.5 pixels.
+    IconLineWidth,
     /// The smallest text, such as axis labels, 10 pixels.
     TextXs,
     /// Small text, 11 pixels.
@@ -402,6 +404,11 @@ pub enum LengthToken {
     TextLg,
     /// Headings, 16 pixels.
     TextXl,
+    /// The side of the square an icon is drawn in, 16 pixels.
+    IconSize,
+    /// The height of buttons, text fields, dropdowns, switches and segmented controls, 28 pixels.
+    /// A control whose text needs more takes more.
+    ControlHeight,
     /// The gap between parts of one control, 4 pixels.
     SmallSpace,
     /// The gap between controls, 8 pixels.
@@ -426,7 +433,7 @@ pub enum LengthToken {
 
 impl LengthToken {
     /// Every length token, in the order theme files list them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::LineWidth,
         Self::ThinLineWidth,
         Self::FocusWidth,
@@ -434,11 +441,14 @@ impl LengthToken {
         Self::SelectedRowMarkWidth,
         Self::SelectedOptionUnderlineWidth,
         Self::HeadingRuleWidth,
+        Self::IconLineWidth,
         Self::TextXs,
         Self::TextSm,
         Self::TextMd,
         Self::TextLg,
         Self::TextXl,
+        Self::IconSize,
+        Self::ControlHeight,
         Self::SmallSpace,
         Self::MediumSpace,
         Self::LargeSpace,
@@ -461,11 +471,14 @@ impl LengthToken {
             Self::SelectedRowMarkWidth => "width.selected-row-mark",
             Self::SelectedOptionUnderlineWidth => "width.selected-option-underline",
             Self::HeadingRuleWidth => "width.heading-rule",
+            Self::IconLineWidth => "width.icon",
             Self::TextXs => "size.text-xs",
             Self::TextSm => "size.text-sm",
             Self::TextMd => "size.text-md",
             Self::TextLg => "size.text-lg",
             Self::TextXl => "size.text-xl",
+            Self::IconSize => "size.icon",
+            Self::ControlHeight => "size.control",
             Self::SmallSpace => "space.small",
             Self::MediumSpace => "space.medium",
             Self::LargeSpace => "space.large",

@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::PlanStep;
 use achart_ui::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Icon, Key, List,
-    RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
+    Axis, Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Icon, Key,
+    List, RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
 };
 
 use crate::form::{FormMessage, form_tree};
@@ -290,6 +290,7 @@ fn search_header(palette: &PaletteState) -> Widget<'_, UiMessage> {
         row.push(Widget::Button(Button {
             key: CLEAR_SCOPE,
             label: Cow::Owned(badge),
+            icon: ButtonIcon::None,
             kind: ButtonKind::Secondary,
             on_press: Some(UiMessage::ClearScope),
         }));
@@ -329,6 +330,7 @@ fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a
                 Widget::Button(Button {
                     key,
                     label: Cow::Borrowed("Turn off"),
+                    icon: ButtonIcon::None,
                     kind: ButtonKind::Quiet,
                     on_press: Some(UiMessage::DisableSearchAsYouType(plugin_id.clone())),
                 }),
@@ -497,6 +499,7 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
             Widget::Button(Button {
                 key: ASK_BACK,
                 label: Cow::Borrowed("Back"),
+                icon: ButtonIcon::None,
                 kind: ButtonKind::Quiet,
                 on_press: Some(UiMessage::AskBack),
             }),
@@ -559,6 +562,7 @@ fn append_plan_widgets<'a>(plan: &'a CheckedPlan, out: &mut Vec<Widget<'a, UiMes
         out.push(Widget::Button(Button {
             key: ASK_RUN_PLAN,
             label: Cow::Owned(label),
+            icon: ButtonIcon::None,
             kind: ButtonKind::Primary,
             on_press: Some(UiMessage::RunPlan),
         }));
@@ -590,6 +594,7 @@ fn plan_step_row(step: &CheckedStep) -> Widget<'_, UiMessage> {
         row.push(Widget::Button(Button {
             key: Key::named("palette.plan.edit").child(u64::from(step_id)),
             label: Cow::Borrowed("Edit"),
+            icon: ButtonIcon::None,
             kind: ButtonKind::Quiet,
             on_press: Some(UiMessage::EditPlanAddStep(step_id)),
         }));

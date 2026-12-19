@@ -1409,11 +1409,11 @@ fn exact_height_and_button_width_fit_and_one_pixel_less_is_too_small() {
     let margin = theme.length(LengthToken::LargeSpace);
     let mut dialogs = Dialogs::new();
     dialogs.message("Hi").expect("queued");
-    // With Halves: card height is 12 (text) + 8 (gap) + 20 (OK) + 32 (padding) = 72 px.
-    // Needed window height is 72 + 2 * 16 = 104 px.
-    let fit_height = dialogs.draw(&theme, LogicalSize::new(400, 104), &Halves);
+    // With Halves: card height is 12 (text) + 8 (gap) + 28 (OK) + 32 (padding) = 80 px.
+    // Needed window height is 80 + 2 * 16 = 112 px.
+    let fit_height = dialogs.draw(&theme, LogicalSize::new(400, 112), &Halves);
     assert_eq!(controls(&fit_height), [OK_BUTTON], "exact height fits");
-    let too_short = dialogs.draw(&theme, LogicalSize::new(400, 103), &Halves);
+    let too_short = dialogs.draw(&theme, LogicalSize::new(400, 111), &Halves);
     assert!(too_short.controls.is_empty(), "a pixel shorter overflows");
 
     // Wide buttons stack to fit a medium-narrow window, and overflow when even one won't fit.

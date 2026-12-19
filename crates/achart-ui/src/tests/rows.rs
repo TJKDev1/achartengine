@@ -62,8 +62,8 @@ fn a_row_with_every_part_draws_on_the_grid() {
 clip 0,0 300x160 by 0,0
   fill SelectedRow 0,0 300x20
   fill SelectedRowMark 0,0 2x20
-  line TextMuted/ThinLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
-  line TextMuted/ThinLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  line TextMuted/IconLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
+  line TextMuted/IconLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
   line TextMuted/ThinLineWidth 284.5,7 287.5,10 284.5,13
   outline Divider/ThinLineWidth 206.5,4 13x12
   text \"⌥\" 210.5,12.5 10px TextMuted/Text

@@ -791,21 +791,21 @@ fn lays_out_by_the_lengths(theme: &Theme) {
         // The detail, in line with the label.
         text("TextMuted", "48.0", "65.0", "Under it"),
         // A gap, then a row of buttons in the column.
-        "stroke Token(Border) 32.0 76.0 28.0 20.0".to_owned(),
-        text("Text", "40.0", "89.0", "Go"),
-        "stroke Token(Border) 68.0 76.0 28.0 20.0".to_owned(),
-        text("Text", "76.0", "89.0", "Re"),
-        text("DownText", "32.0", "105.0", "After"),
+        "stroke Token(Border) 32.0 76.0 28.0 28.0".to_owned(),
+        text("Text", "40.0", "93.0", "Go"),
+        "stroke Token(Border) 68.0 76.0 28.0 28.0".to_owned(),
+        text("Text", "76.0", "93.0", "Re"),
+        text("DownText", "32.0", "113.0", "After"),
         // The footer's buttons, right-aligned.
-        "stroke Token(Border) 298.0 248.0 28.0 20.0".to_owned(),
-        text("Text", "306.0", "261.0", "No"),
-        "fill Token(Accent) 334.0 248.0 34.0 20.0".to_owned(),
-        text("OnAccent", "342.0", "261.0", "Yes"),
+        "stroke Token(Border) 298.0 240.0 28.0 28.0".to_owned(),
+        text("Text", "306.0", "257.0", "No"),
+        "fill Token(Accent) 334.0 240.0 34.0 28.0".to_owned(),
+        text("OnAccent", "342.0", "257.0", "Yes"),
         "control Control(ControlId(5)) 32.0 32.0 278.0 24.0".to_owned(),
-        "control Control(ControlId(6)) 32.0 76.0 28.0 20.0".to_owned(),
-        "control Control(ControlId(7)) 68.0 76.0 28.0 20.0".to_owned(),
-        "control Control(ControlId(1)) 298.0 248.0 28.0 20.0".to_owned(),
-        "control Control(ControlId(2)) 334.0 248.0 34.0 20.0".to_owned(),
+        "control Control(ControlId(6)) 32.0 76.0 28.0 28.0".to_owned(),
+        "control Control(ControlId(7)) 68.0 76.0 28.0 28.0".to_owned(),
+        "control Control(ControlId(1)) 298.0 240.0 28.0 28.0".to_owned(),
+        "control Control(ControlId(2)) 334.0 240.0 34.0 28.0".to_owned(),
     ];
     assert_eq!(layout(&screen), expected);
     assert!(screen.max_scroll.abs() < f32::EPSILON, "it fits");
@@ -816,9 +816,9 @@ fn the_column_ends_a_padding_above_the_footer() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
     // In a window 300 px tall the panel runs from 16 to 284, its column from 32, and its
-    // buttons, 20 px tall, from 248, a padding of 16 above the bottom.
+    // buttons, 28 px tall, from 240, a padding of 16 above the bottom.
     let mut panel = Panel::new(&theme, &Halves, size(400, 300), 0.0, None);
-    assert!((column_of(&mut panel, &close) - 200.0).abs() < 1e-4);
+    assert!((column_of(&mut panel, &close) - 192.0).abs() < 1e-4);
     // Buttons that start where the column would leave it no room, and a window a pixel
     // shorter, whose buttons start above it.
     let only_buttons = |height| {
@@ -827,23 +827,26 @@ fn the_column_ends_a_padding_above_the_footer() {
             .controls
             .len()
     };
-    assert_eq!(only_buttons(84), 1, "the buttons at the column's top");
-    assert_eq!(only_buttons(83), 0, "the buttons above it");
+    assert_eq!(only_buttons(92), 1, "the buttons at the column's top");
+    assert_eq!(only_buttons(91), 0, "the buttons above it");
 }
 
 #[test]
 fn the_note_sits_beside_the_buttons_or_above_them() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    // The note is 23 characters, 138 px, and the button 46 px with 8 px before it.
+    // The note is 23 characters, 138 px, and the button 46 px with 8 px before it. The note
+    // stays beside the button while its lines are no taller than the button's 28 px: on two
+    // lines, "More below:" and "scroll down", 66 px each.
     let footer = |column: u32| {
         let mut panel = Panel::new(&theme, &Halves, size(column + 64, 400), 0.0, None);
         panel.footer(&close).height
     };
-    assert!((footer(192) - 20.0).abs() < 1e-4, "beside, on one line");
+    assert!((footer(192) - 28.0).abs() < 1e-4, "beside, on one line");
+    assert!((footer(120) - 28.0).abs() < 1e-4, "beside, on two lines");
     assert!(
-        (footer(191) - (12.0 + 4.0 + 20.0)).abs() < 1e-4,
-        "a pixel narrower, a line above"
+        (footer(119) - (24.0 + 4.0 + 28.0)).abs() < 1e-4,
+        "a pixel narrower, two lines above"
     );
 }
 
@@ -1064,15 +1067,15 @@ fn trust_mark_handles_standalone_panel_and_narrow_or_short_windows() {
 
     // Short window where the pinned header fits with exact padding above the footer, and one
     // pixel shorter where it doesn't.
-    // With Halves: margins 32 + padding 32 + badge 18 + footer gap 16 + button 20 = 118 px.
-    let mut exact_header = Panel::new(&theme, &Halves, size(400, 118), 0.0, Some(&mark));
+    // With Halves: margins 32 + padding 32 + badge 18 + footer gap 16 + button 28 = 126 px.
+    let mut exact_header = Panel::new(&theme, &Halves, size(400, 126), 0.0, Some(&mark));
     exact_header.heading("Heading");
     assert_eq!(
         exact_header.finish(&close).controls.len(),
         1,
         "header fitting exactly above footer keeps its button"
     );
-    let mut short = Panel::new(&theme, &Halves, size(400, 117), 0.0, Some(&mark));
+    let mut short = Panel::new(&theme, &Halves, size(400, 125), 0.0, Some(&mark));
     short.heading("Heading");
     assert!(
         asks_for_a_larger_window(&short.finish(&close)),

@@ -115,6 +115,7 @@ const fn base_pixels(token: LengthToken) -> f32 {
     match token {
         LengthToken::SelectedOptionUnderlineWidth | LengthToken::HeadingRuleWidth => 0.0,
         LengthToken::ThinLineWidth => 1.0,
+        LengthToken::IconLineWidth => 1.5,
         LengthToken::LineWidth
         | LengthToken::FocusWidth
         | LengthToken::DrawingWidth
@@ -126,8 +127,9 @@ const fn base_pixels(token: LengthToken) -> f32 {
         LengthToken::TextSm => 11.0,
         LengthToken::TextMd => 12.0,
         LengthToken::TextLg => 14.0,
-        LengthToken::TextXl | LengthToken::LargeSpace => 16.0,
+        LengthToken::TextXl | LengthToken::LargeSpace | LengthToken::IconSize => 16.0,
         LengthToken::PaletteRowHeight => 24.0,
+        LengthToken::ControlHeight => 28.0,
         LengthToken::PaletteWidth => 560.0,
     }
 }

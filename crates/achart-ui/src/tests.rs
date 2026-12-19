@@ -14,6 +14,7 @@ use crate::widget::{Handler, NumberField};
 use crate::{Key, Widget};
 
 mod choices;
+mod chrome;
 mod draw;
 mod edges;
 mod fields;
