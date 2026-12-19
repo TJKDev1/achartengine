@@ -75,7 +75,9 @@ impl Host {
     ///
     /// A plugin that [`begin_load`](Self::begin_load) is still compiling isn't loaded yet:
     /// unloading it cancels the load, as [`cancel_load`](Self::cancel_load) does, and returns
-    /// an empty [`Unloaded`].
+    /// an empty [`Unloaded`]. A plugin whose [reload](Self::begin_reload) is compiling is
+    /// unloaded and the reload cancelled, and the watch of its file
+    /// ([`watch_plugin_file`](Self::watch_plugin_file)) stops.
     ///
     /// # Errors
     ///
@@ -89,10 +91,17 @@ impl Host {
     pub fn unload_plugin(&mut self, id: &str) -> Result<Unloaded, UnloadError> {
         // A plugin with node and series roles may be a loaded series plugin while its node
         // load compiles; the series plugin then unloads below.
-        if self.cancel_load(id) && !self.series_kinds.contains_key(id) {
+        let only_a_pending_load = self.is_compiling(id)
+            && !self.plugins.contains_key(id)
+            && !self.series_kinds.contains_key(id);
+        if only_a_pending_load {
+            let _cancelled = self.cancel_load(id);
             return Ok(Unloaded::default());
         }
         let (has_plugin, has_series_plugin, rerouted) = self.check_unloadable(id)?;
+        // Checked first, so a refused unload leaves a compiling reload compiling.
+        let _cancelled = self.cancel_load(id);
+        self.unwatch_plugin_file(id);
 
         let nodes: Vec<NodeId> = if has_plugin {
             self.graph

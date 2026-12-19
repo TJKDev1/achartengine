@@ -72,15 +72,16 @@ declare -A allowed=(
   [achart-plugin-candles]="achart-market-series achart-sdk"
   [achart-plugin-line]="achart-sdk"
   # Test fixtures, built with the SDK: achart-sources' random walk as a plugin, one that logs
-  # as it walks, one that counts in its store, one that fetches a URL, one that holds a
-  # WebSocket open, achart-transforms' bar replay, which passes its input's columns on, two
-  # that provide and call a service, one that offers commands and follows the crosshair, a
-  # source that caches the older bars it fetches, achart-series' histogram as a series, a
-  # button that counts its clicks as a panel drawn on its canvas, and a settings form as a
-  # panel built with achart-ui.
+  # as it walks, one that counts in its store and its next build, one that fetches a URL, one
+  # that holds a WebSocket open, achart-transforms' bar replay, which passes its input's
+  # columns on, two that provide and call a service, one that offers commands and follows the
+  # crosshair, a source that caches the older bars it fetches, achart-series' histogram as a
+  # series, a button that counts its clicks as a panel drawn on its canvas, and a settings form
+  # as a panel built with achart-ui.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
+  [achart-test-plugin-counter-next]="achart-sdk"
   [achart-test-plugin-form]="achart-ui achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
@@ -151,6 +152,7 @@ declare -A forbidden=(
   [achart-test-plugin-bar-replay]="$engine_forbidden"
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
+  [achart-test-plugin-counter-next]="$engine_forbidden"
   [achart-test-plugin-form]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"

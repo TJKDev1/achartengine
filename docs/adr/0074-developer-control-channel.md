@@ -19,7 +19,9 @@
   own), [ADR 0052](0052-commands-and-shared-topics.md) (an invocation says who started it),
   [ADR 0059](0059-plugin-installs-and-grants.md) (a channel install opens a labelled prompt) and
   [ADR 0064](0064-shell-role.md) (the title bar shows a `Dev` mark while the channel is open, and
-  no shell host call acts during a command the channel runs)
+  no shell host call acts during a command the channel runs), and by the amendment for reloads,
+  [ADR 0034](0034-node-usage-and-hot-reload.md) (the desktop host keeps a plugin's id as its
+  nodes' kind across a reload, and watches the plugin's file)
 
 ## Context
 
@@ -266,7 +268,7 @@ one version, and a client that asks for another gets an error naming the host's,
 | `graph.hash` | The output hash of the given nodes, or all, at the latest step | DESIGN §7 |
 | `plugins.list` | Each plugin's id, version, roles, whether the channel linked it and from which path, state (loaded, waiting for the user, failed and why), and what it asked for and was granted | `PluginFolder`, as the plugin manager shows it |
 | `plugins.load` | Links a `.wasm` at an absolute path: installs it in `dev/plugins/` and loads it | `PluginFolder`, ADR 0059 |
-| `plugins.reload` | Installs a linked plugin again from its path, gives it a new kind and reloads its nodes as one undo step | `reload`, #261 |
+| `plugins.reload` | Installs a linked plugin again from its path and reloads it, restarting its nodes as one undo step | `Host::begin_reload`, #261 |
 | `plugins.unload` | Removes a linked plugin's nodes as one undo step, unloads it and removes its install from `dev/plugins/` | #518, `Bus::dependents` |
 | `logs.read` | Log lines by plugin or node, each with the step that wrote it; refused for a sensitive plugin the channel didn't link | `Logs`, #263 |
 | `usage.read` | Fuel and time per node per step | `Meter` |
@@ -550,6 +552,57 @@ the reload on the same machinery: it begins a compile of the new module for a lo
 the old module running while the worker compiles, and swaps the nodes (ADR 0034) when the new
 module arrives. A module that doesn't compile then leaves the old one running, and its error
 reaches the app as a load's does.
+
+## Amendment: reloading a plugin and watching its file (#261)
+
+`Host::begin_reload(plugin, wasm, approval)` reloads a loaded plugin from a new build of its
+module, for `plugins.reload`, an upgrade while the app runs (#364) and the file watch below.
+
+**On the loop, before the compile.** It reads the module's sections as `begin_load` does and
+refuses, with the old module running on: a plugin that isn't loaded (`UnknownPlugin`), one
+whose load or reload is compiling (`Compiling`), and, as `DesktopError::Reload`, a module whose
+manifest names another plugin, whose nodes take another role, whose settings schema has another
+settings version, or that asks for a permission the approval doesn't cover. The approval is the
+`Approval` the app keeps for the plugin, and the last check is ADR 0059's: the module asks for
+more when `Approval::newly_asked` isn't empty. The app then shows the permission prompt and
+begins the reload again with the approval the user gives, so a reload never widens grants
+without the user, and a permission they declined doesn't make them answer again. A settings
+version change needs the open workspace migrated outside the undo history (ADR 0062), which is
+#331's; until then the app loads such a build at the next start.
+
+**When the module arrives.** `finish_loads` swaps it in where `begin_load`'s modules are
+installed: the plugin's commands and services on the bus become the new module's, and the host
+restarts what runs the plugin with `set_approval`'s machinery (ADR 0079). The plugin's nodes
+start again from their descriptions in one undo step labelled `Reload` and the plugin's name,
+roots first, and a node that doesn't start on the new module is removed in that step. Its open
+catalog starts again with the settings it opened with. If the plugin is the app's shell, the
+host saves the shell's state and starts it again with it; a running shell whose new instance
+doesn't start keeps its old one. `PluginLoaded::result` is `Ok(Some(Reloaded))` with what started again,
+or the compile's error with the old module still running. `unload_plugin` cancels a reload that
+is compiling and unloads the plugin; an unload it refuses leaves the reload compiling.
+
+**The kind stays the plugin's id.** ADR 0034 makes a module version its own kind, so a replay
+and an undo build the module each step ran. The desktop host names a plugin's nodes, catalog,
+settings sections, grants and workspace entries by the plugin's id, and keeps one module per
+plugin, so a versioned kind would need a second name for every one of them. A reload therefore
+restarts the nodes from the same descriptions, as ADR 0034's `Graph::restart` option allows: an
+undo or a replay across a reload builds the nodes on the module loaded then. For a plugin
+author iterating on a build that is the module they want to see; a replay that must match a
+recorded run is made with the module it recorded.
+
+**Watching the file.** `Host::watch_plugin_file(plugin, path, approval)` starts a thread that
+reads the file's length and modification time every 200 ms (`WATCH_INTERVAL`). When they have
+changed and then held for one interval, it reads the file and sends it to the loop, and
+`finish_loads` begins the reload with the watch's approval; a refusal reaches
+`App::plugin_loaded` as the reload's result. A build that writes the file in parts within an
+interval of each other therefore reloads once, between one and two intervals after it ends, and
+a build that arrives while the previous one compiles takes its place. Polling is one `metadata`
+call per watched file every 200 ms and needs no new dependency; the platforms' file events would
+each need code of their own or a watcher crate. `unwatch_plugin_file` and `unload_plugin` stop
+the watch. A file past `MAX_PLUGIN_BYTES` isn't read.
+
+A series plugin is loaded apart from these, and `begin_reload` doesn't reach its series kind
+yet (#644).
 
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

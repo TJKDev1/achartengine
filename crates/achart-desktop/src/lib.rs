@@ -104,8 +104,8 @@ pub use host::{
     AddToChart, AddToChartError, AddedToChart, CatalogFailed, CatalogRestart, ChartReset,
     CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, LayerTarget,
     MEMORY_BYTES, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaneChoice, PluginForm,
-    PluginLoaded, PreferencesUndoError, Regranted, StackError, Subject, TargetScope, UnloadError,
-    Unloaded, Variant, YourDefaults, decode_settings,
+    PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded, StackError, Subject,
+    TargetScope, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -195,6 +195,8 @@ pub enum DesktopError {
     Compiling(String),
     /// No plugin with this id is loaded.
     UnknownPlugin(String),
+    /// A new build of a loaded plugin's module can't replace the one it runs (#261).
+    Reload(ReloadRefused),
     /// Nodes failed in a step, in the order they ran.
     Step(Vec<RunError>),
     /// A chart couldn't act on input or draw.
@@ -239,6 +241,7 @@ impl fmt::Display for DesktopError {
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
             Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
+            Self::Reload(refused) => write!(f, "can't reload the plugin: {refused}"),
             Self::Step(errors) => {
                 let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
                 write!(f, "the step failed: {}", messages.join("; "))
@@ -277,6 +280,7 @@ impl std::error::Error for DesktopError {
             Self::Exit { failure, .. } => failure.source(),
             Self::Settings(error) => Some(error),
             Self::Series(error) => Some(error),
+            Self::Reload(refused) => Some(refused),
             Self::NotANode(_)
             | Self::NotAPanel(_)
             | Self::NotAShell(_)

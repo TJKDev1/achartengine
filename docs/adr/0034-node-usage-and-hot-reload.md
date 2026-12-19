@@ -1,6 +1,6 @@
 # 0034: What each node used, and hot reload of a plugin
 
-- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a reload that changes a plugin's settings version stays out of the undo history) and #263 (`LogLine::step` carries the step's time, or `None` outside a step)
+- Status: accepted, amended by [ADR 0062](0062-layered-settings-presets-and-sharing.md) (a reload that changes a plugin's settings version stays out of the undo history), #263 (`LogLine::step` carries the step's time, or `None` outside a step) and #261 (the desktop host watches a plugin's file, and its reload keeps the kind)
 - Date: 2026-12-09
 - Issue: #129
 
@@ -85,7 +85,9 @@ the replay problem of option 2.
   that reloads often holds each module version it ran until it drops the journal and history.
 - Kind names are the app's: the engine compares them as strings and never parses them.
 - Watching a plugin's files and rebuilding it is the app's work; the engine only replaces the
-  nodes.
+  nodes. (Amended by #261.) The desktop host watches a plugin's `.wasm` file and reloads it
+  for the apps on it, and keeps the plugin's id as its nodes' kind: see ADR 0074's amendment
+  for reloads.
 
 ## Deferred
 

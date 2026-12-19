@@ -248,6 +248,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         | DesktopError::AlreadyLoaded(_)
         | DesktopError::Compiling(_)
         | DesktopError::UnknownPlugin(_)
+        | DesktopError::Reload(_)
         | DesktopError::Step(_)
         | DesktopError::Chart(_)
         | DesktopError::Renderer(_)

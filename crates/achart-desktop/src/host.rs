@@ -21,10 +21,12 @@ pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
+pub use reload::{ReloadRefused, Reloaded};
 pub use series::decode_settings;
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{UnloadError, Unloaded};
+pub use watch::WATCH_INTERVAL;
 
 use crate::DesktopError;
 use crate::dev_channel::Inbox;
@@ -625,10 +627,12 @@ mod dev_channel;
 pub(crate) mod factory;
 pub(crate) mod loading;
 mod panel;
+mod reload;
 mod series;
 mod settings_stack;
 mod shell;
 mod unload;
+mod watch;
 
 #[cfg(test)]
 pub(crate) mod tests;
