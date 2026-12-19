@@ -1443,8 +1443,10 @@ fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
     Ok(Some(bytes))
 }
 
+mod defaults;
 mod entry;
 
+pub use defaults::{DefaultsError, PreferencesUndoError};
 pub use entry::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
 
 #[cfg(test)]

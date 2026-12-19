@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps) and #600 (an import applies only the preview lines the user keeps)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps) and #615 (an undo of an edit of your defaults restores the preferences file)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -263,6 +263,30 @@ preset in the app's settings screen updates the open workspace's copy as one edi
 replaces it causes. When a workspace opens and a copy differs from the file it came from, the
 host keeps the copy and lists the difference, and the app can offer to update it, which is an
 edit like any other.
+
+An edit of your defaults changes a file outside the workspace, which the graph's history can't
+take back, so the step carries the file's change as an app edit of the desktop host's own. Its
+bytes start with the tag `achart-desktop.preferences.1`, as the windows'
+layout edits start with theirs ([ADR 0066](0066-windows-in-workspace-json.md)), and hold each
+field the edit changed in the file, with its value before and after. The host writes the file
+after the graph's edits of the copy and the replaces they cause, in the same group, and abandons
+the group if the write fails, so either both change or neither does. A workspace that hasn't
+taken a copy of the plugin's defaults gets a step holding only the app edit, so Ctrl+Z takes back
+the edit wherever it was made. `Host::undo_with_preferences` and `redo_with_preferences` walk the
+graph, make the step's file changes and hand the app the other app edits; if the file can't be
+written they walk the graph back and report it, so the copy and the file stay together. A plain
+`Host::undo` hands the bytes to the app, which skips them as it skips any it doesn't know.
+
+The file may have changed since the step, by another window, another workspace or a hand edit,
+so a walk sets a field only while the file still holds the field's value from before the walk,
+and leaves any other value alone. The saved history
+([ADR 0045](0045-undo-history-across-reload-and-replay.md)) keeps the app edit like any other, so
+an undo after reopening the workspace restores the file too. A workspace someone sent carries the
+sender's history, so an undo in it can set the receiver's defaults: a field the receiver's file
+doesn't hold matches a step that added it. A walk therefore writes only what an edit of your
+defaults could: a plugin that is loaded, and a value that fits its field. Until the preferences
+file reaches version 2 (#329), it holds no variants, and an edit of your defaults is for every
+symbol and timeframe.
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
 placements of every other series, in the same group as the edit that removes it; so does a

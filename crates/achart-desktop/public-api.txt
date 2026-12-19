@@ -156,6 +156,26 @@ impl core::marker::Unpin for achart_desktop::Decision
 impl core::marker::UnsafeUnpin for achart_desktop::Decision
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Decision
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Decision
+pub enum achart_desktop::DefaultsError
+pub achart_desktop::DefaultsError::NotTakenBack
+pub achart_desktop::DefaultsError::NotTakenBack::error: alloc::boxed::Box<achart_desktop::PreferencesError>
+pub achart_desktop::DefaultsError::NotTakenBack::undo: alloc::boxed::Box<achart_core::graph::history::AbandonError>
+pub achart_desktop::DefaultsError::Preferences(achart_desktop::PreferencesError)
+pub achart_desktop::DefaultsError::Stack(achart_desktop::StackError)
+impl core::error::Error for achart_desktop::DefaultsError
+impl core::fmt::Debug for achart_desktop::DefaultsError
+pub fn achart_desktop::DefaultsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::DefaultsError
+pub fn achart_desktop::DefaultsError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::DefaultsError
+impl core::marker::Freeze for achart_desktop::DefaultsError
+impl core::marker::Move for achart_desktop::DefaultsError
+impl core::marker::Send for achart_desktop::DefaultsError
+impl core::marker::Sync for achart_desktop::DefaultsError
+impl core::marker::Unpin for achart_desktop::DefaultsError
+impl core::marker::UnsafeUnpin for achart_desktop::DefaultsError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DefaultsError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DefaultsError
 pub enum achart_desktop::DesktopError
 pub achart_desktop::DesktopError::AlreadyLoaded(alloc::string::String)
 pub achart_desktop::DesktopError::Chart(achart_chart::ChartError)
@@ -762,6 +782,25 @@ impl core::marker::Unpin for achart_desktop::PreferencesError
 impl core::marker::UnsafeUnpin for achart_desktop::PreferencesError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PreferencesError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PreferencesError
+pub enum achart_desktop::PreferencesUndoError
+pub achart_desktop::PreferencesUndoError::Preferences
+pub achart_desktop::PreferencesUndoError::Preferences::error: alloc::boxed::Box<achart_desktop::PreferencesError>
+pub achart_desktop::PreferencesUndoError::Preferences::put_back: core::option::Option<alloc::boxed::Box<achart_core::graph::error::UndoError>>
+pub achart_desktop::PreferencesUndoError::Walk(achart_core::graph::error::UndoError)
+impl core::error::Error for achart_desktop::PreferencesUndoError
+impl core::fmt::Debug for achart_desktop::PreferencesUndoError
+pub fn achart_desktop::PreferencesUndoError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PreferencesUndoError
+pub fn achart_desktop::PreferencesUndoError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PreferencesUndoError
+impl core::marker::Freeze for achart_desktop::PreferencesUndoError
+impl core::marker::Move for achart_desktop::PreferencesUndoError
+impl core::marker::Send for achart_desktop::PreferencesUndoError
+impl core::marker::Sync for achart_desktop::PreferencesUndoError
+impl core::marker::Unpin for achart_desktop::PreferencesUndoError
+impl core::marker::UnsafeUnpin for achart_desktop::PreferencesUndoError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PreferencesUndoError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PreferencesUndoError
 pub enum achart_desktop::PrimaryModifier
 pub achart_desktop::PrimaryModifier::Control
 pub achart_desktop::PrimaryModifier::Meta
@@ -2232,6 +2271,10 @@ pub fn achart_desktop::Host::replay(&mut self, &achart_core::journal::JournalSte
 pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> core::result::Result<(), achart_core::graph::error::RestartError>
 pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
+impl achart_desktop::Host
+pub fn achart_desktop::Host::redo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
+pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
+pub fn achart_desktop::Host::undo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
 pub fn achart_desktop::Host::unconnected(&self) -> &[achart_core::graph::saved::Unconnected]
