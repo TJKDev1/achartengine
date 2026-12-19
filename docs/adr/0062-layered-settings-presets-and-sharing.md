@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context) and #617 (resetting a chart is one undo step across the workspace and the preferences file)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -267,6 +267,24 @@ from the plugin's defaults. Before its first version 2 write, the host keeps the
 beside it as `preferences.v1.toml`: an older app refuses a version 2 file, starts from empty
 preferences and replaces the file on its next save (ADR 0056), and the copy is what the user can
 go back to.
+
+(Amended by #329.) Version 2 nests a plugin's variants as a share file of your defaults does,
+`[plugin."<id>".timeframe."<timeframe>"]`, `[plugin."<id>".symbol."<symbol>"]` and
+`[plugin."<id>".symbol."<symbol>".timeframe."<timeframe>"]`, and lists each plugin's settings
+version in one `[settings-versions]` section, `"<id>" = <version>`, since a version line in the
+plugin's own section could clash with a setting named `version`. A plugin the section doesn't
+list reads as a version 1 section does. The reader has no schemas, so it can't drop the values
+equal to the defaults itself: a version 1 section that no edit touched is written back without
+a settings version and keeps that meaning, and the first edit of it drops them and records the
+version. Opening a version 1 file writes nothing. The first save of any change, to the app's
+settings or keys as well as to your defaults, writes version 2 and keeps the copy, unless one is
+there already. A file of a newer version is refused whole and never overwritten, as ADR 0056
+refuses one now.
+
+An edit of a plugin's section migrates the whole section, variants too, to the loaded plugin's
+settings version first. A section written for a newer settings version is kept as it is and
+refused for edits, as a layer from a newer version is in the form, and an undo through the
+preferences leaves it alone. Keeping a copy of a file whose migration dropped values is #331's.
 
 A workspace keeps a copy of your defaults for each plugin it has nodes of, taken when its first
 node of that plugin is added, and a copy of each preset its nodes follow. A copy is a settings

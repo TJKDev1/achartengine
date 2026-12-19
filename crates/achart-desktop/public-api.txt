@@ -872,6 +872,9 @@ pub achart_desktop::PreferencesError::InvalidId(alloc::string::String)
 pub achart_desktop::PreferencesError::Io
 pub achart_desktop::PreferencesError::Io::error: core::io::error::Error
 pub achart_desktop::PreferencesError::Io::path: std::path::PathBuf
+pub achart_desktop::PreferencesError::NewerSettings
+pub achart_desktop::PreferencesError::NewerSettings::plugin: alloc::string::String
+pub achart_desktop::PreferencesError::NewerSettings::version: u32
 pub achart_desktop::PreferencesError::TooLarge
 pub achart_desktop::PreferencesError::TooLarge::path: std::path::PathBuf
 pub achart_desktop::PreferencesError::Version
@@ -1635,6 +1638,8 @@ pub fn achart_desktop::Variant::clone(&self) -> Self
 impl core::cmp::Eq for achart_desktop::Variant
 impl core::cmp::PartialEq for achart_desktop::Variant
 pub fn achart_desktop::Variant::eq(&self, &Self) -> bool
+impl core::convert::From<&achart_workspace::share::DefaultsVariant> for achart_desktop::Variant
+pub fn achart_desktop::Variant::from(&achart_workspace::share::DefaultsVariant) -> Self
 impl core::fmt::Debug for achart_desktop::Variant
 pub fn achart_desktop::Variant::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for achart_desktop::Variant
@@ -3461,6 +3466,7 @@ pub fn achart_desktop::Preferences::set_app(&mut self, &achart_abi::settings_sch
 pub fn achart_desktop::Preferences::set_app_value(&mut self, &achart_abi::settings_schema::SettingsSchema, &str, impl core::convert::Into<achart_core::settings::Setting>) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_keys(&mut self, achart_desktop::KeyOverrides) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::Preferences::set_plugin(&mut self, &str, &achart_abi::settings_schema::SettingsSchema, achart_core::settings::Settings) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::Preferences::your_defaults(&self, &str, &achart_abi::settings_schema::SettingsSchema) -> achart_desktop::SavedDefaults
 impl core::clone::Clone for achart_desktop::Preferences
 pub fn achart_desktop::Preferences::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::Preferences
@@ -3597,6 +3603,30 @@ impl core::marker::Unpin for achart_desktop::Routed
 impl core::marker::UnsafeUnpin for achart_desktop::Routed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Routed
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Routed
+pub struct achart_desktop::SavedDefaults
+pub achart_desktop::SavedDefaults::values: achart_core::settings::Settings
+pub achart_desktop::SavedDefaults::variants: alloc::vec::Vec<(achart_desktop::Variant, achart_core::settings::Settings)>
+pub achart_desktop::SavedDefaults::version: u32
+impl achart_desktop::SavedDefaults
+pub fn achart_desktop::SavedDefaults::as_your_defaults(&self) -> achart_desktop::YourDefaults<'_>
+impl core::clone::Clone for achart_desktop::SavedDefaults
+pub fn achart_desktop::SavedDefaults::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::SavedDefaults
+pub fn achart_desktop::SavedDefaults::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::SavedDefaults
+pub fn achart_desktop::SavedDefaults::default() -> Self
+impl core::fmt::Debug for achart_desktop::SavedDefaults
+pub fn achart_desktop::SavedDefaults::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::SavedDefaults
+impl core::marker::Forget for achart_desktop::SavedDefaults
+impl core::marker::Freeze for achart_desktop::SavedDefaults
+impl core::marker::Move for achart_desktop::SavedDefaults
+impl core::marker::Send for achart_desktop::SavedDefaults
+impl core::marker::Sync for achart_desktop::SavedDefaults
+impl core::marker::Unpin for achart_desktop::SavedDefaults
+impl core::marker::UnsafeUnpin for achart_desktop::SavedDefaults
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::SavedDefaults
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::SavedDefaults
 pub struct achart_desktop::Screen
 pub achart_desktop::Screen::commands: alloc::vec::Vec<achart_draw::Command>
 pub achart_desktop::Screen::controls: alloc::vec::Vec<achart_view::hit::HitShape>

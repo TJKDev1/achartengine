@@ -35,6 +35,7 @@ use achart_host::settings_schema::{SettingsSchema, same_setting};
 use achart_host::{
     Layer, LayerValues, MAX_LAYER_BYTES, Resolved, SettingsForm, Source, View, resolve_for,
 };
+use achart_workspace::share::DefaultsVariant;
 
 use super::factory::{Linked, keep_links, node_error};
 use super::{Host, SeriesKind};
@@ -86,6 +87,20 @@ pub enum Variant {
         /// The timeframe.
         timeframe: String,
     },
+}
+
+impl From<&DefaultsVariant> for Variant {
+    /// The variant a share file or the preferences file names (ADR 0062).
+    fn from(variant: &DefaultsVariant) -> Self {
+        match variant {
+            DefaultsVariant::Timeframe(timeframe) => Self::Timeframe(timeframe.clone()),
+            DefaultsVariant::Symbol(symbol) => Self::Symbol(symbol.clone()),
+            DefaultsVariant::Both { symbol, timeframe } => Self::Both {
+                symbol: symbol.clone(),
+                timeframe: timeframe.clone(),
+            },
+        }
+    }
 }
 
 /// A node or a series, whose settings resolve from a stack.

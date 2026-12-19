@@ -1,6 +1,9 @@
 use achart_abi::{Setting, Settings};
 
+use std::collections::BTreeMap;
+
 use super::*;
+use crate::settings::PluginSection;
 
 fn chord(text: &str) -> achart_host::Chord {
     chord_from_text(text).unwrap()
@@ -43,14 +46,30 @@ fn sample() -> Values {
             command: "redo".into(),
         }),
     );
-    let mut plugins = std::collections::BTreeMap::new();
-    plugins.insert(
-        "achart.sma".into(),
-        Settings::new()
+    let variants = BTreeMap::from([
+        (
+            DefaultsVariant::Timeframe("1h".into()),
+            Settings::new().with("period", 50_i64),
+        ),
+        (
+            DefaultsVariant::Both {
+                symbol: "BTC/USD".into(),
+                timeframe: "1h".into(),
+            },
+            Settings::new().with("period", 9_i64),
+        ),
+    ]);
+    let sma = PluginSection {
+        version: Some(3),
+        values: Settings::new()
             .with("period", 20_i64)
             .with("column", "close"),
-    );
-    plugins.insert("empty.plugin".into(), Settings::new());
+        variants,
+    };
+    let plugins = BTreeMap::from([
+        ("achart.sma".into(), sma),
+        ("empty.plugin".into(), PluginSection::default()),
+    ]);
     Values {
         app: Settings::new()
             .with("theme", "dark")
@@ -66,7 +85,7 @@ fn sample() -> Values {
     }
 }
 
-const SAMPLE: &str = r#"version = 1
+const SAMPLE: &str = r#"version = 2
 
 [app]
 big = 1e300
@@ -84,9 +103,18 @@ j = ""
 t = "app/toggle-theme"
 "primary+shift+z" = "app/redo"
 
+[settings-versions]
+"achart.sma" = 3
+
 [plugin."achart.sma"]
 column = "close"
 period = 20
+
+[plugin."achart.sma".timeframe."1h"]
+period = 50
+
+[plugin."achart.sma".symbol."BTC/USD".timeframe."1h"]
+period = 9
 
 [plugin."empty.plugin"]
 "#;
@@ -134,7 +162,7 @@ fn an_empty_file_has_no_preferences() {
 #[test]
 fn another_version_reads_nothing() {
     for (text, line) in [
-        ("version = 2\n[app]\nx = 1\n", 1),
+        ("version = 3\n[app]\nx = 1\n", 1),
         ("\n# v\nversion = 0\n", 3),
     ] {
         assert_eq!(
@@ -240,7 +268,7 @@ fn headers_take_spaces_and_comments() {
     let values = read(text);
     assert_eq!(values.app, Settings::new().with("x", 1_i64));
     assert_eq!(
-        values.plugins.get("a.b"),
+        values.plugins.get("a.b").map(|section| &section.values),
         Some(&Settings::new().with("y", 2_i64))
     );
 }
@@ -351,4 +379,125 @@ fn names_of_letters_digits_dashes_and_underscores_are_bare() {
         assert!(text.contains(line), "{line:?} in {text}");
     }
     assert_eq!(read(&text).app, values.app);
+}
+
+#[test]
+fn a_version_1_file_reads_with_no_settings_versions_or_variants() {
+    let text = "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\n";
+    let values = read(text);
+    assert_eq!(
+        values.plugins.get("achart.sma"),
+        Some(&PluginSection {
+            version: None,
+            values: Settings::new().with("period", 20_i64),
+            variants: BTreeMap::new(),
+        })
+    );
+    assert!(is_version_1(format!("# old\n\n{text}").as_bytes()));
+    assert!(!is_version_1(SAMPLE.as_bytes()));
+    assert!(!is_version_1(b"[app]\nversion = 1\n"));
+}
+
+#[test]
+fn version_1_has_no_variants_or_settings_versions() {
+    let text = "version = 1\n[settings-versions]\n\"a\" = 2\n[plugin.\"a\".symbol.\"BTC\"]\nx = 1\n[plugin.\"a\"]\ny = 2\n";
+    let parsed = parse(text.as_bytes()).unwrap();
+    let lines: Vec<_> = parsed.damaged.iter().map(|damage| damage.line).collect();
+    assert_eq!(lines, [2, 4]);
+    assert_eq!(
+        parsed.values.plugins.get("a"),
+        Some(&PluginSection {
+            version: None,
+            values: Settings::new().with("y", 2_i64),
+            variants: BTreeMap::new(),
+        })
+    );
+}
+
+#[test]
+fn a_plugin_without_a_settings_version_reads_as_version_1s() {
+    let text = "version = 2\n[settings-versions]\n\"b\" = 4\n\"gone\" = 2\n[plugin.\"a\"]\nx = 1\n[plugin.\"b\"]\nx = 1\n";
+    let values = read(text);
+    let versions: Vec<_> = values
+        .plugins
+        .iter()
+        .map(|(plugin, section)| (plugin.as_str(), section.version))
+        .collect();
+    assert_eq!(versions, [("a", None), ("b", Some(4))]);
+}
+
+#[test]
+fn settings_versions_that_dont_read_are_damaged() {
+    for (text, lines) in [
+        ("version = 2\n[settings-versions]\n\"a\" = 0\n", vec![3]),
+        ("version = 2\n[settings-versions]\n\"a\" = -1\n", vec![3]),
+        (
+            "version = 2\n[settings-versions]\n\"a\" = 4294967296\n",
+            vec![3],
+        ),
+        ("version = 2\n[settings-versions]\n\"a\" = \"2\"\n", vec![3]),
+        ("version = 2\n[settings-versions]\n\"Bad\" = 2\n", vec![3]),
+        (
+            "version = 2\n[settings-versions]\n\"a\" = 2\n\"a\" = 3\n",
+            vec![4],
+        ),
+        (
+            "version = 2\n[settings-versions]\n[settings-versions]\n",
+            vec![3],
+        ),
+        ("version = 2\n[\"settings-versions\"]\n", vec![2]),
+        ("version = 2\n[settings-versions.a]\n", vec![2]),
+    ] {
+        assert_eq!(damaged(text.as_bytes()), lines, "{text:?}");
+    }
+}
+
+#[test]
+fn variant_headers_follow_the_share_files() {
+    for text in [
+        "version = 2\n[plugin.\"a\".symbol]\n",
+        "version = 2\n[plugin.\"a\".symbol.\"\"]\n",
+        "version = 2\n[plugin.\"a\".timeframe.\"\"]\n",
+        "version = 2\n[plugin.\"a\".\"symbol\".\"BTC\"]\n",
+        "version = 2\n[plugin.\"a\".timeframe.\"1h\".symbol.\"BTC\"]\n",
+        "version = 2\n[plugin.\"a\".symbol.\"BTC\".timeframe]\n",
+        "version = 2\n[plugin.\"a\".symbol.\"BTC\".\"timeframe\".\"1h\"]\n",
+        "version = 2\n[plugin.\"a\".symbol.\"BTC\".timeframe.\"\"]\n",
+        "version = 2\n[plugin.\"a\".range.\"BTC\"]\n",
+        "version = 2\n[\"plugin\".\"a\"]\n",
+    ] {
+        assert_eq!(damaged(text.as_bytes()), [2], "{text:?}");
+    }
+    let values = read(
+        "version = 2\n[plugin.\"a\".symbol.BTC]\nx = 1\n[plugin.\"a\".timeframe.\"1h\"]\nx = 2\n",
+    );
+    let section = values.plugins.get("a").unwrap();
+    assert_eq!(section.values, Settings::new());
+    let variants: Vec<_> = section.variants.iter().collect();
+    assert_eq!(
+        variants,
+        [
+            (
+                &DefaultsVariant::Timeframe("1h".into()),
+                &Settings::new().with("x", 2_i64)
+            ),
+            (
+                &DefaultsVariant::Symbol("BTC".into()),
+                &Settings::new().with("x", 1_i64)
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_variant_comes_again_and_holds_each_setting_once() {
+    let text = "version = 2\n[plugin.\"a\".symbol.\"S\"]\nx = 1\n[app]\n[plugin.\"a\".symbol.\"S\"]\nx = 2\ny = 3\n";
+    let parsed = parse(text.as_bytes()).unwrap();
+    let lines: Vec<_> = parsed.damaged.iter().map(|damage| damage.line).collect();
+    assert_eq!(lines, [5, 6]);
+    let section = parsed.values.plugins.get("a").unwrap();
+    assert_eq!(
+        section.variants.get(&DefaultsVariant::Symbol("S".into())),
+        Some(&Settings::new().with("x", 1_i64).with("y", 3_i64))
+    );
 }
