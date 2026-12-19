@@ -230,6 +230,7 @@ impl Host {
             },
         );
         self.series.drop_kind(plugin);
+        self.note_chart_type(plugin);
         self.graph
             .series_in_order()
             .filter(|(_, series)| series.kind == plugin)

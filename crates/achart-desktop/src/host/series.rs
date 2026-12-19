@@ -103,6 +103,7 @@ impl Host {
         // Any series of this kind left unknown from an earlier open or undo starts on the next
         // frame now that the plugin is loaded.
         self.series.drop_kind(&id);
+        self.note_chart_type(&id);
         Ok(id)
     }
 
@@ -129,6 +130,7 @@ impl Host {
         let schema = start().settings().to_schema();
         self.series_kinds
             .insert(kind.to_owned(), SeriesKind::Native { start, schema });
+        self.note_chart_type(kind);
         Ok(())
     }
 
@@ -186,9 +188,9 @@ impl Host {
 }
 
 /// The host's series kinds, which start instances for [`SeriesInstances::before_frame`].
-struct HostKinds<'a> {
-    runtime: &'a WasmtimeRuntime,
-    kinds: &'a BTreeMap<String, SeriesKind>,
+pub(super) struct HostKinds<'a> {
+    pub(super) runtime: &'a WasmtimeRuntime,
+    pub(super) kinds: &'a BTreeMap<String, SeriesKind>,
 }
 
 impl SeriesKinds for HostKinds<'_> {

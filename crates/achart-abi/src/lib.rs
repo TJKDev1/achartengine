@@ -69,7 +69,7 @@
 //! - **Command**, one of the shell's own commands.
 //!
 //! While it handles a button press or release, a key press, typed text or one of its commands,
-//! the shell may change the app through the host calls 17 to 33, [`HostRequest::Shell`].
+//! the shell may change the app through the host calls 17 to 33 and 36, [`HostRequest::Shell`].
 //!
 //! A source plugin with a catalog also answers **`InitCatalog`**, with the settings the
 //! workspace resolves for a node with no owner (ADR 0062), by setting itself up as its

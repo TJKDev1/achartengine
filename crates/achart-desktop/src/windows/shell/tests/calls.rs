@@ -1,4 +1,4 @@
-//! Tests of the shell's host calls (17..=33), call-context enforcement, mid-Input trap
+//! Tests of the shell's host calls (17..=33 and 36), call-context enforcement, mid-Input trap
 //! persistence, undo grouping, `RunCommand` chart-plot points, and security refusals (#332, #507).
 
 use std::cell::RefCell;
@@ -2044,4 +2044,81 @@ fn add_walk(app: &mut App, owner: GraphOwner) -> NodeId {
     app.host
         .add_resolved("test.random-walk", Some(owner), YourDefaults::none())
         .unwrap()
+}
+
+/// An app with a chart, native line, area and volume kinds, and a line of a source's closes
+/// that draws the chart's prices.
+fn charted_line(test: &str) -> (App, ChartId, achart_core::SeriesId) {
+    let mut app = App::new(test, false);
+    let (_key, chart) = app.chart_window();
+    app.host
+        .add_native_series("test.line", || Box::new(Line))
+        .unwrap();
+    app.host
+        .add_native_series("test.area", || Box::new(achart_series::Area))
+        .unwrap();
+    app.host
+        .add_native_series("test.volume", || Box::new(achart_series::Histogram))
+        .unwrap();
+    let source = achart_chart::testing::rows(app.host.graph_mut(), vec![0, 10, 20]).unwrap();
+    let series = app
+        .host
+        .add_resolved_series(Series {
+            kind: "test.line".into(),
+            settings: Vec::new(),
+            inputs: vec![source.output(0)],
+            owner: Some(GraphOwner::Chart(chart)),
+            placements: vec![SeriesPlacement {
+                chart,
+                pane: PaneId(1),
+                axis: AxisId(1),
+            }],
+        })
+        .unwrap();
+    (app, chart, series)
+}
+
+#[test]
+fn set_chart_type_switches_the_price_series_and_marks_it() {
+    let (mut app, chart, series) = charted_line("shell-chart-type");
+    let kind = |app: &App| app.host.graph().series(series).unwrap().kind.clone();
+
+    act_done(
+        &mut app,
+        ShellCall::SetChartType {
+            chart,
+            kind: "test.area",
+        },
+    );
+    assert_eq!(kind(&app), "test.area", "the shell's call switched it");
+    assert_eq!(
+        app.host.command_state(None, "chart.type.test.area"),
+        Some(true),
+        "the call shows the chart's type"
+    );
+    app.host.show_chart_type(None);
+    for refused in ["test.volume", "test.missing"] {
+        let call = ShellCall::SetChartType {
+            chart,
+            kind: refused,
+        };
+        assert_eq!(act_err(&mut app, call), ErrorKind::Malformed, "{refused}");
+    }
+    let missing = ShellCall::SetChartType {
+        chart: ChartId(99),
+        kind: "test.line",
+    };
+    assert_eq!(
+        act_err(&mut app, missing),
+        ErrorKind::Malformed,
+        "no chart 99"
+    );
+    assert_eq!(kind(&app), "test.area", "a refused call changes nothing");
+    assert_eq!(
+        app.host.command_state(None, "chart.type.test.area"),
+        None,
+        "a refused call shows no chart"
+    );
+    let _undone = app.host.undo().unwrap();
+    assert_eq!(kind(&app), "test.line", "undo takes the switch back");
 }

@@ -495,7 +495,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 36, 0, 0xa0][..], 36), // tag 36, with a log's fields
+        (&[0x93, 37, 0, 0xa0][..], 37), // tag 37, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -799,8 +799,13 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         super::MEASURE_TEXT,
     ];
     calls.extend(crate::shell::call::OPEN_WINDOW..=crate::shell::call::OPEN_PALETTE);
+    calls.extend([
+        super::COMMAND_STATE,
+        super::WRITE_CLIPBOARD,
+        crate::shell::call::SET_CHART_TYPE,
+    ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=33).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=36).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }

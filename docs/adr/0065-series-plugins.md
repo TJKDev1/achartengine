@@ -2,7 +2,8 @@
 
 - Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) (a chart-layout app
   edit carries no viewports), by [ADR 0070](0070-performance-budgets.md) (the frame budget) and by
-  [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`)
+  [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`), and by #688
+  (a chart's type: switching the series that draws its prices to another kind)
 - Date: 2026-12-12
 - Issue: #270
 
@@ -378,3 +379,61 @@ the other series (DESIGN §4.1). The series draws nothing for it.
   - #293: a level of detail that draws a million rows in view within the budget;
   - #319: level of detail on the session-time scale;
   - #320: series on charts not keyed by time.
+
+## Amendment: a chart's type (#688)
+
+The app's toolbar switches a chart between candles and a line, as other charting apps offer
+bars, candles, line and area. No call changed a series' kind: a shell or a command could remove
+the candles and add a line, two edits whose undo is two steps and which drop the series' id, its
+place in the order and its own settings.
+
+**Which kinds are chart types.** A loaded kind of series is a chart type if, bound with its
+schema's defaults, it reads one input keyed by time and only price columns of it: `open`,
+`high`, `low` and `close`, at least one. The host binds each kind once when the app adds a
+native kind, loads a series plugin or reloads one, and keeps the answer. So `chart.candles`
+(the four prices), `chart.line` and the area and baseline (`close`) are chart types, and a
+volume histogram (`volume`) or a volume profile (keyed by price) isn't. A plugin declares it by
+what its Bind answers, which it already does for the host to check its inputs; a manifest field
+would be a second statement of the same thing that could disagree with the first, and would
+change the manifest's layout and every native kind's registration.
+
+**Which series a chart's type is.** A chart's price series is its first series, in the graph's
+order, whose kind is a chart type, and the chart's type is that series' kind. Volume moved under
+the candles doesn't count, since a histogram of volume isn't a chart type. A line of an
+indicator moved under the candles would, which the order makes the user's choice.
+
+**The edit.** `Host::set_chart_type(chart, kind)` gives the price series the new kind with
+`set_series`, in one undo group with the removal of the series' own settings layers, so one
+undo puts back the kind, the settings and the layers exactly. The series keeps its id, its place
+in the order, its inputs, its owner and its placements.
+
+Its settings become what the new kind's
+stack resolves to for its owner, with the values of its own layer for every symbol and timeframe
+on top; of those, the ones the new kind's schema has a field for, and that fit it, move, such as
+the colour a line and an area share, and the rest go, with its own layers for a symbol or a
+timeframe. Your defaults reach it through the workspace's copy, as for a series the app adds.
+
+The host refuses, making no edit, a kind it hasn't loaded, a kind that isn't a chart type, and a
+kind whose Bind with those settings doesn't fit the outputs the series is bound to, such as
+candles on a dataset of closes.
+
+**The shell's call (amends [ADR 0064](0064-shell-role.md)).** Set chart type, host call 36,
+`[36, chart, kind: str]`, with the kind a plugin id, makes the edit. Calls 34 and 35 are the
+command state and the clipboard write that other roles make, so the shell's calls continue
+after them. The app answers Malformed when the chart doesn't exist, when it has no price series,
+and for each refusal of the host's above. It is in `ABI_VERSION` 11, which still
+gathers layout changes before the ABI is published (DESIGN §6.5).
+
+**The command (follows [ADR 0078](0078-toggle-command-state.md)).** `Host::chart_type_commands`
+lists an app command for each chart type, `chart.type.` and the kind, titled with its display
+name, undoable and a toggle, which the app adds to its own commands and runs on the chart the
+user works in with `Host::run_chart_type_command`. The host keeps their states rather than the
+app: the app names the chart whose type the menus mark with `Host::show_chart_type`, and the
+command of that chart's type is on and the others off. The host works the state out from the
+graph each time it lists commands, so the mark follows an undo as well as the switch.
+
+- A chart has one type, the kind of its price series. A chart whose prices two series draw, such
+  as candles over an area, switches the first.
+- The toggles mark one chart, as ADR 0078's states are one per command, so the app moves the
+  mark when the user moves to another chart.
+- Implementation: #688, in `achart-abi` and `achart-desktop`.

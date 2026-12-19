@@ -94,6 +94,10 @@ fn calls() -> Vec<ShellCall<'static>> {
                 height: 0.0,
             }),
         },
+        ShellCall::SetChartType {
+            chart: ChartId(5),
+            kind: "chart.line",
+        },
     ];
     for scope in Scope::ALL {
         calls.push(ShellCall::OpenPalette {
@@ -145,7 +149,7 @@ fn encoded(call: ShellCall<'_>) -> Vec<u8> {
 #[expect(clippy::too_many_lines, reason = "one short case per kind of call")]
 #[test]
 fn the_layouts_are_fixed() {
-    let cases: [(ShellCall<'_>, &[u8]); 17] = [
+    let cases: [(ShellCall<'_>, &[u8]); 18] = [
         (ShellCall::OpenWindow, &[0x91, 17]),
         (ShellCall::CloseWindow(WindowId(4)), &[0x92, 18, 4]),
         (
@@ -237,6 +241,13 @@ fn the_layouts_are_fixed() {
             },
             &[0x94, 33, 1, 0xc0, 0xc0],
         ),
+        (
+            ShellCall::SetChartType {
+                chart: ChartId(5),
+                kind: "k",
+            },
+            &[0x93, 36, 5, 0xa1, b'k'],
+        ),
     ];
     for (call, expected) in cases {
         assert_eq!(encoded(call), expected, "{call:?}");
@@ -319,7 +330,8 @@ fn opening_and_splitting_answer_an_id() {
             | ShellCall::OpenSettings { .. }
             | ShellCall::PluginManager
             | ShellCall::Install
-            | ShellCall::OpenPalette { .. } => ShellCallAnswer::Done,
+            | ShellCall::OpenPalette { .. }
+            | ShellCall::SetChartType { .. } => ShellCallAnswer::Done,
         };
         assert_eq!(call.answer(), expected, "{call:?}");
     }
@@ -362,6 +374,8 @@ fn values_out_of_range_are_malformed() {
     assert_malformed(&[0x93, 20, 1, 0xa0], "a plugin's id");
     assert_malformed(&[0x93, 26, 5, 0xa0], "a symbol: a str of 1 to 64 bytes");
     assert_malformed(&[0x93, 27, 5, 0xa0], "a timeframe: a str of 1 to 16 bytes");
+    assert_malformed(&[0x93, 36, 5, 0xa1, b'K'], "a plugin's id");
+    assert_malformed(&[0x93, 36, 5, 0xa0], "a plugin's id");
     assert_malformed(&[0x94, 23, 5, 2, 0], "a direction");
     assert_malformed(&[0x94, 23, 5, 0, 2], "a place");
     assert_malformed(&[0x95, 30, 8, 6, 0, 0], "a settings target");
@@ -471,12 +485,15 @@ fn symbols_and_timeframes_have_a_longest() {
 }
 
 #[test]
-fn only_tags_17_to_33_are_shell_calls() {
+fn only_tags_17_to_33_and_36_are_shell_calls() {
     assert!(!super::is_shell_call(16));
     assert!(super::is_shell_call(17));
     assert!(super::is_shell_call(33));
     assert!(!super::is_shell_call(34));
-    for tag in [16, 34] {
+    assert!(!super::is_shell_call(35));
+    assert!(super::is_shell_call(36));
+    assert!(!super::is_shell_call(37));
+    for tag in [16, 34, 35, 37] {
         let mut reader = Reader::new(&[]);
         assert!(ShellCall::read(&mut reader, tag, 1).is_err(), "{tag}");
     }
