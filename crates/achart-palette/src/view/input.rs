@@ -906,6 +906,8 @@ impl Palette {
             | PaletteAction::AddPlugin { .. }
             | PaletteAction::SetAppSetting { .. }
             | PaletteAction::SetNodeSetting { .. }
+            | PaletteAction::SetSeriesSetting { .. }
+            | PaletteAction::SetDefaultSetting { .. }
             | PaletteAction::OpenSettingInForm { .. }
             | PaletteAction::OpenWorkspace { .. }
             | PaletteAction::ReviewPlugin { .. } => {
@@ -1131,6 +1133,8 @@ fn ask_plugin_of(action: &PaletteAction) -> Option<&str> {
         | PaletteAction::OpenAddForm { .. }
         | PaletteAction::SetAppSetting { .. }
         | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::SetSeriesSetting { .. }
+        | PaletteAction::SetDefaultSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
         | PaletteAction::SearchProviderOnce { .. }

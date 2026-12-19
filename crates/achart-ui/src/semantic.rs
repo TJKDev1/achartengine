@@ -252,7 +252,11 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
         {
             let parts = list.rows.parts(i);
             row_node.value = row_value(&parts, list.selected == Some(i));
-            row_node.states.checked = parts.end.contains(&RowEnd::Dot);
+            // An on-dot or a switch that is on: the row is checked.
+            row_node.states.checked = parts
+                .end
+                .iter()
+                .any(|part| matches!(part, RowEnd::Dot | RowEnd::Switch(true)));
         }
         row_node.states.selected = list.selected == Some(i);
         row_node.states.disabled = list.on_select.is_none();
@@ -281,7 +285,7 @@ fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
                 let keys: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
                 said.push(keys.join("+"));
             }
-            RowEnd::Dot => {}
+            RowEnd::Dot | RowEnd::Switch(_) => {}
         }
     }
     said.join(", ")
