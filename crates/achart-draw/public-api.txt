@@ -348,6 +348,47 @@ impl core::marker::Unpin for achart_draw::input::WheelEvent
 impl core::marker::UnsafeUnpin for achart_draw::input::WheelEvent
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::input::WheelEvent
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::input::WheelEvent
+pub mod achart_draw::inspect
+pub struct achart_draw::inspect::Found<'a>
+pub achart_draw::inspect::Found::command: &'a achart_draw::Command
+pub achart_draw::inspect::Found::index: usize
+impl<'a> core::clone::Clone for achart_draw::inspect::Found<'a>
+pub fn achart_draw::inspect::Found<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for achart_draw::inspect::Found<'a>
+pub fn achart_draw::inspect::Found<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_draw::inspect::Found<'a>
+pub fn achart_draw::inspect::Found<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::StructuralPartialEq for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Forget for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Freeze for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Move for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Send for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Sync for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::Unpin for achart_draw::inspect::Found<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_draw::inspect::Found<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_draw::inspect::Found<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_draw::inspect::Found<'a>
+pub struct achart_draw::inspect::Probe<'a>
+pub achart_draw::inspect::Probe::measure: &'a dyn achart_draw::text::Measure
+pub achart_draw::inspect::Probe::theme: &'a achart_draw::theme::Theme
+pub achart_draw::inspect::Probe::tolerance: f32
+impl core::fmt::Debug for achart_draw::inspect::Probe<'_>
+pub fn achart_draw::inspect::Probe<'_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::clone::Clone for achart_draw::inspect::Probe<'a>
+pub fn achart_draw::inspect::Probe<'a>::clone(&self) -> Self
+impl<'a> core::marker::Copy for achart_draw::inspect::Probe<'a>
+impl<'a> core::marker::Forget for achart_draw::inspect::Probe<'a>
+impl<'a> core::marker::Freeze for achart_draw::inspect::Probe<'a>
+impl<'a> core::marker::Move for achart_draw::inspect::Probe<'a>
+impl<'a> !core::marker::Send for achart_draw::inspect::Probe<'a>
+impl<'a> !core::marker::Sync for achart_draw::inspect::Probe<'a>
+impl<'a> core::marker::Unpin for achart_draw::inspect::Probe<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_draw::inspect::Probe<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_draw::inspect::Probe<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_draw::inspect::Probe<'a>
+pub fn achart_draw::inspect::tokens(&achart_draw::Command) -> alloc::vec::Vec<achart_draw::theme::Token>
+pub fn achart_draw::inspect::topmost<'a>(&'a [achart_draw::Command], achart_draw::Point, &achart_draw::inspect::Probe<'_>) -> core::option::Option<achart_draw::inspect::Found<'a>>
 pub mod achart_draw::semantic
 pub enum achart_draw::semantic::Role
 pub achart_draw::semantic::Role::Button
