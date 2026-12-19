@@ -28,6 +28,8 @@ pub(crate) fn field(name: &str, label: &str, kind: FieldKind) -> Field {
         help: String::new(),
         when: None,
         local: false,
+        aliases: Vec::new(),
+        keywords: Vec::new(),
     }
 }
 

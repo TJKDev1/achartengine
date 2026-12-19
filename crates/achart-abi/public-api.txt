@@ -1999,8 +1999,10 @@ impl core::marker::UnsafeUnpin for achart_abi::settings_schema::Choice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::settings_schema::Choice
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::settings_schema::Choice
 pub struct achart_abi::settings_schema::Field
+pub achart_abi::settings_schema::Field::aliases: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::settings_schema::Field::help: alloc::string::String
 pub achart_abi::settings_schema::Field::importance: achart_core::settings::schema::Importance
+pub achart_abi::settings_schema::Field::keywords: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::settings_schema::Field::kind: achart_abi::settings_schema::FieldKind
 pub achart_abi::settings_schema::Field::label: alloc::string::String
 pub achart_abi::settings_schema::Field::local: bool

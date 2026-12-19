@@ -368,12 +368,13 @@ struct CommandMeta {
     parameters: Option<SettingsSchema>,
 }
 
-/// Limits and messages for reading a list of aliases or keywords.
-struct TermLimits {
-    max_count: usize,
-    max_bytes: usize,
-    expected_list: &'static str,
-    expected_item: &'static str,
+/// Limits and messages for reading a list of aliases or keywords, a command's or a settings
+/// field's (ADR 0077).
+pub(crate) struct TermLimits {
+    pub(crate) max_count: usize,
+    pub(crate) max_bytes: usize,
+    pub(crate) expected_list: &'static str,
+    pub(crate) expected_item: &'static str,
 }
 
 const ALIAS_LIMITS: TermLimits = TermLimits {
@@ -458,7 +459,10 @@ fn read_meta(reader: &mut Reader<'_>) -> Result<CommandMeta, DecodeError> {
     })
 }
 
-fn read_terms(reader: &mut Reader<'_>, limits: &TermLimits) -> Result<Vec<String>, DecodeError> {
+pub(crate) fn read_terms(
+    reader: &mut Reader<'_>,
+    limits: &TermLimits,
+) -> Result<Vec<String>, DecodeError> {
     let at = reader.at();
     let len = reader.array(limits.expected_list)?;
     if len > limits.max_count {
@@ -567,6 +571,21 @@ fn read_len(reader: &mut Reader<'_>, expected: &'static str) -> Result<usize, De
 /// Whether `title` is 1 to [`MAX_TITLE_BYTES`] bytes.
 const fn valid_title(title: &str) -> bool {
     valid_len(title, MAX_TITLE_BYTES)
+}
+
+/// Whether `terms` has at most `max_count` entries of 1 to `max_bytes` bytes each.
+pub(crate) const fn terms_fit(terms: &[&str], max_count: usize, max_bytes: usize) -> bool {
+    if terms.len() > max_count {
+        return false;
+    }
+    let mut rest = terms;
+    while let [term, tail @ ..] = rest {
+        if !valid_len(term, max_bytes) {
+            return false;
+        }
+        rest = tail;
+    }
+    true
 }
 
 /// Whether `value` is 1 to `max` bytes.

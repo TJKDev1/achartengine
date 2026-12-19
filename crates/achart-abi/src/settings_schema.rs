@@ -18,6 +18,7 @@
 //! | Schema | `[version: int, groups: [group, ...], presets: [preset, ...], steps: [step, ...]]` |
 //! | Group | `[label: str, role: int, fields: [field, ...]]`, role 0 for inputs and 1 for style |
 //! | Field | `[name: str, label: str, kind, importance: int, help: str, when, local: bool]` |
+//! | Field with search terms | `[name, label, kind, importance, help, when, local, aliases: [str, ...], keywords: [str, ...]]` |
 //! | When | `nil`, or `[field: str, values: [value, ...]]` |
 //! | Integer | `[0, default: int, min: int, max: int, step: int, slider, unit: str]` |
 //! | `f64` | `[1, default: f64, min: f64, max: f64, step: f64, slider, unit: str]` |
@@ -41,6 +42,10 @@
 //! token `{dash.*}`, or the plugin's own token. [`SettingsSchema::decode`] lists the rules a
 //! schema must follow.
 //!
+//! A field may also list aliases and keywords, which search matches besides its label and name:
+//! up to [`MAX_ALIASES`] and [`MAX_KEYWORDS`] of 1 to 32 bytes each, as for a command
+//! (ADR 0077). A field of 7 values has neither, and one of 9 has at least one.
+//!
 //! The layout came with ABI version 11 (#314). ADR 0040's, the array of groups alone, is no
 //! longer read: a plugin built for version 10 is refused with its manifest.
 //!
@@ -52,6 +57,9 @@
 //!
 //! A [`StaticSettingsSchema`] declares the whole layout in `const`, and [`check_static`]
 //! checks the decoder's rules at compile time.
+//!
+//! [`MAX_ALIASES`]: crate::commands::MAX_ALIASES
+//! [`MAX_KEYWORDS`]: crate::commands::MAX_KEYWORDS
 
 // Each limit of `decode` is a macro as well as a constant, so the error messages here and in
 // `declare` can name it with `concat!`, which takes literals only.
@@ -184,6 +192,18 @@ pub struct Field {
     /// Whether the value stays on this machine: share files never hold it, and a value for it
     /// in a file being read is ignored, as for a webhook URL with a token in it.
     pub local: bool,
+    /// Other names search matches as it does the label (ADR 0077): at most [`MAX_ALIASES`],
+    /// each 1 to [`MAX_ALIAS_BYTES`] bytes.
+    ///
+    /// [`MAX_ALIASES`]: crate::commands::MAX_ALIASES
+    /// [`MAX_ALIAS_BYTES`]: crate::commands::MAX_ALIAS_BYTES
+    pub aliases: Vec<String>,
+    /// Words search matches below every label and alias (ADR 0077): at most [`MAX_KEYWORDS`],
+    /// each 1 to [`MAX_KEYWORD_BYTES`] bytes.
+    ///
+    /// [`MAX_KEYWORDS`]: crate::commands::MAX_KEYWORDS
+    /// [`MAX_KEYWORD_BYTES`]: crate::commands::MAX_KEYWORD_BYTES
+    pub keywords: Vec<String>,
 }
 
 /// When a field applies: while an earlier bool or choice field holds one of `values`, as

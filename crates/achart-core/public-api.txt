@@ -366,8 +366,10 @@ impl core::marker::UnsafeUnpin for achart_core::settings::StaticChoice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_core::settings::StaticChoice
 impl core::panic::unwind_safe::UnwindSafe for achart_core::settings::StaticChoice
 pub struct achart_core::settings::StaticField
+pub achart_core::settings::StaticField::aliases: &'static [&'static str]
 pub achart_core::settings::StaticField::help: &'static str
 pub achart_core::settings::StaticField::importance: achart_core::settings::Importance
+pub achart_core::settings::StaticField::keywords: &'static [&'static str]
 pub achart_core::settings::StaticField::kind: achart_core::settings::StaticFieldKind
 pub achart_core::settings::StaticField::label: &'static str
 pub achart_core::settings::StaticField::local: core::option::Option<bool>
@@ -390,10 +392,12 @@ pub const fn achart_core::settings::StaticField::not_local(self) -> Self
 pub const fn achart_core::settings::StaticField::primary(self) -> Self
 pub const fn achart_core::settings::StaticField::secondary(self) -> Self
 pub const fn achart_core::settings::StaticField::text(&'static str, &'static str, &'static str) -> Self
+pub const fn achart_core::settings::StaticField::with_aliases(self, &'static [&'static str]) -> Self
 pub const fn achart_core::settings::StaticField::with_f64_slider(self, core::ops::range::RangeInclusive<f64>) -> Self
 pub const fn achart_core::settings::StaticField::with_help(self, &'static str) -> Self
 pub const fn achart_core::settings::StaticField::with_importance(self, achart_core::settings::Importance) -> Self
 pub const fn achart_core::settings::StaticField::with_int_slider(self, core::ops::range::RangeInclusive<i64>) -> Self
+pub const fn achart_core::settings::StaticField::with_keywords(self, &'static [&'static str]) -> Self
 pub const fn achart_core::settings::StaticField::with_unit(self, &'static str) -> Self
 pub const fn achart_core::settings::StaticField::with_when(self, &'static str, &'static [achart_core::settings::StaticValue]) -> Self
 impl core::clone::Clone for achart_core::settings::StaticField

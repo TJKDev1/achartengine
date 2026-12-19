@@ -452,12 +452,30 @@ fn parse_setting_query_scored_returns_match_tier_and_rejects_substrings() {
         None,
         "empty quoted setting name returns None"
     );
-    let exact = parse_setting_query_scored(active, "crosshair off", &["Crosshair"], None, None)
-        .expect("exact setting parse");
-    let prefix = parse_setting_query_scored(active, "cross off", &["Crosshair"], None, None)
-        .expect("prefix setting parse");
-    let word = parse_setting_query_scored(active, "crosshair off", &["Show crosshair"], None, None)
-        .expect("word-start setting parse");
+    let exact = parse_setting_query_scored(
+        active,
+        "crosshair off",
+        |name| best_name_score(name, &["Crosshair"]),
+        None,
+        None,
+    )
+    .expect("exact setting parse");
+    let prefix = parse_setting_query_scored(
+        active,
+        "cross off",
+        |name| best_name_score(name, &["Crosshair"]),
+        None,
+        None,
+    )
+    .expect("prefix setting parse");
+    let word = parse_setting_query_scored(
+        active,
+        "crosshair off",
+        |name| best_name_score(name, &["Show crosshair"]),
+        None,
+        None,
+    )
+    .expect("word-start setting parse");
     assert_eq!(exact.0.tier, MatchTier::Exact, "exact setting name tier");
     assert_eq!(prefix.0.tier, MatchTier::Prefix, "prefix setting name tier");
     assert_eq!(

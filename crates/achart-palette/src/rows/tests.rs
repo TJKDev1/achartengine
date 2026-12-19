@@ -1672,3 +1672,169 @@ fn build_rows_threads_plugin_id_into_setting_queries() {
         "app setting query refuses plugin token"
     );
 }
+
+/// An integer setting of `plugin_id`'s node, labelled `label`, with `aliases` and `keywords`.
+fn node_int_setting(
+    plugin_id: &str,
+    label: &str,
+    aliases: &[&str],
+    keywords: &[&str],
+) -> PaletteSetting {
+    let kind = FieldKind::Int {
+        default: 14,
+        min: 1,
+        max: 500,
+        step: 1,
+        slider: None,
+        unit: String::new(),
+    };
+    let mut field = field("n", label, kind);
+    field.aliases = aliases.iter().map(|&alias| String::from(alias)).collect();
+    field.keywords = keywords
+        .iter()
+        .map(|&keyword| String::from(keyword))
+        .collect();
+    PaletteSetting {
+        target: SettingTarget::Node {
+            node: NodeId::from_index(1),
+            node_name: String::from(plugin_id),
+            plugin_id: String::from(plugin_id),
+        },
+        group_label: String::from("Inputs"),
+        field,
+        current: Setting::Int(14),
+    }
+}
+
+fn plugin_ids(rows: &[PaletteRow]) -> Vec<&str> {
+    rows.iter()
+        .filter_map(|row| match &row.origin {
+            RowOrigin::Plugin { id, .. } => Some(id.as_str()),
+            RowOrigin::App => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_setting_keyword_finds_its_field_and_takes_a_value() {
+    let settings = vec![node_int_setting("a.sma", "Length", &[], &["period"])];
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    for query in ["period", "peri", "PERIOD"] {
+        let found = build_rows(None, query, &ctx);
+        assert_eq!(plugin_ids(&found.rows), ["a.sma"], "{query} finds Length");
+    }
+    let set = build_rows(Some(Scope::Settings), "period 21", &ctx);
+    let expected = PaletteAction::SetNodeSetting {
+        node: NodeId::from_index(1),
+        field: String::from("n"),
+        value: Setting::Int(21),
+    };
+    assert_eq!(set.rows[0].action, expected, "period 21 sets Length");
+    let fuzzy = build_rows(Some(Scope::Settings), "prd", &ctx);
+    assert!(fuzzy.rows.is_empty(), "keywords never match fuzzily");
+    let inside = build_rows(Some(Scope::Settings), "rio", &ctx);
+    assert_eq!(
+        plugin_ids(&inside.rows),
+        ["a.sma"],
+        "a bare query may match inside"
+    );
+    let inside_with_value = build_rows(Some(Scope::Settings), "rio 21", &ctx);
+    assert!(
+        inside_with_value.rows.is_empty(),
+        "a value never attaches to a fragment inside a keyword"
+    );
+}
+
+#[test]
+fn a_setting_keyword_hit_ranks_below_every_label_hit() {
+    // `a.kw` sorts first on a tie, so only the tier puts the label hits above it.
+    let settings = vec![
+        node_int_setting("a.kw", "Length", &[], &["smoothing"]),
+        node_int_setting("z.fuzzy", "Smooth line strength", &[], &[]),
+        node_int_setting("y.prefix", "Smoothing", &[], &[]),
+    ];
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+
+    let rows = build_rows(Some(Scope::Settings), "smoothing", &ctx);
+    assert_eq!(
+        plugin_ids(&rows.rows),
+        ["y.prefix", "z.fuzzy", "a.kw"],
+        "exact, then fuzzy, then keyword"
+    );
+}
+
+#[test]
+fn a_setting_alias_ranks_as_a_label_unless_it_names_another_entry() {
+    let settings = vec![
+        node_int_setting("a.alias", "Length", &["len"], &[]),
+        node_int_setting("z.label", "Lens", &[], &[]),
+    ];
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let rows = build_rows(Some(Scope::Settings), "len", &ctx);
+    assert_eq!(
+        plugin_ids(&rows.rows),
+        ["a.alias", "z.label"],
+        "an exact alias beats a prefix label"
+    );
+
+    let settings = vec![
+        node_int_setting("a.alias", "Length", &["Lens"], &[]),
+        node_int_setting("z.label", "Lens", &[], &[]),
+    ];
+    let sources = Sources {
+        settings: &settings,
+        ..Sources::default()
+    };
+    let ctx = qctx(&sources, &history, 100);
+    let rows = build_rows(Some(Scope::Settings), "lens", &ctx);
+    assert_eq!(
+        plugin_ids(&rows.rows),
+        ["z.label", "a.alias"],
+        "an alias equal to another setting's label ranks as a keyword"
+    );
+}
+
+#[test]
+fn a_plugin_setting_alias_that_names_a_symbol_ranks_as_a_keyword() {
+    let mut app_setting = node_int_setting("app", "App length", &["btc"], &[]);
+    app_setting.target = SettingTarget::App;
+    let settings = vec![
+        node_int_setting("a.alias", "Length", &["btc"], &[]),
+        node_int_setting("z.fuzzy", "Bit coin", &[], &[]),
+        app_setting,
+    ];
+    // The entry's title isn't `btc`, so only the symbol rule demotes an alias.
+    let mut entry = sample_entry("BTCUSDT", "BTC");
+    entry.entry.title = String::from("Bitcoin");
+    let entries = vec![entry];
+    let sources = Sources {
+        settings: &settings,
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let rows = build_rows(Some(Scope::Settings), "btc", &ctx);
+    let titles: Vec<&str> = rows.rows.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        ["App length", "Bit coin", "Length"],
+        "the app's alias stays a title, the plugin's drops below a fuzzy label"
+    );
+}

@@ -182,24 +182,79 @@ pub fn match_candidate(
     if candidate.sensitive {
         return match_sensitive(&query_lower, candidate, aliases);
     }
-    let mut best = match_lower(&query_lower, &candidate.title.to_lowercase());
-    best = better_score(
-        best,
-        match_lower(&query_lower, &candidate.id.to_lowercase()),
-    );
+    match_terms(
+        &query_lower,
+        candidate,
+        aliases,
+        match_lower,
+        match_keyword_lower,
+    )
+}
+
+/// As [`match_candidate`], for the words before a value, such as `period` in `period 21`.
+///
+/// The title, id and aliases match only at the word-start tier or better, and keywords and
+/// demoted aliases only in full or as a prefix, so a value never attaches to a fragment such as
+/// `back` in `lookback` (ADR 0077).
+pub(crate) fn match_name_before_value(
+    query: &str,
+    candidate: &MatchCandidate<'_>,
+    aliases: &AliasContext,
+) -> Option<MatchScore> {
+    let query_lower = query.trim().to_lowercase();
+    if query_lower.is_empty() {
+        return None;
+    }
+    if candidate.sensitive {
+        return match_sensitive(&query_lower, candidate, aliases);
+    }
+    match_terms(
+        &query_lower,
+        candidate,
+        aliases,
+        match_word_start_or_better,
+        match_keyword_prefix,
+    )
+}
+
+/// The best score of `candidate`'s title, id and aliases under `match_name`, and of its keywords
+/// and demoted aliases under `match_keyword`. A bare query passes [`match_lower`] and
+/// [`match_keyword_lower`]; the words before a value pass the stricter pair.
+fn match_terms(
+    query_lower: &str,
+    candidate: &MatchCandidate<'_>,
+    aliases: &AliasContext,
+    match_name: fn(&str, &str) -> Option<MatchScore>,
+    match_keyword: fn(&str, &str) -> Option<MatchScore>,
+) -> Option<MatchScore> {
+    let mut best = match_name(query_lower, &candidate.title.to_lowercase());
+    best = better_score(best, match_name(query_lower, &candidate.id.to_lowercase()));
     for alias in candidate.aliases {
         let score = if aliases.is_demoted(alias, candidate.is_app, candidate.title, candidate.id) {
-            match_keyword_lower(&query_lower, &alias.to_lowercase())
+            match_keyword(query_lower, &alias.to_lowercase())
         } else {
-            match_lower(&query_lower, &alias.to_lowercase())
+            match_name(query_lower, &alias.to_lowercase())
         };
         best = better_score(best, score);
     }
     for keyword in candidate.keywords {
-        let score = match_keyword_lower(&query_lower, &keyword.to_lowercase());
+        let score = match_keyword(query_lower, &keyword.to_lowercase());
         best = better_score(best, score);
     }
     best
+}
+
+/// [`match_lower`] without its substring and fuzzy tiers.
+fn match_word_start_or_better(query_lower: &str, text_lower: &str) -> Option<MatchScore> {
+    match_lower(query_lower, text_lower).filter(|score| score.tier <= MatchTier::WordStart)
+}
+
+/// [`match_keyword_lower`] without its substring match.
+fn match_keyword_prefix(query_lower: &str, keyword_lower: &str) -> Option<MatchScore> {
+    keyword_lower
+        .starts_with(query_lower)
+        .then(|| match_keyword_lower(query_lower, keyword_lower))
+        .flatten()
 }
 
 /// Whether `query` matches a sensitive command's `title`, `aliases` or `id` in full or as a

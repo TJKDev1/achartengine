@@ -154,6 +154,8 @@ fn field(name: &str, kind: FieldKind) -> Field {
         help: String::new(),
         when: None,
         local: false,
+        aliases: Vec::new(),
+        keywords: Vec::new(),
     }
 }
 
@@ -362,7 +364,16 @@ fn a_field_has_7_values_and_a_number_has_7() {
     let mut bytes = encode_schema(&inputs(bools(1)));
     let field = bytes.iter().position(|&byte| byte == 0x97).unwrap();
     bytes[field] = 0x93;
-    assert_eq!(refusal(&bytes), "a field: an array of 7");
+    assert_eq!(
+        refusal(&bytes),
+        "a field: an array of 7, or of 9 with aliases and keywords"
+    );
+    bytes[field] = 0x98;
+    assert_eq!(
+        refusal(&bytes),
+        "a field: an array of 7, or of 9 with aliases and keywords",
+        "8 values"
+    );
 
     // ABI 10's integer, with no slider or unit.
     let mut abi_10 = vec![0x94, 0x01, 0x91, 0x93, 0xa1, b'G', 0x00, 0x91, 0x97];
@@ -386,6 +397,82 @@ fn a_field_has_7_values_and_a_number_has_7() {
         "a field's kind: tag 0 to 7, with its fields",
         "an f64"
     );
+}
+
+#[test]
+fn a_fields_search_terms_round_trip_up_to_their_caps() {
+    let max = |byte: char, count: usize| -> Vec<String> {
+        (0..count)
+            .map(|i| format!("{i}{}", String::from(byte).repeat(31)))
+            .collect()
+    };
+    let schema = with(inputs(bools(2)), |schema| {
+        let field = field_mut(schema, "f0");
+        field.aliases = max('a', 4);
+        field.keywords = max('k', 8);
+    });
+    assert_decodes(&schema);
+    let only_keywords = with(inputs(bools(1)), |schema| {
+        field_mut(schema, "f0").keywords = vec!["period".into()];
+    });
+    assert_decodes(&only_keywords);
+}
+
+#[test]
+fn a_field_of_9_needs_a_term() {
+    let mut bytes = encode_schema(&inputs(bools(1)));
+    let field = bytes.iter().position(|&byte| byte == 0x97).unwrap();
+    bytes[field] = 0x99;
+    // The empty lists go before the schema's empty presets and steps.
+    let end = bytes.len() - 2;
+    bytes.splice(end..end, [0x90, 0x90]);
+    assert_eq!(
+        refusal(&bytes),
+        "a field of 9: at least one alias or keyword"
+    );
+}
+
+#[test]
+fn a_field_over_a_term_cap_is_refused() {
+    let terms = |term: &str, count: usize| vec![String::from(term); count];
+    let alias = "a field's alias: a str of 1 to 32 bytes";
+    let keyword = "a field's keyword: a str of 1 to 32 bytes";
+    let cases = [
+        (
+            "5 aliases",
+            terms("a", 5),
+            Vec::new(),
+            "a field's aliases: an array of at most 4",
+        ),
+        (
+            "9 keywords",
+            Vec::new(),
+            terms("k", 9),
+            "a field's keywords: an array of at most 8",
+        ),
+        (
+            "a 33-byte alias",
+            terms(&"a".repeat(33), 1),
+            Vec::new(),
+            alias,
+        ),
+        ("an empty alias", terms("", 1), Vec::new(), alias),
+        (
+            "a 33-byte keyword",
+            Vec::new(),
+            terms(&"k".repeat(33), 1),
+            keyword,
+        ),
+        ("an empty keyword", Vec::new(), terms("", 1), keyword),
+    ];
+    for (case, aliases, keywords, expected) in cases {
+        let schema = with(inputs(bools(1)), |schema| {
+            let field = field_mut(schema, "f0");
+            field.aliases = aliases;
+            field.keywords = keywords;
+        });
+        assert_eq!(refusal_of(&schema), expected, "{case}");
+    }
 }
 
 #[test]
@@ -1186,7 +1273,8 @@ fn write_group(bytes: &mut Vec<u8>, group: &Group) {
     encode::write_uint(bytes, role).unwrap();
     encode::write_array_len(bytes, len(&group.fields)).unwrap();
     for field in &group.fields {
-        encode::write_array_len(bytes, 7).unwrap();
+        let has_terms = !field.aliases.is_empty() || !field.keywords.is_empty();
+        encode::write_array_len(bytes, if has_terms { 9 } else { 7 }).unwrap();
         encode::write_str(bytes, &field.name).unwrap();
         encode::write_str(bytes, &field.label).unwrap();
         write_kind(bytes, &field.kind);
@@ -1209,6 +1297,17 @@ fn write_group(bytes: &mut Vec<u8>, group: &Group) {
             }
         }
         encode::write_bool(bytes, field.local).unwrap();
+        if has_terms {
+            write_strs(bytes, &field.aliases);
+            write_strs(bytes, &field.keywords);
+        }
+    }
+}
+
+fn write_strs(bytes: &mut Vec<u8>, strs: &[String]) {
+    encode::write_array_len(bytes, len(strs)).unwrap();
+    for text in strs {
+        encode::write_str(bytes, text).unwrap();
     }
 }
 

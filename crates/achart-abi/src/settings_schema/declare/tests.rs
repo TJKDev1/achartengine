@@ -31,8 +31,10 @@ const FULL_INPUTS: &[StaticField] = &[
         .primary()
         .with_help("Bars in the average")
         .with_int_slider(2..=200)
-        .with_unit("bars"),
-    StaticField::choice("average", "Average", "simple", AVERAGES),
+        .with_unit("bars")
+        .with_aliases(&["len"])
+        .with_keywords(&["length", "lookback"]),
+    StaticField::choice("average", "Average", "simple", AVERAGES).with_keywords(&["kind"]),
     StaticField::bool("bands", "Bands", false),
     StaticField::f64("width", "Band width", 2.0, 0.0..=f64::INFINITY, 0.1)
         .with_when("bands", &[StaticValue::Bool(true)])
@@ -154,6 +156,74 @@ fn full_schema_round_trips_through_const_encoding_and_to_schema() {
     assert!(!decoded.field("note").unwrap().local, "note is not local");
     assert_eq!(decoded.presets.len(), 2, "two presets");
     assert_eq!(decoded.steps.len(), 2, "two steps");
+    let period = decoded.field("period").unwrap();
+    assert_eq!(period.aliases, ["len"], "period's aliases");
+    assert_eq!(period.keywords, ["length", "lookback"], "period's keywords");
+    let average = decoded.field("average").unwrap();
+    assert!(average.aliases.is_empty(), "average has keywords alone");
+    assert_eq!(average.keywords, ["kind"], "average's keywords");
+}
+
+#[test]
+fn a_field_without_terms_encodes_as_7_values_and_one_with_terms_as_9() {
+    fn field_len(field: StaticField) -> u8 {
+        let schema = one_group(Box::leak(Box::new([field])));
+        // The field's array follows the schema's array, version, groups array, group array,
+        // the label "G", the role and the fields array.
+        super::write_static::<64>(&schema).bytes[8]
+    }
+    assert_eq!(
+        field_len(StaticField::bool("on", "On", false)),
+        0x97,
+        "no terms"
+    );
+    assert_eq!(
+        field_len(StaticField::bool("on", "On", false).with_aliases(&["o"])),
+        0x99,
+        "an alias"
+    );
+    assert_eq!(
+        field_len(StaticField::bool("on", "On", false).with_keywords(&["enabled"])),
+        0x99,
+        "a keyword"
+    );
+}
+
+#[test]
+fn a_fields_terms_follow_the_command_caps() {
+    let ok = StaticField::bool("on", "On", false)
+        .with_aliases(&["a", "b", "c", "dddddddddddddddddddddddddddddddd"])
+        .with_keywords(&["1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert_eq!(check_one(ok), Ok(()), "at the caps");
+    let alias_rule = "a field may have at most 4 aliases, each 1 to 32 bytes";
+    let keyword_rule = "a field may have at most 8 keywords, each 1 to 32 bytes";
+    let cases: [(&str, StaticField, &str); 6] = [
+        (
+            "5 aliases",
+            ok.with_aliases(&["a", "b", "c", "d", "e"]),
+            alias_rule,
+        ),
+        ("an empty alias", ok.with_aliases(&[""]), alias_rule),
+        (
+            "a 33-byte alias",
+            ok.with_aliases(&["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]),
+            alias_rule,
+        ),
+        (
+            "9 keywords",
+            ok.with_keywords(&["1", "2", "3", "4", "5", "6", "7", "8", "9"]),
+            keyword_rule,
+        ),
+        ("an empty keyword", ok.with_keywords(&[""]), keyword_rule),
+        (
+            "a 33-byte keyword",
+            ok.with_keywords(&["kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"]),
+            keyword_rule,
+        ),
+    ];
+    for (case, field, expected) in cases {
+        assert_eq!(check_one(field), Err(expected), "{case}");
+    }
 }
 
 #[test]
