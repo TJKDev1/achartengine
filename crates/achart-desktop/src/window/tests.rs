@@ -22,15 +22,16 @@ use achart_frontend_wgpu::{InputTranslator, RendererError};
 use super::{
     DrawFailure, Fonts, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow,
     PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
-    deliver_file_answers, draw_failure, ending_failure, fonts_changed, ime_update, last_call,
-    logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
-    windows_to_change,
+    deliver_file_answers, deliver_plugin_loads, draw_failure, ending_failure, fonts_changed,
+    ime_update, last_call, logical_size, monotonic_now, next_step_at, system_mode_change,
+    text_event, typed, windows_to_change,
 };
 use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
 use crate::{
     App, DesktopError, DialogId, FileDrop, FileStorage, FolderAnswer, FolderPurpose, FolderRequest,
-    Host, ShareAnswer, SharePurpose, ShareRequest, WindowIcon, WindowKey, WindowOptions,
+    Host, PluginLoaded, ShareAnswer, SharePurpose, ShareRequest, WindowIcon, WindowKey,
+    WindowOptions,
 };
 
 /// An app that records what it was given, and answers with what the test set.
@@ -53,6 +54,8 @@ struct Recorder {
     folder_answers: Vec<(DialogId, bool)>,
     /// The share answers it was given, each with whether it was `Cancelled`.
     share_answers: Vec<(DialogId, bool)>,
+    /// The plugins whose loads ended, each with whether it loaded.
+    loads: Vec<(String, bool)>,
     /// For each last call, whether a failure stopped the app.
     exits: Vec<bool>,
     /// Whether the last call fails, as an app's does when its save fails.
@@ -131,6 +134,11 @@ impl App for Recorder {
     ) -> Result<bool, DesktopError> {
         self.share_answers
             .push((id, matches!(answer, ShareAnswer::Cancelled)));
+        Ok(self.changed)
+    }
+
+    fn plugin_loaded(&mut self, _: &mut Host, loaded: PluginLoaded) -> Result<bool, DesktopError> {
+        self.loads.push((loaded.plugin, loaded.result.is_ok()));
         Ok(self.changed)
     }
 
@@ -1284,6 +1292,8 @@ struct FolderApp {
     reask: Option<FolderRequest>,
     reask_id: Option<DialogId>,
     fail: FolderFail,
+    /// The plugins whose loads ended, each with whether it loaded.
+    loads: Vec<(String, bool)>,
 }
 
 impl MultiWindowApp for FolderApp {
@@ -1365,6 +1375,87 @@ impl MultiWindowApp for FolderApp {
         self.shares_chosen.push(id);
         Ok(self.redraw_on_chosen)
     }
+
+    fn plugin_loaded(
+        &mut self,
+        host: &mut Host,
+        loaded: PluginLoaded,
+    ) -> Result<bool, DesktopError> {
+        self.loads.push((loaded.plugin, loaded.result.is_ok()));
+        host.bus().publish("folder.test", vec![1]).unwrap();
+        Ok(self.redraw_on_chosen)
+    }
+}
+
+/// Begins loading the counter test plugin on `host` and waits until its worker wakes the loop.
+fn begin_load_and_wait(host: &mut Host) -> String {
+    let (rang, rings) = std::sync::mpsc::channel();
+    host.loads.wake().set(move || {
+        let _test_over = rang.send(());
+    });
+    let id = host
+        .begin_load(
+            crate::host::tests::wasm("achart-test-plugin-counter"),
+            Vec::new(),
+        )
+        .unwrap();
+    rings
+        .recv_timeout(Duration::from_mins(2))
+        .expect("the worker woke the loop");
+    id
+}
+
+#[test]
+fn a_finished_load_reaches_the_app_and_the_bus_delivers_after_it() {
+    let folder = empty_folder("deliver-load");
+    let mut host = crate::host::tests::host(&folder);
+    let mut app = FolderApp::default();
+    assert!(
+        !deliver_plugin_loads(&mut app, &mut host).unwrap(),
+        "no load, no redraw"
+    );
+    assert_eq!(app.delivered_calls, 0, "no load doesn't call delivered");
+
+    for (loaded_redraw, delivered_redraw, expected) in [
+        (false, false, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        app = FolderApp {
+            listener: Some(host.bus().listen("folder.test")),
+            redraw_on_chosen: loaded_redraw,
+            redraw_on_delivered: delivered_redraw,
+            ..FolderApp::default()
+        };
+        let id = begin_load_and_wait(&mut host);
+        let redraw = deliver_plugin_loads(&mut app, &mut host).unwrap();
+        assert_eq!(
+            redraw, expected,
+            "redraw ({loaded_redraw}, {delivered_redraw})"
+        );
+        assert_eq!(app.loads, vec![(id.clone(), true)]);
+        assert!(app.seen_bus_message, "bus delivered before app.delivered");
+        host.unload_plugin(&id).unwrap();
+    }
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn one_window_passes_finished_loads_to_its_app() {
+    let folder = empty_folder("one-window-load");
+    let mut host = crate::host::tests::host(&folder);
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: Recorder {
+            changed: true,
+            ..Recorder::default()
+        },
+        open: true,
+    };
+    let id = begin_load_and_wait(&mut host);
+    assert!(deliver_plugin_loads(&mut one, &mut host).unwrap());
+    assert_eq!(one.app.loads, vec![(id, true)]);
+    let _cleanup = fs::remove_dir_all(&folder);
 }
 
 fn queue_and_finish_dialog(host: &mut Host, folder: Option<PathBuf>) -> DialogId {

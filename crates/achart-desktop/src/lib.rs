@@ -97,8 +97,8 @@ pub use host::{
     AddToChart, AddToChartError, AddedToChart, CatalogFailed, CatalogRestart, ChartReset,
     CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, LayerTarget,
     MEMORY_BYTES, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaneChoice, PluginForm,
-    PreferencesUndoError, Regranted, StackError, Subject, TargetScope, UnloadError, Unloaded,
-    Variant, YourDefaults, decode_settings,
+    PluginLoaded, PreferencesUndoError, Regranted, StackError, Subject, TargetScope, UnloadError,
+    Unloaded, Variant, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -177,6 +177,9 @@ pub enum DesktopError {
     NotASeries(String),
     /// A plugin with this id is loaded already.
     AlreadyLoaded(String),
+    /// A load of a plugin with this id is compiling (#519). The app waits for
+    /// [`App::plugin_loaded`] or cancels it with [`Host::cancel_load`].
+    Compiling(String),
     /// No plugin with this id is loaded.
     UnknownPlugin(String),
     /// Nodes failed in a step, in the order they ran.
@@ -221,6 +224,7 @@ impl fmt::Display for DesktopError {
             Self::NotAShell(id) => write!(f, "`{id}` isn't a shell plugin"),
             Self::NotASeries(id) => write!(f, "`{id}` isn't a series plugin"),
             Self::AlreadyLoaded(id) => write!(f, "`{id}` is loaded already"),
+            Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
             Self::Step(errors) => {
                 let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
@@ -265,6 +269,7 @@ impl std::error::Error for DesktopError {
             | Self::NotAShell(_)
             | Self::NotASeries(_)
             | Self::AlreadyLoaded(_)
+            | Self::Compiling(_)
             | Self::UnknownPlugin(_)
             | Self::Step(_) => None,
         }

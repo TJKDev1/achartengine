@@ -50,8 +50,14 @@ impl ModuleCompiler {
     }
 
     /// The module in `wasm`, from the cache if it holds one compiled for this engine, or
-    /// compiled and written to the cache.
-    pub(crate) fn load(&self, wasm: &[u8]) -> Result<Module, PluginError> {
+    /// compiled and written to the cache. It is what
+    /// [`Runtime::load`](achart_host::Runtime::load) returns, made on any thread, so a host
+    /// compiles a plugin on a worker and instantiates it on its own thread.
+    ///
+    /// # Errors
+    ///
+    /// [`PluginError::InvalidModule`] if `wasm` isn't a valid module.
+    pub fn load(&self, wasm: &[u8]) -> Result<Module, PluginError> {
         let Some(cache) = &self.cache else {
             return self.compile(wasm);
         };

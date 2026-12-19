@@ -291,6 +291,7 @@ fn open_panel_call(
             | DesktopError::NotAShell(_)
             | DesktopError::NotASeries(_)
             | DesktopError::AlreadyLoaded(_)
+            | DesktopError::Compiling(_)
             | DesktopError::Step(_)
             | DesktopError::Chart(_)
             | DesktopError::Renderer(_)
