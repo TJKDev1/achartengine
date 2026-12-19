@@ -115,10 +115,11 @@ fn the_tail_follows_a_line_after_the_main_groups() {
         "the Ask group is there"
     );
     assert_eq!(
-        dividers(&after),
-        dividers(&before) + 1,
-        "one more line, above the tail"
+        dividers(&before),
+        2,
+        "with no tail: the lines under the head and over the footer"
     );
+    assert_eq!(dividers(&after), 3, "and one more, above the tail");
 }
 
 #[test]
@@ -207,8 +208,8 @@ fn a_long_list_keeps_the_footer_inside_the_box() {
         .expect("the footer");
     let bottom = frame.rect.y + frame.rect.height;
     assert!(
-        footer.y + footer.height <= bottom && frame.rect.height <= 300.0,
-        "the list gives up room so the footer ends inside the box: {footer:?} in {:?}",
+        footer.y + footer.height <= bottom && (frame.rect.height - 300.0).abs() < 0.01,
+        "the list gives up just the room the footer needs, so it ends inside a full box: {footer:?} in {:?}",
         frame.rect
     );
 }
