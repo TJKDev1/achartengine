@@ -24,8 +24,11 @@ use core::mem;
 use crate::series::{SeriesInstances, SeriesVersion};
 use crate::{ChartError, Size};
 use fingers::{Fingers, Gesture};
+use inspect::DrawList;
+pub use inspect::{Inspected, Part, naming_settings};
 
 mod fingers;
+mod inspect;
 
 /// Pixels left free above and below the plot, and beside it on a side without axis labels.
 const MARGIN: f64 = 24.0;
@@ -147,6 +150,9 @@ pub struct ChartView {
     /// The decimals of each visible axis's tick labels on the last draw, which the legend and
     /// the readout show at least of.
     axis_decimals: Vec<(PaneId, AxisId, u8)>,
+    /// Whether the last draw recorded its parts, so tests can check that a normal draw doesn't.
+    #[cfg(test)]
+    recorded_parts: bool,
 }
 
 /// What lies under a point of a chart's plot, from [`ChartView::point_at`].
@@ -440,7 +446,6 @@ impl LabelMeasure<'_> {
 
 /// What [`ChartView::draw_plot`] produced inside the plot.
 struct DrawnPlot {
-    commands: Vec<Command>,
     kept: Vec<Kept>,
     crosshair: Option<Crosshair>,
 }
@@ -562,6 +567,8 @@ impl ChartView {
             hovered: None,
             axis_widths: AxisWidths::default(),
             axis_decimals: Vec::new(),
+            #[cfg(test)]
+            recorded_parts: false,
         }
     }
 
@@ -778,7 +785,9 @@ impl ChartView {
         chart: (ChartId, &Chart),
         area: Area,
     ) -> Result<Vec<Command>, ChartError> {
-        self.draw_frame((graph, series), chart, area, None)
+        let mut out = DrawList::drawing();
+        self.draw_frame((graph, series), chart, (area, None), &mut out)?;
+        Ok(out.commands)
     }
 
     /// As [`draw`](Self::draw), measuring axis and legend text through `measure` in `theme`'s
@@ -822,18 +831,20 @@ impl ChartView {
         (theme, measure): (&Theme, &dyn Measure),
     ) -> Result<Vec<Command>, ChartError> {
         let labels = LabelMeasure { theme, measure };
-        self.draw_frame((graph, series), chart, area, Some(labels))
+        let mut out = DrawList::drawing();
+        self.draw_frame((graph, series), chart, (area, Some(labels)), &mut out)?;
+        Ok(out.commands)
     }
 
-    /// Builds the draw list for `chart` in `area`, optionally measuring axis labels through
-    /// `labels`.
+    /// Builds the draw list for `chart` in `area` into `list`, optionally measuring axis labels
+    /// through `labels`, and marks each part in it if `list` records parts.
     fn draw_frame(
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
-        area: Area,
-        labels: Option<LabelMeasure<'_>>,
-    ) -> Result<Vec<Command>, ChartError> {
+        (area, labels): (Area, Option<LabelMeasure<'_>>),
+        out: &mut DrawList,
+    ) -> Result<(), ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
@@ -850,7 +861,12 @@ impl ChartView {
             labels,
         );
         let pixels = self.plot_pixels(area, panes);
-        let mut commands = vec![background(area)];
+        #[cfg(test)]
+        {
+            self.recorded_parts = out.records_parts();
+        }
+        out.mark(Part::Background);
+        out.commands.push(background(area));
         let mut last = mem::take(&mut self.kept);
         let plot = self.plot(graph_chart, chart.viewport, pixels)?;
         let (kept, crosshair) = if let Some(plot) = &plot {
@@ -859,15 +875,15 @@ impl ChartView {
                 prepared,
                 labels,
             };
-            let drawn = self.draw_plot((graph, series), (id, chart), plot_draw, &mut last)?;
-            commands.extend(drawn.commands);
+            let drawn =
+                self.draw_plot((graph, series), (id, chart), plot_draw, (&mut last, out))?;
             (drawn.kept, drawn.crosshair)
         } else {
             (Vec::new(), None)
         };
         self.kept = kept;
         if !self.show_legend {
-            return Ok(commands);
+            return Ok(());
         }
         let legend = LegendDraw { crosshair, labels };
         let reading = Reading {
@@ -879,9 +895,9 @@ impl ChartView {
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
             let corner = point(pixels.0.start, span.min());
             let first = self.legend_start(area, corner, index);
-            commands.extend(self.legend(reading, pane.id, first, legend));
+            self.legend(reading, (pane.id, first), legend, out);
         }
-        Ok(commands)
+        Ok(())
     }
 
     /// Where the legend of the pane at `index`, whose plot starts at `corner`, starts in `area`.
@@ -941,7 +957,7 @@ impl ChartView {
         (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
         draw: PlotDraw<'_>,
-        last: &mut Vec<Kept>,
+        (last, out): (&mut Vec<Kept>, &mut DrawList),
     ) -> Result<DrawnPlot, ChartError> {
         let PlotDraw {
             plot,
@@ -959,7 +975,6 @@ impl ChartView {
             self.prepare_panes(reading, chart, (plot.y, &plot.viewport), None)
         });
         let left_width = self.axis_side_width(panes, AxisSide::Left);
-        let mut commands = Vec::new();
         let mut kept = Vec::new();
         for pane in prepared {
             let shown = PaneScales {
@@ -968,22 +983,24 @@ impl ChartView {
                 plot,
                 scales: pane.scales,
             };
-            let (drawn, drawn_kept) = self.draw_pane(graph_chart, series, last, &shown)?;
-            commands.extend(drawn);
-            kept.extend(drawn_kept);
-            commands.extend(value_labels_of(pane.axis_ticks, plot, left_width));
+            kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
+            out.mark(Part::ValueLabels(pane.pane.id));
+            out.commands
+                .extend(value_labels_of(pane.axis_ticks, plot, left_width));
         }
-        commands.extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
-        commands.extend(self.time_labels(plot, labels));
+        out.mark(Part::PaneDividers);
+        out.commands
+            .extend(pane_dividers(plot, &chart.panes.pane_spans(plot.y)));
+        out.mark(Part::TimeLabels);
+        out.commands.extend(self.time_labels(plot, labels));
         let crosshair = self.crosshair(graph_chart, chart, plot);
-        if let Some(crosshair) = crosshair {
-            commands.push(crosshair_lines(plot, crosshair.time, self.pointer));
+        // The crosshair follows the pointer, so it lies under every point a user inspects and
+        // would hide what they point at. An inspect draw leaves it out.
+        if let Some(crosshair) = crosshair.filter(|_| !out.records_parts()) {
+            out.commands
+                .push(crosshair_lines(plot, crosshair.time, self.pointer));
         }
-        Ok(DrawnPlot {
-            commands,
-            kept,
-            crosshair,
-        })
+        Ok(DrawnPlot { kept, crosshair })
     }
 
     /// Computes each pane's y scales and formatted value-axis ticks, measuring each label when
@@ -1337,17 +1354,16 @@ impl ChartView {
         self.hovered = None;
     }
 
-    /// The clipped draw lists of the series in `pane`, and what each placement drew, taking
-    /// from `last` what each drew last.
+    /// Adds the clipped draw list of each series in `pane` to `list`, and returns what each
+    /// placement drew, taking from `last` what each drew last.
     fn draw_pane(
         &self,
         graph_chart: GraphChart<'_>,
         series: &mut SeriesInstances,
-        last: &mut Vec<Kept>,
+        (last, out): (&mut Vec<Kept>, &mut DrawList),
         pane: &PaneScales<'_>,
-    ) -> Result<(Vec<Command>, Vec<Kept>), ChartError> {
+    ) -> Result<Vec<Kept>, ChartError> {
         let GraphChart { graph, chart } = graph_chart;
-        let mut commands = Vec::new();
         let mut kept = Vec::new();
         for (id, axis, placed) in graph.series_in_pane(chart, pane.pane.id) {
             let Some(y) = scale_of(&pane.scales, axis) else {
@@ -1365,11 +1381,13 @@ impl ChartView {
                 continue;
             };
             if let Some(drawn) = &one.drawn {
-                commands.push(clip(pane.plot.x, pane.span, drawn.commands.clone()));
+                out.mark(Part::Series(id));
+                out.commands
+                    .push(clip(pane.plot.x, pane.span, drawn.commands.clone()));
             }
             kept.push(one);
         }
-        Ok((commands, kept))
+        Ok(kept)
     }
 
     /// The frame `placed` draws on with the y scale `y`: the chart's time scale, or a
@@ -1485,16 +1503,15 @@ impl ChartView {
     fn legend(
         &self,
         reading: Reading<'_>,
-        pane: PaneId,
-        first: Point,
+        (pane, first): (PaneId, Point),
         draw: LegendDraw<'_>,
-    ) -> Vec<Command> {
+        out: &mut DrawList,
+    ) {
         let Reading {
             graph,
             series,
             chart,
         } = reading;
-        let mut lines = Vec::new();
         let mut shown: Vec<SeriesId> = Vec::new();
         let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
         for (id, on, placed) in graph.series_in_pane(chart, pane) {
@@ -1510,10 +1527,10 @@ impl ChartView {
             if pieces.is_empty() {
                 continue;
             }
-            push_legend_line(&mut lines, origin, pieces, draw.labels);
+            out.mark(Part::Legend(id));
+            push_legend_line(&mut out.commands, origin, pieces, draw.labels);
             origin.y += LEGEND_LINE;
         }
-        lines
     }
 
     /// Formatted `(content, paint)` pieces for `legend`, leaving out any entry whose label and
