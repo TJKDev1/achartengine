@@ -40,6 +40,7 @@ fn text_of(commands: &[Command], word: &str) -> Option<(Point, f32, Weight, Pain
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     })
 }
@@ -72,6 +73,7 @@ fn a_tag_is_outlined_around_its_word() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .flatten()
@@ -188,6 +190,7 @@ fn a_link_is_underlined_from_its_start_to_its_end() {
             | Command::StrokeRects { .. }
             | Command::Polyline { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .flatten()
@@ -241,6 +244,7 @@ fn only_the_words_ending_the_row_are_tags() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .flatten()
@@ -277,6 +281,7 @@ fn only_the_first_matching_word_turns_bold() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -332,6 +337,7 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -350,6 +356,7 @@ fn a_toast_stays_above_the_footer_however_far_the_list_scrolls() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .unwrap();
@@ -456,6 +463,7 @@ fn a_filled_buttons_label_is_only_the_text_inside_it() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -489,6 +497,7 @@ fn a_wrapped_bullet_stays_inside_the_column() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();
@@ -593,7 +602,8 @@ fn clips(commands: &[Command]) -> Vec<(Rect, Vec<Command>)> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
-            | Command::StrokeRects { .. } => None,
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => None,
         })
         .collect()
 }
@@ -752,6 +762,7 @@ fn a_long_footer_label_wraps_before_the_buttons() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();

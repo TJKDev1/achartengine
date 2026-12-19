@@ -183,6 +183,7 @@ impl Panel<'_> {
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             });
         let Some(label) = label else {
@@ -391,6 +392,7 @@ fn strong(laid: &mut Laid, text: &str) {
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     });
     if let Some(weight) = first {
@@ -423,6 +425,7 @@ fn text_run(command: &Command) -> Option<(Point, Run<'_>)> {
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     }
 }

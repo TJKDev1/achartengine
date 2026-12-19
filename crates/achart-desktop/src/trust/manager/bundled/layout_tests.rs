@@ -226,6 +226,17 @@ fn line_of(command: &Command) -> String {
         Command::FillRects { color, rects: all } => {
             format!("fill {} {}", paint(*color), rects(all))
         }
+        Command::Shadow {
+            rect,
+            radius,
+            color,
+            offset,
+            blur,
+        } => format!(
+            "shadow {} {} radius {radius:?} offset {offset:?} blur {blur:?}",
+            paint(*color),
+            rect_text(*rect)
+        ),
         Command::StrokeRects { stroke, rects: all } => {
             format!("outline {} {}", paint(stroke.color), rects(all))
         }
