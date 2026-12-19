@@ -2,7 +2,8 @@
 //! and sends requests (ADR 0074).
 
 use std::fmt;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader, Read, Write};
+use std::time::{Duration, Instant};
 
 use achart_json::Json;
 
@@ -23,16 +24,28 @@ use windows as platform;
 /// A connection to a host's channel, past the hello.
 ///
 /// Requests are answered one at a time, in order, so [`request`](Self::request) blocks until
-/// its answer arrives. After any [`ClientError`] the connection may be in the middle of a line;
-/// drop the client and connect again.
+/// its answer arrives or its timeout runs out. A request that fails once it has started, such
+/// as one whose answer comes too late, may leave the connection in the middle of a line, so the
+/// client closes it, and later requests fail with [`ClientError::Unusable`]; connect again.
 #[derive(Debug)]
 pub struct Client {
-    stream: BufReader<platform::Stream>,
+    /// `None` once a request failed after it started, so a late answer is never read as the
+    /// next request's.
+    stream: Option<BufReader<Timed>>,
+    timeout: Duration,
     next_id: u64,
     host: HelloAnswer,
 }
 
 impl Client {
+    /// How long a request waits for its answer unless [`set_timeout`](Self::set_timeout) says
+    /// otherwise: 10 seconds (ADR 0074 explains the number).
+    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// How long [`connect`](Self::connect) waits for the answer to its hello: 5 seconds, the
+    /// same as the host's limit for receiving the hello.
+    pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+
     /// Connects to the host `discovery` describes and says hello as `client_name`, such as
     /// `achart-dev 0.3.0`.
     ///
@@ -46,11 +59,20 @@ impl Client {
     /// [`ClientError::UnsupportedProtocol`] if the host speaks another protocol version,
     /// [`ClientError::Unreachable`] if the address refuses, [`ClientError::NotSameUser`] or
     /// [`ClientError::WrongProcess`] if the host fails the user check,
-    /// [`ClientError::HelloRefused`] if the host refuses the token, and the other
+    /// [`ClientError::HelloRefused`] if the host refuses the token, [`ClientError::Timeout`] if
+    /// it doesn't answer the hello within [`HELLO_TIMEOUT`](Self::HELLO_TIMEOUT), and the other
     /// [`ClientError`]s if the connection breaks or the host's answer is malformed.
     pub fn connect(discovery: &Discovery, client_name: &str) -> Result<Self, ClientError> {
         let own_user = platform::current_user()?;
-        Self::connect_as(discovery, client_name, &own_user)
+        Self::connect_as(discovery, client_name, &own_user, Self::HELLO_TIMEOUT)
+    }
+
+    /// Sets how long each later request may take, from the start of its write to the end of its
+    /// answer. A timeout so large that the deadline would overflow means no deadline, and
+    /// [`Duration::ZERO`] fails the request with [`ClientError::Timeout`] before it sends
+    /// anything.
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
     }
 
     /// The host's protocol version, app and engine versions, and operations, from its answer to
@@ -65,14 +87,20 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`ClientError::RequestTooLong`] if the request's line is over 1 MiB, and the other
-    /// [`ClientError`]s if the connection breaks or the answer is malformed, over 16 MiB, or
-    /// answers another request.
+    /// [`ClientError::RequestTooLong`] if the request's line is over 1 MiB,
+    /// [`ClientError::Timeout`] if the answer hasn't arrived within the timeout,
+    /// [`ClientError::Unusable`] if an earlier request failed, and the other [`ClientError`]s
+    /// if the connection breaks or the answer is malformed, over 16 MiB, or answers another
+    /// request.
+    ///
+    /// Any error except `RequestTooLong`, which is checked before anything is sent, closes the
+    /// connection.
     pub fn request(
         &mut self,
         op: &str,
         args: Option<Json>,
     ) -> Result<Result<Json, ErrorAnswer>, ClientError> {
+        let stream = self.stream.as_mut().ok_or(ClientError::Unusable)?;
         let id = self.next_id;
         self.next_id += 1;
         let line = Request {
@@ -85,11 +113,18 @@ impl Client {
         if line.len() - 1 > MAX_REQUEST_LINE {
             return Err(ClientError::RequestTooLong);
         }
-        Ok(exchange(&mut self.stream, id, &line)?.result)
+        match exchange(stream, id, &line, self.timeout) {
+            Ok(answer) => Ok(answer.result),
+            Err(error) => {
+                self.stream = None;
+                Err(error)
+            }
+        }
     }
 
-    /// [`connect`](Self::connect) with the user to compare the host's against. Tests pass
-    /// another user to see the check refuse a host without creating a real one.
+    /// [`connect`](Self::connect) with the user to compare the host's against and the time to
+    /// wait for the hello's answer. Tests pass another user to see the check refuse a host
+    /// without creating a real one, and a short wait.
     #[cfg_attr(
         unix,
         expect(
@@ -101,6 +136,7 @@ impl Client {
         discovery: &Discovery,
         client_name: &str,
         own_user: &platform::User,
+        hello_timeout: Duration,
     ) -> Result<Self, ClientError> {
         if discovery.protocol != PROTOCOL {
             return Err(ClientError::UnsupportedProtocol {
@@ -112,10 +148,14 @@ impl Client {
         if platform::server_user(&stream, discovery)? != *own_user {
             return Err(ClientError::NotSameUser);
         }
-        let mut stream = BufReader::new(stream);
-        let host = hello(&mut stream, discovery, client_name)?;
-        Ok(Self {
+        let mut stream = BufReader::new(Timed {
             stream,
+            deadline: None,
+        });
+        let host = hello(&mut stream, discovery, client_name, hello_timeout)?;
+        Ok(Self {
+            stream: Some(stream),
+            timeout: Self::DEFAULT_TIMEOUT,
             next_id: HELLO_ID + 1,
             host,
         })
@@ -127,9 +167,10 @@ const HELLO_ID: u64 = 1;
 
 /// Sends the hello and reads the host's answer to it.
 fn hello(
-    stream: &mut BufReader<platform::Stream>,
+    stream: &mut BufReader<Timed>,
     discovery: &Discovery,
     client_name: &str,
+    timeout: Duration,
 ) -> Result<HelloAnswer, ClientError> {
     let line = Hello {
         id: HELLO_ID,
@@ -138,7 +179,7 @@ fn hello(
         client: client_name.to_owned(),
     }
     .to_line();
-    let ok = exchange(stream, HELLO_ID, &line)?
+    let ok = exchange(stream, HELLO_ID, &line, timeout)?
         .result
         .map_err(ClientError::HelloRefused)?;
     let host = HelloAnswer::from_json(&ok).map_err(ClientError::BadAnswer)?;
@@ -150,16 +191,22 @@ fn hello(
     Ok(host)
 }
 
-/// Writes one request line and reads the answer to it, which must carry the request's `id`.
+/// Writes one request line and reads the answer to it, which must carry the request's `id`,
+/// all within `timeout`.
 fn exchange(
-    stream: &mut BufReader<platform::Stream>,
+    stream: &mut BufReader<Timed>,
     id: u64,
     line: &str,
+    timeout: Duration,
 ) -> Result<Answer, ClientError> {
-    let writer = stream.get_mut();
-    writer.write_all(line.as_bytes())?;
-    writer.flush()?;
-    let answer = read_line(stream, MAX_ANSWER_LINE)?.ok_or(ClientError::Closed)?;
+    stream.get_mut().start(timeout);
+    stream
+        .get_mut()
+        .write_all(line.as_bytes())
+        .map_err(write_error)?;
+    let answer = read_line(stream, MAX_ANSWER_LINE)
+        .map_err(read_error)?
+        .ok_or(ClientError::Closed)?;
     let answer = Answer::from_line(&answer).map_err(ClientError::BadAnswer)?;
     if answer.id != id {
         return Err(ClientError::WrongId {
@@ -168,6 +215,81 @@ fn exchange(
         });
     }
     Ok(answer)
+}
+
+fn write_error(error: io::Error) -> ClientError {
+    if error.kind() == io::ErrorKind::TimedOut {
+        ClientError::Timeout
+    } else {
+        ClientError::Io(error)
+    }
+}
+
+fn read_error(error: LineError) -> ClientError {
+    match error {
+        LineError::Io(io_error) if io_error.kind() == io::ErrorKind::TimedOut => {
+            ClientError::Timeout
+        }
+        LineError::TooLong | LineError::Truncated | LineError::NotUtf8 | LineError::Io(_) => {
+            ClientError::Line(error)
+        }
+    }
+}
+
+/// The platform's stream with a deadline on its reads and writes, so a whole exchange waits at
+/// most its timeout however the host splits its answer.
+#[derive(Debug)]
+struct Timed {
+    stream: platform::Stream,
+    /// `None` means no deadline.
+    deadline: Option<Instant>,
+}
+
+impl Timed {
+    /// Starts an exchange that may take `timeout`.
+    fn start(&mut self, timeout: Duration) {
+        self.deadline = now().checked_add(timeout);
+    }
+
+    /// The time left before the deadline, never zero: `None` if there is no deadline, or a
+    /// [`io::ErrorKind::TimedOut`] error once it has passed.
+    fn time_left(&self) -> io::Result<Option<Duration>> {
+        let Some(deadline) = self.deadline else {
+            return Ok(None);
+        };
+        let left = deadline.saturating_duration_since(now());
+        if left.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.time_left()?;
+        platform::read(&mut self.stream, buf, left)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let left = self.time_left()?;
+        platform::write(&mut self.stream, buf, left)
+    }
+
+    /// Writes go straight to the socket or pipe, so there is nothing to flush.
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a request's timeout is wall time; the client is a command line's, not engine code"
+)]
+fn now() -> Instant {
+    Instant::now()
 }
 
 /// Why the client couldn't connect, or couldn't get an answer.
@@ -212,6 +334,10 @@ pub enum ClientError {
         /// The id in the answer.
         got: u64,
     },
+    /// The host didn't read the request or finish its answer within the timeout.
+    Timeout,
+    /// An earlier request failed after it started, so the client closed the connection.
+    Unusable,
     /// Writing to the host failed.
     Io(io::Error),
 }
@@ -260,6 +386,10 @@ impl fmt::Display for ClientError {
             Self::WrongId { sent, got } => {
                 write!(f, "the answer to request {sent} has id {got}")
             }
+            Self::Timeout => f.write_str("the app didn't answer in time; it may be busy or stuck"),
+            Self::Unusable => {
+                f.write_str("an earlier request failed, so the connection is closed; connect again")
+            }
             Self::Io(error) => write!(f, "can't write to the app: {error}"),
         }
     }
@@ -278,7 +408,9 @@ impl std::error::Error for ClientError {
             | Self::WrongProcess { .. }
             | Self::RequestTooLong
             | Self::Closed
-            | Self::WrongId { .. } => None,
+            | Self::WrongId { .. }
+            | Self::Timeout
+            | Self::Unusable => None,
         }
     }
 }

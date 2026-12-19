@@ -21,12 +21,14 @@ achart-json = { path = "../achart-json", version = "0.0.0" }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# The named pipe's server process and its user, to check the host runs as the same user (ADR 0074).
+# The named pipe's server process and its user, to check the host runs as the same user, and
+# overlapped reads and writes on the pipe, to give up on a host that doesn't answer (ADR 0074).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",
+  "Win32_System_IO",
   "Win32_System_Pipes",
   "Win32_System_Threading",
 ] }

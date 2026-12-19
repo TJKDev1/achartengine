@@ -604,5 +604,44 @@ the watch. A file past `MAX_PLUGIN_BYTES` isn't read.
 A series plugin is loaded apart from these, and `begin_reload` doesn't reach its series kind
 yet (#644).
 
+## Amendment: the client gives up on a host that doesn't answer (#609)
+
+The client blocked in its write and its read with no deadline, so a host that accepted the
+connection and then never answered, such as one whose event loop is stuck or a fake server, hung
+`Client::connect`, `Client::request` and the command line built on them.
+
+Each exchange now has a deadline. The hello gets 5 seconds, the same as the host's limit for
+receiving it. A request gets 10 seconds by default, and `Client::set_timeout` changes that for
+later requests. The deadline covers writing the request and reading the whole answer, so a host
+that sends its answer a byte at a time can't stretch it.
+
+Every operation in the table answers within a frame or two, and a load or reload that opens the
+permission prompt answers at once with `waiting-for-user`, so one timeout fits every request of
+version 1. A later operation that waits for the user should answer at once and let the client
+poll, as loads do, rather than need a longer timeout.
+
+A request that runs out of time fails with `ClientError::Timeout`. Its answer may still arrive,
+and reading it as the next request's would give that request the wrong answer. So after a
+timeout, or any other error once a request has started, the client closes the connection, and
+later requests fail with `ClientError::Unusable` without sending anything. The caller connects
+again.
+
+On macOS and Linux each read and write sets the socket's timeout to the time left before the
+deadline. On Windows a pipe opened as a `File` has no timeouts, so there were two ways to add
+one.
+
+**Overlapped I/O.** The client opens the pipe with `FILE_FLAG_OVERLAPPED`, starts each
+`ReadFile` or `WriteFile` with an event, and waits on the event for the time left. On a timeout
+it cancels the read or write with `CancelIoEx` and waits for the cancel to finish before the
+buffer is freed.
+
+**A thread for reading.** A thread reads lines into a channel, and the client waits with
+`recv_timeout`. A write to a host that stopped reading still blocks, so writes would need a
+thread too. A thread blocked in a synchronous read can't be stopped, because closing the handle
+under it may block as well, so every timeout would leave a thread behind.
+
+The client uses overlapped I/O. It runs on the calling thread, leaves nothing running after a
+timeout, and needs only one more `windows-sys` feature, `Win32_System_IO`.
+
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

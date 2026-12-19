@@ -10,9 +10,11 @@ pub achart_dev_channel::ClientError::Line(achart_dev_channel::LineError)
 pub achart_dev_channel::ClientError::NotSameUser
 pub achart_dev_channel::ClientError::PeerCheck(core::io::error::Error)
 pub achart_dev_channel::ClientError::RequestTooLong
+pub achart_dev_channel::ClientError::Timeout
 pub achart_dev_channel::ClientError::Unreachable(core::io::error::Error)
 pub achart_dev_channel::ClientError::UnsupportedProtocol
 pub achart_dev_channel::ClientError::UnsupportedProtocol::host: u32
+pub achart_dev_channel::ClientError::Unusable
 pub achart_dev_channel::ClientError::WrongId
 pub achart_dev_channel::ClientError::WrongId::got: u64
 pub achart_dev_channel::ClientError::WrongId::sent: u64
@@ -169,9 +171,12 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_dev_channel::Answer
 impl core::panic::unwind_safe::UnwindSafe for achart_dev_channel::Answer
 pub struct achart_dev_channel::Client
 impl achart_dev_channel::Client
+pub const achart_dev_channel::Client::DEFAULT_TIMEOUT: core::time::Duration
+pub const achart_dev_channel::Client::HELLO_TIMEOUT: core::time::Duration
 pub fn achart_dev_channel::Client::connect(&achart_dev_channel::Discovery, &str) -> core::result::Result<Self, achart_dev_channel::ClientError>
 pub fn achart_dev_channel::Client::host(&self) -> &achart_dev_channel::HelloAnswer
 pub fn achart_dev_channel::Client::request(&mut self, &str, core::option::Option<achart_json::Json>) -> core::result::Result<core::result::Result<achart_json::Json, achart_dev_channel::ErrorAnswer>, achart_dev_channel::ClientError>
+pub fn achart_dev_channel::Client::set_timeout(&mut self, core::time::Duration)
 impl core::fmt::Debug for achart_dev_channel::Client
 pub fn achart_dev_channel::Client::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_dev_channel::Client

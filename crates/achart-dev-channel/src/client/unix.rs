@@ -1,9 +1,11 @@
 //! The client's socket and user check on macOS and Linux: a Unix domain socket, and the peer's
 //! user id from `getpeereid` or `SO_PEERCRED`.
 
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::time::Duration;
 
 use super::ClientError;
 use crate::discovery::Discovery;
@@ -32,14 +34,40 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
     if !path.is_absolute() {
         return Err(ClientError::BadAddress(address.to_owned()));
     }
-    let stream = UnixStream::connect(path).map_err(ClientError::Unreachable)?;
-    // The client has no timeout yet (#609). In tests a client stuck waiting for an answer, such
-    // as one a broken line never ends, fails the test in 2 s instead of hanging it.
-    #[cfg(test)]
-    stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-        .map_err(ClientError::Unreachable)?;
-    Ok(stream)
+    UnixStream::connect(path).map_err(ClientError::Unreachable)
+}
+
+/// Reads what has arrived, waiting at most `timeout` for something to, or without a limit for
+/// `None`. A wait that runs out fails with [`io::ErrorKind::TimedOut`]. `timeout` must not be
+/// zero.
+pub(super) fn read(
+    stream: &mut Stream,
+    buf: &mut [u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
+    stream.set_read_timeout(timeout)?;
+    stream.read(buf).map_err(would_block_as_timed_out)
+}
+
+/// Writes what fits, waiting at most `timeout` for room, or without a limit for `None`. A wait
+/// that runs out fails with [`io::ErrorKind::TimedOut`]. `timeout` must not be zero.
+pub(super) fn write(
+    stream: &mut Stream,
+    buf: &[u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
+    stream.set_write_timeout(timeout)?;
+    stream.write(buf).map_err(would_block_as_timed_out)
+}
+
+/// A socket reports a wait that ran out as [`io::ErrorKind::WouldBlock`]; the client expects
+/// [`io::ErrorKind::TimedOut`], as on Windows.
+fn would_block_as_timed_out(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        io::ErrorKind::TimedOut.into()
+    } else {
+        error
+    }
 }
 
 /// The user the socket's other end runs as. The socket has no process to check against the
