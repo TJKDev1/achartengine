@@ -13,8 +13,10 @@ use super::*;
 use crate::host::AppView;
 use crate::{FileStorage, Host};
 
-/// How long a test connection has to say hello: long enough for any test that says it.
-const TEST_HELLO_WITHIN: Duration = Duration::from_secs(2);
+/// How long a test connection has to say hello: long enough for any test that says it, even
+/// while other tests build plugins with cargo and hold the host's threads back. No test waits
+/// for it to pass; the late-hello test sets its own.
+const TEST_HELLO_WITHIN: Duration = Duration::from_secs(5);
 
 const APP: &str = "Test App 1.2.3";
 
@@ -267,7 +269,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
     let address = discovery.clone();
     let idle = connect(&discovery).unwrap();
     rings
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(5))
         .expect("opening rings the loop, which adds the Dev mark");
     host.serve_dev_channel(&AppView::default());
     // A request the loop never answers: closing must end its wait too.
@@ -275,7 +277,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
         let mut client = connect(&discovery).unwrap();
         client.request("app.info", None).map(drop)
     });
-    rings.recv_timeout(Duration::from_secs(2)).unwrap();
+    rings.recv_timeout(Duration::from_secs(5)).unwrap();
 
     // `drop` returns once every thread is joined.
     channel.close();
@@ -351,7 +353,7 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
     });
     let later = thread::spawn(move || client.request("later", None).unwrap());
     rings
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(Duration::from_secs(5))
         .expect("a later request rings the loop");
     host.serve_dev_channel(&AppView::default());
     assert!(

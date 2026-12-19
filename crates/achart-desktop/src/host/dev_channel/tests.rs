@@ -30,7 +30,7 @@ fn open_in(host: &mut Host, folder: &Path) -> DevChannel {
         folder,
         socket_folder: None,
         app: "Test 1.0",
-        hello_within: Duration::from_secs(2),
+        hello_within: Duration::from_secs(5),
     })
     .unwrap()
 }
