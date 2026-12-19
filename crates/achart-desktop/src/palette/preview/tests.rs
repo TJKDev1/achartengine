@@ -583,3 +583,29 @@ fn an_add_needs_a_window_with_a_chart() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn each_error_says_what_failed() {
+    let add = crate::AddToChartError::NothingToDraw;
+    let add_text = add.to_string();
+    let abandon = achart_core::AbandonError::Untracked;
+    let abandon_text = abandon.to_string();
+    let cases = [
+        (
+            PaletteAddError::NoChart,
+            "the palette isn't over a chart".to_owned(),
+        ),
+        (
+            PaletteAddError::NotContained("test.fetcher".into()),
+            "`test.fetcher` can't be previewed".to_owned(),
+        ),
+        (PaletteAddError::Add(add), add_text),
+        (
+            PaletteAddError::NotTakenBack(abandon),
+            format!("the preview stays added: {abandon_text}"),
+        ),
+    ];
+    for (error, text) in cases {
+        assert_eq!(error.to_string(), text);
+    }
+}
