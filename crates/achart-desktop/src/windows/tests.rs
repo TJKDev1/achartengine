@@ -1199,37 +1199,42 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
     );
 }
 
+/// Publishes `symbol` for the link group `group` as a plugin would.
+fn publish_symbol(bus: &Bus, group: Option<u64>, symbol: &str) {
+    let change = SymbolChange {
+        source: "example.watchlist".into(),
+        group,
+        symbol: symbol.into(),
+    };
+    bus.publish(SymbolChange::TOPIC, change.encode().unwrap())
+        .unwrap();
+}
+
+/// Delivers the bus and receives with a hook that records, at each call, the symbols of
+/// `charts`. Returns what `receive` returned and those records.
+fn receive_with_hook(
+    app: &mut App,
+    charts: [ChartId; 2],
+) -> ((bool, Vec<SymbolChanged>), Vec<[String; 2]>) {
+    deliver_all(&app.bus);
+    let mut calls = Vec::new();
+    let received = app.windows.receive(&mut app.host, &mut |_, host| {
+        calls.push(charts.map(|chart| host.graph().chart(chart).unwrap().symbol.clone()));
+    });
+    (received, calls)
+}
+
 #[test]
-fn before_edit_runs_once_before_the_first_symbol_that_changes_a_chart() {
-    let mut app = App::new("windows-before-edit", false);
+fn before_edit_doesnt_run_when_no_symbol_changes_a_chart() {
+    let mut app = App::new("windows-before-edit-none", false);
     let a = app.open(Some(4));
     let b = app.open(Some(5));
-    let (in_a, in_b) = (app.first(a), app.first(b));
-    let publish = |app: &App, group: Option<u64>, symbol: &str| {
-        let change = SymbolChange {
-            source: "example.watchlist".into(),
-            group,
-            symbol: symbol.into(),
-        };
-        app.bus
-            .publish(SymbolChange::TOPIC, change.encode().unwrap())
-            .unwrap();
-    };
-    // Each call of the hook, with the symbols of a's and b's charts when it ran.
-    let receive = |app: &mut App| {
-        deliver_all(&app.bus);
-        let mut calls = Vec::new();
-        let received = app.windows.receive(&mut app.host, &mut |_, host| {
-            let symbol = |chart| host.graph().chart(chart).unwrap().symbol.clone();
-            calls.push([symbol(in_a), symbol(in_b)]);
-        });
-        (received, calls)
-    };
-
+    let charts = [app.first(a), app.first(b)];
+    // Bytes that don't decode.
     app.bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
-    publish(&app, None, "SOL");
-    publish(&app, Some(6), "SOL");
-    publish(&app, Some(4), "");
+    publish_symbol(&app.bus, None, "SOL");
+    publish_symbol(&app.bus, Some(6), "SOL"); // a group no chart is in
+    publish_symbol(&app.bus, Some(4), ""); // the symbol a's chart shows
     let crosshair = Crosshair {
         source: "example.panel".into(),
         group: Some(4),
@@ -1238,20 +1243,24 @@ fn before_edit_runs_once_before_the_first_symbol_that_changes_a_chart() {
     app.bus
         .publish(Crosshair::TOPIC, crosshair.encode().unwrap())
         .unwrap();
-    let (_, calls) = receive(&mut app);
-    assert!(calls.is_empty(), "no symbol changes a chart");
+    let (_, calls) = receive_with_hook(&mut app, charts);
+    assert!(calls.is_empty(), "{calls:?}");
+}
 
-    publish(&app, Some(4), "SOL");
-    publish(&app, Some(5), "ETH");
-    publish(&app, Some(4), "BTC");
-    let ((_, changed), calls) = receive(&mut app);
-    assert_eq!(
-        calls,
-        [[String::new(), String::new()]],
-        "once, before the first"
-    );
+#[test]
+fn before_edit_runs_once_before_the_first_symbol_that_changes_a_chart() {
+    let mut app = App::new("windows-before-edit-once", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(5));
+    let charts = [app.first(a), app.first(b)];
+    publish_symbol(&app.bus, Some(4), "SOL");
+    publish_symbol(&app.bus, Some(5), "ETH");
+    publish_symbol(&app.bus, Some(4), "BTC");
+    let ((_, changed), calls) = receive_with_hook(&mut app, charts);
+    let unset = [String::new(), String::new()];
+    assert_eq!(calls, [unset], "once, before the first");
     assert_eq!(changed.len(), 3);
-    assert_eq!([app.symbol(in_a), app.symbol(in_b)], ["BTC", "ETH"]);
+    assert_eq!(charts.map(|chart| app.symbol(chart)), ["BTC", "ETH"]);
 }
 
 #[test]

@@ -136,8 +136,8 @@ impl PaletteLayer {
     /// edit doesn't join the preview's group (ADR 0075). The form stays open, and adds the
     /// node on Add. Returns whether there was a preview.
     ///
-    /// For symbols from the bus, the app calls it in the hook it gives [`Windows::receive`],
-    /// which runs it only when a symbol is about to change a chart.
+    /// For a symbol from the bus, call it from the `before_edit` hook you pass to
+    /// [`Windows::receive`]. `receive` runs the hook only when a symbol is about to change a chart.
     ///
     /// # Errors
     ///

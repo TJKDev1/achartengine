@@ -1630,18 +1630,21 @@ impl Windows {
     /// anything on the topics. So is a symbol the host refuses to set. A window's own symbol
     /// changes were set in every window when it published them.
     ///
-    /// `before_edit` runs once, before the first symbol that changes a chart, and not at all when
-    /// none does. A symbol is an edit that doesn't come from the palette, so an app with a
+    /// `before_edit` runs once, just before the first symbol that would change a chart. It doesn't
+    /// run when no symbol does, or for crosshairs, which aren't edits.
+    ///
+    /// A symbol is an edit that doesn't come from the palette. An app with a
     /// [`PaletteLayer`](crate::PaletteLayer) calls
-    /// [`before_outside_edit`](crate::PaletteLayer::before_outside_edit) in it, which takes an
-    /// open preview back before the symbol joins its undo group (ADR 0075). Following a
-    /// crosshair isn't an edit and doesn't run it.
+    /// [`before_outside_edit`](crate::PaletteLayer::before_outside_edit) in the hook, so an open
+    /// preview is taken back before the symbol joins its undo group (ADR 0075).
+    ///
+    /// The returned `bool` leaves out what the hook changed, which the app knows from the hook.
     pub fn receive(
         &mut self,
         host: &mut Host,
         before_edit: &mut dyn FnMut(&mut Self, &mut Host),
     ) -> (bool, Vec<SymbolChanged>) {
-        let mut before_edit = Some(before_edit);
+        let mut hook = Some(before_edit);
         let mut changed = false;
         for delivered in self.crosshairs.take() {
             if let Ok(crosshair) = Crosshair::decode(&delivered.message) {
@@ -1659,14 +1662,15 @@ impl Windows {
             if change.source.starts_with(PUBLISHER_PREFIX) {
                 continue;
             }
-            if !changes_a_symbol(host, &self.charts_in(group), &change.symbol) {
+            let mut charts = self.charts_in(group);
+            if !any_shows_another(host, &charts, &change.symbol) {
                 continue;
             }
-            if let Some(before_edit) = before_edit.take() {
-                before_edit(self, host);
+            if let Some(hook) = hook.take() {
+                hook(self, host);
+                // The hook may have changed the layouts.
+                charts = self.charts_in(group);
             }
-            // Read the group again: `before_edit` may have changed the layouts.
-            let charts = self.charts_in(group);
             if let Ok(set) = set_symbols(host, &charts, &change.symbol) {
                 symbols.extend(set);
             }
@@ -1831,8 +1835,8 @@ pub fn layout_edit_windows(app_edit: &[u8]) -> Option<Vec<WindowKey>> {
     Some(layouts.into_iter().map(|(key, _)| key).collect())
 }
 
-/// Whether setting `symbol` on `charts` would change one of them.
-fn changes_a_symbol(host: &Host, charts: &[(WindowKey, ChartId)], symbol: &str) -> bool {
+/// Whether any of `charts` shows a symbol other than `symbol`.
+fn any_shows_another(host: &Host, charts: &[(WindowKey, ChartId)], symbol: &str) -> bool {
     charts.iter().any(|&(_, chart)| {
         host.graph()
             .chart(chart)

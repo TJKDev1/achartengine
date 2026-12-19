@@ -500,6 +500,7 @@ fn an_outside_edit_abandons_the_preview_first() {
     assert_eq!(app.host.graph().chart(app.chart).unwrap().symbol, "ETHUSD");
 }
 
+/// The hook `receive` runs sees the graph with the preview gone and the symbol not yet set.
 #[test]
 fn a_linked_symbol_abandons_the_preview_before_it_applies() {
     let mut app = App::new("palette-add-linked-symbol");
@@ -520,7 +521,9 @@ fn a_linked_symbol_abandons_the_preview_before_it_applies() {
         .unwrap();
     deliver_all(app.host.bus());
 
-    let (layer, key, mut abandoned) = (&mut app.layer, app.key, None);
+    let key = app.key;
+    let layer = &mut app.layer;
+    let mut abandoned = None;
     let (_, changed) = app.windows.receive(&mut app.host, &mut |windows, host| {
         let had = layer.before_outside_edit(windows, host).unwrap();
         abandoned = Some((had, state_of(host, windows, key)));

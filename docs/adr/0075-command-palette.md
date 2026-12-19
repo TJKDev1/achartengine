@@ -631,8 +631,8 @@ when a plugin needs a step that isn't a toggle.
 
 ## Amendment: the app hears of a linked symbol before it applies (#670)
 
-The host abandons a preview before it applies an edit that doesn't come from the palette (Preview,
-above), and the app does that with `PaletteLayer::before_outside_edit`. A symbol a plugin
+An edit that doesn't come from the palette abandons the preview first (Preview, above), and the
+app does that with `PaletteLayer::before_outside_edit`. A symbol a plugin
 publishes on `symbol.1` for a link group is such an edit, but `Windows::receive` applied it with
 no way for the app to learn first that one was waiting. achart-app kept a listener of its own on
 `symbol.1` to find out, which covered one topic and held a second copy of what the bus delivered.
@@ -647,13 +647,12 @@ no way for the app to learn first that one was waiting. achart-app kept a listen
 3. **A hook `receive` calls** once, before the first symbol that changes a chart.
 
 **Decision.** Option 3: `Windows::receive(host, before_edit)`, where `before_edit` is
-`&mut dyn FnMut(&mut Windows, &mut Host)`. `receive` calls it at most once per call, after it has
-decoded the messages and found one that sets a symbol a chart doesn't show yet, and before it sets
-any. It doesn't call it for crosshairs, which aren't edits, or when no symbol changes a chart. The
+`&mut dyn FnMut(&mut Windows, &mut Host)`. `receive` calls it at most once per call, when it reaches
+the first message that sets a symbol a chart doesn't show yet, and before it sets that one. It doesn't call it for crosshairs, which aren't edits, or when no symbol changes a chart. The
 app passes a closure that calls `before_outside_edit`; an app without a palette passes `&mut |_, _|
 {}`. It takes `Windows` and `Host` because `before_outside_edit` takes them both.
 
-The hook is a new parameter of `receive`, not a second method beside it. A `receive` that runs no
-hook would be the one an app already calls, and nothing would tell the app it now has a preview to
-abandon; a parameter makes every caller say what runs before the edit. Any edit `receive` applies
+The hook is a parameter of `receive`, not a second method beside it. If `receive` kept its old
+signature, apps would compile unchanged and never learn that they have a preview to abandon. A
+parameter makes every caller say what runs before the edit. Any edit `receive` applies
 later, from a new topic, goes through the same hook.
