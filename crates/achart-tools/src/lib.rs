@@ -35,7 +35,7 @@ use core::fmt;
 mod editor;
 mod trendline;
 
-pub use editor::{Editor, Layer, Plot, Response};
+pub use editor::{Editor, InspectedDrawing, Layer, Plot, Response};
 pub use trendline::{Trendline, TrendlineState};
 
 /// The view's frame, which a tool's calls take, and the chart points it maps, which a
