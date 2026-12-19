@@ -14,7 +14,7 @@ use achart_core::{
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
-    Bus, Grants, HostServices, Limits, Logs, Measure, NetBackend, NodeLink, PluginNode,
+    Bus, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink, PluginNode,
     PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
@@ -31,7 +31,8 @@ impl Host {
     /// stay out of the graph in [`unbuilt_nodes`](Self::unbuilt_nodes) with their wires in
     /// [`unconnected`](Self::unconnected), kept as on [open](Self::open_workspace) (ADR 0074).
     /// Returns [`Walked::Nothing`] if there is nothing to undo, and otherwise the app edits to
-    /// apply.
+    /// apply. A plan step that ran a plugin's toggle is taken back by running the toggle again on
+    /// its nodes, and its app edit isn't among those returned (#512).
     ///
     /// # Errors
     ///
@@ -44,7 +45,8 @@ impl Host {
     /// Makes the latest undone step again, as [`Graph::redo`] does, building plugin nodes with
     /// the host's factory and updating [`unbuilt_nodes`](Self::unbuilt_nodes) and
     /// [`unconnected`](Self::unconnected) as [`undo`](Self::undo) does. Returns
-    /// [`Walked::Nothing`] if there is nothing to redo, and otherwise the app edits to apply.
+    /// [`Walked::Nothing`] if there is nothing to redo, and otherwise the app edits to apply,
+    /// without a plugin toggle's, which runs again as [`undo`](Self::undo) runs it.
     ///
     /// # Errors
     ///
@@ -79,7 +81,9 @@ impl Host {
         };
         let built = factory.built;
         keep_links(&mut self.links, built);
-        result
+        // An undo or a redo is the app's walk of the history, whoever pressed the chord, and an
+        // invocation that reaches no node then needs no notice (#512).
+        self.rerun_walked_toggles(result, InvokedBy::App)
     }
 
     /// Builds a node from `description`, whose kind names a loaded plugin, and puts it in

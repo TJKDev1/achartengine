@@ -1572,6 +1572,8 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StackError
 pub enum achart_desktop::StepError
 pub achart_desktop::StepError::Add(alloc::boxed::Box<achart_desktop::AddToChartError>)
 pub achart_desktop::StepError::App(alloc::string::String)
+pub achart_desktop::StepError::Invoke(achart_host::bus::commands::InvokeError)
+pub achart_desktop::StepError::NotOnChart
 pub achart_desktop::StepError::Set(alloc::boxed::Box<achart_desktop::StackError>)
 impl core::error::Error for achart_desktop::StepError
 impl core::fmt::Debug for achart_desktop::StepError

@@ -65,8 +65,34 @@ fn sample_plugins() -> Vec<PlanPlugin> {
             name: String::from(name),
             manifest: manifest_with(id, perms),
             schema: indicator_schema(),
+            commands: plugin_commands(),
         })
         .collect()
+}
+
+/// Every sample plugin's commands: `labels` may be a step, `bands` is a toggle the plugin doesn't
+/// mark plannable, `alert` is sensitive and `width` takes parameters.
+fn plugin_commands() -> Vec<Command> {
+    let sensitive_toggle = CommandFlags {
+        sensitive: true,
+        toggle: true,
+        ..CommandFlags::NONE
+    };
+    vec![
+        command_with("labels", "Labels", CommandFlags::PLANNABLE_TOGGLE),
+        command_with("bands", "Bands", CommandFlags::TOGGLE),
+        command_with("alert", "Alert", sensitive_toggle),
+        command_with("width", "Band width", CommandFlags::PLANNABLE_TOGGLE)
+            .with_parameters(all_kinds_schema()),
+    ]
+}
+
+fn plugin_step(plugin: &str, command: &str, arguments: Option<Settings>) -> PlanStep {
+    PlanStep::PluginCommand {
+        plugin: String::from(plugin),
+        command: String::from(command),
+        arguments,
+    }
 }
 
 fn sample_nodes() -> Vec<PlanNode> {
@@ -428,6 +454,7 @@ fn check_plan_enforces_empty_args_64b_set_and_1024b_arg_caps() {
         name: String::from("Note"),
         manifest: manifest_with("achart.note", vec![]),
         schema,
+        commands: Vec::new(),
     }];
     let nodes = vec![PlanNode {
         node: 1,
@@ -501,6 +528,7 @@ fn check_plan_rejects_shell_role_in_add_and_any_encode_error_in_set() {
             name: None,
         },
         schema: indicator_schema(),
+        commands: Vec::new(),
     };
     let plugins = vec![shell_plugin];
     let env = PlanEnvironment {
@@ -532,12 +560,14 @@ fn token_plan_fixtures() -> (Vec<PlanPlugin>, Vec<PlanNode>) {
             name: String::from("Acme"),
             manifest: manifest_with("acme.plug", vec![]),
             schema: schema.clone(),
+            commands: Vec::new(),
         },
         PlanPlugin {
             id: String::from("other.plug"),
             name: String::from("Other"),
             manifest: manifest_with("other.plug", vec![]),
             schema,
+            commands: Vec::new(),
         },
     ];
     let nodes = vec![PlanNode {
@@ -648,4 +678,275 @@ fn a_rejected_steps_title_holds_no_text_from_the_provider() {
         let plan = check_plan(&[step], &env);
         assert_eq!(plan.steps[0].title, title, "host text only");
     }
+}
+
+#[test]
+fn a_plugins_plannable_toggle_is_a_step_titled_from_its_sections() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let plan = check_plan(
+        &[
+            plugin_step("achart.rsi", "labels", None),
+            plugin_step(
+                "achart.rsi",
+                "width",
+                Some(Settings::new().with("period", Setting::Int(3))),
+            ),
+        ],
+        &env,
+    );
+    assert_eq!(plan.runnable_count(), 2, "both steps allowed");
+    assert_eq!(
+        plan.steps[0].title, "RSI: Labels",
+        "plugin name and command title"
+    );
+    assert_eq!(
+        plan.steps[1].title,
+        "RSI: Band width (Period 3, Factor 2, Active on, Mode ema, Colour #112233, Line solid, \
+         Source close, Label main)",
+        "the arguments with their defaults, labelled from the parameters, as an app command's"
+    );
+    let PlanStep::PluginCommand { arguments, .. } = &plan.steps[1].step else {
+        panic!("expected a plugin command step");
+    };
+    assert_eq!(
+        arguments.as_ref().and_then(|args| args.get("active")),
+        Some(&Setting::Bool(true)),
+        "defaults filled"
+    );
+}
+
+#[test]
+fn a_plugins_command_is_refused_unless_it_is_a_plannable_toggle() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    assert_rejected(
+        &env,
+        vec![
+            (
+                plugin_step("achart.rsi", "bands", None),
+                StepRejection::NotPlannable,
+                "Not plannable",
+            ),
+            (
+                plugin_step("achart.rsi", "alert", None),
+                StepRejection::SensitiveCommand,
+                "Sensitive command",
+            ),
+            (
+                plugin_step("achart.rsi", "missing", None),
+                StepRejection::UnknownCommand,
+                "Unknown command",
+            ),
+            (
+                plugin_step("not.installed", "labels", None),
+                StepRejection::PluginNotInstalled,
+                "Not installed",
+            ),
+            (
+                plugin_step(
+                    "achart.rsi",
+                    "labels",
+                    Some(Settings::new().with("period", Setting::Int(3))),
+                ),
+                StepRejection::InvalidArguments,
+                "Invalid arguments",
+            ),
+            (
+                plugin_step(
+                    "achart.rsi",
+                    "width",
+                    Some(Settings::new().with("period", Setting::Int(0))),
+                ),
+                StepRejection::InvalidArguments,
+                "Invalid arguments",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_plugins_command_is_refused_unless_its_plugin_is_contained() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    assert_rejected(
+        &env,
+        vec![
+            (
+                plugin_step("net.feed", "labels", None),
+                StepRejection::NoNetwork,
+                "No network",
+            ),
+            (
+                plugin_step("broker.exec", "labels", None),
+                StepRejection::NoOrders,
+                "No orders",
+            ),
+            (
+                plugin_step("secret.sync", "labels", None),
+                StepRejection::NoSecrets,
+                "No secrets",
+            ),
+            (
+                plugin_step("clip.helper", "labels", None),
+                StepRejection::NotContained,
+                "Not contained",
+            ),
+        ],
+    );
+}
+
+/// The sample plugins with a contained `achart.ema`, which has no node on the chart, in place of
+/// the clipboard helper.
+fn plugins_with_ema() -> Vec<PlanPlugin> {
+    let mut plugins = sample_plugins();
+    if let Some(ema) = plugins.iter_mut().find(|p| p.id == "clip.helper") {
+        ema.id = String::from("achart.ema");
+        ema.name = String::from("EMA");
+        ema.manifest = manifest_with("achart.ema", vec![]);
+    }
+    plugins
+}
+
+#[test]
+fn a_plugins_command_needs_its_node_on_the_chart_or_an_earlier_add() {
+    let (cmds, plugins, nodes) = (sample_commands(), plugins_with_ema(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let alone = check_plan(&[plugin_step("achart.ema", "labels", None)], &env);
+    assert_eq!(
+        alone.steps[0].status,
+        StepStatus::Rejected(StepRejection::PluginNotOnChart),
+        "no node of the plugin on the chart"
+    );
+    assert_eq!(
+        alone.steps[0].rejection_reason(),
+        Some("Not on chart"),
+        "reason"
+    );
+    let added = check_plan(
+        &[
+            add_step("achart.ema", Settings::new(), PanePlace::Price),
+            plugin_step("achart.ema", "labels", None),
+        ],
+        &env,
+    );
+    assert_eq!(
+        added.runnable_count(),
+        2,
+        "an earlier Add puts the node there"
+    );
+    let refused_add = check_plan(
+        &[
+            add_step(
+                "achart.ema",
+                Settings::new().with("period", Setting::Int(0)),
+                PanePlace::Price,
+            ),
+            plugin_step("achart.ema", "labels", None),
+        ],
+        &env,
+    );
+    assert_eq!(
+        refused_add.steps[1].status,
+        StepStatus::Rejected(StepRejection::PluginNotOnChart),
+        "a refused Add adds no node"
+    );
+    let later = check_plan(
+        &[
+            plugin_step("achart.ema", "labels", None),
+            add_step("achart.ema", Settings::new(), PanePlace::Price),
+        ],
+        &env,
+    );
+    assert_eq!(
+        later.steps[0].status,
+        StepStatus::Rejected(StepRejection::PluginNotOnChart),
+        "an Add after the step comes too late"
+    );
+}
+
+#[test]
+fn a_plugin_command_steps_title_holds_no_text_from_the_provider() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let cases = [
+        (
+            plugin_step("click.here.now", "labels", None),
+            "Run a plugin's command",
+        ),
+        (
+            plugin_step("achart.rsi", "click.here.now", None),
+            "Run a plugin's command",
+        ),
+        (plugin_step("net.feed", "labels", None), "Feed: Labels"),
+    ];
+    for (step, title) in cases {
+        let plan = check_plan(&[step], &env);
+        assert_eq!(plan.steps[0].title, title, "host text only");
+    }
+}
+
+#[test]
+fn a_plugin_command_step_switches_with_the_add_it_needs() {
+    let (cmds, plugins, nodes) = (sample_commands(), plugins_with_ema(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let mut plan = check_plan(
+        &[
+            add_step("achart.ema", Settings::new(), PanePlace::Price),
+            add_step("achart.rsi", Settings::new(), PanePlace::New),
+            plugin_step("achart.ema", "labels", None),
+            plugin_step("achart.rsi", "labels", None),
+        ],
+        &env,
+    );
+    let needs: Vec<_> = plan.steps.iter().map(|step| step.needs).collect();
+    assert_eq!(
+        needs,
+        [None, None, Some(0), None],
+        "only the EMA's toggle needs its Add; the RSI is on the chart"
+    );
+    let enabled =
+        |plan: &CheckedPlan| -> Vec<bool> { plan.steps.iter().map(|step| step.enabled).collect() };
+    assert!(plan.toggle_step(0), "the EMA's Add switches off");
+    assert_eq!(
+        enabled(&plan),
+        [false, true, false, true],
+        "and its toggle with it"
+    );
+    assert!(plan.toggle_step(2), "the EMA's toggle switches on");
+    assert_eq!(
+        enabled(&plan),
+        [true, true, true, true],
+        "and its Add with it"
+    );
+    assert!(plan.toggle_step(1), "the RSI's Add switches off");
+    assert_eq!(
+        enabled(&plan),
+        [true, false, true, true],
+        "the RSI's toggle needs no Add"
+    );
 }

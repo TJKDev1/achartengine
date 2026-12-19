@@ -1,9 +1,10 @@
 //! Validation, host-generated titles, step toggles and undo titles for Ask plans (ADR 0075).
 //!
 //! Every [`PlanStep`] proposed by a `palette.ask` provider is checked against the host's app
-//! commands, installed contained plugins, and chart nodes. No provider text ever names a step:
-//! the host builds every step title from command titles, plugin names, field labels and validated
-//! values. Steps that fail stay visible greyed with a one-to-three-word reason and never run.
+//! commands, installed contained plugins with their commands, and chart nodes. No provider text
+//! ever names a step: the host builds every step title from command titles, plugin names, field
+//! labels and validated values. Steps that fail stay visible greyed with a one-to-three-word
+//! reason and never run.
 
 use alloc::format;
 use alloc::string::String;
@@ -33,6 +34,9 @@ pub struct PlanPlugin {
     pub manifest: Manifest,
     /// Plugin settings schema, used to validate Add inputs and Set fields.
     pub schema: SettingsSchema,
+    /// The commands of the plugin's `achart.commands` section, whose flags say which may be a
+    /// step (#512).
+    pub commands: Vec<Command>,
 }
 
 /// A node currently on the chart the palette opened over.
@@ -60,11 +64,13 @@ pub struct PlanEnvironment<'a> {
 /// Why a [`PlanStep`] failed validation and is shown greyed out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepRejection {
-    /// Command id is not an app command (plugin commands are never plannable).
+    /// Command id is not an app command, or not a command of the plugin a plugin command step
+    /// names.
     UnknownCommand,
-    /// App command is marked sensitive.
+    /// Command is marked sensitive.
     SensitiveCommand,
-    /// App command is not marked both `plannable` and `undoable`.
+    /// Command is not marked both `plannable` and `undoable`, or a plugin's command is not a
+    /// toggle.
     NotPlannable,
     /// Command arguments do not fit the command's parameters schema.
     InvalidArguments,
@@ -86,6 +92,9 @@ pub enum StepRejection {
     InputsTooLarge,
     /// Set step targets a node that is not on the chart the palette opened over.
     NodeNotOnChart,
+    /// Plugin command step names a plugin with no node on the chart the palette opened over,
+    /// and no earlier step adds one.
+    PluginNotOnChart,
     /// Set step names a field not in the node's plugin schema.
     UnknownField,
     /// Set step names a style field rather than an input field.
@@ -113,6 +122,7 @@ impl StepRejection {
             Self::NotContained => "Not contained",
             Self::InvalidInputs => "Invalid inputs",
             Self::NodeNotOnChart => "Node missing",
+            Self::PluginNotOnChart => "Not on chart",
             Self::UnknownField => "Unknown field",
             Self::NotAnInputField => "Not an input",
             Self::InvalidValue => "Invalid value",
@@ -142,6 +152,10 @@ pub struct CheckedStep {
     pub status: StepStatus,
     /// Whether the user has this step switched on (`false` for every rejected step).
     pub enabled: bool,
+    /// The id of the earlier Add step that puts a plugin command step's node on the chart, when
+    /// no node of its plugin is there yet (#512). [`CheckedPlan::toggle_step`] keeps the two
+    /// switched together, so a plan never runs the command without its node.
+    pub needs: Option<u32>,
 }
 
 impl CheckedStep {
@@ -205,6 +219,11 @@ impl CheckedPlan {
     }
 
     /// Switches step `id` on or off if it passed validation. Returns whether its state changed.
+    ///
+    /// Switching an Add off also switches off the plugin command steps that [`need`] it, and
+    /// switching such a step on also switches its Add on.
+    ///
+    /// [`need`]: CheckedStep::needs
     pub fn toggle_step(&mut self, id: u32) -> bool {
         let Some(step) = self.steps.iter_mut().find(|step| step.id == id) else {
             return false;
@@ -213,6 +232,17 @@ impl CheckedPlan {
             return false;
         }
         step.enabled = !step.enabled;
+        let (enabled, needs) = (step.enabled, step.needs);
+        for other in &mut self.steps {
+            let switched_with = if enabled {
+                needs == Some(other.id)
+            } else {
+                other.needs == Some(id)
+            };
+            if switched_with {
+                other.enabled = enabled;
+            }
+        }
         true
     }
 
@@ -240,7 +270,7 @@ impl CheckedPlan {
             inputs,
             place,
         };
-        let checked = check_step(id, &edited, env);
+        let checked = check_step(id, &edited, env, &[]);
         match checked.status {
             StepStatus::Allowed => {
                 let keep_enabled = slot.enabled || slot.status != StepStatus::Allowed;
@@ -259,15 +289,12 @@ impl CheckedPlan {
 /// host-generated ids and titles (ADR 0075).
 #[must_use]
 pub fn check_plan(steps: &[PlanStep], env: &PlanEnvironment<'_>) -> CheckedPlan {
-    let checked = steps
-        .iter()
-        .take(MAX_PLAN_STEPS)
-        .enumerate()
-        .map(|(index, step)| {
-            let id = u32::try_from(index).unwrap_or(u32::MAX);
-            check_step(id, step, env)
-        })
-        .collect();
+    let mut checked: Vec<CheckedStep> = Vec::new();
+    for (index, step) in steps.iter().take(MAX_PLAN_STEPS).enumerate() {
+        let id = u32::try_from(index).unwrap_or(u32::MAX);
+        let step = check_step(id, step, env, &checked);
+        checked.push(step);
+    }
     CheckedPlan { steps: checked }
 }
 
@@ -295,8 +322,17 @@ const UNKNOWN_COMMAND_TITLE: &str = "Run a command";
 const UNKNOWN_PLUGIN_TITLE: &str = "Add a plugin";
 /// The title of a Set step whose node isn't on the chart.
 const UNKNOWN_NODE_TITLE: &str = "Set an input";
+/// The title of a plugin command step whose plugin isn't installed or has no such command.
+const UNKNOWN_PLUGIN_COMMAND_TITLE: &str = "Run a plugin's command";
 
-fn check_step(id: u32, step: &PlanStep, env: &PlanEnvironment<'_>) -> CheckedStep {
+/// Checks `step`, the step after `earlier`, which a plugin command step may need to add its
+/// plugin's node.
+fn check_step(
+    id: u32,
+    step: &PlanStep,
+    env: &PlanEnvironment<'_>,
+    earlier: &[CheckedStep],
+) -> CheckedStep {
     match step {
         PlanStep::Command { command, arguments } => {
             check_command_step(id, command, arguments.as_ref(), env)
@@ -307,6 +343,18 @@ fn check_step(id: u32, step: &PlanStep, env: &PlanEnvironment<'_>) -> CheckedSte
             place,
         } => check_add_step(id, plugin, inputs, *place, env),
         PlanStep::Set { node, field, value } => check_set_step(id, *node, field, value, env),
+        PlanStep::PluginCommand {
+            plugin,
+            command,
+            arguments,
+        } => {
+            let target = PluginCommandTarget {
+                plugin,
+                command,
+                arguments: arguments.as_ref(),
+            };
+            check_plugin_command_step(id, &target, env, earlier)
+        }
     }
 }
 
@@ -353,7 +401,97 @@ fn check_command_step(
         title,
         status: StepStatus::Allowed,
         enabled: true,
+        needs: None,
     }
+}
+
+/// What a [`PlanStep::PluginCommand`] names, borrowed from the step, so the checks take one
+/// argument for it.
+struct PluginCommandTarget<'a> {
+    plugin: &'a str,
+    command: &'a str,
+    arguments: Option<&'a Settings>,
+}
+
+/// Checks a step that runs a plugin's command (#512): a toggle the plugin marks plannable, of an
+/// installed contained compute plugin with a node on the chart or added by an allowed step in
+/// `earlier`. Its title is the plugin's name and the command's title from the plugin's sections,
+/// which are host text, never the provider's.
+fn check_plugin_command_step(
+    id: u32,
+    target: &PluginCommandTarget<'_>,
+    env: &PlanEnvironment<'_>,
+    earlier: &[CheckedStep],
+) -> CheckedStep {
+    let original = PlanStep::PluginCommand {
+        plugin: String::from(target.plugin),
+        command: String::from(target.command),
+        arguments: target.arguments.cloned(),
+    };
+    let unknown = || String::from(UNKNOWN_PLUGIN_COMMAND_TITLE);
+    let Some(plugin) = env.plugins.iter().find(|p| p.id == target.plugin) else {
+        return rejected(id, original, unknown(), StepRejection::PluginNotInstalled);
+    };
+    let Some(declared) = plugin.commands.iter().find(|c| c.id == target.command) else {
+        return rejected(id, original, unknown(), StepRejection::UnknownCommand);
+    };
+    let titled = |text: &str| format!("{}: {text}", plugin.name);
+    let needs = match plugin_command_allowed(plugin, declared, env, earlier) {
+        Ok(needs) => needs,
+        Err(rejection) => return rejected(id, original, titled(&declared.title), rejection),
+    };
+    let arguments = match validate_plan_command_args(declared, target.arguments) {
+        Ok(arguments) => arguments,
+        Err(rejection) => return rejected(id, original, titled(&declared.title), rejection),
+    };
+    CheckedStep {
+        id,
+        title: titled(&command_step_title(declared, arguments.as_ref())),
+        step: PlanStep::PluginCommand {
+            plugin: plugin.id.clone(),
+            command: declared.id.clone(),
+            arguments,
+        },
+        status: StepStatus::Allowed,
+        enabled: true,
+        needs,
+    }
+}
+
+/// Whether `declared` of `plugin` may be a step, apart from its arguments. Returns the id of the
+/// Add in `earlier` that puts the plugin's node on the chart, or `None` when one is there.
+fn plugin_command_allowed(
+    plugin: &PlanPlugin,
+    declared: &Command,
+    env: &PlanEnvironment<'_>,
+    earlier: &[CheckedStep],
+) -> Result<Option<u32>, StepRejection> {
+    if declared.flags.sensitive {
+        return Err(StepRejection::SensitiveCommand);
+    }
+    if let Some(reason) = containment_rejection(&plugin.manifest) {
+        return Err(from_containment(reason));
+    }
+    if plugin.manifest.roles.contains(&Role::Shell) {
+        return Err(StepRejection::NotContained);
+    }
+    // Undo takes the step back by running the toggle again. The decoder refuses a plugin's
+    // plannable command that isn't a toggle, and this guards a hand-built `PlanPlugin` too.
+    if !(declared.flags.plannable && declared.flags.undoable && declared.flags.toggle) {
+        return Err(StepRejection::NotPlannable);
+    }
+    if env.chart_nodes.iter().any(|n| n.plugin_id == plugin.id) {
+        return Ok(None);
+    }
+    earlier
+        .iter()
+        .rev()
+        .find(|step| {
+            step.status == StepStatus::Allowed
+                && matches!(&step.step, PlanStep::Add { plugin: added, .. } if *added == plugin.id)
+        })
+        .map(|add| Some(add.id))
+        .ok_or(StepRejection::PluginNotOnChart)
 }
 
 fn validate_plan_command_args(
@@ -436,6 +574,7 @@ fn check_add_step(
         title,
         status: StepStatus::Allowed,
         enabled: true,
+        needs: None,
     }
 }
 
@@ -499,6 +638,7 @@ fn check_set_step(
             title,
             status: StepStatus::Allowed,
             enabled: true,
+            needs: None,
         },
         Err((title, rejection)) => rejected(id, original, title, rejection),
     }
@@ -605,6 +745,7 @@ fn rejected(id: u32, step: PlanStep, title: String, rejection: StepRejection) ->
         title,
         status: StepStatus::Rejected(rejection),
         enabled: false,
+        needs: None,
     }
 }
 

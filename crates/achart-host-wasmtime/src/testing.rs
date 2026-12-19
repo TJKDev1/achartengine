@@ -558,11 +558,12 @@ pub type TestPalette = PluginPalette<WasmtimePlugin<HostServices>>;
 /// from a generator seeded with `seed`.
 ///
 /// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, checks
-/// that the plugin provides `palette.search` or `palette.ask` in `^0.1`, installs its services
-/// on the host's bus, and binds its store in [`palette_storage`](TestHost::palette_storage) to
-/// the module's [`ModuleDigest`], clearing it if the module changed. The instance gets the
-/// permissions the host approves (without `bus`, `clipboard`, `files: pick` and `read-graph`),
-/// the host's network, secrets and bus, and no commands. A test sends it requests with
+/// that the plugin provides `palette.search` in `^0.1` or `palette.ask` in `^0.2`, installs its
+/// services on the host's bus, and binds its store in
+/// [`palette_storage`](TestHost::palette_storage) to the module's [`ModuleDigest`], clearing it
+/// if the module changed. The instance gets the permissions the host approves (without `bus`,
+/// `clipboard`, `files: pick` and `read-graph`), the host's network, secrets and bus, and no
+/// commands. A test sends it requests with
 /// [`Bus::call_palette`], and after each delivery updates it at a step time of its choice
 /// while [`PluginPalette::has_work`], as an app does.
 ///
@@ -624,13 +625,21 @@ fn check_palette_services(plugin: &str, services: &achart_host::Services) -> Res
             ),
         });
     }
-    let supported = |version: achart_host::Version| version.major == 0 && version.minor == 1;
-    if search.is_some_and(supported) || ask.is_some_and(supported) {
+    // Below 1.0 the minor version counts as the major (ADR 0046): search takes `^0.1` and ask
+    // `^0.2`, since the plugin command step (#512).
+    let supported = |ours: &str, version: achart_host::Version| {
+        achart_host::Version::parse(ours)
+            .is_some_and(|ours| version.major == ours.major && version.minor == ours.minor)
+    };
+    if search.is_some_and(|version| supported(palette::SEARCH_VERSION, version))
+        || ask.is_some_and(|version| supported(palette::ASK_VERSION, version))
+    {
         return Ok(());
     }
     Err(NodeError {
         message: format!(
-            "`{plugin}` provides no supported version of `{}` or `{}` (expected ^0.1)",
+            "`{plugin}` provides no supported version of `{}` (expected ^0.1) or `{}` (expected \
+             ^0.2)",
             palette::SEARCH_SERVICE,
             palette::ASK_SERVICE,
         ),

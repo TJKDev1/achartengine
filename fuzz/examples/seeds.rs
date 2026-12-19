@@ -1280,6 +1280,11 @@ fn palette_ask_answers() -> Result<Seeds, Box<dyn std::error::Error>> {
                 field: "column".into(),
                 value: Setting::Str("close".into()),
             },
+            PlanStep::PluginCommand {
+                plugin: "achart.rsi".into(),
+                command: "labels".into(),
+                arguments: Some(Settings::new().with("size", 2_i64)),
+            },
         ]),
     };
     let text_only = AskAnswer::Answer {

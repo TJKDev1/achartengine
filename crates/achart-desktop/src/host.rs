@@ -494,6 +494,11 @@ impl Host {
         self.series_kinds.get(plugin)?.manifest()
     }
 
+    /// The commands of the loaded node plugin `plugin`'s `achart.commands` section.
+    pub(crate) fn plugin_commands(&self, plugin: &str) -> Option<&Commands> {
+        self.plugins.get(plugin).map(|loaded| &loaded.commands)
+    }
+
     /// The permissions the loaded plugin `plugin` runs with: those its manifest asks for and the
     /// user approved. A series plugin runs with none (ADR 0065). `None` if no plugin with that
     /// id is loaded.
@@ -650,6 +655,7 @@ mod reload;
 mod series;
 mod settings_stack;
 mod shell;
+mod toggle;
 mod unload;
 mod watch;
 

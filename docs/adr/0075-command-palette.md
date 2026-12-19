@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -313,8 +313,8 @@ provider and query until the palette closes.
 
 ### The `palette.ask` contract
 
-A plugin that answers questions provides `palette.ask`, version `0.1.0`. A request is
-`[question: str, context, thread: uint]`. The question is what the user typed, at most 2 KiB.
+A plugin that answers questions provides `palette.ask`, version `0.2.0` since the plugin command
+step (#512). A request is `[question: str, context, thread: uint]`. The question is what the user typed, at most 2 KiB.
 The thread numbers a conversation, so a follow-up typed under an answer reaches the provider with
 the same number; the provider keeps the conversation in its instance, which loses it when the
 palette closes.
@@ -345,10 +345,11 @@ may later give it a way to reach a provider without them.
 
 ### Versions
 
-The host takes `^0.1` of each contract. A plugin that provides another version gets no palette
-request, and the plugin manager says it was built for another palette. The contracts stay below
-1.0 until a first-party provider and the palette have used them, and change their version by
-ADR 0067's rule: a layout an older decoder can't read is a new minor version below 1.0.
+The host takes `^0.1` of `palette.search` and `^0.2` of `palette.ask`, which gained the plugin
+command step (#512). A plugin that provides another version gets no palette request, and the
+plugin manager says it was built for another palette. The contracts stay below 1.0 until a
+first-party provider and the palette have used them, and change their version by ADR 0067's rule:
+a layout an older decoder can't read is a new minor version below 1.0.
 
 ### The palette instance
 
@@ -388,9 +389,10 @@ with no aliases, keywords or flags and no parameters.
 **Undoable** says the command's whole effect is graph host edits and app edits, which undo takes
 back. **Plannable** says it may be a step of a plan, and needs undoable. A plugin's command reaches
 its node, whose changes undo can't take back, so the decoder refuses either flag in a plugin's
-section; only the app's `Commands` (ADR 0056) may carry them. **Sensitive** marks a command that
-sends an order, changes a grant, or enters or uses a key or a secret, and a command can't be both
-sensitive and plannable. A plugin declares it. A plugin is sensitive when its manifest asks for
+section, except both together on a toggle, which undo takes back by running it again (amendment
+below, #512); the app's `Commands` (ADR 0056) may carry them on any command. **Sensitive** marks
+a command that sends an order, changes a grant, or enters or uses a key or a secret, and a
+command can't be both sensitive and plannable. A plugin declares it. A plugin is sensitive when its manifest asks for
 `orders`, paper or live, or `secrets`, whatever the user granted, and every command of a sensitive
 plugin is sensitive, whatever it declares. ADR 0074's developer channel uses the same definition.
 
@@ -416,11 +418,13 @@ A plan is at most 16 steps, each one of:
 | Command | `[0, command: str, arguments: bin or nil]` | An app command marked plannable, with arguments that fit its parameters and the 1 KiB cap |
 | Add | `[1, plugin: str, inputs: bin, place: uint]` | An installed contained plugin, with input values its schema accepts, under the same cap; place `0` the chart's price pane, `1` a new pane |
 | Set | `[2, node: uint, field: str, value: bin]` | An input field of a node of a contained plugin on the chart the palette opened over, with a value of at most 64 bytes |
+| Plugin command | `[3, plugin: str, command: str, arguments: bin or nil]` | A toggle that a contained plugin marks plannable, with a node on that chart or added by an earlier step, and arguments as a Command step's (amendment below, #512) |
 
 So a plan can't set a strategy's quantity or a webhook's URL, add a plugin that reads the
-clipboard or publishes on a topic, or name a plugin's command, an order, a grant or a key,
-whatever its text says. A step that fails the checks is shown greyed with
-a reason of one to three words, such as "No orders", and doesn't run. The host writes each step's
+clipboard or publishes on a topic, run a command of such a plugin or a command that isn't a
+plannable toggle, or name an order, a grant or a key, whatever its text says. A step that fails
+the checks is shown greyed with a reason of one to three words, such as "No orders", and doesn't
+run. The host writes each step's
 title from the command's title, the plugin's name or the field's label, and the values the step
 gives; no text from the provider names a step. A step whose command, plugin or node the host
 doesn't know is titled "Run a command", "Add a plugin" or "Set an input", and a Set whose field
@@ -443,8 +447,7 @@ kept no longer passes, nothing runs and the palette says which step and why. The
 labelled from the steps' titles, as `Add RSI (Period 21, new pane) + 1 more`. An Add step goes
 through `Windows::add_to_chart`, a Set step sets the field in the node's own layer, and a Command
 step is the app's, which the app runs and which makes its changes as host edits and app edits in
-the group. No step goes on the bus, so a step has no `InvokedBy`; if #512 lets a plugin's command
-be a step, the user ran the plan, so it would be `User`.
+the group. A plugin command step goes on the bus as the amendment below says.
 
 **Abandoning returns app edits (amends ADR 0045).** `Graph::abandon_group` takes back a group's
 graph edits but returns none of its app edits, so a plan whose Add made a pane would leave the
@@ -522,7 +525,8 @@ provider in neither list shares the chart.
   or the picker, or #525 lets the index hold a source's whole list.
 - "Chart and prices" can't share a licensed feed's rows with any Ask provider, local ones
   included, until a later record decides how a local instance may hold them.
-- A plugin's command can't be a plan step, since undo can't take back what it does (#512).
+- A plugin's command can be a plan step only when it is a toggle that a contained plugin marks
+  plannable, since undo takes back nothing else a plugin's node does (#512).
 - Implementation issues:
   - #493: command metadata, parameters and arguments in `achart.commands` and invocations.
   - #494: the `palette.search` and `palette.ask` contracts and `InitPalette` in `achart-abi`.
@@ -543,4 +547,84 @@ provider in neither list shares the chart.
   - #524: the local symbol index.
 - Deferred: a catalog's full list for the index (#525), a toggle's on state (#509), aliases and
   keywords for settings (#510, decided in [ADR 0077](0077-search-terms-for-settings.md)), a label for each undo group, for "Undone: RSI period 34" (#511), and
-  a plugin's command as a plan step (#512).
+  a plugin's command as a plan step (#512, decided in the amendment below).
+
+## Amendment: a plugin's toggle as a plan step (#512)
+
+A plan held only the app's commands, since a plugin's command reaches its node, whose state the
+graph's undo can't restore. #512 asked whether a command could return its effect as host edits,
+which undo could take back. It can't under ABI 11: a node handles an invocation in a later update,
+not in a call the host brackets (ADR 0052), and it has no host call that makes a graph edit, so
+what a command does is state the node holds. A rebuild from the node's description doesn't take
+it back either: it drops the state the node built before the plan too, and a redo would rebuild
+it without the command.
+
+**Options.** Which plugin commands may be steps:
+
+1. **None,** as before. An Ask provider can't propose "turn on RSI's labels".
+2. **Any command a contained plugin marks plannable,** run once, with undo taking back the plan's
+   other steps and leaving the command's effect. One undo would no longer take a plan back.
+3. **A toggle a contained plugin marks plannable.** A toggle flips what its node holds each time
+   it runs (ADR 0078), so running it again takes it back and running it once more makes it
+   again. The host records that as an app edit in the plan's group and runs the toggle on undo,
+   redo and abandon.
+4. **A command that declares its inverse,** a fifth metadata field naming the command that takes
+   it back. It covers more than toggles, at the cost of a layout change and a promise from the
+   plugin that the host can't check any better than a toggle's.
+
+What a step's invocation is marked as, in `InvokedBy`:
+
+1. **`User`,** as #502 recorded: the user ran the plan.
+2. **A new `Plan` value** that shells refuse, as they refuse `DeveloperTool`.
+
+**Decision.** Option 3, and `User`.
+
+**Which commands.** A plugin's section may carry flags `11`, undoable, plannable and toggle, on a
+command; undoable or plannable without the other two is still refused, by the decoder and by the
+SDK's `const` check. `ABI_VERSION` stays 11: the flags field already holds the bits, and only the
+rule for a plugin's section changed. A step may name the command when the plugin is contained,
+the allow-list above, which also leaves out every plugin with orders, secrets or network; the
+plugin isn't a shell; the command isn't sensitive, which the decoder already refuses on a
+plannable command; and the plugin has a node on the chart the palette opened over, or an earlier step of
+the plan that passes the checks adds one. Its arguments are checked as a Command step's: against
+the command's parameters, with their defaults filled in, under the 1 KiB cap. A step that fails
+shows greyed with its reason, as "Not plannable" or "Not on chart". A step that needs an earlier
+Add switches with it: switching the Add off switches the step off, and switching the step on
+switches the Add on, so a plan the user trims never runs the toggle without its node. A contained plugin's node
+can't publish, reach the network or read the clipboard, so what the toggle changes stays in the
+node and its outputs, and in its store, which the toggle flips again on undo as it flipped it.
+
+**The step.** `[3, plugin: str, command: str, arguments: bin or nil]`. An older host can't read it,
+so `palette.ask` goes to `0.2.0` by ADR 0067's rule, and the host takes `^0.2`. The title is the
+plugin's name from its manifest and the command's title from its `achart.commands` section, with
+the arguments as a Command step shows them, such as `RSI: Labels`; a plugin or command the host
+doesn't know is titled "Run a plugin's command", since those ids are the provider's text.
+
+**Running it.** Inside the plan's group, the host invokes the toggle on each of the plugin's nodes
+on the chart, with `Bus::invoke_node`, at that point of the plan, so a node an earlier Add made
+takes it. If the plugin has no node there, or the bus refuses the invocation, the step fails and
+the host abandons the group; arguments the host can't write into the edit fail it before any
+node gets the invocation. Before it returns, it
+records an app edit whose `apply` and `take_back` are the same bytes: the plugin, the command, the
+arguments and the nodes the invocation was queued for, even when a later node refused it. When
+`Host::undo`, `Host::redo` or the plan's abandon walks that edit, the host invokes the toggle again
+on those nodes that are still there and leaves the edit out of the app edits it returns, so the app
+never sees it. Invocations go out in order, so an abandon before delivery runs the toggle twice and
+leaves it as it was. Saved histories keep the edit, and the node ids in it are the ones a load
+gives back.
+
+**Who ran it.** `InvokedBy` decides two things: whether a shell may make its calls while it runs
+a command, and who hears that a command reached no node. A step's command reaches a node of a
+compute plugin, which makes no shell call (ADR 0064), and the user who ran the plan is the one to
+tell, so the step's invocation is `User`, and a `Plan` value would add nothing. A developer tool
+can't start a plan, since the channel has no operation that runs one. When undo, redo or an
+abandon runs the toggle again, the invocation is `App`: the host walks the history then, whoever
+pressed the chord, and an invocation that reaches no node because its node went in the same walk
+needs no notice. A walk that diverges runs the toggles among the app edits it made, as a whole
+walk does.
+
+**Limits.** A toggle undone by running it again is right while nothing else flips it between the
+plan and the undo; a user who runs the toggle by its chord in between, outside the history, finds
+undo flipping it from where they left it, as for any toggle. A node rebuilt in between, by a
+settings change, keeps the toggle only if the plugin keeps it in its store. Option 4 can follow
+when a plugin needs a step that isn't a toggle.

@@ -23,7 +23,7 @@
 //! | Chart context | `[symbol: str, timeframe: str, visible: [start, end] or nil, nodes: [node, ...], rows: dataset or nil]` |
 //! | Context node | `[node: uint, plugin: str, name: str, inputs: settings or nil]` |
 //! | Ask answer | `[0, text: str, plan: [step, ...] or nil]`, or `[1, problem, message: str]` |
-//! | Plan step | `[0, command: str, arguments: bin or nil]`, `[1, plugin: str, inputs: bin, place: uint]`, or `[2, node: uint, field: str, value: bin]` |
+//! | Plan step | `[0, command: str, arguments: bin or nil]`, `[1, plugin: str, inputs: bin, place: uint]`, `[2, node: uint, field: str, value: bin]`, or `[3, plugin: str, command: str, arguments: bin or nil]` |
 //! | Pane place | `0` the chart's price pane, `1` a new pane |
 //! | Arguments, inputs | a [`Settings`] map encoded as Init's settings are, inside a `bin` |
 //! | Set value | one [`Setting`] encoded inside a `bin` |
@@ -89,8 +89,9 @@ pub const SEARCH_VERSION: &str = "0.1.0";
 pub const ASK_SERVICE: &str = "palette.ask";
 
 /// The version of [`ASK_SERVICE`] this crate encodes. Below 1.0 the minor version counts as the
-/// major (ADR 0046), so a provider at `0.1.x` talks to a host that takes `^0.1`.
-pub const ASK_VERSION: &str = "0.1.0";
+/// major (ADR 0046), so a provider at `0.2.x` talks to a host that takes `^0.2`. Version 0.2 added
+/// the plugin command step (#512), which a `^0.1` host can't read.
+pub const ASK_VERSION: &str = "0.2.0";
 
 /// What a plugin declares about its palette provider, which [`check_declaration`] checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

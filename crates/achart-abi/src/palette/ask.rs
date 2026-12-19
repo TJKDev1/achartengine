@@ -29,6 +29,7 @@ const ANSWER_TAG: u64 = 0;
 const STEP_COMMAND: u64 = 0;
 const STEP_ADD: u64 = 1;
 const STEP_SET: u64 = 2;
+const STEP_PLUGIN_COMMAND: u64 = 3;
 
 /// A request to a `palette.ask` provider.
 #[derive(Clone, Debug, PartialEq)]
@@ -131,6 +132,17 @@ pub enum PlanStep {
         field: String,
         /// The new value, encoding to at most [`MAX_SET_VALUE_BYTES`].
         value: Setting,
+    },
+    /// Runs a command of an installed plugin on its nodes on the chart the palette opened over
+    /// (#512): a toggle marked plannable, of a contained plugin, with optional arguments
+    /// encoding to at most [`MAX_ARGUMENTS_BYTES`](super::MAX_ARGUMENTS_BYTES).
+    PluginCommand {
+        /// The plugin's id, following [`valid_id`]'s rule.
+        plugin: String,
+        /// The command's id, following [`valid_id`]'s rule.
+        command: String,
+        /// Optional arguments checked against the command's parameters.
+        arguments: Option<Settings>,
     },
 }
 
@@ -463,16 +475,7 @@ impl PlanStep {
                 if !valid_id(command) {
                     return Err(PaletteError::InvalidCommandId);
                 }
-                let encoded = arguments
-                    .as_ref()
-                    .map(|settings| {
-                        encode_settings_bin(
-                            settings,
-                            PaletteError::ArgumentsTooLarge,
-                            StringCap::Any,
-                        )
-                    })
-                    .transpose()?;
+                let encoded = encode_arguments(arguments.as_ref())?;
                 writer.array(3);
                 writer.uint(STEP_COMMAND);
                 writer.str(command);
@@ -508,12 +511,18 @@ impl PlanStep {
                 write_bin(writer, &encoded);
                 Ok(())
             }
+            Self::PluginCommand {
+                plugin,
+                command,
+                arguments,
+            } => write_plugin_command(writer, plugin, command, arguments.as_ref()),
         }
     }
 
     fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         const EXPECTED: &str = "a plan step: [0, command, arguments], \
-                                [1, plugin, inputs, place] or [2, node, field, value]";
+                                [1, plugin, inputs, place], [2, node, field, value] or \
+                                [3, plugin, command, arguments]";
         let at = reader.at();
         let fields = reader.array(EXPECTED)?;
         if fields == 0 {
@@ -547,9 +556,49 @@ impl PlanStep {
                 let value = read_setting_bin(reader)?;
                 Ok(Self::Set { node, field, value })
             }
+            (STEP_PLUGIN_COMMAND, 4) => {
+                let plugin = read_valid_id(reader, PaletteError::InvalidPluginId)?;
+                let command = read_valid_id(reader, PaletteError::InvalidCommandId)?;
+                let arguments = read_optional_arguments(reader, StringCap::Any)?;
+                Ok(Self::PluginCommand {
+                    plugin,
+                    command,
+                    arguments,
+                })
+            }
             _ => Err(read::malformed(EXPECTED, at)),
         }
     }
+}
+
+fn write_plugin_command(
+    writer: &mut Writer,
+    plugin: &str,
+    command: &str,
+    arguments: Option<&Settings>,
+) -> Result<(), PaletteError> {
+    if !valid_id(plugin) {
+        return Err(PaletteError::InvalidPluginId);
+    }
+    if !valid_id(command) {
+        return Err(PaletteError::InvalidCommandId);
+    }
+    let encoded = encode_arguments(arguments)?;
+    writer.array(4);
+    writer.uint(STEP_PLUGIN_COMMAND);
+    writer.str(plugin);
+    writer.str(command);
+    write_optional_bin(writer, encoded.as_deref());
+    Ok(())
+}
+
+/// A command step's arguments inside a `bin`, or `None` for none.
+fn encode_arguments(arguments: Option<&Settings>) -> Result<Option<Vec<u8>>, PaletteError> {
+    arguments
+        .map(|settings| {
+            encode_settings_bin(settings, PaletteError::ArgumentsTooLarge, StringCap::Any)
+        })
+        .transpose()
 }
 
 fn encode_setting_bin(value: &Setting) -> Result<Vec<u8>, PaletteError> {

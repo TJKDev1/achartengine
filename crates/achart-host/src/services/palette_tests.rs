@@ -63,11 +63,17 @@ fn provider_services() -> Services {
 }
 
 fn caller_services(service: &str) -> Services {
+    // Ask is at 0.2 since the plugin command step (#512); search and catalogs are at 0.1.
+    let range = if service == ASK_SERVICE {
+        "^0.2"
+    } else {
+        "^0.1"
+    };
     Services {
         provides: Vec::new(),
         needs: vec![Needed {
             name: service.into(),
-            range: VersionRange::parse("^0.1").unwrap(),
+            range: VersionRange::parse(range).unwrap(),
         }],
     }
 }
@@ -214,7 +220,7 @@ fn providers_lists_palette_search_and_ask_providers_in_id_order() {
         bus.providers(ASK_SERVICE),
         [Provider {
             plugin: PROVIDER.into(),
-            version,
+            version: Version::parse(ASK_VERSION).unwrap(),
         }],
         "only the Ask provider"
     );

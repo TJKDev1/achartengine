@@ -369,3 +369,5 @@ fn a_plan_shows_what_it_adds_with_and_the_apps_commands() {
     assert!(shown.contains("\"mark\""), "{shown}");
     assert!(shown.ends_with(", .. }"), "{shown}");
 }
+
+mod plugin_toggle;

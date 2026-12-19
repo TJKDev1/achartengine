@@ -563,6 +563,7 @@ pub achart_abi::commands::CommandFlags::undoable: bool
 impl achart_abi::commands::CommandFlags
 pub const achart_abi::commands::CommandFlags::NONE: Self
 pub const achart_abi::commands::CommandFlags::PLANNABLE: Self
+pub const achart_abi::commands::CommandFlags::PLANNABLE_TOGGLE: Self
 pub const achart_abi::commands::CommandFlags::SENSITIVE: Self
 pub const achart_abi::commands::CommandFlags::TOGGLE: Self
 pub const achart_abi::commands::CommandFlags::UNDOABLE: Self
@@ -1113,6 +1114,10 @@ pub achart_abi::palette::PlanStep::Add::plugin: alloc::string::String
 pub achart_abi::palette::PlanStep::Command
 pub achart_abi::palette::PlanStep::Command::arguments: core::option::Option<achart_core::settings::Settings>
 pub achart_abi::palette::PlanStep::Command::command: alloc::string::String
+pub achart_abi::palette::PlanStep::PluginCommand
+pub achart_abi::palette::PlanStep::PluginCommand::arguments: core::option::Option<achart_core::settings::Settings>
+pub achart_abi::palette::PlanStep::PluginCommand::command: alloc::string::String
+pub achart_abi::palette::PlanStep::PluginCommand::plugin: alloc::string::String
 pub achart_abi::palette::PlanStep::Set
 pub achart_abi::palette::PlanStep::Set::field: alloc::string::String
 pub achart_abi::palette::PlanStep::Set::node: u64
