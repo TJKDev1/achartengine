@@ -127,11 +127,7 @@ fn saved_window(chart: ChartId) -> SavedWindow {
             link: None,
         },
     );
-    SavedWindow {
-        key: 1,
-        layout: Some(layout),
-        panels: Vec::new(),
-    }
+    SavedWindow::new(1, Some(layout), Vec::new())
 }
 
 fn histogram_series(kind: &str, port: achart_core::OutputPort, chart: ChartId) -> Series {
@@ -550,11 +546,7 @@ fn unload_panel_drops_link_and_undo_keeps_panel_out_of_live_window_owners() {
     assert_eq!(host.unbuilt_nodes()[0].owner, Some(Owner::Window(window)));
 
     let ws = empty_folder("unload-panel-ws");
-    let win = SavedWindow {
-        key: window.0,
-        layout: None,
-        panels: Vec::new(),
-    };
+    let win = SavedWindow::new(window.0, None, Vec::new());
     host.save_workspace(&ws, &[win]).unwrap();
     let mut reopened = crate::host::tests::host(&empty_folder("unload-panel-reopen"));
     load_pkg(&mut reopened, "achart-test-plugin-panel");

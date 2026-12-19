@@ -74,8 +74,8 @@ pub use achart_palette::{
 };
 pub use achart_view::Beside;
 pub use achart_workspace::{
-    MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN, ThemeScope,
-    ViewportProblem, WindowsError, check_windows,
+    FramePosition, FrameSize, MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN,
+    ThemeScope, ViewportProblem, WindowFrame, WindowsError, check_windows,
 };
 pub use dialog::{
     Answer, Answered, Confirm, ConfirmId, ConfirmStyle, DialogError, DialogPart, DialogResponse,

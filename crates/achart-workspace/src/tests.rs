@@ -2461,6 +2461,7 @@ fn chart_with_fixed_y() -> Chart {
 }
 
 mod drawings;
+mod frame;
 mod history_labels;
 mod theme;
 mod version_6;

@@ -162,6 +162,16 @@
 //!   names one window and is the id of the graph's window, and each chart id is the graph's chart
 //!   in that window, whose symbol and timeframe are in `charts` ([`check_workspace`]). A graph's
 //!   chart needn't be in a layout.
+//! - A layout may also carry the window's frame ([`WindowFrame`], #334): `size`
+//!   (`{"width": w, "height": h}`, logical pixels, each at least 1), `position`
+//!   (`{"x": x, "y": y}`, physical pixels of the virtual screen, each an `i32`), and
+//!   `"maximized": true` and `"full_screen": true`. Each is written only when known or set. A
+//!   missing member reads as unknown or `false`, and so does one that doesn't fit, which is
+//!   listed in [`ReadWorkspace::warnings`] instead of failing the file.
+//!
+//!   These joined version 7 without a bump, as ADR 0066 allows an optional member before the
+//!   first release. An older engine reads past them and opens the window where the system puts
+//!   it.
 //! - A window's panels are the nodes the graph's owners put in it, so version 6 writes none
 //!   and reads past a `panels` member: a read gives each window those nodes, in order of id
 //!   ([`check_workspace`]). A window of panels alone has a `null` layout, and a window has a
@@ -310,18 +320,73 @@ pub struct SavedWindow {
     /// from the owners, and [`Workspace::take_panels_from_owners`] does the same before a save.
     /// Nothing in the engine opens a panel yet (#309).
     pub panels: Vec<NodeId>,
+    /// Where the window was on screen and how large, so it opens there again (#334).
+    pub frame: WindowFrame,
 }
 
 impl SavedWindow {
-    /// A window with key `key`, the charts of `layout` and the panels `panels`.
+    /// A window with key `key`, the charts of `layout` and the panels `panels`, and no saved
+    /// [`frame`](Self::frame).
     #[must_use]
     pub const fn new(key: u64, layout: Option<ChartLayout>, panels: Vec<NodeId>) -> Self {
         Self {
             key,
             layout,
             panels,
+            frame: WindowFrame::NONE,
         }
     }
+}
+
+/// Where a window was on screen, how large it was, and whether it filled its monitor (#334).
+///
+/// The size is in logical pixels, so the window looks as large after its monitor's scale
+/// changes, or on another monitor, since drawing and input are logical too (#358). The position
+/// is in physical pixels of the system's virtual screen, the space monitor bounds are given in,
+/// so a host can tell whether it is still on an attached monitor. Either is `None` when the host
+/// didn't know it, as on Wayland, which gives no window its position; the window then opens
+/// where the system puts it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowFrame {
+    /// The size inside the window's border and title bar, in logical pixels.
+    pub size: Option<FrameSize>,
+    /// The top-left corner of the window's border, in physical pixels of the virtual screen.
+    pub position: Option<FramePosition>,
+    /// Whether the window was maximized. `size` and `position` are then those it had before,
+    /// which it gets back when the user restores it.
+    pub maximized: bool,
+    /// Whether the window filled its monitor with no border. `size` and `position` are then
+    /// those it had before, as for `maximized`.
+    pub full_screen: bool,
+}
+
+impl WindowFrame {
+    /// A frame that says nothing, so the window opens where and as large as the system picks.
+    pub const NONE: Self = Self {
+        size: None,
+        position: None,
+        maximized: false,
+        full_screen: false,
+    };
+}
+
+/// A window's size in logical pixels, at least 1 by 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSize {
+    /// The width inside the border, in logical pixels.
+    pub width: u32,
+    /// The height inside the border and title bar, in logical pixels.
+    pub height: u32,
+}
+
+/// The top-left corner of a window's border in physical pixels of the virtual screen, which is
+/// negative on a monitor to the left of or above the primary one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePosition {
+    /// Pixels from the primary monitor's left edge.
+    pub x: i32,
+    /// Pixels from the primary monitor's top edge.
+    pub y: i32,
 }
 
 /// A window's or a chart's theme layer: each token's name and its value as a theme file writes
@@ -525,6 +590,14 @@ pub enum ReadWarning {
         /// Why the viewport didn't fit.
         reason: ViewportProblem,
     },
+    /// A member of a window's frame didn't fit, so it reads as unknown, or `false` for
+    /// `maximized` and `full_screen` (#334).
+    Frame {
+        /// The window.
+        window: WindowId,
+        /// Where the bad member is in `workspace.json`, such as `layouts[0].size`.
+        path: String,
+    },
 }
 
 impl fmt::Display for ReadWarning {
@@ -544,6 +617,11 @@ impl fmt::Display for ReadWarning {
                     write!(f, "{chart} in {window}: {path} {reason}; showing every row")
                 }
             },
+            Self::Frame { window, path } => write!(
+                f,
+                "{window}: {path} isn't a size, a position or a flag this engine reads; leaving \
+                 it to the system"
+            ),
         }
     }
 }

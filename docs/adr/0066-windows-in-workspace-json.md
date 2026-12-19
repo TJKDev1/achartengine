@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below) and #421 (drawings on a chart and a pane, below)
+- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -399,6 +399,34 @@ The points the issue left open each take the stricter option:
 stay frozen beside `fixtures/version-7-drawing-placements.json`, which the writer writes now;
 the older two read as it does with every drawing on chart 2's top pane.
 
+**Each window's frame (#334).** A layout may have the window's `size`, `position`,
+`maximized` and `full_screen` (`achart_workspace::WindowFrame`), each written only when known or
+set. They join version 7 before the first release, as the paragraph on optional members allows:
+an engine from before reads past them and opens the window where the system puts it, which
+changes nothing the file shows. A member that doesn't fit reads as unknown and is reported as a
+`ReadWarning::Frame`, as a bad viewport is (#369): where a window opens is no reason to refuse
+a workspace.
+
+The size is the inner size in logical pixels, since drawing and input are logical (#358): a
+window saved at 200% opens as large to the eye at 100% or on another monitor. The position is
+the outer position in physical pixels of the virtual screen, because that is the space winit
+gives each monitor's bounds in, so the host can compare the two. A position with fewer than 32
+pixels each way on any attached monitor, as after unplugging one, opens centred on the primary
+monitor instead, and a size larger than the monitor the window opens on shrinks to fit it.
+
+Wayland gives no window its position, so the system places the window there and the frame keeps
+whatever position it had. While a window is maximized or full screen, its saved size and
+position stay those it had before, which it opens at and gets back when the user restores it; a
+minimized window keeps its last frame, since Windows parks it off screen with no size. A window
+that opens maximized or full screen reports nothing until the system says it is, since X11 and
+macOS may first report the screen's size as a plain window's.
+
+`run_windows` asks the app for a window's frame with `MultiWindowApp::frame` when it opens it,
+and tells it with `frame_changed` after the window opens, moves, changes size, or is maximized
+or made full screen. An app built on `Windows` passes them to `Windows::frame` and
+`Windows::set_frame`, and `saved` and `restore` carry them, so moving a window makes `saved`
+differ from the last save.
+
 ## Consequences
 
 - `Chart::viewport` is an `Option`, `Workspace` has `windows` and `shells` in place of `layout`,
@@ -413,7 +441,9 @@ the older two read as it does with every drawing on chart 2's top pane.
 - The demo saves its windows on Ctrl+S and opens them on start. A range the user moved to comes
   back as saved, and since the walk dates bars by the clock, it shows the earlier run's time
   until Home.
-- Until #334, reopening a workspace opens each window at the size the system picks.
+- Since #334, reopening a workspace opens each window where it was and as large, maximized or
+  full screen if it was. `SavedWindow` gains `frame`, so code that builds one field by field
+  adds it or uses `SavedWindow::new`.
 - Version 7: a layout's ids are the graph's. `ChartLayout::single` and `split`, `ChartView`'s
   drawing and input methods, `Windows::open`, `move_chart`, `close`, `set_symbol`, `receive`
   and `restore` change shape, and `Moved` goes. A version 5 or 6 file opens with new chart ids

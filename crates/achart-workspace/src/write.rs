@@ -18,7 +18,7 @@ use achart_view::{
     Viewport, YAxis, YRange,
 };
 
-use crate::{FORMAT_VERSION, SavedWindow, Workspace};
+use crate::{FORMAT_VERSION, SavedWindow, WindowFrame, Workspace};
 
 pub(crate) fn workspace(workspace: &Workspace) -> Json {
     let graph = &workspace.graph;
@@ -396,10 +396,11 @@ fn port(node: NodeId, port: usize) -> Json {
     object([("node", number(node.index())), ("port", number(port))])
 }
 
-/// A window's layout, with its key. Its panels are the nodes the graph's owners put in it, and
-/// its theme layers are the graph's settings layers (ADR 0066), so neither is written here.
+/// A window's layout, with its key and what is known of its frame. Its panels are the nodes the
+/// graph's owners put in it, and its theme layers are the graph's settings layers (ADR 0066),
+/// so neither is written here.
 fn window(window: &SavedWindow) -> Json {
-    object([
+    let mut written = members([
         ("window", number(window.key)),
         (
             "layout",
@@ -408,7 +409,35 @@ fn window(window: &SavedWindow) -> Json {
                 .as_ref()
                 .map_or(Json::Null, |layout| layout_node(layout.root())),
         ),
-    ])
+    ]);
+    written.extend(frame_members(&window.frame));
+    Json::Object(written)
+}
+
+/// The members of `frame` that say something: an unknown size or position and a `false` flag
+/// are left out.
+fn frame_members(frame: &WindowFrame) -> Vec<(String, Json)> {
+    let mut written = Vec::new();
+    if let Some(size) = frame.size {
+        let size = object([
+            ("width", number(size.width)),
+            ("height", number(size.height)),
+        ]);
+        written.push((String::from("size"), size));
+    }
+    if let Some(position) = frame.position {
+        let position = object([("x", number(position.x)), ("y", number(position.y))]);
+        written.push((String::from("position"), position));
+    }
+    for (name, set) in [
+        ("maximized", frame.maximized),
+        ("full_screen", frame.full_screen),
+    ] {
+        if set {
+            written.push((String::from(name), Json::Bool(true)));
+        }
+    }
+    written
 }
 
 /// A node of the layout: a chart with its id in `chart`, or a split with its id in `split`.

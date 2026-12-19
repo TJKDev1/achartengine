@@ -64,10 +64,14 @@ exclude_re = [
   'achart-frontend-wgpu/src/input\.rs:.* replace key_without_modifiers ->',
   # The desktop host's event loop needs a window and a GPU, which CI doesn't have, and reads the
   # wall clock, as `monotonic_clock` does. The demo is the check for them, and for the defaults
-  # of `App`'s and `MultiWindowApp`'s methods, such as `text`, `cursor`,
-  # `take_title_bar_press` and `double_click`, which only the loop calls. `step_time`, which
-  # decides a step's time, is tested in `achart-desktop/src/tests.rs`.
-  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|MultiWindowApp::text|MultiWindowApp::cursor|MultiWindowApp::text_area|MultiWindowApp::take_title_bar_press|MultiWindowApp::double_click|replace run(_windows)? ->)',
+  # of `App`'s and `MultiWindowApp`'s methods, such as `text`, `cursor`, `take_title_bar_press`,
+  # `double_click` and `frame`, which only the loop calls. `step_time`, which decides a step's
+  # time, is tested in `achart-desktop/src/tests.rs`.
+  'achart-desktop/src/window\.rs:.* (Runner|wall_clock_nanos|monotonic_now|monotonic_clock|App::step_failed|MultiWindowApp::step_failed|App::theme|MultiWindowApp::theme|MultiWindowApp::system_mode_changed|MultiWindowApp::window_theme|MultiWindowApp::text|MultiWindowApp::cursor|MultiWindowApp::text_area|MultiWindowApp::take_title_bar_press|MultiWindowApp::double_click|MultiWindowApp::frame|replace run(_windows)? ->)',
+  # `Seen::of` reads a winit `Window`, and `with_frame` lists an `ActiveEventLoop`'s monitors;
+  # neither exists without a display. Each only gathers values for a function that is tested:
+  # `seen_size`, and `framed` with `opening`, `placed` and `fitted`, in `window/frame/tests.rs`.
+  'achart-desktop/src/window/frame\.rs:.* replace (Seen::of|with_frame) ->',
   # `NativePicker::show` opens the OS's native folder dialog through `rfd`, which needs a windowing
   # session and waits for user input, so CI can't run it. All non-native folder dialog logic
   # (queuing, busy checks, folder checks, worker thread and delivery) runs against fake pickers in

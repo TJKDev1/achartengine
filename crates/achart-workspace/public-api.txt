@@ -704,6 +704,9 @@ impl core::marker::UnsafeUnpin for achart_workspace::ReadError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::ReadError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::ReadError
 pub enum achart_workspace::ReadWarning
+pub achart_workspace::ReadWarning::Frame
+pub achart_workspace::ReadWarning::Frame::path: alloc::string::String
+pub achart_workspace::ReadWarning::Frame::window: achart_core::chart::WindowId
 pub achart_workspace::ReadWarning::Viewport
 pub achart_workspace::ReadWarning::Viewport::chart: achart_core::chart::ChartId
 pub achart_workspace::ReadWarning::Viewport::path: alloc::string::String
@@ -815,6 +818,48 @@ impl core::marker::Unpin for achart_workspace::WindowsError
 impl core::marker::UnsafeUnpin for achart_workspace::WindowsError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::WindowsError
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::WindowsError
+pub struct achart_workspace::FramePosition
+pub achart_workspace::FramePosition::x: i32
+pub achart_workspace::FramePosition::y: i32
+impl core::clone::Clone for achart_workspace::FramePosition
+pub fn achart_workspace::FramePosition::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::FramePosition
+impl core::cmp::PartialEq for achart_workspace::FramePosition
+pub fn achart_workspace::FramePosition::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::FramePosition
+pub fn achart_workspace::FramePosition::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::FramePosition
+impl core::marker::StructuralPartialEq for achart_workspace::FramePosition
+impl core::marker::Forget for achart_workspace::FramePosition
+impl core::marker::Freeze for achart_workspace::FramePosition
+impl core::marker::Move for achart_workspace::FramePosition
+impl core::marker::Send for achart_workspace::FramePosition
+impl core::marker::Sync for achart_workspace::FramePosition
+impl core::marker::Unpin for achart_workspace::FramePosition
+impl core::marker::UnsafeUnpin for achart_workspace::FramePosition
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::FramePosition
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::FramePosition
+pub struct achart_workspace::FrameSize
+pub achart_workspace::FrameSize::height: u32
+pub achart_workspace::FrameSize::width: u32
+impl core::clone::Clone for achart_workspace::FrameSize
+pub fn achart_workspace::FrameSize::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::FrameSize
+impl core::cmp::PartialEq for achart_workspace::FrameSize
+pub fn achart_workspace::FrameSize::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_workspace::FrameSize
+pub fn achart_workspace::FrameSize::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::FrameSize
+impl core::marker::StructuralPartialEq for achart_workspace::FrameSize
+impl core::marker::Forget for achart_workspace::FrameSize
+impl core::marker::Freeze for achart_workspace::FrameSize
+impl core::marker::Move for achart_workspace::FrameSize
+impl core::marker::Send for achart_workspace::FrameSize
+impl core::marker::Sync for achart_workspace::FrameSize
+impl core::marker::Unpin for achart_workspace::FrameSize
+impl core::marker::UnsafeUnpin for achart_workspace::FrameSize
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::FrameSize
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::FrameSize
 pub struct achart_workspace::MissingPanes
 pub achart_workspace::MissingPanes::drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_workspace::MissingPanes::placements: alloc::vec::Vec<achart_core::graph::saved::Unplaced>
@@ -886,6 +931,7 @@ impl core::marker::UnsafeUnpin for achart_workspace::SavedTheme
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SavedTheme
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SavedTheme
 pub struct achart_workspace::SavedWindow
+pub achart_workspace::SavedWindow::frame: achart_workspace::WindowFrame
 pub achart_workspace::SavedWindow::key: u64
 pub achart_workspace::SavedWindow::layout: core::option::Option<achart_view::layout::ChartLayout>
 pub achart_workspace::SavedWindow::panels: alloc::vec::Vec<achart_core::graph::NodeId>
@@ -907,6 +953,33 @@ impl core::marker::Unpin for achart_workspace::SavedWindow
 impl core::marker::UnsafeUnpin for achart_workspace::SavedWindow
 impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::SavedWindow
 impl core::panic::unwind_safe::UnwindSafe for achart_workspace::SavedWindow
+pub struct achart_workspace::WindowFrame
+pub achart_workspace::WindowFrame::full_screen: bool
+pub achart_workspace::WindowFrame::maximized: bool
+pub achart_workspace::WindowFrame::position: core::option::Option<achart_workspace::FramePosition>
+pub achart_workspace::WindowFrame::size: core::option::Option<achart_workspace::FrameSize>
+impl achart_workspace::WindowFrame
+pub const achart_workspace::WindowFrame::NONE: Self
+impl core::clone::Clone for achart_workspace::WindowFrame
+pub fn achart_workspace::WindowFrame::clone(&self) -> Self
+impl core::cmp::Eq for achart_workspace::WindowFrame
+impl core::cmp::PartialEq for achart_workspace::WindowFrame
+pub fn achart_workspace::WindowFrame::eq(&self, &Self) -> bool
+impl core::default::Default for achart_workspace::WindowFrame
+pub fn achart_workspace::WindowFrame::default() -> Self
+impl core::fmt::Debug for achart_workspace::WindowFrame
+pub fn achart_workspace::WindowFrame::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_workspace::WindowFrame
+impl core::marker::StructuralPartialEq for achart_workspace::WindowFrame
+impl core::marker::Forget for achart_workspace::WindowFrame
+impl core::marker::Freeze for achart_workspace::WindowFrame
+impl core::marker::Move for achart_workspace::WindowFrame
+impl core::marker::Send for achart_workspace::WindowFrame
+impl core::marker::Sync for achart_workspace::WindowFrame
+impl core::marker::Unpin for achart_workspace::WindowFrame
+impl core::marker::UnsafeUnpin for achart_workspace::WindowFrame
+impl core::panic::unwind_safe::RefUnwindSafe for achart_workspace::WindowFrame
+impl core::panic::unwind_safe::UnwindSafe for achart_workspace::WindowFrame
 pub struct achart_workspace::Workspace
 pub achart_workspace::Workspace::graph: achart_core::graph::saved::SavedGraph
 pub achart_workspace::Workspace::shells: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::vec::Vec<u8>>

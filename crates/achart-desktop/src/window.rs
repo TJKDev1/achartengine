@@ -11,6 +11,7 @@ use achart_draw::input::{Input, Modifiers, PointerAction, PointerEvent, TextEven
 use achart_draw::theme::{FontToken, Mode, Theme, WeightToken};
 use achart_draw::{Command, Font, Weight};
 use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
+use achart_workspace::WindowFrame;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
 use winit::event::{Ime, StartCause, WindowEvent};
@@ -21,6 +22,9 @@ use crate::DesktopError;
 use crate::folder_dialog::{DialogId, FolderAnswer, NativePicker};
 use crate::host::Host;
 use crate::windows::WindowKey;
+use frame::{Seen, next_frame, still_settling, with_frame};
+
+mod frame;
 
 /// What an app on the desktop host does in its window: which sources to wake before each step,
 /// what to do with input, and what to draw.
@@ -173,6 +177,24 @@ pub trait MultiWindowApp {
     /// step the loop opens the ones it hasn't and closes the ones no longer listed, and once
     /// the list is empty it stops.
     fn windows(&self) -> Vec<(WindowKey, String)>;
+
+    /// The frame the window `window` opens with (#334). The loop asks when it opens the window;
+    /// an app built on [`Windows`](crate::Windows) answers with
+    /// [`Windows::frame`](crate::Windows::frame). A position on no attached monitor, as after
+    /// unplugging one, moves onto the primary monitor, and Wayland ignores it. The default is
+    /// [`WindowFrame::NONE`], so the system picks.
+    fn frame(&self, _window: WindowKey) -> WindowFrame {
+        WindowFrame::NONE
+    }
+
+    /// Called when the window `window` opens, moves, resizes, or is maximized, restored or made
+    /// full screen. `frame` is where it is now, for the app to save; an app built on
+    /// [`Windows`](crate::Windows) passes it to [`Windows::set_frame`](crate::Windows::set_frame).
+    ///
+    /// While the window is maximized or full screen, `frame` keeps the size and position it had
+    /// before. The loop says nothing while the window is minimized, or after it opened maximized
+    /// or full screen and before the system says it is. The default does nothing.
+    fn frame_changed(&mut self, _window: WindowKey, _frame: WindowFrame) {}
 
     /// Acts on `input` in the window `window`, of logical `size`, and says whether the windows
     /// should draw again.
@@ -1087,6 +1109,11 @@ struct Shown {
     caret: Option<SentCaret>,
     /// The presses on the title bar's bare part, for a double-click.
     title_bar_clicks: TitleBarClicks,
+    /// Where the window is and how large, as the app was last told.
+    frame: WindowFrame,
+    /// Whether it opened maximized or full screen and the system hasn't said it is yet, so the
+    /// loop doesn't tell the app ([`still_settling`]).
+    settling: bool,
 }
 
 /// winit's handler: the host, the app, and the windows that are open.
@@ -1142,9 +1169,11 @@ impl<A: MultiWindowApp> Runner<A> {
         }
         for (key, title) in wanted {
             if open.contains(&key) {
-                match self.open_window(event_loop, title) {
+                let frame = self.app.frame(key);
+                match self.open_window(event_loop, title, frame) {
                     Ok(shown) => {
                         self.shown.insert(key, shown);
+                        self.report_frame(key);
                     }
                     Err(error) => self.window_failed(key, error)?,
                 }
@@ -1161,8 +1190,10 @@ impl<A: MultiWindowApp> Runner<A> {
         &mut self,
         event_loop: &ActiveEventLoop,
         title: String,
+        frame: WindowFrame,
     ) -> Result<Shown, DesktopError> {
-        let window = Arc::new(event_loop.create_window(attributes(title, &self.options))?);
+        let attributes = with_frame(attributes(title, &self.options), frame, event_loop);
+        let window = Arc::new(event_loop.create_window(attributes)?);
         let scale_factor = sanitize_scale(window.scale_factor());
         #[cfg(windows)]
         self.fit_icon(&window, scale_factor);
@@ -1177,7 +1208,36 @@ impl<A: MultiWindowApp> Runner<A> {
             cursor: Cursor::Arrow,
             caret: None,
             title_bar_clicks: TitleBarClicks::default(),
+            frame,
+            settling: frame.maximized || frame.full_screen,
         })
+    }
+
+    /// Fits the window `key`'s renderer to its new `size` and draws it again.
+    fn resized(&mut self, key: WindowKey, size: PhysicalSize<u32>) {
+        if let Some(shown) = self.shown.get_mut(&key) {
+            shown.renderer.resize(size.width, size.height);
+            shown.window.request_redraw();
+        }
+        self.report_frame(key);
+    }
+
+    /// Tells the app where the window `key` is now and how large, if that changed since it was
+    /// last told.
+    fn report_frame(&mut self, key: WindowKey) {
+        let Some(shown) = self.shown.get_mut(&key) else {
+            return;
+        };
+        let seen = Seen::of(&shown.window);
+        shown.settling = still_settling(shown.settling, seen);
+        if shown.settling {
+            return;
+        }
+        let frame = next_frame(shown.frame, seen);
+        if frame != shown.frame {
+            shown.frame = frame;
+            self.app.frame_changed(key, frame);
+        }
     }
 
     /// A renderer for `window` on `gpu`, or on a new GPU, which `gpu` then keeps, if it has
@@ -1232,6 +1292,8 @@ impl<A: MultiWindowApp> Runner<A> {
                 cursor,
                 caret,
                 title_bar_clicks,
+                frame,
+                settling,
             }) = self.shown.remove(&key)
             else {
                 continue;
@@ -1253,6 +1315,8 @@ impl<A: MultiWindowApp> Runner<A> {
                             cursor,
                             caret,
                             title_bar_clicks,
+                            frame,
+                            settling,
                         },
                     );
                 }
@@ -1566,12 +1630,8 @@ impl<A: MultiWindowApp> Runner<A> {
                     self.redraw_all();
                 }
             }
-            WindowEvent::Resized(size) => {
-                if let Some(shown) = self.shown.get_mut(&key) {
-                    shown.renderer.resize(size.width, size.height);
-                    shown.window.request_redraw();
-                }
-            }
+            WindowEvent::Resized(size) => self.resized(key, size),
+            WindowEvent::Moved(_) => self.report_frame(key),
             WindowEvent::RedrawRequested => self.redraw(event_loop, key)?,
             WindowEvent::Ime(ref ime) => {
                 if let Some(text) = text_event(ime) {
@@ -1589,6 +1649,8 @@ impl<A: MultiWindowApp> Runner<A> {
                     shown.renderer.set_scale_factor(scale);
                     shown.window.request_redraw();
                 }
+                // The `Resized` that follows reports the frame: `inner_size` may still be the
+                // size at the old scale here.
                 self.pointer_and_caret(key);
             }
             WindowEvent::ThemeChanged(theme) => self.system_theme(Some(theme)),

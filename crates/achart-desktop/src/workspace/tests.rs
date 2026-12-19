@@ -13,8 +13,8 @@ use achart_core::{
 use achart_view::ChartId;
 use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout, Viewport};
 use achart_workspace::{
-    FORMAT_VERSION, MAX_WINDOW_KEY, ReadError, ReadWarning, SavedTheme, SavedWindow, ThemeScope,
-    ViewportProblem, WindowsError, Workspace,
+    FORMAT_VERSION, FramePosition, FrameSize, MAX_WINDOW_KEY, ReadError, ReadWarning, SavedTheme,
+    SavedWindow, ThemeScope, ViewportProblem, WindowFrame, WindowsError, Workspace,
 };
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, read_error};
@@ -167,15 +167,26 @@ fn windows() -> Vec<SavedWindow> {
     };
     let range = Viewport::new(Timestamp(2), Timestamp(5)).unwrap();
     vec![
+        SavedWindow::new(
+            1,
+            Some(ChartLayout::single(ChartId(0), chart(Some(range)))),
+            Vec::new(),
+        ),
         SavedWindow {
-            key: 1,
-            layout: Some(ChartLayout::single(ChartId(0), chart(Some(range)))),
-            panels: Vec::new(),
-        },
-        SavedWindow {
-            key: 3,
-            layout: Some(ChartLayout::single(ChartId(1), chart(None))),
-            panels: vec![NodeId::from_index(3)],
+            frame: WindowFrame {
+                size: Some(FrameSize {
+                    width: 900,
+                    height: 500,
+                }),
+                position: Some(FramePosition { x: -1600, y: 30 }),
+                maximized: true,
+                full_screen: false,
+            },
+            ..SavedWindow::new(
+                3,
+                Some(ChartLayout::single(ChartId(1), chart(None))),
+                vec![NodeId::from_index(3)],
+            )
         },
     ]
 }

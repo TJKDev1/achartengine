@@ -31,7 +31,7 @@ use achart_view::{
     LinkGroup, SplitId,
 };
 use achart_workspace::{
-    MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowsError, check_windows,
+    MAX_WINDOW_KEY, SavedTheme, SavedWindow, ThemeScope, WindowFrame, WindowsError, check_windows,
 };
 use panels::{ForCharts, PanelState};
 use shell::{PlainInputOutcome, hidden_marks_input};
@@ -247,6 +247,8 @@ pub struct ChartWindow {
     panel_state: PanelState,
     /// Active drag of a divider between two charts in `layout`, if any.
     divider_drag: Option<DividerDrag>,
+    /// Where the window is on screen and how large, as the event loop last said (#334).
+    frame: WindowFrame,
 }
 
 /// A window's themes, resolved from the app's [`ThemeStack`] and the window's layers.
@@ -297,6 +299,13 @@ impl ChartWindow {
         self.chart_themes.get(&chart).map(|theme| &theme.layer)
     }
 
+    /// Where the window is on screen and how large, as the event loop last reported it through
+    /// [`Windows::set_frame`], or as the workspace saved it. [`WindowFrame::NONE`] until either.
+    #[must_use]
+    pub const fn window_frame(&self) -> WindowFrame {
+        self.frame
+    }
+
     /// A window of `layout`'s charts, drawing `views`, which hold a view for each of them, and
     /// of the panels `panels`.
     fn new(
@@ -316,6 +325,7 @@ impl ChartWindow {
             themed: Themed::default(),
             panel_state: PanelState::default(),
             divider_drag: None,
+            frame: WindowFrame::NONE,
         }
     }
 
@@ -859,15 +869,15 @@ impl Windows {
         WindowKey((0..tries).find(|&key| !is_taken(key)).unwrap_or(0))
     }
 
-    /// Each window's key, layout and panels, in the order of their keys, for
+    /// Each window's key, layout, panels and frame, in the order of their keys, for
     /// [`Host::save_workspace`]. Their theme layers are in the graph.
     ///
     /// A layout holds each chart's viewport, panes and link group; the graph holds its symbol.
     /// A chart that shows every row keeps a `None` viewport while rows come in. What this gives
-    /// changes with a pan, a zoom, Home, or a layout edit; never with the pointer, the crosshair
-    /// or new rows. To tell whether the windows changed since a save, keep what this gave then
-    /// and compare it with what it gives now, with the graph's
-    /// [revision](Graph::revision) for the rest: a chart is a viewport and a few panes, so a
+    /// changes with a pan, a zoom, Home, a layout edit, or the window moving or changing size
+    /// ([`set_frame`](Self::set_frame)); never with the pointer, the crosshair or new rows. To
+    /// tell whether the windows changed since a save, keep what this gave then and compare it
+    /// with what it gives now, with the graph's [revision](Graph::revision) for the rest: a chart is a viewport and a few panes, so a
     /// handful of windows is a few kilobytes at most, however large the graph and its data grow
     /// (ADR 0066).
     #[must_use]
@@ -878,20 +888,23 @@ impl Windows {
                 key: key.0,
                 layout: window.layout.clone(),
                 panels: window.panels.clone(),
+                frame: window.frame,
             })
             .collect()
     }
 
     /// Closes every window and opens `windows` in their place, as
     /// [`Host::open_workspace`](crate::Host::open_workspace) gives them, each with its saved
-    /// key and layout and the theme layers `graph` holds for it and its charts, and a window of
-    /// panels alone for each of `graph`'s windows that owns a node and isn't among them
+    /// key, layout and frame and the theme layers `graph` holds for it and its charts, and a
+    /// window of panels alone for each of `graph`'s windows that owns a node and isn't among them
     /// (ADR 0066). `view` gives what each chart plots, from its window's key, its id and its
     /// state. No window has the keyboard until the event loop says which does. Panels don't open
     /// yet: each window keeps the ids of its panels for [`saved`](Self::saved) to give back
     /// (#309).
     ///
-    /// Windows opened later get keys above every saved one.
+    /// Windows opened later get keys above every saved one. The event loop asks for a window's
+    /// frame only when it opens the window, so one open under a saved key before the restore
+    /// stays where it is until the user moves it.
     ///
     /// # Errors
     ///
@@ -917,7 +930,9 @@ impl Windows {
                 .flat_map(ChartLayout::charts)
                 .map(|(id, chart)| (id, view(key, id, chart)))
                 .collect();
-            let restored = ChartWindow::new(window.layout.clone(), views, window.panels.clone());
+            let mut restored =
+                ChartWindow::new(window.layout.clone(), views, window.panels.clone());
+            restored.frame = window.frame;
             // `follow_graph` reads its theme layers.
             self.open.insert(key, restored);
             // Below 2^53, so adding one can't overflow.
@@ -1096,6 +1111,27 @@ impl Windows {
     #[must_use]
     pub fn focused(&self) -> Option<WindowKey> {
         self.focused
+    }
+
+    /// Keeps `frame` as where the window `key` is and how large, for [`saved`](Self::saved) to
+    /// give. An app passes on what
+    /// [`MultiWindowApp::frame_changed`](crate::MultiWindowApp::frame_changed) gets. Does
+    /// nothing if `key` isn't open.
+    pub fn set_frame(&mut self, key: WindowKey, frame: WindowFrame) {
+        if let Some(window) = self.open.get_mut(&key) {
+            window.frame = frame;
+        }
+    }
+
+    /// Where the window `key` is on screen and how large, as the event loop last reported it
+    /// through [`set_frame`](Self::set_frame), or as the workspace saved it. An app answers
+    /// [`MultiWindowApp::frame`](crate::MultiWindowApp::frame) with it. [`WindowFrame::NONE`]
+    /// if the window isn't open or neither said anything yet.
+    #[must_use]
+    pub fn frame(&self, key: WindowKey) -> WindowFrame {
+        self.open
+            .get(&key)
+            .map_or(WindowFrame::NONE, ChartWindow::window_frame)
     }
 
     /// Moves the chart `chart` from the window it is in to the window `to`, beside a chart there,
