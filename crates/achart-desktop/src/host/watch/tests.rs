@@ -138,3 +138,72 @@ fn unloading_the_plugin_stops_its_watch() {
     );
     let _cleanup = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn a_build_is_finished_once_the_file_holds_still_after_a_change() {
+    use std::time::{Duration, SystemTime};
+    let at = |seconds| Some((100, SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)));
+    // (now, previous check, last sent, finished)
+    let cases = [
+        (at(2), at(2), at(1), true),
+        (at(3), at(2), at(1), false),
+        (at(2), at(1), at(1), false),
+        (at(1), at(1), at(1), false),
+        (None, None, at(1), false),
+        (at(1), at(1), None, true),
+    ];
+    for (now, previous, last_sent, finished) in cases {
+        assert_eq!(
+            super::is_finished_build(now, previous, last_sent),
+            finished,
+            "now {now:?}, previous {previous:?}, last sent {last_sent:?}"
+        );
+    }
+}
+
+#[test]
+fn a_build_that_a_replaced_watch_sent_is_dropped() {
+    let folder = empty_folder("watch-replaced");
+    let (mut host, _node, path, _rings) = watching(&folder);
+    host.watch_plugin_file(COUNTER, path, storage()).unwrap();
+
+    // A build the first watch's thread sent before the second replaced it.
+    let stale = super::Built {
+        ticket: 0,
+        plugin: COUNTER.into(),
+        wasm: wasm("achart-test-plugin-counter-next"),
+    };
+    host.loads.watches.sender.send(stale).unwrap();
+
+    assert!(host.finish_loads().is_empty(), "nothing to report");
+    assert!(!host.is_compiling(COUNTER), "no reload began");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_file_past_the_plugin_limit_is_not_read() {
+    use crate::MAX_PLUGIN_BYTES;
+    let folder = empty_folder("watch-limit");
+    fs::create_dir_all(&folder).unwrap();
+    let file = |name: &str, length: u64| {
+        let path = folder.join(name);
+        // Sparse, so the test writes no 64 MiB.
+        fs::File::create(&path).unwrap().set_len(length).unwrap();
+        path
+    };
+    let at_limit = file("at-limit.wasm", MAX_PLUGIN_BYTES);
+    let past_limit = file("past-limit.wasm", MAX_PLUGIN_BYTES + 1);
+
+    assert_eq!(
+        super::stamp(&at_limit).map(|(length, _)| length),
+        Some(MAX_PLUGIN_BYTES),
+        "a file at the limit is read"
+    );
+    assert_eq!(super::stamp(&past_limit), None, "one past it isn't");
+    assert_eq!(
+        super::stamp(&folder.join("missing.wasm")),
+        None,
+        "nor a missing one"
+    );
+    let _cleanup = fs::remove_dir_all(&folder);
+}

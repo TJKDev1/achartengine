@@ -267,3 +267,30 @@ pub(crate) fn broken_code(wasm: &[u8]) -> Vec<u8> {
     broken.extend_from_slice(&[1, 1, 0]);
     broken
 }
+
+#[test]
+fn a_compile_is_known_as_a_load_or_a_reload() {
+    use crate::Approval;
+    use crate::host::loading::LoadKind::{New, Reload};
+    let folder = empty_folder("load-kind");
+    let mut host = host(&folder);
+    let counter = wasm("achart-test-plugin-counter");
+    let id = read_manifest(&counter).unwrap().id;
+    assert!(!host.loads.is_compiling_as(&id, New), "nothing compiles");
+    assert!(!host.loads.is_compiling_as(&id, Reload), "nothing compiles");
+
+    host.begin_load(counter.clone(), Vec::new()).unwrap();
+    assert!(host.loads.is_compiling_as(&id, New), "a load");
+    assert!(!host.loads.is_compiling_as(&id, Reload), "not a reload");
+    wait_for_modules(&host, 1);
+    assert_eq!(host.finish_loads().len(), 1);
+
+    let asked = Approval {
+        asked: vec![achart_host::manifest::Permission::Storage],
+        approved: Vec::new(),
+    };
+    host.begin_reload(&id, counter, &asked).unwrap();
+    assert!(host.loads.is_compiling_as(&id, Reload), "a reload");
+    assert!(!host.loads.is_compiling_as(&id, New), "not a load");
+    let _cleanup = fs::remove_dir_all(&folder);
+}

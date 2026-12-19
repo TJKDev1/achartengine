@@ -20,3 +20,9 @@ workspace = true
 
 [dependencies]
 achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build in a graph.
+achart-host-wasmtime = { path = "../..", version = "0.0.0", features = [
+  "testing",
+] }

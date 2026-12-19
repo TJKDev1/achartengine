@@ -379,3 +379,32 @@ fn a_failed_shell_is_replaced_even_by_one_that_fails() {
     assert_ne!(failure(&host), before, "it took the failed one's place");
     let _cleanup = fs::remove_dir_all(&folder);
 }
+
+#[test]
+fn each_refusal_says_why() {
+    let cases = [
+        (
+            ReloadRefused::OtherPlugin("test.logger".into()),
+            "the new module is the plugin `test.logger`",
+        ),
+        (
+            ReloadRefused::OtherRole {
+                loaded: Role::Compute,
+                new: Role::Sink,
+            },
+            "the new module's role is Sink and the loaded plugin's is Compute",
+        ),
+        (
+            ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
+            "the new module's settings version is 2 and the loaded plugin's is 1; restart the \
+             app to load it",
+        ),
+        (
+            ReloadRefused::NewlyAsked(vec![Permission::Storage]),
+            "the new module asks for 1 permissions the user hasn't decided on",
+        ),
+    ];
+    for (refused, message) in cases {
+        assert_eq!(refused.to_string(), message, "{refused:?}");
+    }
+}

@@ -66,3 +66,6 @@ achart_sdk::compute_plugin!(
     id = "test.counter",
     permissions = [achart_sdk::Permission::Storage]
 );
+
+#[cfg(test)]
+mod tests;

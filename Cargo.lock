@@ -330,6 +330,7 @@ dependencies = [
 name = "achart-test-plugin-counter-next"
 version = "0.0.0"
 dependencies = [
+ "achart-host-wasmtime",
  "achart-sdk",
 ]
 
