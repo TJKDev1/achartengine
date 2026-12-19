@@ -2,8 +2,8 @@ use achart_host_wasmtime::testing::topics::{
     CROSSHAIR, Crosshair, CrosshairAt, SELECTION, Selected, Selection, TopicMessage,
 };
 use achart_host_wasmtime::testing::{
-    ChartPoint, CommandFlags, Invocation, InvokeError, NodeLink, PluginCommands, TestHost,
-    plugin_node_in, read_commands,
+    ChartPoint, CommandFlags, Invocation, InvokeError, InvokedBy, NodeLink, PluginCommands,
+    TestHost, plugin_node_in, read_commands,
 };
 use achart_sdk::Settings;
 use achart_sdk::SettingsCodec;
@@ -173,13 +173,13 @@ fn the_marker_reports_its_toggle_when_built_and_when_it_runs() {
     );
     run.host
         .bus
-        .invoke(ID, &invocation("show-marks", None))
+        .invoke(ID, &invocation("show-marks", None), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(state(&run), Some(false), "running it turns it off");
     run.host
         .bus
-        .invoke(ID, &invocation("show-marks", None))
+        .invoke(ID, &invocation("show-marks", None), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(state(&run), Some(true), "and on again");
@@ -199,14 +199,18 @@ fn a_parameterized_command_takes_arguments_or_falls_back_to_defaults() {
     let args = Settings::new().with("time", 25_i64).with("price", 99.5_f64);
     run.host
         .bus
-        .invoke(ID, &invocation_with_arguments("mark-at", args))
+        .invoke(
+            ID,
+            &invocation_with_arguments("mark-at", args),
+            InvokedBy::User,
+        )
         .unwrap();
     run.step();
     assert_eq!(run.marks(), [(25, 99.5)], "explicit arguments reach plugin");
 
     run.host
         .bus
-        .invoke(ID, &invocation("mark-at", None))
+        .invoke(ID, &invocation("mark-at", None), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(
@@ -216,17 +220,21 @@ fn a_parameterized_command_takes_arguments_or_falls_back_to_defaults() {
     );
 
     assert_eq!(
-        run.host
-            .bus
-            .invoke(ID, &invocation_with_arguments("clear", Settings::new())),
+        run.host.bus.invoke(
+            ID,
+            &invocation_with_arguments("clear", Settings::new()),
+            InvokedBy::User
+        ),
         Err(InvokeError::UnexpectedArguments),
         "command without parameters refuses arguments"
     );
     assert!(
         matches!(
-            run.host
-                .bus
-                .invoke(ID, &invocation_with_arguments("mark-at", Settings::new())),
+            run.host.bus.invoke(
+                ID,
+                &invocation_with_arguments("mark-at", Settings::new()),
+                InvokedBy::User
+            ),
             Err(InvokeError::InvalidArguments(_))
         ),
         "missing parameter arguments are refused"
@@ -238,7 +246,10 @@ fn a_command_marks_where_the_crosshair_is_and_selects_it() {
     let mut run = Run::new();
     let selections = run.host.bus.listen(SELECTION);
     run.move_crosshair(at(100, Some(42.5)));
-    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     run.step();
     assert_eq!(
         run.marks(),
@@ -264,7 +275,7 @@ fn a_command_marks_where_the_crosshair_is_and_selects_it() {
 
     run.host
         .bus
-        .invoke(ID, &invocation("mark", Some((50, 7.0))))
+        .invoke(ID, &invocation("mark", Some((50, 7.0))), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(
@@ -275,7 +286,7 @@ fn a_command_marks_where_the_crosshair_is_and_selects_it() {
 
     run.host
         .bus
-        .invoke(ID, &invocation("mark", Some((50, 8.0))))
+        .invoke(ID, &invocation("mark", Some((50, 8.0))), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(
@@ -285,7 +296,10 @@ fn a_command_marks_where_the_crosshair_is_and_selects_it() {
     );
 
     run.move_crosshair(at(200, None));
-    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     run.step();
     assert_eq!(
         run.marks(),
@@ -299,7 +313,7 @@ fn a_command_from_the_nodes_menu_reaches_that_node() {
     let mut run = Run::new();
     run.host
         .bus
-        .invoke(ID, &invocation("mark", Some((1, 1.0))))
+        .invoke(ID, &invocation("mark", Some((1, 1.0))), InvokedBy::User)
         .unwrap();
     run.step();
     let (other, other_link) = build(&run.host).unwrap();
@@ -307,7 +321,7 @@ fn a_command_from_the_nodes_menu_reaches_that_node() {
     run.step();
     run.host
         .bus
-        .invoke_node(ID, &other_link, &invocation("clear", None))
+        .invoke_node(ID, &other_link, &invocation("clear", None), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(run.marks(), [(1, 1.0)], "the first node keeps its mark");
@@ -317,12 +331,14 @@ fn a_command_from_the_nodes_menu_reaches_that_node() {
     );
     run.host
         .bus
-        .invoke_node(ID, &run.link, &invocation("clear", None))
+        .invoke_node(ID, &run.link, &invocation("clear", None), InvokedBy::User)
         .unwrap();
     run.step();
     assert_eq!(run.marks(), []);
     assert_eq!(
-        run.host.bus.invoke(ID, &invocation("delete", None)),
+        run.host
+            .bus
+            .invoke(ID, &invocation("delete", None), InvokedBy::User),
         Err(InvokeError::UnknownCommand)
     );
 }
@@ -332,11 +348,17 @@ fn a_replay_gives_the_same_marks_without_the_bus() {
     let mut run = Run::new();
     run.move_crosshair(at(10, Some(3.0)));
     run.step();
-    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     run.step();
     run.move_crosshair(at(20, Some(4.0)));
     run.step();
-    run.host.bus.invoke(ID, &invocation("mark", None)).unwrap();
+    run.host
+        .bus
+        .invoke(ID, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     run.step();
     assert_eq!(run.marks(), [(10, 3.0), (20, 4.0)]);
 

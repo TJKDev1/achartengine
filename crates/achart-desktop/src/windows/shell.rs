@@ -23,7 +23,7 @@ use achart_core::{ChartId, NodeId, Timestamp, WindowId};
 use achart_draw::input::{Input, Key, KeyEvent, KeyState, TextEvent};
 use achart_draw::theme::{Layer, Mode, Theme};
 use achart_draw::{Command, Point, Rect};
-use achart_host::{Invocation, InvokeError, ShellCallError};
+use achart_host::{Invocation, InvokeError, InvokedBy, ShellCallError};
 use achart_view::{Area, ChartLayoutError};
 use winit::dpi::LogicalSize;
 
@@ -542,7 +542,8 @@ impl Windows {
             window: WindowId(key.0),
         };
         host.set_shell_in_command(true);
-        let executed = self.with_shell_bridge(host, |shell| shell.command(request));
+        let executed =
+            self.with_shell_bridge(host, |shell| shell.command(request, InvokedBy::User));
         host.set_shell_in_command(false);
         let Some((result, acted)) = executed else {
             return false;
@@ -586,7 +587,7 @@ impl Windows {
             point: None,
             arguments: None,
         };
-        host.bus().invoke(plugin, &invocation)?;
+        host.bus().invoke(plugin, &invocation, InvokedBy::User)?;
         Ok(CommandRun::Queued)
     }
 

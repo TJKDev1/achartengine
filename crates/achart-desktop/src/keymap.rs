@@ -22,7 +22,9 @@ mod chord_text;
 use std::collections::BTreeSet;
 
 use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use achart_host::{Bus, Chord, ChordKey, Commands, Invocation, InvokeError, PluginCommands};
+use achart_host::{
+    Bus, Chord, ChordKey, Commands, Invocation, InvokeError, InvokedBy, PluginCommands,
+};
 
 pub use chord_label::{Platform, chord_label};
 pub use chord_text::{chord_from_text, chord_text};
@@ -359,7 +361,7 @@ impl Keymap {
                     point: None,
                     arguments: None,
                 };
-                bus.invoke(plugin, &invocation)?;
+                bus.invoke(plugin, &invocation, InvokedBy::User)?;
             }
         }
         Ok(Some(command))

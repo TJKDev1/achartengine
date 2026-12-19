@@ -17,7 +17,7 @@ use achart_abi::{ErrorKind, HostError};
 use achart_chart::ChartView;
 use achart_core::{ChartId, NodeId, Owner, WindowId};
 use achart_draw::Rect;
-use achart_host::{Invocation, View};
+use achart_host::{Invocation, InvokedBy, View};
 use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
 use winit::dpi::PhysicalSize;
 
@@ -513,14 +513,17 @@ fn dispatch_command(
                 point,
                 arguments: None,
             };
+            // The host denies the shell's calls during a developer tool's command (ADR 0074), and
+            // the desktop runs the shell's commands only for the user, so this call is theirs.
             let invoked = match target_node {
                 Some(node_id) => {
                     let link = host
                         .node_link(node_id)
                         .ok_or_else(|| failed(format!("{node_id} has no live link")))?;
-                    host.bus().invoke_node(plugin, link, &invocation)
+                    host.bus()
+                        .invoke_node(plugin, link, &invocation, InvokedBy::User)
                 }
-                None => host.bus().invoke(plugin, &invocation),
+                None => host.bus().invoke(plugin, &invocation, InvokedBy::User),
             };
             invoked.map_err(|error| failed(error.to_string()))
         }

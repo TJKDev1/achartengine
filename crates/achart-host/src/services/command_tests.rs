@@ -18,7 +18,7 @@ use super::{HostServices, Logs};
 use crate::bus::deliver_all;
 use crate::test_runtime::{TestPlugin, TestRuntime};
 use crate::{
-    Bus, Grants, InvokeError, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_INVOCATIONS,
+    Bus, Grants, InvokeError, InvokedBy, Limits, MAX_QUEUED_BUS_MESSAGES, MAX_UNREAD_INVOCATIONS,
     MAX_UNREAD_SOCKET_EVENTS, NodeLink, Plugin, PluginCommands, Region, Runtime, Unreached,
     copy_in, copy_out,
 };
@@ -184,8 +184,8 @@ fn an_invocation_reaches_every_handling_node_of_its_plugin_at_the_delivery() {
     let mark = invocation("mark", Some((5, 101.5)));
     let clear = invocation("clear", None);
 
-    bus.invoke(MARKER, &mark).unwrap();
-    bus.invoke(MARKER, &clear).unwrap();
+    bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
+    bus.invoke(MARKER, &clear, InvokedBy::User).unwrap();
     assert!(!first.has_results(), "nothing before the delivery");
     deliver_all(&bus);
     for link in [&first, &second] {
@@ -205,7 +205,8 @@ fn invoke_node_reaches_only_that_node() {
     let (_first, first) = handling_marker(&bus);
     let (_second, second) = handling_marker(&bus);
     let clear = invocation("clear", None);
-    bus.invoke_node(MARKER, &second, &clear).unwrap();
+    bus.invoke_node(MARKER, &second, &clear, InvokedBy::User)
+        .unwrap();
     deliver_all(&bus);
     assert!(!first.has_results());
     assert_eq!(second.take_results(), [invoked(0, &clear)]);
@@ -217,16 +218,16 @@ fn the_bus_refuses_a_command_the_plugin_doesnt_offer() {
     bus.install_commands(MARKER, marker_commands());
     let (_node, link) = handling_marker(&bus);
     assert_eq!(
-        bus.invoke(MARKER, &invocation("delete", None)),
+        bus.invoke(MARKER, &invocation("delete", None), InvokedBy::User),
         Err(InvokeError::UnknownCommand)
     );
     assert_eq!(
-        bus.invoke(OTHER, &invocation("mark", None)),
+        bus.invoke(OTHER, &invocation("mark", None), InvokedBy::User),
         Err(InvokeError::UnknownCommand),
         "a plugin that isn't installed"
     );
     assert_eq!(
-        bus.invoke_node(MARKER, &link, &invocation("delete", None)),
+        bus.invoke_node(MARKER, &link, &invocation("delete", None), InvokedBy::User),
         Err(InvokeError::UnknownCommand)
     );
     deliver_all(&bus);
@@ -241,11 +242,14 @@ fn an_invocation_waits_in_the_bus_queue() {
         bus.publish("alert", Vec::new()).unwrap();
     }
     assert_eq!(
-        bus.invoke(MARKER, &invocation("mark", None)),
+        bus.invoke(MARKER, &invocation("mark", None), InvokedBy::User),
         Err(InvokeError::Full)
     );
     deliver_all(&bus);
-    assert_eq!(bus.invoke(MARKER, &invocation("mark", None)), Ok(()));
+    assert_eq!(
+        bus.invoke(MARKER, &invocation("mark", None), InvokedBy::User),
+        Ok(())
+    );
 }
 
 #[test]
@@ -272,7 +276,7 @@ fn invocations_and_messages_arrive_in_the_order_they_were_sent() {
     );
     let mark = invocation("mark", None);
     bus.publish("crosshair.1", vec![1]).unwrap();
-    bus.invoke(MARKER, &mark).unwrap();
+    bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
     bus.publish("crosshair.1", vec![2]).unwrap();
     deliver_all(&bus);
     let message = |bytes: Vec<u8>| CallResult {
@@ -307,7 +311,7 @@ fn a_node_full_of_messages_still_takes_an_invocation() {
     }
     deliver_all(&bus);
     let mark = invocation("mark", None);
-    bus.invoke(MARKER, &mark).unwrap();
+    bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
     bus.publish("crosshair.1", vec![2]).unwrap();
     deliver_all(&bus);
     let results = link.take_results();
@@ -348,7 +352,8 @@ fn invocations_leave_the_messages_their_limit() {
         HostResponse::Pending { id: 1 }
     );
     // The bus's queue holds as many messages as the node may, so the invocation goes first.
-    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.invoke(MARKER, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     deliver_all(&bus);
     for _ in 0..MAX_UNREAD_SOCKET_EVENTS {
         bus.publish("crosshair.1", vec![1]).unwrap();
@@ -403,7 +408,8 @@ fn forgetting_the_call_stops_the_invocations() {
         0,
         "a delivery drops the handler, even with nothing to deliver"
     );
-    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.invoke(MARKER, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     deliver_all(&bus);
     assert!(!link.has_results(), "the forgotten call gets nothing");
     assert_eq!(bus.handler_count(), 0, "and the bus dropped it");
@@ -412,7 +418,8 @@ fn forgetting_the_call_stops_the_invocations() {
         HostResponse::Pending { id: 1 },
         "the node may handle them again"
     );
-    bus.invoke(MARKER, &invocation("clear", None)).unwrap();
+    bus.invoke(MARKER, &invocation("clear", None), InvokedBy::User)
+        .unwrap();
     deliver_all(&bus);
     assert_eq!(
         link.take_results(),
@@ -427,7 +434,8 @@ fn a_removed_node_gets_no_invocations() {
     let (node, link) = handling_marker(&bus);
     drop(node);
     drop(link);
-    bus.invoke(MARKER, &invocation("mark", None)).unwrap();
+    bus.invoke(MARKER, &invocation("mark", None), InvokedBy::User)
+        .unwrap();
     deliver_all(&bus);
     assert_eq!(bus.handler_count(), 0);
 }
@@ -439,11 +447,11 @@ fn a_node_that_falls_behind_loses_its_handling() {
     let (mut node, link) = handling_marker(&bus);
     let mark = invocation("mark", None);
     for _ in 0..=MAX_UNREAD_INVOCATIONS {
-        bus.invoke(MARKER, &mark).unwrap();
+        bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
     }
     assert_eq!(
         bus.deliver(),
-        [unreached(MARKER, &mark)],
+        [unreached(MARKER, &mark, InvokedBy::User)],
         "the one past the limit reached no node"
     );
     let results = link.take_results();
@@ -537,8 +545,8 @@ fn invocations_carry_arguments_only_when_command_declares_parameters() {
         .with("label", "pivot");
     let with_args = invocation_with_arguments("mark-at", Some((10, 42.5)), valid_args.clone());
     let without_args = invocation("mark-at", None);
-    bus.invoke(MARKER, &with_args).unwrap();
-    bus.invoke(MARKER, &without_args).unwrap();
+    bus.invoke(MARKER, &with_args, InvokedBy::User).unwrap();
+    bus.invoke(MARKER, &without_args, InvokedBy::User).unwrap();
     deliver_all(&bus);
     let results = link.take_results();
     assert_eq!(
@@ -580,7 +588,8 @@ fn the_bus_refuses_arguments_for_a_command_without_parameters() {
         assert_eq!(
             bus.invoke(
                 MARKER,
-                &invocation_with_arguments("mark", None, args.clone())
+                &invocation_with_arguments("mark", None, args.clone()),
+                InvokedBy::User
             ),
             Err(InvokeError::UnexpectedArguments),
             "invoke refuses arguments on command without parameters"
@@ -589,7 +598,8 @@ fn the_bus_refuses_arguments_for_a_command_without_parameters() {
             bus.invoke_node(
                 MARKER,
                 &link,
-                &invocation_with_arguments("mark", None, args)
+                &invocation_with_arguments("mark", None, args),
+                InvokedBy::User
             ),
             Err(InvokeError::UnexpectedArguments),
             "invoke_node refuses arguments on command without parameters"
@@ -598,7 +608,8 @@ fn the_bus_refuses_arguments_for_a_command_without_parameters() {
     assert_eq!(
         bus.invoke(
             MARKER,
-            &invocation_with_arguments("delete", None, Settings::new())
+            &invocation_with_arguments("delete", None, Settings::new()),
+            InvokedBy::User
         ),
         Err(InvokeError::UnknownCommand),
         "unknown command fails before argument check"
@@ -652,7 +663,7 @@ fn the_bus_refuses_invalid_command_arguments() {
         let inv = invocation_with_arguments("mark-at", None, args);
         assert!(
             matches!(
-                bus.invoke(MARKER, &inv),
+                bus.invoke(MARKER, &inv, InvokedBy::User),
                 Err(InvokeError::InvalidArguments(ref invalid))
                     if invalid.invalid.iter().any(|item| item.name == field && item.problem == problem)
             ),
@@ -660,7 +671,7 @@ fn the_bus_refuses_invalid_command_arguments() {
         );
         assert!(
             matches!(
-                bus.invoke_node(MARKER, &link, &inv),
+                bus.invoke_node(MARKER, &link, &inv, InvokedBy::User),
                 Err(InvokeError::InvalidArguments(_))
             ),
             "{label}: invoke_node refuses invalid arguments"
@@ -673,13 +684,15 @@ fn the_bus_refuses_invalid_command_arguments() {
     );
 }
 
-fn unreached(plugin: &str, invocation: &Invocation) -> Unreached {
+fn unreached(plugin: &str, invocation: &Invocation, by: InvokedBy) -> Unreached {
     Unreached {
         plugin: plugin.into(),
         invocation: invocation.clone(),
+        by,
     }
 }
 
+/// The delivery returns who started each, so the app tells them rather than the user.
 #[test]
 fn the_delivery_returns_the_invocations_that_reached_no_node() {
     let bus = Bus::new();
@@ -688,12 +701,15 @@ fn the_delivery_returns_the_invocations_that_reached_no_node() {
     let (_node, link) = handling_marker(&bus);
     let mark = invocation("mark", None);
     let clear = invocation("clear", None);
-    bus.invoke(OTHER, &mark).unwrap();
-    bus.invoke(MARKER, &mark).unwrap();
-    bus.invoke(OTHER, &clear).unwrap();
+    bus.invoke(OTHER, &mark, InvokedBy::DeveloperTool).unwrap();
+    bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
+    bus.invoke(OTHER, &clear, InvokedBy::App).unwrap();
     assert_eq!(
         bus.deliver(),
-        [unreached(OTHER, &mark), unreached(OTHER, &clear)],
+        [
+            unreached(OTHER, &mark, InvokedBy::DeveloperTool),
+            unreached(OTHER, &clear, InvokedBy::App),
+        ],
         "the other plugin has no node, in the order the app ran them"
     );
     assert_eq!(link.take_results(), [invoked(0, &mark)]);
@@ -707,8 +723,12 @@ fn an_invocation_for_one_node_reaches_no_node_if_that_one_doesnt_handle_commands
     let (_handling, handling) = handling_marker(&bus);
     let (_idle, idle) = node_on(Some(&bus), MARKER, marker_commands(), &[]);
     let clear = invocation("clear", None);
-    bus.invoke_node(MARKER, &idle, &clear).unwrap();
-    assert_eq!(bus.deliver(), [unreached(MARKER, &clear)]);
+    bus.invoke_node(MARKER, &idle, &clear, InvokedBy::DeveloperTool)
+        .unwrap();
+    assert_eq!(
+        bus.deliver(),
+        [unreached(MARKER, &clear, InvokedBy::DeveloperTool)]
+    );
     assert!(!handling.has_results());
 }
 
@@ -719,6 +739,6 @@ fn an_invocation_reaches_no_node_once_its_node_is_gone() {
     let (node, link) = handling_marker(&bus);
     drop((node, link));
     let mark = invocation("mark", None);
-    bus.invoke(MARKER, &mark).unwrap();
-    assert_eq!(bus.deliver(), [unreached(MARKER, &mark)]);
+    bus.invoke(MARKER, &mark, InvokedBy::User).unwrap();
+    assert_eq!(bus.deliver(), [unreached(MARKER, &mark, InvokedBy::User)]);
 }
