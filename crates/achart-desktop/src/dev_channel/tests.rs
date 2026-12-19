@@ -334,9 +334,8 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
         let answer = client.request("early", None).unwrap();
         (client, answer)
     });
-    let (rang, rings) = mpsc::channel();
-    // What `run_windows` does once it has set the wake. The request may not have reached the
-    // inbox yet, so this serves until it has.
+    // Served with no ring set, as before the event loop starts. The request may not have
+    // reached the inbox yet, so this serves until it has been answered.
     for _ in 0..LOOP_TURNS {
         if early.is_finished() {
             break;
@@ -348,17 +347,20 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
     let (mut client, early) = early.join().unwrap();
     assert!(early.is_err(), "the early request is answered");
 
+    // What `run_windows` does: set the ring, then serve once. A request that arrived between
+    // a serve's clearing the wake and its taking the requests left the wake pending, and this
+    // serve clears it; without it, the next ring would be swallowed.
+    let (rang, rings) = mpsc::channel();
     host.dev_wake().set(move || {
         let _finished = rang.send(());
     });
-    let later = thread::spawn(move || client.request("later", None).unwrap());
-    rings
-        .recv_timeout(Duration::from_secs(5))
-        .expect("a later request rings the loop");
     host.serve_dev_channel(&AppView::default());
+    let later = with_loop(&mut host, &rings, move || {
+        client.request("later", None).unwrap()
+    });
     assert!(
-        finishes(&later) && later.join().unwrap().is_err(),
-        "the later request is answered"
+        later.is_err(),
+        "the later request rings the loop and is answered"
     );
 }
 
