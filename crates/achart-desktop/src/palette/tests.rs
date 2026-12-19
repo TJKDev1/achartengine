@@ -9,7 +9,7 @@ use achart_draw::input::{
 };
 use achart_draw::theme::{Mode, Theme};
 use achart_draw::{Command, Paint, Point, Rect};
-use achart_host::{Command as AbiCommand, Commands, Keybinding, SettingsForm};
+use achart_host::{Command as AbiCommand, Commands, Keybinding, PluginCommands, SettingsForm};
 use achart_palette::{
     AddPlugin, AppCommand, CATALOG_WAIT_TIMEOUT_NANOS, History, NoIntents, PaletteAction,
     PaletteEffect, QueryContext, SettingTarget, Sources,
@@ -50,10 +50,22 @@ fn app_commands() -> Commands {
     }
 }
 
+/// The keymap of the app's commands and a plugin's own `undo` on `primary+u`.
 fn keymap() -> Keymap {
+    let plugin = PluginCommands {
+        plugin: "test.plugin".into(),
+        commands: Commands {
+            commands: vec![AbiCommand::new("undo", "Undo the plugin's last mark")],
+            keybindings: vec![Keybinding {
+                chord: chord_from_text("primary+u").unwrap(),
+                command: "undo".into(),
+            }],
+            menu: Vec::new(),
+        },
+    };
     Keymap::with_primary(
         &app_commands(),
-        &[],
+        &[plugin],
         &KeyOverrides::new(),
         PrimaryModifier::Control,
     )
@@ -479,6 +491,22 @@ fn the_undo_chord_abandons_a_preview() {
     assert!(nothing.effects.is_empty());
 
     previewing(&mut layer, &fixture);
+    let m = key(
+        Key::Character("m".into()),
+        KeyState::Pressed,
+        Modifiers::NONE,
+    );
+    for (name, chord) in [
+        ("an unbound chord", control("y", false)),
+        ("another of the app's commands", m),
+        ("a plugin's command called undo", control("u", false)),
+    ] {
+        let other = input(&mut layer, &fixture, WINDOW, &chord);
+        assert!(
+            !other.effects.contains(&PaletteEffect::AbandonPreview),
+            "{name} keeps the preview"
+        );
+    }
     let undo = input(&mut layer, &fixture, WINDOW, &control("z", false));
     assert!(undo.used);
     assert_eq!(undo.effects, vec![PaletteEffect::AbandonPreview]);
@@ -541,6 +569,25 @@ fn a_click_in_another_window_closes_the_box_and_reaches_nothing() {
     assert!(other.used);
     assert_eq!(other.effects, vec![PaletteEffect::Close]);
     assert!(input(&mut layer, &fixture, OTHER, &release(OUTSIDE)).used);
+
+    // Even where the box would be in its own window.
+    let mut layer = opened(&fixture, None);
+    let rect = layer.palette().rect();
+    let centre = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let other = input(&mut layer, &fixture, OTHER, &press(centre));
+    assert_eq!(other.effects, vec![PaletteEffect::Close]);
+    assert!(!layer.is_open());
+}
+
+#[test]
+fn the_context_shows_its_rows_and_keymap() {
+    let fixture = Fixture::new();
+    let shown = with_context(&fixture, |context| format!("{context:?}"));
+    assert!(shown.starts_with("PaletteContext {"), "{shown}");
+    assert!(
+        shown.contains("rows: ") && shown.contains("keymap: "),
+        "{shown}"
+    );
 }
 
 #[test]
