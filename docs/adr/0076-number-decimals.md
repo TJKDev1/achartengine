@@ -27,7 +27,7 @@ legend beside it read `1`.
 
 ## Decision
 
-All three, each for the case it covers.
+Three rules, each for a case the others miss.
 
 - **`derived` keeps a step's decimals.** A `Step` becomes `Decimals(n)`, with n the step's
   decimals from `Precision::fixed_decimals` (0.25 has two). An average falls between ticks, but
@@ -37,7 +37,8 @@ All three, each for the case it covers.
   zeros trimmed. The whole part always shows in full. Seven digits write a quoted price in
   full (43,251.37, 1.08625, 5,123.25) and cut a computed value where its noise starts to
   show: 119.591203469 is `119.5912`, and 0.000123456789 is `0.000123457`, cut by the nine
-  decimals. Six would cut a five-digit price's cents; eight adds a digit nobody reads.
+  decimals. Six would cut the cents of a five-digit price such as 43,251.37. At eight, 119.591203469
+  would read `119.59120`.
 - **A readout shows at least its axis's decimals.** `NumberFormat::min_decimals` raises the
   decimals of every precision, and `YScale::tick_decimals` gives the decimals of an axis's
   tick labels. The chart passes the axis's count to each legend value and to the corner
@@ -48,7 +49,9 @@ All three, each for the case it covers.
 ## Consequences
 
 A value in the legend can show more decimals than its precision asks for when the user zooms
-in, so it always reads at least as finely as the axis. `Crosshair::labels`, which has no axis,
-formats with the column's precision alone. A changed `derived` changes indicator outputs'
+in. `Crosshair::labels`, which has no axis,
+formats with the column's precision alone. Error messages that quote a value as given, such as a
+setting out of range, use `Locale::plain_number`, which keeps nine decimals: the cap would turn
+`1770000000000.5` into `1770000000001`. A changed `derived` changes indicator outputs'
 metadata, so a recording of an SMA over a stepped column, made before this change, hashes that
 output differently on replay.

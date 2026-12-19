@@ -153,7 +153,7 @@ pub(crate) fn plain_f64(value: f64) -> String {
         grouping: achart_view::Grouping::None,
         ..achart_view::Locale::default()
     };
-    locale.number(Some(value), &achart_view::NumberFormat::default())
+    locale.plain_number(Some(value))
 }
 
 /// Formats a finite `f64` to a fixed number of decimal places without `core::num::flt2dec`.

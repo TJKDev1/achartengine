@@ -22,8 +22,9 @@ use crate::scale::leading_exponent;
 /// | [`Precision::Step`]`(0.25)` | `1,234.57`: as many decimals as the step has, and the value isn't rounded to the step |
 ///
 /// `Auto` stops at 7 significant digits because a computed value, such as an average, has
-/// about 16 and almost never ends early: 119.591203469 shows as `119.5912`, and
-/// 0.000123456789 as `0.0001234568`, cut to `0.000123457` by the 9 decimals. Seven digits
+/// about 16 significant digits and rarely ends early. 119.591203469 shows as `119.5912`.
+/// 0.000123456789 would need 10 decimals for 7 digits, so the 9-decimal cap makes it
+/// `0.000123457`. Seven digits
 /// still write a quoted price in full, such as 43,251.37 or 1.08625. The whole part always
 /// shows every digit, so 12,345,678.9 is `12,345,679`.
 ///
@@ -95,8 +96,8 @@ pub enum Notation {
 /// The most decimals [`Precision::Auto`] shows, a step gives, and an axis shows before it
 /// switches to `1e-12`.
 const MAX_DECIMALS: usize = 9;
-/// The most significant digits [`Precision::Auto`] shows after the whole part, as explained
-/// on [`NumberFormat`].
+/// The significant digits [`Precision::Auto`] shows, counting the whole part, which always
+/// shows in full (see [`NumberFormat`]).
 const AUTO_SIGNIFICANT_DIGITS: i32 = 7;
 /// Values that round to more whole digits than this, 10¹⁵ and up, are written as `1e15`, since
 /// their last digits aren't exact.
@@ -120,6 +121,18 @@ pub(super) fn write(locale: &Locale, value: f64, format: &NumberFormat) -> Strin
         Unit::None => number,
         Unit::Percent => format!("{number}{}", locale.percent_sign),
         Unit::Label(label) => format!("{number} {label}"),
+    }
+}
+
+/// `value`, which must be finite, as [`Locale::plain_number`] writes it.
+pub(super) fn write_plain(locale: &Locale, value: f64) -> String {
+    let abs = value.abs();
+    let rounded = rounded(abs, MAX_DECIMALS);
+    let number = trim_zero_decimals_to(&rounded, 0);
+    if (abs > 0.0 && !has_nonzero_digit(number)) || whole_digits(number) > MAX_WHOLE_DIGITS {
+        scientific(locale, value)
+    } else {
+        digits(locale, value.is_sign_negative(), number)
     }
 }
 

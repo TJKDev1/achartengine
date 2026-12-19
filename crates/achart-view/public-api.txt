@@ -978,6 +978,7 @@ pub achart_view::Locale::percent_sign: alloc::string::String
 pub achart_view::Locale::time_separator: char
 impl achart_view::Locale
 pub fn achart_view::Locale::number(&self, core::option::Option<f64>, &achart_view::NumberFormat) -> alloc::string::String
+pub fn achart_view::Locale::plain_number(&self, core::option::Option<f64>) -> alloc::string::String
 pub fn achart_view::Locale::time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
 pub fn achart_view::Locale::unambiguous_time(&self, achart_core::column::Timestamp, &achart_view::ZoneOffsets, achart_view::TimeParts) -> alloc::string::String
 impl core::clone::Clone for achart_view::Locale

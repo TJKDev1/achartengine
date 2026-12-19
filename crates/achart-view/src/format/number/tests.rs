@@ -545,3 +545,28 @@ fn compact_axis_ticks_share_one_suffix() {
         );
     }
 }
+
+#[test]
+fn plain_numbers_show_up_to_nine_decimals() {
+    let (us, de) = (&Locale::default(), &german());
+    let cases = [
+        (us, 1_770_000_000_000.5, "1,770,000,000,000.5"),
+        (us, 119.591_203_469, "119.591203469"),
+        (us, 1.0 / 3.0, "0.333333333"),
+        (us, -2.5, "-2.5"),
+        (us, 7.0, "7"),
+        (us, 0.0, "0"),
+        (us, -0.000_000_000_4, "-4e-10"),
+        (us, 999_999_999_999_999.0, "999,999,999,999,999"),
+        (de, 1.5e15, "1,5e15"),
+    ];
+    for (locale, value, expected) in cases {
+        assert_eq!(locale.plain_number(Some(value)), expected, "{value:e}");
+    }
+    assert_eq!(Locale::default().plain_number(None), "—", "missing");
+    assert_eq!(
+        Locale::default().plain_number(Some(f64::NAN)),
+        "—",
+        "not a number"
+    );
+}

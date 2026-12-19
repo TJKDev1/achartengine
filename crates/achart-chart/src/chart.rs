@@ -1109,10 +1109,9 @@ impl ChartView {
         scale_for_span(axis.scale, values, pixels)
     }
 
-    /// The decimals of the tick labels of `axis` in `pane`, across vertical pixel span `span`,
-    /// or 0 if the axis is hidden or fits nothing: the fewest decimals a value the legend or
-    /// the readout shows from a series on that axis takes, so it never shows fewer than the
-    /// axis beside it (#597).
+    /// The decimals of the tick labels of `axis` in `pane` across vertical pixel span `span`,
+    /// or 0 if the axis is hidden or fits nothing. A legend or readout value from a series on
+    /// the axis shows at least this many, so it never reads coarser than the axis.
     fn axis_decimals(
         &self,
         reading: Reading<'_>,
@@ -1573,10 +1572,9 @@ impl ChartView {
             )
     }
 
-    /// `column` of `dataset` as of the crosshair's row, written in the locale as the column's
-    /// metadata says, with at least `min_decimals` decimals: the input it snapped to has that
-    /// row, and every other dataset its last row at or before it. Without a crosshair it is the
-    /// last row's value.
+    /// `column` of `dataset` at the crosshair's row, written with at least `min_decimals`
+    /// decimals. The input the crosshair snapped to has that row, and every other dataset uses
+    /// its last row at or before it. Without a crosshair it is the last row.
     fn value_text(
         &self,
         dataset: &Dataset,

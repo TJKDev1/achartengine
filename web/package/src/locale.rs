@@ -184,12 +184,7 @@ pub(crate) fn js_number(value: f64) -> String {
         grouping: Grouping::None,
         ..Locale::default()
     };
-    #[expect(
-        clippy::default_trait_access,
-        reason = "NumberFormat isn't re-exported by achart-web; layering keeps achart-view out of this crate"
-    )]
-    let format = Default::default();
-    locale.number(Some(value), &format)
+    locale.plain_number(Some(value))
 }
 
 #[cfg(test)]
