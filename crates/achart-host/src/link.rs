@@ -498,14 +498,14 @@ struct Results {
     /// Keys of in-flight `StorageGet` calls by call id, so recordings redact their values even
     /// if the read started before recording began (ADR 0074).
     storage_reads: BTreeMap<u64, String>,
-    /// The permissions a catalog's services refused its calls for since the latest request
-    /// reached it, each once, at most [`MAX_REFUSALS`] (ADR 0067).
-    refused: Vec<Permission>,
+    /// The permissions whose absence made the services refuse a catalog's call since the latest
+    /// request reached it, each once, at most [`MAX_REFUSED_PERMISSIONS`] (ADR 0067).
+    refused_permissions: Vec<Permission>,
 }
 
-/// The most permissions a catalog's record of refusals holds, so one that makes many refused
-/// calls to different hosts can't grow it without bound. The app needs only a few to name.
-const MAX_REFUSALS: usize = 16;
+/// The most permissions a catalog's record of refusals holds, so a catalog that calls many
+/// different hosts can't grow the record without bound. The app needs to name only a few.
+const MAX_REFUSED_PERMISSIONS: usize = 16;
 
 /// A request to a service the node serves, which it hasn't answered.
 #[derive(Debug)]
@@ -872,27 +872,25 @@ impl Inbox {
             return Err(refusal);
         }
         results.received = results.received.and(licence);
-        // A new request starts what the app asks the catalog for, so earlier refusals are
-        // no longer about it.
-        results.refused.clear();
+        // Refusals recorded before this request say nothing about its answer.
+        results.refused_permissions.clear();
         results.next_request += 1;
         results.unanswered.insert(id, Unanswered { caller, serve });
         Ok(())
     }
 
-    /// Records that the services refused a call for lack of `permission`, unless it is
-    /// recorded already or the record is full.
-    pub(crate) fn record_refusal(&self, permission: &Permission) {
-        let mut results = self.0.borrow_mut();
-        if !results.refused.contains(permission) && results.refused.len() < MAX_REFUSALS {
-            results.refused.push(permission.clone());
+    /// Records `permission` as refused, unless the record holds it already or is full.
+    pub(crate) fn record_refused_permission(&self, permission: &Permission) {
+        let refused = &mut self.0.borrow_mut().refused_permissions;
+        if !refused.contains(permission) && refused.len() < MAX_REFUSED_PERMISSIONS {
+            refused.push(permission.clone());
         }
     }
 
-    /// The permissions the services refused calls for since the latest request arrived, in
-    /// the order of the first refusal of each.
-    pub(crate) fn refused(&self) -> Vec<Permission> {
-        self.0.borrow().refused.clone()
+    /// The permissions the services have refused since the latest request arrived, each once,
+    /// in the order they were first refused.
+    pub(crate) fn refused_permissions(&self) -> Vec<Permission> {
+        self.0.borrow().refused_permissions.clone()
     }
 
     /// The caller of request `id`, if the node hasn't answered it.

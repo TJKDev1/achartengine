@@ -1,3 +1,5 @@
-- **desktop:** `Host::catalog_refused` and `PluginCatalog::refused` list the permissions the host
-  refused a catalog's calls for since its latest request, so the app offers to review grants only
-  after a real refusal and can name it; a catalog's own `Denied` adds none (#481, ADR 0067).
+- **host, desktop:** `PluginCatalog::refused_permissions` and
+  `Host::catalog_refused_permissions` list the permissions whose absence made the host refuse a
+  catalog's calls since the app's latest request, so the app can offer to review a plugin's grants
+  only after such a refusal, and name the permission. A `Denied` the plugin answers on its own
+  adds nothing to the list (#481, ADR 0067).

@@ -886,7 +886,7 @@ impl HostServices {
         }
     }
 
-    /// The plugin's grants, checked so that a catalog's services record what they refuse
+    /// The plugin's grants for checking a call. A catalog's check records each refusal
     /// (ADR 0067).
     fn grant_check(&self) -> GrantCheck<'_> {
         GrantCheck {

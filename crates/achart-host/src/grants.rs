@@ -99,29 +99,30 @@ impl Grants {
     }
 }
 
-/// A plugin instance's grants as its services check its calls against them, recording what
-/// they refuse when the instance is a catalog (ADR 0067).
+/// A plugin instance's grants, as its services check its calls against them. A catalog's check
+/// also records each permission it refuses, for
+/// [`PluginCatalog::refused_permissions`](crate::PluginCatalog::refused_permissions) (ADR 0067).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GrantCheck<'g> {
     pub(crate) grants: &'g Grants,
-    /// Where a catalog's services record the permissions they refuse calls for, or `None` for
-    /// every other instance.
+    /// Where a catalog's check records the permissions it refuses. `None` for every other
+    /// instance.
     pub(crate) refusals: Option<&'g Inbox>,
 }
 
 impl GrantCheck<'_> {
     /// Whether the plugin may do what `needed` describes, as [`Grants::allows`] says. A check
-    /// with somewhere to record refusals records `needed` when it isn't allowed.
+    /// with `refusals` records `needed` there when the answer is no.
     pub(crate) fn allows(self, needed: &Permission) -> bool {
         let allowed = self.grants.allows(needed);
         if !allowed && let Some(refusals) = self.refusals {
-            refusals.record_refusal(needed);
+            refusals.record_refused_permission(needed);
         }
         allowed
     }
 }
 
-/// A check that records nothing, as the tests of the call checks use.
+/// Grants that record nothing, for the tests of the call checks.
 impl<'g> From<&'g Grants> for GrantCheck<'g> {
     fn from(grants: &'g Grants) -> Self {
         Self {

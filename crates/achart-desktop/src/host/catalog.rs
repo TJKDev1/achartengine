@@ -117,19 +117,18 @@ impl Host {
         self.catalogs.keys().map(String::as_str)
     }
 
-    /// The permissions the host refused the catalog of `plugin`'s calls for since the app's
-    /// latest request reached it, each once, or none if its catalog isn't open
-    /// ([`PluginCatalog::refused`]).
+    /// The permissions whose absence made the host refuse a call of `plugin`'s catalog since the
+    /// app's latest request reached it, each once. Empty if the catalog isn't open.
     ///
-    /// A catalog's `Denied` answer is the plugin's own claim. The app offers to review the
-    /// plugin's grants only when this holds a permission, and names it; a `Denied` without one
-    /// shows as not allowed, with the plugin's message (ADR 0067). Reloading the plugin with
-    /// new grants closes its catalog, and the one the app opens next starts with none.
+    /// The app offers to review the plugin's grants only when a `Denied` answer comes with a
+    /// permission here, and names it (ADR 0067). [`PluginCatalog::refused_permissions`] says
+    /// what counts. Reloading the plugin with new grants closes its catalog, so the catalog the
+    /// app opens next has none.
     #[must_use]
-    pub fn catalog_refused(&self, plugin: &str) -> Vec<Permission> {
+    pub fn catalog_refused_permissions(&self, plugin: &str) -> Vec<Permission> {
         self.catalogs
             .get(plugin)
-            .map(PluginCatalog::refused)
+            .map(PluginCatalog::refused_permissions)
             .unwrap_or_default()
     }
 

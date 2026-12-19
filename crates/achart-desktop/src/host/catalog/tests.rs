@@ -368,12 +368,12 @@ fn a_catalog_without_a_grant_for_the_server_answers_denied() {
 }
 
 #[test]
-fn the_host_reports_the_permission_it_refused_a_catalog_until_the_next_request() {
+fn a_refused_call_is_reported_until_the_catalogs_next_request() {
     let folder = empty_folder("catalog-net-refused");
     let mut host = host_approving(&folder, &approving("127.0.0.1:1"));
     host.open_catalog(CATALOG, yours(&online("http://127.0.0.1:2/list")))
         .unwrap();
-    assert_eq!(host.catalog_refused(CATALOG), []);
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
     let reply = ask(&host, "");
     assert!(matches!(
         answer(&mut host, &reply),
@@ -383,7 +383,7 @@ fn the_host_reports_the_permission_it_refused_a_catalog_until_the_next_request()
         }
     ));
     assert_eq!(
-        host.catalog_refused(CATALOG),
+        host.catalog_refused_permissions(CATALOG),
         [Permission::Net(vec!["127.0.0.1:2".into()])],
         "the one host the fetch needed"
     );
@@ -396,13 +396,13 @@ fn the_host_reports_the_permission_it_refused_a_catalog_until_the_next_request()
         }
     ));
     assert_eq!(
-        host.catalog_refused(CATALOG),
+        host.catalog_refused_permissions(CATALOG),
         [],
         "the next request clears the refusal, and the plugin's own Denied adds none"
     );
     assert!(host.close_catalog(CATALOG));
     assert_eq!(
-        host.catalog_refused(CATALOG),
+        host.catalog_refused_permissions(CATALOG),
         [],
         "a closed catalog has none"
     );
@@ -424,7 +424,7 @@ fn a_catalog_that_claims_denied_without_a_refused_call_reports_none() {
             ..
         }
     ));
-    assert_eq!(host.catalog_refused(CATALOG), []);
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn a_catalog_whose_fetch_is_granted_reports_no_refusal() {
         .unwrap();
     let reply = ask(&host, "");
     assert!(matches!(answer(&mut host, &reply), CatalogAnswer::Page(_)));
-    assert_eq!(host.catalog_refused(CATALOG), []);
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
 }
 
 #[test]

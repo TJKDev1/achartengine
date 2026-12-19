@@ -22,9 +22,9 @@ const JEFE_MESSAGE: &[u8] = b"what do ya want for nothing?";
 const JEFE_SHA256: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
 const JEFE_SHA512: &str = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
 
-/// Grants the secrets `names`, as the manifest asks and the user approves.
-/// A check of the grants of the secrets `names`, which records nothing. The grants live for the
-/// rest of the test run, so a keyring can hold them.
+/// A check of the grants of the secrets `names`, as the manifest asks and the user approves. It
+/// records nothing. The grants are leaked so that they live for the rest of the test run, which
+/// lets a keyring hold them.
 fn grants(names: &[&str]) -> GrantCheck<'static> {
     let secrets = Permission::Secrets(names.iter().map(ToString::to_string).collect());
     let manifest = Manifest {

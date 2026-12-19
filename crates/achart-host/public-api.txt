@@ -1658,7 +1658,7 @@ impl<P: achart_host::Plugin> achart_host::PluginCatalog<P>
 pub fn achart_host::PluginCatalog<P>::has_work(&self) -> bool
 pub fn achart_host::PluginCatalog<P>::link(&self) -> &achart_host::NodeLink
 pub fn achart_host::PluginCatalog<P>::open(P, &[u8], u64, u64, achart_host::NodeLink) -> core::result::Result<Self, achart_core::graph::NodeError>
-pub fn achart_host::PluginCatalog<P>::refused(&self) -> alloc::vec::Vec<achart_abi::manifest::Permission>
+pub fn achart_host::PluginCatalog<P>::refused_permissions(&self) -> alloc::vec::Vec<achart_abi::manifest::Permission>
 pub fn achart_host::PluginCatalog<P>::update(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_core::graph::NodeError>
 impl<P: core::fmt::Debug> core::fmt::Debug for achart_host::PluginCatalog<P>
 pub fn achart_host::PluginCatalog<P>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

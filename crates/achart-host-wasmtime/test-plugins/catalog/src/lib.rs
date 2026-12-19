@@ -14,8 +14,8 @@
 //!   instead, which the catalog keeps open, and gets an empty page.
 //! - `filter`: a node with an input, which isn't a source, so the host opens no catalog for it.
 //!
-//! In either catalog, a request whose query is `deny` gets `Denied` at once, without a host call,
-//! as a plugin that claims a refusal the host never made.
+//! In `symbols` and `online`, a request whose query is `deny` gets `Denied` at once, without a
+//! host call, like a plugin that claims a refusal the host never made.
 //!
 //! It asks for `user-hosts`, so its `net` grant is the hosts the user approves, and a test can
 //! grant it a server on `127.0.0.1`.

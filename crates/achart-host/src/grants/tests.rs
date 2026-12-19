@@ -300,7 +300,7 @@ fn for_palette_drops_bus_clipboard_files_and_read_graph_and_keeps_the_rest() {
 }
 
 #[test]
-fn a_catalogs_check_records_each_refused_permission_once_up_to_sixteen() {
+fn a_catalogs_check_records_each_refused_permission_once_and_stops_at_sixteen() {
     let grants = Grants::new(&manifest(vec![net(&["a.example"])]), &[net(&["a.example"])]);
     let inbox = Inbox::default();
     let check = GrantCheck {
@@ -308,19 +308,23 @@ fn a_catalogs_check_records_each_refused_permission_once_up_to_sixteen() {
         refusals: Some(&inbox),
     };
     assert!(check.allows(&net(&["a.example"])));
-    assert_eq!(inbox.refused(), [], "an allowed call isn't a refusal");
+    assert_eq!(
+        inbox.refused_permissions(),
+        [],
+        "an allowed call isn't a refusal"
+    );
     assert!(!check.allows(&Permission::Storage));
     assert!(!check.allows(&net(&["b.example"])));
     assert!(!check.allows(&Permission::Storage));
     assert_eq!(
-        inbox.refused(),
+        inbox.refused_permissions(),
         [Permission::Storage, net(&["b.example"])],
         "each once, in the order of its first refusal"
     );
     for host in 0..20 {
         assert!(!check.allows(&net(&[&alloc::format!("{host}.example")])));
     }
-    assert_eq!(inbox.refused().len(), 16);
+    assert_eq!(inbox.refused_permissions().len(), 16);
 }
 
 #[test]
