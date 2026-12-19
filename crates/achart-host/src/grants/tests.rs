@@ -3,7 +3,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::Grants;
+use super::{GrantCheck, Grants};
+use crate::link::Inbox;
 
 fn manifest(permissions: Vec<Permission>) -> Manifest {
     Manifest {
@@ -296,4 +297,37 @@ fn for_palette_drops_bus_clipboard_files_and_read_graph_and_keeps_the_rest() {
     assert!(!grants.allows(&Permission::Clipboard), "clipboard dropped");
     assert!(!grants.allows(&Permission::FilesPick), "files dropped");
     assert!(!grants.allows(&Permission::ReadGraph), "read-graph dropped");
+}
+
+#[test]
+fn a_catalogs_check_records_each_refused_permission_once_up_to_sixteen() {
+    let grants = Grants::new(&manifest(vec![net(&["a.example"])]), &[net(&["a.example"])]);
+    let inbox = Inbox::default();
+    let check = GrantCheck {
+        grants: &grants,
+        refusals: Some(&inbox),
+    };
+    assert!(check.allows(&net(&["a.example"])));
+    assert_eq!(inbox.refused(), [], "an allowed call isn't a refusal");
+    assert!(!check.allows(&Permission::Storage));
+    assert!(!check.allows(&net(&["b.example"])));
+    assert!(!check.allows(&Permission::Storage));
+    assert_eq!(
+        inbox.refused(),
+        [Permission::Storage, net(&["b.example"])],
+        "each once, in the order of its first refusal"
+    );
+    for host in 0..20 {
+        assert!(!check.allows(&net(&[&alloc::format!("{host}.example")])));
+    }
+    assert_eq!(inbox.refused().len(), 16);
+}
+
+#[test]
+fn a_check_without_an_inbox_refuses_as_the_grants_do() {
+    let grants = Grants::new(&manifest(vec![net(&["a.example"])]), &[net(&["a.example"])]);
+    let check = GrantCheck::from(&grants);
+    assert!(check.refusals.is_none());
+    assert!(check.allows(&net(&["a.example"])));
+    assert!(!check.allows(&net(&["b.example"])));
 }

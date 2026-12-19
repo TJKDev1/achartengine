@@ -2185,6 +2185,7 @@ pub fn achart_desktop::Host::answer_share_dialog(&mut self, achart_desktop::Dial
 pub fn achart_desktop::Host::choose_share(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::ShareRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
 pub fn achart_desktop::Host::take_share_dialog(&mut self) -> core::option::Option<achart_desktop::ShareDialog>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::catalog_refused(&self, &str) -> alloc::vec::Vec<achart_abi::manifest::Permission>
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
 pub fn achart_desktop::Host::open_catalog(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::DesktopError>

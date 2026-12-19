@@ -57,7 +57,7 @@ fn a_connect_needs_net_for_its_host_and_a_secure_scheme_off_localhost() {
         "wss://STREAM.example.com/",
         "ws://localhost:9000/",
     ] {
-        assert!(check_connect(&grants, url, &[]).is_ok(), "{url}");
+        assert!(check_connect((&grants).into(), url, &[]).is_ok(), "{url}");
     }
     for (url, refusal) in [
         (
@@ -82,7 +82,11 @@ fn a_connect_needs_net_for_its_host_and_a_secure_scheme_off_localhost() {
             ),
         ),
     ] {
-        assert_eq!(check_connect(&grants, url, &[]), Err(refusal), "{url}");
+        assert_eq!(
+            check_connect((&grants).into(), url, &[]),
+            Err(refusal),
+            "{url}"
+        );
     }
 }
 
@@ -90,7 +94,7 @@ fn a_connect_needs_net_for_its_host_and_a_secure_scheme_off_localhost() {
 fn subprotocols_must_be_tokens_offered_once() {
     let grants = grants(&["stream.example.com"]);
     let url = "wss://stream.example.com/";
-    let request = check_connect(&grants, url, &["v2.json", "v1"]).unwrap();
+    let request = check_connect((&grants).into(), url, &["v2.json", "v1"]).unwrap();
     assert_eq!(request.url.to_string(), url);
     assert_eq!(
         request.protocols,
@@ -112,7 +116,7 @@ fn subprotocols_must_be_tokens_offered_once() {
         ),
     ] {
         assert_eq!(
-            check_connect(&grants, url, protocols),
+            check_connect((&grants).into(), url, protocols),
             Err(error(ErrorKind::Malformed, message)),
             "{protocols:?}"
         );

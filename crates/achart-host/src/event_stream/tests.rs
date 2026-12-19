@@ -58,7 +58,7 @@ fn failed(kind: ErrorKind, message: &str) -> CallResult {
 /// The events of event stream call 0, and the link they reach.
 fn server_events() -> (ServerEvents, NodeLink) {
     let grants = grants(&["stream.example.com"]);
-    let request = check_event_stream(&grants, "https://stream.example.com/", &[]).unwrap();
+    let request = check_event_stream((&grants).into(), "https://stream.example.com/", &[]).unwrap();
     let link = NodeLink::default();
     let events = ServerEvents::new(0, link.inbox().clone(), &request);
     (events, link)
@@ -74,7 +74,7 @@ fn opened() -> SocketEvent {
 fn an_event_stream_is_checked_as_a_get() {
     let grants = grants(&["stream.example.com"]);
     let url = "https://stream.example.com/events";
-    let request = check_event_stream(&grants, url, &[("Last-Event-ID", "41")]).unwrap();
+    let request = check_event_stream((&grants).into(), url, &[("Last-Event-ID", "41")]).unwrap();
     assert_eq!(request.method, HttpMethod::Get);
     assert_eq!(request.url.to_string(), url);
     assert_eq!(
@@ -114,7 +114,7 @@ fn an_event_stream_is_checked_as_a_get() {
         ),
     ] {
         assert_eq!(
-            check_event_stream(&grants, url, headers),
+            check_event_stream((&grants).into(), url, headers),
             Err(refusal),
             "{url} {headers:?}"
         );
@@ -247,7 +247,7 @@ fn an_unfinished_event_counts_its_bytes() {
 fn the_stream_resumes_from_the_requests_last_event_id() {
     let grants = grants(&["stream.example.com"]);
     let url = "https://stream.example.com/events";
-    let request = check_event_stream(&grants, url, &[("Last-Event-ID", "41")]).unwrap();
+    let request = check_event_stream((&grants).into(), url, &[("Last-Event-ID", "41")]).unwrap();
     let link = NodeLink::default();
     let mut events = ServerEvents::new(0, link.inbox().clone(), &request);
     events.response(200, "text/event-stream").unwrap();

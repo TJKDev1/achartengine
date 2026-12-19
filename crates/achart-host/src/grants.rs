@@ -6,6 +6,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
+use crate::link::Inbox;
+
 /// The permissions a plugin instance runs with. Give them to its
 /// [`HostServices`](crate::HostServices), which refuses a host call they don't allow with
 /// [`ErrorKind::Denied`](achart_abi::ErrorKind::Denied).
@@ -94,6 +96,38 @@ impl Grants {
             | Permission::ReadGraph
             | Permission::UserHosts => false,
         });
+    }
+}
+
+/// A plugin instance's grants as its services check its calls against them, recording what
+/// they refuse when the instance is a catalog (ADR 0067).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GrantCheck<'g> {
+    pub(crate) grants: &'g Grants,
+    /// Where a catalog's services record the permissions they refuse calls for, or `None` for
+    /// every other instance.
+    pub(crate) refusals: Option<&'g Inbox>,
+}
+
+impl GrantCheck<'_> {
+    /// Whether the plugin may do what `needed` describes, as [`Grants::allows`] says. A check
+    /// with somewhere to record refusals records `needed` when it isn't allowed.
+    pub(crate) fn allows(self, needed: &Permission) -> bool {
+        let allowed = self.grants.allows(needed);
+        if !allowed && let Some(refusals) = self.refusals {
+            refusals.record_refusal(needed);
+        }
+        allowed
+    }
+}
+
+/// A check that records nothing, as the tests of the call checks use.
+impl<'g> From<&'g Grants> for GrantCheck<'g> {
+    fn from(grants: &'g Grants) -> Self {
+        Self {
+            grants,
+            refusals: None,
+        }
     }
 }
 

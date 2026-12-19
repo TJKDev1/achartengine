@@ -11,7 +11,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::{Completion, Grants, ServerEvents, SocketEvents, SocketId, SocketRequest};
+use crate::grants::GrantCheck;
+use crate::{Completion, ServerEvents, SocketEvents, SocketId, SocketRequest};
 
 /// The longest response body a [`NetBackend`] may deliver, in bytes. 16 MiB holds about
 /// 150,000 bars as JSON at about 110 bytes a bar, far more than the 1,000 to 5,000 bars that
@@ -540,7 +541,7 @@ fn check_response(response: &HttpResponse) -> Result<(), HostError> {
 /// checks [`HostServices`](crate::HostServices) lists, or why the host refuses it. It doesn't
 /// check the read licence, which the services hold.
 pub(crate) fn check_request(
-    grants: &Grants,
+    grants: GrantCheck<'_>,
     method: HttpMethod,
     url: &str,
     headers: &[(&str, &str)],
@@ -569,7 +570,11 @@ pub(crate) fn check_request(
 
 /// The URL `url`, if it uses one of `schemes`, reads one way, and reaches a host `grants`
 /// allow, or why the host refuses it.
-pub(crate) fn check_url(grants: &Grants, url: &str, schemes: SchemePair) -> Result<Url, HostError> {
+pub(crate) fn check_url(
+    grants: GrantCheck<'_>,
+    url: &str,
+    schemes: SchemePair,
+) -> Result<Url, HostError> {
     let url = Url::parse(url, schemes).map_err(malformed)?;
     if !url.scheme().is_secure() && !url.is_localhost() {
         return Err(denied(format!(

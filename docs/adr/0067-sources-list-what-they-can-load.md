@@ -203,11 +203,29 @@ place in the queue, a response wakes the event loop as a node's does, and closin
 closes the connections and event streams it opened (#430). As for nodes, the desktop host gives
 it no secrets. A host call it needs and isn't granted, such as a `net` host or a secret the
 user hasn't entered, is refused as Denied (ADR 0020), and the catalog answers the problem
-`Denied`, for which the app offers to review the plugin's grants (ADR 0059). `Unavailable` says
+`Denied`. `Unavailable` says
 the server can't be reached or turned the request away for now, and the app offers to try
 again; `Failed` is anything else. A message of at most 1 KiB goes with each for the user. The engine sets no timeout, since it reads no wall clock
 (DESIGN §7) and ADR 0046 has none. The app does: a page not answered in 10 seconds shows as
 `Unavailable`, and an answer that arrives later is ignored.
+
+**Refusals.** `Denied` is the plugin's own claim: a catalog can answer it without having made a
+call, and so send the user to the permission prompt to ask for more than it needs. So the host
+records each call of a catalog it refuses for a missing grant, with the permission the call
+lacked, as narrow as the call needed it: `net` with the one host, `secrets` with the one name,
+`storage`, or `bus` with the one topic. `PluginCatalog::refused` and the desktop host's
+`Host::catalog_refused` give the app that record. It holds each permission once, at most 16,
+and covers the calls since the latest request reached the catalog: a new request, such as the
+next query or page, clears it, and new grants mean the plugin is loaded again, which closes its
+catalog, so the next one starts with none. Refusals during `InitCatalog` count until the first
+request arrives. Calls refused for other reasons, such as a bus call no catalog may make, aren't
+recorded, since no grant would allow them.
+
+The app offers to review the plugin's grants (ADR 0059) only when a `Denied` answer comes with a
+refusal on record, and names the permissions refused. A `Denied` with none shows as not allowed,
+with the plugin's message and no review. A catalog that answers `Denied` should make the refused
+call while it answers the request, since a refusal from an earlier request no longer counts.
+(Amended by #481: this first had the app offer the review for any `Denied`.)
 
 ### Determinism, the journal and licences
 
@@ -253,6 +271,9 @@ contract stays below 1.0 until a first-party source and the app's picker have us
   the app's. #430 gave the desktop host's catalogs its network, which #321 had left out since
   the host's nodes had none yet, with a test catalog that answers a page from a server on
   `127.0.0.1` its grant names and is refused one it doesn't.
+- #481 added the record of refusals, with a test catalog that answers `Denied` without a call,
+  and tests that a refused fetch reports its `net` host, a `Denied` without one reports none,
+  and the next request clears the record.
 - A plugin can't search every source's catalog. The app's picker calls each catalog itself. A
   plugin that searches across sources, such as the app's `svc.symbol-search`, waits on #322.
 - A source that offers something new to load, such as a kind other than a symbol, file or

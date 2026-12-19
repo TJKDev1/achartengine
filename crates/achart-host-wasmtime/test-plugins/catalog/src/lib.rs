@@ -14,6 +14,9 @@
 //!   instead, which the catalog keeps open, and gets an empty page.
 //! - `filter`: a node with an input, which isn't a source, so the host opens no catalog for it.
 //!
+//! In either catalog, a request whose query is `deny` gets `Denied` at once, without a host call,
+//! as a plugin that claims a refusal the host never made.
+//!
 //! It asks for `user-hosts`, so its `net` grant is the hosts the user approves, and a test can
 //! grant it a server on `127.0.0.1`.
 
@@ -154,6 +157,10 @@ impl Node for Symbols {
         for request in requests {
             let asked = CatalogRequest::decode(&request.request);
             let answer = match (asked, &self.online) {
+                (Ok(asked), _) if asked.query == "deny" => CatalogAnswer::Problem {
+                    problem: Problem::Denied,
+                    message: "the plugin says so".into(),
+                },
                 (Ok(asked), Some(url)) if asked.query == "stream" => {
                     match net::event_stream(url, &[]) {
                         Ok(stream) => {

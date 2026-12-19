@@ -10,7 +10,9 @@ use alloc::{format, vec};
 
 use super::{CannedSecrets, Keyring, Secret, SecretBackend, SecretKind, Target};
 use crate::Grants;
+use crate::grants::GrantCheck;
 use crate::net::{HTTP_SCHEMES, Url};
+use alloc::boxed::Box;
 
 const HOST: &str = "api.example.com";
 
@@ -21,7 +23,9 @@ const JEFE_SHA256: &str = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec5
 const JEFE_SHA512: &str = "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737";
 
 /// Grants the secrets `names`, as the manifest asks and the user approves.
-fn grants(names: &[&str]) -> Grants {
+/// A check of the grants of the secrets `names`, which records nothing. The grants live for the
+/// rest of the test run, so a keyring can hold them.
+fn grants(names: &[&str]) -> GrantCheck<'static> {
     let secrets = Permission::Secrets(names.iter().map(ToString::to_string).collect());
     let manifest = Manifest {
         id: "test.broker".into(),
@@ -30,7 +34,7 @@ fn grants(names: &[&str]) -> Grants {
         permissions: vec![secrets.clone()],
         name: None,
     };
-    Grants::new(&manifest, &[secrets])
+    GrantCheck::from(&*Box::leak(Box::new(Grants::new(&manifest, &[secrets]))))
 }
 
 fn secret(value: &str, kind: SecretKind) -> Secret {
@@ -82,7 +86,7 @@ impl Request {
 fn fill(uses: &[SecretUse<'_>], body: &str) -> Result<Request, HostError> {
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key", "jefe", "jefe-base64"]),
+        grants: grants(&["api-key", "jefe", "jefe-base64"]),
         backend: Some(&backend),
     };
     let mut request = Request::new("https://api.example.com/v1", body);
@@ -211,7 +215,7 @@ fn a_binance_order_is_signed_as_its_docs_show() {
         ),
     );
     let keyring = Keyring {
-        grants: &grants(&["binance-secret"]),
+        grants: grants(&["binance-secret"]),
         backend: Some(&secrets),
     };
     let mut request = Request::new(&format!("https://{HOST}/api/v3/order?{QUERY}"), "");
@@ -257,7 +261,7 @@ fn uses_run_in_order_after_what_the_plugin_set() {
     request.headers.push(("x-first".into(), "plugin".into()));
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&backend),
     };
     let uses = [
@@ -288,7 +292,7 @@ fn a_query_parameter_joins_the_query_as_it_ends() {
         let mut request = Request::new(url, "");
         let backend = backend();
         let keyring = Keyring {
-            grants: &grants(&["api-key"]),
+            grants: grants(&["api-key"]),
             backend: Some(&backend),
         };
         keyring
@@ -371,7 +375,7 @@ fn a_marker_must_occur_once_without_overlapping_another() {
 fn a_secret_the_plugin_wasnt_granted_is_denied() {
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["jefe"]),
+        grants: grants(&["jefe"]),
         backend: Some(&backend),
     };
     let mut request = Request::new("https://api.example.com/v1", "");
@@ -392,7 +396,7 @@ fn a_secret_the_plugin_wasnt_granted_is_denied() {
 fn a_secret_goes_only_to_its_hosts() {
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&backend),
     };
     let token = [insert("api-key", SecretPlace::Header("x-api-key"))];
@@ -456,7 +460,7 @@ fn a_secret_the_app_doesnt_have_fails() {
     let mut request = Request::new("https://api.example.com/v1", "");
     let uses = [insert("api-key", SecretPlace::Header("x-api-key"))];
     let none = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: None,
     };
     assert_eq!(
@@ -468,7 +472,7 @@ fn a_secret_the_app_doesnt_have_fails() {
     );
     let empty = CannedSecrets::new();
     let unset = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&empty),
     };
     assert_eq!(
@@ -485,7 +489,7 @@ fn a_key_that_isnt_base64_fails() {
     let mut secrets = CannedSecrets::new();
     secrets.set("kraken", secret("not base64!", SecretKind::SigningKey));
     let keyring = Keyring {
-        grants: &grants(&["kraken"]),
+        grants: grants(&["kraken"]),
         backend: Some(&secrets),
     };
     let sign = sign_jefe(
@@ -508,7 +512,7 @@ fn a_key_that_isnt_base64_fails() {
 fn a_place_the_call_lacks_is_malformed() {
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&backend),
     };
     for (place, message) in [
@@ -585,7 +589,7 @@ fn a_token_with_a_line_break_fails_in_a_header() {
     let mut secrets = CannedSecrets::new();
     secrets.set("api-key", secret("tok\r\nx-evil: 1", SecretKind::Token));
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&secrets),
     };
     let mut request = Request::new("https://api.example.com/v1", "");
@@ -606,7 +610,7 @@ fn a_token_with_a_line_break_fails_in_a_header() {
     };
     secrets.set("api-key", tab);
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&secrets),
     };
     let mut request = Request::new("https://api.example.com/v1", "");
@@ -650,7 +654,7 @@ fn fill_returns_each_value_as_the_call_holds_it() {
     );
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key", "jefe"]),
+        grants: grants(&["api-key", "jefe"]),
         backend: Some(&backend),
     };
     let mut request = Request::new("https://api.example.com/v1", "$K");
@@ -679,7 +683,7 @@ fn a_header_is_set_once() {
     request.headers.push(("X-Api-Key".into(), "junk".into()));
     let backend = backend();
     let keyring = Keyring {
-        grants: &grants(&["api-key"]),
+        grants: grants(&["api-key"]),
         backend: Some(&backend),
     };
     let uses = [insert("api-key", SecretPlace::Header("x-api-key"))];

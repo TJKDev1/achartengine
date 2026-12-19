@@ -20,6 +20,7 @@ use core::fmt;
 
 use crate::bus::{Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
+use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
 use crate::memory::check_inside_memory;
 use crate::net::check_request;
@@ -827,7 +828,7 @@ impl HostServices {
         key: Option<&str>,
         build_call: impl FnOnce(u64, Inbox) -> StorageCall,
     ) -> HostResponse {
-        if !self.grants.allows(&Permission::Storage) {
+        if !self.grant_check().allows(&Permission::Storage) {
             return refuse(
                 ErrorKind::Denied,
                 "the plugin wasn't granted the storage permission".into(),
@@ -861,7 +862,7 @@ impl HostServices {
         headers: &[(&str, &str)],
         body: &[u8],
     ) -> Result<HttpRequest, HostError> {
-        let request = check_request(&self.grants, method, url, headers, body)?;
+        let request = check_request(self.grant_check(), method, url, headers, body)?;
         self.check_redistribution()?;
         Ok(request)
     }
@@ -885,10 +886,19 @@ impl HostServices {
         }
     }
 
+    /// The plugin's grants, checked so that a catalog's services record what they refuse
+    /// (ADR 0067).
+    fn grant_check(&self) -> GrantCheck<'_> {
+        GrantCheck {
+            grants: &self.grants,
+            refusals: self.link.is_catalog().then(|| self.link.inbox()),
+        }
+    }
+
     /// The secrets a plugin may use in its calls.
     fn keyring(&self) -> Keyring<'_> {
         Keyring {
-            grants: &self.grants,
+            grants: self.grant_check(),
             backend: self.secrets.as_ref().map(|secrets| &*secrets.0),
         }
     }
@@ -1018,7 +1028,7 @@ impl HostServices {
     /// The connection a connect call asks for, if it passes the checks [`HostServices`] lists,
     /// or why the host refuses it.
     fn check_connect(&self, url: &str, protocols: &[&str]) -> Result<SocketRequest, HostError> {
-        let request = check_connect(&self.grants, url, protocols)?;
+        let request = check_connect(self.grant_check(), url, protocols)?;
         self.check_redistribution()?;
         Ok(request)
     }
@@ -1049,7 +1059,7 @@ impl HostServices {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<HttpRequest, HostError> {
-        let request = check_event_stream(&self.grants, url, headers)?;
+        let request = check_event_stream(self.grant_check(), url, headers)?;
         self.check_redistribution()?;
         Ok(request)
     }
@@ -1324,7 +1334,7 @@ impl HostServices {
                 "a topic must be 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'".into(),
             ));
         }
-        if !self.grants.allows(needed) {
+        if !self.grant_check().allows(needed) {
             return Err(refusal(
                 ErrorKind::Denied,
                 format!("the plugin wasn't granted the bus permission to {verb} `{topic}`"),

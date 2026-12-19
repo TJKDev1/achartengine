@@ -8,9 +8,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::MAX_HTTP_RESPONSE_BYTES;
+use crate::grants::GrantCheck;
 use crate::link::Inbox;
 use crate::net::{SOCKET_SCHEMES, Url, check_url, is_token_char, malformed};
-use crate::{Grants, MAX_HTTP_RESPONSE_BYTES};
 
 /// How many bytes of messages the host holds for a node between two of its updates, over all
 /// its connections: 16 MiB, as many as [`MAX_HTTP_RESPONSE_BYTES`], so a plugin with `net`
@@ -179,7 +180,7 @@ impl fmt::Debug for SocketEvents {
 /// checks [`HostServices`](crate::HostServices) lists, or why the host refuses it. It doesn't
 /// check the read licence, which the services hold.
 pub(crate) fn check_connect(
-    grants: &Grants,
+    grants: GrantCheck<'_>,
     url: &str,
     protocols: &[&str],
 ) -> Result<SocketRequest, HostError> {
