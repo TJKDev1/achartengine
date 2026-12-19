@@ -2,19 +2,22 @@
 
 use core::time::Duration;
 
-use achart_draw::Color;
-use achart_draw::theme::Theme;
+use achart_chart::testing::leaves;
+use achart_draw::theme::{ColorToken, Theme};
+use achart_draw::{Color, Command, Paint};
 use achart_host::manifest::{Orders, Permission};
+use achart_view::{ControlId, Target};
 
 use super::super::{
     APPROVE, Choice, DEVELOPER_TOOL_CLICK_DELAY, Decision, PermissionPrompt, PromptStage, REFUSE,
     Requester, ToolName, toggle_id,
 };
-use super::{choices, click, window};
+use super::{choices, click, press, window};
 use crate::grants_file::Approval;
 use crate::install::Replaces;
 use crate::install::fixtures::{FEED_2, PLAIN, TRADER, encoded, plugin};
-use crate::trust::layout::tests::{assert_draws_trust_mark, measure, texts};
+use crate::trust::Screen;
+use crate::trust::layout::tests::{assert_draws_trust_mark, center_of, measure, texts};
 use crate::trust::mark::TrustMark;
 
 fn from_tool(manifest: &[u8], tool: &str) -> PermissionPrompt {
@@ -118,17 +121,29 @@ fn the_prompt_draws_a_cleaned_name_on_one_quoted_line() {
     );
 }
 
+/// Clicks where control `id` is once the delay has passed, and says whether the prompt changed.
+fn early_click(prompt: &mut PermissionPrompt, id: ControlId) -> bool {
+    let theme = Theme::default();
+    let mut later = prompt.clone();
+    later.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY);
+    let point = center_of(&later.draw(&theme, window(), measure()), id);
+    prompt.input(&press(point), &theme, window(), measure())
+}
+
 #[test]
 fn clicks_count_only_after_the_first_second() {
     let mut prompt = from_tool(&encoded!(PLAIN), "tool");
     assert!(!prompt.takes_clicks(), "just opened");
-    assert!(!click(&mut prompt, APPROVE), "an early click on Install");
+    assert!(
+        !early_click(&mut prompt, APPROVE),
+        "an early click on Install"
+    );
     prompt.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY.saturating_sub(Duration::from_millis(1)));
     assert!(
-        !click(&mut prompt, APPROVE),
+        !early_click(&mut prompt, APPROVE),
         "a click just before the second"
     );
-    assert!(!click(&mut prompt, REFUSE), "Don't install waits too");
+    assert!(!early_click(&mut prompt, REFUSE), "Don't install waits too");
     assert_eq!(prompt.stage(), &PromptStage::Review, "still waiting");
     assert_eq!(prompt.decision(), None, "waiting for the user");
 
@@ -239,4 +254,64 @@ fn the_trust_mark_stays_on_a_developer_tools_prompt() {
     let prompt = from_tool(&encoded!(PLAIN), "achart-dev").with_trust_mark(Some(mark.clone()));
     let screen = prompt.draw(&theme, window(), measure());
     assert_draws_trust_mark(&screen, &mark, &theme, "developer tool's prompt");
+}
+
+/// The colour each Text command labelled `label` in `screen` is drawn in.
+fn label_colors(screen: &Screen, label: &str) -> Vec<Paint> {
+    leaves(&screen.commands)
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Text { content, color, .. } if content == label => Some(*color),
+            Command::Text { .. }
+            | Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Clip { .. } => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_controls_are_drawn_disabled_until_the_delay_passes() {
+    let theme = Theme::default();
+    let faint = Paint::Token(ColorToken::TextFaint);
+    let mut prompt = from_tool(&encoded!(FEED_2), "tool");
+
+    let early = prompt.draw(&theme, window(), measure());
+    assert!(
+        early.controls.is_empty(),
+        "nothing to hit: {:?}",
+        early.controls
+    );
+    for label in ["Install", "Don't install"] {
+        assert_eq!(
+            label_colors(&early, label),
+            [faint],
+            "{label} before the delay"
+        );
+    }
+
+    prompt.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY);
+    let ready = prompt.draw(&theme, window(), measure());
+    let ids: Vec<ControlId> = ready
+        .controls
+        .iter()
+        .filter_map(|shape| match shape.target {
+            Target::Control(id) => Some(id),
+            Target::Series { .. } | Target::Drawing(_) | Target::Handle { .. } => None,
+        })
+        .collect();
+    for id in [APPROVE, REFUSE, toggle_id(0), toggle_id(1), toggle_id(2)] {
+        assert!(ids.contains(&id), "{id:?} in {ids:?}");
+    }
+    for label in ["Install", "Don't install"] {
+        let colors = label_colors(&ready, label);
+        assert_eq!(colors.len(), 1, "{label} drawn once");
+        assert!(
+            !colors.contains(&faint),
+            "{label} after the delay: {colors:?}"
+        );
+    }
 }

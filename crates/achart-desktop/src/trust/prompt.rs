@@ -505,7 +505,9 @@ impl PermissionPrompt {
 
     /// The prompt in a window of `size`, with the colours and sizes of `theme`'s tokens, laid out
     /// with `achart-ui` and its text measured by `measure`, such as [`Host::measurer`]. A
-    /// decided prompt draws nothing.
+    /// decided prompt draws nothing. While [`takes_clicks`](Self::takes_clicks) is false its
+    /// toggles and buttons are drawn disabled and leave no controls to hit, so the app draws it
+    /// again once [`set_on_screen_for`](Self::set_on_screen_for) passes the delay.
     ///
     /// [`Host::measurer`]: crate::Host::measurer
     #[must_use]
@@ -519,6 +521,9 @@ impl PermissionPrompt {
 
     fn draw_review(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
+        if !self.takes_clicks() {
+            panel.disable_controls();
+        }
         let (heading, (refuse, approve)) = match &self.purpose {
             Purpose::Install(_) => (
                 format!("Install {} {}?", self.plugin, self.version),
@@ -621,6 +626,9 @@ impl PermissionPrompt {
         measure: &dyn Measure,
     ) -> Screen {
         let mut panel = Panel::new(theme, measure, size, 0.0, self.trust_mark.as_ref());
+        if !self.takes_clicks() {
+            panel.disable_controls();
+        }
         panel.heading(&format!("Allow {} to trade with real money?", self.plugin));
         panel.gap();
         panel.text(
