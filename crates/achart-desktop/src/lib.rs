@@ -117,8 +117,9 @@ pub use keymap::{
     default_shell_chord,
 };
 pub use palette::{
-    PALETTE_COMMANDS, PaletteCommand, PaletteContext, PaletteLayer, PaletteLayerFrame,
-    PaletteLayerResponse, PaletteSources, UNDO_COMMAND, palette_command, run_palette_command,
+    PALETTE_COMMANDS, PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext,
+    PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PaletteSources, UNDO_COMMAND,
+    palette_command, run_palette_command,
 };
 pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,

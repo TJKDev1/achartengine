@@ -1,7 +1,8 @@
 //! Adding a plugin's node to a chart, with its series in the price pane or a new pane, as one
 //! undo group (ADR 0065, ADR 0075).
 
-use achart_core::{ChartId, Graph, OutputPort, Placement};
+use achart_chart::ChartView;
+use achart_core::{AbandonError, ChartId, Graph, OutputPort, Placement, Walked};
 use achart_view::{Chart, PaneLayout};
 
 use super::{Relaid, WindowKey, Windows, record};
@@ -87,6 +88,54 @@ impl Windows {
             window.layout = after;
         }
         Ok(added)
+    }
+
+    /// Adds as [`add_to_chart`](Self::add_to_chart) does, in an undo group it leaves open, for
+    /// the palette's preview (ADR 0075). The group has the label the add's own would have.
+    ///
+    /// The app ends the group with [`Graph::end_group`], which makes the add one undo step, or
+    /// takes it back with [`abandon_add`](Self::abandon_add). No other edit may go in the group
+    /// while it's open.
+    ///
+    /// # Errors
+    ///
+    /// As [`add_to_chart`](Self::add_to_chart). The group is closed then, and nothing changed
+    /// unless the error is [`AddToChartError::NotTakenBack`].
+    pub(crate) fn begin_add(
+        &mut self,
+        host: &mut Host,
+        add: &AddToChart<'_>,
+    ) -> Result<AddedToChart, AddToChartError> {
+        let label = host.add_label(add.plugin);
+        host.graph_mut().begin_group_with_label(label);
+        match self.add_to_chart(host, add) {
+            Ok(added) => Ok(added),
+            Err(error) => {
+                // The add took its own edits back, or kept them with `NotTakenBack`, which
+                // this group then holds as one step.
+                host.graph_mut().end_group();
+                Err(error)
+            }
+        }
+    }
+
+    /// Takes back the add of [`begin_add`](Self::begin_add), closes its group, and lays the
+    /// windows out again as an undo does.
+    ///
+    /// The steps to redo that the add's first edit dropped stay dropped (#636).
+    ///
+    /// # Errors
+    ///
+    /// The [`AbandonError`] if the graph couldn't take the group back. The group ends then,
+    /// with its edits made, as one undo step.
+    pub(crate) fn abandon_add(&mut self, host: &mut Host) -> Result<(), AbandonError> {
+        let walked = host.with_factory(|graph, factory| graph.abandon_group(factory))?;
+        if let Walked::Step { app_edits, .. } = walked {
+            // The group holds only the add, whose one app edit is its window's layout. No chart
+            // comes back, so no view is asked for.
+            let _others = self.walked(host.graph(), &app_edits, |_, _, _| ChartView::new());
+        }
+        Ok(())
     }
 
     /// The key of the open window that shows the graph's chart `chart`.
