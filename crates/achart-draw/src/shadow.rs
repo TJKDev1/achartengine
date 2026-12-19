@@ -65,12 +65,9 @@ pub fn bands(rect: Rect, radius: f32, offset: f32, blur: f32, color: Color) -> V
         let target = full * smooth_step(ratio(index, count));
         // Filling over what the wider bands left, this band's alpha makes the stack reach
         // `target` where it lies: `covered + alpha * (1 - covered)`. `covered` counts the alpha
-        // each band was given as a byte, so the next band makes up what rounding lost.
-        let alpha = if covered < 1.0 {
-            (target - covered) / (1.0 - covered)
-        } else {
-            0.0
-        };
+        // each band was given as a byte, so the next band makes up what rounding lost. Once a
+        // band covers fully, this is 0 / 0, which `alpha_byte` turns into no band.
+        let alpha = (target - covered) / (1.0 - covered);
         let Some(band) = grow(shape, reach) else {
             continue;
         };
@@ -118,7 +115,7 @@ fn smooth_step(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// An alpha from 0 to 1 as a byte, rounded to the nearest.
+/// An alpha from 0 to 1 as a byte, rounded to the nearest, and NaN as 0, as `as` casts it.
 fn alpha_byte(alpha: f32) -> u8 {
     #[expect(
         clippy::cast_possible_truncation,
@@ -159,7 +156,8 @@ const QUARTER_ARC: [(f32, f32); 5] = [
 /// of 0 or less gives the four corners, each repeated.
 #[must_use]
 pub fn rounded_outline(rect: Rect, radius: f32) -> Vec<Point> {
-    let radius = radius.clamp(0.0, (rect.width.min(rect.height) / 2.0).max(0.0));
+    // Not `clamp`: its panic message formats floats, which costs the lite web build 25 KB.
+    let radius = radius.min(rect.width.min(rect.height) / 2.0).max(0.0);
     let (left, top) = (rect.x, rect.y);
     let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
     // Each corner: its arc's centre, then the arm towards the edge it leaves and the one

@@ -203,3 +203,74 @@ fn a_faint_shadow_still_reaches_its_full_strength_inside() {
         );
     }
 }
+
+/// The smallest rectangle holding every corner of `band`'s triangles.
+fn bounds(band: &Band) -> (f32, f32, f32, f32) {
+    let points = band.triangles.iter().flatten();
+    points.fold(
+        (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ),
+        |(left, top, right, bottom), p| {
+            (left.min(p.x), top.min(p.y), right.max(p.x), bottom.max(p.y))
+        },
+    )
+}
+
+#[test]
+fn each_band_is_the_moved_shape_grown_by_its_reach_with_rounder_corners_fanned_from_its_middle() {
+    // A blur of 4: four bands reaching 3, 1, -1 and -3 past the moved shape (10, 15, 40, 20).
+    let drawn = bands(rect(10.0, 10.0, 40.0, 20.0), 2.0, 5.0, 4.0, BLACK);
+    let reaches = [3.0, 1.0, -1.0, -3.0];
+    assert_eq!(drawn.len(), reaches.len());
+    for (band, reach) in drawn.iter().zip(reaches) {
+        let (left, top, right, bottom) = bounds(band);
+        let expected = (10.0 - reach, 15.0 - reach, 50.0 + reach, 35.0 + reach);
+        assert!(
+            (left - expected.0).abs() < 1e-4
+                && (top - expected.1).abs() < 1e-4
+                && (right - expected.2).abs() < 1e-4
+                && (bottom - expected.3).abs() < 1e-4,
+            "reach {reach}: {:?} is not {expected:?}",
+            (left, top, right, bottom)
+        );
+        let middle = Point::new(30.0, 25.0);
+        assert!(
+            band.triangles.iter().all(|triangle| triangle[0] == middle),
+            "fanned from the middle"
+        );
+        // The first outline point is the top of the left edge, where the corner's arc starts.
+        let first = band.triangles.first().map(|triangle| triangle[1]);
+        let corner = (2.0_f32 + reach).max(0.0);
+        assert_eq!(first, Some(Point::new(10.0 - reach, 15.0 - reach + corner)));
+    }
+}
+
+#[test]
+fn a_band_with_no_width_left_is_left_out() {
+    // Two wide: of the reaches 3, 1, -1 and -3, the last two leave no width.
+    let drawn = bands(rect(0.0, 0.0, 2.0, 100.0), 0.0, 0.0, 4.0, BLACK);
+    assert_eq!(drawn.len(), 2);
+    let tall = bands(rect(0.0, 0.0, 100.0, 2.0), 0.0, 0.0, 4.0, BLACK);
+    assert_eq!(tall.len(), 2, "nor height");
+}
+
+#[test]
+fn rounded_outline_ends_its_last_corner_on_the_left_edge() {
+    let outline = rounded_outline(rect(0.0, 0.0, 20.0, 10.0), 4.0);
+    assert_eq!(outline.get(19), Some(&Point::new(0.0, 6.0)));
+}
+
+#[test]
+fn a_triangle_outline_fans_into_three() {
+    let centre = Point::new(1.0, 1.0);
+    let outline = [
+        Point::new(0.0, 0.0),
+        Point::new(2.0, 0.0),
+        Point::new(1.0, 2.0),
+    ];
+    assert_eq!(fan(centre, &outline).len(), 3);
+}
