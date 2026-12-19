@@ -137,7 +137,17 @@ impl Host {
         if let Some(plugin) = plugin {
             self.refuse_sensitive_logs(plugin)?;
         }
-        let page = self.logs.history_after(after).unwrap_or_default();
+        // A cursor from another session, or past the newest line, isn't one of this history's
+        // numbers: the page starts from the oldest kept line and says so.
+        let mut reset = from_another_session(dev, args)?;
+        let mut after = if reset { 0 } else { after };
+        let mut page = self.logs.history_after(after);
+        if page.as_ref().is_some_and(|page| after > page.newest) {
+            reset = true;
+            after = 0;
+            page = self.logs.history_after(0);
+        }
+        let page = page.unwrap_or_default();
         let mut next = after;
         let mut lines = Vec::new();
         for numbered in &page.lines {
@@ -162,6 +172,8 @@ impl Host {
         }
         Ok(object([
             ("step", step_json(dev)),
+            ("session", text(&dev.session)),
+            ("reset", Json::Bool(reset)),
             ("lines", Json::Array(lines)),
             ("next", number(next)),
             ("dropped", number(page.dropped)),
@@ -295,14 +307,21 @@ pub(super) fn usage_read(dev: &DevState, args: &Args<'_>) -> Result<Json, ErrorA
         return Ok(object([("step", step), ("nodes", Json::Array(nodes))]));
     };
     let after = args.count("after", 0, u64::MAX)?;
+    let other_session = from_another_session(dev, args)?;
+    let after = if other_session { 0 } else { after };
     let limit = args.count("limit", USAGE_STEPS as u64, USAGE_STEPS as u64)?;
     let page = dev
         .usage
         .after(only, after, usize::try_from(limit).unwrap_or(USAGE_STEPS))
         .ok_or_else(|| not_found(&format!("no metered node {}", only.index())))?;
-    let next = page.entries.last().map_or(after, |&&(number, _)| number);
+    let next = page
+        .entries
+        .last()
+        .map_or(page.from, |&&(number, _)| number);
     Ok(object([
         ("step", step),
+        ("session", text(&dev.session)),
+        ("reset", Json::Bool(other_session || page.reset)),
         ("node", node(only)),
         (
             "usage",
@@ -469,6 +488,15 @@ fn usage_json(&(entry_number, usage): &(u64, Usage)) -> Json {
         ("fuel", optional(usage.fuel.map(number))),
         ("ticks", optional(usage.ticks.map(number))),
     ])
+}
+
+/// Whether the request names a `session` other than the channel's, as a cursor kept from
+/// before the channel closed and opened again does. Each opening has a new random session, so
+/// one from an earlier run of the app never matches either.
+fn from_another_session(dev: &DevState, args: &Args<'_>) -> Result<bool, ErrorAnswer> {
+    Ok(args
+        .text("session")?
+        .is_some_and(|session| session != dev.session))
 }
 
 /// The latest step's time, as every answer that reads the graph names it, or `null` before the

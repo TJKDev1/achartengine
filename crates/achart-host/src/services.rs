@@ -1660,6 +1660,9 @@ pub struct HistoryPage {
     /// How many lines after the number the history dropped to stay within its limits before
     /// they were read.
     pub dropped: u64,
+    /// The number of the newest line written, or 0 before the first. A reader whose number is
+    /// above it holds a number from another history.
+    pub newest: u64,
 }
 
 #[derive(Debug, Default)]
@@ -1761,6 +1764,7 @@ impl Logs {
                 .cloned()
                 .collect(),
             dropped: oldest.saturating_sub(after.saturating_add(1)),
+            newest: history.next - 1,
         })
     }
 

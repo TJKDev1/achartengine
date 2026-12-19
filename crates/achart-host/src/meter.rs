@@ -138,6 +138,14 @@ impl Meter {
         self.state.borrow().latest
     }
 
+    /// Whether `other` is this meter or a clone of it. A node built again, in a restart, a
+    /// replace or a reload, has a new meter, whose count of [`updates`](Self::updates) starts
+    /// again from 0.
+    #[must_use]
+    pub fn shares_with(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
     /// How many updates the node ran since its meter was made, failed ones included. A panel's
     /// host compares it with the count it last saw to tell whether a step updated the node, so
     /// its last draw list may be stale (ADR 0063). Taking the usage doesn't change it.

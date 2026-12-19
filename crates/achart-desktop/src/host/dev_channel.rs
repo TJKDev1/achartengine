@@ -29,6 +29,9 @@ pub(super) struct DevState {
     folder: PathBuf,
     /// The app's name and version.
     app: String,
+    /// New random hex for each opening, which `logs.read` and `usage.read` answer with, so a
+    /// client can tell its cursor is from an earlier opening.
+    session: String,
     usage: UsageHistory,
     /// The time of the latest step since the channel opened, which each answer that reads the
     /// graph names as `step`.
@@ -129,6 +132,7 @@ impl Host {
             inbox,
             folder: options.folder.to_owned(),
             app: options.app.to_owned(),
+            session: dev_channel::random_hex(8)?,
             usage: UsageHistory::default(),
             last_step: None,
         });

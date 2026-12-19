@@ -1247,6 +1247,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
 pub struct achart_host::HistoryPage
 pub achart_host::HistoryPage::dropped: u64
 pub achart_host::HistoryPage::lines: alloc::vec::Vec<achart_host::NumberedLine>
+pub achart_host::HistoryPage::newest: u64
 impl core::clone::Clone for achart_host::HistoryPage
 pub fn achart_host::HistoryPage::clone(&self) -> Self
 impl core::cmp::Eq for achart_host::HistoryPage
@@ -1561,6 +1562,7 @@ impl achart_host::Meter
 pub fn achart_host::Meter::latest(&self) -> core::option::Option<achart_host::Usage>
 pub fn achart_host::Meter::new() -> Self
 pub fn achart_host::Meter::set_clock(&self, achart_host::Clock)
+pub fn achart_host::Meter::shares_with(&self, &Self) -> bool
 pub fn achart_host::Meter::take(&self) -> core::option::Option<achart_host::Usage>
 pub fn achart_host::Meter::take_panel(&self) -> core::option::Option<achart_host::PanelUsage>
 pub fn achart_host::Meter::updates(&self) -> u64

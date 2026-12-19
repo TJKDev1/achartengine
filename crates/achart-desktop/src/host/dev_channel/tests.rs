@@ -98,6 +98,14 @@ fn index(node: NodeId) -> i128 {
 
 /// A host with a logging node that has stepped at 10 and 20.
 fn stepped_logger(test: &str) -> (Host, DevChannel, NodeId) {
+    let (mut host, channel, node) = logger(test);
+    wake_and_step(&mut host, node, 10);
+    wake_and_step(&mut host, node, 20);
+    (host, channel, node)
+}
+
+/// A host with a logging node that hasn't stepped yet.
+fn logger(test: &str) -> (Host, DevChannel, NodeId) {
     let (mut host, channel) = opened(test);
     let wasm = wasm("achart-test-plugin-logger");
     let id = host.load_plugin(&wasm, &[]).unwrap();
@@ -107,8 +115,6 @@ fn stepped_logger(test: &str) -> (Host, DevChannel, NodeId) {
         .encode()
         .unwrap();
     let node = host.add_node(&id, settings).unwrap();
-    wake_and_step(&mut host, node, 10);
-    wake_and_step(&mut host, node, 20);
     (host, channel, node)
 }
 
@@ -359,5 +365,82 @@ fn a_node_the_graph_builds_names_itself_from_init_on() {
                     && get(line, "step") == &Json::Null
             ),
         "the restart's Init line names the node: {read:?}"
+    );
+}
+
+#[test]
+fn a_restarted_node_whose_new_meter_reaches_the_old_count_keeps_each_update() {
+    let (mut host, _channel, node) = logger("dev-rusage");
+    wake_and_step(&mut host, node, 10);
+    host.restart(node).unwrap();
+    // The new meter has counted one update, as the old one had when the history last read it.
+    wake_and_step(&mut host, node, 20);
+    let read = ask(
+        &host,
+        "usage.read",
+        Some(args(&format!(r#"{{"node":{}}}"#, node.index()))),
+    )
+    .unwrap();
+    let steps: Vec<i128> = items(get(&read, "usage"))
+        .iter()
+        .map(|entry| number(get(entry, "step")))
+        .collect();
+    assert_eq!(
+        steps,
+        [10, 20],
+        "both updates, before and after the restart"
+    );
+}
+
+#[test]
+fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
+    let (mut host, channel, node) = stepped_logger("dev-stale");
+    let first = ask(&host, "logs.read", None).unwrap();
+    let session = text(get(&first, "session")).to_owned();
+    let next = number(get(&first, "next"));
+    assert!(next > 1, "a few lines read: {first:?}");
+    assert_eq!(get(&first, "reset"), &Json::Bool(false), "a fresh read");
+
+    drop(channel);
+    host.serve_dev_channel(&AppView::default());
+    let folder = empty_folder("dev-stale2");
+    std::fs::create_dir_all(&folder).unwrap();
+    let _channel = open_in(&mut host, &folder.join("dev"));
+    wake_and_step(&mut host, node, 30);
+
+    let stale = format!(r#"{{"after":{next},"session":"{session}"}}"#);
+    let read = ask(&host, "logs.read", Some(args(&stale))).unwrap();
+    assert_ne!(text(get(&read, "session")), session, "a new session");
+    assert_eq!(
+        get(&read, "reset"),
+        &Json::Bool(true),
+        "another session's cursor"
+    );
+    assert_eq!(
+        number(get(&items(get(&read, "lines"))[0], "n")),
+        1,
+        "the page starts at the oldest line"
+    );
+
+    let past = ask(&host, "logs.read", Some(args(r#"{"after":1000000}"#))).unwrap();
+    assert_eq!(
+        get(&past, "reset"),
+        &Json::Bool(true),
+        "a cursor past the newest line"
+    );
+    let usage = ask(
+        &host,
+        "usage.read",
+        Some(args(&format!(
+            r#"{{"node":{},"session":"{session}","after":2}}"#,
+            node.index()
+        ))),
+    )
+    .unwrap();
+    assert_eq!(get(&usage, "reset"), &Json::Bool(true), "usage too");
+    assert_eq!(
+        items(get(&usage, "usage")).len(),
+        1,
+        "the update since it opened"
     );
 }

@@ -411,7 +411,7 @@ fn write_discovery(folder: &Path, discovery: &Discovery) -> io::Result<()> {
 }
 
 /// `len` bytes from the operating system's random source, as `2 * len` lowercase hex digits.
-fn random_hex(len: usize) -> Result<String, DevChannelError> {
+pub(crate) fn random_hex(len: usize) -> Result<String, DevChannelError> {
     let mut bytes = vec![0_u8; len];
     getrandom::fill(&mut bytes).map_err(|error| DevChannelError::Random(error.to_string()))?;
     Ok(hex(&bytes))

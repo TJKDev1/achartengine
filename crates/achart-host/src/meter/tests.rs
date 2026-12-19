@@ -231,3 +231,10 @@ fn message_usage_adds_up_and_keeps_the_slowest() {
     assert_eq!(first_unknown.fuel, None, "unknown from the first");
     assert_eq!(first_unknown.ticks, Some(10));
 }
+
+#[test]
+fn a_clone_shares_the_meter_and_a_new_one_doesnt() {
+    let meter = Meter::new();
+    assert!(meter.shares_with(&meter.clone()), "a clone");
+    assert!(!meter.shares_with(&Meter::new()), "another meter");
+}

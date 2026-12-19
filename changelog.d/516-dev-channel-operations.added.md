@@ -7,7 +7,8 @@
   (#516).
 - **host:** `Logs::keep_history` keeps a numbered copy of the lines that another reader pages
   through without taking them (#516).
-- **host:** `Meter::latest` reads the latest usage without taking it (#516).
+- **host:** `Meter::latest` reads the latest usage without taking it, and `Meter::shares_with`
+  tells a rebuilt node's new meter from its old one (#516).
 - **desktop:** `MultiWindowApp::chart_windows`, which an app built on `Windows` overrides so the
   developer channel's `app.info` lists its charts (#516).
 - **core:** `Graph::outputs` gives a node's output schemas (#516).

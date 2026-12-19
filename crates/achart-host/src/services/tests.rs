@@ -487,6 +487,7 @@ fn the_history_numbers_lines_and_survives_a_take() {
         .collect();
     assert_eq!(read, [(2, "two"), (3, "three")], "the lines after 1");
     assert_eq!(page.dropped, 0, "nothing dropped");
+    assert_eq!(page.newest, 3, "three lines written");
     logs.keep_history();
     assert_eq!(
         logs.history_after(0).unwrap().lines.len(),
@@ -514,7 +515,10 @@ fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
     assert_eq!(page.dropped, 3, "lines 3 to 5 went before they were read");
     assert_eq!(
         logs.history_after(1_000_000).unwrap(),
-        crate::HistoryPage::default(),
+        crate::HistoryPage {
+            newest: MAX_LOG_LINES as u64 + 5,
+            ..crate::HistoryPage::default()
+        },
         "nothing after the newest"
     );
 

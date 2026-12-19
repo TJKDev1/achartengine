@@ -628,6 +628,14 @@ lines out of every other answer.
 which leaves the latest usage for the app's `take`. `usage.read` with a node pages through its
 entries, numbered from 1; without one it gives each node's newest entry.
 
+**Cursors.** Each opening of the channel has a new random `session`, which `logs.read` and
+`usage.read` answer with and a client may send back. A cursor from another session, or one past
+the newest number, isn't one of the history's numbers: the page starts from the oldest kept entry
+and the answer says `reset: true`, so a client polling across a restart of dev mode never skips
+lines without knowing. Usage entries are numbered per node through every rebuild of the node, and
+a node the history starts keeping numbers above every number given before, so a removed node's
+cursor never reads as a new node's.
+
 **`app.info`.** The windows and their charts are the app's, so the event loop passes them in when
 it answers: the titles the app lists, and the charts and panels of an app built on `Windows`,
 which it returns from `MultiWindowApp::chart_windows`.
