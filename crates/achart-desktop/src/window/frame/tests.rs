@@ -1,6 +1,11 @@
 use achart_workspace::{FramePosition, FrameSize, WindowFrame};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::window::{Fullscreen, WindowAttributes};
 
-use super::{MIN_VISIBLE, Monitor, Seen, fitted, next_frame, opening, placed, still_settling};
+use super::{
+    MIN_VISIBLE, Monitor, Seen, fitted, framed, next_frame, opening, placed, seen_size,
+    still_settling,
+};
 
 /// A 1920 by 1080 monitor at 100% scale with its top-left corner at `x`, `y`.
 const fn monitor(x: i32, y: i32) -> Monitor {
@@ -322,4 +327,78 @@ fn a_window_restored_maximized_waits_until_the_system_says_so() {
     ] {
         assert_eq!(still_settling(settling, seen), still, "{case}");
     }
+}
+
+#[test]
+fn a_size_with_no_area_isnt_seen() {
+    for (case, physical, seen) in [
+        ("both zero", PhysicalSize::new(0, 0), None),
+        ("zero width", PhysicalSize::new(0, 600), None),
+        ("zero height", PhysicalSize::new(800, 0), None),
+        ("one by one", PhysicalSize::new(1, 1), Some(size(1, 1))),
+        ("one wide", PhysicalSize::new(1, 600), Some(size(1, 600))),
+        ("one high", PhysicalSize::new(800, 1), Some(size(800, 1))),
+    ] {
+        assert_eq!(seen_size(physical, 1.0), seen, "{case}");
+    }
+}
+
+#[test]
+fn a_seen_size_is_in_logical_pixels() {
+    assert_eq!(
+        seen_size(PhysicalSize::new(1600, 900), 2.0),
+        Some(size(800, 450)),
+        "at 200%"
+    );
+    assert_eq!(
+        seen_size(PhysicalSize::new(1600, 900), f64::NAN),
+        Some(size(1600, 900)),
+        "a broken scale counts as 100%"
+    );
+}
+
+#[test]
+fn the_attributes_carry_the_frame() {
+    let frame = WindowFrame {
+        size: Some(size(800, 600)),
+        position: Some(at(-1800, 100)),
+        maximized: true,
+        full_screen: true,
+    };
+    let attributes = framed(
+        WindowAttributes::default(),
+        frame,
+        &[PRIMARY, LEFT],
+        Some(PRIMARY),
+    );
+    assert_eq!(
+        attributes.inner_size,
+        Some(LogicalSize::new(800, 600).into()),
+        "size"
+    );
+    assert_eq!(
+        attributes.position,
+        Some(PhysicalPosition::new(-1800, 100).into()),
+        "position"
+    );
+    assert!(attributes.maximized, "maximized");
+    assert_eq!(
+        attributes.fullscreen,
+        Some(Fullscreen::Borderless(None)),
+        "full screen"
+    );
+}
+
+#[test]
+fn attributes_without_a_frame_leave_the_system_to_choose() {
+    let attributes = framed(
+        WindowAttributes::default(),
+        WindowFrame::NONE,
+        &[PRIMARY],
+        Some(PRIMARY),
+    );
+    assert_eq!(attributes.inner_size, None, "size");
+    assert_eq!(attributes.position, None, "position");
+    assert!(!attributes.maximized, "maximized");
+    assert_eq!(attributes.fullscreen, None, "full screen");
 }

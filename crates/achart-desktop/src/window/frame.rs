@@ -3,7 +3,7 @@
 //! [`WindowFrame`] says why.
 
 use achart_workspace::{FramePosition, FrameSize, WindowFrame};
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes};
@@ -40,10 +40,9 @@ impl Monitor {
     }
 }
 
-/// `attributes` with the size, position and state of `frame`. The size shrinks to fit the
-/// monitor the window opens on ([`fitted`]), and a saved position on no monitor attached now
-/// moves onto the primary one ([`placed`]). Wayland ignores the position: it doesn't let a
-/// window choose where it opens.
+/// `attributes` with the size, position and state of `frame`, among the monitors
+/// `event_loop` lists ([`framed`]). Wayland ignores the position: it doesn't let a window
+/// choose where it opens.
 pub(super) fn with_frame(
     attributes: WindowAttributes,
     frame: WindowFrame,
@@ -56,7 +55,19 @@ pub(super) fn with_frame(
     let primary = event_loop
         .primary_monitor()
         .map(|handle| Monitor::of(&handle));
-    let (size, position) = opening(frame, &monitors, primary);
+    framed(attributes, frame, &monitors, primary)
+}
+
+/// `attributes` with the size, position and state of `frame` among `monitors`. The size
+/// shrinks to fit the monitor the window opens on ([`fitted`]), and a saved position on no
+/// monitor attached now moves onto the primary one ([`placed`]).
+fn framed(
+    attributes: WindowAttributes,
+    frame: WindowFrame,
+    monitors: &[Monitor],
+    primary: Option<Monitor>,
+) -> WindowAttributes {
+    let (size, position) = opening(frame, monitors, primary);
     let mut attributes = attributes.with_maximized(frame.maximized);
     if let Some(size) = size {
         attributes = attributes.with_inner_size(LogicalSize::new(size.width, size.height));
@@ -199,20 +210,27 @@ impl Seen {
     /// What `window` says of itself now. Wayland gives no position, and a window with no area,
     /// as some systems report while it is minimized, has no size.
     pub(super) fn of(window: &Window) -> Self {
-        let scale = sanitize_scale(window.scale_factor());
-        let size = logical_size(window.inner_size(), scale);
-        let position = window.outer_position().ok();
         Self {
-            size: (size.width > 0 && size.height > 0).then_some(FrameSize {
-                width: size.width,
-                height: size.height,
-            }),
-            position: position.map(|at| FramePosition { x: at.x, y: at.y }),
+            size: seen_size(window.inner_size(), window.scale_factor()),
+            position: window
+                .outer_position()
+                .ok()
+                .map(|at| FramePosition { x: at.x, y: at.y }),
             maximized: window.is_maximized(),
             full_screen: window.fullscreen().is_some(),
             minimized: window.is_minimized().unwrap_or(false),
         }
     }
+}
+
+/// A window's physical inner `size` in logical pixels at `scale_factor`, or `None` if it has
+/// no area, as some systems report while it is minimized.
+fn seen_size(size: PhysicalSize<u32>, scale_factor: f64) -> Option<FrameSize> {
+    let size = logical_size(size, sanitize_scale(scale_factor));
+    (size.width > 0 && size.height > 0).then_some(FrameSize {
+        width: size.width,
+        height: size.height,
+    })
 }
 
 /// The frame to save after the system said `seen` of a window whose frame was `last`.
