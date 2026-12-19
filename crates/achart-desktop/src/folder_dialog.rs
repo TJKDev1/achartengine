@@ -272,37 +272,78 @@ pub(crate) struct NativePicker;
 
 impl FilePicker for NativePicker {
     fn show(&self, request: &DialogRequest, parent: Option<&Window>) -> Picked {
-        let mut dialog = rfd::AsyncFileDialog::new().set_title(request.title());
-        if let Some(start) = request.start().and_then(start_directory) {
+        let native = NativeDialog::for_request(request);
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title(native.title)
+            .set_can_create_directories(native.can_create_directories);
+        if let Some(start) = native.start {
             dialog = dialog.set_directory(start);
         }
         if let Some(parent) = parent {
             dialog = dialog.set_parent(parent);
+        }
+        if native.share_files_only {
+            dialog = dialog.add_filter("AChart share file", &[SHARE_EXTENSION]);
         }
         // On macOS, `pick_folder` and the others build the `NSOpenPanel` or `NSSavePanel` and
         // start the sheet on this thread (the main thread); its completion block extracts the
         // path on the main thread too, so the worker thread only awaits a `PathBuf`. On Windows
         // and Linux (XDG portal without GTK), they hand off to a background dialog thread when
         // polled.
-        let share_files = |dialog: rfd::AsyncFileDialog| {
-            dialog.add_filter("AChart share file", &[SHARE_EXTENSION])
-        };
-        match request {
-            DialogRequest::Folder(folder) => picked(
-                dialog
-                    .set_can_create_directories(folder.purpose == FolderPurpose::SaveInto)
-                    .pick_folder(),
+        match native.action {
+            NativeAction::PickFolder => picked(dialog.pick_folder()),
+            NativeAction::PickFile => picked(dialog.pick_file()),
+            NativeAction::SaveFile(name) => picked(dialog.set_file_name(name).save_file()),
+        }
+    }
+}
+
+/// How [`NativePicker`] sets up rfd's dialog for a request. It is separate so tests can check
+/// it: the native dialog itself can't run in CI.
+#[derive(Debug, PartialEq, Eq)]
+struct NativeDialog {
+    title: String,
+    /// The folder the dialog starts in, from [`start_directory`].
+    start: Option<PathBuf>,
+    can_create_directories: bool,
+    /// Whether the dialog lists only `.achart` files.
+    share_files_only: bool,
+    action: NativeAction,
+}
+
+/// Which of rfd's dialogs [`NativePicker`] shows.
+#[derive(Debug, PartialEq, Eq)]
+enum NativeAction {
+    PickFolder,
+    PickFile,
+    /// A save dialog suggesting this file name.
+    SaveFile(String),
+}
+
+impl NativeDialog {
+    fn for_request(request: &DialogRequest) -> Self {
+        let (can_create_directories, share_files_only, action) = match request {
+            DialogRequest::Folder(folder) => (
+                folder.purpose == FolderPurpose::SaveInto,
+                false,
+                NativeAction::PickFolder,
             ),
             DialogRequest::Share(share) => match &share.purpose {
-                SharePurpose::OpenFile => picked(share_files(dialog).pick_file()),
-                SharePurpose::OpenSetup => picked(dialog.pick_folder()),
-                SharePurpose::SaveFile { name } => picked(
-                    share_files(dialog)
-                        .set_can_create_directories(true)
-                        .set_file_name(suggested_file_name(name))
-                        .save_file(),
+                SharePurpose::OpenFile => (false, true, NativeAction::PickFile),
+                SharePurpose::OpenSetup => (false, false, NativeAction::PickFolder),
+                SharePurpose::SaveFile { name } => (
+                    true,
+                    true,
+                    NativeAction::SaveFile(suggested_file_name(name)),
                 ),
             },
+        };
+        Self {
+            title: request.title().to_owned(),
+            start: request.start().and_then(start_directory),
+            can_create_directories,
+            share_files_only,
+            action,
         }
     }
 }

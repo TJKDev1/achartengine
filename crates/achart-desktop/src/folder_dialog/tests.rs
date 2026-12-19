@@ -10,9 +10,10 @@ use winit::window::Window;
 
 use super::{
     DialogAnswer, DialogBusy, DialogId, DialogKind, DialogRequest, FileDialogs, FilePicker,
-    FolderAnswer, FolderDialog, FolderPurpose, FolderRequest, Picked, block_on, check_folder,
-    newer_version, start_directory,
+    FolderAnswer, FolderDialog, FolderPurpose, FolderRequest, NativeAction, NativeDialog, Picked,
+    block_on, check_folder, newer_version, start_directory,
 };
+use crate::share_dialog::{SharePurpose, ShareRequest};
 use crate::tests::empty_folder;
 use crate::windows::WindowKey;
 use crate::{Host, WORKSPACE_FILE};
@@ -695,4 +696,78 @@ fn block_on_waits_for_a_wake_from_another_thread() {
     );
     answerer.join().unwrap();
     runner.join().unwrap();
+}
+
+/// A request for `purpose` titled `title` that starts in `start`.
+fn titled(purpose: FolderPurpose, title: &str, start: &Path) -> DialogRequest {
+    DialogRequest::Folder(FolderRequest {
+        purpose,
+        title: title.into(),
+        start: Some(start.to_path_buf()),
+    })
+}
+
+/// A share request for `purpose` titled `title` that starts in `start`.
+fn share_titled(purpose: SharePurpose, title: &str, start: &Path) -> DialogRequest {
+    DialogRequest::Share(ShareRequest {
+        purpose,
+        title: title.into(),
+        start: Some(start.to_path_buf()),
+    })
+}
+
+#[test]
+fn the_native_dialog_fits_each_request() {
+    let start = empty_folder("native-dialog-start");
+    fs::create_dir_all(&start).unwrap();
+    let native = |title: &str, create, share_only, action| NativeDialog {
+        title: title.into(),
+        start: start_directory(&start),
+        can_create_directories: create,
+        share_files_only: share_only,
+        action,
+    };
+    let save_as = SharePurpose::SaveFile {
+        name: "Swing".into(),
+    };
+    let cases = [
+        (
+            titled(FolderPurpose::Open, "Open workspace", &start),
+            native("Open workspace", false, false, NativeAction::PickFolder),
+        ),
+        (
+            titled(FolderPurpose::SaveInto, "Save workspace", &start),
+            native("Save workspace", true, false, NativeAction::PickFolder),
+        ),
+        (
+            share_titled(SharePurpose::OpenFile, "Import file", &start),
+            native("Import file", false, true, NativeAction::PickFile),
+        ),
+        (
+            share_titled(SharePurpose::OpenSetup, "Import setup", &start),
+            native("Import setup", false, false, NativeAction::PickFolder),
+        ),
+        (
+            share_titled(save_as, "Export", &start),
+            native(
+                "Export",
+                true,
+                true,
+                NativeAction::SaveFile("Swing.achart".into()),
+            ),
+        ),
+    ];
+    assert!(
+        start_directory(&start).is_some(),
+        "each dialog starts in `start`"
+    );
+    for (request, expected) in cases {
+        assert_eq!(
+            NativeDialog::for_request(&request),
+            expected,
+            "{}",
+            expected.title
+        );
+    }
+    fs::remove_dir_all(&start).unwrap();
 }
