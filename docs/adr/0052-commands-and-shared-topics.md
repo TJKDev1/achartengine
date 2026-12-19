@@ -1,6 +1,6 @@
 # 0052: Commands, keybindings, menu entries and the shared topics
 
-- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474), [ADR 0074](0074-developer-control-channel.md) (an invocation says whether a developer tool started it) and [ADR 0075](0075-command-palette.md) (a command's aliases, keywords, flags and parameters, and an invocation's arguments)
+- Status: accepted, amended by [ADR 0056](0056-keymap-and-preferences.md) (a chord's modifiers sum holds `16` for the platform's primary modifier, #474), [ADR 0074](0074-developer-control-channel.md) (an invocation says whether a developer tool started it), [ADR 0075](0075-command-palette.md) (a command's aliases, keywords, flags and parameters, and an invocation's arguments) and [ADR 0078](0078-toggle-command-state.md) (a command may be a toggle, whose state a plugin reports with call 34)
 - Date: 2026-12-10
 - Issue: #117
 
