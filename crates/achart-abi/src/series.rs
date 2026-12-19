@@ -13,7 +13,7 @@ use crate::DecodeError;
 use crate::data::{read_schema, write_schema};
 use crate::read::{Reader, malformed};
 use crate::tool::{
-    command_bytes, read_command, read_list, read_list_min_bytes, read_paint, read_shape,
+    command_bytes, read_commands, read_list, read_list_min_bytes, read_paint, read_shape,
     shape_bytes, write_command, write_paint, write_shape,
 };
 use crate::write::{FIXARRAY_2, Writer, array_len_bytes, uint_bytes};
@@ -136,7 +136,7 @@ pub(crate) fn write_series_drawn(writer: &mut Writer, drawn: &Drawn) {
 /// Reads what [`write_series_drawn`] wrote.
 pub(crate) fn read_series_drawn(reader: &mut Reader<'_>) -> Result<Drawn, DecodeError> {
     Ok(Drawn {
-        commands: read_list(reader, "draw commands: an array", read_command)?,
+        commands: read_commands(reader)?,
         shapes: read_list_min_bytes(
             reader,
             "a series' shapes: an array",

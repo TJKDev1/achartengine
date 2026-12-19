@@ -349,3 +349,27 @@ picker or a gallery, and they change nothing about how it draws.
   theme names.
 - The app's prototype themes move to theme files with the engine's names, and the readout tokens
   move to its shell plugin.
+
+## Amendment: a shadow under raised surfaces (#677)
+
+The command palette mock floats its box on a soft shadow, and popovers will too. A plugin can't
+draw one from the other commands: a blur needs many fills whose alphas depend on the theme's
+colour, which the host resolves after the plugin has drawn.
+
+- `achart-draw` gains `Command::Shadow { rect, radius, color, offset, blur }`: the rounded
+  rectangle moved down by `offset` and blurred by `blur`, drawn before the surface that casts it.
+  Its colour is a `Paint` and its lengths are `Length`s, so a theme restyles it.
+- Every frontend draws it as the same bands from `achart_draw::shadow::bands`: up to 32 nested
+  rounded shapes, one per pixel of blur, filled from the widest in. Where they overlap they add
+  up to a smooth step across twice the blur, close to a Gaussian blur with σ half the blur. The
+  bands are plain triangle fills, so the shadow needs no blur pass or offscreen image, costs
+  about what its surface does, and has the same pixels in the wgpu, canvas and CPU renderers.
+  Their f32 arithmetic is the same on every platform.
+- The theme gains `color.shadow` (the shadow at full strength: 16 % of the ink in light mode,
+  70 % black in dark mode) and the lengths `shadow.offset` (12) and `shadow.blur` (32), from the
+  mock's `--shadow-raised`. The mock's 1 px ring stays the surface's `color.divider` outline.
+- The plugin ABI carries it as tag 7 under version 11, which isn't published yet. A draw list a
+  plugin sends may hold at most 16 shadows, clips included (`MAX_SHADOWS`): each costs up to 32
+  fills for a few dozen bytes, so a list of thousands would stall the frame.
+- Inspect never finds a shadow: a user pointing at one means the surface above it or what lies
+  under it.

@@ -461,8 +461,8 @@ fn names_find_their_tokens() {
     }
     let count = names.len();
     assert_eq!(
-        count, 124,
-        "74 colours, 21 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
+        count, 127,
+        "75 colours, 23 lengths, 3 durations, 9 knobs, 3 fonts, 3 weights and 11 dashes"
     );
     names.sort_unstable();
     names.dedup();
@@ -490,7 +490,9 @@ fn knob_scale(token: LengthToken) -> f32 {
         | LengthToken::SelectedRowMarkWidth
         | LengthToken::SelectedOptionUnderlineWidth
         | LengthToken::HeadingRuleWidth
-        | LengthToken::PaletteWidth => 1.0,
+        | LengthToken::PaletteWidth
+        | LengthToken::ShadowOffset
+        | LengthToken::ShadowBlur => 1.0,
         LengthToken::TextXs
         | LengthToken::TextSm
         | LengthToken::TextMd
@@ -530,6 +532,8 @@ fn lengths_follow_their_knobs() {
         (LengthToken::PaletteRadius, 8.0),
         (LengthToken::PaletteWidth, 560.0),
         (LengthToken::PaletteRowHeight, 24.0),
+        (LengthToken::ShadowOffset, 12.0),
+        (LengthToken::ShadowBlur, 32.0),
     ];
     let knobs = layer(
         "knobs",

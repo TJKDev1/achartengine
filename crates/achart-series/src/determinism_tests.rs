@@ -173,6 +173,7 @@ fn the_other_marks_give_the_same_bits_everywhere() {
 
 /// 64-bit FNV-1a over the commands, writing each `f32` as its bits so `-0.0` and `0.0` differ.
 /// `achart-market-series` hashes its draw lists the same way, with a copy of this function.
+#[expect(clippy::too_many_lines, reason = "one arm for each command")]
 fn draw_hash(commands: &[Command]) -> u64 {
     let mut hash = Fnv(0xcbf2_9ce4_8422_2325);
     for command in commands {
@@ -226,6 +227,7 @@ fn draw_hash(commands: &[Command]) -> u64 {
                 hash.paint(*color);
                 hash.font(*font, *weight);
             }
+            Command::Shadow { .. } => hash.bytes(&[7]),
             Command::Clip {
                 offset,
                 rect,

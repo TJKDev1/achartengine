@@ -188,6 +188,7 @@ fn an_on_dot_is_a_fan_of_triangles_round_the_middle_of_its_slot() {
             Command::Clip { commands, .. } => stack.extend(commands),
             Command::FillRects { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::Text { .. } => {}

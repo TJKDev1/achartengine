@@ -48,6 +48,7 @@ fn legend_lines(commands: &[Command]) -> impl Iterator<Item = (&Paint, &Length)>
         | Command::Segments { .. }
         | Command::Polyline { .. }
         | Command::StrokeRects { .. }
+        | Command::Shadow { .. }
         | Command::Clip { .. } => None,
     })
 }
@@ -164,6 +165,7 @@ fn fills(commands: &[Command]) -> Vec<Paint> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -683,6 +685,7 @@ fn clip_widths(commands: &[Command]) -> Vec<f32> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. } => None,
         })
         .collect()

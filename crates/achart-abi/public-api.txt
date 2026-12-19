@@ -3562,6 +3562,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::TooLarge
 pub const achart_abi::ABI_VERSION: u32
 pub const achart_abi::MAX_CLIP_DEPTH: usize
 pub const achart_abi::MAX_HOST_CALL_BYTES: u32
+pub const achart_abi::MAX_SHADOWS: usize
 pub trait achart_abi::CallValue: core::marker::Sized
 pub fn achart_abi::CallValue::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::CallValue::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::TooLarge>

@@ -51,8 +51,8 @@ pub struct Found<'a> {
 /// segment or polyline covers the points within half its width plus the tolerance, its dashes'
 /// gaps included, since a user pointing at a dashed line means it. A rectangle's outline covers
 /// the band of its width inside the edge, grown by the tolerance. Text covers the box of its
-/// measured advance, ascent and descent from its origin. A shape with a field that isn't finite
-/// covers nothing.
+/// measured advance, ascent and descent from its origin. A shadow covers nothing, and neither
+/// does a shape with a field that isn't finite.
 #[must_use]
 pub fn topmost<'a>(commands: &'a [Command], point: Point, probe: &Probe<'_>) -> Option<Found<'a>> {
     commands
@@ -65,8 +65,8 @@ pub fn topmost<'a>(commands: &'a [Command], point: Point, probe: &Probe<'_>) -> 
 }
 
 /// The tokens `command` draws with: its colour first, then its line width and dashes, or its
-/// font size, font and weight. A [`Paint::Surface`] gives the surface it names on step 0 of the
-/// ladder, where charts draw. A clip carries none.
+/// font size, font and weight, or a shadow's offset, blur and radius. A [`Paint::Surface`] gives
+/// the surface it names on step 0 of the ladder, where charts draw. A clip carries none.
 #[must_use]
 pub fn tokens(command: &Command) -> Vec<Token> {
     tokens_on(command, 0)
@@ -105,6 +105,18 @@ pub fn tokens_on(command: &Command, step: u8) -> Vec<Token> {
             tokens.push((*font).into());
             if let Weight::Token(weight) = weight {
                 tokens.push((*weight).into());
+            }
+        }
+        Command::Shadow {
+            radius,
+            color,
+            offset,
+            blur,
+            ..
+        } => {
+            tokens.extend(on_step(*color));
+            for length in [*offset, *blur, *radius] {
+                tokens.extend(length_token(length));
             }
         }
         Command::Clip { .. } => {}
@@ -151,6 +163,9 @@ fn covering<'a>(command: &'a Command, point: Point, probe: &Probe<'_>) -> Option
             };
             in_text(*origin, &run, point, probe.measure)
         }
+        // A shadow is the look of the surface above it, which is what a user pointing there
+        // means.
+        Command::Shadow { .. } => false,
         Command::Clip {
             offset,
             rect,

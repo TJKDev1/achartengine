@@ -141,6 +141,7 @@ fn on_a_bar(commands: &[Command]) -> Point {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .map(
@@ -173,6 +174,7 @@ fn on_a_line(commands: &[Command], color: ColorToken) -> Point {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .unwrap()
@@ -194,6 +196,7 @@ fn on_the_divider(commands: &[Command]) -> Point {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .unwrap()

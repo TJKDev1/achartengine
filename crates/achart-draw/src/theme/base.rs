@@ -72,6 +72,8 @@ const fn color(token: ColorToken, mode: Mode) -> &'static str {
         ),
         ColorToken::Chrome | ColorToken::PaletteSurface => "{color.surface-1}",
         ColorToken::Scrim => by_mode(mode, "alpha(#000000, 0.4)", "alpha(#000000, 0.6)"),
+        // The palette mock's raised shadow: faint on a light canvas, deep on a dark one.
+        ColorToken::Shadow => by_mode(mode, "alpha({knob.ink}, 0.16)", "alpha(#000000, 0.7)"),
         ColorToken::Grid => by_mode(
             mode,
             "mix({knob.canvas}, {knob.ink}, 0.06 * {knob.contrast})",
@@ -219,6 +221,8 @@ const fn length(token: LengthToken) -> &'static str {
         LengthToken::PaletteRadius => "{radius.large}",
         LengthToken::PaletteWidth => "560",
         LengthToken::PaletteRowHeight => "2 * {size.text-md}",
+        LengthToken::ShadowOffset => "12",
+        LengthToken::ShadowBlur => "32",
     }
 }
 

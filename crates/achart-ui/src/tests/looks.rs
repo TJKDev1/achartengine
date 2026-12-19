@@ -77,6 +77,7 @@ pub(super) fn render(commands: &[Command]) -> String {
     out
 }
 
+#[expect(clippy::too_many_lines, reason = "one arm for each command")]
 fn write(commands: &[Command], indent: &str, out: &mut String) {
     for command in commands {
         let line = match command {
@@ -119,6 +120,20 @@ fn write(commands: &[Command], indent: &str, out: &mut String) {
             Command::FillTriangles { color, triangles } => {
                 format!("triangles {} {}", paint(*color), triangles.len())
             }
+            Command::Shadow {
+                rect: r,
+                radius,
+                color,
+                offset,
+                blur,
+            } => format!(
+                "shadow {} {} {} {}/{}",
+                rect(r),
+                paint(*color),
+                length(*radius),
+                length(*offset),
+                length(*blur)
+            ),
             Command::Clip {
                 offset,
                 rect: r,

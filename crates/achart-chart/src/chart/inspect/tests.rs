@@ -115,6 +115,7 @@ fn on_line(commands: &[Command], index: usize) -> Point {
             | Command::Segments { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .nth(index)
@@ -140,6 +141,7 @@ fn on_text(commands: &[Command], wanted: ColorToken) -> (Point, String) {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .unwrap()
@@ -156,6 +158,7 @@ fn lowest_text(commands: &[Command]) -> Point {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .max_by(|a, b| a.y.total_cmp(&b.y))
@@ -178,6 +181,7 @@ fn divider_y(commands: &[Command]) -> (f32, f32) {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .unwrap()
@@ -290,6 +294,7 @@ fn each_legend_line_names_its_series() {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect::<Vec<_>>();

@@ -19,7 +19,8 @@ fn paints(commands: &[Command]) -> Vec<Paint> {
         .filter_map(|command| match command {
             Command::FillRects { color, .. }
             | Command::FillTriangles { color, .. }
-            | Command::Text { color, .. } => Some(*color),
+            | Command::Text { color, .. }
+            | Command::Shadow { color, .. } => Some(*color),
             Command::Segments { stroke, .. }
             | Command::Polyline { stroke, .. }
             | Command::StrokeRects { stroke, .. } => Some(stroke.color),

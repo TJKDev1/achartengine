@@ -19,7 +19,7 @@ use achart_core::Settings;
 use achart_draw::semantic::Node as SemanticNode;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
+use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke, shadow};
 use achart_ui::{Area, Cursor, Key, Roles, TextArea, Ui};
 
 use crate::form::FormState;
@@ -122,7 +122,8 @@ impl core::fmt::Debug for DrawContext<'_> {
 pub struct PaletteFrame {
     /// Clamped palette box rectangle in window pixels.
     pub rect: Rect,
-    /// Draw commands in window pixels: the surface, the border and the clipped widgets.
+    /// Draw commands in window pixels: the shadow, the surface, the border and the clipped
+    /// widgets.
     ///
     /// Commands sit on surface step 1 (`color.surface-1`, matching `achart-draw`'s palette
     /// contrast checks), so hosts must resolve [`Paint::Token`]s at step 1 (for example via
@@ -657,15 +658,6 @@ pub fn palette_rect(placement: Placement, box_width: f32, box_height: f32, margi
     }
 }
 
-/// Unit-circle `(cos, sin)` samples across a 90-degree corner in four 22.5-degree steps.
-const QUARTER_ARC: [(f32, f32); 5] = [
-    (1.0, 0.0),
-    (0.923_879_5, 0.382_683_43),
-    (0.707_106_77, 0.707_106_77),
-    (0.382_683_43, 0.923_879_5),
-    (0.0, 1.0),
-];
-
 fn make_ui(style: PaletteStyle) -> Ui {
     let mut ui = Ui::new();
     ui.set_semantic_tree(true);
@@ -682,6 +674,7 @@ fn assemble_frame(
 ) -> PaletteFrame {
     let [surface_cmd, border_cmd] = box_commands(style, rect, radius);
     let commands = vec![
+        box_shadow(rect, radius),
         surface_cmd,
         border_cmd,
         Command::Clip {
@@ -726,6 +719,24 @@ fn assemble_frame(
     }
 }
 
+/// The shadow the box casts on the window under it, in the theme's `color.shadow`, as the
+/// mock's raised card (#677). Its corners are the box's: `radius` cut to half the box's
+/// shorter side, or square when it isn't a length above 0.
+fn box_shadow(rect: Rect, radius: f32) -> Command {
+    let corner = if radius.is_finite() {
+        radius.min(rect.width.min(rect.height) / 2.0).max(0.0)
+    } else {
+        0.0
+    };
+    Command::Shadow {
+        rect,
+        radius: Length::Pixels(corner),
+        color: Paint::Token(ColorToken::Shadow),
+        offset: Length::Token(LengthToken::ShadowOffset),
+        blur: Length::Token(LengthToken::ShadowBlur),
+    }
+}
+
 fn box_commands(style: PaletteStyle, rect: Rect, radius: f32) -> [Command; 2] {
     let stroke = Stroke {
         color: Paint::Token(style.border),
@@ -750,18 +761,9 @@ fn box_commands(style: PaletteStyle, rect: Rect, radius: f32) -> [Command; 2] {
             },
         ];
     }
-    let clamped = radius.min(max_radius);
-    let perimeter = rounded_rect_perimeter(rect, clamped);
+    let perimeter = shadow::rounded_outline(rect, radius.min(max_radius));
     let center = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-    let mut triangles = Vec::with_capacity(perimeter.len());
-    for pair in perimeter.windows(2) {
-        if let [a, b] = pair {
-            triangles.push([center, *a, *b]);
-        }
-    }
-    if let (Some(&last), Some(&first)) = (perimeter.last(), perimeter.first()) {
-        triangles.push([center, last, first]);
-    }
+    let triangles = shadow::fan(center, &perimeter);
     let mut outline = perimeter;
     if let Some(&first) = outline.first() {
         outline.push(first);
@@ -776,53 +778,6 @@ fn box_commands(style: PaletteStyle, rect: Rect, radius: f32) -> [Command; 2] {
             points: outline,
         },
     ]
-}
-
-fn rounded_rect_perimeter(rect: Rect, radius: f32) -> Vec<Point> {
-    struct Corner {
-        center: (f32, f32),
-        start: (f32, f32),
-        end: (f32, f32),
-    }
-
-    let (left, top) = (rect.x, rect.y);
-    let (right, bottom) = (rect.x + rect.width, rect.y + rect.height);
-    let corners = [
-        // Top-left: left edge up to top edge.
-        Corner {
-            center: (left + radius, top + radius),
-            start: (-radius, 0.0),
-            end: (0.0, -radius),
-        },
-        // Top-right: top edge across to right edge.
-        Corner {
-            center: (right - radius, top + radius),
-            start: (0.0, -radius),
-            end: (radius, 0.0),
-        },
-        // Bottom-right: right edge down to bottom edge.
-        Corner {
-            center: (right - radius, bottom - radius),
-            start: (radius, 0.0),
-            end: (0.0, radius),
-        },
-        // Bottom-left: bottom edge across to left edge.
-        Corner {
-            center: (left + radius, bottom - radius),
-            start: (0.0, radius),
-            end: (-radius, 0.0),
-        },
-    ];
-    let mut points = Vec::with_capacity(corners.len() * QUARTER_ARC.len());
-    for corner in corners {
-        for (cos, sin) in QUARTER_ARC {
-            points.push(Point::new(
-                corner.center.0 + corner.start.0 * cos + corner.end.0 * sin,
-                corner.center.1 + corner.start.1 * cos + corner.end.1 * sin,
-            ));
-        }
-    }
-    points
 }
 
 fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {

@@ -9,8 +9,9 @@ use crate::theme::{
 };
 use crate::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
-/// One command of each kind, in `color`, with `stroke`, and text of `size` and `weight`, the
-/// clip holding a fill in `color`.
+/// One command of each kind, in `color`, with `stroke`, text of `size` and `weight`, and a shadow
+/// whose lengths are all `size`, the clip holding a fill in `color`.
+#[expect(clippy::too_many_lines, reason = "one command of each kind")]
 fn every_command(color: Paint, stroke: Stroke, size: Length, weight: Weight) -> Vec<Command> {
     let origin = Point::new(0.0, 0.0);
     vec![
@@ -51,6 +52,18 @@ fn every_command(color: Paint, stroke: Stroke, size: Length, weight: Weight) -> 
             color,
             font: Font::Token(FontToken::Mono),
             weight,
+        },
+        Command::Shadow {
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            radius: size,
+            color,
+            offset: size,
+            blur: size,
         },
         Command::Clip {
             offset: origin,

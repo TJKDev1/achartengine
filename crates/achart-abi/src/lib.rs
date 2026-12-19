@@ -178,6 +178,7 @@
 //! | Text command | `[4, origin: point, content: str, size: length, color: paint, font, weight]` |
 //! | Clip command | `[5, offset: point, rect, [command, ...]]`, at most [`MAX_CLIP_DEPTH`] clips deep |
 //! | Stroke rects command | `[6, stroke, [rect, ...]]` |
+//! | Shadow command | `[7, rect, radius: length, color: paint, offset: length, blur: length]`, at most [`MAX_SHADOWS`] in a list |
 //! | Disc shape | `[0, center: point, radius: f32]` |
 //! | Segment shape | `[1, [point, point]]` |
 //! | Rect shape | `[2, rect]` |
@@ -301,7 +302,7 @@ pub use message::{
 pub use services::Services;
 pub use settings::{Setting, SettingError, Settings, SettingsCodec};
 pub use settings_schema::{InvalidSettings, SettingsSchema};
-pub use tool::MAX_CLIP_DEPTH;
+pub use tool::{MAX_CLIP_DEPTH, MAX_SHADOWS};
 
 use achart_core::DatasetError;
 use core::fmt;

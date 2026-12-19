@@ -792,15 +792,15 @@ fn draws_with_the_themes_values_on_the_surface_steps() {
         commands
             .iter()
             .map(|command| match command {
-                Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
-                    usize::from(matches!(color, Paint::Token(_)))
-                }
+                Command::FillRects { color, .. }
+                | Command::FillTriangles { color, .. }
+                | Command::Text { color, .. }
+                | Command::Shadow { color, .. } => usize::from(matches!(color, Paint::Token(_))),
                 Command::Segments { stroke, .. }
                 | Command::Polyline { stroke, .. }
                 | Command::StrokeRects { stroke, .. } => {
                     usize::from(matches!(stroke.color, Paint::Token(_)))
                 }
-                Command::Text { color, .. } => usize::from(matches!(color, Paint::Token(_))),
                 Command::Clip { commands, .. } => tokens(commands),
             })
             .sum()
@@ -809,7 +809,7 @@ fn draws_with_the_themes_values_on_the_surface_steps() {
     let mut layer = opened(&fixture, None);
     let frame = with_context(&fixture, |context| layer.draw(WINDOW, SIZE, context)).unwrap();
     assert_eq!(tokens(&frame.commands), 0, "every colour is resolved");
-    let Some(Command::FillTriangles { color, .. }) = frame.commands.first() else {
+    let Some(Command::FillTriangles { color, .. }) = frame.commands.get(1) else {
         panic!("the box is a filled rounded rectangle");
     };
     let surface = fixture.theme.paint(
