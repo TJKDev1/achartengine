@@ -975,7 +975,10 @@ impl Palette {
                     self.state.level = PaletteLevel::Ask(session);
                     self.ui.set_focus(Some(FOLLOWUP_FIELD));
                 } else {
+                    // The form's tree has no query field, so drawing it dropped the field's
+                    // caret; it goes back to the query's end, where → found it.
                     self.ui.set_focus(Some(QUERY_FIELD));
+                    self.ui.set_caret(QUERY_FIELD, self.state.query.len());
                 }
             }
             PaletteLevel::Ask(_) | PaletteLevel::Symbol { .. } => {

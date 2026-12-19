@@ -45,7 +45,7 @@ pub fn symbol_level_rows(
             level_row(
                 &format!("tf:{name}"),
                 name,
-                (RowKind::Symbol, RowIcon::Symbol),
+                (RowKind::Symbol, RowIcon::Symbol, RowGroup::Symbols),
                 PaletteAction::OpenCatalogEntry {
                     plugin: entry.plugin_id.clone(),
                     entry_id: entry.entry.id.clone(),
@@ -103,7 +103,7 @@ fn symbol_command_row(
     let mut row = level_row(
         &format!("cmd:{id}"),
         command.title.clone(),
-        (RowKind::Command, RowIcon::Command),
+        (RowKind::Command, RowIcon::Command, RowGroup::Commands),
         PaletteAction::RunAppCommand {
             command: command.id.clone(),
             arguments,
@@ -114,12 +114,12 @@ fn symbol_command_row(
     Some(row)
 }
 
-/// One of the level's rows. Every row of the level sits in the Symbols group: the level shows
-/// one list, headed with the group's name.
+/// One of the level's rows: a timeframe in the Symbols group, which the level heads
+/// "Timeframes", or a command in the Commands group, headed "Actions".
 fn level_row(
     part: &str,
     title: String,
-    (kind, icon): (RowKind, RowIcon),
+    (kind, icon, group): (RowKind, RowIcon, RowGroup),
     action: PaletteAction,
 ) -> PaletteRow {
     PaletteRow {
@@ -127,7 +127,7 @@ fn level_row(
         kind,
         icon,
         origin: RowOrigin::App,
-        group: RowGroup::Symbols,
+        group,
         title,
         hint: String::new(),
         shortcut: None,
@@ -136,6 +136,8 @@ fn level_row(
         sensitive: false,
         can_be_default: true,
         value: None,
+        // No alias found these rows: the level lists them whatever was typed.
+        why: None,
         action,
     }
 }

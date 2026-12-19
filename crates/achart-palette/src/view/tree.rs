@@ -558,18 +558,22 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
             ],
         });
     }
-    grouped_scroll_area(palette, selected, height)
+    grouped_scroll_area(palette, selected, height, &|group| {
+        group.heading(palette.show_plugin_ids)
+    })
 }
 
-fn grouped_scroll_area(
-    palette: &PaletteState,
+/// The groups of rows in a scroll area, each under the heading `heading` gives its group.
+fn grouped_scroll_area<'a>(
+    palette: &'a PaletteState,
     selected: Option<usize>,
     height: f32,
-) -> Widget<'_, UiMessage> {
+    heading: &dyn Fn(&RowGroup) -> String,
+) -> Widget<'a, UiMessage> {
     let mut items = Vec::new();
     for (group_index, group) in palette.groups.iter().enumerate() {
         let start = group.start;
-        let heading = group.group.heading(palette.show_plugin_ids);
+        let heading = heading(&group.group);
         let list_label = format!("{heading} results");
         let local_selected = group.local_selected(selected);
         // A line sets the fixed tail (providers, Ask, trust) apart from the main groups.
@@ -663,6 +667,23 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     let escape = escape_step(&palette.query, palette.scope);
     keys.push(Widget::key_hint(["Esc"], escape.label()));
     footer_row(keys)
+}
+
+/// A symbol's level heads its timeframes "Timeframes" and the app's commands "Actions".
+fn level_heading(group: &RowGroup) -> String {
+    String::from(match group {
+        RowGroup::Symbols => "Timeframes",
+        RowGroup::Commands => "Actions",
+        RowGroup::BestMatch
+        | RowGroup::Recent
+        | RowGroup::Add
+        | RowGroup::Settings
+        | RowGroup::Workspaces
+        | RowGroup::Provider { .. }
+        | RowGroup::Ask
+        | RowGroup::Trust
+        | RowGroup::Scopes => "",
+    })
 }
 
 /// A footer's key hints in a row.
@@ -793,7 +814,12 @@ fn symbol_tree<'a>(
         children: vec![
             head,
             Widget::Divider,
-            results_area(palette, list_room(height)),
+            grouped_scroll_area(
+                palette,
+                palette.selected_index(),
+                list_room(height),
+                &level_heading,
+            ),
             Widget::Divider,
             footer_row(keys),
         ],

@@ -433,3 +433,76 @@ fn enter_on_back_goes_up_and_page_down_moves_to_the_last_row() {
         "Page Down moves to the last row"
     );
 }
+
+#[test]
+fn the_level_heads_its_timeframes_and_actions() {
+    let entries = vec![entry()];
+    let commands = vec![alert()];
+    let symbol_commands = vec![String::from("app.alert")];
+    let sources = Sources {
+        catalog_entries: &entries,
+        app_commands: &commands,
+        symbol_commands: &symbol_commands,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let (mut palette, _) = drilled(&ctx, &draw);
+    let frame = palette.draw(placement(), &draw);
+    let mut texts = Vec::new();
+    let mut stack: Vec<&achart_draw::semantic::Node> = frame.semantic.iter().collect();
+    while let Some(node) = stack.pop() {
+        if node.role == achart_draw::semantic::Role::Text {
+            texts.push(node.name.clone());
+        }
+        if node.role != achart_draw::semantic::Role::List {
+            stack.extend(node.children.iter().rev());
+        }
+    }
+    let headings: Vec<&str> = texts
+        .iter()
+        .map(String::as_str)
+        .filter(|text| ["Timeframes", "Actions", "Symbols", "Commands"].contains(text))
+        .collect();
+    assert_eq!(headings, ["Timeframes", "Actions"], "{texts:?}");
+}
+
+#[test]
+fn going_back_up_from_a_form_puts_the_caret_at_the_querys_end() {
+    let adds = vec![crate::test_support::add_plugin(
+        "achart.rsi",
+        "RSI",
+        vec![],
+        achart_abi::palette::PanePlace::New,
+    )];
+    let sources = Sources {
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Add), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "rsi", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert!(
+        matches!(palette.level(), PaletteLevel::Form { .. }),
+        "→ opens the form"
+    );
+    // Drawing the form, which has no query field, drops the field's caret.
+    drop(palette.draw(placement(), &draw));
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert_eq!(palette.level(), &PaletteLevel::Search);
+    drop(palette.draw(placement(), &draw));
+    assert_eq!(
+        palette.ui.caret(crate::view::QUERY_FIELD),
+        Some("rsi".len()),
+        "the caret is back at the end"
+    );
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert!(
+        matches!(palette.level(), PaletteLevel::Form { .. }),
+        "so → opens the form again"
+    );
+}
