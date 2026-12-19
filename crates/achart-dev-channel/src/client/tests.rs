@@ -7,6 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,9 +15,13 @@ use super::*;
 use crate::message::ErrorKind;
 
 /// How long the fake host waits for a line. A client that sends no line, or one without its
-/// `\n`, fails the test after this instead of hanging it, since the client has no timeout of
-/// its own yet (#609). The client's socket in tests times out after 2 s as well.
+/// `\n`, fails the test after this instead of hanging it. The host then closes the connection,
+/// so a client that sees [`ClientError::Timeout`] rather than [`ClientError::Closed`] gave up
+/// first.
 const HOST_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The client's timeout in the tests of timeouts, well under [`HOST_READ_TIMEOUT`].
+const SHORT: Duration = Duration::from_millis(200);
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -137,6 +142,10 @@ fn says_hello_and_gets_answers_in_order() {
         Ok(Json::Str("graph.nodes".to_owned())),
         "second answer"
     );
+    // A timeout too large for a deadline waits without one.
+    client.set_timeout(Duration::MAX);
+    let third = client.request("app.info", None).unwrap();
+    assert_eq!(third, Ok(Json::Str("app.info".to_owned())), "third answer");
     drop(client);
 
     let lines = host.lines();
@@ -145,7 +154,7 @@ fn says_hello_and_gets_answers_in_order() {
     assert_eq!(hello.token, TOKEN, "the hello carries the token");
     assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
     assert_eq!(hello.client, "achart-dev test", "the client's name");
-    let requests: Vec<_> = lines[1..]
+    let requests: Vec<_> = lines[1..3]
         .iter()
         .map(|line| Request::from_line(line).unwrap())
         .collect();
@@ -171,7 +180,12 @@ fn says_hello_and_gets_answers_in_order() {
 fn a_host_of_another_user_never_gets_the_token() {
     let host = FakeHost::start("other-user", host_answer);
     let someone_else = platform::current_user().unwrap().wrapping_add(1);
-    let result = Client::connect_as(&host.discovery(), "test", &someone_else);
+    let result = Client::connect_as(
+        &host.discovery(),
+        "test",
+        &someone_else,
+        Client::HELLO_TIMEOUT,
+    );
     assert!(
         matches!(result, Err(ClientError::NotSameUser)),
         "refused: {result:?}"
@@ -367,6 +381,135 @@ fn the_socket_peer_is_this_process_user() {
     assert_eq!(peer, owner, "the peer's user");
 }
 
+#[test]
+fn a_host_that_never_answers_the_hello_times_out() {
+    let host = FakeHost::start("silent-hello", |_| Some(String::new()));
+    let own_user = platform::current_user().unwrap();
+    let result = Client::connect_as(&host.discovery(), "test", &own_user, SHORT);
+    assert!(
+        matches!(result, Err(ClientError::Timeout)),
+        "timed out: {result:?}"
+    );
+    drop(result);
+    assert_eq!(host.lines().len(), 1, "the host read the hello");
+}
+
+#[test]
+fn a_late_answer_is_never_read_as_the_next_one() {
+    let (late, answer_now) = mpsc::channel::<()>();
+    let host = FakeHost::start("late", move |line| {
+        if Hello::from_line(line).is_err() {
+            // Answers once the client has given up on this request.
+            answer_now.recv().unwrap();
+        }
+        host_answer(line)
+    });
+    let mut client = Client::connect(&host.discovery(), "test").unwrap();
+    client.set_timeout(SHORT);
+    let first = client.request("app.info", None);
+    assert!(
+        matches!(first, Err(ClientError::Timeout)),
+        "timed out: {first:?}"
+    );
+    late.send(()).unwrap();
+    let second = client.request("graph.nodes", None);
+    assert!(
+        matches!(second, Err(ClientError::Unusable)),
+        "the connection is closed: {second:?}"
+    );
+    drop(client);
+    let lines = host.lines();
+    assert_eq!(lines.len(), 2, "the hello and the first request alone");
+}
+
+/// A host that serves one connection with `serve`, which gets the connection and the hello's
+/// line, already answered.
+fn hello_then(
+    case: &str,
+    serve: impl FnOnce(UnixStream, BufReader<UnixStream>) + Send + 'static,
+) -> (Discovery, JoinHandle<()>) {
+    let path = std::env::temp_dir().join(format!(
+        "achart-dev-channel-{}-{case}.sock",
+        std::process::id()
+    ));
+    drop(std::fs::remove_file(&path));
+    let listener = UnixListener::bind(&path).unwrap();
+    let discovery = discovery_at(path.to_str().unwrap());
+    let thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        drop(std::fs::remove_file(&path));
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        let hello = read_line(&mut reader, MAX_REQUEST_LINE).unwrap().unwrap();
+        writer
+            .write_all(host_answer(&hello).unwrap().as_bytes())
+            .unwrap();
+        serve(writer, reader);
+    });
+    (discovery, thread)
+}
+
+#[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the host waits between bytes to answer slowly"
+)]
+fn a_timeout_counts_the_whole_answer_not_each_read() {
+    let (discovery, host) = hello_then("trickle", |mut writer, mut reader| {
+        let request = read_line(&mut reader, MAX_REQUEST_LINE).unwrap().unwrap();
+        // Each byte comes well within the client's timeout, and the whole line well after it.
+        for byte in host_answer(&request).unwrap().bytes() {
+            thread::sleep(SHORT / 4);
+            if writer.write_all(&[byte]).is_err() {
+                break;
+            }
+        }
+    });
+    let mut client = Client::connect(&discovery, "test").unwrap();
+    client.set_timeout(SHORT);
+    let result = client.request("app.info", None);
+    assert!(
+        matches!(result, Err(ClientError::Timeout)),
+        "timed out: {result:?}"
+    );
+    drop(client);
+    host.join().unwrap();
+}
+
+#[test]
+fn a_zero_timeout_gives_up_before_writing() {
+    let host = FakeHost::start("zero", host_answer);
+    let mut client = Client::connect(&host.discovery(), "test").unwrap();
+    client.set_timeout(Duration::ZERO);
+    let result = client.request("app.info", None);
+    assert!(
+        matches!(result, Err(ClientError::Timeout)),
+        "timed out: {result:?}"
+    );
+    drop(client);
+    assert_eq!(host.lines().len(), 1, "the host read the hello alone");
+}
+
+#[test]
+fn a_request_the_host_never_reads_times_out() {
+    let (done, wait_for_done) = mpsc::channel::<()>();
+    let (discovery, host) = hello_then("unread", move |_, _| {
+        // Reads nothing more until the test is done, so a long request fills the socket.
+        wait_for_done.recv().unwrap();
+    });
+    let mut client = Client::connect(&discovery, "test").unwrap();
+    client.set_timeout(SHORT);
+    // Far more than a socket's buffer holds.
+    let big = Json::Str("x".repeat(MAX_REQUEST_LINE / 2));
+    let result = client.request("app.info", Some(big));
+    assert!(
+        matches!(result, Err(ClientError::Timeout)),
+        "timed out: {result:?}"
+    );
+    done.send(()).unwrap();
+    host.join().unwrap();
+}
+
 /// Checks each error's message starts with the text given, and whether it has a source.
 fn check_errors(cases: Vec<(ClientError, &str, bool)>) {
     for (error, message, has_source) in cases {
@@ -448,6 +591,12 @@ fn answer_errors_say_what_failed_and_keep_their_cause() {
         (
             ClientError::WrongId { sent: 2, got: 3 },
             "the answer to request 2 has id 3",
+            false,
+        ),
+        (ClientError::Timeout, "the app didn't answer in time", false),
+        (
+            ClientError::Unusable,
+            "an earlier request failed, so the connection is closed",
             false,
         ),
         (

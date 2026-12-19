@@ -1,5 +1,6 @@
 //! The pipe and user check against a pipe this test process serves.
 
+use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
@@ -125,4 +126,58 @@ fn only_local_pipes_are_opened() {
         ),
         "a pipe nobody serves"
     );
+}
+
+/// Well under how long a test may take, and long enough that a read the server answers at once
+/// never runs out.
+const SHORT: Duration = Duration::from_millis(200);
+
+#[test]
+fn a_read_reads_what_the_server_wrote_and_then_the_end() {
+    let name = pipe_name("read");
+    let mut server = File::from(serve_pipe(&name));
+    let mut stream = open(&name).unwrap();
+    server.write_all(b"hi\n").unwrap();
+    let mut buf = [0; 16];
+    let read_bytes = read(&mut stream, &mut buf, SHORT).unwrap();
+    assert_eq!(
+        buf.get(..read_bytes),
+        Some(&b"hi\n"[..]),
+        "what the server wrote"
+    );
+    drop(server);
+    assert_eq!(
+        read(&mut stream, &mut buf, SHORT).unwrap(),
+        0,
+        "a closed server is the end of the stream"
+    );
+}
+
+#[test]
+fn a_read_of_a_silent_server_times_out() {
+    let name = pipe_name("silent");
+    let _server = serve_pipe(&name);
+    let mut stream = open(&name).unwrap();
+    let mut buf = [0; 16];
+    let error = read(&mut stream, &mut buf, SHORT).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+}
+
+#[test]
+fn a_write_the_server_never_reads_times_out() {
+    let name = pipe_name("unread");
+    let _server = serve_pipe(&name);
+    let mut stream = open(&name).unwrap();
+    // Far more than the pipe's 4 KiB buffer.
+    let error = write(&mut stream, &vec![b'x'; 1 << 20], SHORT).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+}
+
+#[test]
+fn waits_round_up_to_whole_milliseconds_and_never_forever() {
+    assert_eq!(millis(Duration::ZERO), 0, "zero");
+    assert_eq!(millis(Duration::from_nanos(1)), 1, "a nanosecond");
+    assert_eq!(millis(Duration::from_micros(1500)), 2, "1.5 ms");
+    assert_eq!(millis(Duration::from_secs(3)), 3000, "3 s");
+    assert_eq!(millis(Duration::MAX), INFINITE - 1, "the longest wait");
 }
