@@ -24,4 +24,7 @@ pub use manager::{
     BundledRow, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PluginManager, RowState,
 };
 pub use mark::{TrustMark, TrustMarkError};
-pub use prompt::{Choice, Decision, PermissionPrompt, PromptItem, PromptStage, Purpose};
+pub use prompt::{
+    Choice, DEVELOPER_TOOL_CLICK_DELAY, Decision, PermissionPrompt, PromptItem, PromptStage,
+    Purpose, Requester, ToolName,
+};

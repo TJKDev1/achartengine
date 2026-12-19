@@ -22,6 +22,8 @@ use crate::grants_file::Approval;
 use crate::install::fixtures::{FEED_1, FEED_2, HOOK, PLAIN, TRADER, encoded, plugin};
 use crate::install::{InstalledPlugin, Replaces};
 
+mod developer;
+
 fn strs(items: &[&str]) -> Vec<String> {
     items.iter().map(|&item| item.into()).collect()
 }

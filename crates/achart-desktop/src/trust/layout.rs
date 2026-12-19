@@ -156,6 +156,8 @@ pub(crate) struct Panel<'t> {
     rows: Vec<Row>,
     /// Where the next row starts below the body's top, as if it didn't scroll.
     next: f32,
+    /// Whether toggles and buttons take clicks. Disabled ones are drawn faint and can't be hit.
+    enabled: bool,
 }
 
 impl<'t> Panel<'t> {
@@ -187,7 +189,14 @@ impl<'t> Panel<'t> {
             header: None,
             rows: Vec::new(),
             next: 0.0,
+            enabled: true,
         }
+    }
+
+    /// Draws the toggles and buttons added after this as disabled, and leaves them out of the
+    /// screen's controls.
+    pub(crate) fn disable_controls(&mut self) {
+        self.enabled = false;
     }
 
     /// A heading.
@@ -234,7 +243,7 @@ impl<'t> Panel<'t> {
             label: label.to_owned().into(),
             checked: on,
             look: CheckLook::Box,
-            on_toggle: Some(Handler::new(move |_| id)),
+            on_toggle: self.enabled.then(|| Handler::new(move |_| id)),
         });
         let tree = row(
             Gap::Medium,
@@ -249,7 +258,7 @@ impl<'t> Panel<'t> {
 
     /// A row of `buttons` in the column, from its left edge.
     pub(crate) fn buttons(&mut self, buttons: &[ButtonSpec<'_>]) {
-        let (tree, ids) = button_row(buttons);
+        let (tree, ids) = button_row(buttons, self.enabled);
         self.row_with(&tree, 0.0, &ids);
     }
 
@@ -480,7 +489,7 @@ impl<'t> Panel<'t> {
     /// height leaves room for the note whether or not it shows, so scrolling doesn't move the
     /// column's bottom.
     fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
-        let (tree, ids) = button_row(buttons);
+        let (tree, ids) = button_row(buttons, self.enabled);
         let mut laid = self.lay(&tree, self.width, &ids);
         let width = laid
             .controls
@@ -563,7 +572,8 @@ impl<'t> Panel<'t> {
             visit(node, &mut |node| {
                 let right = node.rect.x + node.rect.width - ring;
                 overflows |= right > width + SLACK;
-                let id = matches!(node.role, Role::Button | Role::Checkbox)
+                let id = (matches!(node.role, Role::Button | Role::Checkbox)
+                    && !node.states.disabled)
                     .then(|| (1..).zip(ids).find(|&(n, _)| key_of(n).0 == node.id))
                     .flatten();
                 if let Some((_, &id)) = id {
@@ -630,8 +640,9 @@ fn note_tree() -> Tree {
     Widget::styled(MORE_BELOW, TextStyle::Muted)
 }
 
-/// `buttons` side by side from the left, and their ids in the order of their keys.
-fn button_row(buttons: &[ButtonSpec<'_>]) -> (Tree, Vec<ControlId>) {
+/// `buttons` side by side from the left, disabled unless `enabled`, and their ids in the order
+/// of their keys.
+fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId>) {
     let mut children = Vec::with_capacity(buttons.len());
     let mut ids = Vec::with_capacity(buttons.len());
     for (n, &(id, label, kind)) in (1..).zip(buttons) {
@@ -642,7 +653,7 @@ fn button_row(buttons: &[ButtonSpec<'_>]) -> (Tree, Vec<ControlId>) {
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
             },
-            on_press: Some(id),
+            on_press: enabled.then_some(id),
         }));
         ids.push(id);
     }

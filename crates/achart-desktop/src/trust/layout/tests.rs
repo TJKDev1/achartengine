@@ -590,7 +590,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
 
     // A window whose column is as wide as the Close button.
     let mut probe = Panel::new(&theme, measure(), size(600, 400), 0.0, None);
-    let button = probe.lay(&super::button_row(&close).0, 600.0, &[ControlId(1)]);
+    let button = probe.lay(&super::button_row(&close, true).0, 600.0, &[ControlId(1)]);
     let width = button.controls.first().map_or(0.0, |(_, rect)| rect.width);
     let margins = 4.0 * theme.length(LengthToken::LargeSpace);
     let fitting = |extra: f32| {
@@ -618,7 +618,7 @@ fn a_row_or_buttons_exactly_as_large_as_the_column_fit() {
 fn a_control_overflows_only_past_the_slack() {
     let theme = Theme::default();
     let close = [(ControlId(1), "Close", ButtonKind::Primary)];
-    let tree = super::button_row(&close).0;
+    let tree = super::button_row(&close, true).0;
     let mut panel = Panel::new(&theme, &Halves, size(600, 400), 0.0, None);
     // The fake measurer gives whole pixels, so the button's right edge is exact.
     let wide = panel.lay(&tree, 600.0, &[ControlId(1)]);
