@@ -377,3 +377,29 @@ fn a_switch_centres_its_mark_and_label_in_the_control_height() {
         "the baseline in the middle line"
     );
 }
+
+#[test]
+fn an_icon_side_that_is_not_finite_or_not_positive_falls_back_to_a_line() {
+    let width_with_icon_side = |side: f32| {
+        let mut panel = fixed(|| {
+            Widget::Button(Button {
+                key: Key(1),
+                label: "Add".into(),
+                icon: ButtonIcon::Before(Icon::PLUS),
+                kind: ButtonKind::Secondary,
+                on_press: Some(Message::Pressed(1)),
+            })
+        });
+        panel.lengths.set_length(LengthToken::IconSize, side);
+        let tree = panel.tree();
+        nodes(&tree).first().map(|node| node.rect.width)
+    };
+    // 8 padding, the icon, a 4-pixel gap, "Add" 18 wide and 8 padding: 38 and the icon.
+    assert_eq!(width_with_icon_side(1.0), Some(39.0), "just over 0 is used");
+    assert_eq!(width_with_icon_side(0.0), Some(50.0), "0 gives a line, 12");
+    assert_eq!(
+        width_with_icon_side(f32::INFINITY),
+        Some(50.0),
+        "positive but not finite gives a line"
+    );
+}
