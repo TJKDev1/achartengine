@@ -5,8 +5,8 @@ use std::time::Duration;
 use achart_host::read_manifest;
 
 use crate::DesktopError;
-use crate::host::Host;
 use crate::host::tests::{host, no_settings, wasm};
+use crate::host::{Host, PluginLoaded};
 use crate::tests::empty_folder;
 
 /// A cold compile of a test plugin takes a few seconds on a busy machine; this is far above it.
@@ -26,6 +26,18 @@ fn wait_for_wake(rings: &Receiver<()>) {
     rings
         .recv_timeout(COMPILE_WAIT)
         .expect("the worker woke the loop");
+}
+
+/// Finishes loads each time a worker wakes the loop, as the event loop does, until `loads`
+/// have finished. A worker rings after it sends its module, so a ring can arrive after the
+/// test already took that module, and a wake may bring nothing new.
+fn finish_after_wakes(host: &mut Host, rings: &Receiver<()>, loads: usize) -> Vec<PluginLoaded> {
+    let mut finished = Vec::new();
+    while finished.len() < loads {
+        wait_for_wake(rings);
+        finished.extend(host.finish_loads());
+    }
+    finished
 }
 
 /// Waits until the module of every load begun so far has arrived. A cancelled load's worker
@@ -195,8 +207,10 @@ fn a_module_that_arrived_before_the_loop_set_its_wake_doesnt_stop_later_wakes() 
     host.unload_plugin(&id).unwrap();
     host.begin_load(wasm, Vec::new()).unwrap();
 
-    wait_for_wake(&rings);
-    assert_eq!(host.finish_loads().len(), 1);
+    // The first worker's ring may still arrive after the wake was set. If the finish above
+    // left the wake pending, the second worker's ring would wake nothing and this would time
+    // out.
+    assert_eq!(finish_after_wakes(&mut host, &rings, 1).len(), 1);
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
