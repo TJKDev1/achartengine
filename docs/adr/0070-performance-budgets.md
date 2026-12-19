@@ -15,7 +15,8 @@
 ## Context
 
 The engine has two kinds of performance limit so far. Sizes are budgeted and checked:
-`scripts/check-wasm-size.sh` fails CI when the SMA plugin grows past 82,000 bytes gzipped, and
+`scripts/check-wasm-size.sh` fails CI when the SMA plugin grows past 82,000 bytes gzipped, or
+the watchlist panel, which also links `achart-ui`, past 206,000 (#699), and
 [ADR 0068](0068-lite-web-build.md) gives the lite web build's `.wasm` and JS budgets of their own,
 which `scripts/check-web-size.sh` will check. Times are budgeted in two places and checked in
 neither: ADR 0068 moves the crosshair to a second canvas if a move costs more than 4 ms, and
@@ -150,6 +151,7 @@ the rows in view stay the same; a zoom frame turns the wheel one notch in and th
 | Memory of each further plugin standard chart of 100,000 rows, on another symbol | 32 MB | #412 |
 | Memory a lite web page gains from one standard chart of 100,000 rows | 32 MB | #413 |
 | The SMA plugin's `.wasm`, gzipped (`check-wasm-size.sh`) | 82,000 bytes | CI's `wasm32` job |
+| The watchlist panel's `.wasm`, gzipped (`check-wasm-size.sh`, #699) | 206,000 bytes | CI's `wasm32` job |
 | The lite `.wasm` and lite JS, gzipped (ADR 0068) | 120,000 and 12,000 bytes | CI's `web` job |
 
 **Frames.** Most charts show a few hundred bars, so 1,000 rows in view is the common case. At 4 ms,

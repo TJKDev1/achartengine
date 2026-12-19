@@ -34,9 +34,12 @@ find_crate_dir() {
 }
 
 run_crate() {
-  local crate=$1 dir=$2
+  local crate=$1 dir=$2 features=()
+  # achart-ui keeps the palette's row grid behind `row-parts` so plugins don't link it (#699),
+  # and the host depends on that API, so its listing includes it.
+  if [ "$crate" = achart-ui ]; then features=(--all-features); fi
   # -s leaves out blanket impls (`impl<T> From<T> for T` etc.), which are noise.
-  cargo "+$toolchain" public-api --package "$crate" -s | tr -d '\r' >"${dir}public-api.txt"
+  cargo "+$toolchain" public-api --package "$crate" ${features[@]+"${features[@]}"} -s | tr -d '\r' >"${dir}public-api.txt"
   echo "public-api: $crate"
 }
 

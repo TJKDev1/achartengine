@@ -100,6 +100,8 @@ jobs:
           persist-credentials: false
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - run: cargo test --workspace --all-features --locked
+      # Again without features, as a plugin links it: the palette's row grid is off (#699).
+      - run: cargo test -p achart-ui --locked
 
   wasm32:
     needs: changes
