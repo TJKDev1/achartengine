@@ -164,6 +164,7 @@ fn build_provider_row(
     };
     Some(PaletteRow {
         value: None,
+        why: None,
         id: RowId::provider(&provider.plugin_id, &row.id),
         kind: RowKind::Provider,
         icon,
@@ -277,6 +278,7 @@ fn manual_search_row(provider: &SearchProvider, scope: Option<Scope>, body: &str
     let query = String::from(truncate_utf8(body, MAX_QUERY_BYTES));
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::provider_search(&provider.plugin_id),
         kind: RowKind::ProviderSearch,
         icon: RowIcon::Plugin,
@@ -308,6 +310,7 @@ fn provider_retry_row(provider: &SearchProvider, message: &str) -> PaletteRow {
     };
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::provider_status(&provider.plugin_id),
         kind: RowKind::ProviderProblem,
         icon: RowIcon::Warning,
@@ -360,6 +363,7 @@ fn append_ask_providers(body: &str, sources: &Sources<'_>, out: &mut Vec<Palette
         };
         out.push(PaletteRow {
             value: None,
+            why: None,
             id: RowId::ask(&provider.plugin_id),
             kind: RowKind::Ask,
             icon: RowIcon::Ask,
@@ -431,6 +435,7 @@ fn append_trust_rows(
         };
         out.push(PaletteRow {
             value: None,
+            why: None,
             id: RowId::trust(&notice.plugin_id),
             kind: RowKind::Trust,
             icon: RowIcon::Trust,

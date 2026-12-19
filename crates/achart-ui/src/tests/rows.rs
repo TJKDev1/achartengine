@@ -28,6 +28,7 @@ impl Rows for Commands {
             RowParts {
                 icon: Some(Icon::RUN),
                 hint: "below".into(),
+                why: "".into(),
                 end: vec![
                     RowEnd::Keys(vec!["⌥".into(), "2".into()]),
                     RowEnd::Selected("Shell".into()),
@@ -385,4 +386,89 @@ fn a_screen_reader_hears_a_key_hint_as_its_keys_and_label() {
         stack.extend(node.children.iter().rev());
     }
     assert_eq!(names, ["↵ Run", "⌘ ↵ Keep open", "Esc Close"]);
+}
+
+/// One row found by an alias: its why badge sits between its text and its end.
+struct Aliased(&'static str);
+
+impl Rows for Aliased {
+    fn len(&self) -> usize {
+        1
+    }
+
+    fn row(&self, _index: usize) -> Cow<'_, str> {
+        Cow::Borrowed("Layout: two charts")
+    }
+
+    fn parts(&self, _index: usize) -> RowParts<'_> {
+        RowParts {
+            icon: Some(Icon::RUN),
+            why: self.0.into(),
+            end: vec![RowEnd::Keys(vec!["⌥".into(), "2".into()])],
+            ..RowParts::default()
+        }
+    }
+}
+
+static SPLIT: Aliased = Aliased("split");
+static LONG: Aliased = Aliased("an alias far too long to fit in a badge");
+
+fn aliased(rows: &'static Aliased) -> Panel<&'static Aliased> {
+    Panel::new(
+        rows,
+        |rows: &&'static Aliased| Widget::list(Key(1), "Commands", *rows, None, Message::Selected),
+        |_, _| {},
+    )
+}
+
+#[test]
+fn a_why_badge_sits_before_the_end_and_a_screen_reader_hears_it() {
+    let commands = render(&aliased(&SPLIT).view().commands);
+    // The keys end the row at 292; the badge, "split" and a small space each side, ends a
+    // medium gap before them, and the text stops a medium gap before the badge.
+    let expected = "\
+clip 0,0 300x160 by 0,0
+  line TextMuted/ThinLineWidth 18.2,6.4 18.2,11.44 10.16,11.44
+  line TextMuted/ThinLineWidth 12.8,8.8 10.16,11.44 12.8,14.08
+  outline Divider/ThinLineWidth 262,4 13x12
+  text \"⌥\" 266,12.5 10px TextMuted/Text
+  outline Divider/ThinLineWidth 279,4 13x12
+  text \"2\" 283,12.5 10px TextMuted/Text
+  outline Divider/ThinLineWidth 221,4 33x12
+  clip 221,4 33x12 by 0,0
+    text \"split\" 225,12.5 10px TextMuted/Text
+  clip 28,0 185x20 by 0,0
+    text \"Layout: two charts\" 28,13 12px Text/Text
+  lines ListRule/ThinLineWidth 0,20-300,20
+";
+    assert_eq!(commands, expected);
+    let tree = aliased(&SPLIT).tree();
+    let values: Vec<alloc::string::String> = tree
+        .children
+        .iter()
+        .flat_map(|list| list.children.iter())
+        .filter(|node| node.role == Role::Row)
+        .map(|node| node.value.clone())
+        .collect();
+    assert_eq!(values, ["alias split, ⌥+2"]);
+}
+
+#[test]
+fn a_long_why_badge_yields_to_the_text_and_cuts_its_own() {
+    let commands = render(&aliased(&LONG).view().commands);
+    // The text has 28 to 254 before the end: the badge takes a third of it, 75.33, and its
+    // text is clipped to the badge, so the title keeps two thirds.
+    assert!(
+        commands
+            .contains("outline Divider/ThinLineWidth 178.67,4 75.33x12\n  clip 178.67,4 75.33x12")
+            && commands.contains("clip 28,0 142.67x20"),
+        "{commands}"
+    );
+    let mut narrow = aliased(&LONG);
+    narrow.area.width = 100.0;
+    let commands = render(&narrow.view().commands);
+    assert!(
+        !commands.contains("an alias") && commands.contains("Layout"),
+        "too little room for a badge a line wide: none: {commands}"
+    );
 }

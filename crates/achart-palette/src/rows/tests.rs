@@ -2192,3 +2192,104 @@ fn rows_of_series_settings_and_your_defaults_are_remembered_until_the_plugin_goe
         "removing the plugin forgets its defaults' rows"
     );
 }
+
+#[test]
+fn a_row_an_alias_found_says_so_unless_its_own_words_do() {
+    let layout = AppCommand {
+        command: Command::new("layout.two", "Layout: two charts")
+            .with_aliases(["split", "two up", "charts"]),
+        shortcut: None,
+        toggled_on: None,
+    };
+    let plain = app_cmd("grid", "Grid");
+    let commands = vec![layout, plain];
+    let adds = vec![AddPlugin {
+        aliases: vec![String::from("ma")],
+        ..add_plugin("p.sma", "Simple average", vec![], PanePlace::Price)
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let why = |query: &str, title: &str| {
+        build_rows(None, query, &ctx)
+            .rows
+            .into_iter()
+            .find(|row| row.title == title)
+            .and_then(|row| row.why)
+    };
+    assert_eq!(
+        why("split", "Layout: two charts"),
+        Some(String::from("split"))
+    );
+    assert_eq!(
+        why("ma", "Simple average"),
+        Some(String::from("ma")),
+        "an Add too"
+    );
+    assert_eq!(why("two", "Layout: two charts"), None, "the title says two");
+    assert_eq!(
+        why("chart", "Layout: two charts"),
+        None,
+        "the title holds the alias"
+    );
+    assert_eq!(
+        why("layout", "Layout: two charts"),
+        None,
+        "the title matched"
+    );
+    assert_eq!(why("grid", "Grid"), None, "no aliases");
+}
+
+#[test]
+fn the_why_badge_follows_values_keywords_and_whole_words() {
+    let remap = AppCommand {
+        command: Command::new("keys.remap", "Remap keys")
+            .with_aliases(["ma"])
+            .with_keywords(["panes"]),
+        shortcut: None,
+        toggled_on: None,
+    };
+    let commands = vec![remap];
+    let adds = vec![AddPlugin {
+        aliases: vec![String::from("sma")],
+        ..add_plugin("p.sma", "Simple average", vec![], PanePlace::Price)
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let why = |query: &str, title: &str| {
+        build_rows(None, query, &ctx)
+            .rows
+            .into_iter()
+            .find(|row| row.title == title)
+            .and_then(|row| row.why)
+    };
+    assert_eq!(
+        why("ma", "Remap keys"),
+        Some(String::from("ma")),
+        "\"ma\" inside remap is no word of the title"
+    );
+    let parsed = build_rows(None, "sma 21", &ctx)
+        .rows
+        .into_iter()
+        .find(|row| row.title.starts_with("Simple average"));
+    assert!(
+        parsed
+            .as_ref()
+            .is_some_and(|row| matches!(row.action, PaletteAction::AddPlugin { .. })),
+        "the value parsed: {parsed:?}"
+    );
+    assert_eq!(
+        parsed.and_then(|row| row.why),
+        Some(String::from("sma")),
+        "the alias before the value still says why"
+    );
+}

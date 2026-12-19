@@ -82,4 +82,4 @@ pub use widget::{
     Scroll, Stack, Swatch, Table, TableRows, Text, TextField, TextStyle, Widget,
 };
 #[cfg(feature = "row-parts")]
-pub use widget::{KeyHint, RowEnd, RowParts};
+pub use widget::{KeyHint, MAX_WHY_WIDTH, RowEnd, RowParts};
