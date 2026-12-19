@@ -226,6 +226,7 @@ pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
 pub fn achart_palette::history::RowId::ask(&str) -> Self
 pub fn achart_palette::history::RowId::catalog_entry(&str, &str) -> Self
+pub fn achart_palette::history::RowId::default_setting(&str, &str) -> Self
 pub fn achart_palette::history::RowId::intent(&str) -> Self
 pub fn achart_palette::history::RowId::is_storable(&self) -> bool
 pub fn achart_palette::history::RowId::node_setting(achart_core::graph::NodeId, &str) -> Self
@@ -235,6 +236,7 @@ pub fn achart_palette::history::RowId::plugin_command(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
+pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
 impl core::clone::Clone for achart_palette::history::RowId
@@ -1027,10 +1029,18 @@ pub achart_palette::rows::PaletteAction::SearchProviderOnce::scope: core::option
 pub achart_palette::rows::PaletteAction::SetAppSetting
 pub achart_palette::rows::PaletteAction::SetAppSetting::field: alloc::string::String
 pub achart_palette::rows::PaletteAction::SetAppSetting::value: achart_core::settings::Setting
+pub achart_palette::rows::PaletteAction::SetDefaultSetting
+pub achart_palette::rows::PaletteAction::SetDefaultSetting::field: alloc::string::String
+pub achart_palette::rows::PaletteAction::SetDefaultSetting::plugin: alloc::string::String
+pub achart_palette::rows::PaletteAction::SetDefaultSetting::value: achart_core::settings::Setting
 pub achart_palette::rows::PaletteAction::SetNodeSetting
 pub achart_palette::rows::PaletteAction::SetNodeSetting::field: alloc::string::String
 pub achart_palette::rows::PaletteAction::SetNodeSetting::node: achart_core::graph::NodeId
 pub achart_palette::rows::PaletteAction::SetNodeSetting::value: achart_core::settings::Setting
+pub achart_palette::rows::PaletteAction::SetSeriesSetting
+pub achart_palette::rows::PaletteAction::SetSeriesSetting::field: alloc::string::String
+pub achart_palette::rows::PaletteAction::SetSeriesSetting::series: achart_core::series::SeriesId
+pub achart_palette::rows::PaletteAction::SetSeriesSetting::value: achart_core::settings::Setting
 pub achart_palette::rows::PaletteAction::SubmitAsk
 pub achart_palette::rows::PaletteAction::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::rows::PaletteAction::SubmitAsk::question: alloc::string::String
@@ -1217,12 +1227,39 @@ impl core::marker::Unpin for achart_palette::rows::RowOrigin
 impl core::marker::UnsafeUnpin for achart_palette::rows::RowOrigin
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowOrigin
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowOrigin
+pub enum achart_palette::rows::RowValue
+pub achart_palette::rows::RowValue::Switch(bool)
+pub achart_palette::rows::RowValue::Text(alloc::string::String)
+impl core::clone::Clone for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::RowValue
+impl core::cmp::PartialEq for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::RowValue
+impl core::marker::Forget for achart_palette::rows::RowValue
+impl core::marker::Freeze for achart_palette::rows::RowValue
+impl core::marker::Move for achart_palette::rows::RowValue
+impl core::marker::Send for achart_palette::rows::RowValue
+impl core::marker::Sync for achart_palette::rows::RowValue
+impl core::marker::Unpin for achart_palette::rows::RowValue
+impl core::marker::UnsafeUnpin for achart_palette::rows::RowValue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowValue
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowValue
 pub enum achart_palette::rows::SettingTarget
 pub achart_palette::rows::SettingTarget::App
+pub achart_palette::rows::SettingTarget::Defaults
+pub achart_palette::rows::SettingTarget::Defaults::plugin_id: alloc::string::String
+pub achart_palette::rows::SettingTarget::Defaults::plugin_name: alloc::string::String
 pub achart_palette::rows::SettingTarget::Node
 pub achart_palette::rows::SettingTarget::Node::node: achart_core::graph::NodeId
 pub achart_palette::rows::SettingTarget::Node::node_name: alloc::string::String
 pub achart_palette::rows::SettingTarget::Node::plugin_id: alloc::string::String
+pub achart_palette::rows::SettingTarget::Series
+pub achart_palette::rows::SettingTarget::Series::plugin_id: alloc::string::String
+pub achart_palette::rows::SettingTarget::Series::series: achart_core::series::SeriesId
+pub achart_palette::rows::SettingTarget::Series::series_name: alloc::string::String
 impl core::clone::Clone for achart_palette::rows::SettingTarget
 pub fn achart_palette::rows::SettingTarget::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::SettingTarget
@@ -1402,7 +1439,7 @@ pub achart_palette::rows::PaletteRow::sensitive: bool
 pub achart_palette::rows::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::rows::PaletteRow::title: alloc::string::String
 pub achart_palette::rows::PaletteRow::toggled_on: core::option::Option<bool>
-pub achart_palette::rows::PaletteRow::value: core::option::Option<alloc::string::String>
+pub achart_palette::rows::PaletteRow::value: core::option::Option<achart_palette::rows::RowValue>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -2373,10 +2410,18 @@ pub achart_palette::PaletteAction::SearchProviderOnce::scope: core::option::Opti
 pub achart_palette::PaletteAction::SetAppSetting
 pub achart_palette::PaletteAction::SetAppSetting::field: alloc::string::String
 pub achart_palette::PaletteAction::SetAppSetting::value: achart_core::settings::Setting
+pub achart_palette::PaletteAction::SetDefaultSetting
+pub achart_palette::PaletteAction::SetDefaultSetting::field: alloc::string::String
+pub achart_palette::PaletteAction::SetDefaultSetting::plugin: alloc::string::String
+pub achart_palette::PaletteAction::SetDefaultSetting::value: achart_core::settings::Setting
 pub achart_palette::PaletteAction::SetNodeSetting
 pub achart_palette::PaletteAction::SetNodeSetting::field: alloc::string::String
 pub achart_palette::PaletteAction::SetNodeSetting::node: achart_core::graph::NodeId
 pub achart_palette::PaletteAction::SetNodeSetting::value: achart_core::settings::Setting
+pub achart_palette::PaletteAction::SetSeriesSetting
+pub achart_palette::PaletteAction::SetSeriesSetting::field: alloc::string::String
+pub achart_palette::PaletteAction::SetSeriesSetting::series: achart_core::series::SeriesId
+pub achart_palette::PaletteAction::SetSeriesSetting::value: achart_core::settings::Setting
 pub achart_palette::PaletteAction::SubmitAsk
 pub achart_palette::PaletteAction::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::PaletteAction::SubmitAsk::question: alloc::string::String
@@ -2643,6 +2688,26 @@ impl core::marker::Unpin for achart_palette::rows::RowOrigin
 impl core::marker::UnsafeUnpin for achart_palette::rows::RowOrigin
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowOrigin
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowOrigin
+pub enum achart_palette::RowValue
+pub achart_palette::RowValue::Switch(bool)
+pub achart_palette::RowValue::Text(alloc::string::String)
+impl core::clone::Clone for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::rows::RowValue
+impl core::cmp::PartialEq for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::rows::RowValue
+pub fn achart_palette::rows::RowValue::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::rows::RowValue
+impl core::marker::Forget for achart_palette::rows::RowValue
+impl core::marker::Freeze for achart_palette::rows::RowValue
+impl core::marker::Move for achart_palette::rows::RowValue
+impl core::marker::Send for achart_palette::rows::RowValue
+impl core::marker::Sync for achart_palette::rows::RowValue
+impl core::marker::Unpin for achart_palette::rows::RowValue
+impl core::marker::UnsafeUnpin for achart_palette::rows::RowValue
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::RowValue
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::RowValue
 pub enum achart_palette::SearchRoute
 pub achart_palette::SearchRoute::ManualOnly
 pub achart_palette::SearchRoute::Send(alloc::string::String)
@@ -2708,10 +2773,17 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::history::Sensit
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::history::Sensitivity
 pub enum achart_palette::SettingTarget
 pub achart_palette::SettingTarget::App
+pub achart_palette::SettingTarget::Defaults
+pub achart_palette::SettingTarget::Defaults::plugin_id: alloc::string::String
+pub achart_palette::SettingTarget::Defaults::plugin_name: alloc::string::String
 pub achart_palette::SettingTarget::Node
 pub achart_palette::SettingTarget::Node::node: achart_core::graph::NodeId
 pub achart_palette::SettingTarget::Node::node_name: alloc::string::String
 pub achart_palette::SettingTarget::Node::plugin_id: alloc::string::String
+pub achart_palette::SettingTarget::Series
+pub achart_palette::SettingTarget::Series::plugin_id: alloc::string::String
+pub achart_palette::SettingTarget::Series::series: achart_core::series::SeriesId
+pub achart_palette::SettingTarget::Series::series_name: alloc::string::String
 impl core::clone::Clone for achart_palette::rows::SettingTarget
 pub fn achart_palette::rows::SettingTarget::clone(&self) -> Self
 impl core::cmp::Eq for achart_palette::rows::SettingTarget
@@ -3575,7 +3647,7 @@ pub achart_palette::PaletteRow::sensitive: bool
 pub achart_palette::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::PaletteRow::title: alloc::string::String
 pub achart_palette::PaletteRow::toggled_on: core::option::Option<bool>
-pub achart_palette::PaletteRow::value: core::option::Option<alloc::string::String>
+pub achart_palette::PaletteRow::value: core::option::Option<achart_palette::rows::RowValue>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -3848,6 +3920,7 @@ pub fn achart_palette::history::RowId::app_setting(&str) -> Self
 pub fn achart_palette::history::RowId::as_str(&self) -> &str
 pub fn achart_palette::history::RowId::ask(&str) -> Self
 pub fn achart_palette::history::RowId::catalog_entry(&str, &str) -> Self
+pub fn achart_palette::history::RowId::default_setting(&str, &str) -> Self
 pub fn achart_palette::history::RowId::intent(&str) -> Self
 pub fn achart_palette::history::RowId::is_storable(&self) -> bool
 pub fn achart_palette::history::RowId::node_setting(achart_core::graph::NodeId, &str) -> Self
@@ -3857,6 +3930,7 @@ pub fn achart_palette::history::RowId::plugin_command(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
+pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
 impl core::clone::Clone for achart_palette::history::RowId

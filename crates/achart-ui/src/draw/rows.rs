@@ -12,7 +12,7 @@ use achart_draw::{Command, Point, Rect};
 use super::{Painter, RowLook, outline, stroke};
 use crate::icon::CIRCLE;
 use crate::layout::float;
-use crate::widget::{Gap, List, RowEnd, RowParts};
+use crate::widget::{CheckLook, Gap, List, RowEnd, RowParts};
 
 /// The parts of the rows a list shows, read once, and the columns they need.
 pub(super) struct RowGrid<'l> {
@@ -173,6 +173,7 @@ impl Painter<'_, '_> {
                 Some(caps + small * float(keys.len().saturating_sub(1)))
             }
             RowEnd::Dot => Some(self.ctx.space(Gap::Medium)),
+            RowEnd::Switch(_) => Some(self.ctx.mark_width(CheckLook::Switch)),
         }
     }
 
@@ -210,6 +211,16 @@ impl Painter<'_, '_> {
                 RowEnd::Dot => {
                     let centre = Point::new(x + width / 2.0, rect.y + rect.height / 2.0);
                     self.push(dot(centre, width * DOT_FILL, look.ink.0));
+                }
+                RowEnd::Switch(on) => {
+                    let side = self.ctx.mark_side();
+                    let track = Rect {
+                        x,
+                        y: rect.y + (rect.height - side) / 2.0,
+                        width,
+                        height: side,
+                    };
+                    self.switch(track, *on, true);
                 }
             }
             x += width + gap;
