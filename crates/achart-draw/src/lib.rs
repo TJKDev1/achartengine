@@ -16,7 +16,8 @@
 //! as a [`Paint`] or a [`Length`]. The host resolves them against the theme when it draws, so a
 //! theme change restyles every series and plugin without running them again (ADR 0039).
 //!
-//! Frontends send input back in the same pixels, as the events in [`input`].
+//! Frontends send input back in the same pixels, as the events in [`input`], and [`inspect`]
+//! finds the command drawn on top at a point (ADR 0093).
 //!
 //! Code that lays out text measures it through [`text::Measure`], and a widget tree describes
 //! itself to screen readers in [`semantic`] nodes beside its draw list (ADR 0063).
@@ -29,6 +30,7 @@
 extern crate alloc;
 
 pub mod input;
+pub mod inspect;
 mod oklch;
 pub mod semantic;
 pub mod text;
