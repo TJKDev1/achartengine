@@ -77,3 +77,69 @@ fn every_icon_has_its_own_name_and_equals_only_itself() {
     }
     assert_eq!(alloc::format!("{:?}", Icon::SEARCH), "Icon(search)");
 }
+
+#[test]
+fn the_gear_has_eight_teeth_pointing_out_from_its_centre_45_degrees_apart() {
+    let unit = achart_draw::Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    // The hub's circle, then a line for each tooth.
+    let teeth: Vec<[(f32, f32); 2]> = Icon::SETTING
+        .commands(unit, ColorToken::Text)
+        .iter()
+        .filter_map(|command| {
+            let Command::Polyline { points, .. } = command else {
+                return None;
+            };
+            let [inner, outer] = points.as_slice() else {
+                return None;
+            };
+            Some([
+                (inner.x - 0.5, inner.y - 0.5),
+                (outer.x - 0.5, outer.y - 0.5),
+            ])
+        })
+        .collect();
+    assert_eq!(teeth.len(), 8, "eight teeth");
+    // Squared distances, so no square root is needed.
+    let squared = |(x, y): (f32, f32)| x * x + y * y;
+    for [inner, outer] in &teeth {
+        assert!(
+            (squared(*inner) - 0.09).abs() < 1e-5,
+            "starts 0.3 out: {inner:?}"
+        );
+        assert!(
+            (squared(*outer) - 0.1764).abs() < 1e-5,
+            "ends 0.42 out: {outer:?}"
+        );
+        let along = (
+            outer.0 * 0.3 - inner.0 * 0.42,
+            outer.1 * 0.3 - inner.1 * 0.42,
+        );
+        assert!(
+            squared(along) < 1e-9,
+            "points straight out: {inner:?} {outer:?}"
+        );
+    }
+    // 45 degrees apart round a circle of 0.42: each tip 2 * 0.42 * sin(22.5 degrees), 0.3215,
+    // from its nearest neighbours; 0.1033 squared.
+    for [_, tip] in &teeth {
+        let at_tip = teeth
+            .iter()
+            .filter(|[_, other]| squared((other.0 - tip.0, other.1 - tip.1)) < 1e-9)
+            .count();
+        assert_eq!(at_tip, 1, "one tooth points at {tip:?}");
+        let nearest = teeth
+            .iter()
+            .map(|[_, other]| squared((other.0 - tip.0, other.1 - tip.1)))
+            .filter(|d| *d > 1e-9)
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (nearest - 0.1033).abs() < 1e-3,
+            "{tip:?}'s nearest is {nearest} squared"
+        );
+    }
+}
