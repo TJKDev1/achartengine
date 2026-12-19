@@ -13,10 +13,16 @@ use super::*;
 use crate::host::AppView;
 use crate::{FileStorage, Host};
 
-/// How long a test connection has to say hello: long enough for any test that says it, even
-/// while other tests build plugins with cargo and hold the host's threads back. No test waits
-/// for it to pass; the late-hello test sets its own.
-const TEST_HELLO_WITHIN: Duration = Duration::from_secs(5);
+/// The longest a test waits for something that happens in a passing run: an answer, a close,
+/// a ring, a thread's end. A passing run never waits this long, so it only bounds a broken host,
+/// and it is long enough that a busy machine (other tests build plugins with cargo, and
+/// pre-push runs while other builds share the machine) can't make a passing run reach it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long a test connection has to say hello. No test waits for it to pass, so it is
+/// [`PATIENCE`]: a hello sent at once must never lose a race with this deadline. The
+/// late-hello test sets a short one of its own.
+const TEST_HELLO_WITHIN: Duration = PATIENCE;
 
 const APP: &str = "Test App 1.2.3";
 
@@ -59,7 +65,7 @@ fn open(host: &mut Host, folder: &Path, hello_within: Duration) -> Open {
     ))
 }
 
-/// An open channel that closes within about 5 s or fails the test. A broken close would
+/// An open channel that closes within [`PATIENCE`] or fails the test. A broken close would
 /// otherwise hang the test, even while it unwinds from a failed assert.
 struct Open(Option<DevChannel>);
 
@@ -76,7 +82,7 @@ impl Open {
         // Panicking again while a failed assert unwinds would abort every test.
         assert!(
             finishes(&closing) || thread::panicking(),
-            "closing the channel took over 5 s"
+            "closing the channel took over {PATIENCE:?}"
         );
     }
 }
@@ -96,14 +102,14 @@ impl Drop for Open {
 }
 
 /// Runs `work` on its own thread and returns what it gives, failing the test if it takes over
-/// about 5 s. The client has no timeout of its own (#609), so a broken host would hang it.
+/// [`PATIENCE`]. The client has no timeout of its own (#609), so a broken host would hang it.
 fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let worker = thread::spawn(work);
-    assert!(finishes(&worker), "the work finished within about 5 s");
+    assert!(finishes(&worker), "the work finished within {PATIENCE:?}");
     worker.join().unwrap()
 }
 
-/// Waits up to about 5 s for `worker` to finish, and says whether it did.
+/// Waits up to [`PATIENCE`] for `worker` to finish, and says whether it did.
 fn finishes<T>(worker: &JoinHandle<T>) -> bool {
     for _ in 0..LOOP_TURNS {
         if worker.is_finished() {
@@ -116,7 +122,7 @@ fn finishes<T>(worker: &JoinHandle<T>) -> bool {
 
 /// Runs `client` on its own thread while this thread answers the channel's requests, as the
 /// event loop does, and returns what `client` returns. The client has no timeout of its own
-/// (#609), so a host that never answers fails the test after about 5 s instead of hanging it.
+/// (#609), so a host that never answers fails the test after [`PATIENCE`] instead of hanging it.
 fn with_loop<T: Send + 'static>(
     host: &mut Host,
     rings: &Receiver<()>,
@@ -135,9 +141,10 @@ fn with_loop<T: Send + 'static>(
     client.join().unwrap()
 }
 
-/// How long [`with_loop`] waits for a ring at a time, and how many times: about 5 s in all.
+/// How long [`with_loop`] and [`finishes`] wait at a time, and how many times: at least
+/// [`PATIENCE`] in all, since a turn on a busy machine takes longer, never shorter.
 const LOOP_TURN: Duration = Duration::from_millis(10);
-const LOOP_TURNS: u32 = 500;
+const LOOP_TURNS: u32 = 3000;
 
 fn connect(discovery: &Discovery) -> Result<Client, ClientError> {
     let discovery = discovery.clone();
@@ -269,7 +276,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
     let address = discovery.clone();
     let idle = connect(&discovery).unwrap();
     rings
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(PATIENCE)
         .expect("opening rings the loop, which adds the Dev mark");
     host.serve_dev_channel(&AppView::default());
     // A request the loop never answers: closing must end its wait too.
@@ -277,7 +284,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
         let mut client = connect(&discovery).unwrap();
         client.request("app.info", None).map(drop)
     });
-    rings.recv_timeout(Duration::from_secs(5)).unwrap();
+    rings.recv_timeout(PATIENCE).unwrap();
 
     // `drop` returns once every thread is joined.
     channel.close();

@@ -14,7 +14,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -299,7 +299,10 @@ impl Shared {
 
 /// A connection's stream, which closing shuts down, and its thread.
 struct Connection {
-    stream: Arc<platform::Stream>,
+    /// The thread holds the only strong reference, so the stream closes as the thread ends.
+    /// A shutdown alone doesn't always reach the client on macOS: now and then a read blocked
+    /// on the other end misses it and waits on, while closing always ends it (#712, #726).
+    stream: Weak<platform::Stream>,
     thread: JoinHandle<()>,
     /// Disconnects when the thread ends.
     ended: Receiver<()>,
@@ -309,7 +312,10 @@ impl Connection {
     /// Ends the thread's blocked read, which ends the thread, and joins it.
     fn close(self) {
         loop {
-            platform::interrupt(&self.stream);
+            // Gone once the thread let go of it, just before the thread ends.
+            if let Some(stream) = self.stream.upgrade() {
+                platform::interrupt(&stream);
+            }
             if self.ended.recv_timeout(SHUT_DOWN_RETRY) != Err(RecvTimeoutError::Timeout) {
                 break;
             }
@@ -343,24 +349,27 @@ fn listen(mut listener: platform::Listener, shared: &Arc<Shared>) {
             continue;
         }
         let stream = Arc::new(stream);
+        let watched = Arc::downgrade(&stream);
         let (ending, ended) = mpsc::channel::<()>();
         let thread = {
-            let stream = Arc::clone(&stream);
             let shared = Arc::clone(shared);
             thread::Builder::new()
                 .name("achart-dev-connection".to_owned())
                 .spawn(move || {
                     connection::serve(&stream, &shared.hello, &shared.inbox);
+                    // Closes the stream, which the client sees even where the shutdown in
+                    // `serve` didn't reach it.
+                    drop(stream);
                     drop(ending);
                 })
         };
-        match thread {
-            Ok(thread) => connections.push(Connection {
-                stream,
+        // A thread that didn't start dropped the stream with its closure, which closed it.
+        if let Ok(thread) = thread {
+            connections.push(Connection {
+                stream: watched,
                 thread,
                 ended,
-            }),
-            Err(_) => platform::shut_down(&stream),
+            });
         }
     }
 }
