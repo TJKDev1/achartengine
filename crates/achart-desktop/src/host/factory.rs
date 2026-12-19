@@ -55,6 +55,32 @@ impl Host {
         self.take_history_step(HistoryDirection::Redo)
     }
 
+    /// Builds plugin `id`'s nodes in [`unbuilt_nodes`](Self::unbuilt_nodes) back into the graph
+    /// now that `id` is loaded, as [`Graph::rebuild_unbuilt`] does (#693).
+    ///
+    /// They may be there from an [open](Self::open_workspace), an [undo](Self::undo) or
+    /// [`unload_plugin_keeping`](Self::unload_plugin_keeping). A node that fails to start stays
+    /// unbuilt with the new error.
+    pub(super) fn build_back_nodes_of(&mut self, id: &str) {
+        let mut factory = Factory {
+            runtime: &self.runtime,
+            plugins: &self.plugins,
+            storage: &self.storage,
+            network: &self.network,
+            bus: &self.bus,
+            logs: &self.logs,
+            measurer: self.measurer.as_ref(),
+            clipboard: &self.clipboard,
+            built: Vec::new(),
+        };
+        let (unbuilt, unconnected) = self.left_out.parts_mut();
+        let _rebuilt = self
+            .graph
+            .rebuild_unbuilt(id, &mut factory, unbuilt, unconnected);
+        let built = factory.built;
+        keep_links(&mut self.links, built);
+    }
+
     /// Runs [`Graph::undo_keeping_unbuilt`] or [`Graph::redo_keeping_unbuilt`] with the host's
     /// factory and [`Self::left_out`], then updates [`Self::links`].
     fn take_history_step(&mut self, direction: HistoryDirection) -> Result<Walked, UndoError> {

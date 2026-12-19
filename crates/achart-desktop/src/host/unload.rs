@@ -1,8 +1,9 @@
 //! Unloading a plugin from a running [`Host`] (ADR 0059, ADR 0074).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::{error, fmt};
 
-use achart_core::{NodeId, SeriesId, Unbuilt, Unconnected};
+use achart_core::{ChartId, NodeError, NodeId, Series, SeriesId, Unbuilt, Unconnected};
 use achart_host::Dependent;
 
 use super::Host;
@@ -20,6 +21,31 @@ pub struct Unloaded {
     /// Loaded plugins that needed a service the unloaded plugin provided and had another loaded
     /// plugin providing it, so the bus now routes their calls there (ADR 0059).
     pub rerouted: Vec<Dependent>,
+}
+
+/// What [`Host::unload_plugin_keeping`] kept of the plugin it unloaded.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// The plugin's nodes taken out of the graph into [`Host::unbuilt_nodes`], in id order.
+    pub nodes: Vec<NodeId>,
+    /// The plugin's series, which stay in the graph with their kind and aren't drawn, in the
+    /// graph's series order.
+    pub series: Vec<SeriesId>,
+    /// Loaded plugins whose calls the bus now routes to another provider, as for
+    /// [`Unloaded::rerouted`].
+    pub rerouted: Vec<Dependent>,
+}
+
+/// The plugin a chart lacks to draw anything, from [`Host::missing_plugin`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingPlugin {
+    /// The plugin's id: the series kind, or the kind of the unbuilt node a series reads from.
+    pub plugin: String,
+    /// Its display name if [`Host::unload_plugin_keeping`] removed it, else its id.
+    pub name: String,
+    /// Whether [`Host::unload_plugin_keeping`] removed it, rather than it never being loaded,
+    /// as when an opened workspace uses a plugin the app lacks.
+    pub removed: bool,
 }
 
 /// Why [`Host::unload_plugin`] left the host unchanged.
@@ -147,6 +173,150 @@ impl Host {
         })
     }
 
+    /// Unloads plugin `id` like [`unload_plugin`](Self::unload_plugin), but keeps its nodes and
+    /// series so a save still has them.
+    ///
+    /// This is what the app's Remove does for a bundled plugin (ADR 0059, #693). The nodes leave
+    /// the graph into [`unbuilt_nodes`](Self::unbuilt_nodes) with their owners, settings layers
+    /// and wires, as an [open](Self::open_workspace) keeps the nodes of a missing plugin. The
+    /// series stay in the graph with their kind and settings, undrawn with
+    /// [`Problem::UnknownKind`](achart_chart::Problem::UnknownKind). Neither is an undo step,
+    /// and a [save](Self::save_workspace) keeps both. Loading the plugin again with
+    /// [`load_plugin`](Self::load_plugin), [`begin_load`](Self::begin_load) or
+    /// [`load_series_plugin`](Self::load_series_plugin) builds the nodes back and draws the
+    /// series again, without opening the workspace again.
+    ///
+    /// [`removed_plugins`](Self::removed_plugins) lists the plugin with its display name until
+    /// it is back, so a chart can name what it lacks.
+    ///
+    /// # Errors
+    ///
+    /// As [`unload_plugin`](Self::unload_plugin), with the host unchanged. A shell has to be
+    /// stopped with [`stop_shell`](Self::stop_shell) first.
+    pub fn unload_plugin_keeping(&mut self, id: &str) -> Result<Kept, UnloadError> {
+        let only_a_pending_load = self.is_compiling(id)
+            && !self.plugins.contains_key(id)
+            && !self.series_kinds.contains_key(id);
+        if only_a_pending_load {
+            let _cancelled = self.cancel_load(id);
+            return Ok(Kept::default());
+        }
+        let (has_plugin, has_series_plugin, rerouted) = self.check_unloadable(id)?;
+        let _cancelled = self.cancel_load(id);
+        self.unwatch_plugin_file(id);
+        let name = self.plugin_display_name(id).to_owned();
+        let nodes = if has_plugin {
+            self.unbuild_nodes_of(id)
+        } else {
+            Vec::new()
+        };
+        let series = if has_series_plugin {
+            self.series_of_kind(id)
+        } else {
+            Vec::new()
+        };
+        self.drop_plugin(id, (has_plugin, has_series_plugin));
+        self.removed.insert(id.to_owned(), name);
+        Ok(Kept {
+            nodes,
+            series,
+            rerouted,
+        })
+    }
+
+    /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
+    /// the display name each had, until each is back: its node plugin and series kind loaded
+    /// again and none of its nodes left unbuilt.
+    #[must_use]
+    pub fn removed_plugins(&self) -> &BTreeMap<String, String> {
+        &self.removed
+    }
+
+    /// The plugin chart `chart` is missing, or `None` if any of its series can draw.
+    ///
+    /// A series can't draw when its kind isn't loaded or a node it reads from, directly or
+    /// upstream, is in [`unbuilt_nodes`](Self::unbuilt_nodes) (#693). When no series can draw,
+    /// the first one in the graph's order names the plugin. A chart without series gets `None`.
+    ///
+    /// [`Windows::draw_window`](crate::Windows::draw_window) draws such a chart's grid with an
+    /// empty state naming the plugin and a Restore button, which reports
+    /// [`ShellEffect::RestorePlugin`](crate::ShellEffect::RestorePlugin).
+    #[must_use]
+    pub fn missing_plugin(&self, chart: ChartId) -> Option<MissingPlugin> {
+        let mut first = None;
+        let on_chart = self
+            .graph
+            .series_in_order()
+            .filter(|(_, series)| series.placements.iter().any(|at| at.chart == chart));
+        for (_, series) in on_chart {
+            // One series that can draw means the chart isn't empty.
+            let plugin = self.missing_for(series)?;
+            first.get_or_insert(plugin);
+        }
+        first.map(|plugin| {
+            let removed = self.removed.get(&plugin);
+            MissingPlugin {
+                name: removed.cloned().unwrap_or_else(|| plugin.clone()),
+                removed: removed.is_some(),
+                plugin,
+            }
+        })
+    }
+
+    /// The plugin `series` lacks: its kind if no such series kind is loaded, else the kind of the
+    /// first unbuilt node it reads from, following live and unconnected wires upstream.
+    fn missing_for(&self, series: &Series) -> Option<String> {
+        if !self.series_kinds.contains_key(&series.kind) {
+            return Some(series.kind.clone());
+        }
+        // Each frame asks this of every series; with nothing unbuilt there is nothing to find.
+        if self.left_out.unbuilt().is_empty() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let mut waiting: Vec<NodeId> = series.inputs.iter().map(|port| port.node).collect();
+        while let Some(node) = waiting.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            if let Some(entry) = self.left_out.unbuilt().iter().find(|e| e.node.id == node) {
+                return Some(entry.node.description.kind.clone());
+            }
+            let live = self.graph.connections(node);
+            let kept = self
+                .left_out
+                .unconnected()
+                .iter()
+                .map(|wire| wire.connection);
+            waiting.extend(
+                live.into_iter()
+                    .chain(kept)
+                    .filter(|connection| connection.to.node == node)
+                    .map(|connection| connection.from.node),
+            );
+        }
+        None
+    }
+
+    /// Forgets that plugin `id` was removed once nothing of it is missing: none of its nodes
+    /// is unbuilt, and its series kind is loaded if the graph has series of it. Each load of
+    /// the plugin, by node or series role, calls this.
+    pub(super) fn forget_removal_if_back(&mut self, id: &str) {
+        let nodes_back = !self
+            .left_out
+            .unbuilt()
+            .iter()
+            .any(|entry| entry.node.description.kind == id);
+        let series_back = self.series_kinds.contains_key(id)
+            || !self
+                .graph
+                .series_in_order()
+                .any(|(_, series)| series.kind == id);
+        if nodes_back && series_back {
+            self.removed.remove(id);
+        }
+    }
+
     /// The nodes kept out of the graph because their plugin isn't loaded — from the latest
     /// [open](Self::open_workspace) or from [undoing](Self::undo) the removal of an unloaded
     /// plugin's nodes. Each [save](Self::save_workspace) puts them back.
@@ -188,18 +358,67 @@ impl Host {
         Ok((has_plugin, has_series_plugin, rerouted))
     }
 
+    /// The graph's series of kind `id`, in the graph's series order.
+    fn series_of_kind(&self, id: &str) -> Vec<SeriesId> {
+        self.graph
+            .series_in_order()
+            .filter(|(_, series)| series.kind == id)
+            .map(|(series_id, _)| series_id)
+            .collect()
+    }
+
+    /// Takes plugin `id`'s module, catalog, palette instance, bus entries and series kind out
+    /// of the host, for the roles `(has_plugin, has_series_plugin)` it was loaded with.
+    fn drop_plugin(&mut self, id: &str, (has_plugin, has_series_plugin): (bool, bool)) {
+        keep_links(&mut self.links, Vec::new());
+        if has_plugin {
+            self.catalogs.remove(id);
+            self.palettes.remove(id);
+            self.bus.remove_services(id);
+            self.bus.remove_commands(id);
+            self.plugins.remove(id);
+        }
+        if has_series_plugin {
+            self.series.drop_kind(id);
+            self.series_kinds.remove(id);
+        }
+    }
+
+    /// Takes every live node of plugin `id` out of the graph into [`Self::left_out`].
+    fn unbuild_nodes_of(&mut self, id: &str) -> Vec<NodeId> {
+        let nodes: Vec<NodeId> = self
+            .graph
+            .descriptions()
+            .filter(|(_, description)| description.kind == id)
+            .map(|(node, _)| node)
+            .collect();
+        let (unbuilt, unconnected) = self.left_out.parts_mut();
+        nodes
+            .into_iter()
+            .filter(|&node| {
+                let error = NodeError {
+                    message: format!("`{id}` was removed"),
+                };
+                self.graph.unbuild(node, error, unbuilt, unconnected)
+            })
+            .collect()
+    }
+
+    /// The display name of loaded plugin `id`, node or series, or `id` if it has none.
+    fn plugin_display_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.plugins
+            .get(id)
+            .map(|loaded| loaded.manifest.display_name())
+            .or_else(|| self.series_kinds.get(id).and_then(SeriesKind::display_name))
+            .unwrap_or(id)
+    }
+
     /// Removes `nodes` and `series` of plugin `id` in one labeled undo group when non-empty.
     fn remove_for_unload(&mut self, id: &str, nodes: &[NodeId], series: &[SeriesId]) {
         if nodes.is_empty() && series.is_empty() {
             return;
         }
-        let name = self
-            .plugins
-            .get(id)
-            .map(|loaded| loaded.manifest.display_name())
-            .or_else(|| self.series_kinds.get(id).and_then(SeriesKind::display_name))
-            .unwrap_or(id);
-        let label = format!("Unload {name}");
+        let label = format!("Unload {}", self.plugin_display_name(id));
         self.graph.begin_group_with_label(label);
         for &node in nodes {
             let _removed = self.graph.remove(node);
@@ -211,5 +430,7 @@ impl Host {
     }
 }
 
+#[cfg(test)]
+mod keep_tests;
 #[cfg(test)]
 mod tests;

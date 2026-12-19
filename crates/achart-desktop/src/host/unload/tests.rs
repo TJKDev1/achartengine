@@ -30,13 +30,13 @@ use crate::storage::FileStorage;
 use crate::tests::empty_folder;
 
 const CATALOG: &str = "test.catalog";
-const COUNTER: &str = "test.counter";
+pub(super) const COUNTER: &str = "test.counter";
 const GREETER: &str = "test.greeter";
-const HISTOGRAM: &str = "test.histogram";
+pub(super) const HISTOGRAM: &str = "test.histogram";
 const MARKER: &str = "test.marker";
 const PANEL: &str = "test.panel";
 const SHELL: &str = "test.shell";
-const SMA: &str = "achart.sma";
+pub(super) const SMA: &str = "achart.sma";
 const VISITOR: &str = "test.visitor";
 
 fn with_manifest_bytes(package: &str, manifest_bytes: &[u8]) -> Vec<u8> {
@@ -48,7 +48,7 @@ fn with_manifest_bytes(package: &str, manifest_bytes: &[u8]) -> Vec<u8> {
     .unwrap()
 }
 
-fn load_pkg(host: &mut Host, package: &str) -> String {
+pub(super) fn load_pkg(host: &mut Host, package: &str) -> String {
     let bytes = wasm(package);
     let manifest = read_manifest(&bytes).unwrap();
     host.load_plugin(&bytes, &manifest.permissions).unwrap()
@@ -64,16 +64,16 @@ fn sma_settings(period: i64) -> Vec<u8> {
 
 /// Builds a host with window 1, a chart, `walk -> sma1` and `walk -> sma2` owned by the chart,
 /// and a node-scoped layer on `sma1`.
-struct SmaChain {
-    host: Host,
-    chart: ChartId,
-    walk: NodeId,
-    sma1: NodeId,
-    sma2: NodeId,
-    layer: SettingsLayer,
+pub(super) struct SmaChain {
+    pub(super) host: Host,
+    pub(super) chart: ChartId,
+    pub(super) walk: NodeId,
+    pub(super) sma1: NodeId,
+    pub(super) sma2: NodeId,
+    pub(super) layer: SettingsLayer,
 }
 
-fn build_sma_chain(name: &str) -> SmaChain {
+pub(super) fn build_sma_chain(name: &str) -> SmaChain {
     let mut host = host(&empty_folder(name));
     assert!(host.graph_mut().add_window(WindowId(1)));
     let chart = host
@@ -122,7 +122,7 @@ fn build_sma_chain(name: &str) -> SmaChain {
     }
 }
 
-fn saved_window(chart: ChartId) -> SavedWindow {
+pub(super) fn saved_window(chart: ChartId) -> SavedWindow {
     let layout = ChartLayout::single(
         chart,
         Chart {
@@ -134,7 +134,11 @@ fn saved_window(chart: ChartId) -> SavedWindow {
     SavedWindow::new(1, Some(layout), Vec::new())
 }
 
-fn histogram_series(kind: &str, port: achart_core::OutputPort, chart: ChartId) -> Series {
+pub(super) fn histogram_series(
+    kind: &str,
+    port: achart_core::OutputPort,
+    chart: ChartId,
+) -> Series {
     let settings = Histogram::SETTINGS
         .defaults()
         .with("column", "close")
@@ -153,7 +157,7 @@ fn histogram_series(kind: &str, port: achart_core::OutputPort, chart: ChartId) -
     }
 }
 
-fn host_with_walk(name: &str) -> Host {
+pub(super) fn host_with_walk(name: &str) -> Host {
     let mut h = host(&empty_folder(name));
     load_pkg(&mut h, "achart-test-plugin-random-walk");
     h
@@ -565,7 +569,7 @@ fn unload_panel_drops_link_and_undo_keeps_panel_out_of_live_window_owners() {
     assert_eq!(reopened.graph().owner(panel), Some(Owner::Window(window)));
 }
 
-fn named_histogram_wasm() -> Vec<u8> {
+pub(super) fn named_histogram_wasm() -> Vec<u8> {
     const NAMED_HIST: StaticManifest = StaticManifest {
         id: HISTOGRAM,
         name: Some("Histogram Series"),
