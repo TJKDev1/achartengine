@@ -94,12 +94,12 @@ mod tests {
     use skrifa::{Font, GlyphId, PathSink};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
-    fn inter() -> Option<Font> {
-        Font::new(INTER, 0)
+    fn font() -> Font {
+        Font::new(INTER, 0).unwrap()
     }
 
     fn glyph_id(character: char) -> GlyphId {
-        inter().unwrap().charmap().map_unicode(character).unwrap()
+        font().charmap().map_unicode(character).unwrap()
     }
 
     fn height(glyph: &GlyphMask) -> i32 {
@@ -107,7 +107,7 @@ mod tests {
     }
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
-        draw(&inter().unwrap(), glyph_id(character), size, shift).unwrap()
+        draw(&font(), glyph_id(character), size, shift).unwrap()
     }
 
     #[test]
@@ -201,6 +201,6 @@ mod tests {
 
     #[test]
     fn a_space_has_no_ink() {
-        assert_eq!(draw(&inter().unwrap(), glyph_id(' '), 20.0, 0.0), None);
+        assert_eq!(draw(&font(), glyph_id(' '), 20.0, 0.0), None);
     }
 }

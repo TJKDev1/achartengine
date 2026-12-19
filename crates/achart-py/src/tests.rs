@@ -84,11 +84,14 @@ def raises(error, call):
         return str(raised)
     raise AssertionError(f"expected {error.__name__}")
 
-assert "period" in raises(ValueError, lambda: chart.add_sma(0))
+assert "period" in raises(ValueError, lambda: chart.add_sma(period=0))
 raises(OverflowError, lambda: chart.add_sma(-1))
 raises(FileNotFoundError, lambda: achart.load_csv(missing_path))
+assert "UTF-8" in raises(ValueError, lambda: achart.load_csv(png_path)), "a PNG isn't text"
 assert "bars" in raises(ValueError, lambda: achart.read_csv(""))
 assert "empty" in raises(ValueError, lambda: chart.png(0, 200))
+assert "8192" in raises(ValueError, lambda: chart.png(9000, 9000))
+raises(OverflowError, lambda: chart.png(-1, 200))
 assert "scale" in raises(ValueError, lambda: chart.png(320, 200, scale=0.0))
 assert "sepia" in raises(ValueError, lambda: chart.png(320, 200, mode="sepia"))
 raises(TypeError, lambda: chart.png(320, 200, 2.0))

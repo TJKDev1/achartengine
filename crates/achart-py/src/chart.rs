@@ -19,22 +19,23 @@ use achart_view::PaneLayout;
 
 use crate::kinds::{CANDLES, CSV, Kinds, LINE, SMA};
 
-/// The pane and axis of a new chart's [`PaneLayout`], where every series goes.
+/// The pane every series goes in: the one pane of a new chart's [`PaneLayout`].
 const PANE: PaneId = PaneId(0);
+/// The axis every series is scaled on: the one axis of [`PANE`].
 const AXIS: AxisId = AxisId(1);
 
 /// The time every step runs at. Nothing here reads the time, and a fixed one keeps the graph
 /// the same from run to run.
 const NOW: Timestamp = Timestamp(0);
 
-/// Bars as candles in one pane, with the indicators added to it drawn as lines over them.
+/// Bars as candles in one pane, with each SMA added to it drawn as a line over them.
 #[derive(Debug)]
 pub struct Chart {
     graph: Graph,
     /// The graph's chart the series are placed in.
     id: ChartId,
     /// The CSV reader's node.
-    bars: NodeId,
+    csv_node: NodeId,
 }
 
 impl Chart {
@@ -47,7 +48,7 @@ impl Chart {
     pub fn from_csv(text: &str) -> Result<Self, ChartError> {
         let bars = CsvBars::parse(text).map_err(ChartError::Csv)?;
         let mut graph = Graph::new();
-        let bars = graph.add_node(Box::new(bars), description(CSV, &Settings::new())?);
+        let csv_node = graph.add_node(Box::new(bars), description(CSV, &Settings::new())?);
         let window = WindowId(1);
         if !graph.add_window(window) {
             return Err(ChartError::Graph(format!("the graph has {window} already")));
@@ -58,9 +59,13 @@ impl Chart {
             window,
         };
         let id = graph.add_chart(state).map_err(graph_error)?;
-        let mut chart = Self { graph, id, bars };
+        let mut chart = Self {
+            graph,
+            id,
+            csv_node,
+        };
         let candles = Candles::SETTINGS.defaults();
-        chart.add_series(CANDLES, &candles, bars.output(0))?;
+        chart.add_series(CANDLES, &candles, csv_node.output(0))?;
         chart.step()?;
         Ok(chart)
     }
@@ -78,7 +83,7 @@ impl Chart {
             .graph
             .add_node(Box::new(sma), description(SMA, &settings)?);
         self.graph
-            .connect(self.bars.output(0), node.input(0))
+            .connect(self.csv_node.output(0), node.input(0))
             .map_err(graph_error)?;
         let line = Line::SETTINGS.defaults().with("column", "sma");
         self.add_series(LINE, &line, node.output(0))?;

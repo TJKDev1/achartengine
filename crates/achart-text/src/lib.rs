@@ -64,7 +64,7 @@ pub struct GlyphKey {
 /// The mask's top-left corner lands at `x + left` and `y + top`, from its [`GlyphMask`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedGlyph {
-    /// The mask to draw.
+    /// Which mask to draw: the glyph, its size and its subpixel step.
     pub key: GlyphKey,
     /// The pen position rounded down to a whole pixel. The rest of it is in `key.step`.
     pub x: f32,
@@ -131,9 +131,9 @@ impl Inter {
     ///
     /// The run is shaped at its size times `scale`, as a frontend draws it. The boundaries are
     /// the shaper's clusters, so the caret can't stand inside a ligature (#362). A run whose
-    /// scaled size is outside 0 to [`MAX_SIZE`], or whose metrics aren't finite, can't be
-    /// measured. Text the shaper rejects measures as empty, with boundaries at its start and
-    /// end.
+    /// scaled size is outside 0 to [`MAX_SIZE`], or whose metrics aren't finite, measures as
+    /// `Metrics::default()`. Text the shaper rejects measures as empty, with boundaries at its
+    /// start and end.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
         measure::measure(&self.font, run, scale)

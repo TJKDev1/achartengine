@@ -1,5 +1,5 @@
-//! Headless rasterizer of AChartEngine (DESIGN §11, T11): draws a draw list into an image on the
-//! CPU and encodes it as a PNG, with no window and no GPU.
+//! Headless rasterizer of AChartEngine (T11 in DESIGN §10): draws a draw list into an image on
+//! the CPU and encodes it as a PNG, with no window and no GPU.
 //!
 //! [`render`] draws through `achart-frontend-canvas`, which maps each command to the calls of a
 //! Canvas2D context. This crate answers those calls with tiny-skia, a port of part of Skia,
@@ -9,16 +9,16 @@
 //! and draws its mask at the same pixels. [`CpuMeasure`] measures text with the same font, for
 //! a host that lays out a chart before it renders it.
 //!
-//! The same commands, theme and size give the same pixels and the same PNG bytes.
+//! On one machine, the same commands, theme and size give the same PNG bytes. Another processor
+//! may round an antialiased edge differently, by up to 2 in a channel.
 
 mod canvas;
 
 use core::fmt;
 
-use achart_draw::Color;
-use achart_draw::Command;
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::Theme;
+use achart_draw::{Color, Command};
 use achart_frontend_canvas::Surface;
 use achart_text::Inter;
 use tiny_skia::Pixmap;
@@ -49,6 +49,10 @@ impl Size {
     }
 }
 
+/// The most pixels an image may have: 8192 by 8192, 256 MiB. tiny-skia allocates the whole image
+/// before it draws, so a larger one would run out of memory instead of failing with an error.
+pub const MAX_PIXELS: u64 = 1 << 26;
+
 /// Draws `commands` with the colours and lengths `theme` gives their tokens, on a surface of
 /// `size` filled with the theme's `color.background` first.
 ///
@@ -57,24 +61,25 @@ impl Size {
 /// # Errors
 ///
 /// [`RenderError::Scale`] if the scale isn't a finite number above 0,
-/// [`RenderError::Size`] if the image would be empty or too large to draw, and
+/// [`RenderError::Size`] if the image would be empty or have more than [`MAX_PIXELS`], and
 /// [`RenderError::FontUnreadable`] if the built-in font doesn't load.
 pub fn render(commands: &[Command], theme: &Theme, size: Size) -> Result<Image, RenderError> {
     if !(size.scale > 0.0 && size.scale.is_finite()) {
         return Err(RenderError::Scale);
     }
-    let too_large = RenderError::Size {
+    let refused = RenderError::Size {
         width: size.width,
         height: size.height,
     };
-    let width = image_pixels(size.width, size.scale).ok_or(too_large.clone())?;
-    let height = image_pixels(size.height, size.scale).ok_or(too_large.clone())?;
-    let pixmap = Pixmap::new(width, height).ok_or(too_large)?;
-    let inter = Inter::new().ok_or(RenderError::FontUnreadable)?;
-    let mut canvas = SkiaCanvas::new(pixmap, &inter);
+    let (width, height) = image_size(size).ok_or(refused.clone())?;
+    let pixmap = Pixmap::new(width, height).ok_or(refused)?;
+    let font = Inter::new().ok_or(RenderError::FontUnreadable)?;
+    let mut canvas = SkiaCanvas::new(pixmap, &font);
+    // The surface covers the whole image, so the background reaches its last row and column
+    // when the scale doesn't divide them evenly.
     let surface = Surface {
-        width: f64::from(size.width),
-        height: f64::from(size.height),
+        width: f64::from(width) / size.scale,
+        height: f64::from(height) / size.scale,
         ratio: size.scale,
     };
     achart_frontend_canvas::draw(commands, theme, surface, &mut canvas);
@@ -146,7 +151,7 @@ impl Image {
 /// scale, and gives metrics in the draw list's pixels.
 #[derive(Clone, Debug)]
 pub struct CpuMeasure {
-    inter: Inter,
+    font: Inter,
     scale: f64,
 }
 
@@ -161,14 +166,14 @@ impl CpuMeasure {
         if !(scale > 0.0 && scale.is_finite()) {
             return Err(RenderError::Scale);
         }
-        let inter = Inter::new().ok_or(RenderError::FontUnreadable)?;
-        Ok(Self { inter, scale })
+        let font = Inter::new().ok_or(RenderError::FontUnreadable)?;
+        Ok(Self { font, scale })
     }
 }
 
 impl Measure for CpuMeasure {
     fn measure(&self, run: &Run<'_>) -> Metrics {
-        self.inter.measure(run, self.scale)
+        self.font.measure(run, self.scale)
     }
 }
 
@@ -177,8 +182,8 @@ impl Measure for CpuMeasure {
 pub enum RenderError {
     /// The scale isn't a finite number above 0.
     Scale,
-    /// An image of a surface `width` by `height` pixels, at its scale, would be empty or too
-    /// large to draw.
+    /// An image of a surface `width` by `height` pixels, at its scale, would be empty or have
+    /// more than [`MAX_PIXELS`].
     Size {
         /// The surface's width.
         width: u32,
@@ -197,8 +202,8 @@ impl fmt::Display for RenderError {
             Self::Scale => write!(f, "the scale must be a finite number above 0"),
             Self::Size { width, height } => write!(
                 f,
-                "a surface of {width} by {height} pixels makes an image that is empty or too \
-                 large to draw"
+                "a surface of {width} by {height} pixels makes an image that is empty or larger \
+                 than 8192 by 8192"
             ),
             Self::FontUnreadable => write!(f, "the built-in font didn't load"),
             Self::Png(message) => write!(f, "couldn't encode the PNG: {message}"),
@@ -207,6 +212,14 @@ impl fmt::Display for RenderError {
 }
 
 impl std::error::Error for RenderError {}
+
+/// The width and height in pixels of the image of `size`, or `None` if it would have more than
+/// [`MAX_PIXELS`]. An empty one is left for `Pixmap::new` to refuse.
+fn image_size(size: Size) -> Option<(u32, u32)> {
+    let width = image_pixels(size.width, size.scale)?;
+    let height = image_pixels(size.height, size.scale)?;
+    (u64::from(width) * u64::from(height) <= MAX_PIXELS).then_some((width, height))
+}
 
 /// The image pixels `pixels` of a surface cover at `scale`, rounded up, or `None` if that isn't
 /// a `u32`.

@@ -1,16 +1,17 @@
 #![expect(
     clippy::float_cmp,
     clippy::cast_possible_truncation,
-    reason = "the styles compared are exact in f32, and glyph pen positions are whole pixels"
+    reason = "a run that can't be measured has an advance of exactly 0, and glyph pen positions \
+              are whole pixels"
 )]
 
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke};
-use achart_text::Inter;
+use achart_text::{GlyphMask, Inter, PlacedGlyph};
 use tiny_skia::Pixmap;
 
-use super::{CpuMeasure, Image, RenderError, Size, render};
+use super::{CpuMeasure, Image, MAX_PIXELS, RenderError, Size, image_size, render};
 
 const RED: Color = Color::rgb(220, 30, 30);
 const BLUE: Color = Color::rgb(30, 60, 220);
@@ -30,12 +31,9 @@ fn draw(commands: &[Command], width: u32, height: u32) -> Image {
 }
 
 fn background(width: u32, height: u32) -> Command {
-    fill(
-        WHITE,
-        rect(0.0, 0.0, f32::from(u16::try_from(width).unwrap()), {
-            f32::from(u16::try_from(height).unwrap())
-        }),
-    )
+    let width = f32::from(u16::try_from(width).unwrap());
+    let height = f32::from(u16::try_from(height).unwrap());
+    fill(WHITE, rect(0.0, 0.0, width, height))
 }
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
@@ -71,6 +69,91 @@ fn is(image: &Image, (x, y): (u32, u32), color: Color) -> bool {
     pixel(image, x, y) == color
 }
 
+/// Checks that each pixel is exactly its colour, naming the case that isn't.
+fn assert_pixels(image: &Image, cases: &[((u32, u32), Color, &str)]) {
+    for &(at, color, case) in cases {
+        let found = pixel(image, at.0, at.1);
+        assert_eq!(found, color, "{case} at {at:?}");
+    }
+}
+
+/// Each pixel `mask` covers when drawn for `glyph`, with its coverage.
+pub(crate) fn mask_pixels(glyph: PlacedGlyph, mask: &GlyphMask) -> Vec<((u32, u32), u8)> {
+    let left = u32::try_from(glyph.x as i32 + mask.left).unwrap();
+    let top = u32::try_from(glyph.y as i32 + mask.top).unwrap();
+    let width = usize::try_from(mask.width).unwrap();
+    mask.coverage
+        .iter()
+        .enumerate()
+        .map(|(index, &coverage)| {
+            let column = u32::try_from(index % width).unwrap();
+            let row = u32::try_from(index / width).unwrap();
+            ((left + column, top + row), coverage)
+        })
+        .collect()
+}
+
+fn scene_size() -> Size {
+    Size {
+        scale: 2.0,
+        ..Size::new(120, 80)
+    }
+}
+
+/// A list with a command of every kind, in tokens and values, dashed and solid.
+fn scene() -> Vec<Command> {
+    let dashed = Stroke {
+        color: Paint::Token(ColorToken::Series2),
+        width: Length::Pixels(1.5),
+        dash: Dash::Pattern(DashPattern::new(&[3.0, 1.0, 0.0, 1.0]).unwrap()),
+    };
+    vec![
+        Command::FillRects {
+            color: Paint::Token(ColorToken::CandleUpBody),
+            rects: vec![rect(10.0, 20.0, 8.0, 30.0), rect(22.0, 30.0, 8.0, 15.0)],
+        },
+        Command::StrokeRects {
+            stroke: stroke(BLACK, 1.0, Dash::DOTTED),
+            rects: vec![rect(34.0, 15.0, 12.0, 40.0)],
+        },
+        Command::FillTriangles {
+            color: Paint::Color(Color { a: 128, ..BLUE }),
+            triangles: vec![[
+                Point::new(50.0, 60.0),
+                Point::new(70.0, 20.0),
+                Point::new(90.0, 60.0),
+            ]],
+        },
+        Command::Polyline {
+            stroke: dashed,
+            points: vec![
+                Point::new(5.0, 70.0),
+                Point::new(40.0, 62.5),
+                Point::new(75.0, 75.0),
+                Point::new(115.0, 5.0),
+            ],
+        },
+        Command::Clip {
+            offset: Point::new(60.0, 0.0),
+            rect: rect(0.0, 0.0, 60.0, 18.0),
+            commands: vec![
+                Command::Segments {
+                    stroke: stroke(RED, 2.0, Dash::SOLID),
+                    segments: vec![[Point::new(-20.0, 9.0), Point::new(80.0, 9.0)]],
+                },
+                Command::Text {
+                    origin: Point::new(4.0, 14.0),
+                    content: "AVa 12.5%".into(),
+                    size: Length::Token(LengthToken::TextXs),
+                    color: Paint::Token(ColorToken::AxisText),
+                    font: FontToken::Ui.into(),
+                    weight: WeightToken::Text.into(),
+                },
+            ],
+        },
+    ]
+}
+
 #[test]
 fn an_empty_list_draws_the_themes_background() {
     let theme = Theme::default();
@@ -99,13 +182,7 @@ fn rectangles_fill_whole_pixels() {
         ((10, 9), WHITE, "above it"),
         ((10, 15), WHITE, "below it"),
     ];
-    for (at, color, case) in cases {
-        assert!(
-            is(&image, at, color),
-            "{case}: {:?}",
-            pixel(&image, at.0, at.1)
-        );
-    }
+    assert_pixels(&image, &cases);
 }
 
 #[test]
@@ -154,13 +231,7 @@ fn segments_and_polylines_stroke_their_width() {
         ((25, 40), BLUE, "its second leg, snapped onto column 25"),
         ((15, 40), WHITE, "the corner isn't filled in"),
     ];
-    for (at, color, case) in cases {
-        assert!(
-            is(&image, at, color),
-            "{case}: {:?}",
-            pixel(&image, at.0, at.1)
-        );
-    }
+    assert_pixels(&image, &cases);
 }
 
 #[test]
@@ -178,13 +249,7 @@ fn rectangle_outlines_stay_inside_the_rectangle() {
         ((29, 29), RED, "the bottom-right corner"),
         ((20, 20), WHITE, "the middle"),
     ];
-    for (at, color, case) in cases {
-        assert!(
-            is(&image, at, color),
-            "{case}: {:?}",
-            pixel(&image, at.0, at.1)
-        );
-    }
+    assert_pixels(&image, &cases);
 }
 
 #[test]
@@ -230,17 +295,12 @@ fn text_lands_where_achart_text_places_it() {
         weight: WeightToken::Text.into(),
     }];
     let image = draw(&commands, 30, 30);
-    let inter = Inter::new().unwrap();
-    let [glyph] = inter.place(origin, "H", 20.0)[..] else {
+    let font = Inter::new().unwrap();
+    let [glyph] = font.place(origin, "H", 20.0)[..] else {
         panic!("one glyph")
     };
-    let mask = inter.draw(glyph.key).unwrap();
-    let width = usize::try_from(mask.width).unwrap();
-    for (index, &coverage) in mask.coverage.iter().enumerate() {
-        let column = u32::try_from(index % width).unwrap();
-        let row = u32::try_from(index / width).unwrap();
-        let x = u32::try_from(glyph.x as i32 + mask.left).unwrap() + column;
-        let y = u32::try_from(glyph.y as i32 + mask.top).unwrap() + row;
+    let mask = font.draw(glyph.key).unwrap();
+    for ((x, y), coverage) in mask_pixels(glyph, &mask) {
         let ink = 255 - pixel(&image, x, y).r;
         assert!(
             ink.abs_diff(coverage) <= 1,
@@ -265,13 +325,7 @@ fn clips_move_and_limit_what_they_hold() {
         ((20, 15), WHITE, "right of it"),
         ((15, 20), WHITE, "below it"),
     ];
-    for (at, color, case) in cases {
-        assert!(
-            is(&image, at, color),
-            "{case}: {:?}",
-            pixel(&image, at.0, at.1)
-        );
-    }
+    assert_pixels(&image, &cases);
 }
 
 #[test]
@@ -315,8 +369,15 @@ fn a_scale_draws_each_pixel_larger() {
         scale: 1.5,
         ..Size::new(3, 3)
     };
-    let image = render(&[], &Theme::default(), odd).unwrap();
+    let theme = Theme::default();
+    let image = render(&[], &theme, odd).unwrap();
     assert_eq!(image.width(), 5, "4.5 pixels round up");
+    let background = theme.color(ColorToken::Background);
+    assert_eq!(
+        pixel(&image, 4, 4),
+        background,
+        "the last pixel is filled too"
+    );
 }
 
 #[test]
@@ -396,67 +457,6 @@ fn write_golden_image() {
     std::fs::write(path, image.to_png().unwrap()).unwrap();
 }
 
-fn scene_size() -> Size {
-    Size {
-        scale: 2.0,
-        ..Size::new(120, 80)
-    }
-}
-
-/// A list with a command of every kind, in tokens and values, dashed and solid.
-fn scene() -> Vec<Command> {
-    let dashed = Stroke {
-        color: Paint::Token(ColorToken::Series2),
-        width: Length::Pixels(1.5),
-        dash: Dash::Pattern(DashPattern::new(&[3.0, 1.0, 0.0, 1.0]).unwrap()),
-    };
-    vec![
-        Command::FillRects {
-            color: Paint::Token(ColorToken::CandleUpBody),
-            rects: vec![rect(10.0, 20.0, 8.0, 30.0), rect(22.0, 30.0, 8.0, 15.0)],
-        },
-        Command::StrokeRects {
-            stroke: stroke(BLACK, 1.0, Dash::DOTTED),
-            rects: vec![rect(34.0, 15.0, 12.0, 40.0)],
-        },
-        Command::FillTriangles {
-            color: Paint::Color(Color { a: 128, ..BLUE }),
-            triangles: vec![[
-                Point::new(50.0, 60.0),
-                Point::new(70.0, 20.0),
-                Point::new(90.0, 60.0),
-            ]],
-        },
-        Command::Polyline {
-            stroke: dashed,
-            points: vec![
-                Point::new(5.0, 70.0),
-                Point::new(40.0, 62.5),
-                Point::new(75.0, 75.0),
-                Point::new(115.0, 5.0),
-            ],
-        },
-        Command::Clip {
-            offset: Point::new(60.0, 0.0),
-            rect: rect(0.0, 0.0, 60.0, 18.0),
-            commands: vec![
-                Command::Segments {
-                    stroke: stroke(RED, 2.0, Dash::SOLID),
-                    segments: vec![[Point::new(-20.0, 9.0), Point::new(80.0, 9.0)]],
-                },
-                Command::Text {
-                    origin: Point::new(4.0, 14.0),
-                    content: "AVa 12.5%".into(),
-                    size: Length::Token(LengthToken::TextXs),
-                    color: Paint::Token(ColorToken::AxisText),
-                    font: FontToken::Ui.into(),
-                    weight: WeightToken::Text.into(),
-                },
-            ],
-        },
-    ]
-}
-
 #[test]
 fn bad_sizes_and_scales_are_refused() {
     let theme = Theme::default();
@@ -474,6 +474,7 @@ fn bad_sizes_and_scales_are_refused() {
     let cases = [
         Size::new(0, 10),
         Size::new(10, 0),
+        Size::new(10_000, 10_000),
         Size::new(u32::MAX, u32::MAX),
         Size {
             scale: 1e10,
@@ -490,6 +491,22 @@ fn bad_sizes_and_scales_are_refused() {
 }
 
 #[test]
+fn images_stop_at_the_most_pixels() {
+    let at = |width, height, scale| {
+        image_size(Size {
+            scale,
+            ..Size::new(width, height)
+        })
+    };
+    assert_eq!(at(8192, 8192, 1.0), Some((8192, 8192)), "the most");
+    assert_eq!(at(8193, 8192, 1.0), None, "one column more");
+    assert_eq!(at(4096, 4096, 2.0), Some((8192, 8192)), "the most, scaled");
+    assert_eq!(at(1, 1 << 26, 1.0), Some((1, 1 << 26)), "one tall column");
+    assert_eq!(u64::from(8192_u32 * 8192), MAX_PIXELS);
+    assert_eq!(at(3, 3, 1.5), Some((5, 5)), "rounded up");
+}
+
+#[test]
 fn errors_explain_themselves() {
     let cases = [
         (
@@ -501,7 +518,7 @@ fn errors_explain_themselves() {
                 width: 0,
                 height: 5,
             },
-            "a surface of 0 by 5 pixels makes an image that is empty or too large to draw",
+            "a surface of 0 by 5 pixels makes an image that is empty or larger than 8192 by 8192",
         ),
         (RenderError::FontUnreadable, "the built-in font didn't load"),
         (
@@ -528,10 +545,10 @@ fn the_measurer_measures_as_achart_text_does_at_its_scale() {
         font: FontToken::Ui.into(),
         weight: WeightToken::Text.into(),
     };
-    let inter = Inter::new().unwrap();
+    let font = Inter::new().unwrap();
     for scale in [1.0, 1.5] {
         let measure = CpuMeasure::new(scale).unwrap();
-        assert_eq!(measure.measure(&run), inter.measure(&run, scale), "{scale}");
+        assert_eq!(measure.measure(&run), font.measure(&run, scale), "{scale}");
     }
     // 600 pixels at scale 2 is past the largest size, so only the scale tells them apart.
     let large = Run { size: 600.0, ..run };

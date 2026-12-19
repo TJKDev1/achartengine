@@ -27,7 +27,7 @@ pub struct TextMeasurer {
     generation: AtomicU64,
 }
 
-// The font wouldn't help anyone reading it.
+// A derived `Debug` would print the scale factor as its bits, a meaningless large integer.
 impl core::fmt::Debug for TextMeasurer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("TextMeasurer").finish_non_exhaustive()

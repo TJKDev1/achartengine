@@ -1,8 +1,4 @@
-#![expect(
-    clippy::float_cmp,
-    clippy::cast_possible_truncation,
-    reason = "the styles compared are exact in f32, and glyph pen positions are whole pixels"
-)]
+#![expect(clippy::float_cmp, reason = "the styles compared are exact in f32")]
 
 use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, WeightToken};
@@ -12,12 +8,13 @@ use achart_text::Inter;
 use tiny_skia::Pixmap;
 
 use super::{SkiaCanvas, font_size};
+use crate::tests::mask_pixels;
 
 const RED: &str = "#ff0000ff";
 
 /// A canvas 20 by 20 pixels, transparent, drawing in red.
-fn canvas(inter: &Inter) -> SkiaCanvas<'_> {
-    let mut canvas = SkiaCanvas::new(Pixmap::new(20, 20).unwrap(), inter);
+fn red_canvas(font: &Inter) -> SkiaCanvas<'_> {
+    let mut canvas = SkiaCanvas::new(Pixmap::new(20, 20).unwrap(), font);
     canvas.set_fill_style(RED);
     canvas.set_stroke_style(RED);
     canvas
@@ -26,6 +23,15 @@ fn canvas(inter: &Inter) -> SkiaCanvas<'_> {
 /// The opacity of the pixel at `(x, y)`.
 fn alpha(canvas: &SkiaCanvas<'_>, x: u32, y: u32) -> u8 {
     canvas.pixmap.pixel(x, y).unwrap().alpha()
+}
+
+/// Whether nothing was drawn on `canvas`.
+fn is_blank(canvas: &SkiaCanvas<'_>) -> bool {
+    canvas
+        .pixmap
+        .pixels()
+        .iter()
+        .all(|pixel| pixel.alpha() == 0)
 }
 
 /// Fills a square of `side` pixels at the origin.
@@ -57,8 +63,8 @@ fn a_font_size_is_its_first_number_of_pixels() {
 
 #[test]
 fn styles_a_browser_would_refuse_are_ignored() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_fill_style("red");
     canvas.set_stroke_style("not a colour");
     canvas.set_line_width(0.0);
@@ -78,8 +84,8 @@ fn styles_a_browser_would_refuse_are_ignored() {
 
 #[test]
 fn styles_a_browser_would_take_are_set() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_fill_style("#01020304");
     canvas.set_stroke_style("#05060708");
     canvas.set_line_width(2.5);
@@ -106,8 +112,8 @@ fn styles_a_browser_would_take_are_set() {
 
 #[test]
 fn restore_brings_back_what_save_kept() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.save();
     canvas.translate(10.0, 10.0);
     canvas.set_fill_style("#0000ffff");
@@ -128,8 +134,8 @@ fn restore_brings_back_what_save_kept() {
 
 #[test]
 fn transforms_scale_then_move() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_transform(2.0, 4.0, 0.0);
     canvas.translate(1.0, 1.0);
     canvas.begin_path();
@@ -144,8 +150,8 @@ fn transforms_scale_then_move() {
 
 #[test]
 fn clips_nest_and_an_empty_one_hides_everything() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.save();
     canvas.begin_path();
     canvas.rect(0.0, 0.0, 10.0, 20.0);
@@ -159,23 +165,17 @@ fn clips_nest_and_an_empty_one_hides_everything() {
     assert_eq!(alpha(&canvas, 2, 7), 0, "outside the second");
     assert_eq!(alpha(&canvas, 12, 7), 0, "outside the first");
 
-    let mut hidden = self::canvas(&inter);
+    let mut hidden = red_canvas(&font);
     hidden.begin_path();
     hidden.clip();
     fill_square(&mut hidden, 20.0);
-    assert!(
-        hidden
-            .pixmap
-            .pixels()
-            .iter()
-            .all(|pixel| pixel.alpha() == 0)
-    );
+    assert!(is_blank(&hidden), "an empty clip hides everything");
 }
 
 #[test]
 fn paths_are_built_as_a_canvas_builds_them() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     // A line from an empty path starts it, so the triangle has its three corners.
     canvas.begin_path();
     canvas.line_to(0.0, 0.0);
@@ -192,17 +192,17 @@ fn paths_are_built_as_a_canvas_builds_them() {
     assert_eq!(alpha(&canvas, 18, 18), 255, "the corner square");
     assert_eq!(alpha(&canvas, 16, 18), 0, "left of it");
     // Filling or stroking an empty path draws nothing.
-    let mut empty = self::canvas(&inter);
+    let mut empty = red_canvas(&font);
     empty.begin_path();
     empty.fill();
     empty.stroke();
-    assert!(empty.pixmap.pixels().iter().all(|pixel| pixel.alpha() == 0));
+    assert!(is_blank(&empty), "an empty path draws nothing");
 }
 
 #[test]
 fn fill_rect_leaves_the_path_alone() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.begin_path();
     canvas.move_to(0.0, 10.0);
     canvas.line_to(20.0, 10.0);
@@ -216,8 +216,8 @@ fn fill_rect_leaves_the_path_alone() {
 
 #[test]
 fn strokes_take_the_width_cap_and_dashes() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_line_width(4.0);
     canvas.set_line_cap(LineCap::Round);
     canvas.set_line_dash(&[0.0, 10.0]);
@@ -236,59 +236,43 @@ fn strokes_take_the_width_cap_and_dashes() {
 
 #[test]
 fn text_is_drawn_at_its_scaled_size_in_its_colour() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_fill_style("#00000080");
     canvas.set_font("400 7px serif");
     canvas.set_transform(2.0, 1.0, 0.0);
     canvas.fill_text("H", 0.5, 8.0);
     // At 2x the H is 14 pixels per em, from (2, 16) on the pixmap.
-    let [glyph] = inter.place(Point::new(2.0, 16.0), "H", 14.0)[..] else {
+    let [glyph] = font.place(Point::new(2.0, 16.0), "H", 14.0)[..] else {
         panic!("one glyph")
     };
-    let mask = inter.draw(glyph.key).unwrap();
-    let width = usize::try_from(mask.width).unwrap();
-    let solid = mask.coverage.iter().position(|&coverage| coverage == 255);
-    let solid = solid.unwrap();
-    let x = u32::try_from(glyph.x as i32 + mask.left).unwrap();
-    let y = u32::try_from(glyph.y as i32 + mask.top).unwrap();
-    let column = u32::try_from(solid % width).unwrap();
-    let row = u32::try_from(solid / width).unwrap();
-    assert_eq!(
-        alpha(&canvas, x + column, y + row),
-        128,
-        "half the colour's alpha"
-    );
-    let empty = mask.coverage.iter().position(|&coverage| coverage == 0);
-    if let Some(empty) = empty {
-        let column = u32::try_from(empty % width).unwrap();
-        let row = u32::try_from(empty / width).unwrap();
-        assert_eq!(alpha(&canvas, x + column, y + row), 0, "no ink, no colour");
+    let mask = font.draw(glyph.key).unwrap();
+    let pixels = mask_pixels(glyph, &mask);
+    let solid = pixels.iter().find(|(_, coverage)| *coverage == 255);
+    let ((x, y), _) = *solid.unwrap();
+    assert_eq!(alpha(&canvas, x, y), 128, "half the colour's alpha");
+    let empty = pixels.iter().find(|(_, coverage)| *coverage == 0);
+    if let Some(&((x, y), _)) = empty {
+        assert_eq!(alpha(&canvas, x, y), 0, "no ink, no colour");
     }
 }
 
 #[test]
 fn text_outside_the_clip_isnt_drawn() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.begin_path();
     canvas.rect(0.0, 0.0, 0.0, 0.0);
     canvas.clip();
     canvas.set_font("400 16px serif");
     canvas.fill_text("HH", 0.0, 16.0);
-    assert!(
-        canvas
-            .pixmap
-            .pixels()
-            .iter()
-            .all(|pixel| pixel.alpha() == 0)
-    );
+    assert!(is_blank(&canvas), "the clip has no area");
 }
 
 #[test]
 fn text_is_measured_at_the_transforms_scale() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = canvas(&inter);
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
     canvas.set_font("400 600px serif");
     let unscaled = canvas.measure_text("AVa");
     let run = Run {
@@ -297,7 +281,7 @@ fn text_is_measured_at_the_transforms_scale() {
         font: FontToken::Ui.into(),
         weight: WeightToken::Text.into(),
     };
-    let metrics = inter.measure(&run, 1.0);
+    let metrics = font.measure(&run, 1.0);
     assert_eq!(unscaled.width, f64::from(metrics.advance), "width");
     assert_eq!(unscaled.ascent, f64::from(metrics.ascent), "ascent");
     assert_eq!(unscaled.descent, f64::from(metrics.descent), "descent");

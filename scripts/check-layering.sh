@@ -30,7 +30,7 @@ declare -A allowed=(
   [achart-text]="achart-draw"
   [achart-frontend-wgpu]="achart-draw achart-text"
   # The headless rasterizer answers the Canvas2D calls the canvas frontend maps commands to, and
-  # draws text with the wgpu frontend's glyphs (DESIGN §11).
+  # draws text with achart-text, as the wgpu frontend does (DESIGN §11).
   [achart-render-cpu]="achart-draw achart-frontend-canvas achart-text"
   # The widget library: widget trees laid out with the theme's lengths and drawn as draw
   # commands, which panels and native hosts link (ADR 0063).

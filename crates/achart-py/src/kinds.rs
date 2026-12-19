@@ -1,19 +1,18 @@
 //! The kinds of node and series a chart is built from, with the names the web build gives them.
 
+use achart_abi::SettingsCodec as _;
 use achart_chart::{NativeSeries, SeriesInstance, SeriesKinds};
 use achart_core::Settings;
 use achart_market_series::Candles;
 use achart_series::{Line, Series};
 
-use achart_abi::SettingsCodec as _;
-
-/// The bars read from CSV text.
+/// The CSV reader's node kind.
 pub(crate) const CSV: &str = "achart.csv";
-/// The SMA's node kind, the SMA plugin's id.
+/// The SMA's node kind, which is the SMA plugin's id.
 pub(crate) const SMA: &str = "achart.sma";
-/// The candle series.
+/// The candle series' kind.
 pub(crate) const CANDLES: &str = "chart.candles";
-/// The line series.
+/// The line series' kind.
 pub(crate) const LINE: &str = "chart.line";
 
 /// Starts the native series a chart's kinds name.

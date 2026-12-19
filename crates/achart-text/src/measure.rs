@@ -56,6 +56,7 @@ fn line(font: &Font, size: f32) -> (f32, f32) {
         (ascent.max(0.0), descent.max(0.0))
     })
 }
+
 /// The caret positions between the clusters of `glyphs`, laid out left to right, in a text
 /// `len` bytes long that is `advance` pixels wide.
 ///

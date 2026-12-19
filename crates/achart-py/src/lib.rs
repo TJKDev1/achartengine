@@ -1,5 +1,5 @@
-//! Python bindings of AChartEngine (DESIGN D11, T11): load bars from CSV, add indicators and
-//! export the chart as a PNG, with no window.
+//! Python bindings of AChartEngine (DESIGN D11, T11): load bars from CSV, add simple moving
+//! averages and export the chart as a PNG, with no window.
 //!
 //! ```python
 //! import achart
@@ -12,7 +12,8 @@
 //! The Python module is a thin layer over [`Chart`], plain Rust that builds the chart as the
 //! desktop and web hosts do: a graph with the CSV reader of `achart-sources`, the native SMA of
 //! `achart-indicators`, and the native candle and line series drawn by `achart-chart`, rendered
-//! by `achart-render-cpu`. The same bars and indicators give the same PNG bytes.
+//! by `achart-render-cpu`. On one machine, the same bars, SMAs, size, scale and mode give the
+//! same PNG bytes.
 
 mod chart;
 mod kinds;
@@ -32,9 +33,11 @@ mod achart {
     use pyo3::prelude::*;
     use pyo3::types::PyBytes;
 
-    use super::{Chart, py_error, size_and_mode};
+    use pyo3::exceptions::PyValueError;
 
-    /// A chart of bars drawn as candles, with indicators drawn over them as lines.
+    use super::{Chart, ChartError, py_error, size_and_mode};
+
+    /// A chart of bars drawn as candles, with each SMA drawn over them as a line.
     #[pyclass(name = "Chart", unsendable)]
     struct PyChart {
         chart: Chart,
@@ -46,10 +49,15 @@ mod achart {
     /// `volume` must be among them. A time is a UTC date such as `2024-01-02`, optionally with
     /// a time of day: `2024-01-02 09:30`. Rows must be in time order.
     ///
-    /// Raises `OSError` if the file can't be read and `ValueError` if it isn't bars.
+    /// Raises `OSError` if the file can't be read, and `ValueError` if it isn't UTF-8 text or
+    /// isn't bars.
     #[pyfunction]
     fn load_csv(path: PathBuf) -> PyResult<PyChart> {
-        let text = std::fs::read_to_string(path)?;
+        let bytes = std::fs::read(path)?;
+        let text = String::from_utf8(bytes).map_err(|error| {
+            let message = format!("can't read the bars: the file isn't UTF-8 text ({error})");
+            PyValueError::new_err(message)
+        })?;
         read_csv(&text)
     }
 
@@ -64,17 +72,19 @@ mod achart {
 
     #[pymethods]
     impl PyChart {
-        /// Adds the simple moving average of the closes over `length` bars, drawn as a line.
+        /// Adds the simple moving average of the closes over `period` bars, drawn as a line.
         ///
-        /// Raises `ValueError` if `length` is 0.
-        fn add_sma(&mut self, length: u32) -> PyResult<()> {
-            self.chart.add_sma(length).map_err(|error| py_error(&error))
+        /// Raises `ValueError` if `period` is 0, and `OverflowError` if it's negative.
+        fn add_sma(&mut self, period: u32) -> PyResult<()> {
+            self.chart.add_sma(period).map_err(|error| py_error(&error))
         }
 
         /// The chart as PNG bytes, `width` by `height` pixels times `scale`, in the `"dark"`
         /// or `"light"` theme.
         ///
-        /// Raises `ValueError` for a size, scale or mode that can't be drawn.
+        /// Raises `ValueError` for a size that is empty or more than 8192 by 8192 pixels once
+        /// scaled, a scale that isn't above 0, or another mode, and `OverflowError` for a
+        /// negative size.
         #[pyo3(signature = (width, height, *, scale = 1.0, mode = "dark"))]
         #[expect(
             clippy::too_many_arguments,
@@ -121,7 +131,9 @@ mod achart {
                 .chart
                 .render(size, mode)
                 .map_err(|error| py_error(&error))?;
-            image.to_png().map_err(|error| py_error(&error.into()))
+            image
+                .to_png()
+                .map_err(|error| py_error(&ChartError::Render(error)))
         }
     }
 }
@@ -160,12 +172,6 @@ fn py_error(error: &ChartError) -> PyErr {
         | ChartError::Render(RenderError::FontUnreadable | RenderError::Png(_)) => {
             PyRuntimeError::new_err(message)
         }
-    }
-}
-
-impl From<RenderError> for ChartError {
-    fn from(error: RenderError) -> Self {
-        Self::Render(error)
     }
 }
 

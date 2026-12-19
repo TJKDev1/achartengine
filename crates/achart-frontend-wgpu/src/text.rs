@@ -33,7 +33,7 @@ pub(crate) struct Text {
     atlas: Atlas,
     /// Every glyph drawn so far, with its place in the atlas. `None` for a glyph that has no
     /// ink, or is too large for the atlas at its largest, so it isn't drawn again.
-    glyphs: BTreeMap<GlyphKey, Option<PlacedGlyph>>,
+    glyphs: BTreeMap<GlyphKey, Option<AtlasGlyph>>,
     /// Whether a glyph was left out because the atlas was full.
     overflowed: bool,
 }
@@ -50,7 +50,7 @@ impl fmt::Debug for Text {
 
 /// A glyph's mask in the atlas, and where it sits from the pen position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlacedGlyph {
+struct AtlasGlyph {
     mask: AtlasRect,
     left: i32,
     top: i32,
@@ -74,18 +74,18 @@ impl Text {
     /// Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out, and
     /// [`Self::take_overflowed`] says so.
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
-        let placed = self.font.place(origin, content, size);
-        let mut quads = Vec::with_capacity(placed.len());
-        for glyph in placed {
-            if let Some(mask) = self.place(glyph.key) {
+        let glyphs = self.font.place(origin, content, size);
+        let mut quads = Vec::with_capacity(glyphs.len());
+        for glyph in glyphs {
+            if let Some(in_atlas) = self.atlas_glyph(glyph.key) {
                 quads.push(GlyphQuad {
                     rect: Rect {
-                        x: glyph.x + whole_pixels(mask.left),
-                        y: glyph.y + whole_pixels(mask.top),
-                        width: whole_pixels(mask.mask.width),
-                        height: whole_pixels(mask.mask.height),
+                        x: glyph.x + whole_pixels(in_atlas.left),
+                        y: glyph.y + whole_pixels(in_atlas.top),
+                        width: whole_pixels(in_atlas.mask.width),
+                        height: whole_pixels(in_atlas.mask.height),
                     },
-                    mask: mask.mask,
+                    mask: in_atlas.mask,
                 });
             }
         }
@@ -145,9 +145,9 @@ impl Text {
     }
 
     /// Finds the glyph in the atlas, or draws it and adds it.
-    fn place(&mut self, key: GlyphKey) -> Option<PlacedGlyph> {
-        if let Some(placed) = self.glyphs.get(&key) {
-            return *placed;
+    fn atlas_glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+        if let Some(in_atlas) = self.glyphs.get(&key) {
+            return *in_atlas;
         }
         let mask = self.font.draw(key);
         // No ink, or too large for even an empty atlas at its largest: kept as `None`, so it
@@ -162,13 +162,13 @@ impl Text {
             self.overflowed = true;
             return None;
         };
-        let placed = PlacedGlyph {
+        let in_atlas = AtlasGlyph {
             mask: rect,
             left: mask.left,
             top: mask.top,
         };
-        self.glyphs.insert(key, Some(placed));
-        Some(placed)
+        self.glyphs.insert(key, Some(in_atlas));
+        Some(in_atlas)
     }
 }
 
@@ -244,12 +244,12 @@ mod tests {
         let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         // A quarter of a pixel past 10 is the first step. The baseline rounds to 30.
         let quads = text.layout(Point::new(10.25, 30.4), "H", 20.0);
-        let inter = Inter::new().unwrap();
-        let [placed] = inter.place(Point::new(10.25, 30.4), "H", 20.0)[..] else {
+        let font = Inter::new().unwrap();
+        let [glyph] = font.place(Point::new(10.25, 30.4), "H", 20.0)[..] else {
             panic!("one glyph")
         };
-        assert_eq!(placed.key.step, 1, "a quarter pixel right");
-        let expected = inter.draw(placed.key).unwrap();
+        assert_eq!(glyph.key.step, 1, "a quarter pixel right");
+        let expected = font.draw(glyph.key).unwrap();
         assert_ne!(expected.left, 0, "the H starts right of the pen");
         let [quad] = quads[..] else {
             panic!("one quad: {quads:?}")

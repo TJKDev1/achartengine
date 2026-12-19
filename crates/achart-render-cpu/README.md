@@ -17,4 +17,6 @@ to pixels, dashed and clipped as the browser host draws it. Text is placed and d
 `achart-text`, as the wgpu frontend draws it, and `CpuMeasure` measures it the same way for a
 host that lays out a chart before rendering it.
 
-The same commands, theme and size give the same PNG bytes.
+On one machine, the same commands, theme and size give the same PNG bytes. Another processor may
+round an antialiased edge differently, by up to 2 in a channel. Images stop at 8192 by 8192
+pixels (`MAX_PIXELS`).

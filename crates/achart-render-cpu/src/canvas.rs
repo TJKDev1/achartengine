@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use achart_draw::Color;
+use achart_draw::text::Run;
+use achart_draw::theme::{FontToken, WeightToken};
 use achart_frontend_canvas::{Canvas2d, LineCap, TextSize};
 use achart_text::{GlyphKey, GlyphMask, Inter};
 use tiny_skia::{
@@ -15,13 +17,10 @@ use tiny_skia::{
     Transform,
 };
 
-use achart_draw::text::Run;
-use achart_draw::theme::{FontToken, WeightToken};
-
 /// A canvas that draws into a pixmap.
 pub(crate) struct SkiaCanvas<'a> {
     pixmap: Pixmap,
-    inter: &'a Inter,
+    font: &'a Inter,
     /// Every glyph drawn so far, `None` for one with no ink.
     masks: BTreeMap<GlyphKey, Option<GlyphMask>>,
     path: PathBuilder,
@@ -65,11 +64,11 @@ impl Default for State {
 }
 
 impl<'a> SkiaCanvas<'a> {
-    /// A canvas that draws on `pixmap` and draws text in `inter`.
-    pub(crate) fn new(pixmap: Pixmap, inter: &'a Inter) -> Self {
+    /// A canvas that draws on `pixmap` and draws text in `font`.
+    pub(crate) fn new(pixmap: Pixmap, font: &'a Inter) -> Self {
         Self {
             pixmap,
-            inter,
+            font,
             masks: BTreeMap::new(),
             path: PathBuilder::new(),
             state: State::default(),
@@ -80,38 +79,6 @@ impl<'a> SkiaCanvas<'a> {
     /// The pixmap with what was drawn on it.
     pub(crate) fn into_pixmap(self) -> Pixmap {
         self.pixmap
-    }
-
-    /// Draws `mask` in `color` with its top-left corner at `(x, y)` on the pixmap, inside the
-    /// clip.
-    fn blend_mask(&mut self, mask: &GlyphMask, (x, y): (i32, i32), color: Color) {
-        let Some(mut glyph) = Pixmap::new(mask.width, mask.height) else {
-            return;
-        };
-        for (pixel, &coverage) in glyph.pixels_mut().iter_mut().zip(&mask.coverage) {
-            let alpha = u16::from(color.a) * u16::from(coverage) / 255;
-            let alpha = u8::try_from(alpha).unwrap_or(u8::MAX);
-            *pixel = ColorU8::from_rgba(color.r, color.g, color.b, alpha).premultiply();
-        }
-        let clip = self.state.clip.as_ref();
-        let (identity, paint) = (Transform::identity(), PixmapPaint::default());
-        self.pixmap
-            .draw_pixmap(x, y, glyph.as_ref(), &paint, identity, clip);
-    }
-
-    /// The glyph mask `key` names, drawn once and kept.
-    fn mask(&mut self, key: GlyphKey) -> Option<GlyphMask> {
-        let inter = self.inter;
-        self.masks
-            .entry(key)
-            .or_insert_with(|| inter.draw(key))
-            .clone()
-    }
-
-    /// The scale of the transform, from the units of the canvas to pixels. The canvas frontend
-    /// only scales evenly and moves, so x's scale is y's.
-    fn scale(&self) -> f32 {
-        self.state.transform.sx
     }
 }
 
@@ -284,7 +251,7 @@ impl Canvas2d for SkiaCanvas<'_> {
         let origin = achart_draw::Point::new(origin.x, origin.y);
         let size = self.state.font_size * self.scale();
         let color = self.state.fill;
-        for glyph in self.inter.place(origin, text, size) {
+        for glyph in self.font.place(origin, text, size) {
             let Some(mask) = self.mask(glyph.key) else {
                 continue;
             };
@@ -295,18 +262,57 @@ impl Canvas2d for SkiaCanvas<'_> {
 
     /// Measures `text` in the font as it is drawn at the transform's scale.
     fn measure_text(&mut self, text: &str) -> TextSize {
+        // `achart-text` draws every run in Inter Regular, so the tokens don't change the metrics.
         let run = Run {
             content: text,
             size: self.state.font_size,
             font: FontToken::Ui.into(),
             weight: WeightToken::Text.into(),
         };
-        let metrics = self.inter.measure(&run, f64::from(self.scale()));
+        let metrics = self.font.measure(&run, f64::from(self.scale()));
         TextSize {
             width: f64::from(metrics.advance),
             ascent: f64::from(metrics.ascent),
             descent: f64::from(metrics.descent),
         }
+    }
+}
+
+impl SkiaCanvas<'_> {
+    /// Draws `mask` in `color` with its top-left corner at `(x, y)` on the pixmap, inside the
+    /// clip.
+    fn blend_mask(&mut self, mask: &GlyphMask, (x, y): (i32, i32), color: Color) {
+        let Some(mut tinted) = Pixmap::new(mask.width, mask.height) else {
+            return;
+        };
+        for (pixel, &coverage) in tinted.pixels_mut().iter_mut().zip(&mask.coverage) {
+            let alpha = u16::from(color.a) * u16::from(coverage) / 255;
+            let alpha = u8::try_from(alpha).unwrap_or(u8::MAX);
+            *pixel = ColorU8::from_rgba(color.r, color.g, color.b, alpha).premultiply();
+        }
+        self.pixmap.draw_pixmap(
+            x,
+            y,
+            tinted.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            self.state.clip.as_ref(),
+        );
+    }
+
+    /// The glyph mask `key` names, drawn once and kept.
+    fn mask(&mut self, key: GlyphKey) -> Option<GlyphMask> {
+        let font = self.font;
+        self.masks
+            .entry(key)
+            .or_insert_with(|| font.draw(key))
+            .clone()
+    }
+
+    /// The scale of the transform, from the units of the canvas to pixels. The canvas frontend
+    /// only scales evenly and moves, so x's scale is y's.
+    fn scale(&self) -> f32 {
+        self.state.transform.sx
     }
 }
 

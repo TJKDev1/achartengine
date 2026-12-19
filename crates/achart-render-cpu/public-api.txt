@@ -89,4 +89,5 @@ impl core::marker::Unpin for achart_render_cpu::Size
 impl core::marker::UnsafeUnpin for achart_render_cpu::Size
 impl core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::Size
 impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::Size
+pub const achart_render_cpu::MAX_PIXELS: u64
 pub fn achart_render_cpu::render(&[achart_draw::Command], &achart_draw::theme::Theme, achart_render_cpu::Size) -> core::result::Result<achart_render_cpu::Image, achart_render_cpu::RenderError>
