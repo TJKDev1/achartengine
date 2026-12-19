@@ -258,7 +258,7 @@ a record lets it in.
 | A catalog with network, outside the `@` scope | Nothing |
 | A catalog with no network, outside the `@` scope | The one symbol-like word the palette parsed from the query, at most 12 bytes of ASCII letters, digits and `./:-_`, or nothing |
 | A catalog, in the `@` scope | The query, at most 256 bytes, as ADR 0067 has it |
-| A provider with no network | The query as typed, debounced, in every scope but `!` |
+| A provider with no network | The query as typed, once it stays unchanged for 150 ms, in every scope but `!` |
 | A provider with network | Nothing, until the user turns on its "search as you type" setting (off by default), or picks its "Search <name>" row at the end of the list, which sends the current query once |
 | An Ask provider | The question and the context the host builds (below), only when the user presses Enter in the `!` scope or picks the Ask row |
 
@@ -300,8 +300,11 @@ which may publish it on a topic it was granted. The palette shows a row in a sco
 action fits: a symbol in `@`, a command in `>`, both outside a scope.
 
 `Unavailable` and `Failed` show as one row in the provider's group with Retry. `Denied`, a call
-the plugin needs and wasn't granted, shows as a trust row for the provider. The host's budget for
-an answer is 1,500 ms, and an answer after that is dropped. A new query replaces the last one,
+the plugin needs and wasn't granted, shows as a trust row for the provider. A `Denied` answer is
+only the plugin's claim. The row opens the review only if the host refused one of the instance's
+calls since the request reached it, and then names what it refused, as for a catalog (#481).
+Otherwise it says "Not allowed" with the plugin's message. The host's budget for an answer is
+1,500 ms, counted on the step time the app gives the host, and an answer after that is dropped. A new query replaces the last one,
 and a provider may answer only the newest request it holds. Answers are cached per provider and
 query until the palette closes.
 
@@ -357,7 +360,8 @@ answer carries no licence, and nothing the instance receives is journaled. A plu
 a catalog gets two instances, since a catalog lives as long as the picker.
 
 The instance has a store of its own, apart from its nodes' and its catalog's, which the host
-clears when the plugin's module changes. An upgrade that asks for network finds no query the
+clears when the plugin's module changes. The desktop host keeps it in memory, so it lasts while
+the app runs. An upgrade that asks for network finds no query the
 plugin stored while it had none.
 
 The palette starts the instances it needs when it opens and stops them when it closes, which
@@ -478,7 +482,10 @@ text, no provider row and no sensitive command. The user can turn the history of
 in the app's settings, and safe mode reads none of it.
 
 The palette's other state is app settings in a schema no screen shows (DESIGN §4.7): the sources
-pinned in `@`, each provider's "search as you type", and what each Ask provider shares.
+pinned in `@`, each provider's "search as you type", and what each Ask provider shares. "Search
+as you type" is a list of the plugin ids that have it on. What Ask shares is two lists, the
+providers that share the question only and those that share the chart and prices. An Ask
+provider in neither list shares the chart.
 
 ## Consequences
 

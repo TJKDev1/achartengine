@@ -3176,6 +3176,32 @@ impl core::marker::Unpin for achart_desktop::PaletteProviderFailed
 impl core::marker::UnsafeUnpin for achart_desktop::PaletteProviderFailed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteProviderFailed
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteProviderFailed
+pub struct achart_desktop::PaletteProviders
+impl achart_desktop::PaletteProviders
+pub fn achart_desktop::PaletteProviders::apply(&mut self, &achart_palette::view::PaletteEffect, achart_desktop::ProvidersContext<'_>) -> core::result::Result<bool, achart_desktop::PreferencesError>
+pub fn achart_desktop::PaletteProviders::ask_providers_mut(&mut self) -> &mut [achart_palette::rows::AskProvider]
+pub fn achart_desktop::PaletteProviders::asking(&self) -> core::option::Option<&str>
+pub fn achart_desktop::PaletteProviders::close(&mut self, &mut achart_desktop::Host)
+pub fn achart_desktop::PaletteProviders::new() -> Self
+pub fn achart_desktop::PaletteProviders::open(&mut self, &mut achart_desktop::Host, &achart_desktop::Preferences) -> alloc::vec::Vec<(alloc::string::String, achart_desktop::DesktopError)>
+pub fn achart_desktop::PaletteProviders::search_providers_mut(&mut self) -> &mut [achart_palette::rows::SearchProvider]
+pub fn achart_desktop::PaletteProviders::set_ask_sharing(&mut self, &mut achart_desktop::Preferences, &str, achart_palette::routing::AskSharing) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::PaletteProviders::set_search_as_you_type(&mut self, &mut achart_desktop::Preferences, &str, bool) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::PaletteProviders::sources<'a>(&'a self, achart_palette::rows::Sources<'a>) -> achart_palette::rows::Sources<'a>
+pub fn achart_desktop::PaletteProviders::tick(&mut self, &mut achart_desktop::Host, &mut achart_palette::view::Palette, &achart_palette::plan::PlanEnvironment<'_>, achart_core::column::Timestamp) -> achart_desktop::ProvidersTick
+impl core::default::Default for achart_desktop::PaletteProviders
+pub fn achart_desktop::PaletteProviders::default() -> Self
+impl core::fmt::Debug for achart_desktop::PaletteProviders
+pub fn achart_desktop::PaletteProviders::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PaletteProviders
+impl core::marker::Freeze for achart_desktop::PaletteProviders
+impl core::marker::Move for achart_desktop::PaletteProviders
+impl !core::marker::Send for achart_desktop::PaletteProviders
+impl !core::marker::Sync for achart_desktop::PaletteProviders
+impl core::marker::Unpin for achart_desktop::PaletteProviders
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteProviders
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteProviders
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteProviders
 pub struct achart_desktop::PaletteSources
 pub achart_desktop::PaletteSources::app_commands: alloc::vec::Vec<achart_palette::rows::AppCommand>
 pub achart_desktop::PaletteSources::plugin_commands: alloc::vec::Vec<achart_palette::rows::PluginCommand>
@@ -3554,6 +3580,44 @@ impl core::marker::Unpin for achart_desktop::PromptItem
 impl core::marker::UnsafeUnpin for achart_desktop::PromptItem
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PromptItem
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PromptItem
+pub struct achart_desktop::ProvidersContext<'a>
+pub achart_desktop::ProvidersContext::chart: core::option::Option<&'a achart_palette::routing::ChartSnapshot>
+pub achart_desktop::ProvidersContext::host: &'a mut achart_desktop::Host
+pub achart_desktop::ProvidersContext::now: achart_core::column::Timestamp
+pub achart_desktop::ProvidersContext::preferences: &'a mut achart_desktop::Preferences
+impl<'a> core::fmt::Debug for achart_desktop::ProvidersContext<'a>
+pub fn achart_desktop::ProvidersContext<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Forget for achart_desktop::ProvidersContext<'a>
+impl<'a> core::marker::Freeze for achart_desktop::ProvidersContext<'a>
+impl<'a> core::marker::Move for achart_desktop::ProvidersContext<'a>
+impl<'a> !core::marker::Send for achart_desktop::ProvidersContext<'a>
+impl<'a> !core::marker::Sync for achart_desktop::ProvidersContext<'a>
+impl<'a> core::marker::Unpin for achart_desktop::ProvidersContext<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::ProvidersContext<'a>
+impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ProvidersContext<'a>
+impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_desktop::ProvidersContext<'a>
+pub struct achart_desktop::ProvidersTick
+pub achart_desktop::ProvidersTick::redraw: bool
+pub achart_desktop::ProvidersTick::refresh: bool
+impl core::clone::Clone for achart_desktop::ProvidersTick
+pub fn achart_desktop::ProvidersTick::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ProvidersTick
+impl core::cmp::PartialEq for achart_desktop::ProvidersTick
+pub fn achart_desktop::ProvidersTick::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::ProvidersTick
+pub fn achart_desktop::ProvidersTick::default() -> Self
+impl core::fmt::Debug for achart_desktop::ProvidersTick
+pub fn achart_desktop::ProvidersTick::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ProvidersTick
+impl core::marker::Forget for achart_desktop::ProvidersTick
+impl core::marker::Freeze for achart_desktop::ProvidersTick
+impl core::marker::Move for achart_desktop::ProvidersTick
+impl core::marker::Send for achart_desktop::ProvidersTick
+impl core::marker::Sync for achart_desktop::ProvidersTick
+impl core::marker::Unpin for achart_desktop::ProvidersTick
+impl core::marker::UnsafeUnpin for achart_desktop::ProvidersTick
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ProvidersTick
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ProvidersTick
 pub struct achart_desktop::ReadSetup
 pub achart_desktop::ReadSetup::defaults: core::option::Option<achart_desktop::NamedShare>
 pub achart_desktop::ReadSetup::header: achart_workspace::share::ShareHeader
@@ -4269,6 +4333,8 @@ impl<'a> core::marker::UnsafeUnpin for achart_desktop::YourDefaults<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::YourDefaults<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::YourDefaults<'a>
 pub const achart_desktop::APPEARANCE: achart_core::settings::schema::StaticGroup
+pub const achart_desktop::ASK_CHART_AND_PRICES_SETTING: &str
+pub const achart_desktop::ASK_QUESTION_ONLY_SETTING: &str
 pub const achart_desktop::DEFAULTS_FOLDER: &str
 pub const achart_desktop::DEVELOPER_TOOL_CLICK_DELAY: core::time::Duration
 pub const achart_desktop::DOUBLE_CLICK: core::time::Duration
@@ -4291,8 +4357,11 @@ pub const achart_desktop::PALETTE_COMMANDS: [achart_desktop::PaletteCommand; 7]
 pub const achart_desktop::PALETTE_HISTORY: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::PALETTE_HISTORY_FILE: &str
 pub const achart_desktop::PALETTE_HISTORY_SETTING: &str
+pub const achart_desktop::PALETTE_PROVIDERS: achart_core::settings::schema::StaticSettingsSchema
 pub const achart_desktop::PLUGINS_FOLDER: &str
 pub const achart_desktop::PRESETS_FOLDER: &str
+pub const achart_desktop::SEARCH_AS_YOU_TYPE_SETTING: &str
+pub const achart_desktop::SEARCH_DEBOUNCE_NANOS: i64
 pub const achart_desktop::SETUP_MANIFEST: &str
 pub const achart_desktop::SHARE_EXTENSION: &str
 pub const achart_desktop::SHELL: achart_core::settings::schema::StaticGroup

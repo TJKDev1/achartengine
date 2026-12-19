@@ -14,8 +14,10 @@
 //!
 //! [`PaletteSources`] builds the rows' inputs from the host: the app's commands and the loaded
 //! plugins' with their chords, and settings from any [`SettingsForm`]. [`run_palette_command`]
-//! runs a picked command row. Search providers, Ask, plans and previews (#501, #502, #503) reach
-//! the palette through [`PaletteLayer::palette_mut`].
+//! runs a picked command row. [`PaletteProviders`] runs the search providers and Ask: it starts
+//! their instances as the box opens, sends them what ADR 0075 allows, and gives their answers to
+//! the palette through [`PaletteLayer::palette_mut`]. Plans and previews (#502, #503) reach the
+//! palette there too.
 
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, TextArea};
@@ -37,8 +39,14 @@ use crate::form::panel_cursor;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
+mod providers;
 #[cfg(test)]
 mod tests;
+
+pub use providers::{
+    ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_PROVIDERS, PaletteProviders,
+    ProvidersContext, ProvidersTick, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS,
+};
 
 /// One of the app's commands that open the palette, and the scope it opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
