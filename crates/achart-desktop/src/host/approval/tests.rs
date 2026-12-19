@@ -377,6 +377,22 @@ fn only_the_node_that_doesnt_start_again_is_removed() {
     wire(&mut host, source, stored);
     let regranted = host.set_approval(CATALOG, &[]).unwrap();
     assert_eq!(regranted.restarted, [source], "the source starts again");
+    host.step(Timestamp(2)).unwrap();
+    let edits: Vec<HostEdit> = host
+        .take_journal()
+        .steps
+        .into_iter()
+        .flat_map(|step| step.edits)
+        .filter(|edit| matches!(edit, HostEdit::Remove { .. } | HostEdit::Restart { .. }))
+        .collect();
+    assert_eq!(
+        edits,
+        [
+            HostEdit::Remove { node: stored },
+            HostEdit::Restart { node: source }
+        ],
+        "the filter goes, then the source is built again without it"
+    );
     let [NotRestarted { node, error }] = regranted.removed.as_slice() else {
         panic!("one node removed, got {regranted:?}");
     };
