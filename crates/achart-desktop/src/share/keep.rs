@@ -7,10 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use achart_abi::Settings;
 use achart_draw::theme::{Mode, ThemeFile, Token, Value};
 use achart_workspace::share::{
-    DefaultsShare, DefaultsVariant, LayoutShare, LayoutWindow, ShareBody, ShareFile, StudyInput,
-    StudySetShare,
+    DefaultsShare, DefaultsVariant, LayoutShare, LayoutWindow, PresetShare, ShareBody, ShareFile,
+    StudyInput, StudySetShare,
 };
 
 use super::folder::{NamedShare, ReadSetup};
@@ -21,12 +22,13 @@ use super::folder::{NamedShare, ReadSetup};
 /// layer half-applied.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ImportLine {
-    /// One plugin's values on one layer: a preset's values (`variant: None`), or a defaults
-    /// file's values for every symbol and timeframe (`variant: None`) or for one variant.
+    /// One plugin's values on one settings layer: a preset's values, a defaults file's values
+    /// for every symbol and timeframe, or its values for one `variant`.
     Settings {
         /// Plugin id.
         plugin: String,
-        /// The defaults variant, or `None` for a preset or the defaults for every variant.
+        /// The defaults variant, or `None` for a preset's values and for the defaults that apply
+        /// to every variant.
         variant: Option<DefaultsVariant>,
     },
     /// One theme or overlay token.
@@ -48,6 +50,15 @@ pub enum ImportLine {
         /// Chart key name.
         chart: String,
     },
+}
+
+impl ImportLine {
+    pub(super) fn settings(plugin: &str, variant: Option<DefaultsVariant>) -> Self {
+        Self::Settings {
+            plugin: plugin.into(),
+            variant,
+        }
+    }
 }
 
 impl fmt::Display for ImportLine {
@@ -74,10 +85,8 @@ impl fmt::Display for ImportLine {
     }
 }
 
-/// A line that only works with another line of the same file.
-///
-/// In format 1 only study nodes depend on each other: a node that reads another node's output
-/// needs that node. Themes, overlays, presets, defaults and layouts don't refer to each other.
+/// A line that only works with another line of the same file: in format 1, a study node that
+/// reads another node's output (ADR 0062).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LineNeed {
     /// The line that depends on `needs`.
@@ -129,22 +138,20 @@ impl SetupKeep {
     }
 }
 
+/// Result of keeping lines. The need is boxed because it holds three strings, and an unboxed
+/// one makes `ShareImportError` too large to return (`clippy::result_large_err`).
+pub(super) type KeepResult<T> = Result<T, Box<LineNeed>>;
+
 /// Every line `file` would show in a preview, whether or not its plugin is installed, in file
 /// order.
 #[must_use]
 pub(super) fn lines_of(file: &ShareFile) -> Vec<ImportLine> {
     match &file.body {
         ShareBody::Theme(theme) | ShareBody::Overlay(theme) => token_lines(theme),
-        ShareBody::Preset(preset) => vec![ImportLine::Settings {
-            plugin: preset.plugin.clone(),
-            variant: None,
-        }],
+        ShareBody::Preset(preset) if preset.values.is_empty() => Vec::new(),
+        ShareBody::Preset(preset) => vec![ImportLine::settings(&preset.plugin, None)],
         ShareBody::Defaults(defaults) => defaults_lines(defaults),
-        ShareBody::StudySet(set) => set
-            .nodes
-            .keys()
-            .map(|name| ImportLine::StudyNode { name: name.clone() })
-            .collect(),
+        ShareBody::StudySet(set) => study_lines(set),
         ShareBody::Layout(layout) => layout_lines(layout),
         ShareBody::Setup(_) => Vec::new(),
     }
@@ -152,22 +159,28 @@ pub(super) fn lines_of(file: &ShareFile) -> Vec<ImportLine> {
 
 /// Every [`LineNeed`] in `file`.
 #[must_use]
-pub(super) fn needs_of(file: &ShareFile) -> Vec<LineNeed> {
+pub(super) fn line_needs_of(file: &ShareFile) -> Vec<LineNeed> {
     let ShareBody::StudySet(set) = &file.body else {
         return Vec::new();
     };
     let mut needs = Vec::new();
     for (name, node) in &set.nodes {
         for input in node.inputs.values() {
-            let need = match input {
-                StudyInput::Node { name: upstream, .. } => LineNeed {
-                    line: ImportLine::StudyNode { name: name.clone() },
-                    needs: ImportLine::StudyNode {
-                        name: upstream.clone(),
-                    },
-                },
-                StudyInput::Chart { .. } => continue,
+            let StudyInput::Node { name: upstream, .. } = input else {
+                continue;
             };
+            // An input naming a node the file lacks is the import's error to report, not a line
+            // the user could tick.
+            if !set.nodes.contains_key(upstream) {
+                continue;
+            }
+            let need = LineNeed {
+                line: ImportLine::StudyNode { name: name.clone() },
+                needs: ImportLine::StudyNode {
+                    name: upstream.clone(),
+                },
+            };
+            // A node can read the same upstream node through several inputs.
             if !needs.contains(&need) {
                 needs.push(need);
             }
@@ -181,10 +194,10 @@ pub(super) fn needs_of(file: &ShareFile) -> Vec<LineNeed> {
 /// # Errors
 ///
 /// The first [`LineNeed`] whose line is kept while the line it needs isn't. The import refuses it
-/// rather than dropping the dependent line on its own, so it never applies less than the user
-/// ticked.
-pub(super) fn kept_file(file: &ShareFile, keep: &Keep) -> Result<ShareFile, Box<LineNeed>> {
-    if let Some(unmet) = needs_of(file)
+/// so that it never applies less than the user ticked, as it would by dropping the dependent line
+/// on its own.
+pub(super) fn kept_file(file: &ShareFile, keep: &Keep) -> KeepResult<ShareFile> {
+    if let Some(unmet) = line_needs_of(file)
         .into_iter()
         .find(|need| keep.keeps(&need.line) && !keep.keeps(&need.needs))
     {
@@ -193,15 +206,7 @@ pub(super) fn kept_file(file: &ShareFile, keep: &Keep) -> Result<ShareFile, Box<
     let mut kept = file.clone();
     match &mut kept.body {
         ShareBody::Theme(theme) | ShareBody::Overlay(theme) => retain_tokens(theme, keep),
-        ShareBody::Preset(preset) => {
-            let line = ImportLine::Settings {
-                plugin: preset.plugin.clone(),
-                variant: None,
-            };
-            if !keep.keeps(&line) {
-                preset.values = achart_abi::Settings::new();
-            }
-        }
+        ShareBody::Preset(preset) => retain_preset(preset, keep),
         ShareBody::Defaults(defaults) => retain_defaults(defaults, keep),
         ShareBody::StudySet(set) => retain_study_nodes(set, keep),
         ShareBody::Layout(layout) => retain_charts(layout, keep),
@@ -210,48 +215,55 @@ pub(super) fn kept_file(file: &ShareFile, keep: &Keep) -> Result<ShareFile, Box<
     Ok(kept)
 }
 
-/// Whether keeping lines left `kept` with none of the lines `original` had. Such a file is
-/// neither applied nor copied into the user's folders, where an empty copy would replace a file
-/// of the same name.
+/// Whether `original` had lines and `kept` has none. Such a file is neither applied nor copied,
+/// because an empty copy would replace the user's file of the same name.
 #[must_use]
-pub(super) fn emptied(original: &ShareFile, kept: &ShareFile) -> bool {
+pub(super) fn left_empty(original: &ShareFile, kept: &ShareFile) -> bool {
     !lines_of(original).is_empty() && lines_of(kept).is_empty()
 }
 
 /// A copy of `setup` whose files keep only the lines `keep` keeps for them, without the files
-/// left with no lines.
+/// left empty.
 ///
 /// # Errors
 ///
 /// The first unmet [`LineNeed`] in any file.
-pub(super) fn kept_setup(setup: &ReadSetup, keep: &SetupKeep) -> Result<ReadSetup, Box<LineNeed>> {
-    let one = |named: &NamedShare| -> Result<Option<NamedShare>, Box<LineNeed>> {
-        let file = kept_file(&named.file, &keep.for_file(&named.path))?;
-        Ok((!emptied(&named.file, &file)).then(|| NamedShare {
-            path: named.path.clone(),
-            name: named.name.clone(),
-            file,
-        }))
-    };
-    let many = |files: &[NamedShare]| -> Result<Vec<NamedShare>, Box<LineNeed>> {
-        Ok(files
-            .iter()
-            .map(one)
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect())
+pub(super) fn kept_setup(setup: &ReadSetup, keep: &SetupKeep) -> KeepResult<ReadSetup> {
+    let one = |named: &Option<NamedShare>| match named {
+        Some(named) => kept_named(named, keep),
+        None => Ok(None),
     };
     Ok(ReadSetup {
         header: setup.header.clone(),
-        theme: setup.theme.as_ref().map(one).transpose()?.flatten(),
-        overlays: many(&setup.overlays)?,
-        layout: setup.layout.as_ref().map(one).transpose()?.flatten(),
-        defaults: setup.defaults.as_ref().map(one).transpose()?.flatten(),
-        presets: many(&setup.presets)?,
-        study_sets: many(&setup.study_sets)?,
+        theme: one(&setup.theme)?,
+        overlays: kept_named_all(&setup.overlays, keep)?,
+        layout: one(&setup.layout)?,
+        defaults: one(&setup.defaults)?,
+        presets: kept_named_all(&setup.presets, keep)?,
+        study_sets: kept_named_all(&setup.study_sets, keep)?,
         warnings: setup.warnings.clone(),
     })
+}
+
+/// `named` with only its kept lines, or `None` when keeping lines leaves it empty.
+fn kept_named(named: &NamedShare, keep: &SetupKeep) -> KeepResult<Option<NamedShare>> {
+    let file = kept_file(&named.file, &keep.for_file(&named.path))?;
+    if left_empty(&named.file, &file) {
+        return Ok(None);
+    }
+    Ok(Some(NamedShare {
+        path: named.path.clone(),
+        name: named.name.clone(),
+        file,
+    }))
+}
+
+fn kept_named_all(files: &[NamedShare], keep: &SetupKeep) -> KeepResult<Vec<NamedShare>> {
+    let mut kept = Vec::new();
+    for named in files {
+        kept.extend(kept_named(named, keep)?);
+    }
+    Ok(kept)
 }
 
 fn variant_words(variant: &DefaultsVariant) -> String {
@@ -296,20 +308,20 @@ fn retain_tokens(theme: &mut ThemeFile, keep: &Keep) {
     }
 }
 
+fn retain_preset(preset: &mut PresetShare, keep: &Keep) {
+    if !keep.keeps(&ImportLine::settings(&preset.plugin, None)) {
+        preset.values = Settings::new();
+    }
+}
+
 fn defaults_lines(defaults: &DefaultsShare) -> Vec<ImportLine> {
     let mut lines = Vec::new();
     for (plugin, entry) in &defaults.plugins {
         if !entry.values.is_empty() {
-            lines.push(ImportLine::Settings {
-                plugin: plugin.clone(),
-                variant: None,
-            });
+            lines.push(ImportLine::settings(plugin, None));
         }
         for variant in entry.variants.keys() {
-            lines.push(ImportLine::Settings {
-                plugin: plugin.clone(),
-                variant: Some(variant.clone()),
-            });
+            lines.push(ImportLine::settings(plugin, Some(variant.clone())));
         }
     }
     lines
@@ -317,23 +329,23 @@ fn defaults_lines(defaults: &DefaultsShare) -> Vec<ImportLine> {
 
 fn retain_defaults(defaults: &mut DefaultsShare, keep: &Keep) {
     for (plugin, entry) in &mut defaults.plugins {
-        let all = ImportLine::Settings {
-            plugin: plugin.clone(),
-            variant: None,
-        };
-        if !keep.keeps(&all) {
-            entry.values = achart_abi::Settings::new();
+        if !keep.keeps(&ImportLine::settings(plugin, None)) {
+            entry.values = Settings::new();
         }
-        entry.variants.retain(|variant, _| {
-            keep.keeps(&ImportLine::Settings {
-                plugin: plugin.clone(),
-                variant: Some(variant.clone()),
-            })
-        });
+        entry
+            .variants
+            .retain(|variant, _| keep.keeps(&ImportLine::settings(plugin, Some(variant.clone()))));
     }
     defaults
         .plugins
         .retain(|_, entry| !entry.values.is_empty() || !entry.variants.is_empty());
+}
+
+fn study_lines(set: &StudySetShare) -> Vec<ImportLine> {
+    set.nodes
+        .keys()
+        .map(|name| ImportLine::StudyNode { name: name.clone() })
+        .collect()
 }
 
 fn retain_study_nodes(set: &mut StudySetShare, keep: &Keep) {
@@ -354,8 +366,8 @@ fn layout_lines(layout: &LayoutShare) -> Vec<ImportLine> {
         .collect()
 }
 
-/// Keeps the kept charts, and drops a window that had charts and has none left. An empty window
-/// in the file stays.
+/// Drops the charts left out and any window that loses all its charts; a window that had none
+/// stays. Also trims each window's order and shares to the charts left.
 fn retain_charts(layout: &mut LayoutShare, keep: &Keep) {
     layout.windows.retain(|window, entry| {
         let had_charts = !entry.charts.is_empty();
@@ -371,7 +383,8 @@ fn retain_charts(layout: &mut LayoutShare, keep: &Keep) {
 }
 
 /// Drops the charts left out from a window's display order, and their size shares when the
-/// shares match the order one to one.
+/// shares match the order one to one. Shares that don't match the order aren't tied to a chart,
+/// so they stay as the file wrote them.
 fn retain_order(window: &mut LayoutWindow) {
     let order = std::mem::take(&mut window.order);
     if window.shares.len() == order.len() {

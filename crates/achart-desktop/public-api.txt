@@ -1086,7 +1086,7 @@ pub achart_desktop::ShareImportError::Connect::error: achart_core::graph::error:
 pub achart_desktop::ShareImportError::Connect::node: alloc::string::String
 pub achart_desktop::ShareImportError::Connect::port: usize
 pub achart_desktop::ShareImportError::Copy(achart_desktop::ShareFileError)
-pub achart_desktop::ShareImportError::NeedsLine(alloc::boxed::Box<achart_desktop::LineNeed>)
+pub achart_desktop::ShareImportError::MissingLine(alloc::boxed::Box<achart_desktop::LineNeed>)
 pub achart_desktop::ShareImportError::NoChartSource(achart_core::chart::ChartId)
 pub achart_desktop::ShareImportError::NoSuchChart(achart_core::chart::ChartId)
 pub achart_desktop::ShareImportError::NotTakenBack
@@ -2241,9 +2241,9 @@ pub achart_desktop::ImportPreview::changes: alloc::vec::Vec<achart_desktop::Plan
 pub achart_desktop::ImportPreview::ignored_local: alloc::vec::Vec<achart_desktop::IgnoredLocal>
 pub achart_desktop::ImportPreview::kind: achart_workspace::share::ShareKind
 pub achart_desktop::ImportPreview::layout_charts: alloc::vec::Vec<achart_desktop::PlannedChart>
+pub achart_desktop::ImportPreview::line_needs: alloc::vec::Vec<achart_desktop::LineNeed>
 pub achart_desktop::ImportPreview::lines: alloc::vec::Vec<achart_desktop::ImportLine>
 pub achart_desktop::ImportPreview::migrations: alloc::vec::Vec<achart_desktop::MigrationNote>
-pub achart_desktop::ImportPreview::needs: alloc::vec::Vec<achart_desktop::LineNeed>
 pub achart_desktop::ImportPreview::plugin_issues: alloc::vec::Vec<achart_desktop::PluginIssue>
 pub achart_desktop::ImportPreview::risks: alloc::vec::Vec<achart_desktop::RiskMark>
 pub achart_desktop::ImportPreview::theme_tokens: alloc::vec::Vec<achart_desktop::PlannedToken>

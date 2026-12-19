@@ -20,7 +20,7 @@ use crate::Host;
 use crate::host::{LayerTarget, TargetScope, Variant};
 
 use super::folder::{NamedShare, ReadSetup, SetupWarning};
-use super::keep::{ImportLine, LineNeed, lines_of, needs_of};
+use super::keep::{ImportLine, LineNeed, line_needs_of, lines_of};
 
 /// Where a [`ShareFile`] is targeted for preview or import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +59,8 @@ pub struct SetupImportTarget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedChange {
     /// The preview line the change belongs to: its plugin's values on its layer, or the study
-    /// node it sets.
+    /// node it sets. Stored because the `layer` text doesn't say which defaults variant the
+    /// change came from.
     pub line: ImportLine,
     /// Plugin id whose setting changes.
     pub plugin: String,
@@ -242,13 +243,13 @@ pub enum RiskMark {
 pub struct ImportPreview {
     /// Share file kind.
     pub kind: ShareKind,
-    /// Every line the user can untick, in file order, including the values of a plugin that
-    /// isn't installed, which wait (see [`plugin_issues`](Self::plugin_issues)). Pass the ones
-    /// the user keeps to [`Host::import_share`] in a [`Keep`](super::Keep).
+    /// Every line the user can untick, in file order. This includes the values of a plugin that
+    /// isn't installed, which wait for it (see [`plugin_issues`](Self::plugin_issues)). Pass the
+    /// kept lines to [`Host::import_share`] in a [`Keep`](super::Keep).
     pub lines: Vec<ImportLine>,
-    /// Lines that need another line. An import that keeps a line without the line it needs is
-    /// refused, so untick a line's dependents with it.
-    pub needs: Vec<LineNeed>,
+    /// Lines that need another line. Keeping a line without the line it needs refuses the
+    /// import.
+    pub line_needs: Vec<LineNeed>,
     /// Setting values that will be set and at which layer.
     pub changes: Vec<PlannedChange>,
     /// Study-set nodes that will be added, in topological order.
@@ -274,7 +275,7 @@ impl ImportPreview {
         Self {
             kind,
             lines: Vec::new(),
-            needs: Vec::new(),
+            line_needs: Vec::new(),
             changes: Vec::new(),
             added_nodes: Vec::new(),
             theme_tokens: Vec::new(),
@@ -339,7 +340,7 @@ impl Host {
     ) -> ImportPreview {
         let mut preview = ImportPreview::empty(file.kind());
         preview.lines = lines_of(file);
-        preview.needs = needs_of(file);
+        preview.line_needs = line_needs_of(file);
         let mut waiting = self.check_plugin_needs(file, &mut preview.plugin_issues);
         if let Some(extra) = extra {
             waiting.extend(extra.waiting.iter().cloned());
@@ -597,8 +598,9 @@ pub fn upstream_of_live_brokers(graph: &Graph) -> BTreeMap<NodeId, Vec<NodeId>> 
         .collect()
 }
 
-/// The preview line, plugin and layer label one batch of setting changes belongs to.
-struct ChangeSource<'a> {
+/// The preview line, plugin and layer label one batch of setting changes belongs to, passed as
+/// one argument to keep `record_changes` within clippy's argument limit.
+struct ChangeBatch<'a> {
     line: ImportLine,
     plugin: &'a str,
     layer: &'a str,
@@ -661,7 +663,7 @@ impl PreviewBuilder<'_> {
         let prev = layer_target
             .as_ref()
             .and_then(|t| self.host.existing_layer_settings(t));
-        let source = ChangeSource {
+        let source = ChangeBatch {
             line: ImportLine::Settings {
                 plugin: preset.plugin.clone(),
                 variant: None,
@@ -713,7 +715,7 @@ impl PreviewBuilder<'_> {
             return;
         }
         let prev = self.host.existing_layer_settings(&layer);
-        let source = ChangeSource {
+        let source = ChangeBatch {
             line: ImportLine::Settings {
                 plugin: plugin.into(),
                 variant: variant.cloned(),
@@ -753,7 +755,7 @@ impl PreviewBuilder<'_> {
                 skipped.insert(name.to_owned());
                 continue;
             }
-            let source = ChangeSource {
+            let source = ChangeBatch {
                 line: ImportLine::StudyNode { name: name.into() },
                 plugin: &node.plugin,
                 layer: &label,
@@ -780,15 +782,15 @@ impl PreviewBuilder<'_> {
 
     fn record_changes(
         &mut self,
-        source: &ChangeSource<'_>,
+        source: &ChangeBatch<'_>,
         previous: Option<&Settings>,
         values: &Settings,
     ) {
-        let ChangeSource {
-            line,
+        let ChangeBatch {
+            ref line,
             plugin,
             layer,
-        } = source;
+        } = *source;
         let schema = self.host.schema_of(plugin).ok();
         let net_granted = self
             .host
@@ -797,17 +799,17 @@ impl PreviewBuilder<'_> {
         for (field, value) in values.iter() {
             self.preview.changes.push(PlannedChange {
                 line: line.clone(),
-                plugin: (*plugin).into(),
-                layer: (*layer).into(),
+                plugin: plugin.into(),
+                layer: layer.into(),
                 field: field.into(),
                 previous: previous.and_then(|s| s.get(field).cloned()),
                 next: value.clone(),
             });
             if net_granted && is_str_field(schema, field, value) {
                 self.preview.risks.push(RiskMark::NetworkStrField {
-                    plugin: (*plugin).into(),
+                    plugin: plugin.into(),
                     field: field.into(),
-                    layer: (*layer).into(),
+                    layer: layer.into(),
                 });
             }
         }

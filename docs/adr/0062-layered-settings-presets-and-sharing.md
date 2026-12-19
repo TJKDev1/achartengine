@@ -518,11 +518,11 @@ of change apart from the rest, since data alone can still steer them:
 Each line of the preview can be unticked. A line is one plugin's values on one layer, one theme
 token, one node a study set adds or one chart a layout adds; a layer's values go together, so
 leaving a line out never leaves a layer half-applied. The import takes the lines the user kept
-and applies a copy of the file without the others, through the same code as a whole-file import,
-which keeps every line. A file left with none of its lines is neither applied nor copied, since
-an empty copy would replace the user's file of that name.
+and applies a copy of the file without the others. A whole-file import goes through the same
+code and keeps every line. A file left with none of its lines is neither applied nor copied,
+since an empty copy would replace the user's file of that name.
 
-Only study nodes depend on each other in this format: a node that reads another node's output
+Only study nodes depend on each other in format 1: a node that reads another node's output
 needs it. Themes, overlays, presets, defaults and layouts don't refer to each other. The preview
 lists each such need, and an import that keeps a node without the node it reads is refused
 before anything changes. Dropping the dependent node on its own would apply less than the user

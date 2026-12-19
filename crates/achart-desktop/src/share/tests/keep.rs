@@ -7,9 +7,10 @@ use std::path::Path;
 use achart_abi::Setting;
 use achart_core::Owner;
 use achart_draw::theme::Mode;
-use achart_workspace::share::{DefaultsVariant, ShareBody, ShareFile};
+use achart_workspace::share::{DefaultsVariant, ShareBody, ShareFile, StudyInput};
 
-use super::super::keep::{emptied, kept_file};
+use super::super::keep::{kept_file, left_empty, line_needs_of};
+use super::super::preview::to_host_variant;
 use super::{add_btc_chart, cleanup, parse_share, write_file};
 use crate::host::tests::{host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
@@ -21,6 +22,10 @@ use crate::share::{
 use crate::tests::empty_folder;
 
 const SMA: &str = "achart.sma";
+/// The SMA plugin's own default period, which an undone import falls back to.
+const SMA_DEFAULT_PERIOD: i64 = 20;
+/// The period `defaults_file` sets for every symbol and timeframe.
+const DEFAULTS_PERIOD: i64 = 33;
 
 fn settings_line(variant: Option<DefaultsVariant>) -> ImportLine {
     ImportLine::Settings {
@@ -90,13 +95,10 @@ fn defaults_import_applies_kept_layers_leaves_unticked_alone_and_undoes() {
     let resolved = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
     assert_eq!(
         resolved.settings.get("period"),
-        Some(&Setting::Int(33)),
+        Some(&Setting::Int(DEFAULTS_PERIOD)),
         "kept base defaults apply"
     );
-    let variant = defaults_layer(Variant::Both {
-        symbol: "BTCUSDT".into(),
-        timeframe: "1h".into(),
-    });
+    let variant = defaults_layer(to_host_variant(&btc_1h()));
     assert_eq!(
         host.settings_layer(&variant).unwrap(),
         None,
@@ -107,12 +109,13 @@ fn defaults_import_applies_kept_layers_leaves_unticked_alone_and_undoes() {
     let after_undo = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
     assert_eq!(
         after_undo.settings.get("period"),
-        Some(&Setting::Int(20)),
+        Some(&Setting::Int(SMA_DEFAULT_PERIOD)),
         "undo restores the plugin default"
     );
     assert_eq!(
         host.settings_layer(&defaults_layer(Variant::All)).unwrap(),
-        None
+        None,
+        "undo removes the kept layer"
     );
     cleanup(&dir);
 }
@@ -153,7 +156,7 @@ fn study_node_kept_without_the_node_it_reads_is_refused_before_any_change() {
         needs: node_line("fast"),
     };
     let preview = host.preview_share(&study, &target);
-    assert_eq!(preview.needs, vec![need.clone()]);
+    assert_eq!(preview.line_needs, vec![need.clone()]);
     let node_lines: Vec<_> = preview.added_nodes.iter().map(PlannedNode::line).collect();
     assert_eq!(node_lines, preview.lines, "every node is a line");
 
@@ -161,7 +164,7 @@ fn study_node_kept_without_the_node_it_reads_is_refused_before_any_change() {
         .import_share("chain", &study, &keep([node_line("slow")]), &target, None)
         .unwrap_err();
     assert!(
-        matches!(&err, ShareImportError::NeedsLine(unmet) if **unmet == need),
+        matches!(&err, ShareImportError::MissingLine(unmet) if **unmet == need),
         "{err}"
     );
     assert_eq!(
@@ -249,7 +252,7 @@ fn theme_copy_keeps_only_kept_tokens_and_skips_a_file_with_none_left() {
 }
 
 #[test]
-fn preset_with_its_line_unticked_records_no_undo_group() {
+fn preset_with_its_line_unticked_is_neither_applied_nor_copied() {
     let dir = empty_folder("share-keep-preset");
     let mut host = host(&dir);
     let sma_id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
@@ -265,10 +268,17 @@ fn preset_with_its_line_unticked_records_no_undo_group() {
         vec![settings_line(None)]
     );
 
-    host.import_share("p", &preset, &keep([]), &target, None)
+    let folders = UserShareFolders::beside(&dir.join("user/preferences.toml"));
+    let outcome = host
+        .import_share("p", &preset, &keep([]), &target, Some(&folders))
         .unwrap();
     assert_eq!(host.settings_layer(&layer).unwrap(), None);
     assert_eq!(host.graph().undo_label(), None);
+    assert_eq!(
+        outcome.copied_to, None,
+        "no empty preset replaces the user's"
+    );
+    assert!(!folders.presets.exists());
     cleanup(&dir);
 }
 
@@ -370,14 +380,14 @@ fn keeping_every_line_leaves_each_kind_of_file_unchanged() {
         for keep in [Keep::All, all_lines] {
             let kept = kept_file(&file, &keep).unwrap();
             assert_eq!(kept, file, "{kind} with {keep:?}");
-            assert!(!emptied(&file, &kept), "{kind}");
+            assert!(!left_empty(&file, &kept), "{kind}");
         }
     }
     let blank = parse_share("about.kind = \"theme\"\n");
     let kept = kept_file(&blank, &keep([])).unwrap();
     assert!(
-        !emptied(&blank, &kept),
-        "a file with no lines isn't emptied"
+        !left_empty(&blank, &kept),
+        "a file with no lines isn't left empty"
     );
 }
 
@@ -407,6 +417,24 @@ fn defaults_drop_a_plugin_whose_layers_are_all_unticked() {
     let ema = &defaults.plugins["achart.ema"];
     assert!(ema.values.is_empty(), "base values unticked");
     assert_eq!(ema.variants.len(), 1);
+}
+
+#[test]
+fn an_input_from_a_node_the_file_lacks_is_no_line_need() {
+    // The parser refuses such an input, so build the file by hand.
+    let mut study = chained_study();
+    let ShareBody::StudySet(set) = &mut study.body else {
+        panic!("a study set");
+    };
+    let slow = set.nodes.get_mut("slow").unwrap();
+    slow.inputs = BTreeMap::from([(
+        0,
+        StudyInput::Node {
+            name: "ghost".into(),
+            port: 0,
+        },
+    )]);
+    assert_eq!(line_needs_of(&study), Vec::new());
 }
 
 #[test]
@@ -505,12 +533,20 @@ fn setup_import_applies_kept_lines_per_file_and_skips_files_left_empty() {
     );
     assert_eq!(host.graph().charts().count(), 1, "unticked layout chart");
     let resolved = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
-    assert_eq!(resolved.settings.get("period"), Some(&Setting::Int(33)));
+    assert_eq!(
+        resolved.settings.get("period"),
+        Some(&Setting::Int(DEFAULTS_PERIOD)),
+        "kept base defaults apply, unticked variant doesn't"
+    );
     assert_eq!(host.graph().undo_label(), Some("Import setup \"Starter\""));
 
     let _walked = host.undo().unwrap();
     let after_undo = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
-    assert_eq!(after_undo.settings.get("period"), Some(&Setting::Int(20)));
+    assert_eq!(
+        after_undo.settings.get("period"),
+        Some(&Setting::Int(SMA_DEFAULT_PERIOD)),
+        "undo restores the plugin default"
+    );
     cleanup(&dir);
 }
 
@@ -552,7 +588,7 @@ fn setup_refuses_a_study_node_kept_without_its_upstream() {
     let err = host
         .import_setup("s", &read, &keep, &target, None)
         .unwrap_err();
-    assert!(matches!(err, ShareImportError::NeedsLine(_)), "{err}");
+    assert!(matches!(err, ShareImportError::MissingLine(_)), "{err}");
     assert_eq!(host.graph().charts().count(), 1, "layout not half-applied");
     cleanup(&dir);
 }
