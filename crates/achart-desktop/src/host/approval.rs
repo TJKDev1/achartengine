@@ -11,21 +11,23 @@ use super::Host;
 use super::factory::{keep_links, node_error};
 use crate::DesktopError;
 
-/// The result of applying a plugin's new grants with [`Host::set_approval`].
+/// The result of applying a plugin's new grants with [`Host::set_approval`], or of starting its
+/// nodes and catalog again on a new module after a reload ([`Reloaded`](crate::Reloaded)).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Regranted {
     /// The plugin's nodes built again from their descriptions, in id order, in one undo step.
     /// The nodes downstream of them start over too, as after [`Graph::restart`].
     pub restarted: Vec<NodeId>,
     /// The plugin's nodes that didn't start again, which the same undo step removes so that
-    /// none runs on with the grants it had. A node of the plugin is also removed when a node of
-    /// another plugin downstream of it doesn't start again.
+    /// none runs on with the grants or the module it had. A node of the plugin is also removed
+    /// when a node of another plugin downstream of it doesn't start again.
     pub removed: Vec<NotRestarted>,
     /// What happened to the plugin's catalog.
     pub catalog: CatalogRestart,
 }
 
-/// A node of the plugin that [`Host::set_approval`] couldn't build again, and removed.
+/// A node of the plugin that [`Host::set_approval`] or a reload couldn't build again, and
+/// removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotRestarted {
     /// The node, which is no longer in the graph.
@@ -34,7 +36,7 @@ pub struct NotRestarted {
     pub error: RestartError,
 }
 
-/// What [`Host::set_approval`] did with the plugin's catalog.
+/// What [`Host::set_approval`] or a reload did with the plugin's catalog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum CatalogRestart {
     /// No catalog of the plugin was open, or the grants didn't change.
@@ -85,17 +87,24 @@ impl Host {
             return Ok(Regranted::default());
         }
         let label = format!("Restart {}", loaded.manifest.display_name());
+        Ok(self.restart_plugin(plugin, label))
+    }
+
+    /// Builds the nodes of `plugin` again in one undo step labelled `label`, removing those
+    /// that fail, and restarts its open catalog, as [`set_approval`](Self::set_approval) does
+    /// when the grants change and a reload does with the new module.
+    pub(super) fn restart_plugin(&mut self, plugin: &str, label: String) -> Regranted {
         let (restarted, removed) = self.restart_nodes_of(plugin, label);
         let catalog = match self.restart_catalog(plugin) {
             Ok(true) => CatalogRestart::Restarted,
             Ok(false) => CatalogRestart::NotOpen,
             Err(error) => CatalogRestart::Failed(node_error(error)),
         };
-        Ok(Regranted {
+        Regranted {
             restarted,
             removed,
             catalog,
-        })
+        }
     }
 
     /// Builds every node of `plugin` again in one undo step labelled `label`, and removes those

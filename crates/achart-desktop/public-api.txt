@@ -258,6 +258,7 @@ pub achart_desktop::DesktopError::NotASeries(alloc::string::String)
 pub achart_desktop::DesktopError::NotAShell(alloc::string::String)
 pub achart_desktop::DesktopError::Plugin(achart_host::runtime::PluginError)
 pub achart_desktop::DesktopError::Preferences(achart_desktop::PreferencesError)
+pub achart_desktop::DesktopError::Reload(achart_desktop::ReloadRefused)
 pub achart_desktop::DesktopError::Renderer(achart_frontend_wgpu::RendererError)
 pub achart_desktop::DesktopError::Series(achart_core::series::SeriesError)
 pub achart_desktop::DesktopError::Settings(achart_desktop::StackError)
@@ -1027,6 +1028,35 @@ impl core::marker::Unpin for achart_desktop::Purpose
 impl core::marker::UnsafeUnpin for achart_desktop::Purpose
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Purpose
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Purpose
+pub enum achart_desktop::ReloadRefused
+pub achart_desktop::ReloadRefused::NewlyAsked(alloc::vec::Vec<achart_abi::manifest::Permission>)
+pub achart_desktop::ReloadRefused::OtherPlugin(alloc::string::String)
+pub achart_desktop::ReloadRefused::OtherRole
+pub achart_desktop::ReloadRefused::OtherRole::loaded: achart_abi::manifest::Role
+pub achart_desktop::ReloadRefused::OtherRole::new: achart_abi::manifest::Role
+pub achart_desktop::ReloadRefused::SettingsVersion
+pub achart_desktop::ReloadRefused::SettingsVersion::loaded: u32
+pub achart_desktop::ReloadRefused::SettingsVersion::new: u32
+impl core::clone::Clone for achart_desktop::ReloadRefused
+pub fn achart_desktop::ReloadRefused::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ReloadRefused
+impl core::cmp::PartialEq for achart_desktop::ReloadRefused
+pub fn achart_desktop::ReloadRefused::eq(&self, &Self) -> bool
+impl core::error::Error for achart_desktop::ReloadRefused
+impl core::fmt::Debug for achart_desktop::ReloadRefused
+pub fn achart_desktop::ReloadRefused::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::ReloadRefused
+pub fn achart_desktop::ReloadRefused::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ReloadRefused
+impl core::marker::Forget for achart_desktop::ReloadRefused
+impl core::marker::Freeze for achart_desktop::ReloadRefused
+impl core::marker::Move for achart_desktop::ReloadRefused
+impl core::marker::Send for achart_desktop::ReloadRefused
+impl core::marker::Sync for achart_desktop::ReloadRefused
+impl core::marker::Unpin for achart_desktop::ReloadRefused
+impl core::marker::UnsafeUnpin for achart_desktop::ReloadRefused
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReloadRefused
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReloadRefused
 pub enum achart_desktop::Replaces
 pub achart_desktop::Replaces::Nothing
 pub achart_desktop::Replaces::OtherVersion
@@ -2512,6 +2542,8 @@ pub fn achart_desktop::Host::cancel_load(&mut self, &str) -> bool
 pub fn achart_desktop::Host::finish_loads(&mut self) -> alloc::vec::Vec<achart_desktop::PluginLoaded>
 pub fn achart_desktop::Host::is_compiling(&self, &str) -> bool
 impl achart_desktop::Host
+pub fn achart_desktop::Host::begin_reload(&mut self, &str, alloc::vec::Vec<u8>, &achart_desktop::Approval) -> core::result::Result<(), achart_desktop::DesktopError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::catalog_refused_permissions(&self, &str) -> alloc::vec::Vec<achart_abi::manifest::Permission>
 pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
@@ -2556,6 +2588,10 @@ pub fn achart_desktop::Host::form_without_node<'a>(&'a self, &achart_desktop::Fo
 impl achart_desktop::Host
 pub fn achart_desktop::Host::import_setup(&mut self, &str, &achart_desktop::ReadSetup, &achart_desktop::SetupKeep, &achart_desktop::SetupImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::SetupImportOutcome, achart_desktop::ShareImportError>
 pub fn achart_desktop::Host::import_share(&mut self, &str, &achart_workspace::share::ShareFile, &achart_desktop::Keep, &achart_desktop::ImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::ImportOutcome, achart_desktop::ShareImportError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::is_watched(&self, &str) -> bool
+pub fn achart_desktop::Host::unwatch_plugin_file(&mut self, &str) -> bool
+pub fn achart_desktop::Host::watch_plugin_file(&mut self, &str, std::path::PathBuf, achart_desktop::Approval) -> core::result::Result<(), achart_desktop::DesktopError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::open_entry(&mut self, &achart_desktop::OpenEntry<'_>) -> core::result::Result<achart_desktop::OpenedEntry, achart_desktop::EntryError>
 impl achart_desktop::Host
@@ -3494,7 +3530,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginForm<
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginForm<'a>
 pub struct achart_desktop::PluginLoaded
 pub achart_desktop::PluginLoaded::plugin: alloc::string::String
-pub achart_desktop::PluginLoaded::result: core::result::Result<(), achart_desktop::DesktopError>
+pub achart_desktop::PluginLoaded::result: core::result::Result<core::option::Option<achart_desktop::Reloaded>, achart_desktop::DesktopError>
 impl core::fmt::Debug for achart_desktop::PluginLoaded
 pub fn achart_desktop::PluginLoaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::PluginLoaded
@@ -3638,6 +3674,28 @@ impl core::marker::Unpin for achart_desktop::Regranted
 impl core::marker::UnsafeUnpin for achart_desktop::Regranted
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Regranted
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Regranted
+pub struct achart_desktop::Reloaded
+pub achart_desktop::Reloaded::restarted: achart_desktop::Regranted
+pub achart_desktop::Reloaded::shell: bool
+impl core::clone::Clone for achart_desktop::Reloaded
+pub fn achart_desktop::Reloaded::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Reloaded
+impl core::cmp::PartialEq for achart_desktop::Reloaded
+pub fn achart_desktop::Reloaded::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::Reloaded
+pub fn achart_desktop::Reloaded::default() -> Self
+impl core::fmt::Debug for achart_desktop::Reloaded
+pub fn achart_desktop::Reloaded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Reloaded
+impl core::marker::Forget for achart_desktop::Reloaded
+impl core::marker::Freeze for achart_desktop::Reloaded
+impl core::marker::Move for achart_desktop::Reloaded
+impl core::marker::Send for achart_desktop::Reloaded
+impl core::marker::Sync for achart_desktop::Reloaded
+impl core::marker::Unpin for achart_desktop::Reloaded
+impl core::marker::UnsafeUnpin for achart_desktop::Reloaded
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Reloaded
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Reloaded
 pub struct achart_desktop::ReservedChords
 pub achart_desktop::ReservedChords::panic: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::save: core::option::Option<achart_abi::commands::chord::Chord>
@@ -4336,6 +4394,7 @@ pub const achart_desktop::THEMES_FOLDER: &str
 pub const achart_desktop::THEME_FILE: &str
 pub const achart_desktop::THEME_SETTING: &str
 pub const achart_desktop::UNDO_COMMAND: &str
+pub const achart_desktop::WATCH_INTERVAL: core::time::Duration
 pub const achart_desktop::WORKSPACE_FILE: &str
 pub trait achart_desktop::App
 pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>

@@ -327,6 +327,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "achart-test-plugin-counter-next"
+version = "0.0.0"
+dependencies = [
+ "achart-sdk",
+]
+
+[[package]]
 name = "achart-test-plugin-fetcher"
 version = "0.0.0"
 dependencies = [

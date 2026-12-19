@@ -696,7 +696,7 @@ fn a_share_answer_changes_nothing_by_default() {
 fn a_finished_load_changes_nothing_by_default() {
     let loaded = || PluginLoaded {
         plugin: "test.plugin".into(),
-        result: Ok(()),
+        result: Ok(None),
     };
     let folder = empty_folder("load-default");
     let mut host = Host::new(

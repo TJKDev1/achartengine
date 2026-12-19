@@ -1,0 +1,22 @@
+[package]
+name = "achart-test-plugin-counter-next"
+description = "The counter test plugin's next build, which counts in tens, for the desktop host's reload tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }

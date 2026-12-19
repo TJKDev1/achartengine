@@ -509,7 +509,14 @@ impl Host {
         Ok((PluginShell::new(instance, link, FUEL_PER_REQUEST), bridge))
     }
 
-    fn start_prepared(&mut self, (shell, bridge): PreparedShell, launch: ShellLaunch<'_>) {
+    fn start_prepared(&mut self, prepared: PreparedShell, launch: ShellLaunch<'_>) {
+        let hosted = self.started(prepared, launch);
+        self.shell = ShellSlot::Active(Box::new(hosted));
+    }
+
+    /// Starts `prepared` with `launch` and sends it the theme and the installed list, without
+    /// putting it in the shell slot.
+    fn started(&mut self, (shell, bridge): PreparedShell, launch: ShellLaunch<'_>) -> HostedShell {
         self.shell_generation = self.shell_generation.wrapping_add(1);
         let mut hosted = HostedShell {
             shell: Some(shell),
@@ -544,7 +551,7 @@ impl Host {
             self.last_shell_installed = Some(installed.clone());
         }
         self.last_shell_actions = launch.actions;
-        self.shell = ShellSlot::Active(Box::new(hosted));
+        hosted
     }
 
     fn cached_shell_theme(&self) -> PanelTheme {
@@ -574,6 +581,35 @@ impl Host {
     /// Restarts the active shell from the plain window bar using cached Theme/Installed/Actions.
     pub(crate) fn restart_shell_in_place(&mut self) -> bool {
         self.relaunch_in_place(RelaunchState::Saved)
+    }
+
+    /// Saves the active shell's state and starts it again on its plugin's module, which a
+    /// reload has just replaced. Returns whether it started. A running shell whose new
+    /// instance doesn't start, or fails in Start, Theme or Installed, keeps its old instance.
+    pub(super) fn restart_shell_on_new_module(&mut self) -> bool {
+        // If saving fails, the shell starts with the state it saved last.
+        let _saved = self.save_shell_state();
+        let Some(old) = self.shell.as_ref() else {
+            return false;
+        };
+        let (plugin, old_running) = (old.plugin.clone(), old.failed.is_none());
+        let env = self.cached_shell_env();
+        let Ok(prepared) = self.prepare_shell_instance(&plugin, env.actions.clone()) else {
+            return false;
+        };
+        let launch = ShellLaunch {
+            plugin: &plugin,
+            state: self.shell_states.get(&plugin).cloned(),
+            theme: &env.theme,
+            installed: env.installed.as_ref(),
+            actions: env.actions,
+        };
+        let new = self.started(prepared, launch);
+        let started = new.failed.is_none();
+        if started || !old_running {
+            self.shell = ShellSlot::Active(Box::new(new));
+        }
+        started
     }
 
     /// Resets the active shell's layout (`state = None`) from the plain window bar.

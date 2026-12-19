@@ -4,11 +4,10 @@ use std::time::Duration;
 
 use achart_host::read_manifest;
 
-use crate::DesktopError;
-use crate::YourDefaults;
 use crate::host::tests::{host, no_settings, wasm};
 use crate::host::{Host, PluginLoaded};
 use crate::tests::empty_folder;
+use crate::{DesktopError, YourDefaults};
 
 /// How long a test waits for a worker. The test plugins compile in under a second, or come from
 /// the shared test cache, so 10 s is far above it. It stays below CI's 20 s mutant timeout, so a
@@ -16,7 +15,7 @@ use crate::tests::empty_folder;
 pub(crate) const COMPILE_WAIT: Duration = Duration::from_secs(10);
 
 /// A channel that gets a message each time a worker wakes `host`'s event loop.
-fn rings(host: &Host) -> Receiver<()> {
+pub(crate) fn rings(host: &Host) -> Receiver<()> {
     let (rang, rings) = mpsc::channel();
     host.loads.wake().set(move || {
         let _test_over = rang.send(());
@@ -25,7 +24,7 @@ fn rings(host: &Host) -> Receiver<()> {
 }
 
 /// Waits until a worker wakes the loop, as the event loop does.
-fn wait_for_wake(rings: &Receiver<()>) {
+pub(crate) fn wait_for_wake(rings: &Receiver<()>) {
     rings
         .recv_timeout(COMPILE_WAIT)
         .expect("the worker woke the loop");
@@ -34,7 +33,11 @@ fn wait_for_wake(rings: &Receiver<()>) {
 /// Finishes loads each time a worker wakes the loop, as the event loop does, until `loads`
 /// have finished. A worker rings after it sends its module, so a ring can arrive after the
 /// test already took that module, and a wake may bring nothing new.
-fn finish_after_wakes(host: &mut Host, rings: &Receiver<()>, loads: usize) -> Vec<PluginLoaded> {
+pub(crate) fn finish_after_wakes(
+    host: &mut Host,
+    rings: &Receiver<()>,
+    loads: usize,
+) -> Vec<PluginLoaded> {
     let mut finished = Vec::new();
     while finished.len() < loads {
         wait_for_wake(rings);
@@ -45,7 +48,7 @@ fn finish_after_wakes(host: &mut Host, rings: &Receiver<()>, loads: usize) -> Ve
 
 /// Waits until the module of every load begun so far has arrived. A cancelled load's worker
 /// still sends its module, so this waits for it too.
-fn wait_for_modules(host: &Host, loads: usize) {
+pub(crate) fn wait_for_modules(host: &Host, loads: usize) {
     let mut arrived = Vec::new();
     for _ in 0..loads {
         arrived.push(
@@ -258,7 +261,7 @@ fn a_module_that_does_not_compile_is_reported_and_leaves_nothing_loaded() {
 
 /// `wasm` with an empty type section after its other sections. The host's section reader
 /// skips it, but the type section must come first, so the module doesn't validate.
-fn broken_code(wasm: &[u8]) -> Vec<u8> {
+pub(crate) fn broken_code(wasm: &[u8]) -> Vec<u8> {
     let mut broken = wasm.to_vec();
     // Section 1 (types), 1 byte long, holding 0 types.
     broken.extend_from_slice(&[1, 1, 0]);

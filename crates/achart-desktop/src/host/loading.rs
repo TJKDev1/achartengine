@@ -5,7 +5,8 @@
 //! thread, which compiles them through the [`ModuleCompiler`] or takes them from the module
 //! cache (ADR 0071), sends the module back and rings the loop. The loop calls
 //! [`Host::finish_loads`], which puts each plugin among the loaded ones between two steps, as
-//! [`Host::load_plugin`] does, so a load never lands in the middle of a step.
+//! [`Host::load_plugin`] does, so a load never lands in the middle of a step. A reload that
+//! [`Host::begin_reload`] started compiles the same way, and swaps the module there.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,22 +17,30 @@ use achart_host::manifest::Permission;
 use achart_host::{PluginError, Runtime};
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
-use super::{Host, ReadPlugin};
+use super::watch::Watches;
+use super::{Host, ReadPlugin, Reloaded};
 use crate::DesktopError;
 use crate::net::Wake;
 
-/// How a load that [`Host::begin_load`] started ended, which [`Host::finish_loads`] returns
-/// and the event loop passes to [`App::plugin_loaded`](crate::App::plugin_loaded).
+/// How a load or reload ended, which [`Host::finish_loads`] returns and the event loop passes
+/// to [`App::plugin_loaded`](crate::App::plugin_loaded).
 #[derive(Debug)]
 pub struct PluginLoaded {
-    /// The plugin's id, as `begin_load` returned it.
+    /// The plugin's id, as `begin_load` returned it or `begin_reload` took it.
     pub plugin: String,
-    /// `Ok` once the plugin is loaded, or [`DesktopError::Plugin`] if its module didn't compile,
-    /// with the host unchanged.
-    pub result: Result<(), DesktopError>,
+    /// The outcome.
+    ///
+    /// `Ok(None)` is a new plugin that is now loaded. `Ok(Some(report))` is a reload that
+    /// swapped the plugin's module, with what started again on it. `Err` leaves the host
+    /// unchanged, and a plugin being reloaded keeps its old module: [`DesktopError::Plugin`]
+    /// if the module didn't compile, or, for a reload that a
+    /// [watched file](Host::watch_plugin_file) began, what
+    /// [`begin_reload`](Host::begin_reload) refuses.
+    pub result: Result<Option<Reloaded>, DesktopError>,
 }
 
-/// The loads compiling on worker threads, and the channel their modules come back on.
+/// The loads and reloads compiling on worker threads, the channel their modules come back on,
+/// and the watched files whose new builds begin reloads.
 pub(crate) struct Loads {
     /// Numbers each load, so a module that arrives for a load the app cancelled, or for an
     /// earlier load of a plugin the app began loading again, is dropped.
@@ -40,15 +49,36 @@ pub(crate) struct Loads {
     compiling: BTreeMap<String, Compiling>,
     sender: Sender<Compiled>,
     modules: Receiver<Compiled>,
-    /// What a worker rings once it has sent its module. The event loop sets it to wake itself.
+    /// What a worker rings once it has sent its module, and a watch once it has sent a build.
+    /// The event loop sets it to wake itself.
     wake: Wake,
+    /// The plugins' files the host watches for new builds (#261).
+    pub(super) watches: Watches,
 }
 
 /// A load waiting for its module.
 struct Compiling {
     ticket: u64,
-    read: ReadPlugin,
-    approved: Vec<Permission>,
+    load: Load,
+}
+
+/// What a load does with its module once it arrives.
+pub(super) struct Load {
+    /// What was read from the module's sections.
+    pub(super) read: ReadPlugin,
+    /// The permissions the user approved, which the plugin runs with.
+    pub(super) approved: Vec<Permission>,
+    /// Whether the module loads a new plugin or replaces a loaded one's.
+    pub(super) kind: LoadKind,
+}
+
+/// Whether a compiling module is for a plugin that isn't loaded yet or replaces a loaded one's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LoadKind {
+    /// [`Host::begin_load`]: the plugin isn't loaded yet.
+    New,
+    /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
+    Reload,
 }
 
 /// What a worker sends back: the module of the load `ticket` of `plugin`, or why it didn't
@@ -68,6 +98,7 @@ impl Default for Loads {
             sender,
             modules,
             wake: Wake::default(),
+            watches: Watches::default(),
         }
     }
 }
@@ -81,6 +112,23 @@ impl Loads {
     /// Whether a load of plugin `id` is compiling.
     pub(crate) fn is_compiling(&self, id: &str) -> bool {
         self.compiling.contains_key(id)
+    }
+
+    /// Whether a load of plugin `id` of `kind` is compiling.
+    pub(super) fn is_compiling_as(&self, id: &str, kind: LoadKind) -> bool {
+        self.compiling
+            .get(id)
+            .is_some_and(|compiling| compiling.load.kind == kind)
+    }
+
+    /// Starts compiling `wasm` with `compiler` on a worker thread, for `load`, which was read
+    /// from it.
+    pub(super) fn begin(&mut self, compiler: &ModuleCompiler, wasm: Vec<u8>, load: Load) {
+        let id = load.read.manifest.id.clone();
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.spawn(compiler, id.clone(), ticket, &wasm.into());
+        self.compiling.insert(id, Compiling { ticket, load });
     }
 
     /// Compiles `wasm` with `compiler` on a worker thread for the load `ticket` of `plugin`.
@@ -158,28 +206,25 @@ impl Host {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
         self.refuse_taken_id(&id)?;
-        let ticket = self.loads.next_ticket;
-        self.loads.next_ticket += 1;
-        self.loads
-            .spawn(&self.runtime.compiler(), id.clone(), ticket, &wasm.into());
-        self.loads.compiling.insert(
-            id.clone(),
-            Compiling {
-                ticket,
-                read,
-                approved,
-            },
-        );
+        let load = Load {
+            read,
+            approved,
+            kind: LoadKind::New,
+        };
+        self.loads.begin(&self.runtime.compiler(), wasm, load);
         Ok(id)
     }
 
-    /// Loads each plugin whose module arrived since the last call, in the order they arrived,
-    /// and returns how each load ended. A module for a load that was cancelled is dropped and
+    /// Finishes each load and reload whose module arrived since the last call, in the order
+    /// they arrived, and returns how each ended. A module for a cancelled load is dropped and
     /// reported nowhere.
+    ///
+    /// It first begins the reloads that [watched files](Self::watch_plugin_file) queued. Those
+    /// that [`begin_reload`](Self::begin_reload) refuses come first in the result.
     pub fn finish_loads(&mut self) -> Vec<PluginLoaded> {
         self.loads.wake.clear();
+        let mut finished = self.begin_watched_reloads();
         let arrived: Vec<Compiled> = self.loads.modules.try_iter().collect();
-        let mut finished = Vec::new();
         for Compiled {
             ticket,
             plugin,
@@ -200,27 +245,34 @@ impl Host {
             };
             // No other load can take the id while this one compiles: `load_plugin` and
             // `begin_load` refuse it with `Compiling`.
+            let Load {
+                read,
+                approved,
+                kind,
+            } = compiling.load;
             let result = match module {
                 Err(error) => Err(DesktopError::Plugin(error)),
-                Ok(module) => {
-                    self.install_plugin(compiling.read, module, compiling.approved);
-                    Ok(())
-                }
+                Ok(module) => match kind {
+                    LoadKind::New => {
+                        self.install_plugin(read, module, approved);
+                        Ok(None)
+                    }
+                    LoadKind::Reload => self.swap_module(read, module, approved).map(Some),
+                },
             };
             finished.push(PluginLoaded { plugin, result });
         }
         finished
     }
 
-    /// Whether a load of plugin `id` that [`begin_load`](Self::begin_load) started is still
-    /// compiling.
+    /// Whether a load or reload of plugin `id` is still compiling.
     #[must_use]
     pub fn is_compiling(&self, id: &str) -> bool {
         self.loads.is_compiling(id)
     }
 
-    /// Cancels the load of plugin `id` that [`begin_load`](Self::begin_load) started, if it
-    /// is compiling, and returns whether it was. The worker runs to the end, since Cranelift
+    /// Cancels the load or reload of plugin `id`, if it is compiling, and returns whether it
+    /// was. A plugin whose reload is cancelled keeps running its old module. The worker runs to the end, since Cranelift
     /// can't be stopped, and [`finish_loads`](Self::finish_loads) drops its module. The module
     /// cache keeps the module, so loading the plugin again doesn't compile it again.
     pub fn cancel_load(&mut self, id: &str) -> bool {

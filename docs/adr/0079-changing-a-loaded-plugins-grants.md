@@ -1,6 +1,6 @@
 # 0079: Changing a loaded plugin's grants
 
-- Status: accepted
+- Status: accepted, amended by #261 (a reload restarts the plugin's nodes the same way)
 - Date: 2026-12-19
 - Issue: #364
 
@@ -94,4 +94,5 @@ for them.
   fails the same way if they haven't changed.
 - A request to a revoked host that was in flight still finishes on its worker thread and counts
   against the plugin's share of the pool until then ([ADR 0072](0072-desktop-network-backends.md)).
-- Reloading a plugin from a new module while the host runs, for an upgrade, stays with #364.
+- Reloading a plugin from a new module while the host runs uses the same restart, in a step
+  labelled `Reload` and the plugin's name (ADR 0074's amendment for reloads, #261).

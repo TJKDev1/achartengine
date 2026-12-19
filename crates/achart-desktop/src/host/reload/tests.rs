@@ -1,0 +1,381 @@
+use std::fs;
+use std::path::Path;
+
+use achart_abi::manifest::{self, Role, StaticManifest, StaticPermission};
+use achart_abi::settings_schema;
+use achart_core::{NodeId, Timestamp};
+use achart_draw::theme::{Mode, Theme};
+use achart_host::manifest::Permission;
+use achart_host::with_section;
+
+use super::{ReloadRefused, Reloaded};
+use crate::host::loading::tests::{broken_code, finish_after_wakes, rings, wait_for_modules};
+use crate::host::tests::{add, host, i64s, wake_and_step, wasm};
+use crate::install::fixtures::encoded;
+use crate::tests::empty_folder;
+use crate::{Approval, DesktopError, Host, PluginLoaded, Regranted};
+
+const COUNTER: &str = "test.counter";
+
+/// The counter's next build, which counts in tens.
+fn next_build() -> Vec<u8> {
+    wasm("achart-test-plugin-counter-next")
+}
+
+/// The user's approval of the counter's storage.
+fn storage() -> Approval {
+    Approval {
+        asked: vec![Permission::Storage],
+        approved: vec![Permission::Storage],
+    }
+}
+
+/// A host running a counter node that has counted its first update.
+fn counting(folder: &Path) -> (Host, NodeId) {
+    let mut host = host(folder);
+    let node = add(&mut host, "achart-test-plugin-counter");
+    // The stored count arrives as a result, which wakes the node.
+    host.step(Timestamp(1)).unwrap();
+    assert_eq!(
+        i64s(&host, node, "count"),
+        [1],
+        "the counter counts in ones"
+    );
+    (host, node)
+}
+
+/// Begins a reload of the counter from `wasm` and finishes it as the event loop does.
+fn reload(host: &mut Host, wasm: Vec<u8>) -> PluginLoaded {
+    let rings = rings(host);
+    host.begin_reload(COUNTER, wasm, &storage()).unwrap();
+    let mut finished = finish_after_wakes(host, &rings, 1);
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    finished.remove(0)
+}
+
+/// The next build with `manifest` in place of its own.
+fn with_manifest(manifest: &[u8]) -> Vec<u8> {
+    with_section(&next_build(), manifest::SECTION, manifest).unwrap()
+}
+
+const WIDER: StaticManifest = StaticManifest {
+    id: COUNTER,
+    version: "0.0.0",
+    roles: &[Role::Compute],
+    permissions: &[
+        StaticPermission::Storage,
+        StaticPermission::Net(&["prices.example.com"]),
+    ],
+    name: None,
+};
+
+/// A settings schema at settings version 2 with no fields, as MessagePack: `[2, [], [], []]`.
+/// The counter has none, which is version 1.
+const SCHEMA_VERSION_2: &[u8] = &[0x94, 2, 0x90, 0x90, 0x90];
+
+/// The counter's manifest with the sink role.
+const SINK: StaticManifest = StaticManifest {
+    roles: &[Role::Sink],
+    permissions: &[StaticPermission::Storage],
+    ..WIDER
+};
+
+#[test]
+fn a_reload_runs_the_nodes_on_the_new_module_in_one_undo_step() {
+    let folder = empty_folder("reload-swap");
+    let (mut host, node) = counting(&folder);
+
+    let loaded = reload(&mut host, next_build());
+
+    let reloaded = Reloaded {
+        restarted: Regranted {
+            restarted: vec![node],
+            ..Regranted::default()
+        },
+        shell: false,
+    };
+    assert_eq!(loaded.plugin, COUNTER);
+    assert_eq!(loaded.result.unwrap(), Some(reloaded));
+    assert_eq!(host.graph().undo_label(), Some("Reload test.counter"));
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(
+        i64s(&host, node, "count"),
+        [10],
+        "the new module counts in tens"
+    );
+
+    let _walked = host.undo().unwrap();
+    wake_and_step(&mut host, node, 3);
+    assert_eq!(
+        i64s(&host, node, "count"),
+        [10],
+        "the undo built the node again, on the module loaded now"
+    );
+    let _walked = host.redo().unwrap();
+    wake_and_step(&mut host, node, 4);
+    assert_eq!(i64s(&host, node, "count"), [10], "so did the redo");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_module_that_does_not_compile_leaves_the_old_one_running() {
+    let folder = empty_folder("reload-broken");
+    let (mut host, node) = counting(&folder);
+    let label = host.graph().undo_label().map(str::to_owned);
+
+    let loaded = reload(&mut host, broken_code(&next_build()));
+
+    assert!(
+        matches!(loaded.result, Err(DesktopError::Plugin(_))),
+        "{:?}",
+        loaded.result
+    );
+    assert!(!host.is_compiling(COUNTER));
+    assert_eq!(
+        host.graph().undo_label().map(str::to_owned),
+        label,
+        "no undo step"
+    );
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(
+        i64s(&host, node, "count"),
+        [2],
+        "the old module still counts"
+    );
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_module_that_asks_for_more_needs_the_users_approval() {
+    let folder = empty_folder("reload-wider");
+    let (mut host, node) = counting(&folder);
+    let wider = with_manifest(&encoded!(WIDER));
+    let net = Permission::Net(vec!["prices.example.com".into()]);
+
+    let refused = host.begin_reload(COUNTER, wider.clone(), &storage());
+
+    assert!(
+        matches!(
+            &refused,
+            Err(DesktopError::Reload(ReloadRefused::NewlyAsked(asked))) if *asked == [net.clone()]
+        ),
+        "{refused:?}"
+    );
+    assert!(!host.is_compiling(COUNTER), "nothing compiles");
+    // The user decides on the host and declines it.
+    let declined = Approval {
+        asked: vec![Permission::Storage, net],
+        approved: vec![Permission::Storage],
+    };
+    let rings = rings(&host);
+    host.begin_reload(COUNTER, wider, &declined).unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+    assert!(finished[0].result.is_ok(), "{finished:?}");
+    assert_eq!(
+        host.grants(COUNTER).unwrap().permissions(),
+        [Permission::Storage],
+        "the grants are what the user approved"
+    );
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [10]);
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
+    let folder = empty_folder("reload-refused");
+    let (mut host, node) = counting(&folder);
+    let version_two =
+        with_section(&next_build(), settings_schema::SECTION, SCHEMA_VERSION_2).unwrap();
+    let cases = [
+        (
+            "another plugin",
+            wasm("achart-test-plugin-logger"),
+            ReloadRefused::OtherPlugin("test.logger".into()),
+        ),
+        (
+            "another role",
+            with_manifest(&encoded!(SINK)),
+            ReloadRefused::OtherRole {
+                loaded: Role::Compute,
+                new: Role::Sink,
+            },
+        ),
+        (
+            "another settings version",
+            version_two,
+            ReloadRefused::SettingsVersion { loaded: 1, new: 2 },
+        ),
+    ];
+    for (case, wasm, expected) in cases {
+        let refused = host.begin_reload(COUNTER, wasm, &storage());
+        assert!(
+            matches!(&refused, Err(DesktopError::Reload(why)) if *why == expected),
+            "{case}: {refused:?}"
+        );
+        assert!(!host.is_compiling(COUNTER), "{case}: nothing compiles");
+    }
+    let unknown = host.begin_reload("test.nope", next_build(), &storage());
+    assert!(
+        matches!(&unknown, Err(DesktopError::UnknownPlugin(id)) if id == "test.nope"),
+        "{unknown:?}"
+    );
+    wake_and_step(&mut host, node, 2);
+    assert_eq!(i64s(&host, node, "count"), [2], "the old module runs on");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_second_reload_while_one_compiles_is_busy() {
+    let folder = empty_folder("reload-busy");
+    let (mut host, _node) = counting(&folder);
+    host.begin_reload(COUNTER, next_build(), &storage())
+        .unwrap();
+
+    let again = host.begin_reload(COUNTER, next_build(), &storage());
+    let load = host.begin_load(next_build(), vec![Permission::Storage]);
+
+    assert!(
+        matches!(&again, Err(DesktopError::Compiling(id)) if id == COUNTER),
+        "{again:?}"
+    );
+    assert!(
+        matches!(&load, Err(DesktopError::AlreadyLoaded(id)) if id == COUNTER),
+        "{load:?}"
+    );
+    wait_for_modules(&host, 1);
+    assert_eq!(host.finish_loads().len(), 1, "only the first reload ran");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn unloading_a_plugin_whose_reload_compiles_unloads_it() {
+    let folder = empty_folder("reload-unload");
+    let (mut host, node) = counting(&folder);
+    host.begin_reload(COUNTER, next_build(), &storage())
+        .unwrap();
+
+    let unloaded = host.unload_plugin(COUNTER).unwrap();
+
+    assert_eq!(unloaded.nodes, [node]);
+    assert!(host.manifest(COUNTER).is_none(), "it is unloaded");
+    assert!(!host.is_compiling(COUNTER), "the reload is cancelled");
+    wait_for_modules(&host, 1);
+    assert!(host.finish_loads().is_empty(), "the module was dropped");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_reload_of_the_running_shell_starts_it_again_on_the_new_module() {
+    let folder = empty_folder("reload-shell");
+    let (mut host, id) = running_shell(&folder);
+    let shell = wasm("achart-test-plugin-shell");
+    let before = host.running_shell();
+
+    let rings = rings(&host);
+    host.begin_reload(&id, shell, &Approval::default()).unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+
+    let reloaded = Reloaded {
+        shell: true,
+        ..Reloaded::default()
+    };
+    assert_eq!(finished[0].result.as_ref().unwrap(), &Some(reloaded));
+    let after = host.running_shell();
+    assert!(after.is_some(), "the shell runs");
+    assert_ne!(after, before, "a new instance");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+/// A module that reads as the test shell but isn't one: the panel plugin under the shell's
+/// manifest.
+const NOT_A_SHELL: StaticManifest = StaticManifest {
+    id: "test.shell",
+    version: "0.0.0",
+    roles: &[Role::Shell],
+    permissions: &[],
+    name: None,
+};
+
+/// A host running the test shell, and the shell's id.
+fn running_shell(folder: &Path) -> (Host, String) {
+    let mut host = host(folder);
+    let id = host
+        .load_plugin(&wasm("achart-test-plugin-shell"), &[])
+        .unwrap();
+    host.start_shell(&id, None, &Theme::new(Mode::Dark), None)
+        .unwrap();
+    (host, id)
+}
+
+#[test]
+fn a_shell_whose_new_module_does_not_start_keeps_running_the_old_one() {
+    let folder = empty_folder("reload-shell-fails");
+    let (mut host, id) = running_shell(&folder);
+    let before = host.running_shell();
+    let broken = with_section(
+        &wasm("achart-test-plugin-panel"),
+        manifest::SECTION,
+        &encoded!(NOT_A_SHELL),
+    )
+    .unwrap();
+
+    let rings = rings(&host);
+    host.begin_reload(&id, broken, &Approval::default())
+        .unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+
+    let reloaded = finished[0].result.as_ref().unwrap().as_ref().unwrap();
+    assert!(!reloaded.shell, "the new instance didn't start");
+    assert_eq!(host.running_shell(), before, "the old instance runs on");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_refused_unload_leaves_the_reload_compiling() {
+    let folder = empty_folder("reload-unload-refused");
+    let (mut host, id) = running_shell(&folder);
+    host.begin_reload(&id, wasm("achart-test-plugin-shell"), &Approval::default())
+        .unwrap();
+
+    let refused = host.unload_plugin(&id);
+
+    assert!(
+        matches!(&refused, Err(crate::UnloadError::RunningShell(shell)) if *shell == id),
+        "{refused:?}"
+    );
+    assert!(host.is_compiling(&id), "the reload still compiles");
+    wait_for_modules(&host, 1);
+    assert_eq!(host.finish_loads().len(), 1, "and finishes");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_failed_shell_is_replaced_even_by_one_that_fails() {
+    let folder = empty_folder("reload-shell-failed");
+    let mut host = host(&folder);
+    let id = host
+        .load_plugin(&wasm("achart-test-plugin-shell"), &[])
+        .unwrap();
+    // Start refuses a state of 3 bytes, so the shell fails.
+    host.start_shell(&id, Some(vec![0; 3]), &Theme::new(Mode::Dark), None)
+        .unwrap();
+    let failure = |host: &Host| format!("{:?}", host.shell_failure());
+    let before = failure(&host);
+    let broken = with_section(
+        &wasm("achart-test-plugin-panel"),
+        manifest::SECTION,
+        &encoded!(NOT_A_SHELL),
+    )
+    .unwrap();
+
+    let rings = rings(&host);
+    host.begin_reload(&id, broken, &Approval::default())
+        .unwrap();
+    let finished = finish_after_wakes(&mut host, &rings, 1);
+
+    assert!(finished[0].result.is_ok(), "{finished:?}");
+    assert!(host.shell_failure().is_some(), "the new one failed too");
+    assert_ne!(failure(&host), before, "it took the failed one's place");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
