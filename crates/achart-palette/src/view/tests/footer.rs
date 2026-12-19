@@ -399,3 +399,105 @@ fn mod_enter_with_another_modifier_or_while_catalogs_load_is_enter() {
         "the default may still change, so it waits as Enter does"
     );
 }
+
+#[test]
+fn the_primary_key_counts_only_alone() {
+    let with = |control, meta, shift, alt| Modifiers {
+        control,
+        meta,
+        shift,
+        alt,
+    };
+    let cases = [
+        (with(true, false, false, false), true, false),
+        (with(false, true, false, false), false, true),
+        (with(true, true, false, false), false, false),
+        (with(true, false, true, false), false, false),
+        (with(false, true, false, true), false, false),
+        (Modifiers::NONE, false, false),
+    ];
+    for (modifiers, control, command) in cases {
+        assert_eq!(
+            PrimaryKey::Control.is_held(modifiers),
+            control,
+            "{modifiers:?}"
+        );
+        assert_eq!(
+            PrimaryKey::Command.is_held(modifiers),
+            command,
+            "{modifiers:?}"
+        );
+    }
+    assert_eq!(PrimaryKey::default(), PrimaryKey::Control);
+    assert_eq!(
+        (PrimaryKey::Control.glyph(), PrimaryKey::Command.glyph()),
+        ("Ctrl", "⌘")
+    );
+}
+
+#[test]
+fn esc_and_drilling_redraw_and_pass_on_their_effects() {
+    let adds = vec![add_plugin("p.rsi", "RSI", vec![], PanePlace::New)];
+    let sources = Sources {
+        add_plugins: &adds,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = draw_ctx(&theme);
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(commit(&mut palette, "rsi", &ctx, &draw));
+    let drilled = palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw);
+    assert!(drilled.used && drilled.redraw);
+    assert!(
+        drilled
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, PaletteEffect::UpdatePreview { .. })),
+        "the form previews a contained plugin: {:?}",
+        drilled.effects
+    );
+
+    let mut typed = Palette::new();
+    typed.open(None, &ctx);
+    drop(commit(&mut typed, "rsi", &ctx, &draw));
+    let cleared = typed.input(&named_key(NamedKey::Escape), &ctx, &draw);
+    assert!(cleared.used && cleared.redraw);
+}
+
+#[test]
+fn a_chevron_marks_every_row_with_a_level() {
+    use crate::view::tree::build_groups;
+    use achart_ui::Rows as _;
+    let adds = vec![plain_add()];
+    let asks = vec![crate::test_support::ask_provider(
+        "p.ask",
+        "Analyst",
+        vec![],
+        crate::routing::AskSharing::Chart,
+    )];
+    let sources = Sources {
+        add_plugins: &adds,
+        ask_providers: &asks,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let rows = crate::rows::build_rows(None, "volume", &ctx).rows;
+    let chevrons: Vec<(RowKind, bool)> = build_groups(&rows)
+        .iter()
+        .flat_map(|group| (0..group.len()).map(move |i| group.parts(i).chevron))
+        .zip(rows.iter().map(|row| row.kind))
+        .map(|(chevron, kind)| (kind, chevron))
+        .collect();
+    assert!(
+        chevrons.contains(&(RowKind::Add, true)),
+        "an Add that Enter adds at once still has inputs to drill into: {chevrons:?}"
+    );
+    assert!(
+        chevrons.contains(&(RowKind::Ask, true)),
+        "an Ask row opens its answer: {chevrons:?}"
+    );
+}
