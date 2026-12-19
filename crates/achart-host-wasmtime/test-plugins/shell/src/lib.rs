@@ -39,7 +39,9 @@
 //! - `open-palette-on-press`, after which the next primary press opens the Commands palette anchored
 //!   at the press point;
 //! - `open-palette-on-move`, after which every pointer move tries to open the palette (denied);
-//! - `open-palette-in-view`, after which every View tries to open the palette (denied).
+//! - `open-palette-in-view`, after which every View tries to open the palette (denied);
+//! - `report`, which logs what the last Installed gave, so a host test can check what reached
+//!   the shell: each tool plugin's id and name, the active tool, and each command's shortcut.
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -122,6 +124,7 @@ const COMMANDS: Commands = Commands {
             "open-palette-in-view",
             "Try opening the command palette in View",
         ),
+        Declared::new("report", "Log what the shell got"),
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -272,6 +275,28 @@ impl Metrics {
 }
 
 impl Tabs {
+    /// What the last Installed gave, as `report` logs it: `tools: id=name, ...; active: id;
+    /// shortcuts: command=label, ...`, with `-` for no active tool.
+    fn report(&self) -> String {
+        let installed = &self.installed;
+        let tools: Vec<String> = installed
+            .tools
+            .iter()
+            .map(|tool| format!("{}={}", tool.plugin, tool.name))
+            .collect();
+        let shortcuts: Vec<String> = installed
+            .commands
+            .iter()
+            .filter_map(|command| Some(format!("{}={}", command.id, command.shortcut()?)))
+            .collect();
+        format!(
+            "tools: {}; active: {}; shortcuts: {}",
+            tools.join(", "),
+            installed.active_tool.as_deref().unwrap_or("-"),
+            shortcuts.join(", ")
+        )
+    }
+
     /// The installed commands in the chart's menu, which the menu lists.
     fn menu_entries(&self) -> Vec<&InstalledCommand> {
         self.installed
@@ -854,6 +879,7 @@ impl Shell for Tabs {
             "open-palette-on-press" => self.input_fault = InputFault::OpenPaletteOnPress,
             "open-palette-on-move" => self.open_palette_on_move = true,
             "open-palette-in-view" => self.view_mode = ViewMode::OpenPaletteInView,
+            "report" => log(LogLevel::Info, &self.report()),
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())

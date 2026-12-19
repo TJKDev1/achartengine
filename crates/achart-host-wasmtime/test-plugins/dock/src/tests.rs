@@ -255,7 +255,7 @@ fn installed(watchlist: bool) -> Installed {
     }
     Installed {
         panels,
-        commands: Vec::new(),
+        ..Installed::default()
     }
 }
 

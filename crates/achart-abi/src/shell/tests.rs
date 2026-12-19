@@ -11,8 +11,8 @@ use alloc::vec::Vec;
 
 use super::{
     Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
-    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowChart, WindowPanel,
-    WindowView,
+    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart,
+    WindowPanel, WindowView,
 };
 use crate::DecodeError;
 use crate::commands::{Chord, ChordKey, MenuContext};
@@ -47,6 +47,7 @@ fn installed() -> Installed {
                     primary: true,
                     key: ChordKey::Character("s".into()),
                 }],
+                chord_labels: vec!["⌘S".into()],
                 menus: Vec::new(),
                 on: None,
             },
@@ -66,10 +67,22 @@ fn installed() -> Installed {
                         key: ChordKey::Character("m".into()),
                     },
                 ],
+                chord_labels: vec!["⌥↩".into(), "⇧M".into()],
                 menus: vec![MenuContext::Chart, MenuContext::Node],
                 on: Some(true),
             },
         ],
+        tools: vec![
+            ToolPlugin {
+                plugin: "achart.trendline".into(),
+                name: "Trend line".into(),
+            },
+            ToolPlugin {
+                plugin: "achart.ray".into(),
+                name: "achart.ray".into(),
+            },
+        ],
+        active_tool: Some("achart.ray".into()),
     }
 }
 
@@ -114,6 +127,10 @@ fn requests() -> Vec<ShellRequest> {
         ShellRequest::Start(Some(vec![0x93, 1, 2, 3])),
         ShellRequest::Start(Some(Vec::new())),
         ShellRequest::Installed(installed()),
+        ShellRequest::Installed(Installed {
+            active_tool: None,
+            ..installed()
+        }),
         ShellRequest::Installed(Installed::default()),
         ShellRequest::View(window_view()),
         ShellRequest::View(WindowView {
@@ -304,19 +321,28 @@ fn the_request_layouts_are_fixed() {
                 primary: true,
                 key: ChordKey::Character("k".into()),
             }],
+            chord_labels: vec!["K".into()],
             menus: vec![MenuContext::Node],
             on: Some(false),
         }],
+        tools: vec![ToolPlugin {
+            plugin: "t".into(),
+            name: "T".into(),
+        }],
+        active_tool: Some("t".into()),
     });
     assert_eq!(
         installed.encode().unwrap(),
         [
-            0x93, 13, // Installed
+            0x95, 13, // Installed
             0x91, 0x92, 0xa1, b'p', 0xa1, b'P', // [["p", "P"]]
-            0x91, 0x96, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
+            0x91, 0x97, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
             0x91, 0x92, 17, 0x92, 1, 0xa1, b'k', // [[shift + primary, [1, "k"]]],
+            0x91, 0xa1, b'K', // ["K"],
             0x91, 1,    // [node],
             0xc2, // off]]
+            0x91, 0x92, 0xa1, b't', 0xa1, b'T', // [["t", "T"]]
+            0xa1, b't', // "t"
         ]
     );
 }
@@ -755,17 +781,17 @@ fn values_out_of_range_are_refused_where_they_are() {
     refused(&press, "a chart: an integer below 2^53", at);
     // A panel plugin whose id has a capital.
     refused(
-        &[0x93, 13, 0x91, 0x92, 0xa1, b'P', 0xa0, 0x90],
+        &[0x95, 13, 0x91, 0x92, 0xa1, b'P', 0xa0, 0x90],
         "a plugin's id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
         4,
     );
     // A command in a context menu 2.
     refused(
         &[
-            0x93, 13, 0x90, 0x91, 0x96, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x91, 2, 0xc0,
+            0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x91, 2, 0xc0,
         ],
         "a context menu: 0 a chart's plot or 1 a node",
-        11,
+        12,
     );
     // A keyboard target of 3.
     let view = ShellRequest::View(window_view()).encode().unwrap();
@@ -860,20 +886,114 @@ fn an_installed_command_needs_its_toggle_state() {
             "{bytes:x?}"
         );
     };
-    // A command of the five fields Installed had before ADR 0078.
+    // A command of the six fields Installed had before chord labels.
     refused(
         &[
-            0x93, 13, 0x90, 0x91, 0x95, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90,
+            0x95, 13, 0x90, 0x91, 0x96, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0xc0, 0x90, 0xc0,
         ],
-        "a command: [plugin: str or nil, id: str, title: str, chords, menus, on: bool or nil]",
+        COMMAND_FIELDS,
         4,
     );
     // A toggle's state of 1, which isn't a bool.
     refused(
         &[
-            0x93, 13, 0x90, 0x91, 0x96, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 1,
+            0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x90, 1, 0x90, 0xc0,
         ],
         "whether a toggle is on: a bool or nil",
-        11,
+        12,
+    );
+}
+
+/// What a command's fields are, as a decode error names them.
+const COMMAND_FIELDS: &str = "a command: [plugin: str or nil, id: str, title: str, chords, chord \
+                              labels, menus, on: bool or nil]";
+
+/// The bytes of an Installed with no panels or tools and one app command `m` bound to K, with
+/// the chord labels `labels`, given with their array header.
+fn installed_with_labels(labels: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0];
+    bytes.extend([0x91, 0x92, 0, 0x92, 1, 0xa1, b'k']);
+    bytes.extend(labels);
+    bytes.extend([0x90, 0xc0, 0x90, 0xc0]);
+    bytes
+}
+
+#[test]
+fn an_installed_command_has_one_label_for_each_chord() {
+    const EXPECTED: &str = "chord labels: an array of one str for each chord";
+    let decoded = ShellRequest::decode(&installed_with_labels(&[0x91, 0xa1, b'K']));
+    let Ok(ShellRequest::Installed(installed)) = decoded else {
+        panic!("one label for one chord decodes: {decoded:?}");
+    };
+    assert_eq!(installed.commands[0].chord_labels, ["K"]);
+    assert_eq!(installed.commands[0].shortcut(), Some("K"));
+    // Offset 16 is the labels' array, and 17 its first label.
+    for (labels, at, case) in [
+        (&[0x90][..], 16, "no label for the chord"),
+        (
+            &[0x92, 0xa1, b'K', 0xa1, b'K'][..],
+            16,
+            "two labels for one chord",
+        ),
+        (&[0x91, 1][..], 17, "a label that isn't a str"),
+    ] {
+        assert_eq!(
+            ShellRequest::decode(&installed_with_labels(labels)),
+            Err(DecodeError::Malformed {
+                expected: EXPECTED,
+                at
+            }),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_command_without_chords_has_no_shortcut() {
+    let mut command = installed().commands.remove(0);
+    command.chords.clear();
+    command.chord_labels.clear();
+    assert_eq!(command.shortcut(), None);
+}
+
+#[test]
+fn the_active_tool_is_one_of_the_tools() {
+    const EXPECTED: &str = "the active tool: nil or the id of a listed tool plugin";
+    // [13, [], [], [["t", "T"]], active], whose active tool starts at offset 10.
+    let with_active = |active: &[u8]| {
+        let mut bytes = vec![0x95, 13, 0x90, 0x90, 0x91, 0x92, 0xa1, b't', 0xa1, b'T'];
+        bytes.extend(active);
+        bytes
+    };
+    let decoded = ShellRequest::decode(&with_active(&[0xa1, b't']));
+    let Ok(ShellRequest::Installed(installed)) = decoded else {
+        panic!("a listed tool decodes: {decoded:?}");
+    };
+    assert!(installed.is_active_tool("t"));
+    assert!(!installed.is_active_tool("u"), "another tool isn't active");
+    for (active, case) in [
+        (&[0xa1, b'u'][..], "a tool that isn't listed"),
+        (&[1][..], "an active tool that isn't a str"),
+    ] {
+        assert_eq!(
+            ShellRequest::decode(&with_active(active)),
+            Err(DecodeError::Malformed {
+                expected: EXPECTED,
+                at: 10
+            }),
+            "{case}"
+        );
+    }
+    assert!(
+        !Installed::default().is_active_tool(""),
+        "no tool is active without one"
+    );
+    assert_eq!(
+        ShellRequest::decode(&[0x95, 13, 0x90, 0x90, 0x91, 0x92, 0xa1, b'T', 0xa0, 0xc0]),
+        Err(DecodeError::Malformed {
+            expected: "a plugin's id: 1 to 64 bytes of a-z, 0-9, '.', '-' and '_'",
+            at: 6
+        }),
+        "a tool plugin whose id has a capital"
     );
 }

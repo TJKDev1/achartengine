@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use achart_abi::commands::MenuContext;
+use achart_abi::commands::{Chord, MenuContext};
 #[cfg(test)]
 use achart_abi::panel::Event;
 use achart_abi::panel::{Cursor, Handled};
 use achart_abi::shell::{
     Installed, InstalledCommand, PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput,
-    ShellViewed, WindowView,
+    ShellViewed, ToolPlugin, WindowView,
 };
 use achart_abi::{ErrorKind, HostError};
 use achart_core::WindowId;
@@ -27,7 +27,7 @@ use achart_host_wasmtime::WasmtimePlugin;
 use super::panel::{PanelTheme, ViewWatch};
 use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
-use crate::keymap::{CommandRef, Keymap, Owner};
+use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::shell::{ShellChoice, ShellContext};
 use crate::windows::{Windows, act_shell_call};
 
@@ -698,10 +698,12 @@ impl Host {
         send_installed(hosted, installed);
     }
 
-    /// What Installed tells the shell: each loaded plugin with the panel role, and each command
-    /// of the app's `app` and of the loaded plugins, with its title, the chords `keymap` binds
-    /// to it and the context menus it is in. The app's commands named in `reserved` are left
-    /// out, so the shell can't run them.
+    /// What Installed tells the shell: each loaded panel plugin, the
+    /// [loaded](Self::load_tool_plugin) tool plugins and the [active](Self::set_active_tool)
+    /// one, and each command of the app's `app` and of the loaded plugins. A command comes with
+    /// its title, the chords `keymap` binds to it and their labels on this platform, and the
+    /// context menus it is in. The app's commands named in `reserved` are left out, so the
+    /// shell can't run them.
     ///
     /// The shell's own commands are among the plugins', with `plugin` the shell's id, so its
     /// menus and palette can list them. The shell has no node for the bus to reach, so the app
@@ -738,9 +740,12 @@ impl Host {
                 })
                 .collect::<Vec<_>>()
         });
+        let tools = self.tool_list();
         Installed {
             panels,
             commands: app_commands.chain(plugin_commands).collect(),
+            active_tool: self.listed_active_tool(&tools),
+            tools,
         }
     }
 
@@ -754,7 +759,7 @@ impl Host {
             Some(on) => self.app_command_states.insert(id.into(), on),
             None => self.app_command_states.remove(id),
         };
-        self.refresh_command_states();
+        self.refresh_installed_states();
     }
 
     /// Whether the toggle command `command` of `plugin`, or of the app with `None`, is on, or
@@ -775,16 +780,16 @@ impl Host {
         }
     }
 
-    /// Sends the shell Installed again if a toggle's state changed since the Installed it last
-    /// got, so an open menu or the toolbar rail shows it on the next View (ADR 0078), and keeps
-    /// the snapshot a restarted shell gets up to date. [`step`](Self::step) calls it after
-    /// delivering the bus, when the plugins have reported. A shell that has failed, or has had
-    /// no Installed yet, gets none.
-    pub(crate) fn refresh_command_states(&mut self) {
+    /// Sends the shell Installed again if a toggle's state (ADR 0078) or the active tool changed
+    /// since the Installed it last got, so an open menu or the toolbar rail shows it on the next
+    /// View, and keeps the snapshot a restarted shell gets up to date. [`step`](Self::step)
+    /// calls it after delivering the bus, when the plugins have reported. A shell that has
+    /// failed, or has had no Installed yet, gets none.
+    pub(crate) fn refresh_installed_states(&mut self) {
         if let Some(updated) = self
             .last_shell_installed
             .as_ref()
-            .and_then(|installed| self.with_command_states(installed))
+            .and_then(|installed| self.with_current_states(installed))
         {
             self.last_shell_installed = Some(updated);
         }
@@ -797,7 +802,7 @@ impl Host {
         let Some(updated) = hosted
             .installed
             .as_ref()
-            .and_then(|installed| self.with_command_states(installed))
+            .and_then(|installed| self.with_current_states(installed))
         else {
             return;
         };
@@ -806,14 +811,17 @@ impl Host {
         }
     }
 
-    /// `installed` with each command's current state, or `None` if none changed.
-    fn with_command_states(&self, installed: &Installed) -> Option<Installed> {
+    /// `installed` with each command's current state and the current active tool, or `None`
+    /// if neither changed.
+    fn with_current_states(&self, installed: &Installed) -> Option<Installed> {
         let state =
             |command: &InstalledCommand| self.command_state(command.plugin.as_deref(), &command.id);
-        if installed
-            .commands
-            .iter()
-            .all(|command| command.on == state(command))
+        let active_tool = self.listed_active_tool(&installed.tools);
+        if installed.active_tool == active_tool
+            && installed
+                .commands
+                .iter()
+                .all(|command| command.on == state(command))
         {
             return None;
         }
@@ -821,7 +829,17 @@ impl Host {
         for command in &mut updated.commands {
             command.on = state(command);
         }
+        updated.active_tool = active_tool;
         Some(updated)
+    }
+
+    /// The active tool if `tools` lists it, since an Installed names only a tool it lists.
+    fn listed_active_tool(&self, tools: &[ToolPlugin]) -> Option<String> {
+        let active = self.active_tool()?;
+        tools
+            .iter()
+            .any(|tool| tool.plugin == active)
+            .then(|| active.to_owned())
     }
 
     /// Runs the shell's own command `command`, which the user ran in the window `window`, as
@@ -1135,8 +1153,8 @@ fn send_installed(hosted: &mut HostedShell, installed: Installed) {
 }
 
 /// `command`, offered by `plugin` or the app with `None` in `commands`, as Installed lists
-/// it: with the chords `keymap` binds to it, the context menus `commands` put it in and
-/// whether it is `on`.
+/// it: with the chords `keymap` binds to it and their labels on this platform, the context
+/// menus `commands` put it in and whether it is `on`.
 fn listed(
     keymap: &Keymap,
     commands: &Commands,
@@ -1149,11 +1167,15 @@ fn listed(
         owner,
         command: command.id.clone(),
     };
-    let chords = keymap
+    let chords: Vec<Chord> = keymap
         .bindings()
         .iter()
         .filter(|binding| binding.command == name)
         .map(|binding| binding.chord.clone())
+        .collect();
+    let chord_labels = chords
+        .iter()
+        .map(|chord| chord_label(chord, Platform::current()))
         .collect();
     let menus: Vec<MenuContext> = commands
         .menu
@@ -1166,6 +1188,7 @@ fn listed(
         id: command.id.clone(),
         title: command.title.clone(),
         chords,
+        chord_labels,
         menus,
         on,
     }

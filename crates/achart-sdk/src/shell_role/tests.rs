@@ -192,6 +192,7 @@ fn installed(commands: usize) -> ShellRequest {
         id: "app.save-as".into(),
         title: "Save as".into(),
         chords: Vec::new(),
+        chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
     };
@@ -201,6 +202,7 @@ fn installed(commands: usize) -> ShellRequest {
             name: "Clicks".into(),
         }],
         commands: vec![command; commands],
+        ..Installed::default()
     })
 }
 

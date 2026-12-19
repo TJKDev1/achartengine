@@ -264,6 +264,7 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
         | DesktopError::NotAPanel(_)
         | DesktopError::NotAShell(_)
         | DesktopError::NotASeries(_)
+        | DesktopError::NotATool(_)
         | DesktopError::Series(_)
         | DesktopError::AlreadyLoaded(_)
         | DesktopError::Compiling(_)

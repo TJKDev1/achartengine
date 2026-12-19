@@ -208,6 +208,7 @@ fn installed() -> ShellRequest {
         id: id.into(),
         title: title.into(),
         chords: Vec::new(),
+        chord_labels: Vec::new(),
         menus,
         on: None,
     };
@@ -226,6 +227,7 @@ fn installed() -> ShellRequest {
                 vec![MenuContext::Node, MenuContext::Chart],
             ),
         ],
+        ..Installed::default()
     })
 }
 
@@ -675,6 +677,7 @@ fn an_installed_with_the_marker_command_fails_the_shell() {
         id: "refuse-shell".into(),
         title: "Refuse".into(),
         chords: Vec::new(),
+        chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
     });
@@ -1083,6 +1086,7 @@ fn self_run_command_act_then_err_and_trap_after_open() {
         id: "new-window".into(),
         title: "New window".into(),
         chords: Vec::new(),
+        chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
     });

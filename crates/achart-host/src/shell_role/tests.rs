@@ -266,7 +266,7 @@ fn each_message_reaches_the_shell_and_comes_back() {
             plugin: "achart.watchlist".into(),
             name: "Watchlist".into(),
         }],
-        commands: Vec::new(),
+        ..Installed::default()
     };
     let shell = &mut fixture.shell;
     assert_eq!(shell.start(Some(state.clone())), Ok(()));
@@ -625,6 +625,7 @@ fn watchlist() -> Installed {
         id: id.into(),
         title: id.into(),
         chords: Vec::new(),
+        chord_labels: Vec::new(),
         menus,
         on: None,
     };
@@ -637,6 +638,7 @@ fn watchlist() -> Installed {
             command(None, "zoom-in", Vec::new()),
             command(Some("achart.sma"), "reset", vec![MenuContext::Node]),
         ],
+        ..Installed::default()
     }
 }
 

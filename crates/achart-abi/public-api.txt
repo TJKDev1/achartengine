@@ -2537,8 +2537,12 @@ impl<'a> core::marker::UnsafeUnpin for achart_abi::shell::CommandName<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::CommandName<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_abi::shell::CommandName<'a>
 pub struct achart_abi::shell::Installed
+pub achart_abi::shell::Installed::active_tool: core::option::Option<alloc::string::String>
 pub achart_abi::shell::Installed::commands: alloc::vec::Vec<achart_abi::shell::InstalledCommand>
 pub achart_abi::shell::Installed::panels: alloc::vec::Vec<achart_abi::shell::PanelPlugin>
+pub achart_abi::shell::Installed::tools: alloc::vec::Vec<achart_abi::shell::ToolPlugin>
+impl achart_abi::shell::Installed
+pub fn achart_abi::shell::Installed::is_active_tool(&self, &str) -> bool
 impl core::clone::Clone for achart_abi::shell::Installed
 pub fn achart_abi::shell::Installed::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::shell::Installed
@@ -2559,12 +2563,15 @@ impl core::marker::UnsafeUnpin for achart_abi::shell::Installed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::Installed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::Installed
 pub struct achart_abi::shell::InstalledCommand
+pub achart_abi::shell::InstalledCommand::chord_labels: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::shell::InstalledCommand::chords: alloc::vec::Vec<achart_abi::commands::Chord>
 pub achart_abi::shell::InstalledCommand::id: alloc::string::String
 pub achart_abi::shell::InstalledCommand::menus: alloc::vec::Vec<achart_abi::commands::MenuContext>
 pub achart_abi::shell::InstalledCommand::on: core::option::Option<bool>
 pub achart_abi::shell::InstalledCommand::plugin: core::option::Option<alloc::string::String>
 pub achart_abi::shell::InstalledCommand::title: alloc::string::String
+impl achart_abi::shell::InstalledCommand
+pub fn achart_abi::shell::InstalledCommand::shortcut(&self) -> core::option::Option<&str>
 impl core::clone::Clone for achart_abi::shell::InstalledCommand
 pub fn achart_abi::shell::InstalledCommand::clone(&self) -> Self
 impl core::cmp::Eq for achart_abi::shell::InstalledCommand
@@ -2665,6 +2672,26 @@ impl core::marker::Unpin for achart_abi::shell::ShellViewed
 impl core::marker::UnsafeUnpin for achart_abi::shell::ShellViewed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ShellViewed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ShellViewed
+pub struct achart_abi::shell::ToolPlugin
+pub achart_abi::shell::ToolPlugin::name: alloc::string::String
+pub achart_abi::shell::ToolPlugin::plugin: alloc::string::String
+impl core::clone::Clone for achart_abi::shell::ToolPlugin
+pub fn achart_abi::shell::ToolPlugin::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::shell::ToolPlugin
+impl core::cmp::PartialEq for achart_abi::shell::ToolPlugin
+pub fn achart_abi::shell::ToolPlugin::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_abi::shell::ToolPlugin
+pub fn achart_abi::shell::ToolPlugin::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_abi::shell::ToolPlugin
+impl core::marker::Forget for achart_abi::shell::ToolPlugin
+impl core::marker::Freeze for achart_abi::shell::ToolPlugin
+impl core::marker::Move for achart_abi::shell::ToolPlugin
+impl core::marker::Send for achart_abi::shell::ToolPlugin
+impl core::marker::Sync for achart_abi::shell::ToolPlugin
+impl core::marker::Unpin for achart_abi::shell::ToolPlugin
+impl core::marker::UnsafeUnpin for achart_abi::shell::ToolPlugin
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::ToolPlugin
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::ToolPlugin
 pub struct achart_abi::shell::WindowChart
 pub achart_abi::shell::WindowChart::id: achart_core::chart::ChartId
 pub achart_abi::shell::WindowChart::link: core::option::Option<achart_view::layout::LinkGroup>

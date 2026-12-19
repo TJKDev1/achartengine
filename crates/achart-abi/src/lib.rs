@@ -62,7 +62,8 @@
 //!
 //! - **Theme** and **Input**, as a panel's, the Input naming its window;
 //! - **Start**, with the state it saved last, and **Save**, which asks for its state;
-//! - **Installed**, with the panel plugins and the commands it can offer;
+//! - **Installed**, with the panel and tool plugins, the active tool and the commands it can
+//!   offer;
 //! - **View**, with one window's size, areas, charts, panels and keyboard target. The shell
 //!   answers with the window's items: its own drawing, the charts and the panels, each in an
 //!   area;
@@ -125,7 +126,7 @@
 //! | View request | `[10, size: [width: f32, height: f32], step: 0 to 3, focused: bool]` |
 //! | Input request | `[11, window: nil, event]` to a panel, `[11, window, event, chart or nil]` to the shell, the chart only for a secondary-button press on one |
 //! | Start request | `[12, state: bin or nil]` |
-//! | Installed request | `[13, panels: [[plugin: str, name: str], ...], commands: [[plugin: str or nil, id: str, title: str, chords: [chord, ...], menus: [context, ...], on: bool or nil], ...]]`, chord and context as in the `achart.commands` section, `on` whether a toggle is on, nil for a command that isn't one or whose state is unknown |
+//! | Installed request | `[13, panels: [[plugin: str, name: str], ...], commands: [[plugin: str or nil, id: str, title: str, chords: [chord, ...], chord labels: [str, ...], menus: [context, ...], on: bool or nil], ...], tools: [[plugin: str, name: str], ...], active tool: str or nil]`, chord and context as in the `achart.commands` section, one chord label for each chord as the host's platform writes it, `on` whether a toggle is on, nil for a command that isn't one or whose state is unknown, and the active tool one of `tools` |
 //! | Shell's view request | `[14, window, size: [width: f32, height: f32], content: rect, title bar: rect or nil, charts: [[chart, symbol: str, timeframe: str, link group or nil, readout: str or nil], ...], panels: [[node, plugin: str, title: str], ...], keyboard target]` |
 //! | Command request | `[15, command: str, window]` |
 //! | Save request | `[16]` |
