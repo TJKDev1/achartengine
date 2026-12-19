@@ -139,7 +139,7 @@ fn a_read_reads_what_the_server_wrote_and_then_the_end() {
     let mut stream = open(&name).unwrap();
     server.write_all(b"hi\n").unwrap();
     let mut buf = [0; 16];
-    let read_bytes = read(&mut stream, &mut buf, SHORT).unwrap();
+    let read_bytes = read(&mut stream, &mut buf, Some(SHORT)).unwrap();
     assert_eq!(
         buf.get(..read_bytes),
         Some(&b"hi\n"[..]),
@@ -147,7 +147,7 @@ fn a_read_reads_what_the_server_wrote_and_then_the_end() {
     );
     drop(server);
     assert_eq!(
-        read(&mut stream, &mut buf, SHORT).unwrap(),
+        read(&mut stream, &mut buf, Some(SHORT)).unwrap(),
         0,
         "a closed server is the end of the stream"
     );
@@ -159,7 +159,7 @@ fn a_read_of_a_silent_server_times_out() {
     let _server = serve_pipe(&name);
     let mut stream = open(&name).unwrap();
     let mut buf = [0; 16];
-    let error = read(&mut stream, &mut buf, SHORT).unwrap_err();
+    let error = read(&mut stream, &mut buf, Some(SHORT)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
 }
 
@@ -169,15 +169,20 @@ fn a_write_the_server_never_reads_times_out() {
     let _server = serve_pipe(&name);
     let mut stream = open(&name).unwrap();
     // Far more than the pipe's 4 KiB buffer.
-    let error = write(&mut stream, &vec![b'x'; 1 << 20], SHORT).unwrap_err();
+    let error = write(&mut stream, &vec![b'x'; 1 << 20], Some(SHORT)).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
 }
 
 #[test]
 fn waits_round_up_to_whole_milliseconds_and_never_forever() {
-    assert_eq!(millis(Duration::ZERO), 0, "zero");
-    assert_eq!(millis(Duration::from_nanos(1)), 1, "a nanosecond");
-    assert_eq!(millis(Duration::from_micros(1500)), 2, "1.5 ms");
-    assert_eq!(millis(Duration::from_secs(3)), 3000, "3 s");
-    assert_eq!(millis(Duration::MAX), INFINITE - 1, "the longest wait");
+    assert_eq!(millis(Some(Duration::ZERO)), 0, "zero");
+    assert_eq!(millis(Some(Duration::from_nanos(1))), 1, "a nanosecond");
+    assert_eq!(millis(Some(Duration::from_micros(1500))), 2, "1.5 ms");
+    assert_eq!(millis(Some(Duration::from_secs(3))), 3000, "3 s");
+    assert_eq!(
+        millis(Some(Duration::MAX)),
+        INFINITE - 1,
+        "the longest finite wait"
+    );
+    assert_eq!(millis(None), INFINITE, "no limit");
 }

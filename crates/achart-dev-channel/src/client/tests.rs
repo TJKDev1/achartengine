@@ -16,8 +16,8 @@ use crate::message::ErrorKind;
 
 /// How long the fake host waits for a line. A client that sends no line, or one without its
 /// `\n`, fails the test after this instead of hanging it. The host then closes the connection,
-/// so a client that sees [`ClientError::Timeout`] rather than [`ClientError::Closed`] gave up
-/// first.
+/// so a test that sees [`ClientError::Closed`] instead of [`ClientError::Timeout`] shows the
+/// client waited longer than this.
 const HOST_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The client's timeout in the tests of timeouts, well under [`HOST_READ_TIMEOUT`].
@@ -35,12 +35,7 @@ impl FakeHost {
     /// Listens on a fresh socket and answers each line the client sends with `answer`, closing
     /// the connection when it returns `None` or the client closes.
     fn start(case: &str, answer: impl Fn(&str) -> Option<String> + Send + 'static) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "achart-dev-channel-{}-{case}.sock",
-            std::process::id()
-        ));
-        drop(std::fs::remove_file(&path));
-        let listener = UnixListener::bind(&path).unwrap();
+        let (path, listener) = listen(case);
         let thread = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             // macOS refuses the option once the client has closed, and then there is nothing
@@ -76,6 +71,39 @@ impl FakeHost {
         drop(std::fs::remove_file(&self.path));
         lines
     }
+}
+
+/// A fresh socket for the test `case`.
+fn listen(case: &str) -> (PathBuf, UnixListener) {
+    let path = std::env::temp_dir().join(format!(
+        "achart-dev-channel-{}-{case}.sock",
+        std::process::id()
+    ));
+    drop(std::fs::remove_file(&path));
+    let listener = UnixListener::bind(&path).unwrap();
+    (path, listener)
+}
+
+/// Starts a host that answers the hello, then hands the connection to `serve` as a writer and a
+/// buffered reader.
+fn serve_after_hello(
+    case: &str,
+    serve: impl FnOnce(UnixStream, BufReader<UnixStream>) + Send + 'static,
+) -> (Discovery, JoinHandle<()>) {
+    let (path, listener) = listen(case);
+    let discovery = discovery_at(path.to_str().unwrap());
+    let thread = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        drop(std::fs::remove_file(&path));
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        let hello = read_line(&mut reader, MAX_REQUEST_LINE).unwrap().unwrap();
+        writer
+            .write_all(host_answer(&hello).unwrap().as_bytes())
+            .unwrap();
+        serve(writer, reader);
+    });
+    (discovery, thread)
 }
 
 fn discovery_at(address: &str) -> Discovery {
@@ -142,10 +170,6 @@ fn says_hello_and_gets_answers_in_order() {
         Ok(Json::Str("graph.nodes".to_owned())),
         "second answer"
     );
-    // A timeout too large for a deadline waits without one.
-    client.set_timeout(Duration::MAX);
-    let third = client.request("app.info", None).unwrap();
-    assert_eq!(third, Ok(Json::Str("app.info".to_owned())), "third answer");
     drop(client);
 
     let lines = host.lines();
@@ -154,7 +178,7 @@ fn says_hello_and_gets_answers_in_order() {
     assert_eq!(hello.token, TOKEN, "the hello carries the token");
     assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
     assert_eq!(hello.client, "achart-dev test", "the client's name");
-    let requests: Vec<_> = lines[1..3]
+    let requests: Vec<_> = lines[1..]
         .iter()
         .map(|line| Request::from_line(line).unwrap())
         .collect();
@@ -395,12 +419,23 @@ fn a_host_that_never_answers_the_hello_times_out() {
 }
 
 #[test]
+fn a_timeout_too_large_for_a_deadline_waits_without_one() {
+    let host = FakeHost::start("no-deadline", host_answer);
+    let mut client = Client::connect(&host.discovery(), "test").unwrap();
+    client.set_timeout(Duration::MAX);
+    let answer = client.request("app.info", None).unwrap();
+    assert_eq!(answer, Ok(Json::Str("app.info".to_owned())), "the answer");
+    drop(client);
+    host.lines();
+}
+
+#[test]
 fn a_late_answer_is_never_read_as_the_next_one() {
-    let (late, answer_now) = mpsc::channel::<()>();
+    let (release_answer, wait_for_release) = mpsc::channel::<()>();
     let host = FakeHost::start("late", move |line| {
+        // Answers the hello at once, and a request once the client has given up on it.
         if Hello::from_line(line).is_err() {
-            // Answers once the client has given up on this request.
-            answer_now.recv().unwrap();
+            wait_for_release.recv().unwrap();
         }
         host_answer(line)
     });
@@ -411,7 +446,7 @@ fn a_late_answer_is_never_read_as_the_next_one() {
         matches!(first, Err(ClientError::Timeout)),
         "timed out: {first:?}"
     );
-    late.send(()).unwrap();
+    release_answer.send(()).unwrap();
     let second = client.request("graph.nodes", None);
     assert!(
         matches!(second, Err(ClientError::Unusable)),
@@ -422,40 +457,13 @@ fn a_late_answer_is_never_read_as_the_next_one() {
     assert_eq!(lines.len(), 2, "the hello and the first request alone");
 }
 
-/// A host that serves one connection with `serve`, which gets the connection and the hello's
-/// line, already answered.
-fn hello_then(
-    case: &str,
-    serve: impl FnOnce(UnixStream, BufReader<UnixStream>) + Send + 'static,
-) -> (Discovery, JoinHandle<()>) {
-    let path = std::env::temp_dir().join(format!(
-        "achart-dev-channel-{}-{case}.sock",
-        std::process::id()
-    ));
-    drop(std::fs::remove_file(&path));
-    let listener = UnixListener::bind(&path).unwrap();
-    let discovery = discovery_at(path.to_str().unwrap());
-    let thread = thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        drop(std::fs::remove_file(&path));
-        let mut writer = stream.try_clone().unwrap();
-        let mut reader = BufReader::new(stream);
-        let hello = read_line(&mut reader, MAX_REQUEST_LINE).unwrap().unwrap();
-        writer
-            .write_all(host_answer(&hello).unwrap().as_bytes())
-            .unwrap();
-        serve(writer, reader);
-    });
-    (discovery, thread)
-}
-
 #[test]
 #[expect(
     clippy::disallowed_methods,
     reason = "the host waits between bytes to answer slowly"
 )]
 fn a_timeout_counts_the_whole_answer_not_each_read() {
-    let (discovery, host) = hello_then("trickle", |mut writer, mut reader| {
+    let (discovery, host) = serve_after_hello("trickle", |mut writer, mut reader| {
         let request = read_line(&mut reader, MAX_REQUEST_LINE).unwrap().unwrap();
         // Each byte comes well within the client's timeout, and the whole line well after it.
         for byte in host_answer(&request).unwrap().bytes() {
@@ -493,14 +501,15 @@ fn a_zero_timeout_gives_up_before_writing() {
 #[test]
 fn a_request_the_host_never_reads_times_out() {
     let (done, wait_for_done) = mpsc::channel::<()>();
-    let (discovery, host) = hello_then("unread", move |_, _| {
+    let (discovery, host) = serve_after_hello("unread", move |_, _| {
         // Reads nothing more until the test is done, so a long request fills the socket.
         wait_for_done.recv().unwrap();
     });
     let mut client = Client::connect(&discovery, "test").unwrap();
     client.set_timeout(SHORT);
-    // Far more than a socket's buffer holds.
-    let big = Json::Str("x".repeat(MAX_REQUEST_LINE / 2));
+    // As long as a request may be, far more than a socket's buffer holds, so the write is what
+    // times out.
+    let big = Json::Str("x".repeat(MAX_REQUEST_LINE - 64));
     let result = client.request("app.info", Some(big));
     assert!(
         matches!(result, Err(ClientError::Timeout)),

@@ -37,18 +37,37 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
     UnixStream::connect(path).map_err(ClientError::Unreachable)
 }
 
-/// Reads what has arrived, waiting at most `timeout` for something to. A wait that runs out
-/// fails with [`io::ErrorKind::WouldBlock`]. `timeout` must not be zero.
-pub(super) fn read(stream: &mut Stream, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
-    stream.set_read_timeout(Some(timeout))?;
-    stream.read(buf)
+/// Reads what has arrived, waiting at most `timeout` for something to, or without a limit for
+/// `None`. A wait that runs out fails with [`io::ErrorKind::TimedOut`]. `timeout` must not be
+/// zero.
+pub(super) fn read(
+    stream: &mut Stream,
+    buf: &mut [u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
+    stream.set_read_timeout(timeout)?;
+    stream.read(buf).map_err(would_block_as_timed_out)
 }
 
-/// Writes what fits, waiting at most `timeout` for room. A wait that runs out fails with
-/// [`io::ErrorKind::WouldBlock`]. `timeout` must not be zero.
-pub(super) fn write(stream: &mut Stream, buf: &[u8], timeout: Duration) -> io::Result<usize> {
-    stream.set_write_timeout(Some(timeout))?;
-    stream.write(buf)
+/// Writes what fits, waiting at most `timeout` for room, or without a limit for `None`. A wait
+/// that runs out fails with [`io::ErrorKind::TimedOut`]. `timeout` must not be zero.
+pub(super) fn write(
+    stream: &mut Stream,
+    buf: &[u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
+    stream.set_write_timeout(timeout)?;
+    stream.write(buf).map_err(would_block_as_timed_out)
+}
+
+/// A socket reports a wait that ran out as [`io::ErrorKind::WouldBlock`]; the client expects
+/// [`io::ErrorKind::TimedOut`], as on Windows.
+fn would_block_as_timed_out(error: io::Error) -> io::Error {
+    if error.kind() == io::ErrorKind::WouldBlock {
+        io::ErrorKind::TimedOut.into()
+    } else {
+        error
+    }
 }
 
 /// The user the socket's other end runs as. The socket has no process to check against the

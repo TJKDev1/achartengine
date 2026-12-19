@@ -610,35 +610,38 @@ The client blocked in its write and its read with no deadline, so a host that ac
 connection and then never answered, such as one whose event loop is stuck or a fake server, hung
 `Client::connect`, `Client::request` and the command line built on them.
 
-Each exchange now has a deadline: the hello 5 seconds, the time the host gives a client to send
-it, and each request 10 seconds by default, which `Client::set_timeout` changes for the requests
-after it. The deadline covers writing the request and reading the whole answer, so a host that
-sends its answer a byte at a time can't stretch it. Every operation in the table answers within a
-frame or two, and a load or reload that opens the permission prompt answers at once with
-`waiting-for-user`, so no operation of version 1 waits for the user and one timeout for every
-request is enough. A later operation that does wait gets its own answer to poll, as loads do,
-rather than a longer timeout.
+Each exchange now has a deadline. The hello gets 5 seconds, the same as the host's limit for
+receiving it. A request gets 10 seconds by default, and `Client::set_timeout` changes that for
+later requests. The deadline covers writing the request and reading the whole answer, so a host
+that sends its answer a byte at a time can't stretch it.
+
+Every operation in the table answers within a frame or two, and a load or reload that opens the
+permission prompt answers at once with `waiting-for-user`, so one timeout fits every request of
+version 1. A later operation that waits for the user should answer at once and let the client
+poll, as loads do, rather than need a longer timeout.
 
 A request that runs out of time fails with `ClientError::Timeout`. Its answer may still arrive,
-and reading it as the next request's would give that request the wrong answer, so after a timeout,
-or any other error partway through a request, the client closes the connection, and later
-requests fail with `ClientError::Unusable` without sending anything. The caller connects again.
+and reading it as the next request's would give that request the wrong answer. So after a
+timeout, or any other error once a request has started, the client closes the connection, and
+later requests fail with `ClientError::Unusable` without sending anything. The caller connects
+again.
 
 On macOS and Linux each read and write sets the socket's timeout to the time left before the
-deadline. On Windows a pipe opened as a `File` has no timeouts, which left two ways:
+deadline. On Windows a pipe opened as a `File` has no timeouts, so there were two ways to add
+one.
 
-1. **Overlapped I/O.** Open the pipe with `FILE_FLAG_OVERLAPPED`, start each `ReadFile` or
-   `WriteFile` with an event, wait on the event for the time left, and on a timeout cancel the
-   read or write with `CancelIoEx` and wait for the cancel to finish before the buffer is freed.
-2. **A thread for reading.** A thread reads lines into a channel and the client waits with
-   `recv_timeout`. A write to a host that stopped reading still blocks, so writes need a thread
-   too, and a thread blocked in a synchronous read can't be stopped: closing the handle under it
-   may block as well.
+**Overlapped I/O.** The client opens the pipe with `FILE_FLAG_OVERLAPPED`, starts each
+`ReadFile` or `WriteFile` with an event, and waits on the event for the time left. On a timeout
+it cancels the read or write with `CancelIoEx` and waits for the cancel to finish before the
+buffer is freed.
+
+**A thread for reading.** A thread reads lines into a channel, and the client waits with
+`recv_timeout`. A write to a host that stopped reading still blocks, so writes would need a
+thread too. A thread blocked in a synchronous read can't be stopped, because closing the handle
+under it may block as well, so every timeout would leave a thread behind.
 
 The client uses overlapped I/O. It runs on the calling thread, leaves nothing running after a
-timeout, needs only `windows-sys`'s `Win32_System_IO` feature on top of the crate's others, and
-uses the same deadline as Unix. The pipe's own end-of-stream error, `ERROR_BROKEN_PIPE`, reads as
-the end of the stream, as `File::read` reports it.
+timeout, and needs only one more `windows-sys` feature, `Win32_System_IO`.
 
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

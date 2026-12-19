@@ -1,2 +1,3 @@
-- **dev-channel:** `ClientError` has two new variants, `Timeout` and `Unusable`; a request after
-  one that failed partway returns `Unusable` (#609).
+- **dev-channel:** `ClientError` has two new variants, `Timeout` and `Unusable`; add arms for them
+  to an exhaustive `match`. A request after one that failed once it had started returns
+  `Unusable` (#609).

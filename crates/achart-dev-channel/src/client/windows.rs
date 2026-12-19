@@ -11,8 +11,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_FAILED,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
     GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -55,53 +55,60 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
         .map_err(ClientError::Unreachable)
 }
 
-/// Reads what has arrived, waiting at most `timeout` for something to. A wait that runs out
-/// fails with [`io::ErrorKind::TimedOut`].
+/// Reads what has arrived, waiting at most `timeout` for something to, or without a limit for
+/// `None`. A wait that runs out fails with [`io::ErrorKind::TimedOut`].
 #[expect(
     unsafe_code,
     reason = "an overlapped Win32 read, so the client can give up on a silent host (ADR 0074)"
 )]
-pub(super) fn read(stream: &mut Stream, buf: &mut [u8], timeout: Duration) -> io::Result<usize> {
+pub(super) fn read(
+    stream: &mut Stream,
+    buf: &mut [u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
     let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
     let buffer = buf.as_mut_ptr();
-    let start = |pipe, overlapped| {
-        // SAFETY: `pipe` is the open pipe, `overlapped` is live until the read finishes, and
-        // `buffer` holds `len` bytes.
-        unsafe { ReadFile(pipe, buffer, len, std::ptr::null_mut(), overlapped) }
+    let start = |pipe, op| {
+        // SAFETY: `pipe` is the open pipe, `op` is live until the read finishes, and `buffer`
+        // holds `len` bytes.
+        unsafe { ReadFile(pipe, buffer, len, std::ptr::null_mut(), op) }
     };
     // SAFETY: the read writes into `buf`, which this function borrows mutably until
-    // `overlapped` returns, by when the read has finished or been cancelled.
-    let result = unsafe { overlapped(stream, timeout, start) };
+    // `run_overlapped` returns, by when the read has finished or been cancelled.
+    let result = unsafe { run_overlapped(stream, timeout, start) };
     match result {
         // The server closed its end, which `File::read` reports as the end of the stream too.
-        Err(error) if is(&error, ERROR_BROKEN_PIPE) => Ok(0),
+        Err(error) if has_win32_code(&error, ERROR_BROKEN_PIPE) => Ok(0),
         result => result,
     }
 }
 
-/// Writes what fits, waiting at most `timeout` for room. A wait that runs out fails with
-/// [`io::ErrorKind::TimedOut`].
+/// Writes what fits, waiting at most `timeout` for room, or without a limit for `None`. A wait
+/// that runs out fails with [`io::ErrorKind::TimedOut`].
 #[expect(
     unsafe_code,
     reason = "an overlapped Win32 write, so the client can give up on a host that stopped reading (ADR 0074)"
 )]
-pub(super) fn write(stream: &mut Stream, buf: &[u8], timeout: Duration) -> io::Result<usize> {
+pub(super) fn write(
+    stream: &mut Stream,
+    buf: &[u8],
+    timeout: Option<Duration>,
+) -> io::Result<usize> {
     let len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
     let buffer = buf.as_ptr();
-    let start = |pipe, overlapped| {
-        // SAFETY: `pipe` is the open pipe, `overlapped` is live until the write finishes, and
-        // `buffer` holds `len` bytes.
-        unsafe { WriteFile(pipe, buffer, len, std::ptr::null_mut(), overlapped) }
+    let start = |pipe, op| {
+        // SAFETY: `pipe` is the open pipe, `op` is live until the write finishes, and `buffer`
+        // holds `len` bytes.
+        unsafe { WriteFile(pipe, buffer, len, std::ptr::null_mut(), op) }
     };
-    // SAFETY: the write reads from `buf`, which this function borrows until `overlapped`
+    // SAFETY: the write reads from `buf`, which this function borrows until `run_overlapped`
     // returns, by when the write has finished or been cancelled.
-    unsafe { overlapped(stream, timeout, start) }
+    unsafe { run_overlapped(stream, timeout, start) }
 }
 
-/// Starts one overlapped read or write with `start`, waits at most `timeout` for it, and
-/// returns how many bytes it moved. A read or write still running when the wait runs out is
-/// cancelled, and this waits for the cancel to finish, so nothing writes to or reads from the
-/// buffer after it returns.
+/// Starts one overlapped read or write with `start`, waits for it as [`wait_or_cancel`] does,
+/// and returns how many bytes it moved. It returns only once the read or write has finished or
+/// been cancelled, so nothing touches the buffer afterwards.
 ///
 /// # Safety
 ///
@@ -111,56 +118,74 @@ pub(super) fn write(stream: &mut Stream, buf: &[u8], timeout: Duration) -> io::R
     unsafe_code,
     reason = "overlapped Win32 I/O, so the client can give up on a silent host (ADR 0074)"
 )]
-unsafe fn overlapped(
+unsafe fn run_overlapped(
     stream: &Stream,
-    timeout: Duration,
+    timeout: Option<Duration>,
     start: impl FnOnce(HANDLE, *mut OVERLAPPED) -> BOOL,
 ) -> io::Result<usize> {
     let event = create_event()?;
     let pipe = stream.as_raw_handle();
     // SAFETY: OVERLAPPED is plain data, and all zeros is how a read or write starts it.
-    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-    overlapped.hEvent = event.as_raw_handle();
-    let mut timed_out = false;
-    let mut wait_error = None;
-    if start(pipe, &raw mut overlapped) == 0 {
+    let mut op: OVERLAPPED = unsafe { std::mem::zeroed() };
+    op.hEvent = event.as_raw_handle();
+    let mut cancelled_because = None;
+    if start(pipe, &raw mut op) == 0 {
         let error = io::Error::last_os_error();
-        if !is(&error, ERROR_IO_PENDING) {
+        if !has_win32_code(&error, ERROR_IO_PENDING) {
             return Err(error);
         }
-        // SAFETY: `event` is a live event handle.
-        let waited = unsafe { WaitForSingleObject(event.as_raw_handle(), millis(timeout)) };
-        if waited != WAIT_OBJECT_0 {
-            timed_out = waited == WAIT_TIMEOUT;
-            if waited == WAIT_FAILED {
-                wait_error = Some(io::Error::last_os_error());
-            }
-            // SAFETY: `pipe` is live, and `overlapped` is the one the pending read or write
-            // uses. A read or write that finished in the meantime makes this fail, which
-            // changes nothing.
-            unsafe {
-                CancelIoEx(pipe, &raw const overlapped);
-            }
-        }
+        // SAFETY: `pipe` is live, and `op` is the pending read's or write's, with its event.
+        cancelled_because = unsafe { wait_or_cancel(pipe, &op, timeout) };
     }
     let mut moved = 0;
-    // SAFETY: `pipe`, `overlapped` and its event are live. Waiting (`1`) returns only once the
-    // read or write has finished or its cancel has, so the buffer is free afterwards.
-    let ok = unsafe { GetOverlappedResult(pipe, &raw const overlapped, &raw mut moved, 1) };
+    // SAFETY: `pipe`, `op` and its event are live. Waiting (`1`) returns only once the read or
+    // write has finished or its cancel has, so the buffer is free afterwards.
+    let ok = unsafe { GetOverlappedResult(pipe, &raw const op, &raw mut moved, 1) };
     if ok == 0 {
         let error = io::Error::last_os_error();
-        if is(&error, ERROR_OPERATION_ABORTED) {
-            if timed_out {
-                return Err(io::ErrorKind::TimedOut.into());
-            }
-            if let Some(wait_error) = wait_error {
-                return Err(wait_error);
-            }
-        }
-        return Err(error);
+        return Err(match cancelled_because {
+            Some(why) if has_win32_code(&error, ERROR_OPERATION_ABORTED) => why,
+            Some(_) | None => error,
+        });
     }
     // A read or write that finished just as the wait ran out keeps its bytes.
     Ok(usize::try_from(moved).unwrap_or(usize::MAX))
+}
+
+/// Waits up to `timeout` for the pending read or write `op` to set its event. If the wait ends
+/// first, cancels the read or write and returns the error to report should the cancel take:
+/// [`io::ErrorKind::TimedOut`], or why the wait failed.
+///
+/// # Safety
+///
+/// `pipe` must be live, and `op` the `OVERLAPPED` of a read or write pending on it, with an
+/// event.
+#[expect(
+    unsafe_code,
+    reason = "Win32 calls on a pending overlapped read or write (ADR 0074)"
+)]
+unsafe fn wait_or_cancel(
+    pipe: HANDLE,
+    op: &OVERLAPPED,
+    timeout: Option<Duration>,
+) -> Option<io::Error> {
+    // SAFETY: the caller guarantees `op.hEvent` is a live event handle.
+    let waited = unsafe { WaitForSingleObject(op.hEvent, millis(timeout)) };
+    if waited == WAIT_OBJECT_0 {
+        return None;
+    }
+    let why = if waited == WAIT_TIMEOUT {
+        io::ErrorKind::TimedOut.into()
+    } else {
+        io::Error::last_os_error()
+    };
+    // SAFETY: the caller guarantees `pipe` is live and `op` is its pending read's or write's.
+    // This fails only when the read or write has finished in the meantime, which the caller's
+    // wait on its result then sees, so the result needs no check.
+    unsafe {
+        CancelIoEx(pipe, op);
+    }
+    Some(why)
 }
 
 /// A manual-reset event that isn't set, for one overlapped read or write to set.
@@ -178,15 +203,18 @@ fn create_event() -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(event) })
 }
 
-/// `timeout` in whole milliseconds, rounded up so a wait never ends early, and below
-/// `INFINITE`, which would wait forever.
-fn millis(timeout: Duration) -> u32 {
-    let millis = timeout.as_nanos().div_ceil(1_000_000);
-    u32::try_from(millis).map_or(INFINITE - 1, |millis| millis.min(INFINITE - 1))
+/// `timeout` in whole milliseconds for a wait, rounded up so the wait never ends early. `None`
+/// is `INFINITE`, and a finite timeout stays below it.
+fn millis(timeout: Option<Duration>) -> u32 {
+    let Some(timeout) = timeout else {
+        return INFINITE;
+    };
+    let ms = timeout.as_nanos().div_ceil(1_000_000);
+    u32::try_from(ms).unwrap_or(u32::MAX).min(INFINITE - 1)
 }
 
 /// Whether `error` is the Win32 error `code`.
-fn is(error: &io::Error, code: u32) -> bool {
+fn has_win32_code(error: &io::Error, code: u32) -> bool {
     error.raw_os_error().and_then(|raw| u32::try_from(raw).ok()) == Some(code)
 }
 

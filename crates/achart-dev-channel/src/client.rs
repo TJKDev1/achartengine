@@ -24,12 +24,13 @@ use windows as platform;
 /// A connection to a host's channel, past the hello.
 ///
 /// Requests are answered one at a time, in order, so [`request`](Self::request) blocks until
-/// its answer arrives or its timeout runs out. A request that fails partway, such as one whose
-/// answer comes too late, leaves the connection in the middle of a line, so the client closes
-/// it, and later requests fail with [`ClientError::Unusable`]; connect again.
+/// its answer arrives or its timeout runs out. A request that fails once it has started, such
+/// as one whose answer comes too late, may leave the connection in the middle of a line, so the
+/// client closes it, and later requests fail with [`ClientError::Unusable`]; connect again.
 #[derive(Debug)]
 pub struct Client {
-    /// `None` once a request failed partway, so a late answer is never read as the next one's.
+    /// `None` once a request failed after it started, so a late answer is never read as the
+    /// next request's.
     stream: Option<BufReader<Timed>>,
     timeout: Duration,
     next_id: u64,
@@ -38,12 +39,11 @@ pub struct Client {
 
 impl Client {
     /// How long a request waits for its answer unless [`set_timeout`](Self::set_timeout) says
-    /// otherwise: 10 seconds. Every operation answers within a frame or two, and a load or
-    /// reload that waits for the user answers at once with its state (ADR 0074).
+    /// otherwise: 10 seconds (ADR 0074 explains the number).
     pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 
     /// How long [`connect`](Self::connect) waits for the answer to its hello: 5 seconds, the
-    /// time the host gives a client to send it.
+    /// same as the host's limit for receiving the hello.
     pub const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Connects to the host `discovery` describes and says hello as `client_name`, such as
@@ -67,8 +67,10 @@ impl Client {
         Self::connect_as(discovery, client_name, &own_user, Self::HELLO_TIMEOUT)
     }
 
-    /// Sets how long each later request waits, from when it starts writing until its answer
-    /// has arrived. A timeout too large to add to the current time waits without one.
+    /// Sets how long each later request may take, from the start of its write to the end of its
+    /// answer. A timeout so large that the deadline would overflow means no deadline, and
+    /// [`Duration::ZERO`] fails the request with [`ClientError::Timeout`] before it sends
+    /// anything.
     pub fn set_timeout(&mut self, timeout: Duration) {
         self.timeout = timeout;
     }
@@ -87,9 +89,12 @@ impl Client {
     ///
     /// [`ClientError::RequestTooLong`] if the request's line is over 1 MiB,
     /// [`ClientError::Timeout`] if the answer hasn't arrived within the timeout,
-    /// [`ClientError::Unusable`] if an earlier request failed partway, and the other
-    /// [`ClientError`]s if the connection breaks or the answer is malformed, over 16 MiB, or
-    /// answers another request. After any error but `RequestTooLong` the connection is closed.
+    /// [`ClientError::Unusable`] if an earlier request failed, and the other [`ClientError`]s
+    /// if the connection breaks or the answer is malformed, over 16 MiB, or answers another
+    /// request.
+    ///
+    /// Any error except `RequestTooLong`, which is checked before anything is sent, closes the
+    /// connection.
     pub fn request(
         &mut self,
         op: &str,
@@ -194,25 +199,13 @@ fn exchange(
     line: &str,
     timeout: Duration,
 ) -> Result<Answer, ClientError> {
-    stream.get_mut().deadline = now().checked_add(timeout);
+    stream.get_mut().start(timeout);
     stream
         .get_mut()
         .write_all(line.as_bytes())
-        .map_err(|error| {
-            if error.kind() == io::ErrorKind::TimedOut {
-                ClientError::Timeout
-            } else {
-                ClientError::Io(error)
-            }
-        })?;
+        .map_err(write_error)?;
     let answer = read_line(stream, MAX_ANSWER_LINE)
-        .map_err(|error| {
-            if matches!(&error, LineError::Io(error) if error.kind() == io::ErrorKind::TimedOut) {
-                ClientError::Timeout
-            } else {
-                ClientError::Line(error)
-            }
-        })?
+        .map_err(read_error)?
         .ok_or(ClientError::Closed)?;
     let answer = Answer::from_line(&answer).map_err(ClientError::BadAnswer)?;
     if answer.id != id {
@@ -224,56 +217,70 @@ fn exchange(
     Ok(answer)
 }
 
+fn write_error(error: io::Error) -> ClientError {
+    if error.kind() == io::ErrorKind::TimedOut {
+        ClientError::Timeout
+    } else {
+        ClientError::Io(error)
+    }
+}
+
+fn read_error(error: LineError) -> ClientError {
+    match error {
+        LineError::Io(io_error) if io_error.kind() == io::ErrorKind::TimedOut => {
+            ClientError::Timeout
+        }
+        LineError::TooLong | LineError::Truncated | LineError::NotUtf8 | LineError::Io(_) => {
+            ClientError::Line(error)
+        }
+    }
+}
+
 /// The platform's stream with a deadline on its reads and writes, so a whole exchange waits at
 /// most its timeout however the host splits its answer.
 #[derive(Debug)]
 struct Timed {
     stream: platform::Stream,
-    /// `None` waits without one.
+    /// `None` means no deadline.
     deadline: Option<Instant>,
 }
 
 impl Timed {
-    /// The time left before the deadline, or a [`io::ErrorKind::TimedOut`] error once it has
-    /// passed.
-    fn time_left(&self) -> io::Result<Duration> {
+    /// Starts an exchange that may take `timeout`.
+    fn start(&mut self, timeout: Duration) {
+        self.deadline = now().checked_add(timeout);
+    }
+
+    /// The time left before the deadline, never zero: `None` if there is no deadline, or a
+    /// [`io::ErrorKind::TimedOut`] error once it has passed.
+    fn time_left(&self) -> io::Result<Option<Duration>> {
         let Some(deadline) = self.deadline else {
-            return Ok(Duration::MAX);
+            return Ok(None);
         };
         let left = deadline.saturating_duration_since(now());
         if left.is_zero() {
             return Err(io::ErrorKind::TimedOut.into());
         }
-        Ok(left)
+        Ok(Some(left))
     }
 }
 
 impl Read for Timed {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let left = self.time_left()?;
-        platform::read(&mut self.stream, buf, left).map_err(timed_out)
+        platform::read(&mut self.stream, buf, left)
     }
 }
 
 impl Write for Timed {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let left = self.time_left()?;
-        platform::write(&mut self.stream, buf, left).map_err(timed_out)
+        platform::write(&mut self.stream, buf, left)
     }
 
     /// Writes go straight to the socket or pipe, so there is nothing to flush.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
-    }
-}
-
-/// Unix sockets report a wait that ran out as [`io::ErrorKind::WouldBlock`]; this makes it
-/// [`io::ErrorKind::TimedOut`], as on Windows.
-fn timed_out(error: io::Error) -> io::Error {
-    if error.kind() == io::ErrorKind::WouldBlock {
-        io::ErrorKind::TimedOut.into()
-    } else {
-        error
     }
 }
 
@@ -327,10 +334,9 @@ pub enum ClientError {
         /// The id in the answer.
         got: u64,
     },
-    /// The host didn't take the request or answer it within the timeout. It may be busy or
-    /// stuck.
+    /// The host didn't read the request or finish its answer within the timeout.
     Timeout,
-    /// An earlier request failed partway, so the client closed the connection.
+    /// An earlier request failed after it started, so the client closed the connection.
     Unusable,
     /// Writing to the host failed.
     Io(io::Error),
