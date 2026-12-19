@@ -423,7 +423,8 @@ that pass and the user hasn't switched off. It is never the row Enter runs by de
 moves to it. Enter on a step opens it, so the user can change an Add's inputs, and a switch on
 each step leaves it out. Running opens one undo group, applies each step in order and closes it,
 so one undo takes the plan back. If a step fails, the host abandons the group, which takes back
-every step before it, and says which step failed. If the abandon fails too, as when a node can't
+every step before it and puts back the steps to redo there were before the plan ran (#636), and
+says which step failed. If the abandon fails too, as when a node can't
 be built again, the group ends with the steps that ran still made, and the palette says the plan
 stopped partway and lists those steps.
 

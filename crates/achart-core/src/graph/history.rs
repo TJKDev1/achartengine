@@ -81,6 +81,7 @@ impl Graph {
             inverses: self.history.group.len(),
             recorded: self.history.recorded,
             label: label.clone(),
+            redo: Vec::new(),
         };
         self.history.group_starts.push(start);
         // So an edit in the group can't be folded into one made before it, which an abandon
@@ -101,7 +102,7 @@ impl Graph {
             .history
             .group_starts
             .pop()
-            .and_then(|start| start.label);
+            .and_then(|start| self.history.hand_on_redo(start));
         if let Some(repair) = &mut self.history.repair {
             repair.end_group();
         }
@@ -113,7 +114,9 @@ impl Graph {
     /// [`end_group`](Self::end_group) does, after taking back the edits made in it: for a group
     /// a host abandons partway, such as when the graph refused one of its edits or a plan
     /// failed (ADR 0075). Edits made before the group, in the groups around it or in earlier
-    /// steps, stay, and so does the redo stack's state.
+    /// steps, stay. The steps to redo that an edit in the group cleared come back, so a redo
+    /// after the abandon makes the steps there were to redo when the group started (#636), or
+    /// after the latest undo or redo in the group.
     ///
     /// Returns [`Walked::Nothing`] if no group is open or the group had no edits, and otherwise
     /// [`Walked::Step`] with the take-back bytes of the group's [app edits](Self::app_edit),
@@ -160,7 +163,8 @@ impl Graph {
         let built = match built {
             Ok(built) => built,
             Err(error) => {
-                self.finish_group(start.label);
+                let label = self.history.hand_on_redo(start);
+                self.finish_group(label);
                 self.edits.push(HostEdit::EndGroup);
                 return Err(error);
             }
@@ -175,6 +179,7 @@ impl Graph {
         };
         let made = self.make_abandon(&edits, &mut next_built);
         made.map(|()| {
+            self.history.put_back_redo(start.redo);
             if taken.is_empty() {
                 Walked::Nothing
             } else {
@@ -231,7 +236,9 @@ impl Graph {
             return Err(ReplayError::Diverged { edit: edit.clone() });
         }
         let start = self.history.group_starts.pop();
-        let at = start.map_or(0, |start| start.inverses.min(self.history.group.len()));
+        let at = start
+            .as_ref()
+            .map_or(0, |start| start.inverses.min(self.history.group.len()));
         let matches = self
             .history
             .group
@@ -239,13 +246,19 @@ impl Graph {
             .into_iter()
             .map(InverseEdit::to_edit)
             .eq(edits.iter().cloned());
-        if matches {
+        let redo = if matches {
             self.history.group.split_off(at);
+            start.map(|start| start.redo)
         } else {
             self.history.clear();
-        }
+            None
+        };
         self.make_abandon(edits, build)
-            .map_err(|(_, _, error)| error)
+            .map_err(|(_, _, error)| error)?;
+        if let Some(redo) = redo {
+            self.history.put_back_redo(redo);
+        }
+        Ok(())
     }
 
     /// Ends the innermost group, without journaling it: the step ends with the outermost,
@@ -1009,6 +1022,10 @@ struct GroupStart {
     recorded: u64,
     /// The normalized label this group was opened with, if any.
     label: Option<String>,
+    /// The steps to redo that the group's first edit cleared, which an abandon puts back.
+    /// Empty if there were none, or once an undo or a set history in the group moves the
+    /// point an abandon goes back to past them.
+    redo: Vec<HistoryStep>,
 }
 
 /// Why [`Graph::abandon_group`] couldn't take the group's edits back. The group ended, and its
@@ -1114,7 +1131,7 @@ impl History {
             applying.add(inverse);
             return;
         }
-        self.redo.clear();
+        self.clear_redo();
         if self.group_depth > 0 {
             self.group.add(inverse);
         } else {
@@ -1223,12 +1240,47 @@ impl History {
     }
 
     /// Empties the open group's edit buffer and resets every open group's offset into it so a
-    /// later abandon takes back edits made after this point.
+    /// later abandon takes back edits made after this point. The steps to redo the groups kept
+    /// are dropped, since an abandon then puts back the ones there are now.
     fn clear_group(&mut self) -> Inverse {
         for start in &mut self.group_starts {
             start.inverses = 0;
+            start.redo.clear();
         }
         mem::take(&mut self.group)
+    }
+
+    /// Clears the steps to redo for a new edit. In an open group the innermost group keeps
+    /// them, unless it already holds the ones an earlier edit cleared, so an abandon can put
+    /// them back.
+    fn clear_redo(&mut self) {
+        let redo = mem::take(&mut self.redo);
+        if let Some(start) = self.group_starts.last_mut()
+            && start.redo.is_empty()
+        {
+            start.redo = redo;
+        }
+    }
+
+    /// Ends the group `ended` started without taking back its edits, and returns its label.
+    /// The steps to redo it kept go to the group around it, whose abandon goes back past them,
+    /// and are dropped at the outermost group, since its edits are a step now.
+    fn hand_on_redo(&mut self, ended: GroupStart) -> Option<String> {
+        if let Some(outer) = self.group_starts.last_mut()
+            && outer.redo.is_empty()
+        {
+            outer.redo = ended.redo;
+        }
+        ended.label
+    }
+
+    /// Puts back `redo`, the steps to redo an abandoned group's first edit cleared, if it
+    /// cleared any.
+    fn put_back_redo(&mut self, redo: Vec<HistoryStep>) {
+        if !redo.is_empty() {
+            self.redo = redo;
+            self.trim();
+        }
     }
 
     /// Puts the open group's edits so far on the undo stack with `label`, unless there are
