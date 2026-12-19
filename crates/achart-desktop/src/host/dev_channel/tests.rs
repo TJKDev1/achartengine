@@ -496,3 +496,48 @@ fn logs_read_by_plugin_keeps_that_plugins_lines_and_refuses_a_large_limit() {
     let too_many = ask(&host, "logs.read", Some(args(r#"{"limit":1001}"#))).unwrap_err();
     assert_eq!(too_many.kind, ErrorKind::BadRequest, "{too_many}");
 }
+
+#[test]
+fn graph_nodes_lists_the_wires_into_each_node_and_shows_its_columns() {
+    let (mut host, _channel) = opened("dev-wires");
+    let walk = super::super::tests::add(&mut host, "achart-test-plugin-random-walk");
+    let wasm = wasm("achart-plugin-sma");
+    let sma_id = host.load_plugin(&wasm, &[]).unwrap();
+    let schema = achart_host::read_settings_schema(&wasm).unwrap().unwrap();
+    let sma = host
+        .add_node(
+            &sma_id,
+            schema.defaults().encode().unwrap(),
+            YourDefaults::none(),
+        )
+        .unwrap();
+    host.graph_mut()
+        .connect(walk.output(0), sma.input(0))
+        .unwrap();
+
+    let answer = ask(&host, "graph.nodes", None).unwrap();
+    let nodes = items(get(&answer, "nodes"));
+    let node_of = |id: NodeId| {
+        nodes
+            .iter()
+            .find(|item| number(get(item, "id")) == index(id))
+            .unwrap()
+    };
+    assert!(
+        items(get(node_of(walk), "inputs")).is_empty(),
+        "the walk's wire goes out, not in"
+    );
+    let wires = items(get(node_of(sma), "inputs"));
+    assert_eq!(wires.len(), 1, "one wire into the SMA");
+    assert_eq!(number(get(&wires[0], "from")), index(walk), "from the walk");
+    assert_eq!(text(get(&wires[0], "edge")), "forward", "a forward wire");
+    let Json::Object(settings) = get(node_of(sma), "settings") else {
+        panic!("the SMA's settings");
+    };
+    assert!(
+        settings
+            .iter()
+            .any(|(_, value)| matches!(value, Json::Str(_))),
+        "a column setting shows as it is: {settings:?}"
+    );
+}

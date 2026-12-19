@@ -602,6 +602,19 @@ mod tests {
             ["forward", "feedback"],
             "edges"
         );
+        assert_eq!(
+            [
+                Role::Compute,
+                Role::Sink,
+                Role::Tool,
+                Role::Series,
+                Role::Panel,
+                Role::Shell,
+            ]
+            .map(role_name),
+            ["compute", "sink", "tool", "series", "panel", "shell"],
+            "roles"
+        );
     }
 
     #[test]
