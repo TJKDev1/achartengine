@@ -19,7 +19,7 @@ use achart_abi::settings_schema::{
 use achart_abi::shell::{
     CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin,
     SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput, ShellRequest,
-    ShellResponse, ShellViewed, WindowChart, WindowPanel, WindowView,
+    ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
 };
 use achart_abi::{
     CallResult, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel, MacAlgorithm,
@@ -223,9 +223,15 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
                         primary: true,
                         key: ChordKey::Character("m".into()),
                     }],
+                    chord_labels: vec!["⇧⌘M".into()],
                     menus: vec![MenuContext::Chart],
                     on: Some(true),
                 }],
+                tools: vec![ToolPlugin {
+                    plugin: "achart.trendline".into(),
+                    name: "Trend line".into(),
+                }],
+                active_tool: Some("achart.trendline".into()),
             })
             .encode()?,
         ),

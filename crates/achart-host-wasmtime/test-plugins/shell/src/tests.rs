@@ -1264,3 +1264,40 @@ fn open_palette_works_in_command_and_press_and_is_denied_on_move_and_view() {
         "both hover and View were denied: {denied:?}"
     );
 }
+
+#[test]
+fn report_logs_what_installed_gave() {
+    let mut shells = shells();
+    shells.start(None);
+    let ShellRequest::Installed(mut installed) = installed() else {
+        panic!("an Installed")
+    };
+    // An owned chord, from the shell's own keybinding of `new-window`.
+    let chord = crate::COMMANDS.to_commands().unwrap().keybindings[0]
+        .chord
+        .clone();
+    installed.commands[0].chords = vec![chord];
+    installed.commands[0].chord_labels = vec!["⇧⌘N".into()];
+    installed.tools = vec![achart_sdk::shell::ToolPlugin {
+        plugin: "achart.trendline".into(),
+        name: "Trend line".into(),
+    }];
+    installed.active_tool = Some("achart.trendline".into());
+    assert_eq!(
+        shells.both(&ShellRequest::Installed(installed)),
+        ShellResponse::Done
+    );
+    let _cleared = shells.host.logs.take();
+    assert_eq!(shells.command("report"), ShellResponse::Done);
+    let logged: Vec<String> = shells
+        .host
+        .logs
+        .take()
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        logged,
+        ["tools: achart.trendline=Trend line; active: achart.trendline; shortcuts: undo=⇧⌘N"]
+    );
+}
