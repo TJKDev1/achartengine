@@ -513,3 +513,88 @@ fn a_second_node_reads_the_workspaces_copy_of_your_defaults() {
         "the copy, not the preferences file again"
     );
 }
+
+/// Checks each error's message.
+fn assert_messages(cases: Vec<(AddToChartError, String)>) {
+    for (error, message) in cases {
+        assert_eq!(error.to_string(), message, "{error:?}");
+    }
+}
+
+#[test]
+fn each_error_says_what_went_wrong() {
+    assert_messages(vec![
+        (
+            AddToChartError::UnknownPlugin("acme.rsi".into()),
+            "no compute plugin `acme.rsi` is loaded".into(),
+        ),
+        (
+            AddToChartError::UnknownSeries("chart.dots".into()),
+            "no series of kind `chart.dots` is loaded".into(),
+        ),
+        (
+            AddToChartError::NoSuchChart(ChartId(4)),
+            "no open window shows chart 4".into(),
+        ),
+        (
+            AddToChartError::NoInputFits(1),
+            "no series on the chart fits the node's input 1".into(),
+        ),
+        (
+            AddToChartError::NothingToDraw,
+            "the node's outputs have no f64 column to draw".into(),
+        ),
+        (
+            AddToChartError::NotTakenBack {
+                edit: Box::new(AddToChartError::NothingToDraw),
+                undo: Box::new(achart_core::AbandonError::Untracked),
+            },
+            format!(
+                "the node's outputs have no f64 column to draw, and the edits before it stay \
+                 made: {}",
+                achart_core::AbandonError::Untracked
+            ),
+        ),
+    ]);
+}
+
+#[test]
+fn an_error_that_wraps_another_says_what_it_says() {
+    use achart_core::{ConnectError, NodeError};
+    use achart_host::{InvalidValue, ValueProblem};
+    use achart_view::LayoutError;
+
+    let values = ["nothing", "color"].map(|name| InvalidValue {
+        name: name.into(),
+        problem: ValueProblem::NotAnInput,
+    });
+    let node = NodeError {
+        message: "no memory".into(),
+    };
+    let (_graph, rows) = testing::graph(1, false).unwrap();
+    let connect = ConnectError::InputTaken {
+        input: rows.input(0),
+    };
+    assert_messages(vec![
+        (
+            AddToChartError::Invalid(values.to_vec()),
+            format!("{}; {}", values[0], values[1]),
+        ),
+        (
+            AddToChartError::NotStarted(node.clone()),
+            format!("the node didn't start: {node}"),
+        ),
+        (
+            AddToChartError::Pane(LayoutError::NoPanes),
+            LayoutError::NoPanes.to_string(),
+        ),
+        (
+            AddToChartError::Connect(connect.clone()),
+            connect.to_string(),
+        ),
+        (
+            AddToChartError::Stack(crate::StackError::Unencodable),
+            crate::StackError::Unencodable.to_string(),
+        ),
+    ]);
+}
