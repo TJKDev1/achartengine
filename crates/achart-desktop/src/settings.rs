@@ -344,6 +344,42 @@ impl Preferences {
         Ok(changes)
     }
 
+    /// Takes each of `fields`, a plugin and one of its fields, out of the file, in one save
+    /// across every plugin, and returns what changed: each field the file held, with its value
+    /// before. Nothing is written if the file holds none of them.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_plugin`](Self::set_plugin) for the file. Nothing changes then.
+    pub(crate) fn remove_plugin_fields(
+        &mut self,
+        fields: &[(String, String)],
+    ) -> Result<Vec<FieldChange>, PreferencesError> {
+        let mut changes = Vec::new();
+        self.update(|values| {
+            for (plugin, field) in fields {
+                let Some(section) = values.plugins.get_mut(plugin) else {
+                    continue;
+                };
+                let Some(before) = section.get(field).cloned() else {
+                    continue;
+                };
+                *section = with_field(section, field, None);
+                if section.is_empty() {
+                    values.plugins.remove(plugin);
+                }
+                changes.push(FieldChange {
+                    plugin: plugin.clone(),
+                    field: field.clone(),
+                    before: Some(before),
+                    after: None,
+                });
+            }
+            !changes.is_empty()
+        })?;
+        Ok(changes)
+    }
+
     /// Makes each of `changes` whose field still holds its value before, in one save. A field
     /// that holds something else, such as a value set in another window since, is left as it
     /// is. An undo passes each change's [`inverse`](FieldChange::inverse).

@@ -1846,6 +1846,30 @@ impl core::marker::Unpin for achart_desktop::CatalogFailed
 impl core::marker::UnsafeUnpin for achart_desktop::CatalogFailed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::CatalogFailed
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::CatalogFailed
+pub struct achart_desktop::ChartReset
+pub achart_desktop::ChartReset::layers: alloc::vec::Vec<achart_desktop::LayerTarget>
+pub achart_desktop::ChartReset::other_charts: alloc::vec::Vec<achart_core::chart::ChartId>
+impl achart_desktop::ChartReset
+pub fn achart_desktop::ChartReset::is_empty(&self) -> bool
+impl core::clone::Clone for achart_desktop::ChartReset
+pub fn achart_desktop::ChartReset::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::ChartReset
+impl core::cmp::PartialEq for achart_desktop::ChartReset
+pub fn achart_desktop::ChartReset::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::ChartReset
+pub fn achart_desktop::ChartReset::default() -> Self
+impl core::fmt::Debug for achart_desktop::ChartReset
+pub fn achart_desktop::ChartReset::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ChartReset
+impl core::marker::Forget for achart_desktop::ChartReset
+impl core::marker::Freeze for achart_desktop::ChartReset
+impl core::marker::Move for achart_desktop::ChartReset
+impl core::marker::Send for achart_desktop::ChartReset
+impl core::marker::Sync for achart_desktop::ChartReset
+impl core::marker::Unpin for achart_desktop::ChartReset
+impl core::marker::UnsafeUnpin for achart_desktop::ChartReset
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ChartReset
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ChartReset
 pub struct achart_desktop::ChartWindow
 impl achart_desktop::ChartWindow
 pub fn achart_desktop::ChartWindow::chart_theme(&self, achart_core::chart::ChartId) -> core::option::Option<&achart_draw::theme::Layer>
@@ -2368,6 +2392,9 @@ pub fn achart_desktop::Host::open_catalog(&mut self, &str, achart_desktop::YourD
 pub fn achart_desktop::Host::open_catalogs(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn achart_desktop::Host::restart_catalog(&mut self, &str) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::step_catalogs(&mut self, achart_core::column::Timestamp) -> alloc::vec::Vec<achart_desktop::CatalogFailed>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::chart_reset(&self, achart_core::chart::ChartId) -> core::result::Result<achart_desktop::ChartReset, achart_desktop::StackError>
+pub fn achart_desktop::Host::reset_chart(&mut self, &mut achart_desktop::Preferences, achart_core::chart::ChartId) -> core::result::Result<achart_desktop::ChartReset, achart_desktop::DefaultsError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::command_state(&self, core::option::Option<&str>, &str) -> core::option::Option<bool>
 pub fn achart_desktop::Host::installed(&self, &achart_abi::commands::Commands, &achart_desktop::Keymap, &[&str]) -> achart_abi::shell::Installed
