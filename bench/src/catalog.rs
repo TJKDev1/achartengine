@@ -11,6 +11,7 @@ use crate::data::{EditKind, StepKind};
 use crate::frame::{Gesture, Output};
 use crate::frontends::Kind;
 use crate::panels::PanelMessage;
+use crate::plugins::Plugin;
 use crate::series::{self, Stage};
 use crate::series_plugin::SeriesMessage;
 use crate::settings::Variant;
@@ -106,8 +107,10 @@ pub enum Scenario {
     PanelCall(PanelMessage),
     /// Starting the SMA plugin from its compiled module.
     Instantiate,
-    /// Compiling the SMA plugin.
-    Compile,
+    /// Compiling a plugin.
+    Compile(Plugin),
+    /// Loading a plugin's module from the host's module cache.
+    Load(Plugin),
 }
 
 impl Scenario {
@@ -154,7 +157,8 @@ impl Scenario {
             Self::SeriesCall(message) => format!("plugin_call/series_{}", message.name()),
             Self::PanelCall(message) => format!("plugin_call/panel_{}", message.name()),
             Self::Instantiate => "plugin/instantiate".into(),
-            Self::Compile => "plugin/compile".into(),
+            Self::Compile(plugin) => format!("plugin/compile/{}", plugin.name()),
+            Self::Load(plugin) => format!("plugin/load/{}", plugin.name()),
         }
     }
 
@@ -220,7 +224,8 @@ impl Scenario {
             Self::SeriesCall(message) => ("series_call", message.name().into()),
             Self::PanelCall(message) => ("panel_call", message.name().into()),
             Self::Instantiate => ("plugin_instantiate", "sma".into()),
-            Self::Compile => ("plugin_compile", "sma".into()),
+            Self::Compile(plugin) => ("plugin_compile", plugin.name().into()),
+            Self::Load(plugin) => ("plugin_load", plugin.name().into()),
         })
     }
 
@@ -283,7 +288,8 @@ impl Scenario {
             | Self::SeriesCall(_)
             | Self::PanelCall(_)
             | Self::Instantiate
-            | Self::Compile => self,
+            | Self::Compile(_)
+            | Self::Load(_) => self,
         }
     }
 }
@@ -390,7 +396,9 @@ fn plugins() -> Vec<Scenario> {
     plugins.extend(ToolMessage::ALL.map(Scenario::ToolCall));
     plugins.extend(SeriesMessage::ALL.map(Scenario::SeriesCall));
     plugins.extend(PanelMessage::ALL.map(Scenario::PanelCall));
-    plugins.extend([Scenario::Instantiate, Scenario::Compile]);
+    plugins.push(Scenario::Instantiate);
+    plugins.extend(Plugin::ALL.map(Scenario::Compile));
+    plugins.extend(Plugin::ALL.map(Scenario::Load));
     plugins
 }
 

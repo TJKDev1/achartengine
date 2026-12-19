@@ -47,7 +47,7 @@ pub enum Plugin {
 
 impl Plugin {
     /// Every plugin the scenarios use, built together in one cargo call.
-    const ALL: [Self; 8] = [
+    pub const ALL: [Self; 8] = [
         Self::Sma,
         Self::Ema,
         Self::Alert,
@@ -57,6 +57,21 @@ impl Plugin {
         Self::Line,
         Self::Panel,
     ];
+
+    /// The plugin's name in benchmark ids.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sma => "sma",
+            Self::Ema => "ema",
+            Self::Alert => "alert",
+            Self::Trendline => "trendline",
+            Self::RandomWalk => "random_walk",
+            Self::Candles => "candles",
+            Self::Line => "line",
+            Self::Panel => "panel",
+        }
+    }
 
     /// The plugin's cargo package.
     #[must_use]
@@ -373,6 +388,39 @@ impl<H: HostCall + 'static> achart_host::Plugin for Shared<H> {
     }
 }
 
+/// The folder of the module cache in the prepared folder, which `benches/counts.rs` empties
+/// before each run.
+pub const MODULE_CACHE: &str = "modules";
+
+/// The host's runtime with its module cache (ADR 0071): in the prepared folder if there is
+/// one, and in `target/bench-modules` otherwise.
+///
+/// # Errors
+///
+/// If the cache's folder can't be created, or wasmtime can't set up a compiler.
+pub fn cached_runtime() -> Result<WasmtimeRuntime, Error> {
+    // Signs the cache's entries. The cache holds only modules the benchmarks compiled, so the
+    // key guards nothing secret.
+    const KEY: [u8; 32] = *b"achart-bench-module-cache-key!!!";
+    let folder = match crate::prepared_folder() {
+        Some(prepared) => prepared.join(MODULE_CACHE),
+        None => workspace_dir()?.join("target/bench-modules"),
+    };
+    WasmtimeRuntime::with_cache(folder, &KEY)
+        .map_err(|error| Error::context("the module cache", error))
+}
+
+/// The host's runtime that compiles the scenarios' plugins: [`cached_runtime`] in the counted
+/// benchmarks, which share the prepared folder's cache, and one without a cache otherwise.
+#[cfg(not(test))]
+fn scenario_runtime() -> Result<WasmtimeRuntime, Error> {
+    if crate::prepared_folder().is_some() {
+        cached_runtime()
+    } else {
+        WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))
+    }
+}
+
 /// Compiles `wasm` on a fresh runtime. Under `cfg(test)`, reuses modules compiled earlier in
 /// the same process so `achart-bench` unit tests don't recompile every plugin per scenario
 /// while keeping benchmarks (including Valgrind runs) isolated.
@@ -394,7 +442,7 @@ fn compile_module(wasm: &[u8]) -> Result<(WasmtimeRuntime, Module), Error> {
     }
     #[cfg(not(test))]
     {
-        let runtime = WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))?;
+        let runtime = scenario_runtime()?;
         let module = runtime
             .load(wasm)
             .map_err(|error| Error::context("compiling", error))?;

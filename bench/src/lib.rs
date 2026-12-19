@@ -15,6 +15,7 @@
 //! The crate isn't published and has no API of its own: only the two bench targets call it.
 
 use core::fmt;
+use std::path::PathBuf;
 
 use achart_abi::{Settings, SettingsCodec as _};
 
@@ -48,6 +49,17 @@ pub const HUNDRED_THOUSAND: usize = 100_000;
 
 /// The rows in view that the frame and series budgets name: 1,000, 100,000 and 1,000,000.
 pub const ROW_COUNTS: [usize; 3] = [1_000, 100_000, 1_000_000];
+
+/// The environment variable that names the folder `benches/counts.rs` prepares outside
+/// Valgrind. When it is set, a [`rows::Walk`] reads its bars from there, and the plugins go
+/// through the host's module cache there (ADR 0071).
+pub const PREPARED_VARIABLE: &str = "ACHART_BENCH_PREPARED";
+
+/// The folder [`PREPARED_VARIABLE`] names, if it is set.
+#[must_use]
+pub fn prepared_folder() -> Option<PathBuf> {
+    std::env::var_os(PREPARED_VARIABLE).map(PathBuf::from)
+}
 
 /// Why a scenario couldn't be set up or run. A scenario that fails is a bug in the scenario or
 /// in the engine, so the harnesses stop with the message.

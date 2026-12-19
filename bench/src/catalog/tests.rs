@@ -9,7 +9,7 @@ use achart_draw::Command;
 use super::{Scenario, all};
 use crate::Error;
 use crate::abi::Abi;
-use crate::calls::{Compile, Instantiate, PluginCall};
+use crate::calls::{Compile, Instantiate, Load, PluginCall};
 use crate::data::{DatasetEdit, GraphStep};
 use crate::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
 use crate::frontends::{CanvasPaint, WgpuMesh};
@@ -199,10 +199,15 @@ fn check_one(scenario: Scenario) {
                 Instantiate::new().unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
             repeats(scenario, || start.run());
         }
-        Scenario::Compile => {
+        Scenario::Compile(plugin) => {
             let compile =
-                Compile::new().unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
+                Compile::new(plugin).unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
             repeats(scenario, || compile.run().map(|_module| ()));
+        }
+        Scenario::Load(plugin) => {
+            let load =
+                Load::new(plugin).unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
+            repeats(scenario, || load.run().map(|_module| ()));
         }
     }
 }
@@ -282,7 +287,8 @@ fn plugin_calls_repeat() {
                 | Scenario::SeriesCall(_)
                 | Scenario::PanelCall(_)
                 | Scenario::Instantiate
-                | Scenario::Compile
+                | Scenario::Compile(_)
+                | Scenario::Load(_)
         )
     });
 }

@@ -83,8 +83,11 @@ reason = "...")]`.
 - Determinism tests run a scenario twice and compare output hashes.
 - Benchmarks are needed for anything on a hot path. Each scenario is written once in `bench/`
   (`achart-bench`) and runs under criterion for times and under gungraun for the instruction
-  counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). A budget
-  is raised only in a PR that says why.
+  counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). CI's
+  `bench` job fails a PR whose counts rose more than 3 %. To compare yourself, run
+  `BASE=<sha> scripts/bench-compare.sh` in a Linux container with Valgrind and
+  `gungraun-runner`. A PR that has to be slower gets the `accept-slower` label, and a PR that
+  raises a budget does so only with a description that says why.
 - CI runs `cargo mutants` on changed code: it mutates the code and fails if no test catches the
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
   `.cargo/mutants.toml` (`exclude_re`) with a comment. To fix a mutant CI reported, run it locally with `cargo mutants --in-diff <(git diff)`.
