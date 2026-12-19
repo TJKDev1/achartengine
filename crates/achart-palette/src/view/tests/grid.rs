@@ -232,7 +232,7 @@ fn a_rows_value_is_the_last_text_at_its_end() {
         folder: String::from("/desks/swing"),
         name: String::from("Swing"),
         current: true,
-        charts: 3,
+        charts: Some(3),
     }];
     let sources = Sources {
         workspaces: &workspaces,

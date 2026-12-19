@@ -33,7 +33,7 @@ impl Intents for TestIntents {
     }
 }
 
-fn workspace(folder: &str, name: &str, current: bool, charts: usize) -> Workspace {
+fn workspace(folder: &str, name: &str, current: bool, charts: Option<usize>) -> Workspace {
     Workspace {
         folder: String::from(folder),
         name: String::from(name),
@@ -218,7 +218,7 @@ fn empty_query_lists_recent_excluding_sensitive_and_never_sets_default_enter() {
             toggled_on: None,
         },
     ];
-    let ws = vec![workspace("/home/swing", "Swing", false, 2)];
+    let ws = vec![workspace("/home/swing", "Swing", false, Some(2))];
     let settings = vec![PaletteSetting {
         target: SettingTarget::App,
         group_label: String::from("Appearance"),
@@ -708,7 +708,7 @@ fn scoped_empty_queries_and_style_only_add_and_plugin_sensitivity() {
         field: field("crosshair", "Crosshair", FieldKind::Bool { default: true }),
         current: Setting::Bool(true),
     }];
-    let ws = vec![workspace("/w/alpha", "AlphaWS", true, 1)];
+    let ws = vec![workspace("/w/alpha", "AlphaWS", true, Some(1))];
     let sources = Sources {
         plugin_commands: &plug_cmds,
         catalog_entries: &entries,
@@ -1912,11 +1912,12 @@ fn a_plugin_setting_alias_that_names_a_symbol_ranks_as_a_keyword() {
 }
 
 #[test]
-fn a_workspace_row_says_current_or_its_chart_count_and_its_path_never_matches() {
+fn a_workspace_row_says_current_its_chart_count_or_nothing_and_its_path_never_matches() {
     let ws = vec![
-        workspace("/desks/btc-swing", "Swing", true, 3),
-        workspace("/desks/fx", "FX desk", false, 1),
-        workspace("/desks/rates", "Rates", false, 4),
+        workspace("/desks/btc-swing", "Swing", true, None),
+        workspace("/desks/fx", "FX desk", false, Some(1)),
+        workspace("/desks/rates", "Rates", false, Some(4)),
+        workspace("/desks/bonds", "Bonds", false, None),
     ];
     let sources = Sources {
         workspaces: &ws,
@@ -1938,11 +1939,13 @@ fn a_workspace_row_says_current_or_its_chart_count_and_its_path_never_matches() 
     assert_eq!(
         shown,
         [
+            ("Bonds", "", None),
             ("Swing", "", Some("Current")),
             ("FX desk", "", Some("1 chart")),
             ("Rates", "", Some("4 charts")),
         ],
-        "no path in the hint; Current, or the chart count, at the end"
+        "no path in the hint; Current whatever the count, the chart count, or nothing when \
+         the app doesn't know it"
     );
     assert!(
         build_rows(None, "btc", &ctx).rows.is_empty(),
@@ -1962,9 +1965,9 @@ fn a_workspace_row_says_current_or_its_chart_count_and_its_path_never_matches() 
 #[test]
 fn workspaces_of_the_same_name_show_their_folders() {
     let ws = vec![
-        workspace("/desks/a/Swing", "Swing", false, 2),
-        workspace("/desks/b/swing", "swing", false, 1),
-        workspace("/desks/fx", "FX", true, 1),
+        workspace("/desks/a/Swing", "Swing", false, Some(2)),
+        workspace("/desks/b/swing", "swing", false, Some(1)),
+        workspace("/desks/fx", "FX", true, Some(1)),
     ];
     let sources = Sources {
         workspaces: &ws,

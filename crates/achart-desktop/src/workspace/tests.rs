@@ -1192,3 +1192,5 @@ fn an_open_reads_a_bad_viewport_as_none_and_reports_a_warning() {
     fs::remove_dir_all(&stores).unwrap();
     fs::remove_dir_all(&folder).unwrap();
 }
+
+mod summary;

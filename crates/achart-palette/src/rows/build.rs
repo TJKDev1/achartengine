@@ -1423,7 +1423,7 @@ fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
         quote: None,
         sensitive: false,
         can_be_default: true,
-        value: Some(RowValue::Text(workspace_status(ws))),
+        value: workspace_status(ws).map(RowValue::Text),
         action: PaletteAction::OpenWorkspace {
             folder: ws.folder.clone(),
         },
@@ -1431,12 +1431,13 @@ fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
 }
 
 /// What a workspace's row says at its end: "Current" for the one open now, otherwise how many
-/// charts it holds (the palette mock's SPEC §1).
-fn workspace_status(ws: &Workspace) -> String {
+/// charts it holds (the palette mock's SPEC §1), or nothing when the app doesn't know.
+fn workspace_status(ws: &Workspace) -> Option<String> {
     match (ws.current, ws.charts) {
-        (true, _) => String::from("Current"),
-        (false, 1) => String::from("1 chart"),
-        (false, count) => format!("{count} charts"),
+        (true, _) => Some(String::from("Current")),
+        (false, Some(1)) => Some(String::from("1 chart")),
+        (false, Some(count)) => Some(format!("{count} charts")),
+        (false, None) => None,
     }
 }
 

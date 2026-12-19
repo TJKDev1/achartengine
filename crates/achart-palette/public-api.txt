@@ -1655,7 +1655,7 @@ impl core::marker::UnsafeUnpin for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::TrustNotice
 pub struct achart_palette::rows::Workspace
-pub achart_palette::rows::Workspace::charts: usize
+pub achart_palette::rows::Workspace::charts: core::option::Option<usize>
 pub achart_palette::rows::Workspace::current: bool
 pub achart_palette::rows::Workspace::folder: alloc::string::String
 pub achart_palette::rows::Workspace::name: alloc::string::String
@@ -4161,7 +4161,7 @@ impl core::marker::UnsafeUnpin for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::TrustNotice
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::TrustNotice
 pub struct achart_palette::Workspace
-pub achart_palette::Workspace::charts: usize
+pub achart_palette::Workspace::charts: core::option::Option<usize>
 pub achart_palette::Workspace::current: bool
 pub achart_palette::Workspace::folder: alloc::string::String
 pub achart_palette::Workspace::name: alloc::string::String
