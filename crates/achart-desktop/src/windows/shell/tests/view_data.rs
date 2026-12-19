@@ -296,12 +296,13 @@ fn the_readouts_parts_reach_the_shell() {
     assert_eq!(
         reported(&mut app),
         format!(
-            "tools: ; active: -; shortcuts: ; zone: UTC UTC; readouts: BTC={} {} {} {:?} from \
-             test.random-walk",
+            "tools: ; active: -; shortcuts: ; zone: UTC UTC; readouts: BTC={} {} {} {:?} since \
+             {:?} from test.random-walk",
             readout.value,
             change.amount,
             change.percent.as_deref().unwrap_or("-"),
-            change.direction
+            change.direction,
+            change.since
         )
     );
 }

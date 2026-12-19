@@ -12,8 +12,8 @@ use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, Chart, FitColumn, Frame, Hit, Locale,
-    LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport, YAxis, YRange,
+    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, ChangeSince, Chart, FitColumn, Frame, Hit,
+    Locale, LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport, YAxis, YRange,
     ZoneOffsets,
 };
 use alloc::boxed::Box;
@@ -4565,4 +4565,79 @@ fn each_series_shows_the_decimals_of_its_own_axis() {
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     // The right axis reads in hundredths, the left one in whole numbers.
     assert_eq!(legend(&commands), ["close 10.00", "half 5"], "the legend");
+}
+
+/// A day and an hour in nanoseconds.
+const DAY: i64 = 24 * 60 * 60 * 1_000_000_000;
+const HOUR: i64 = DAY / 24;
+
+/// The change the readout of a chart of rows at `times`, whose closes are 1, 2, 3 and on,
+/// shows at its last row, on the sessions of `(open, close)` pairs if there are any: its
+/// amount and what it is measured from.
+fn last_change(times: Vec<i64>, on: &[(i64, i64)]) -> (String, ChangeSince) {
+    let mut graph = Graph::new();
+    let node = rows(&mut graph, times).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (chart_id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut chart = ShownChart::new(chart_id);
+    if !on.is_empty() {
+        chart.view.set_sessions(sessions(on)).unwrap();
+    }
+    chart.draw(&mut graph, SIZE).unwrap();
+    let change = chart.full_readout(&graph, SIZE).unwrap().change.unwrap();
+    (change.amount, change.since)
+}
+
+#[test]
+fn on_sessions_the_change_is_since_the_previous_sessions_close() {
+    let on = [(0, 40), (1000, 1050)];
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 1000, 1010, 1020], &on),
+        ("+3".into(), ChangeSince::SessionClose),
+        "7 at 1,020 against 4, the last close before 1,000"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 45, 1000, 1010], &on),
+        ("+2".into(), ChangeSince::SessionClose),
+        "a row after the close, in the gap, is the session's last"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 20, 30, 1000], &on),
+        ("+1".into(), ChangeSince::SessionClose),
+        "a row at the open is in that session"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 20], &[(100, 200)]),
+        ("+1".into(), ChangeSince::Bar),
+        "a row before every session has none to measure from"
+    );
+    assert_eq!(
+        last_change(vec![0, 10, 20], &on),
+        ("+1".into(), ChangeSince::Bar),
+        "the first session of the data has none before it, so the row before"
+    );
+}
+
+#[test]
+fn without_sessions_the_change_is_since_a_day_before() {
+    assert_eq!(
+        last_change(vec![0, DAY / 2, DAY, DAY + HOUR], &[]),
+        ("+3".into(), ChangeSince::Day),
+        "4 a day and an hour in, against 1, the last row an hour in or before"
+    );
+    assert_eq!(
+        last_change(vec![0, HOUR, 2 * DAY], &[]),
+        ("+1".into(), ChangeSince::Day),
+        "across a gap, the last row at or before a day back"
+    );
+    assert_eq!(
+        last_change(vec![0, DAY, 2 * DAY], &[]),
+        ("+1".into(), ChangeSince::Day),
+        "a row exactly a day back counts"
+    );
+    assert_eq!(
+        last_change(vec![0, HOUR, 2 * HOUR], &[]),
+        ("+1".into(), ChangeSince::Bar),
+        "data that doesn't reach a day back falls back to the row before"
+    );
 }

@@ -27,7 +27,7 @@ pub(crate) mod call;
 use achart_core::{ChartId, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use achart_draw::input::{Button, Input, KeyState, PointerAction, TextEvent};
 use achart_draw::{Command, Point, Rect};
-use achart_view::{ChangeDirection, LinkGroup, Readout, ReadoutChange};
+use achart_view::{ChangeDirection, ChangeSince, LinkGroup, Readout, ReadoutChange};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -79,6 +79,11 @@ pub(crate) const SAVED: u64 = 14;
 const DIRECTION_UP: u64 = 0;
 const DIRECTION_DOWN: u64 = 1;
 const DIRECTION_FLAT: u64 = 2;
+
+// The wire values of what a change is measured from.
+const SINCE_BAR: u64 = 0;
+const SINCE_SESSION_CLOSE: u64 = 1;
+const SINCE_DAY: u64 = 2;
 
 /// A message from the host to the shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -893,7 +898,7 @@ fn read_zone(reader: &mut Reader<'_>) -> Result<ZoneLabel, DecodeError> {
 }
 
 /// Writes a readout as `[value: str, change or nil]`, with a change as `[amount: str, percent:
-/// str or nil, direction]`.
+/// str or nil, direction, since]`.
 fn write_readout(writer: &mut Writer, readout: &Readout) {
     writer.array(2);
     writer.str(&readout.value);
@@ -901,7 +906,7 @@ fn write_readout(writer: &mut Writer, readout: &Readout) {
         writer.nil();
         return;
     };
-    writer.array(3);
+    writer.array(4);
     writer.str(&change.amount);
     match &change.percent {
         Some(percent) => writer.str(percent),
@@ -911,6 +916,11 @@ fn write_readout(writer: &mut Writer, readout: &Readout) {
         ChangeDirection::Up => DIRECTION_UP,
         ChangeDirection::Down => DIRECTION_DOWN,
         ChangeDirection::Flat => DIRECTION_FLAT,
+    });
+    writer.uint(match change.since {
+        ChangeSince::Bar => SINCE_BAR,
+        ChangeSince::SessionClose => SINCE_SESSION_CLOSE,
+        ChangeSince::Day => SINCE_DAY,
     });
 }
 
@@ -925,8 +935,9 @@ fn read_readout(reader: &mut Reader<'_>) -> Result<Readout, DecodeError> {
         });
     }
     reader.fields(
-        3,
-        "a change: [amount: str, percent: str or nil, direction: 0 up, 1 down or 2 flat]",
+        4,
+        "a change: [amount: str, percent: str or nil, direction: 0 up, 1 down or 2 flat, since: \
+         0 bar, 1 session close or 2 day]",
     )?;
     let amount = reader.str("a change's amount: a str")?.into();
     let percent = if reader.nil() {
@@ -940,8 +951,22 @@ fn read_readout(reader: &mut Reader<'_>) -> Result<Readout, DecodeError> {
             amount,
             percent,
             direction: read_direction(reader)?,
+            since: read_since(reader)?,
         }),
     })
+}
+
+/// Reads what a change is measured from: 0 the bar before, 1 the previous session's close or
+/// 2 a day before.
+fn read_since(reader: &mut Reader<'_>) -> Result<ChangeSince, DecodeError> {
+    const EXPECTED: &str = "what a change is since: 0 bar, 1 session close or 2 day";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
+        SINCE_BAR => Ok(ChangeSince::Bar),
+        SINCE_SESSION_CLOSE => Ok(ChangeSince::SessionClose),
+        SINCE_DAY => Ok(ChangeSince::Day),
+        _ => Err(malformed(EXPECTED, at)),
+    }
 }
 
 /// Reads a change's direction: 0 up, 1 down or 2 flat.

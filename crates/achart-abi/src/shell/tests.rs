@@ -4,7 +4,7 @@ use achart_draw::input::{
     TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::{Point, Rect};
-use achart_view::{ChangeDirection, LinkGroup, Readout, ReadoutChange};
+use achart_view::{ChangeDirection, ChangeSince, LinkGroup, Readout, ReadoutChange};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -107,6 +107,7 @@ fn window_view() -> WindowView {
                         amount: "+1 822.20".into(),
                         percent: Some("+1.92%".into()),
                         direction: ChangeDirection::Up,
+                        since: ChangeSince::SessionClose,
                     }),
                 }),
                 source: Some(ChartSource {
@@ -415,6 +416,7 @@ fn the_view_layout_is_fixed() {
                     amount: "-1".into(),
                     percent: None,
                     direction: ChangeDirection::Down,
+                    since: ChangeSince::SessionClose,
                 }),
             }),
             source: Some(ChartSource {
@@ -439,8 +441,8 @@ fn the_view_layout_is_fixed() {
     expected.extend(rect_bytes(3.0));
     expected.push(0xc0);
     expected.extend([0x91, 0x96, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
-    // The readout: ["9", ["-1", nil, down]].
-    expected.extend([0x92, 0xa1, b'9', 0x93, 0xa2, b'-', b'1', 0xc0, 1]);
+    // The readout: ["9", ["-1", nil, down, session close]].
+    expected.extend([0x92, 0xa1, b'9', 0x94, 0xa2, b'-', b'1', 0xc0, 1, 1]);
     // The source: ["k", offline].
     expected.extend([0x92, 0xa1, b'k', 3]);
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
@@ -1059,19 +1061,19 @@ fn the_active_tool_is_one_of_the_tools() {
 }
 
 /// A View of [`window_view`] with its first chart's readout's bytes, from its array header to
-/// the change's direction, replaced by `readout`, and where they start.
+/// what the change is since, replaced by `readout`, and where they start.
 fn view_with_readout(readout: &[u8]) -> (Vec<u8>, usize) {
     let view = ShellRequest::View(window_view()).encode().unwrap();
-    // The first readout is ["97 512.40", ["+1 822.20", "+1.92%", up]].
+    // The first readout is ["97 512.40", ["+1 822.20", "+1.92%", up, session close]].
     let start = view
         .windows(2)
         .position(|pair| pair == [0x92, 0xa9])
         .unwrap();
-    let end = start + 2 + 9 + 1 + 1 + 9 + 1 + 6 + 1;
+    let end = start + 2 + 9 + 1 + 1 + 9 + 1 + 6 + 1 + 1;
     assert_eq!(
-        view.get(end - 1),
-        Some(&0),
-        "the direction ends the readout"
+        view.get(end - 2..end),
+        Some(&[0, 1][..]),
+        "the direction and what the change is since end the readout"
     );
     let mut bytes = view.get(..start).unwrap().to_vec();
     bytes.extend(readout);
@@ -1082,7 +1084,7 @@ fn view_with_readout(readout: &[u8]) -> (Vec<u8>, usize) {
 #[test]
 fn a_readouts_change_has_a_direction() {
     let decoded = |readout: &[u8]| ShellRequest::decode(&view_with_readout(readout).0);
-    let Ok(ShellRequest::View(view)) = decoded(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, 2]) else {
+    let Ok(ShellRequest::View(view)) = decoded(&[0x92, 0xa1, b'1', 0x94, 0xa0, 0xc0, 2, 0]) else {
         panic!("a flat change decodes");
     };
     let change = view.charts[0].readout.clone().unwrap().change.unwrap();
@@ -1093,7 +1095,7 @@ fn a_readouts_change_has_a_direction() {
     };
     assert_eq!(view.charts[0].readout.as_ref().unwrap().change, None);
 
-    let (bytes, start) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, 3]);
+    let (bytes, start) = view_with_readout(&[0x92, 0xa1, b'1', 0x94, 0xa0, 0xc0, 3, 0]);
     assert_eq!(
         ShellRequest::decode(&bytes),
         Err(DecodeError::Malformed {
@@ -1173,7 +1175,7 @@ fn each_direction_decodes_from_its_tag_and_round_trips() {
         (1, ChangeDirection::Down),
         (2, ChangeDirection::Flat),
     ] {
-        let (bytes, _) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, tag]);
+        let (bytes, _) = view_with_readout(&[0x92, 0xa1, b'1', 0x94, 0xa0, 0xc0, tag, 0]);
         let Ok(ShellRequest::View(view)) = ShellRequest::decode(&bytes) else {
             panic!("direction {tag} decodes");
         };
@@ -1221,5 +1223,46 @@ fn a_charts_source_has_a_known_connection_state() {
             expected: "a chart's source: [name: str, connection state or nil]",
             at: start
         })
+    );
+}
+
+#[test]
+fn each_reference_decodes_from_its_tag_and_round_trips() {
+    for (tag, since) in [
+        (0, ChangeSince::Bar),
+        (1, ChangeSince::SessionClose),
+        (2, ChangeSince::Day),
+    ] {
+        let (bytes, _) = view_with_readout(&[0x92, 0xa1, b'1', 0x94, 0xa0, 0xc0, 0, tag]);
+        let Ok(ShellRequest::View(view)) = ShellRequest::decode(&bytes) else {
+            panic!("since {tag} decodes");
+        };
+        let change = view.charts[0].readout.clone().unwrap().change.unwrap();
+        assert_eq!(change.since, since, "tag {tag}");
+        let request = ShellRequest::View(view);
+        assert_eq!(
+            ShellRequest::decode(&request.encode().unwrap()),
+            Ok(request.clone()),
+            "{since:?} round-trips"
+        );
+    }
+    let (bytes, start) = view_with_readout(&[0x92, 0xa1, b'1', 0x94, 0xa0, 0xc0, 0, 3]);
+    assert_eq!(
+        ShellRequest::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "what a change is since: 0 bar, 1 session close or 2 day",
+            at: start + 7
+        }),
+        "a reference of 3"
+    );
+    let (bytes, start) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, 0]);
+    assert_eq!(
+        ShellRequest::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a change: [amount: str, percent: str or nil, direction: 0 up, 1 down or 2 \
+                       flat, since: 0 bar, 1 session close or 2 day]",
+            at: start + 3
+        }),
+        "the three-field change from before"
     );
 }
