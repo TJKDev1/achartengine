@@ -17,7 +17,9 @@ use achart_host::{LogLevel, LogSource, MAX_LOG_LINES, NumberedLine, Usage, outpu
 use super::json::{Args, error, float, node, number, object, optional, text, text_list};
 use super::usage::USAGE_STEPS;
 use super::{AppView, DevState};
+use crate::SavedWindow;
 use crate::host::{Host, Loaded};
+use crate::windows::WindowKey;
 
 /// The most log lines one `logs.read` answer holds: all the log keeps.
 const MAX_LOG_PAGE: u64 = MAX_LOG_LINES as u64;
@@ -253,8 +255,19 @@ impl Host {
 /// and the latest step's time.
 pub(super) fn app_info(dev: &DevState, app: &AppView<'_>) -> Json {
     let saved = app.layout.map(crate::Windows::saved).unwrap_or_default();
-    let windows = app
-        .windows
+    object([
+        ("step", step_json(dev)),
+        ("app", text(&dev.app)),
+        ("engine", text(crate::dev_channel::ENGINE_VERSION)),
+        ("folder", text(&dev.folder.display().to_string())),
+        ("windows", windows_json(&app.windows, &saved)),
+    ])
+}
+
+/// The windows the app lists, each with its key and title, and the charts and panels of the
+/// one among `saved` with its key.
+fn windows_json(listed: &[(WindowKey, String)], saved: &[SavedWindow]) -> Json {
+    let windows = listed
         .iter()
         .map(|(key, title)| {
             let window = saved.iter().find(|window| window.key == key.0);
@@ -279,13 +292,7 @@ pub(super) fn app_info(dev: &DevState, app: &AppView<'_>) -> Json {
             ])
         })
         .collect();
-    object([
-        ("step", step_json(dev)),
-        ("app", text(&dev.app)),
-        ("engine", text(crate::dev_channel::ENGINE_VERSION)),
-        ("folder", text(&dev.folder.display().to_string())),
-        ("windows", Json::Array(windows)),
-    ])
+    Json::Array(windows)
 }
 
 /// `usage.read`: one node's fuel and ticks per update numbered above `after`, at most
@@ -614,6 +621,36 @@ mod tests {
             .map(role_name),
             ["compute", "sink", "tool", "series", "panel", "shell"],
             "roles"
+        );
+    }
+
+    #[test]
+    fn each_window_gets_the_panels_saved_under_its_own_key() {
+        let listed = [
+            (WindowKey(1), "One".to_owned()),
+            (WindowKey(2), "Two".to_owned()),
+            (WindowKey(3), "Unsaved".to_owned()),
+        ];
+        let saved = [
+            SavedWindow::new(2, None, vec![NodeId::from_index(20)]),
+            SavedWindow::new(1, None, vec![NodeId::from_index(10)]),
+        ];
+        let window = |key: u64, title: &str, panels: Vec<Json>| {
+            object([
+                ("key", number(key)),
+                ("title", text(title)),
+                ("charts", Json::Array(Vec::new())),
+                ("panels", Json::Array(panels)),
+            ])
+        };
+        assert_eq!(
+            windows_json(&listed, &saved),
+            Json::Array(vec![
+                window(1, "One", vec![number(10)]),
+                window(2, "Two", vec![number(20)]),
+                window(3, "Unsaved", Vec::new()),
+            ]),
+            "each window's own panels, and none for a window with nothing saved"
         );
     }
 

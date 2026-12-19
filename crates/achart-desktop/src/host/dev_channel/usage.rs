@@ -184,6 +184,37 @@ mod tests {
         assert_eq!(history.newest().count(), 0, "no node left");
     }
 
+    #[test]
+    fn a_new_node_numbers_from_just_after_the_last_number_given() {
+        let meter = Meter::new();
+        let mut first = NodeUsage::new(&meter, 1);
+        for now in 0..3 {
+            first.push(Usage {
+                now: Timestamp(now),
+                fuel: None,
+                ticks: None,
+            });
+        }
+        let mut history = UsageHistory::default();
+        history.nodes.insert(NodeId::from_index(0), first);
+        let other = Meter::new();
+        history.record(
+            [
+                (NodeId::from_index(0), &meter),
+                (NodeId::from_index(1), &other),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(
+            history
+                .nodes
+                .get(&NodeId::from_index(1))
+                .map(|usage| usage.first),
+            Some(4),
+            "entries 1 to 3 went to the first node"
+        );
+    }
+
     fn filled(first: u64, count: i64) -> NodeUsage {
         let mut node = NodeUsage::new(&Meter::new(), first);
         for now in 0..count {

@@ -393,6 +393,15 @@ fn a_restarted_node_whose_new_meter_reaches_the_old_count_keeps_each_update() {
     );
 }
 
+/// Closes `channel`, lets the loop see it closed, and opens another in a folder for `test`.
+fn reopen(host: &mut Host, channel: DevChannel, test: &str) -> DevChannel {
+    drop(channel);
+    host.serve_dev_channel(&AppView::default());
+    let folder = empty_folder(test);
+    std::fs::create_dir_all(&folder).unwrap();
+    open_in(host, &folder.join("dev"))
+}
+
 #[test]
 fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     let (mut host, channel, node) = stepped_logger("dev-stale");
@@ -402,12 +411,12 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     assert!(next > 1, "a few lines read: {first:?}");
     assert_eq!(get(&first, "reset"), &Json::Bool(false), "a fresh read");
 
-    drop(channel);
-    host.serve_dev_channel(&AppView::default());
-    let folder = empty_folder("dev-stale2");
-    std::fs::create_dir_all(&folder).unwrap();
-    let _channel = open_in(&mut host, &folder.join("dev"));
-    wake_and_step(&mut host, node, 30);
+    let _channel = reopen(&mut host, channel, "dev-stale2");
+    // More lines than before the reopen, so the old cursor is within the new numbers and only
+    // its session tells it apart.
+    for now in 30..30 + i64::try_from(next).unwrap() {
+        wake_and_step(&mut host, node, now);
+    }
 
     let stale = format!(r#"{{"after":{next},"session":"{session}"}}"#);
     let read = ask(&host, "logs.read", Some(args(&stale))).unwrap();
@@ -423,11 +432,15 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
         "the page starts at the oldest line"
     );
 
-    let newest = number(get(&read, "next"));
+    let current = text(get(&read, "session")).to_owned();
+    let newest = ask(&host, "logs.read", Some(args(r#"{"limit":1000}"#))).unwrap();
+    let newest = number(get(&newest, "next"));
     let caught_up = ask(
         &host,
         "logs.read",
-        Some(args(&format!(r#"{{"after":{newest}}}"#))),
+        Some(args(&format!(
+            r#"{{"after":{newest},"session":"{current}"}}"#
+        ))),
     )
     .unwrap();
     assert_eq!(
@@ -442,8 +455,14 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
         &Json::Bool(true),
         "a cursor past the newest line"
     );
+    assert_usage_resets(&host, node, &session, next);
+}
+
+/// Checks that `usage.read` with an earlier `session`'s cursor starts again from the oldest
+/// entry: the `updates` since the channel opened.
+fn assert_usage_resets(host: &Host, node: NodeId, session: &str, updates: i128) {
     let usage = ask(
-        &host,
+        host,
         "usage.read",
         Some(args(&format!(
             r#"{{"node":{},"session":"{session}","after":2}}"#,
@@ -454,8 +473,8 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     assert_eq!(get(&usage, "reset"), &Json::Bool(true), "usage too");
     assert_eq!(
         items(get(&usage, "usage")).len(),
-        1,
-        "the update since it opened"
+        usize::try_from(updates).unwrap(),
+        "the updates since it opened"
     );
 }
 
