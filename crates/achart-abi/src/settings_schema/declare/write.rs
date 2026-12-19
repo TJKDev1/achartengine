@@ -67,7 +67,10 @@ const fn importance_tag(importance: Importance) -> u64 {
 }
 
 const fn write_field<const N: usize>(writer: &mut ConstWriter<N>, field: &StaticField) {
-    writer.array(7);
+    // A field with no terms stays 7 values, so a plugin that declares none keeps its bytes,
+    // and the decoder refuses 9 with none.
+    let has_terms = !field.aliases.is_empty() || !field.keywords.is_empty();
+    writer.array(if has_terms { 9 } else { 7 });
     writer.str(field.name);
     writer.str(field.label);
     write_kind(writer, &field.kind, field.slider, field.unit);
@@ -75,6 +78,19 @@ const fn write_field<const N: usize>(writer: &mut ConstWriter<N>, field: &Static
     writer.str(field.help);
     write_when(writer, field.when);
     writer.bool(matches!(field.local, Some(true)));
+    if has_terms {
+        write_strs(writer, field.aliases);
+        write_strs(writer, field.keywords);
+    }
+}
+
+const fn write_strs<const N: usize>(writer: &mut ConstWriter<N>, strs: &[&str]) {
+    writer.array(strs.len());
+    let mut rest = strs;
+    while let [first, tail @ ..] = rest {
+        writer.str(first);
+        rest = tail;
+    }
 }
 
 const fn write_when<const N: usize>(writer: &mut ConstWriter<N>, when: Option<StaticWhen>) {

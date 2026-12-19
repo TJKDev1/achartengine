@@ -491,5 +491,5 @@ pinned in `@`, each provider's "search as you type", and what each Ask provider 
   - #508: the palette's tokens.
   - #524: the local symbol index.
 - Deferred: a catalog's full list for the index (#525), a toggle's on state (#509), aliases and
-  keywords for settings (#510), a label for each undo group, for "Undone: RSI period 34" (#511), and
+  keywords for settings (#510, decided in [ADR 0077](0077-search-terms-for-settings.md)), a label for each undo group, for "Undone: RSI period 34" (#511), and
   a plugin's command as a plan step (#512).

@@ -14,6 +14,9 @@ use super::{
     SECONDARY, STYLE, SettingsSchema, Slider, Step, TEXT, Transform, VALUE_MAP, ValuePair, When,
     f64_fits, int_fits,
 };
+use crate::commands::{
+    MAX_ALIAS_BYTES, MAX_ALIASES, MAX_KEYWORD_BYTES, MAX_KEYWORDS, TermLimits, read_terms,
+};
 use crate::data::read_type;
 use crate::manifest::valid_id;
 use crate::read::Reader;
@@ -246,8 +249,15 @@ fn read_field(
     group: &[Field],
     plugin: Option<&str>,
 ) -> Result<Field, DecodeError> {
-    reader.fields(7, "a field: an array of 7")?;
-    Ok(Field {
+    const EXPECTED: &str = "a field: an array of 7, or of 9 with aliases and keywords";
+    const EXPECTED_TERMS: &str = "a field of 9: at least one alias or keyword";
+    let at = reader.at();
+    let with_terms = match reader.array(EXPECTED)? {
+        7 => false,
+        9 => true,
+        _ => return Err(malformed(EXPECTED, at)),
+    };
+    let mut field = Field {
         name: read_name(reader, EXPECTED_SETTING_NAME)?,
         label: read_label(reader, EXPECTED_FIELD_LABEL)?,
         kind: read_kind(reader, plugin)?,
@@ -255,8 +265,34 @@ fn read_field(
         help: reader.str("a field's help: a str")?.into(),
         when: read_when(reader, schema, group)?,
         local: reader.bool("whether a field is local: a bool")?,
-    })
+        aliases: Vec::new(),
+        keywords: Vec::new(),
+    };
+    if with_terms {
+        let terms_at = reader.at();
+        field.aliases = read_terms(reader, &ALIAS_LIMITS)?;
+        field.keywords = read_terms(reader, &KEYWORD_LIMITS)?;
+        // One encoding for each schema: a field without terms is 7 values.
+        if field.aliases.is_empty() && field.keywords.is_empty() {
+            return Err(malformed(EXPECTED_TERMS, terms_at));
+        }
+    }
+    Ok(field)
 }
+
+const ALIAS_LIMITS: TermLimits = TermLimits {
+    max_count: MAX_ALIASES,
+    max_bytes: MAX_ALIAS_BYTES,
+    expected_list: "a field's aliases: an array of at most 4",
+    expected_item: "a field's alias: a str of 1 to 32 bytes",
+};
+
+const KEYWORD_LIMITS: TermLimits = TermLimits {
+    max_count: MAX_KEYWORDS,
+    max_bytes: MAX_KEYWORD_BYTES,
+    expected_list: "a field's keywords: an array of at most 8",
+    expected_item: "a field's keyword: a str of 1 to 32 bytes",
+};
 
 fn read_importance(reader: &mut Reader<'_>) -> Result<Importance, DecodeError> {
     const EXPECTED: &str = "a field's importance: 0 for primary, 1 for secondary or 2 for advanced";

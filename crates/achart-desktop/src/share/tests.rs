@@ -1016,6 +1016,8 @@ fn add_int_field(host: &mut Host, plugin: &str, name: &str) {
             importance: achart_abi::settings_schema::Importance::Primary,
             when: None,
             local: false,
+            aliases: Vec::new(),
+            keywords: Vec::new(),
         });
     host.set_schema_for_test(plugin, schema);
 }

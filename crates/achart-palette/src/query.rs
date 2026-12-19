@@ -19,7 +19,7 @@ use achart_abi::palette::{MAX_ARGUMENTS_BYTES, PanePlace, Scope};
 use achart_abi::settings_schema::{Field, FieldKind, GroupRole, LineStyle, SettingsSchema};
 use achart_abi::{Setting, Settings, SettingsCodec};
 
-use crate::rank::{MatchScore, MatchTier, better_score, match_text};
+use crate::rank::{MatchScore, MatchTier, match_text};
 
 #[cfg(test)]
 mod tests;
@@ -350,6 +350,9 @@ pub fn parse_setting_query(
 
 /// As [`parse_setting_query`], validating the parsed value against `plugin` via
 /// [`Field::check_for`].
+///
+/// It matches the names in `candidates` alone, not the field's aliases and keywords; the
+/// palette matches those through its ranking (ADR 0077).
 #[must_use]
 pub fn parse_setting_query_for(
     field: &Field,
@@ -358,15 +361,26 @@ pub fn parse_setting_query_for(
     current: Option<&Setting>,
     plugin: Option<&str>,
 ) -> Option<Setting> {
-    parse_setting_query_scored(field, query, candidates, current, plugin).map(|(_, value)| value)
+    let name_score = |name_query: &str| best_name_score(name_query, candidates);
+    parse_setting_query_scored(field, query, name_score, current, plugin).map(|(_, value)| value)
 }
 
-/// Parses a setting query `<setting name> <value>` and returns the best name-match [`MatchScore`]
-/// (`Exact`, `Prefix`, or `WordStart`) alongside the parsed [`Setting`].
+/// The best score of `name_query` against `candidates` at the word-start tier or better, so a
+/// value never attaches to a substring or fuzzy hit.
+pub(crate) fn best_name_score(name_query: &str, candidates: &[&str]) -> Option<MatchScore> {
+    candidates
+        .iter()
+        .filter_map(|candidate| match_text(name_query, candidate))
+        .filter(|score| score.tier <= MatchTier::WordStart)
+        .min()
+}
+
+/// Parses `<setting name> <value>`, scoring the name part with `name_score`, and returns that
+/// score with the parsed [`Setting`].
 pub(crate) fn parse_setting_query_scored(
     field: &Field,
     query: &str,
-    candidates: &[&str],
+    name_score: impl Fn(&str) -> Option<MatchScore>,
     current: Option<&Setting>,
     plugin: Option<&str>,
 ) -> Option<(MatchScore, Setting)> {
@@ -379,15 +393,7 @@ pub(crate) fn parse_setting_query_scored(
     if name_query.trim().is_empty() {
         return None;
     }
-    let mut best: Option<MatchScore> = None;
-    for candidate in candidates {
-        if let Some(score) = match_text(&name_query, candidate)
-            && score.tier <= MatchTier::WordStart
-        {
-            best = better_score(best, Some(score));
-        }
-    }
-    let score = best?;
+    let score = name_score(&name_query)?;
     let value = parse_setting_value_for(field, value_word, current, plugin)?;
     Some((score, value))
 }

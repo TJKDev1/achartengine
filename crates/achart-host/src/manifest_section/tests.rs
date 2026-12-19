@@ -317,6 +317,40 @@ fn the_settings_schema_is_read_beside_the_manifest() {
 }
 
 #[test]
+fn a_settings_field_over_its_keyword_cap_is_refused() {
+    const EIGHT: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+        "Inputs",
+        &[StaticField::int("length", "Length", 20, 1..=500, 1)
+            .with_keywords(&["k", "k", "k", "k", "k", "k", "k", "k"])],
+    )]);
+    let mut bytes = encode_static::<{ static_len(&EIGHT) }>(&EIGHT)
+        .unwrap()
+        .to_vec();
+    let wasm = |bytes: &[u8]| {
+        module(&[
+            custom("achart.manifest", &sma_bytes()),
+            custom("achart.settings", bytes),
+        ])
+    };
+    assert_eq!(
+        read_settings_schema(&wasm(&bytes)),
+        Ok(Some(EIGHT.to_schema())),
+        "8 keywords are read"
+    );
+    // The keywords array, 8 one-byte strs, says 9.
+    let keywords = bytes
+        .windows(3)
+        .position(|window| window == [0x98, 0xa1, b'k'])
+        .unwrap();
+    bytes[keywords] = 0x99;
+    let message = invalid_schema(&wasm(&bytes));
+    assert!(
+        message.contains("a field's keywords: an array of at most 8"),
+        "9 keywords are refused: {message}"
+    );
+}
+
+#[test]
 fn a_settings_schema_may_name_only_its_own_plugin_tokens() {
     const OWN: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::style(
         "Style",

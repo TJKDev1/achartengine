@@ -18,7 +18,7 @@ use crate::query::{
 };
 use crate::rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
-    match_candidate, match_text,
+    match_candidate, match_name_before_value, match_text,
 };
 use crate::routing::shows_sent_to_banner;
 
@@ -301,7 +301,7 @@ fn append_matched_rows(
         match_add_plugins(body, ctx, aliases, &mut scored);
     }
     if include(Scope::Settings) {
-        match_settings(body, ctx, &mut scored);
+        match_settings(body, ctx, aliases, &mut scored);
     }
     if include(Scope::Workspaces) {
         match_workspaces(body, ctx, &mut scored);
@@ -688,21 +688,30 @@ fn match_add_with_args(
     best
 }
 
-fn match_settings(body: &str, ctx: &QueryContext<'_>, out: &mut Vec<(RankKey, PaletteRow)>) {
+fn match_settings(
+    body: &str,
+    ctx: &QueryContext<'_>,
+    aliases: &AliasContext,
+    out: &mut Vec<(RankKey, PaletteRow)>,
+) {
     for setting in ctx.sources.settings {
-        let candidates = [setting.field.label.as_str(), setting.field.name.as_str()];
-        let bare = better_score(
-            match_text(body, &setting.field.label),
-            match_text(body, &setting.field.name),
-        );
         let plugin = match &setting.target {
             SettingTarget::App => None,
             SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
         };
+        let candidate = MatchCandidate {
+            title: &setting.field.label,
+            id: &setting.field.name,
+            aliases: &setting.field.aliases,
+            keywords: &setting.field.keywords,
+            is_app: plugin.is_none(),
+            sensitive: false,
+        };
+        let bare = match_candidate(body, &candidate, aliases);
         let parsed = parse_setting_query_scored(
             &setting.field,
             body,
-            &candidates,
+            |name_query| match_name_before_value(name_query, &candidate, aliases),
             Some(&setting.current),
             plugin,
         );

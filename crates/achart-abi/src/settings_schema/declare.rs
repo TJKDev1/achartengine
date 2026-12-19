@@ -111,6 +111,12 @@ fn to_field(field: StaticField) -> Field {
         help: field.help.into(),
         when: field.when.map(to_when),
         local: field.local.unwrap_or(false),
+        aliases: field.aliases.iter().map(|&alias| alias.into()).collect(),
+        keywords: field
+            .keywords
+            .iter()
+            .map(|&keyword| keyword.into())
+            .collect(),
     }
 }
 

@@ -121,7 +121,9 @@ pub use tool::answer_tool;
 
 /// The settings schema a plugin declares in [`compute_plugin!`], [`sink_plugin!`],
 /// [`series_plugin!`] or [`panel_plugin!`], so the host can check a node's settings before Init,
-/// migrate older layers and show a form for them (ADR 0040, ADR 0062).
+/// migrate older layers and show a form for them (ADR 0040, ADR 0062). A field's
+/// `with_aliases` and `with_keywords` let search find it by other words, such as `lookback`
+/// for "Period", within a command's caps (ADR 0077).
 ///
 /// ```
 /// use achart_sdk::core::ColumnType;
@@ -144,7 +146,8 @@ pub use tool::answer_tool;
 ///                 .primary()
 ///                 .with_help("Bars in the average")
 ///                 .with_int_slider(5..=200)
-///                 .with_unit("bars"),
+///                 .with_unit("bars")
+///                 .with_keywords(&["length", "lookback"]),
 ///             Field::choice("method", "Method", "sma", METHODS),
 ///             Field::f64("smoothing", "Smoothing", 2.0, 0.5..=10.0, 0.1)
 ///                 .advanced()

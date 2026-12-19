@@ -83,4 +83,5 @@
   - [0074: A local control channel for developer tools](adr/0074-developer-control-channel.md)
   - [0075: The host draws the command palette, and plugins feed it through contracts](adr/0075-command-palette.md)
   - [0076: Computed values show seven significant digits, and readouts match their axis](adr/0076-number-decimals.md)
+  - [0077: Settings fields carry aliases and keywords, as commands do](adr/0077-search-terms-for-settings.md)
   - [Template](adr/0000-template.md)

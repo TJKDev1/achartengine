@@ -17,6 +17,7 @@ use super::super::token::{valid_colour, valid_line_style};
 use super::super::{
     MAX_FIELDS, MAX_LABEL, MAX_OPTIONS, MAX_PRESETS, MAX_STEPS, StyleGroups, f64_fits, int_fits,
 };
+use crate::commands::{MAX_ALIAS_BYTES, MAX_ALIASES, MAX_KEYWORD_BYTES, MAX_KEYWORDS, terms_fit};
 use crate::const_write::same_str;
 use crate::data::type_tag;
 use crate::manifest::{StaticPermission, valid_id};
@@ -202,6 +203,12 @@ const fn check_field(field: &StaticField, plugin: Option<&str>) -> Result<(), &'
             max_label!(),
             " bytes"
         ));
+    }
+    if !terms_fit(field.aliases, MAX_ALIASES, MAX_ALIAS_BYTES) {
+        return Err("a field may have at most 4 aliases, each 1 to 32 bytes");
+    }
+    if !terms_fit(field.keywords, MAX_KEYWORDS, MAX_KEYWORD_BYTES) {
+        return Err("a field may have at most 8 keywords, each 1 to 32 bytes");
     }
     match field.kind {
         StaticFieldKind::Int {

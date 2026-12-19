@@ -726,6 +726,8 @@ fn add_catalog_token_fields(host: &mut Host) {
         help: String::new(),
         when: None,
         local: false,
+        aliases: Vec::new(),
+        keywords: Vec::new(),
     };
     schema.groups[0].fields.push(make(
         "tint",

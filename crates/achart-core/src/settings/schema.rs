@@ -89,6 +89,11 @@ pub struct StaticField {
     /// A short label for the unit of an integer or `f64` field, such as `bars`, or empty for
     /// none.
     pub unit: &'static str,
+    /// Other names search matches as the label, such as `len` for "Length" (ADR 0077).
+    pub aliases: &'static [&'static str],
+    /// Words search matches below every label and alias, such as `period` for "Length"
+    /// (ADR 0077).
+    pub keywords: &'static [&'static str],
 }
 
 /// Which of a form's views shows a field (ADR 0062).
@@ -539,6 +544,8 @@ impl StaticField {
             local: None,
             slider: None,
             unit: "",
+            aliases: &[],
+            keywords: &[],
         }
     }
 
@@ -679,6 +686,22 @@ impl StaticField {
     #[must_use]
     pub const fn with_help(mut self, help: &'static str) -> Self {
         self.help = help;
+        self
+    }
+
+    /// Sets other names search matches as this field's label: at most 4, each 1 to 32 bytes
+    /// (ADR 0077).
+    #[must_use]
+    pub const fn with_aliases(mut self, aliases: &'static [&'static str]) -> Self {
+        self.aliases = aliases;
+        self
+    }
+
+    /// Sets words search matches below every label and alias, such as `period` for a field
+    /// labelled "Length": at most 8, each 1 to 32 bytes (ADR 0077).
+    #[must_use]
+    pub const fn with_keywords(mut self, keywords: &'static [&'static str]) -> Self {
+        self.keywords = keywords;
         self
     }
 
