@@ -960,6 +960,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
                 }
             }
             Widget::Text(_)
+            | Widget::KeyHint(_)
             | Widget::Button(_)
             | Widget::Checkbox(_)
             | Widget::TextField(_)

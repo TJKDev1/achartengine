@@ -16,7 +16,7 @@ use achart_ui::{
 use crate::form::{FormMessage, form_tree};
 use crate::plan::{CheckedPlan, CheckedStep};
 use crate::rows::{PaletteAction, PaletteRow, RowGroup, RowIcon, RowKind, RowOrigin};
-use crate::scope::{scope_label, scope_placeholder};
+use crate::scope::{Scope, scope_label, scope_placeholder};
 
 use super::{AskSession, FOLLOWUP_FIELD, PALETTE_LIST, PaletteLevel, PaletteState, QUERY_FIELD};
 
@@ -122,7 +122,7 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         icon: Some(row_icon(row.icon)),
         hint: Cow::Owned(row.hint.clone()),
         end,
-        chevron: opens_a_level(&row.action),
+        chevron: opens_a_level(&row.action) || drill_label(&row.action).is_some(),
     }
 }
 
@@ -133,7 +133,7 @@ pub(crate) fn owner_end(kind: RowKind, name: &str) -> Option<RowEnd<'static>> {
     let name = Cow::Owned(String::from(name));
     match kind {
         RowKind::Ask | RowKind::Provider | RowKind::ProviderSearch => Some(RowEnd::Text(name)),
-        RowKind::Trust => None,
+        RowKind::Trust | RowKind::Scope => None,
         RowKind::Intent
         | RowKind::Command
         | RowKind::Symbol
@@ -179,7 +179,95 @@ const fn opens_a_level(action: &PaletteAction) -> bool {
         | PaletteAction::SearchProviderOnce { .. }
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::UseScope { .. }
         | PaletteAction::NoOp => false,
+    }
+}
+
+/// What → opens on a row with `action`, as the footer names it, or `None` when → opens
+/// nothing: a command's or an Add's form, `Inputs`, which an Add that Enter adds at once has
+/// too. → never sends an Ask question; only Enter does.
+pub(crate) const fn drill_label(action: &PaletteAction) -> Option<&'static str> {
+    match action {
+        PaletteAction::OpenCommandForm { .. }
+        | PaletteAction::OpenAddForm { .. }
+        | PaletteAction::AddPlugin { .. } => Some("Inputs"),
+        PaletteAction::RunAppCommand { .. }
+        | PaletteAction::RunPluginCommand { .. }
+        | PaletteAction::OpenCatalogEntry { .. }
+        | PaletteAction::OpenSymbol { .. }
+        | PaletteAction::SetAppSetting { .. }
+        | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::OpenSettingInForm { .. }
+        | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchProviderOnce { .. }
+        | PaletteAction::RetryProvider { .. }
+        | PaletteAction::SubmitAsk { .. }
+        | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::UseScope { .. }
+        | PaletteAction::NoOp => None,
+    }
+}
+
+/// Whether Mod+Enter runs `row` and keeps the box open: a command, a symbol or an Add, which a
+/// user may run several of in a row, and never a sensitive command, which asks first. Rows
+/// that open a level, change a setting, switch workspace or open a screen close the box as
+/// Enter does (the palette mock's SPEC §5).
+pub(crate) const fn keeps_open(row: &PaletteRow) -> bool {
+    if row.sensitive {
+        return false;
+    }
+    match row.action {
+        PaletteAction::RunAppCommand { .. }
+        | PaletteAction::RunPluginCommand { .. }
+        | PaletteAction::OpenCatalogEntry { .. }
+        | PaletteAction::OpenSymbol { .. }
+        | PaletteAction::AddPlugin { .. } => true,
+        PaletteAction::OpenCommandForm { .. }
+        | PaletteAction::OpenAddForm { .. }
+        | PaletteAction::SetAppSetting { .. }
+        | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::OpenSettingInForm { .. }
+        | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchProviderOnce { .. }
+        | PaletteAction::RetryProvider { .. }
+        | PaletteAction::SubmitAsk { .. }
+        | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::UseScope { .. }
+        | PaletteAction::NoOp => false,
+    }
+}
+
+/// What Esc does next in the search level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EscapeStep {
+    /// Clears the typed query.
+    Clear,
+    /// Drops the scope.
+    Back,
+    /// Closes the box.
+    Close,
+}
+
+impl EscapeStep {
+    /// The footer's word for it.
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Clear => "Clear",
+            Self::Back => "Back",
+            Self::Close => "Close",
+        }
+    }
+}
+
+/// What Esc does with `query` typed in `scope`: clear the text, then drop the scope, then close.
+pub(crate) fn escape_step(query: &str, scope: Option<Scope>) -> EscapeStep {
+    if !query.is_empty() {
+        EscapeStep::Clear
+    } else if scope.is_some() {
+        EscapeStep::Back
+    } else {
+        EscapeStep::Close
     }
 }
 
@@ -442,8 +530,10 @@ impl Rows for crate::rows::BuiltRows {
     }
 }
 
-/// The footer under the list: a waiting or sensitive-command notice, otherwise `↵ <verb>` for
-/// the selected row (none when Enter does nothing) and `Esc Close`.
+/// The footer under the list: a waiting or sensitive-command notice, otherwise up to three
+/// hints for the selected row (`↵ <verb>`, `→ Inputs`, `<Mod> ↵ Keep open`), each shown only
+/// when its key does something, then `? Help` on an empty unscoped query and Esc with what it
+/// does next (the palette mock's SPEC §1 and §5).
 fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     if palette.wait.is_waiting() {
         return Widget::styled("Waiting for sources...", TextStyle::Muted);
@@ -456,11 +546,27 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
         );
     }
     let mut keys = Vec::new();
-    if let Some(verb) = selected.and_then(enter_verb) {
-        keys.push(Widget::styled(format!("↵ {verb}"), TextStyle::Muted));
+    if let Some(row) = selected {
+        if let Some(verb) = enter_verb(row) {
+            keys.push(Widget::key_hint(["↵"], verb));
+        }
+        if let Some(level) = drill_label(&row.action) {
+            keys.push(Widget::key_hint(["→"], level));
+        }
+        if keeps_open(row) {
+            keys.push(Widget::key_hint(
+                [palette.primary.glyph(), "↵"],
+                "Keep open",
+            ));
+        }
     }
+    keys.truncate(MAX_ROW_HINTS);
     keys.push(Widget::Fill);
-    keys.push(Widget::styled("Esc Close", TextStyle::Muted));
+    if palette.scope.is_none() && palette.query.is_empty() {
+        keys.push(Widget::key_hint(["?"], "Help"));
+    }
+    let escape = escape_step(&palette.query, palette.scope);
+    keys.push(Widget::key_hint(["Esc"], escape.label()));
     Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Large,
@@ -468,6 +574,9 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
         children: keys,
     })
 }
+
+/// The most hints the footer shows for the selected row, before `?` and Esc.
+const MAX_ROW_HINTS: usize = 3;
 
 /// The word for what Enter does to `row`, or `None` when it does nothing.
 pub(crate) fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
@@ -483,6 +592,7 @@ pub(crate) fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
         RowKind::ProviderProblem => "Retry",
         RowKind::Ask => "Ask",
         RowKind::Trust => "Review",
+        RowKind::Scope => "Use",
     })
 }
 

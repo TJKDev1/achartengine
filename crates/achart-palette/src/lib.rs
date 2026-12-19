@@ -76,7 +76,7 @@ pub use scope::{
 };
 pub use view::{
     AskSession, DrawContext, Palette, PaletteEffect, PaletteFrame, PaletteLevel, PaletteResponse,
-    PaletteStyle, Placement, palette_rect,
+    PaletteStyle, Placement, PrimaryKey, palette_rect,
 };
 pub use wait::{
     CatalogWait, EnterDecision, EnterWait, QueryState, SelectionState, WaitResolution,

@@ -52,6 +52,8 @@ pub enum RowKind {
     Ask,
     /// A trust review row from host grants or a `Denied` answer.
     Trust,
+    /// A scope the help list offers, for `?` or `help` (the palette mock's SPEC §2).
+    Scope,
 }
 
 /// Host-assigned icon for a palette row.
@@ -130,6 +132,8 @@ pub enum RowGroup {
     Ask,
     /// Trust review rows.
     Trust,
+    /// The scopes, listed for `?` or `help`.
+    Scopes,
 }
 
 impl RowGroup {
@@ -157,6 +161,7 @@ impl RowGroup {
             }
             Self::Ask => String::from("Ask"),
             Self::Trust => String::from("Permissions"),
+            Self::Scopes => String::from("Scopes"),
         }
     }
 
@@ -171,7 +176,8 @@ impl RowGroup {
             | Self::Symbols
             | Self::Add
             | Self::Settings
-            | Self::Workspaces => false,
+            | Self::Workspaces
+            | Self::Scopes => false,
         }
     }
 }
@@ -318,6 +324,12 @@ pub enum PaletteAction {
     },
     /// Does nothing on Enter (used for a bundled plugin's trust row, which has no review screen).
     NoOp,
+    /// Narrow the palette to `scope`, as typing its prefix does. The palette does it itself and
+    /// never hands it to the host.
+    UseScope {
+        /// The scope to use.
+        scope: Scope,
+    },
 }
 
 /// One host-owned row in the command palette.

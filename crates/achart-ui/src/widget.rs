@@ -49,6 +49,8 @@ impl<T, M> fmt::Debug for Handler<'_, T, M> {
 pub enum Widget<'a, M> {
     /// Text the user reads.
     Text(Text<'a>),
+    /// A key the user may press and what it does, such as `Esc Close` in a footer.
+    KeyHint(KeyHint<'a>),
     /// A button.
     Button(Button<'a, M>),
     /// A box the user ticks, or a switch.
@@ -88,6 +90,17 @@ pub struct Text<'a> {
     pub content: Cow<'a, str>,
     /// How it looks.
     pub style: TextStyle,
+}
+
+/// A key or chord and what pressing it does, such as `⌘ ↵ Keep open`: each key in a box outlined
+/// in `color.divider`, as a list row's [`RowEnd::Keys`], then the label, all in
+/// `color.text-muted` at `size.text-sm`. It takes no input: the view handles the key itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyHint<'a> {
+    /// The keys, each in its own box, such as `["⌘", "↵"]`.
+    pub keys: Vec<Cow<'a, str>>,
+    /// What the keys do, such as `Keep open`.
+    pub label: Cow<'a, str>,
 }
 
 /// How a [`Text`] looks.
@@ -846,6 +859,18 @@ impl<'a, M> Widget<'a, M> {
         })
     }
 
+    /// A hint that pressing `keys` does `label`, such as `Widget::key_hint(["Esc"], "Close")`.
+    #[must_use]
+    pub fn key_hint<K: Into<Cow<'a, str>>>(
+        keys: impl IntoIterator<Item = K>,
+        label: impl Into<Cow<'a, str>>,
+    ) -> Self {
+        Self::KeyHint(KeyHint {
+            keys: keys.into_iter().map(Into::into).collect(),
+            label: label.into(),
+        })
+    }
+
     /// A secondary button that sends `on_press`.
     #[must_use]
     pub fn button(key: Key, label: impl Into<Cow<'a, str>>, on_press: M) -> Self {
@@ -1080,7 +1105,8 @@ impl<'a, M> Widget<'a, M> {
         })
     }
 
-    /// The key of the widget, if it has one: a container, text, a fill and a divider have none.
+    /// The key of the widget, if it has one: a container, text, a key hint, a fill and a divider
+    /// have none.
     #[must_use]
     pub fn key(&self) -> Option<Key> {
         match self {
@@ -1095,7 +1121,12 @@ impl<'a, M> Widget<'a, M> {
             | Self::Table(Table { key, .. })
             | Self::Menu(Menu { key, .. })
             | Self::Scroll(Scroll { key, .. }) => Some(*key),
-            Self::Text(_) | Self::Stack(_) | Self::Grid(_) | Self::Fill | Self::Divider => None,
+            Self::Text(_)
+            | Self::KeyHint(_)
+            | Self::Stack(_)
+            | Self::Grid(_)
+            | Self::Fill
+            | Self::Divider => None,
         }
     }
 
@@ -1116,6 +1147,7 @@ impl<'a, M> Widget<'a, M> {
                 MenuTrigger::Context(_) => false,
             },
             Self::Text(_)
+            | Self::KeyHint(_)
             | Self::Scroll(_)
             | Self::Stack(_)
             | Self::Grid(_)
