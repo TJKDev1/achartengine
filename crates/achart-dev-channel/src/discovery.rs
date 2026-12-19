@@ -7,7 +7,7 @@ use std::path::Path;
 use achart_json::Json;
 
 use crate::fields::{Fields, member, number, string};
-use crate::message::{ParseError, parse};
+use crate::message::{ParseError, parse_json};
 
 /// The discovery file's name in the dev folder.
 pub const DISCOVERY_FILE: &str = "channel.json";
@@ -63,7 +63,7 @@ impl Discovery {
     /// [`DISCOVERY_FORMAT`], and [`DiscoveryError::Parse`] if the text isn't a JSON object, a
     /// member is missing or has the wrong type, or the token isn't 64 hex digits.
     pub fn parse(text: &str) -> Result<Self, DiscoveryError> {
-        let value = parse(text)?;
+        let value = parse_json(text)?;
         let fields = Fields::of(&value)?;
         let format = fields.u32("format")?;
         if format != DISCOVERY_FORMAT {
@@ -196,9 +196,14 @@ mod tests {
         format!("{{\n{}\n}}\n", lines.join(",\n"))
     }
 
+    /// The example from ADR 0074 as it is.
+    fn adr_text() -> String {
+        adr_text_with("", None)
+    }
+
     #[test]
     fn reads_the_adr_example() {
-        let discovery = Discovery::parse(&adr_text_with("", None)).unwrap();
+        let discovery = Discovery::parse(&adr_text()).unwrap();
         assert_eq!(discovery.protocol, 1, "protocol");
         assert_eq!(discovery.pid, 4242, "pid");
         assert_eq!(discovery.app, "AChart 0.3.0", "app");
@@ -229,6 +234,7 @@ mod tests {
     fn refuses_files_that_break_the_format() {
         let short_token = format!("\"{}\"", "ab".repeat(31));
         let not_hex = format!("\"{}\"", "zz".repeat(32));
+        // (case, member, its new JSON text or None to leave it out, what the error says)
         let cases = [
             ("format 2", "format", Some("2"), "has format 2"),
             (

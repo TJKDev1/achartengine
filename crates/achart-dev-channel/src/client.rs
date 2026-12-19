@@ -49,8 +49,8 @@ impl Client {
     /// [`ClientError::HelloRefused`] if the host refuses the token, and the other
     /// [`ClientError`]s if the connection breaks or the host's answer is malformed.
     pub fn connect(discovery: &Discovery, client_name: &str) -> Result<Self, ClientError> {
-        let me = platform::current_user()?;
-        Self::connect_as(discovery, client_name, &me)
+        let own_user = platform::current_user()?;
+        Self::connect_as(discovery, client_name, &own_user)
     }
 
     /// The host's protocol version, app and engine versions, and operations, from its answer to
@@ -81,6 +81,7 @@ impl Client {
             args,
         }
         .to_line();
+        // The cap doesn't count the line's `\n`.
         if line.len() - 1 > MAX_REQUEST_LINE {
             return Err(ClientError::RequestTooLong);
         }
@@ -99,7 +100,7 @@ impl Client {
     fn connect_as(
         discovery: &Discovery,
         client_name: &str,
-        me: &platform::User,
+        own_user: &platform::User,
     ) -> Result<Self, ClientError> {
         if discovery.protocol != PROTOCOL {
             return Err(ClientError::UnsupportedProtocol {
@@ -107,33 +108,37 @@ impl Client {
             });
         }
         let stream = platform::open(&discovery.address)?;
-        if platform::server_user(&stream, discovery)? != *me {
+        // On Windows this also checks the pipe's server is the `pid` in `discovery`.
+        if platform::server_user(&stream, discovery)? != *own_user {
             return Err(ClientError::NotSameUser);
         }
         let mut stream = BufReader::new(stream);
         let host = hello(&mut stream, discovery, client_name)?;
         Ok(Self {
             stream,
-            next_id: 2,
+            next_id: HELLO_ID + 1,
             host,
         })
     }
 }
 
-/// Sends the hello with id 1 and reads the host's answer to it.
+/// The hello's request id; requests count up from the next one.
+const HELLO_ID: u64 = 1;
+
+/// Sends the hello and reads the host's answer to it.
 fn hello(
     stream: &mut BufReader<platform::Stream>,
     discovery: &Discovery,
     client_name: &str,
 ) -> Result<HelloAnswer, ClientError> {
     let line = Hello {
-        id: 1,
+        id: HELLO_ID,
         token: discovery.token.clone(),
         protocol: PROTOCOL,
         client: client_name.to_owned(),
     }
     .to_line();
-    let ok = exchange(stream, 1, &line)?
+    let ok = exchange(stream, HELLO_ID, &line)?
         .result
         .map_err(ClientError::HelloRefused)?;
     let host = HelloAnswer::from_json(&ok).map_err(ClientError::BadAnswer)?;
@@ -175,7 +180,9 @@ pub enum ClientError {
     },
     /// `channel.json`'s address isn't a local socket path or pipe name.
     BadAddress(String),
-    /// Connecting failed: the app isn't running with dev mode on, or it closed the channel.
+    /// Connecting failed. With [`io::ErrorKind::NotFound`] or
+    /// [`io::ErrorKind::ConnectionRefused`] the app isn't running with dev mode on, or it closed
+    /// the channel; on Windows the host may also be serving all the connections it takes.
     Unreachable(io::Error),
     /// The host's user couldn't be read.
     PeerCheck(io::Error),
@@ -230,7 +237,14 @@ impl fmt::Display for ClientError {
             ),
             Self::BadAddress(address) => write!(f, "{address:?} isn't a local channel address"),
             Self::Unreachable(error) => {
-                write!(f, "the app isn't running with dev mode on ({error})")
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) {
+                    write!(f, "the app isn't running with dev mode on ({error})")
+                } else {
+                    write!(f, "can't connect to the app's channel: {error}")
+                }
             }
             Self::PeerCheck(error) => write!(f, "can't read the channel host's user: {error}"),
             Self::NotSameUser => f.write_str("the channel's host runs as another user"),

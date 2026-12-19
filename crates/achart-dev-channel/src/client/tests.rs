@@ -49,7 +49,8 @@ impl FakeHost {
         discovery_at(self.path.to_str().unwrap())
     }
 
-    /// Waits for the connection to end and returns the lines the host read.
+    /// Waits for the connection to end and returns the lines the host read. Drop the client
+    /// first, or this waits for it to close.
     fn lines(self) -> Vec<String> {
         let lines = self.thread.join().unwrap();
         drop(std::fs::remove_file(&self.path));
@@ -154,8 +155,7 @@ fn says_hello_and_gets_answers_in_order() {
 #[test]
 fn a_host_of_another_user_never_gets_the_token() {
     let host = FakeHost::start("other-user", host_answer);
-    let me = platform::current_user().unwrap();
-    let someone_else = me.wrapping_add(1);
+    let someone_else = platform::current_user().unwrap().wrapping_add(1);
     let result = Client::connect_as(&host.discovery(), "test", &someone_else);
     assert!(
         matches!(result, Err(ClientError::NotSameUser)),
@@ -297,4 +297,29 @@ fn checks_the_discovery_file_before_connecting() {
         matches!(relative, Err(ClientError::BadAddress(_))),
         "relative path: {relative:?}"
     );
+}
+
+#[test]
+fn only_a_missing_or_refusing_socket_means_dev_mode_is_off() {
+    let cases = [
+        (
+            io::ErrorKind::NotFound,
+            "the app isn't running with dev mode on",
+        ),
+        (
+            io::ErrorKind::ConnectionRefused,
+            "the app isn't running with dev mode on",
+        ),
+        (
+            io::ErrorKind::PermissionDenied,
+            "can't connect to the app's channel",
+        ),
+    ];
+    for (kind, message) in cases {
+        let error = ClientError::Unreachable(io::Error::from(kind));
+        assert!(
+            error.to_string().starts_with(message),
+            "{kind}: `{error}` should start with `{message}`"
+        );
+    }
 }

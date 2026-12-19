@@ -8,7 +8,7 @@ use std::fmt;
 
 use achart_json::{Json, SyntaxError};
 
-use crate::fields::{Fields, member, number, string};
+use crate::fields::{Fields, member, number, string, take_member};
 
 /// The first message on a connection: the token from `channel.json` and the protocol version.
 ///
@@ -29,7 +29,7 @@ impl Hello {
     /// The hello as one line of JSON ended by `\n`.
     #[must_use]
     pub fn to_line(&self) -> String {
-        line(&Json::Object(vec![
+        encode_line(&Json::Object(vec![
             member("id", number(self.id)),
             member("op", string("hello")),
             member("token", string(&self.token)),
@@ -45,7 +45,7 @@ impl Hello {
     /// [`ParseError`] if the line isn't a JSON object, its `op` isn't `hello`, or a member is
     /// missing or has the wrong type.
     pub fn from_line(line: &str) -> Result<Self, ParseError> {
-        let value = parse(line)?;
+        let value = parse_json(line)?;
         let fields = Fields::of(&value)?;
         if fields.str("op")? != "hello" {
             return Err(ParseError::Invalid("op"));
@@ -92,7 +92,7 @@ impl Request {
         if let Some(args) = &self.args {
             members.push(member("args", args.clone()));
         }
-        line(&Json::Object(members))
+        encode_line(&Json::Object(members))
     }
 
     /// Reads a request from one line of JSON.
@@ -102,7 +102,7 @@ impl Request {
     /// [`ParseError`] if the line isn't a JSON object, or `id` or `op` is missing or has the
     /// wrong type.
     pub fn from_line(line: &str) -> Result<Self, ParseError> {
-        let value = parse(line)?;
+        let value = parse_json(line)?;
         let fields = Fields::of(&value)?;
         Ok(Self {
             id: fields.u64("id")?,
@@ -129,7 +129,7 @@ impl Answer {
             Ok(value) => member("ok", value.clone()),
             Err(error) => member("error", error.to_json()),
         };
-        line(&Json::Object(vec![member("id", number(self.id)), outcome]))
+        encode_line(&Json::Object(vec![member("id", number(self.id)), outcome]))
     }
 
     /// Reads an answer from one line of JSON.
@@ -137,14 +137,20 @@ impl Answer {
     /// # Errors
     ///
     /// [`ParseError`] if the line isn't a JSON object, `id` is missing, it has both or neither
-    /// of `ok` and `error`, or the error is malformed or has a kind this crate doesn't know.
+    /// of `ok` and `error`, or the error is malformed.
     pub fn from_line(line: &str) -> Result<Self, ParseError> {
-        let value = parse(line)?;
-        let fields = Fields::of(&value)?;
-        let id = fields.u64("id")?;
-        let result = match (fields.get("ok"), fields.get("error")) {
-            (Some(value), None) => Ok(value.clone()),
-            (None, Some(error)) => Err(ErrorAnswer::from_json(error)?),
+        // Answers can be megabytes long, so `ok` is moved out of the parsed line, not copied.
+        let Json::Object(mut members) = parse_json(line)? else {
+            return Err(ParseError::NotObject);
+        };
+        let id = Fields::new(&members).u64("id")?;
+        // An answer carries exactly one of `ok` and `error`.
+        let result = match (
+            take_member(&mut members, "ok"),
+            take_member(&mut members, "error"),
+        ) {
+            (Some(value), None) => Ok(value),
+            (None, Some(error)) => Err(ErrorAnswer::from_json(&error)?),
             (None, None) => return Err(ParseError::Missing("ok")),
             (Some(_), Some(_)) => return Err(ParseError::Invalid("error")),
         };
@@ -171,10 +177,8 @@ impl ErrorAnswer {
 
     fn from_json(value: &Json) -> Result<Self, ParseError> {
         let fields = Fields::of(value)?;
-        let kind = fields.str("kind")?;
         Ok(Self {
-            kind: ErrorKind::from_name(kind)
-                .ok_or_else(|| ParseError::UnknownErrorKind(kind.to_owned()))?,
+            kind: ErrorKind::from_name(fields.str("kind")?),
             message: fields.str("message")?.to_owned(),
         })
     }
@@ -189,7 +193,7 @@ impl fmt::Display for ErrorAnswer {
 impl std::error::Error for ErrorAnswer {}
 
 /// The kinds of error an answer can carry, from ADR 0074's table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     /// The line isn't JSON, or the arguments don't fit the operation.
     BadRequest,
@@ -205,10 +209,13 @@ pub enum ErrorKind {
     Busy,
     /// The operation ran and failed, such as a module that doesn't validate.
     Failed,
+    /// A kind this crate doesn't know, by its wire name. A newer host may add kinds, and the
+    /// client still shows their message.
+    Other(String),
 }
 
 impl ErrorKind {
-    /// Every kind, in the order of ADR 0074's table.
+    /// Every kind ADR 0074's table names, in its order.
     pub const ALL: [Self; 7] = [
         Self::BadRequest,
         Self::UnknownOp,
@@ -221,7 +228,7 @@ impl ErrorKind {
 
     /// The kind's name on the wire, such as `bad-request`.
     #[must_use]
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::BadRequest => "bad-request",
             Self::UnknownOp => "unknown-op",
@@ -230,13 +237,18 @@ impl ErrorKind {
             Self::Licence => "licence",
             Self::Busy => "busy",
             Self::Failed => "failed",
+            Self::Other(name) => name,
         }
     }
 
-    /// The kind with the wire name `name`, if there is one.
+    /// The kind with the wire name `name`, or [`Other`](Self::Other) for a name not in the
+    /// table.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    pub fn from_name(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name() == name)
+            .unwrap_or_else(|| Self::Other(name.to_owned()))
     }
 }
 
@@ -313,8 +325,6 @@ pub enum ParseError {
     Missing(&'static str),
     /// The member of this name has the wrong type or value.
     Invalid(&'static str),
-    /// An error answer has a kind this crate doesn't know.
-    UnknownErrorKind(String),
 }
 
 impl fmt::Display for ParseError {
@@ -324,7 +334,6 @@ impl fmt::Display for ParseError {
             Self::NotObject => f.write_str("not a JSON object"),
             Self::Missing(name) => write!(f, "no `{name}` member"),
             Self::Invalid(name) => write!(f, "the `{name}` member has the wrong type or value"),
-            Self::UnknownErrorKind(kind) => write!(f, "unknown error kind `{kind}`"),
         }
     }
 }
@@ -333,18 +342,16 @@ impl std::error::Error for ParseError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NotJson(error) => Some(error),
-            Self::NotObject | Self::Missing(_) | Self::Invalid(_) | Self::UnknownErrorKind(_) => {
-                None
-            }
+            Self::NotObject | Self::Missing(_) | Self::Invalid(_) => None,
         }
     }
 }
 
-pub(crate) fn parse(text: &str) -> Result<Json, ParseError> {
+pub(crate) fn parse_json(text: &str) -> Result<Json, ParseError> {
     achart_json::parse(text).map_err(ParseError::NotJson)
 }
 
-fn line(value: &Json) -> String {
+fn encode_line(value: &Json) -> String {
     let mut text = achart_json::write_compact(value);
     text.push('\n');
     text
@@ -432,11 +439,12 @@ mod tests {
             result: Ok(args()),
         };
         assert_eq!(Answer::from_line(&ok.to_line()), Ok(ok), "ok answer");
-        for kind in ErrorKind::ALL {
+        let newer = ErrorKind::Other("unavailable".to_owned());
+        for kind in ErrorKind::ALL.into_iter().chain([newer]) {
             let answer = Answer {
                 id: 8,
                 result: Err(ErrorAnswer {
-                    kind,
+                    kind: kind.clone(),
                     message: "no plugin ind.nope is linked".to_owned(),
                 }),
             };
@@ -450,8 +458,8 @@ mod tests {
     }
 
     #[test]
-    fn error_kinds_have_adr_names() {
-        let names: Vec<_> = ErrorKind::ALL.iter().map(|kind| kind.name()).collect();
+    fn error_kind_names_match_the_adr_table() {
+        let names: Vec<_> = ErrorKind::ALL.iter().map(ErrorKind::name).collect();
         assert_eq!(
             names,
             [
@@ -465,7 +473,18 @@ mod tests {
             ],
             "names from ADR 0074"
         );
-        assert_eq!(ErrorKind::from_name("nope"), None, "unknown name");
+        for name in names {
+            assert_eq!(ErrorKind::from_name(name).name(), name, "{name} is known");
+            assert!(
+                !matches!(ErrorKind::from_name(name), ErrorKind::Other(_)),
+                "{name} is in the table"
+            );
+        }
+        assert_eq!(
+            ErrorKind::from_name("nope"),
+            ErrorKind::Other("nope".to_owned()),
+            "a kind from a newer host"
+        );
     }
 
     #[test]
@@ -480,11 +499,6 @@ mod tests {
                 "both",
                 r#"{"id":1,"ok":1,"error":{}}"#,
                 "the `error` member",
-            ),
-            (
-                "unknown kind",
-                r#"{"id":1,"error":{"kind":"weird","message":"m"}}"#,
-                "unknown error kind `weird`",
             ),
             (
                 "no message",
@@ -527,7 +541,7 @@ mod tests {
             Ok(answer),
             "round trip"
         );
-        let bad_ops = parse(r#"{"protocol":1,"app":"a","engine":"e","ops":[1]}"#).unwrap();
+        let bad_ops = parse_json(r#"{"protocol":1,"app":"a","engine":"e","ops":[1]}"#).unwrap();
         assert_eq!(
             HelloAnswer::from_json(&bad_ops),
             Err(ParseError::Invalid("ops")),

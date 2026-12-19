@@ -40,8 +40,8 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
         .map_err(ClientError::Unreachable)
 }
 
-/// The user the pipe's server runs as, once the server is known to be the process
-/// `channel.json` names.
+/// Checks the pipe's server is the process `channel.json` names, then returns that process's
+/// user.
 pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User, ClientError> {
     let pid = server_process_id(stream.as_raw_handle()).map_err(ClientError::PeerCheck)?;
     if pid != discovery.pid {

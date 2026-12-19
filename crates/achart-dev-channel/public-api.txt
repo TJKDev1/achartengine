@@ -65,12 +65,13 @@ pub achart_dev_channel::ErrorKind::Busy
 pub achart_dev_channel::ErrorKind::Failed
 pub achart_dev_channel::ErrorKind::Licence
 pub achart_dev_channel::ErrorKind::NotFound
+pub achart_dev_channel::ErrorKind::Other(alloc::string::String)
 pub achart_dev_channel::ErrorKind::Refused
 pub achart_dev_channel::ErrorKind::UnknownOp
 impl achart_dev_channel::ErrorKind
 pub const achart_dev_channel::ErrorKind::ALL: [Self; 7]
-pub fn achart_dev_channel::ErrorKind::from_name(&str) -> core::option::Option<Self>
-pub fn achart_dev_channel::ErrorKind::name(self) -> &'static str
+pub fn achart_dev_channel::ErrorKind::from_name(&str) -> Self
+pub fn achart_dev_channel::ErrorKind::name(&self) -> &str
 impl core::clone::Clone for achart_dev_channel::ErrorKind
 pub fn achart_dev_channel::ErrorKind::clone(&self) -> Self
 impl core::cmp::Eq for achart_dev_channel::ErrorKind
@@ -80,7 +81,6 @@ impl core::fmt::Debug for achart_dev_channel::ErrorKind
 pub fn achart_dev_channel::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for achart_dev_channel::ErrorKind
 pub fn achart_dev_channel::ErrorKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_dev_channel::ErrorKind
 impl core::marker::StructuralPartialEq for achart_dev_channel::ErrorKind
 impl core::marker::Forget for achart_dev_channel::ErrorKind
 impl core::marker::Freeze for achart_dev_channel::ErrorKind
@@ -120,7 +120,6 @@ pub achart_dev_channel::ParseError::Invalid(&'static str)
 pub achart_dev_channel::ParseError::Missing(&'static str)
 pub achart_dev_channel::ParseError::NotJson(achart_json::SyntaxError)
 pub achart_dev_channel::ParseError::NotObject
-pub achart_dev_channel::ParseError::UnknownErrorKind(alloc::string::String)
 impl core::clone::Clone for achart_dev_channel::ParseError
 pub fn achart_dev_channel::ParseError::clone(&self) -> Self
 impl core::cmp::Eq for achart_dev_channel::ParseError

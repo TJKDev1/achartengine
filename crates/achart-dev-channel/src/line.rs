@@ -12,10 +12,10 @@ pub const MAX_REQUEST_LINE: usize = 1 << 20;
 /// isn't a well-behaved host, and reading on would let it fill the client's memory.
 pub const MAX_ANSWER_LINE: usize = 16 << 20;
 
-/// Reads one line of at most `max_len` bytes, not counting its `\n`, and returns it without the
-/// `\n`, or `None` if the other end closed the connection before sending a byte.
+/// Reads one line of at most `max_len` bytes, not counting its `\n`, and returns it without
+/// the `\n`.
 ///
-/// It reads no more than `max_len + 1` bytes, so a peer can't make it buffer more. After an
+/// Returns `None` if the other end closed the connection before sending a byte. It reads no more than `max_len + 1` bytes, so a peer can't make it buffer more. After an
 /// error the stream may be in the middle of a line, so the caller should close it.
 ///
 /// # Errors
@@ -30,6 +30,8 @@ pub fn read_line(reader: &mut impl BufRead, max_len: usize) -> Result<Option<Str
     if bytes.is_empty() {
         return Ok(None);
     }
+    // At most `max_len + 1` bytes were read, so a full buffer without a `\n` is a line over the
+    // cap, and a shorter one means the stream ended.
     if bytes.last() != Some(&b'\n') {
         return Err(if bytes.len() > max_len {
             LineError::TooLong

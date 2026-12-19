@@ -9,6 +9,11 @@ use crate::message::ParseError;
 pub(crate) struct Fields<'a>(&'a [(String, Json)]);
 
 impl<'a> Fields<'a> {
+    /// The members of an object.
+    pub(crate) fn new(members: &'a [(String, Json)]) -> Self {
+        Self(members)
+    }
+
     /// The members of `value`, which must be an object.
     pub(crate) fn of(value: &'a Json) -> Result<Self, ParseError> {
         let Json::Object(members) = value else {
@@ -47,6 +52,12 @@ impl<'a> Fields<'a> {
         };
         Ok(text)
     }
+}
+
+/// Removes the member `name` from an object's members and returns its value.
+pub(crate) fn take_member(members: &mut Vec<(String, Json)>, name: &str) -> Option<Json> {
+    let index = members.iter().position(|(member, _)| member == name)?;
+    Some(members.swap_remove(index).1)
 }
 
 /// A JSON number from an unsigned integer.

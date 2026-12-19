@@ -37,11 +37,12 @@ pub(super) fn server_user(stream: &Stream, _discovery: &Discovery) -> Result<Use
 )]
 #[expect(
     unsafe_code,
-    reason = "getuid is a libc call; ADR 0074 compares it with the host's user"
+    reason = "geteuid is a libc call; ADR 0074 compares it with the host's user"
 )]
 pub(super) fn current_user() -> Result<User, ClientError> {
-    // SAFETY: getuid takes no arguments, can't fail and touches no memory of ours.
-    Ok(unsafe { libc::getuid() })
+    // The effective user, which is what getpeereid and SO_PEERCRED give for the host.
+    // SAFETY: geteuid takes no arguments, can't fail and touches no memory of ours.
+    Ok(unsafe { libc::geteuid() })
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
