@@ -1,0 +1,1 @@
+- **desktop:** `Host::manifest` and `Host::grants` answer for a loaded series plugin too, so an app can list a bundled series plugin with its version (#603).
