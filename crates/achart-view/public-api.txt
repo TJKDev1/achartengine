@@ -413,6 +413,8 @@ pub achart_view::TimeParts::Clock(achart_view::ClockPrecision)
 pub achart_view::TimeParts::Date
 pub achart_view::TimeParts::DateAndClock(achart_view::ClockPrecision)
 pub achart_view::TimeParts::Month
+pub achart_view::TimeParts::MonthAndDay
+pub achart_view::TimeParts::MonthName
 pub achart_view::TimeParts::Year
 impl core::clone::Clone for achart_view::TimeParts
 pub fn achart_view::TimeParts::clone(&self) -> Self

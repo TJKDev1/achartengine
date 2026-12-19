@@ -218,7 +218,7 @@ fn intraday_ticks_mark_each_open_with_its_date() {
     // opens, and a close shares its pixel with the next open, so 16:00 gets no tick.
     assert_eq!(
         labels(&x, 10),
-        "2026-03-16 12:00 14:00 2026-03-17 12:00 14:00",
+        "03-16 12:00 14:00 03-17 12:00 14:00",
         "labels"
     );
     assert_eq!(
@@ -241,7 +241,7 @@ fn an_open_replaces_a_tick_just_before_it() {
     // 16:00 on the first day is 15 minutes of open time before the next open.
     assert_eq!(
         labels(&x, 10),
-        "2026-03-16 12:00 14:00 2026-03-17 12:00 14:00 16:00",
+        "03-16 12:00 14:00 03-17 12:00 14:00 16:00",
         "labels"
     );
 }
@@ -260,6 +260,20 @@ fn daily(hours: &[(ClockTime, ClockTime)]) -> Sessions {
         })
         .collect();
     Sessions::new(sessions).unwrap()
+}
+
+#[test]
+fn an_open_after_a_lunch_break_shows_its_time() {
+    let lunch = daily(&[((9, 0), (11, 30)), ((12, 30), (15, 0))]);
+    let x = SessionScale::new(
+        lunch,
+        at(2026, 3, 16, 9, 0),
+        at(2026, 3, 17, 15, 0),
+        Span::new(0.0, 1000.0),
+    )
+    .unwrap();
+    // The afternoon opens are on the same day as the morning ones, so they show the time.
+    assert_eq!(labels(&x, 5), "03-16 12:30 03-17 12:30", "labels");
 }
 
 #[test]
@@ -311,11 +325,7 @@ fn day_ticks_in_closed_time_move_to_the_next_open() {
     // Monday 16th's midnight is before the domain. Every other day gives 5, on the 18th, 20th,
     // 22nd, 24th and 26th, and the 22nd is a Sunday, so its tick moves to Monday's open. That
     // is 6.5 hours of open time after Friday's, under half of 65 / 4 hours, so it is dropped.
-    assert_eq!(
-        labels(&x, 4),
-        "2026-03-18 2026-03-20 2026-03-24 2026-03-26",
-        "labels"
-    );
+    assert_eq!(labels(&x, 4), "03-18 03-20 03-24 03-26", "labels");
     assert_eq!(
         times(&x, 4).get(1),
         Some(&at(2026, 3, 20, 9, 30)),
@@ -349,7 +359,7 @@ fn month_ticks_skip_holidays_and_weekends() {
         ],
         "times"
     );
-    assert_eq!(labels(&x, 2), "2026-01 2026-02 2026-03", "labels");
+    assert_eq!(labels(&x, 2), "2026 Feb Mar", "labels");
 }
 
 #[test]
@@ -368,7 +378,7 @@ fn time_counts_outside_the_sessions() {
     assert_eq!(times(&x, 7), expected, "times");
     assert_eq!(
         labels(&x, 7),
-        "00:00 1970-01-01 1970-01-01 1970-01-01 07:00 1970-01-01 11:00 12:00",
+        "1970 01:00 05:00 06:00 07:00 10:00 11:00 12:00",
         "labels"
     );
 }

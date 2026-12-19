@@ -2,7 +2,7 @@ use super::{
     HOUR, SECOND, TimeScale, TimeStep, clock_ticks, fixed_ticks, month_of, month_start, month_ticks,
 };
 use crate::format::testing::iso;
-use crate::format::{ClockPrecision, TimeParts};
+use crate::format::{ClockPrecision, Locale, TimeParts};
 use crate::scale::{ScaleError, Span, Tick};
 use crate::zone::{OffsetChange, ZoneOffsets};
 use achart_core::Timestamp;
@@ -130,7 +130,7 @@ fn hour_ticks_fall_on_whole_hours() {
     let (start, end) = (at(2026, 3, 15, 0, 0), at(2026, 3, 16, 0, 0));
     assert_eq!(
         tick_labels(start, end, 4),
-        "00:00 06:00 12:00 18:00 00:00",
+        "03-15 06:00 12:00 18:00 03-16",
         "every 6 hours"
     );
     let times = tick_times(start, end, 4);
@@ -146,12 +146,115 @@ fn hour_ticks_fall_on_whole_hours() {
     );
 }
 
+/// The labels of the ticks from `start` to `end` in UTC, in US English.
+fn us_labels(start: Timestamp, end: Timestamp, target: usize) -> String {
+    let scale = TimeScale::new(start, end, Span::new(0.0, 1000.0)).unwrap();
+    let labels: Vec<String> = scale
+        .ticks(target, &ZoneOffsets::UTC, &Locale::default())
+        .into_iter()
+        .map(|tick| tick.label)
+        .collect();
+    labels.join(" ")
+}
+
+#[test]
+fn ticks_that_start_a_day_show_their_date() {
+    let cases = [
+        // 48 hours in 4 parts: 12 hour steps, as on an hourly chart over several days.
+        (
+            at(2026, 12, 17, 12, 0),
+            at(2026, 12, 19, 12, 0),
+            4,
+            "12:00 PM Dec 18 12:00 PM Dec 19 12:00 PM",
+            "midnight shows the month and day",
+        ),
+        (
+            at(2026, 11, 30, 12, 0),
+            at(2026, 12, 2, 12, 0),
+            4,
+            "12:00 PM Dec 12:00 PM Dec 2 12:00 PM",
+            "the first of a month shows the month's name",
+        ),
+        (
+            at(2026, 12, 31, 12, 0),
+            at(2027, 1, 2, 12, 0),
+            4,
+            "12:00 PM 2027 12:00 PM Jan 2 12:00 PM",
+            "January 1 shows the year",
+        ),
+        (
+            at(2026, 12, 18, 9, 0),
+            at(2026, 12, 18, 17, 0),
+            4,
+            "10:00 AM 12:00 PM 2:00 PM 4:00 PM",
+            "within a day",
+        ),
+        (
+            at(2026, 12, 18, 0, 0),
+            at(2026, 12, 18, 12, 0),
+            2,
+            "Dec 18 6:00 AM 12:00 PM",
+            "first tick on a day",
+        ),
+        (
+            at(2026, 12, 1, 0, 0),
+            at(2026, 12, 1, 12, 0),
+            2,
+            "Dec 6:00 AM 12:00 PM",
+            "first tick on a month",
+        ),
+        (
+            at(2027, 1, 1, 0, 0),
+            at(2027, 1, 1, 12, 0),
+            2,
+            "2027 6:00 AM 12:00 PM",
+            "first tick on a year",
+        ),
+    ];
+    for (start, end, target, expected, case) in cases {
+        assert_eq!(us_labels(start, end, target), expected, "{case}");
+    }
+}
+
+#[test]
+fn day_ticks_show_a_new_month_or_year() {
+    let cases = [
+        (
+            at(2026, 11, 28, 0, 0),
+            at(2026, 12, 3, 0, 0),
+            5,
+            "Nov 28 Nov 29 Nov 30 Dec Dec 2 Dec 3",
+            "days across a month",
+        ),
+        (
+            at(2026, 12, 30, 0, 0),
+            at(2027, 1, 3, 0, 0),
+            4,
+            "Dec 30 Dec 31 2027 Jan 2 Jan 3",
+            "days across a year",
+        ),
+    ];
+    for (start, end, target, expected, case) in cases {
+        assert_eq!(us_labels(start, end, target), expected, "{case}");
+    }
+}
+
+#[test]
+fn a_week_tick_after_the_first_shows_its_day() {
+    // Mondays. The 7th is the first tick in December, but the month started on the 1st.
+    assert_eq!(
+        tick_labels(at(2026, 11, 30, 0, 0), at(2026, 12, 21, 0, 0), 3),
+        "11-30 12-07 12-14 12-21",
+        "labels"
+    );
+}
+
 #[test]
 fn week_ticks_fall_on_mondays() {
     // 2026-11-01 is a Sunday.
     assert_eq!(
         tick_labels(at(2026, 11, 1, 0, 0), at(2026, 11, 30, 0, 0), 5),
-        "2026-11-02 2026-11-09 2026-11-16 2026-11-23 2026-11-30",
+        "11-02 11-09 11-16 11-23 11-30",
         "weeks"
     );
 }
@@ -163,7 +266,7 @@ fn month_ticks_fall_on_the_first() {
             at(2026, 1, 1, 0, 0),
             at(2026, 12, 31, 0, 0),
             4,
-            "2026-01 2026-04 2026-07 2026-10",
+            "2026 Apr Jul Oct",
             at(2026, 1, 1, 0, 0),
         ),
         (
@@ -171,7 +274,7 @@ fn month_ticks_fall_on_the_first() {
             // A tick on the last time counts.
             at(2026, 2, 1, 0, 0),
             3,
-            "2025-12 2026-01 2026-02",
+            "Dec 2026 Feb",
             at(2025, 12, 1, 0, 0),
         ),
     ];
@@ -207,7 +310,7 @@ fn year_ticks_fall_on_round_years() {
 #[test]
 fn ticks_before_the_epoch() {
     let (start, end) = (Timestamp(-NANOS_PER_DAY), Timestamp(0));
-    assert_eq!(tick_labels(start, end, 2), "00:00 12:00 00:00", "labels");
+    assert_eq!(tick_labels(start, end, 2), "12-31 12:00 1970", "labels");
     assert_eq!(
         tick_times(start, end, 2),
         [start, Timestamp(-NANOS_PER_DAY / 2), end],
@@ -218,22 +321,10 @@ fn ticks_before_the_epoch() {
 #[test]
 fn short_steps_show_the_digits_they_change() {
     let cases = [
-        (
-            60 * SECOND,
-            4,
-            "00:00:00 00:00:15 00:00:30 00:00:45 00:01:00",
-        ),
-        (SECOND, 2, "00:00:00.000 00:00:00.500 00:00:01.000"),
-        (
-            1_000_000,
-            2,
-            "00:00:00.000000 00:00:00.000500 00:00:00.001000",
-        ),
-        (
-            100,
-            2,
-            "00:00:00.000000000 00:00:00.000000050 00:00:00.000000100",
-        ),
+        (60 * SECOND, 4, "1970 00:00:15 00:00:30 00:00:45 00:01:00"),
+        (SECOND, 2, "1970 00:00:00.500 00:00:01.000"),
+        (1_000_000, 2, "1970 00:00:00.000500 00:00:00.001000"),
+        (100, 2, "1970 00:00:00.000000050 00:00:00.000000100"),
     ];
     for (end, target, expected) in cases {
         assert_eq!(
@@ -354,7 +445,7 @@ fn labels_change_at_the_microsecond_millisecond_and_second() {
     ];
     for (nanos, label) in cases {
         assert_eq!(
-            TimeStep::at_least(nanos).label(),
+            TimeStep::at_least(nanos).clock_parts(),
             label,
             "label for {nanos} ns"
         );
@@ -409,7 +500,7 @@ fn hour_ticks_skip_the_hour_clocks_skip_and_repeat_the_hour_they_repeat() {
     let (start, end) = (at(2026, 3, 8, 5, 0), at(2026, 3, 8, 9, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "00:00 01:00 03:00 04:00 05:00",
+        "03-08 01:00 03:00 04:00 05:00",
         "spring forward"
     );
     assert_eq!(
@@ -420,7 +511,7 @@ fn hour_ticks_skip_the_hour_clocks_skip_and_repeat_the_hour_they_repeat() {
     let (start, end) = (at(2026, 11, 1, 4, 0), at(2026, 11, 1, 8, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "00:00 01:00 01:00 02:00 03:00",
+        "Nov 01:00 01:00 02:00 03:00",
         "fall back"
     );
     assert_eq!(
@@ -436,7 +527,7 @@ fn day_ticks_fall_on_local_midnights_across_daylight_saving() {
     let (start, end) = (at(2026, 3, 5, 5, 0), at(2026, 3, 11, 4, 0));
     assert_eq!(
         zoned_labels(start, end, 6, &zone),
-        "2026-03-05 2026-03-06 2026-03-07 2026-03-08 2026-03-09 2026-03-10 2026-03-11",
+        "03-05 03-06 03-07 03-08 03-09 03-10 03-11",
         "spring forward labels"
     );
     assert_eq!(
@@ -473,7 +564,7 @@ fn month_ticks_fall_on_local_firsts_across_several_changes() {
     let (start, end) = (at(2026, 1, 1, 5, 0), at(2026, 12, 31, 5, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "2026-01 2026-04 2026-07 2026-10",
+        "2026 Apr Jul Oct",
         "labels"
     );
     assert_eq!(
@@ -501,7 +592,7 @@ fn a_skipped_midnight_ticks_where_the_day_starts() {
     let (start, end) = (at(2026, 9, 4, 4, 0), at(2026, 9, 8, 3, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &zone),
-        "2026-09-04 2026-09-05 2026-09-06 2026-09-07 2026-09-08",
+        "09-04 09-05 09-06 09-07 09-08",
         "labels"
     );
     assert_eq!(
@@ -540,7 +631,7 @@ fn a_day_that_clocks_skip_shares_the_next_days_tick() {
     let (start, end) = (at(2011, 12, 28, 10, 0), at(2011, 12, 31, 10, 0));
     assert_eq!(
         zoned_labels(start, end, 3, &zone),
-        "2011-12-28 2011-12-29 2011-12-31 2012-01-01",
+        "12-28 12-29 12-31 2012",
         "labels"
     );
     assert_eq!(
@@ -568,7 +659,7 @@ fn offsets_that_are_not_whole_hours() {
     let (start, end) = (at(2026, 3, 1, 0, 0), at(2026, 3, 5, 0, 0));
     assert_eq!(
         zoned_labels(start, end, 4, &newfoundland),
-        "2026-03-01 2026-03-02 2026-03-03 2026-03-04",
+        "Mar 03-02 03-03 03-04",
         "UTC-03:30 days"
     );
     assert_eq!(
@@ -580,7 +671,7 @@ fn offsets_that_are_not_whole_hours() {
     let (start, end) = (at(2026, 11, 1, 0, 0), at(2026, 11, 30, 0, 0));
     assert_eq!(
         zoned_labels(start, end, 5, &newfoundland),
-        "2026-11-02 2026-11-09 2026-11-16 2026-11-23",
+        "11-02 11-09 11-16 11-23",
         "UTC-03:30 weeks"
     );
     assert_eq!(
@@ -609,7 +700,7 @@ fn zoned_ticks_reach_the_ends_of_the_timestamp_range() {
     let three_days = Timestamp(i64::MIN + 3 * NANOS_PER_DAY);
     assert_eq!(
         zoned_labels(first, three_days, 3, &east),
-        "1677-09-22 1677-09-23 1677-09-24",
+        "09-22 09-23 09-24",
         "days after the first timestamp"
     );
     assert_eq!(
@@ -744,7 +835,7 @@ fn six_and_twelve_hour_ticks_mark_a_repeated_midnight_once() {
     let (start, end) = (at(2026, 4, 4, 15, 0), at(2026, 4, 5, 16, 0));
     assert_eq!(
         zoned_labels(start, end, 5, &zone),
-        "12:00 18:00 00:00 06:00 12:00",
+        "12:00 18:00 04-05 06:00 12:00",
         "6 hours"
     );
     assert_eq!(
