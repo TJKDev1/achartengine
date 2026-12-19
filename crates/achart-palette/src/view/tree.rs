@@ -244,13 +244,24 @@ pub(crate) enum UiMessage {
     RunPlan,
 }
 
+/// A reckoning of the height the head, dividers, gaps and footer take around a level's scroll
+/// area. The palette lays the tree out again with a shorter area if the reckoning falls short.
+const CHROME_HEIGHT: f32 = 96.0;
+/// The same for the Ask level, whose follow-up field sits under its scroll area.
+const ASK_CHROME: f32 = 104.0;
+/// The shortest a scroll area gets, so a short window still shows a few rows.
+const MIN_LIST_HEIGHT: f32 = 80.0;
+
+/// The greatest height of a level's scroll area in a tree laid out `height` high.
+fn list_room(height: f32) -> f32 {
+    (height - CHROME_HEIGHT).max(MIN_LIST_HEIGHT)
+}
+
 /// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels.
 pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     match &palette.level {
         PaletteLevel::Search => search_tree(palette, height),
-        PaletteLevel::Form { state, .. } => {
-            form_tree(state, (height - 96.0).max(80.0), UiMessage::Form)
-        }
+        PaletteLevel::Form { state, .. } => form_tree(state, list_room(height), UiMessage::Form),
         PaletteLevel::Ask(session) => ask_tree(session, height),
     }
 }
@@ -260,12 +271,10 @@ fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     column.push(search_header(palette));
     append_sent_to_bars(palette, &mut column);
     column.push(Widget::Divider);
-    let list_height = (height - 96.0).max(80.0);
-    column.extend(results_area(palette, list_height));
-    if let Some(footer) = search_footer(palette) {
-        column.push(Widget::Divider);
-        column.push(footer);
-    }
+    let list_height = list_room(height);
+    column.push(results_area(palette, list_height));
+    column.push(Widget::Divider);
+    column.push(search_footer(palette));
     Widget::Stack(Stack {
         axis: Axis::Column,
         gap: Gap::Small,
@@ -328,23 +337,24 @@ fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a
     }
 }
 
-/// The rows under the head, or `None` when there are none to show: an unscoped empty query
-/// with no rows leaves the head alone, and the field's placeholder says what to type.
-fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMessage>> {
+/// The rows under the head, or a muted line when there are none: "Waiting for sources...",
+/// "Type to search" (an unscoped empty query with no history, so only on the first run), or
+/// "No matches".
+fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     if palette.rows.rows.is_empty() {
         let message = if palette.wait.is_waiting() {
             "Waiting for sources..."
         } else if palette.scope.is_none() && palette.query.trim().is_empty() {
-            return None;
+            "Type to search"
         } else {
             "No matches"
         };
-        return Some(Widget::styled(message, TextStyle::Muted));
+        return Widget::styled(message, TextStyle::Muted);
     }
     let selected = palette.selected_index();
     if let [single] = palette.groups.as_slice() {
         let heading = single.group.heading(palette.show_plugin_ids);
-        return Some(Widget::Stack(Stack {
+        return Widget::Stack(Stack {
             axis: Axis::Column,
             gap: Gap::Small,
             padding: Gap::None,
@@ -363,9 +373,9 @@ fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMess
                     on_select: Some(Handler::new(UiMessage::ListRowSelected)),
                 }),
             ],
-        }));
+        });
     }
-    Some(grouped_scroll_area(palette, selected, height))
+    grouped_scroll_area(palette, selected, height)
 }
 
 fn grouped_scroll_area(
@@ -379,6 +389,15 @@ fn grouped_scroll_area(
         let heading = group.group.heading(palette.show_plugin_ids);
         let list_label = format!("{heading} results");
         let local_selected = group.local_selected(selected);
+        // A line sets the fixed tail (providers, Ask, trust) apart from the main groups.
+        let tail_starts = group.group.is_tail()
+            && group_index
+                .checked_sub(1)
+                .and_then(|before| palette.groups.get(before))
+                .is_some_and(|before| !before.group.is_tail());
+        if tail_starts {
+            items.push(Widget::Divider);
+        }
         items.push(Widget::styled(heading, TextStyle::Muted));
         items.push(Widget::List(List {
             key: group_list_key(group_index),
@@ -423,18 +442,48 @@ impl Rows for crate::rows::BuiltRows {
     }
 }
 
-fn search_footer(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
+/// The footer under the list: a waiting or sensitive-command notice, otherwise `↵ <verb>` for
+/// the selected row (none when Enter does nothing) and `Esc Close`.
+fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     if palette.wait.is_waiting() {
-        return Some(Widget::styled("Waiting for sources...", TextStyle::Muted));
+        return Widget::styled("Waiting for sources...", TextStyle::Muted);
     }
-    let selected = palette.selected_row()?;
-    if selected.sensitive {
-        return Some(Widget::styled(
+    let selected = palette.selected_row();
+    if selected.is_some_and(|row| row.sensitive) {
+        return Widget::styled(
             "Sensitive command: press Enter to confirm",
             TextStyle::Warning,
-        ));
+        );
     }
-    None
+    let mut keys = Vec::new();
+    if let Some(verb) = selected.and_then(enter_verb) {
+        keys.push(Widget::styled(format!("↵ {verb}"), TextStyle::Muted));
+    }
+    keys.push(Widget::Fill);
+    keys.push(Widget::styled("Esc Close", TextStyle::Muted));
+    Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Large,
+        padding: Gap::None,
+        children: keys,
+    })
+}
+
+/// The word for what Enter does to `row`, or `None` when it does nothing.
+pub(crate) fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
+    if row.action == PaletteAction::NoOp {
+        return None;
+    }
+    Some(match row.kind {
+        RowKind::Intent | RowKind::Command => "Run",
+        RowKind::Symbol | RowKind::Workspace | RowKind::Provider => "Open",
+        RowKind::Add => "Add",
+        RowKind::Setting => "Set",
+        RowKind::ProviderSearch => "Search",
+        RowKind::ProviderProblem => "Retry",
+        RowKind::Ask => "Ask",
+        RowKind::Trust => "Review",
+    })
 }
 
 fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
@@ -484,7 +533,7 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
             header,
             Widget::Scroll(Scroll {
                 key: ASK_SCROLL,
-                height: (height - 104.0).max(80.0),
+                height: (height - ASK_CHROME).max(MIN_LIST_HEIGHT),
                 child: Box::new(Widget::Stack(Stack {
                     axis: Axis::Column,
                     gap: Gap::Small,

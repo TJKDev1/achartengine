@@ -284,9 +284,9 @@ pub(crate) struct PaletteState {
     pub(crate) wait: CatalogWait,
     pub(crate) rect: Rect,
     pub(crate) inner: Rect,
-    /// The height of the tallest box's inside. The tree is laid out in it on every pass,
-    /// drawing and input alike, so input hits the layout that was drawn; `inner` is only as
-    /// tall as the content, and laying out in it would give other scroll heights.
+    /// The height the tree was last laid out in, on every pass, drawing and input alike, so
+    /// input hits the layout that was drawn: the tallest box's inside, less what its content
+    /// overflowed it by. `inner` is only as tall as the content.
     pub(crate) room: f32,
     pub(crate) press: PressState,
     pub(crate) active_touch: Option<u64>,
@@ -596,15 +596,24 @@ impl Palette {
             height: room.height,
             focused: true,
         };
-        let frame = {
+        let mut layout_height = room.height;
+        let view = |palette: &mut Self, height: f32| {
             // The tree borrows the state, which is written below.
-            let widget_tree = tree::build_tree(&self.state, room.height);
-            self.ui.view(&widget_tree, area, &lengths, draw.measure)
+            let widget_tree = tree::build_tree(&palette.state, height);
+            palette.ui.view(&widget_tree, area, &lengths, draw.measure)
         };
+        let mut frame = view(self, layout_height);
+        let overflow = frame.height - room.height;
+        if overflow > 0.0 {
+            // The scroll areas' heights leave a reckoned room for the head and footer. When
+            // that falls short, they give up the difference, so the footer stays in the box.
+            layout_height -= overflow;
+            frame = view(self, layout_height);
+        }
         let (rect, inner) = fit_box(tallest_box, room, frame.height, padding);
         self.state.rect = rect;
         self.state.inner = inner;
-        self.state.room = room.height;
+        self.state.room = layout_height;
         assemble_frame(self.state.style, rect, inner, radius, frame)
     }
 

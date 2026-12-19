@@ -46,7 +46,16 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
         append_empty_query_rows(scope, ctx, &mut rows);
     } else if scope != Some(Scope::Ask) {
         let default_id = append_matched_rows(scope, body, ctx, &aliases, &mut rows);
-        default_enter = default_id.and_then(|id| rows.iter().position(|row| row.id == id));
+        default_enter = default_id
+            .and_then(|id| rows.iter().position(|row| row.id == id))
+            .map(|index| {
+                // A scope's rows are one kind already, so its list stays one group.
+                if scope.is_none() {
+                    lead_with_best_match(&mut rows, index)
+                } else {
+                    index
+                }
+            });
     }
     append_tail(scope, body, ctx.sources, &aliases, &mut rows);
     BuiltRows {
@@ -54,6 +63,22 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
         default_enter,
         sent_to,
     }
+}
+
+/// Moves the default row at `index` to the top under Best match and returns its new index, 0.
+/// A row already in Best match, an intent, stays where it is. With no intent the top-ranked
+/// row is the best match (the palette mock's SPEC §3).
+fn lead_with_best_match(rows: &mut Vec<PaletteRow>, index: usize) -> usize {
+    if rows
+        .get(index)
+        .is_some_and(|row| row.group == RowGroup::BestMatch)
+    {
+        return index;
+    }
+    let mut row = rows.remove(index);
+    row.group = RowGroup::BestMatch;
+    rows.insert(0, row);
+    0
 }
 
 fn collect_sent_to(sources: &Sources<'_>, scope: Option<Scope>) -> Vec<(String, String)> {
