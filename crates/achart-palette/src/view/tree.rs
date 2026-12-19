@@ -244,13 +244,24 @@ pub(crate) enum UiMessage {
     RunPlan,
 }
 
+/// A reckoning of the height the head, dividers, gaps and footer take around a level's scroll
+/// area. The palette lays the tree out again with a shorter area if the reckoning falls short.
+const CHROME_HEIGHT: f32 = 96.0;
+/// The same for the Ask level, whose follow-up field sits under its scroll area.
+const ASK_CHROME: f32 = 104.0;
+/// The shortest a scroll area gets, so a short window still shows a few rows.
+const MIN_LIST_HEIGHT: f32 = 80.0;
+
+/// The greatest height of a level's scroll area in a tree laid out `height` high.
+fn list_room(height: f32) -> f32 {
+    (height - CHROME_HEIGHT).max(MIN_LIST_HEIGHT)
+}
+
 /// Builds the `achart-ui` tree for `palette`'s current level inside `height` pixels.
 pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     match &palette.level {
         PaletteLevel::Search => search_tree(palette, height),
-        PaletteLevel::Form { state, .. } => {
-            form_tree(state, (height - 96.0).max(80.0), UiMessage::Form)
-        }
+        PaletteLevel::Form { state, .. } => form_tree(state, list_room(height), UiMessage::Form),
         PaletteLevel::Ask(session) => ask_tree(session, height),
     }
 }
@@ -260,7 +271,7 @@ fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     column.push(search_header(palette));
     append_sent_to_bars(palette, &mut column);
     column.push(Widget::Divider);
-    let list_height = (height - 96.0).max(80.0);
+    let list_height = list_room(height);
     column.push(results_area(palette, list_height));
     column.push(Widget::Divider);
     column.push(search_footer(palette));
@@ -326,8 +337,9 @@ fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a
     }
 }
 
-/// The rows under the head. With none: "Type to search" for an unscoped empty query, which
-/// has no recent rows only on the first run, or "No matches".
+/// The rows under the head, or a muted line when there are none: "Waiting for sources...",
+/// "Type to search" (an unscoped empty query with no history, so only on the first run), or
+/// "No matches".
 fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     if palette.rows.rows.is_empty() {
         let message = if palette.wait.is_waiting() {
@@ -430,8 +442,8 @@ impl Rows for crate::rows::BuiltRows {
     }
 }
 
-/// The footer under the list: a waiting or sensitive-command notice, or what Enter does to the
-/// selected row and that Esc closes the box.
+/// The footer under the list: a waiting or sensitive-command notice, otherwise `↵ <verb>` for
+/// the selected row (none when Enter does nothing) and `Esc Close`.
 fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     if palette.wait.is_waiting() {
         return Widget::styled("Waiting for sources...", TextStyle::Muted);
@@ -443,22 +455,22 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
             TextStyle::Warning,
         );
     }
-    let mut row = Vec::new();
+    let mut keys = Vec::new();
     if let Some(verb) = selected.and_then(enter_verb) {
-        row.push(Widget::styled(format!("↵ {verb}"), TextStyle::Muted));
+        keys.push(Widget::styled(format!("↵ {verb}"), TextStyle::Muted));
     }
-    row.push(Widget::Fill);
-    row.push(Widget::styled("Esc Close", TextStyle::Muted));
+    keys.push(Widget::Fill);
+    keys.push(Widget::styled("Esc Close", TextStyle::Muted));
     Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Large,
         padding: Gap::None,
-        children: row,
+        children: keys,
     })
 }
 
 /// The word for what Enter does to `row`, or `None` when it does nothing.
-fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
+pub(crate) fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
     if row.action == PaletteAction::NoOp {
         return None;
     }
@@ -521,7 +533,7 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
             header,
             Widget::Scroll(Scroll {
                 key: ASK_SCROLL,
-                height: (height - 104.0).max(80.0),
+                height: (height - ASK_CHROME).max(MIN_LIST_HEIGHT),
                 child: Box::new(Widget::Stack(Stack {
                     axis: Axis::Column,
                     gap: Gap::Small,

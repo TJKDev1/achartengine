@@ -79,7 +79,7 @@ fn the_box_grows_a_row_at_a_time_from_its_head() {
     let three = frame_for(&grids(3), "grid").rect.height;
     assert!(
         none < two,
-        "an empty first-run query lists no rows: {none} < {two}"
+        "the first-run box, with no rows, is shorter than one with two: {none} < {two}"
     );
     assert_eq!(three - two, row, "one more row, one row taller");
 }
