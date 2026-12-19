@@ -27,7 +27,7 @@ use achart_draw::semantic::Node as SemanticNode;
 use achart_draw::text::Measure;
 use achart_draw::theme::Theme;
 use achart_draw::{Command, Rect};
-use achart_host::{Commands, Invocation, InvokeError, SettingsForm, TargetState};
+use achart_host::{Commands, Invocation, InvokeError, InvokedBy, SettingsForm, TargetState};
 use achart_palette::{
     AppCommand, DrawContext, Palette, PaletteAction, PaletteEffect, PaletteSetting, Placement,
     PluginCommand, QueryContext, SettingTarget, Sources,
@@ -736,6 +736,6 @@ fn invoke_with(
         point: None,
         arguments: Some(arguments),
     };
-    host.bus().invoke(plugin, &invocation)?;
+    host.bus().invoke(plugin, &invocation, InvokedBy::User)?;
     Ok(CommandRun::Queued)
 }
