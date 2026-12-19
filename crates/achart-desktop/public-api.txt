@@ -28,6 +28,36 @@ pub use achart_desktop::WasmtimeRuntime
 pub use achart_desktop::WindowFrame
 pub use achart_desktop::WindowsError
 pub use achart_desktop::check_windows
+pub enum achart_desktop::AddToChartError
+pub achart_desktop::AddToChartError::Connect(achart_core::graph::error::ConnectError)
+pub achart_desktop::AddToChartError::Invalid(alloc::vec::Vec<achart_host::plugin_catalog::InvalidValue>)
+pub achart_desktop::AddToChartError::NoInputFits(usize)
+pub achart_desktop::AddToChartError::NoSuchChart(achart_core::chart::ChartId)
+pub achart_desktop::AddToChartError::NotStarted(achart_core::graph::NodeError)
+pub achart_desktop::AddToChartError::NotTakenBack
+pub achart_desktop::AddToChartError::NotTakenBack::edit: alloc::boxed::Box<achart_desktop::AddToChartError>
+pub achart_desktop::AddToChartError::NotTakenBack::undo: alloc::boxed::Box<achart_core::graph::history::AbandonError>
+pub achart_desktop::AddToChartError::NothingToDraw
+pub achart_desktop::AddToChartError::Pane(achart_view::panes::LayoutError)
+pub achart_desktop::AddToChartError::Stack(achart_desktop::StackError)
+pub achart_desktop::AddToChartError::UnknownPlugin(alloc::string::String)
+pub achart_desktop::AddToChartError::UnknownSeries(alloc::string::String)
+impl core::convert::From<achart_desktop::StackError> for achart_desktop::AddToChartError
+pub fn achart_desktop::AddToChartError::from(achart_desktop::StackError) -> Self
+impl core::error::Error for achart_desktop::AddToChartError
+impl core::fmt::Debug for achart_desktop::AddToChartError
+pub fn achart_desktop::AddToChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::AddToChartError
+pub fn achart_desktop::AddToChartError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::AddToChartError
+impl core::marker::Freeze for achart_desktop::AddToChartError
+impl core::marker::Move for achart_desktop::AddToChartError
+impl core::marker::Send for achart_desktop::AddToChartError
+impl core::marker::Sync for achart_desktop::AddToChartError
+impl core::marker::Unpin for achart_desktop::AddToChartError
+impl core::marker::UnsafeUnpin for achart_desktop::AddToChartError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::AddToChartError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::AddToChartError
 pub enum achart_desktop::Answer
 pub achart_desktop::Answer::Cancelled
 pub achart_desktop::Answer::Confirmed
@@ -726,6 +756,27 @@ impl core::marker::Unpin for achart_desktop::PaletteHistoryError
 impl core::marker::UnsafeUnpin for achart_desktop::PaletteHistoryError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteHistoryError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteHistoryError
+pub enum achart_desktop::PaneChoice
+pub achart_desktop::PaneChoice::New
+pub achart_desktop::PaneChoice::Price
+impl core::clone::Clone for achart_desktop::PaneChoice
+pub fn achart_desktop::PaneChoice::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PaneChoice
+impl core::cmp::PartialEq for achart_desktop::PaneChoice
+pub fn achart_desktop::PaneChoice::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PaneChoice
+pub fn achart_desktop::PaneChoice::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_desktop::PaneChoice
+impl core::marker::StructuralPartialEq for achart_desktop::PaneChoice
+impl core::marker::Forget for achart_desktop::PaneChoice
+impl core::marker::Freeze for achart_desktop::PaneChoice
+impl core::marker::Move for achart_desktop::PaneChoice
+impl core::marker::Send for achart_desktop::PaneChoice
+impl core::marker::Sync for achart_desktop::PaneChoice
+impl core::marker::Unpin for achart_desktop::PaneChoice
+impl core::marker::UnsafeUnpin for achart_desktop::PaneChoice
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaneChoice
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaneChoice
 pub enum achart_desktop::Platform
 pub achart_desktop::Platform::MacOs
 pub achart_desktop::Platform::Other
@@ -1332,6 +1383,8 @@ impl core::clone::Clone for achart_desktop::StackError
 pub fn achart_desktop::StackError::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_desktop::StackError
 pub fn achart_desktop::StackError::eq(&self, &Self) -> bool
+impl core::convert::From<achart_desktop::StackError> for achart_desktop::AddToChartError
+pub fn achart_desktop::AddToChartError::from(achart_desktop::StackError) -> Self
 impl core::convert::From<achart_desktop::StackError> for achart_desktop::DesktopError
 pub fn achart_desktop::DesktopError::from(achart_desktop::StackError) -> Self
 impl core::convert::From<achart_desktop::StackError> for achart_desktop::EntryError
@@ -1592,6 +1645,48 @@ impl core::marker::Unpin for achart_desktop::WorkspaceError
 impl core::marker::UnsafeUnpin for achart_desktop::WorkspaceError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WorkspaceError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::WorkspaceError
+pub struct achart_desktop::AddToChart<'a>
+pub achart_desktop::AddToChart::chart: achart_core::chart::ChartId
+pub achart_desktop::AddToChart::inputs: &'a achart_core::settings::Settings
+pub achart_desktop::AddToChart::pane: achart_desktop::PaneChoice
+pub achart_desktop::AddToChart::plugin: &'a str
+pub achart_desktop::AddToChart::series: &'a str
+pub achart_desktop::AddToChart::your_defaults: achart_desktop::YourDefaults<'a>
+impl<'a> core::clone::Clone for achart_desktop::AddToChart<'a>
+pub fn achart_desktop::AddToChart<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_desktop::AddToChart<'a>
+pub fn achart_desktop::AddToChart<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Forget for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Freeze for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Move for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Send for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Sync for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::Unpin for achart_desktop::AddToChart<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::AddToChart<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::AddToChart<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::AddToChart<'a>
+pub struct achart_desktop::AddedToChart
+pub achart_desktop::AddedToChart::node: achart_core::graph::NodeId
+pub achart_desktop::AddedToChart::placement: achart_core::series::Placement
+pub achart_desktop::AddedToChart::series: alloc::vec::Vec<achart_core::series::SeriesId>
+impl core::clone::Clone for achart_desktop::AddedToChart
+pub fn achart_desktop::AddedToChart::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::AddedToChart
+impl core::cmp::PartialEq for achart_desktop::AddedToChart
+pub fn achart_desktop::AddedToChart::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::AddedToChart
+pub fn achart_desktop::AddedToChart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::AddedToChart
+impl core::marker::Forget for achart_desktop::AddedToChart
+impl core::marker::Freeze for achart_desktop::AddedToChart
+impl core::marker::Move for achart_desktop::AddedToChart
+impl core::marker::Send for achart_desktop::AddedToChart
+impl core::marker::Sync for achart_desktop::AddedToChart
+impl core::marker::Unpin for achart_desktop::AddedToChart
+impl core::marker::UnsafeUnpin for achart_desktop::AddedToChart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::AddedToChart
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::AddedToChart
 pub struct achart_desktop::Answered
 pub achart_desktop::Answered::answer: achart_desktop::Answer
 pub achart_desktop::Answered::id: achart_desktop::ConfirmId
@@ -3727,6 +3822,8 @@ impl core::marker::UnsafeUnpin for achart_desktop::WindowOptions
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WindowOptions
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowOptions
 pub struct achart_desktop::Windows
+impl achart_desktop::Windows
+pub fn achart_desktop::Windows::add_to_chart(&mut self, &mut achart_desktop::Host, &achart_desktop::AddToChart<'_>) -> core::result::Result<achart_desktop::AddedToChart, achart_desktop::AddToChartError>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::close(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::close_chart(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>

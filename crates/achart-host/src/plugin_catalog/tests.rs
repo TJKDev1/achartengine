@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 
 use super::{
     InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,
+    check_input_values,
 };
 use crate::link::Caller;
 use crate::test_runtime::{TestPlugin, TestRuntime};
@@ -544,5 +545,33 @@ fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
             entry("update-40", Some(Timestamp(40))),
             entry("before-trap", Some(Timestamp(41))),
         ]
+    );
+}
+
+#[test]
+fn check_input_values_lists_each_value_that_doesnt_fit_an_input() {
+    let schema = STYLED_INPUTS.to_schema();
+    let fits = Settings::new().with("tint", "{plugin/acme.exchange/alt}");
+    assert_eq!(
+        check_input_values(&schema, &fits, Some("acme.exchange")),
+        Vec::new(),
+        "an input with the plugin's own token fits"
+    );
+    let unfit = Settings::new()
+        .with("style_tint", "{plugin/acme.exchange/style_tint}")
+        .with("nothing", 1_i64);
+    assert_eq!(
+        check_input_values(&schema, &unfit, Some("acme.exchange")),
+        vec![
+            InvalidValue {
+                name: "nothing".into(),
+                problem: ValueProblem::Invalid(Problem::Unknown),
+            },
+            InvalidValue {
+                name: "style_tint".into(),
+                problem: ValueProblem::NotAnInput,
+            },
+        ],
+        "a style field and a field the schema lacks don't fit"
     );
 }

@@ -439,6 +439,30 @@ then does nothing else. The palette is modal, and the host abandons the preview 
 an edit that doesn't come from the palette, such as a symbol arriving over `symbol.1` from
 another window.
 
+### Adding a node to a chart (#504)
+
+An Add step, an Add row and the preview all go through one call, `Windows::add_to_chart`. It
+sits on `Windows` beside `split` and `close_chart`, since the window's layout holds the chart's
+panes (ADR 0066), and it takes the `Host` for the graph. It adds a node of a loaded compute
+plugin, owned by the chart, with the step's input values as the node's own settings layer over
+what its stack resolves to (ADR 0062). Each value must name a field of an inputs group and fit
+it, as a catalog entry's must, or the add is refused before any edit. If the node is the
+workspace's first of its plugin, the workspace takes its copy of your defaults first, as opening a
+catalog's entry does, in the same group.
+
+Each of the node's inputs is wired to the first output, in the order the graph lists the chart's
+series and then each series' inputs, whose schema satisfies the input's. So a moving average that
+reads `close` takes the source the candles read, and an input that no output fits refuses the
+add. Each `f64` column of the node's outputs gets a series of the kind the caller names, such as
+`chart.line`, with the column in its `column` setting. A manifest has no hint for overlay or
+oscillator, so the step's `place` decides: `0` puts the series on the pane and axis of the first
+series on the chart that reads what the node's first input reads, `1` on a new pane at the bottom, a quarter of the chart's height.
+
+The copy of your defaults, the node, its own layer, its wires, its series and the new pane's
+layout edit are one group, labelled `Add` and the plugin's name, so one undo takes them all back
+and a redo puts back the same ids. A refusal after the first edit abandons the group, and the
+layout edit comes last, so no pane is left behind.
+
 ### Recent and frecency
 
 The host keeps a palette history file in the app's data folder, beside the preferences file,
