@@ -14,8 +14,8 @@ use super::super::layout::tests::{
 };
 use super::super::mark::TrustMark;
 use super::{
-    BundledRow, CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager,
-    REMOVE_ANYWAY, RowState, row_ids,
+    BundledRow, BundledState, CLOSE, ConfirmLevel, KEEP, ManagerRequest, ManagerResponse,
+    ManagerStage, PluginManager, REMOVE_ANYWAY, RowState, row_ids,
 };
 use crate::LogicalSize;
 use crate::grants_file::Approval;
@@ -234,17 +234,23 @@ fn a_manager_with_no_plugins_says_so() {
     let shown = texts(&drawn);
     assert_eq!(
         shown,
-        ["Plugins", "No plugins are installed.", "Close"],
+        ["Plugins", "Install…", "No plugins are installed."],
         "the screen"
     );
 }
 
-fn bundled(id: &str, granted: &[Permission], required: bool) -> BundledRow {
+pub(super) fn bundled(id: &str, granted: &[Permission], required: bool) -> BundledRow {
     BundledRow {
         id: id.into(),
+        name: id.trim_start_matches("app.").into(),
+        kind: "Series".into(),
         version: "0.1.0".into(),
-        granted: granted.iter().map(describe).collect(),
+        granted: granted.to_vec(),
         required,
+        state: BundledState::Loaded,
+        usage: String::new(),
+        effects: Vec::new(),
+        confirm: ConfirmLevel::None,
     }
 }
 
@@ -260,17 +266,23 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
         texts(&screen),
         [
             "Plugins",
+            "Install…",
             "Built in",
-            "app.candles 0.1.0, required",
-            "May do nothing beyond computing on its inputs.",
-            "app.feed 0.1.0",
-            "Keep its own data on this computer",
+            "candles",
+            "Series",
+            "Required",
+            "Remove",
+            "feed",
+            "Series",
+            "Remove",
             "Installed",
+            "1",
             "test.plain 1.0.0",
             "May do nothing beyond computing on its inputs.",
             "Review permissions",
             "Remove",
-            "Close",
+            "2 built in",
+            "Restore defaults",
         ],
         "the screen"
     );
@@ -290,12 +302,16 @@ fn installed_group_says_none_when_only_bundled() {
         texts(&drawn),
         [
             "Plugins",
+            "Install…",
             "Built in",
-            "app.candles 0.1.0, required",
-            "May do nothing beyond computing on its inputs.",
+            "candles",
+            "Series",
+            "Required",
+            "Remove",
             "Installed",
-            "No plugins are installed.",
-            "Close",
+            "0",
+            "1 built in",
+            "Restore defaults",
         ],
         "the screen"
     );
@@ -398,7 +414,7 @@ fn removing_a_needed_plugin_asks_first() {
 }
 
 #[test]
-fn escape_goes_back_only_from_asking() {
+fn escape_closes_the_list_and_goes_back_from_asking() {
     let theme = Theme::default();
     let escape = Input::Key(KeyEvent {
         key: Key::Named(NamedKey::Escape),
@@ -409,8 +425,8 @@ fn escape_goes_back_only_from_asking() {
     let mut manager = PluginManager::new(&[]);
     assert_eq!(
         manager.input(&escape, &theme, window(), measure()),
-        ManagerResponse::default(),
-        "the list"
+        request(ManagerRequest::Close),
+        "the list closes, as its × does"
     );
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(
@@ -633,4 +649,25 @@ fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_win
         "tiny window shows only resize note"
     );
     assert!(tiny.controls.is_empty(), "tiny window has no controls");
+}
+
+#[test]
+fn set_installed_replaces_the_installed_rows() {
+    let mut manager = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)]);
+    manager.confirm_removal("test.plain", &[]);
+    manager.set_installed(&[listed(&encoded!(TRADER), None, None)]);
+    let ids: Vec<&str> = manager.rows().iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["test.trader"], "the new rows replace the old");
+    assert_eq!(
+        manager.stage(),
+        &ManagerStage::List,
+        "a question about a plugin no longer listed goes"
+    );
+
+    manager.confirm_removal("test.trader", &[]);
+    manager.set_installed(&[listed(&encoded!(TRADER), None, None)]);
+    assert!(
+        matches!(manager.stage(), ManagerStage::ConfirmRemove { .. }),
+        "a question about a plugin still listed stays"
+    );
 }

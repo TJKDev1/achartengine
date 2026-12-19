@@ -42,6 +42,19 @@ pub struct Screen {
     pub controls: Vec<HitShape>,
     /// How far the column of text can scroll, in pixels: 0 when it fits.
     pub max_scroll: f32,
+    /// Where the text field of the row laid out with the keyboard is, if it is in view, so a
+    /// click on it can reach the field's own `achart-ui` state.
+    pub(crate) field: Option<FieldPlace>,
+}
+
+/// Where a row's text field is on a screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FieldPlace {
+    /// The field, in the window's pixels.
+    pub(crate) rect: Rect,
+    /// What to take from a point in the window's pixels to get it in the pixels the row's
+    /// `achart-ui` state lays it out in.
+    pub(crate) offset: Point,
 }
 
 impl Screen {
@@ -74,13 +87,19 @@ pub(crate) enum ButtonKind {
     Primary,
     /// Outlined.
     Secondary,
+    /// Its label alone, as in a line of text.
+    Quiet,
+    /// Its label underlined, as a link.
+    Link,
+    /// An × that closes the screen. Its label is what a screen reader says.
+    Close,
 }
 
 /// A button: its control, its label and how it looks.
 pub(crate) type ButtonSpec<'a> = (ControlId, &'a str, ButtonKind);
 
 /// A widget tree of the trust screens, whose controls send the id they stand for.
-type Tree = Widget<'static, ControlId>;
+pub(crate) type Tree = Widget<'static, ControlId>;
 
 /// A row laid out at the column's left edge: what draws it, its controls, and its size.
 #[derive(Debug)]
@@ -158,6 +177,18 @@ pub(crate) struct Panel<'t> {
     next: f32,
     /// Whether toggles and buttons take clicks. Disabled ones are drawn faint and can't be hit.
     enabled: bool,
+    /// Whether the row being laid out has the keyboard, for [`focused_row`](Self::focused_row).
+    focused: bool,
+    /// Groups of rows drawn on a fill with an accent bar, from [`band`](Self::band).
+    bands: Vec<decor::Band>,
+    /// What the footer shows at its left while the column doesn't scroll.
+    footer_label: Option<String>,
+    /// The toast pinned above the footer, if any.
+    toast: Option<decor::Toast>,
+    /// The text field the latest row laid out with the keyboard has, in its pixels.
+    laid_field: Option<Rect>,
+    /// The row laid out with the keyboard, by index, and where its text field is in it.
+    field: Option<(usize, Rect)>,
 }
 
 impl<'t> Panel<'t> {
@@ -190,6 +221,12 @@ impl<'t> Panel<'t> {
             rows: Vec::new(),
             next: 0.0,
             enabled: true,
+            focused: false,
+            bands: Vec::new(),
+            footer_label: None,
+            toast: None,
+            laid_field: None,
+            field: None,
         }
     }
 
@@ -262,6 +299,37 @@ impl<'t> Panel<'t> {
         self.row_with(&tree, 0.0, &ids);
     }
 
+    /// Adds a row of `tree` at the column's left edge. `ids` are its controls in key order
+    /// (`key_of(1)`, `key_of(2)` and on).
+    pub(crate) fn custom_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        self.row_with(tree, 0.0, ids);
+    }
+
+    /// Adds a row of `tree` as [`custom_row`](Self::custom_row) does, laid out with `ui` and with
+    /// the keyboard, so a text field in it shows its caret and what `ui` keeps of it.
+    pub(crate) fn focused_row(&mut self, ui: Ui, tree: &Tree, ids: &[ControlId]) {
+        let own = std::mem::replace(&mut self.ui, ui);
+        self.focused = true;
+        let laid = self.lay(tree, self.width, ids);
+        self.focused = false;
+        self.ui = own;
+        if let Some(field) = self.laid_field.take() {
+            self.field = Some((self.rows.len(), field));
+        }
+        self.push_row(laid);
+    }
+
+    /// The area [`focused_row`](Self::focused_row) lays a row out in. Routing input to the row's
+    /// widgets needs the same one.
+    pub(crate) fn focused_row_area(&self) -> Area {
+        let ring = self.lengths.length(LengthToken::FocusWidth);
+        Area {
+            width: self.width + ring + ring,
+            height: 0.0,
+            focused: true,
+        }
+    }
+
     /// A small gap between groups of rows.
     pub(crate) fn gap(&mut self) {
         self.next += self.theme.length(LengthToken::MediumSpace);
@@ -290,7 +358,16 @@ impl<'t> Panel<'t> {
             self.header = Some(self.mark_badge(mark).laid);
         }
         let footer = self.footer(buttons);
-        let (footer_top, bottom) = self.edges(&footer);
+        let (footer_top, mut bottom) = self.edges(&footer);
+        // The toast sits just above the footer, outside the column that scrolls, so it stays in
+        // view however far the list scrolls.
+        let toast_top = self.toast.as_ref().map(|toast| {
+            let gap = self.theme.length(LengthToken::SmallSpace);
+            footer_top - gap - toast.laid.height
+        });
+        if let Some(toast_top) = toast_top {
+            bottom = (toast_top - self.padding).max(self.top);
+        }
         let (body_top, header_fits) = self.header_layout(bottom);
         let column = bottom - body_top;
         let too_small = footer.buttons.overflows
@@ -306,29 +383,26 @@ impl<'t> Panel<'t> {
         }
         let max_scroll = (self.next - column).max(0.0);
         let scroll = self.scroll.min(max_scroll);
+        let mut commands = vec![
+            fill(self.frame, ColorToken::Surface1),
+            outline(self.frame, ColorToken::Border),
+        ];
+        commands.extend(self.band_commands(body_top, bottom, scroll));
         let mut drawn = Drawn {
-            commands: vec![
-                fill(self.frame, ColorToken::Surface1),
-                outline(self.frame, ColorToken::Border),
-            ],
+            commands,
             controls: Vec::new(),
         };
         if let Some(header) = &self.header {
             drawn.place(header, Point::new(self.left, self.top));
         }
-        for row in &self.rows {
-            let top = body_top + row.top - scroll;
-            // A row any of which is scrolled out of view isn't drawn.
-            if top + SLACK >= body_top && top + row.laid.height <= bottom + SLACK {
-                drawn.place(&row.laid, Point::new(self.left, top));
-            }
+        let field = self.place_rows(&mut drawn, (body_top, bottom), scroll);
+        if let (Some(toast), Some(toast_top)) = (&self.toast, toast_top) {
+            let at = Point::new(self.left, toast_top);
+            drawn.commands.push(self.toast_fill(toast, at));
+            drawn.place(&toast.laid, at);
         }
-        if scroll < max_scroll {
-            let note = self.note();
-            drawn.place(&note, Point::new(self.left, footer_top));
-        }
-        let buttons_top = footer_top + footer.height - footer.buttons.height;
-        drawn.place(&footer.buttons, Point::new(self.left, buttons_top));
+        let more_below = scroll < max_scroll;
+        self.place_footer(&mut drawn, &footer, footer_top, more_below);
         Screen {
             commands: drawn.commands,
             controls: drawn
@@ -337,7 +411,73 @@ impl<'t> Panel<'t> {
                 .map(|(id, rect)| control(id, rect))
                 .collect(),
             max_scroll,
+            field,
         }
+    }
+
+    /// Places each row wholly in view between `body_top` and `bottom` when the column has
+    /// scrolled `scroll` pixels, and returns where the text field of the row with the keyboard
+    /// went, if it is in view.
+    fn place_rows(
+        &self,
+        drawn: &mut Drawn,
+        (body_top, bottom): (f32, f32),
+        scroll: f32,
+    ) -> Option<FieldPlace> {
+        let mut field = None;
+        for (index, row) in self.rows.iter().enumerate() {
+            let top = body_top + row.top - scroll;
+            // A row any of which is scrolled out of view isn't drawn.
+            if top + SLACK >= body_top && top + row.laid.height <= bottom + SLACK {
+                let at = Point::new(self.left, top);
+                drawn.place(&row.laid, at);
+                field = field.or_else(|| self.field_place(index, at));
+            }
+        }
+        field
+    }
+
+    /// Places `footer`, which starts at `footer_top`: its buttons at the bottom right, and at
+    /// its left the note that more is below while `more_below`, or else the label.
+    fn place_footer(
+        &mut self,
+        drawn: &mut Drawn,
+        footer: &Footer,
+        footer_top: f32,
+        more_below: bool,
+    ) {
+        let buttons_top = footer_top + footer.height - footer.buttons.height;
+        if more_below {
+            let note = self.note();
+            drawn.place(&note, Point::new(self.left, footer_top));
+        } else if let Some(label) = &footer.label {
+            // Centred on the buttons' row, so its words sit on the same line as theirs, or on
+            // the footer's bottom if it wrapped taller than them.
+            let label_top = if label.height <= footer.buttons.height {
+                buttons_top + (footer.buttons.height - label.height) / 2.0
+            } else {
+                footer_top + footer.height - label.height
+            };
+            drawn.place(label, Point::new(self.left, label_top));
+        }
+        drawn.place(&footer.buttons, Point::new(self.left, buttons_top));
+    }
+
+    /// Where row `index`'s text field is once the row is placed at `at`, if it is the row laid
+    /// out with the keyboard.
+    fn field_place(&self, index: usize, at: Point) -> Option<FieldPlace> {
+        let (row, rect) = self.field?;
+        (row == index).then(|| {
+            let ring = self.lengths.length(LengthToken::FocusWidth);
+            FieldPlace {
+                rect: Rect {
+                    x: rect.x + at.x,
+                    y: rect.y + at.y,
+                    ..rect
+                },
+                offset: Point::new(at.x - ring, at.y - ring),
+            }
+        })
     }
 
     /// Where the scrollable body starts below any pinned header, and whether the header fits
@@ -417,6 +557,13 @@ impl<'t> Panel<'t> {
     /// A heading with `mark`'s badge at its start, separated by `space.medium`, with the
     /// heading text wrapping inside the remaining column width.
     fn heading_with_mark(&mut self, mark: &TrustMark, text: &str) -> Laid {
+        let heading = Widget::styled(text.to_owned(), TextStyle::Heading);
+        self.tree_with_mark(mark, &heading, &[])
+    }
+
+    /// `tree`, whose controls are `ids`, with `mark`'s badge at its start, separated by
+    /// `space.medium`, and laid out in the remaining column width.
+    fn tree_with_mark(&mut self, mark: &TrustMark, tree: &Tree, ids: &[ControlId]) -> Laid {
         let mut badge = self.mark_badge(mark);
         let gap = self.theme.length(LengthToken::MediumSpace);
         let heading_x = badge.width + gap;
@@ -425,18 +572,26 @@ impl<'t> Panel<'t> {
             badge.laid.overflows = true;
             return badge.laid;
         }
-        let heading = self.lay(
-            &Widget::styled(text.to_owned(), TextStyle::Heading),
-            heading_width,
-            &[],
-        );
+        let heading = self.lay(tree, heading_width, ids);
         // `badge` fits whenever `heading_width > 0`, so only the heading can overflow.
         let overflows = heading.overflows || self.text_overflows(&heading.commands, heading_width);
         let mut commands = badge.laid.commands;
         commands.extend(translated(heading.commands, heading_x, badge.text_top));
+        let controls = heading
+            .controls
+            .into_iter()
+            .map(|(id, rect)| {
+                let rect = Rect {
+                    x: rect.x + heading_x,
+                    y: rect.y + badge.text_top,
+                    ..rect
+                };
+                (id, rect)
+            })
+            .collect();
         Laid {
             commands,
-            controls: Vec::new(),
+            controls,
             height: badge.laid.height.max(badge.text_top + heading.height),
             overflows,
         }
@@ -492,6 +647,12 @@ impl<'t> Panel<'t> {
     fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
         let (tree, ids) = button_row(buttons, self.enabled);
         let mut laid = self.lay(&tree, self.width, &ids);
+        let links: Vec<ControlId> = buttons
+            .iter()
+            .filter(|(_, _, kind)| *kind == ButtonKind::Link)
+            .map(|(id, _, _)| *id)
+            .collect();
+        self.underline(&mut laid, &links);
         let width = laid
             .controls
             .iter()
@@ -499,17 +660,27 @@ impl<'t> Panel<'t> {
             .fold(0.0, f32::max);
         let left = (self.width - width).max(0.0);
         laid = shifted(laid, left);
-        let beside = left - self.theme.length(LengthToken::MediumSpace);
-        let note = self.lay(&note_tree(), beside.max(0.0), &[]);
-        let height = if note.height <= laid.height {
+        let beside = (left - self.theme.length(LengthToken::MediumSpace)).max(0.0);
+        let note = self.lay(&note_tree(), beside, &[]);
+        let mut height = if note.height <= laid.height {
             laid.height
         } else {
             let above = self.lay(&note_tree(), self.width, &[]);
             above.height + self.theme.length(LengthToken::SmallSpace) + laid.height
         };
+        // The label gets only the room beside the buttons, so it wraps rather than run under
+        // them, and the footer grows if it wraps taller than they are.
+        let label = self
+            .footer_label
+            .clone()
+            .map(|label| self.lay(&Widget::styled(label, TextStyle::Muted), beside, &[]));
+        if let Some(label) = &label {
+            height = height.max(label.height);
+        }
         Footer {
             height,
             buttons: laid,
+            label,
         }
     }
 
@@ -534,6 +705,7 @@ impl<'t> Panel<'t> {
             commands: drawn.commands,
             controls: Vec::new(),
             max_scroll: 0.0,
+            field: None,
         }
     }
 
@@ -545,7 +717,11 @@ impl<'t> Panel<'t> {
     /// Adds `tree`, whose controls are `ids` in the order of their keys, as the next row.
     fn row_with(&mut self, tree: &Tree, indent: f32, ids: &[ControlId]) {
         let laid = self.lay(tree, (self.width - indent).max(0.0), ids);
-        let laid = shifted(laid, indent);
+        self.push_row(shifted(laid, indent));
+    }
+
+    /// Adds `laid` as the next row.
+    fn push_row(&mut self, laid: Laid) {
         let top = self.next;
         self.next += laid.height;
         self.rows.push(Row { laid, top });
@@ -559,7 +735,7 @@ impl<'t> Panel<'t> {
         let area = Area {
             width: width + 2.0 * ring,
             height: 0.0,
-            focused: false,
+            focused: self.focused,
         };
         let frame = self.ui.view(tree, area, &self.lengths, self.measure);
         let root = frame
@@ -569,10 +745,18 @@ impl<'t> Panel<'t> {
         let height = root.map_or(0.0, |node| node.rect.height);
         let mut controls = Vec::new();
         let mut overflows = false;
+        let mut field = None;
         if let Some(node) = root {
             visit(node, &mut |node| {
                 let right = node.rect.x + node.rect.width - ring;
                 overflows |= right > width + SLACK;
+                if node.role == Role::TextField {
+                    field = Some(Rect {
+                        x: node.rect.x - ring,
+                        y: node.rect.y - ring,
+                        ..node.rect
+                    });
+                }
                 let id = (matches!(node.role, Role::Button | Role::Checkbox)
                     && !node.states.disabled)
                     .then(|| (1..).zip(ids).find(|&(n, _)| key_of(n).0 == node.id))
@@ -586,6 +770,9 @@ impl<'t> Panel<'t> {
                     controls.push((id, rect));
                 }
             });
+        }
+        if self.focused {
+            self.laid_field = field;
         }
         Laid {
             commands: translated(frame.commands, -ring, -ring),
@@ -632,8 +819,10 @@ pub(crate) fn panel_rect(theme: &Theme, size: LogicalSize<u32>) -> Rect {
 struct Footer {
     /// The buttons, laid out at the column's right edge.
     buttons: Laid,
-    /// How tall the footer is, with room for the note.
+    /// How tall the footer is, with room for the note or the label.
     height: f32,
+    /// The label at the footer's left, laid out in the room beside the buttons.
+    label: Option<Laid>,
 }
 
 /// The note that there is more of the column below.
@@ -650,10 +839,19 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
         children.push(Widget::Button(achart_ui::Button {
             key: key_of(n),
             label: label.to_owned().into(),
-            icon: achart_ui::ButtonIcon::None,
+            icon: match kind {
+                ButtonKind::Close => achart_ui::ButtonIcon::Only(achart_ui::Icon::CLOSE),
+                ButtonKind::Primary
+                | ButtonKind::Secondary
+                | ButtonKind::Quiet
+                | ButtonKind::Link => achart_ui::ButtonIcon::None,
+            },
             kind: match kind {
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
+                ButtonKind::Quiet | ButtonKind::Link | ButtonKind::Close => {
+                    achart_ui::ButtonKind::Quiet
+                }
             },
             on_press: enabled.then_some(id),
         }));
@@ -673,7 +871,7 @@ fn row(gap: Gap, children: Vec<Tree>) -> Tree {
 
 /// The key of a row's `n`th control. A row's tree is laid out on its own, so the keys only
 /// tell its own controls apart.
-fn key_of(n: u64) -> Key {
+pub(crate) fn key_of(n: u64) -> Key {
     Key::named("trust").child(n)
 }
 
@@ -829,6 +1027,10 @@ fn control(id: ControlId, rect: Rect) -> HitShape {
         shape: Shape::Rect(rect),
     }
 }
+
+mod decor;
+
+pub(crate) use decor::contains;
 
 #[cfg(test)]
 pub(crate) mod tests;

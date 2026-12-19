@@ -672,6 +672,7 @@ fn lay_out(
         commands,
         controls,
         max_scroll: 0.0,
+        field: None,
     }
 }
 
@@ -784,6 +785,7 @@ fn too_small_screen(
         commands,
         controls: Vec::new(),
         max_scroll: 0.0,
+        field: None,
     }
 }
 

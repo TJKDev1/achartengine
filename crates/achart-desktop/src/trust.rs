@@ -21,7 +21,8 @@ pub use layout::Screen;
 pub(crate) use layout::tests;
 pub(crate) use layout::{fill, outline, panel_rect, translated, visit};
 pub use manager::{
-    BundledRow, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PluginManager, RowState,
+    BundledRow, BundledState, ConfirmLevel, ManagerRequest, ManagerResponse, ManagerRow,
+    ManagerStage, PluginManager, RowState,
 };
 pub use mark::{TrustMark, TrustMarkError};
 pub use prompt::{
