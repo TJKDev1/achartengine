@@ -9,15 +9,17 @@
 //!   upstream of a live broker's gated `LIVE_ORDERS` input, `str` fields of plugins granted `net`
 //!   or `user-hosts`, and added study-set nodes whose plugin holds permissions.
 //! - [`Host::import_share`](crate::Host::import_share) and
-//!   [`Host::import_setup`](crate::Host::import_setup) apply workspace edits in one labeled undo
-//!   group (rolling back atomically on error) and copy theme, preset and defaults files safely
-//!   into [`UserShareFolders`] without modifying source files.
+//!   [`Host::import_setup`](crate::Host::import_setup) apply the preview lines the user kept
+//!   ([`Keep`], [`SetupKeep`]) in one labeled undo group (rolling back atomically on error) and
+//!   copy theme, preset and defaults files safely into [`UserShareFolders`] without modifying
+//!   source files.
 //! - Export helpers write user-selected values while omitting all `local` fields and host-only
 //!   theme tokens.
 
 mod apply;
 mod export;
 mod folder;
+mod keep;
 mod preview;
 
 pub use apply::{ImportOutcome, SetupImportOutcome, ShareImportError};
@@ -27,6 +29,7 @@ pub use folder::{
     PRESETS_FOLDER, ReadSetup, SETUP_MANIFEST, SetupError, SetupWarning, ShareFileError,
     UserShareFolders, read_setup_folder, read_share_file,
 };
+pub use keep::{ImportLine, Keep, LineNeed, SetupKeep};
 pub use preview::{
     IgnoredLocal, ImportPreview, ImportTarget, MigrationNote, PlannedChange, PlannedChart,
     PlannedNode, PlannedToken, PluginIssue, RiskMark, SetupImportPreview, SetupImportTarget,

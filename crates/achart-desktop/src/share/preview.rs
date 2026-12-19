@@ -20,6 +20,7 @@ use crate::Host;
 use crate::host::{LayerTarget, TargetScope, Variant};
 
 use super::folder::{NamedShare, ReadSetup, SetupWarning};
+use super::keep::{ImportLine, LineNeed, line_needs_of, lines_of};
 
 /// Where a [`ShareFile`] is targeted for preview or import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +58,10 @@ pub struct SetupImportTarget {
 /// Preview of one setting value change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlannedChange {
+    /// The preview line the change belongs to: its plugin's values on its layer, or the study
+    /// node it sets. Stored because the `layer` text doesn't say which defaults variant the
+    /// change came from.
+    pub line: ImportLine,
     /// Plugin id whose setting changes.
     pub plugin: String,
     /// Human-readable layer description.
@@ -84,6 +89,16 @@ pub struct PlannedNode {
     pub inputs: BTreeMap<usize, StudyInput>,
 }
 
+impl PlannedNode {
+    /// The preview line that adds this node.
+    #[must_use]
+    pub fn line(&self) -> ImportLine {
+        ImportLine::StudyNode {
+            name: self.name.clone(),
+        }
+    }
+}
+
 /// Preview of one theme token override.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedToken {
@@ -93,6 +108,17 @@ pub struct PlannedToken {
     pub token: String,
     /// Value as written.
     pub value: String,
+}
+
+impl PlannedToken {
+    /// The preview line that sets this token.
+    #[must_use]
+    pub fn line(&self) -> ImportLine {
+        ImportLine::Token {
+            mode: self.mode,
+            token: self.token.clone(),
+        }
+    }
 }
 
 /// Preview of one chart in a layout share file.
@@ -106,6 +132,17 @@ pub struct PlannedChart {
     pub symbol: String,
     /// Timeframe string.
     pub timeframe: String,
+}
+
+impl PlannedChart {
+    /// The preview line that adds this chart.
+    #[must_use]
+    pub fn line(&self) -> ImportLine {
+        ImportLine::LayoutChart {
+            window: self.window.clone(),
+            chart: self.chart.clone(),
+        }
+    }
 }
 
 /// Plugin requirement problem found during preview.
@@ -206,6 +243,13 @@ pub enum RiskMark {
 pub struct ImportPreview {
     /// Share file kind.
     pub kind: ShareKind,
+    /// Every line the user can untick, in file order. This includes the values of a plugin that
+    /// isn't installed, which wait for it (see [`plugin_issues`](Self::plugin_issues)). Pass the
+    /// kept lines to [`Host::import_share`] in a [`Keep`](super::Keep).
+    pub lines: Vec<ImportLine>,
+    /// Lines that need another line. Keeping a line without the line it needs refuses the
+    /// import.
+    pub line_needs: Vec<LineNeed>,
     /// Setting values that will be set and at which layer.
     pub changes: Vec<PlannedChange>,
     /// Study-set nodes that will be added, in topological order.
@@ -230,6 +274,8 @@ impl ImportPreview {
     fn empty(kind: ShareKind) -> Self {
         Self {
             kind,
+            lines: Vec::new(),
+            line_needs: Vec::new(),
             changes: Vec::new(),
             added_nodes: Vec::new(),
             theme_tokens: Vec::new(),
@@ -293,6 +339,8 @@ impl Host {
         extra: Option<&SetupNeeds>,
     ) -> ImportPreview {
         let mut preview = ImportPreview::empty(file.kind());
+        preview.lines = lines_of(file);
+        preview.line_needs = line_needs_of(file);
         let mut waiting = self.check_plugin_needs(file, &mut preview.plugin_issues);
         if let Some(extra) = extra {
             waiting.extend(extra.waiting.iter().cloned());
@@ -550,6 +598,14 @@ pub fn upstream_of_live_brokers(graph: &Graph) -> BTreeMap<NodeId, Vec<NodeId>> 
         .collect()
 }
 
+/// The preview line, plugin and layer label one batch of setting changes belongs to, passed as
+/// one argument to keep `record_changes` within clippy's argument limit.
+struct ChangeBatch<'a> {
+    line: ImportLine,
+    plugin: &'a str,
+    layer: &'a str,
+}
+
 /// Accumulates preview details for one [`ShareFile`] against a [`Host`].
 struct PreviewBuilder<'a> {
     host: &'a Host,
@@ -607,7 +663,15 @@ impl PreviewBuilder<'_> {
         let prev = layer_target
             .as_ref()
             .and_then(|t| self.host.existing_layer_settings(t));
-        self.record_changes(&preset.plugin, &label, prev.as_ref(), &prepared.values);
+        let source = ChangeBatch {
+            line: ImportLine::Settings {
+                plugin: preset.plugin.clone(),
+                variant: None,
+            },
+            plugin: &preset.plugin,
+            layer: &label,
+        };
+        self.record_changes(&source, prev.as_ref(), &prepared.values);
         if let Some(layer_target) = layer_target
             && self.host.schema_of(&preset.plugin).is_ok()
         {
@@ -622,20 +686,10 @@ impl PreviewBuilder<'_> {
                 continue;
             }
             if !entry.values.is_empty() {
-                let layer = LayerTarget {
-                    plugin: plugin.clone(),
-                    scope: TargetScope::Defaults,
-                    variant: Variant::All,
-                };
-                self.collect_default_layer(layer, &entry.values, &mut batch);
+                self.collect_default_layer(plugin, None, &entry.values, &mut batch);
             }
             for (variant, values) in &entry.variants {
-                let layer = LayerTarget {
-                    plugin: plugin.clone(),
-                    scope: TargetScope::Defaults,
-                    variant: to_host_variant(variant),
-                };
-                self.collect_default_layer(layer, values, &mut batch);
+                self.collect_default_layer(plugin, Some(variant), values, &mut batch);
             }
         }
         if matches!(target, ImportTarget::WorkspaceDefaults) && !batch.is_empty() {
@@ -645,17 +699,31 @@ impl PreviewBuilder<'_> {
 
     fn collect_default_layer(
         &mut self,
-        layer: LayerTarget,
+        plugin: &str,
+        variant: Option<&DefaultsVariant>,
         raw_values: &Settings,
         batch: &mut Vec<(LayerTarget, Settings)>,
     ) {
+        let layer = LayerTarget {
+            plugin: plugin.into(),
+            scope: TargetScope::Defaults,
+            variant: variant.map_or(Variant::All, to_host_variant),
+        };
         let label = layer.to_string();
         let prepared = self.prepare(&layer.plugin, &label, raw_values);
         if prepared.values.is_empty() {
             return;
         }
         let prev = self.host.existing_layer_settings(&layer);
-        self.record_changes(&layer.plugin, &label, prev.as_ref(), &prepared.values);
+        let source = ChangeBatch {
+            line: ImportLine::Settings {
+                plugin: plugin.into(),
+                variant: variant.cloned(),
+            },
+            plugin,
+            layer: &label,
+        };
+        self.record_changes(&source, prev.as_ref(), &prepared.values);
         if self.host.schema_of(&layer.plugin).is_ok() {
             batch.push((layer, prepared.values));
         }
@@ -687,7 +755,12 @@ impl PreviewBuilder<'_> {
                 skipped.insert(name.to_owned());
                 continue;
             }
-            self.record_changes(&node.plugin, &label, None, &prepared.values);
+            let source = ChangeBatch {
+                line: ImportLine::StudyNode { name: name.into() },
+                plugin: &node.plugin,
+                layer: &label,
+            };
+            self.record_changes(&source, None, &prepared.values);
             if let Some(grants) = self.host.grants(&node.plugin)
                 && !grants.permissions().is_empty()
             {
@@ -709,11 +782,15 @@ impl PreviewBuilder<'_> {
 
     fn record_changes(
         &mut self,
-        plugin: &str,
-        layer: &str,
+        source: &ChangeBatch<'_>,
         previous: Option<&Settings>,
         values: &Settings,
     ) {
+        let ChangeBatch {
+            ref line,
+            plugin,
+            layer,
+        } = *source;
         let schema = self.host.schema_of(plugin).ok();
         let net_granted = self
             .host
@@ -721,6 +798,7 @@ impl PreviewBuilder<'_> {
             .is_some_and(|grants| has_network_grant(&grants));
         for (field, value) in values.iter() {
             self.preview.changes.push(PlannedChange {
+                line: line.clone(),
                 plugin: plugin.into(),
                 layer: layer.into(),
                 field: field.into(),

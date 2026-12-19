@@ -16,8 +16,8 @@ use achart_host::DropReason;
 use achart_workspace::share::{PluginDefaults, ShareBody, ShareFile, ShareKind, StudyInput};
 
 use super::{
-    ImportTarget, MAX_SETUP_BYTES, MAX_SETUP_FILES, MAX_SHARE_FILE_BYTES, MigrationNote,
-    PluginIssue, RiskMark, SETUP_MANIFEST, SetupError, SetupImportTarget, SetupWarning,
+    ImportTarget, Keep, MAX_SETUP_BYTES, MAX_SETUP_FILES, MAX_SHARE_FILE_BYTES, MigrationNote,
+    PluginIssue, RiskMark, SETUP_MANIFEST, SetupError, SetupImportTarget, SetupKeep, SetupWarning,
     ShareExportError, ShareFileError, ShareImportError, UserShareFolders, export_overlay,
     export_theme, read_setup_folder, read_share_file, upstream_of_live_brokers,
 };
@@ -613,7 +613,9 @@ fn study_set_imports_in_one_labeled_undo_group_and_rolls_back_on_error() {
         chart,
         source: Some(walk),
     };
-    let outcome = host.import_share("dual", &study, &target, None).unwrap();
+    let outcome = host
+        .import_share("dual", &study, &Keep::All, &target, None)
+        .unwrap();
     assert_eq!(outcome.added_nodes.len(), 2);
     assert_eq!(host.graph().descriptions().count(), nodes_before + 2);
     assert_eq!(
@@ -635,7 +637,7 @@ fn study_set_imports_in_one_labeled_undo_group_and_rolls_back_on_error() {
     .unwrap()
     .file;
     let err = host
-        .import_share("bad", &bad_study, &target, None)
+        .import_share("bad", &bad_study, &Keep::All, &target, None)
         .unwrap_err();
     assert!(matches!(err, ShareImportError::Connect { .. }), "{err}");
     assert_eq!(
@@ -720,6 +722,7 @@ fn copying_to_user_folders_leaves_source_untouched() {
         .import_share(
             "alert-fast",
             &parsed,
+            &Keep::All,
             &ImportTarget::FolderOnly,
             Some(&folders),
         )
@@ -858,7 +861,7 @@ fn setup_import_applies_layout_and_defaults_in_one_undo_group_and_copies_files()
     assert_eq!(preview.files.len(), 3);
 
     let outcome = host
-        .import_setup("starter", &read, &target, Some(&folders))
+        .import_setup("starter", &read, &SetupKeep::All, &target, Some(&folders))
         .unwrap();
     assert_eq!(outcome.copied_files.len(), 2, "theme and defaults copied");
     assert_eq!(host.graph().undo_label(), Some("Import setup \"Starter\""));
@@ -893,11 +896,17 @@ fn target_mismatch_and_wrong_plugin_are_refused() {
         variant: Variant::All,
     });
     assert!(matches!(
-        host.import_share("p", &preset, &wrong_layer, None),
+        host.import_share("p", &preset, &Keep::All, &wrong_layer, None),
         Err(ShareImportError::WrongPlugin { .. })
     ));
     assert!(matches!(
-        host.import_share("p", &preset, &ImportTarget::WorkspaceLayout, None),
+        host.import_share(
+            "p",
+            &preset,
+            &Keep::All,
+            &ImportTarget::WorkspaceLayout,
+            None
+        ),
         Err(ShareImportError::TargetMismatch { .. })
     ));
     cleanup(&dir);
@@ -954,8 +963,14 @@ fn defaults_with_schemaless_plugin_still_marks_upstream_of_live_broker() {
         }],
     );
 
-    host.import_share("d", &share, &ImportTarget::WorkspaceDefaults, None)
-        .unwrap();
+    host.import_share(
+        "d",
+        &share,
+        &Keep::All,
+        &ImportTarget::WorkspaceDefaults,
+        None,
+    )
+    .unwrap();
     let resolved = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
     assert_eq!(resolved.settings.get("period"), Some(&Setting::Int(7)));
     cleanup(&dir);
@@ -1085,8 +1100,14 @@ fn layer_import_merges_existing_fields_skips_empty_and_preserves_newer_layers() 
     let preview = host.preview_share(&partial, &ImportTarget::Layer(sma_layer.clone()));
     assert_eq!(preview.changes[0].previous, Some(Setting::Int(14)));
     assert_eq!(preview.changes[0].next, Setting::Int(7));
-    host.import_share("p", &partial, &ImportTarget::Layer(sma_layer.clone()), None)
-        .unwrap();
+    host.import_share(
+        "p",
+        &partial,
+        &Keep::All,
+        &ImportTarget::Layer(sma_layer.clone()),
+        None,
+    )
+    .unwrap();
     let after = host.settings_layer(&sma_layer).unwrap().unwrap();
     let achart_host::LayerValues::Applied(values) = after else {
         panic!("expected applied layer");
@@ -1118,6 +1139,7 @@ fn empty_local_only_import_preserves_existing_and_newer_layers() {
     host.import_share(
         "l",
         &local_only,
+        &Keep::All,
         &ImportTarget::Layer(alert_layer.clone()),
         None,
     )
@@ -1137,7 +1159,13 @@ fn empty_local_only_import_preserves_existing_and_newer_layers() {
     .unwrap()
     .file;
     let err = host
-        .import_share("p", &partial, &ImportTarget::Layer(sma_layer.clone()), None)
+        .import_share(
+            "p",
+            &partial,
+            &Keep::All,
+            &ImportTarget::Layer(sma_layer.clone()),
+            None,
+        )
         .unwrap_err();
     assert!(matches!(
         err,
@@ -1161,12 +1189,9 @@ fn import_validates_before_copying_and_graph_error_leaves_folders_untouched() {
     let sma_id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
     let folders = UserShareFolders::beside(&dir.join("user/preferences.toml"));
     let preset = parse_share("about.kind = \"preset\"\n[settings.\"achart.sma\"]\nperiod = 5\n");
-    let bad_target = host.import_share(
-        "fast",
-        &preset,
-        &ImportTarget::WorkspaceLayout,
-        Some(&folders),
-    );
+    let mut import =
+        |name, target| host.import_share(name, &preset, &Keep::All, target, Some(&folders));
+    let bad_target = import("fast", &ImportTarget::WorkspaceLayout);
     assert!(matches!(
         bad_target,
         Err(ShareImportError::TargetMismatch { .. })
@@ -1175,18 +1200,15 @@ fn import_validates_before_copying_and_graph_error_leaves_folders_untouched() {
 
     let layer = workspace_layer(&sma_id);
     set_newer_workspace_layer(&mut host, &layer);
-    let bad_name = host.import_share(
-        "../bad",
-        &preset,
-        &ImportTarget::Layer(layer.clone()),
-        Some(&folders),
-    );
+    let layer_target = ImportTarget::Layer(layer);
+    let mut import =
+        |name, target| host.import_share(name, &preset, &Keep::All, target, Some(&folders));
+    let bad_name = import("../bad", &layer_target);
     assert!(matches!(
         bad_name,
         Err(ShareImportError::Copy(ShareFileError::InvalidName(_)))
     ));
-    let unwritable =
-        host.import_share("fast", &preset, &ImportTarget::Layer(layer), Some(&folders));
+    let unwritable = import("fast", &layer_target);
     assert!(matches!(unwritable, Err(ShareImportError::Stack(_))));
     assert!(!folders.presets.exists());
 
@@ -1210,7 +1232,7 @@ fn import_validates_before_copying_and_graph_error_leaves_folders_untouched() {
         apply_layout: true,
         study_chart: None,
     };
-    let setup_err = host.import_setup("bad", &read, &target, Some(&folders));
+    let setup_err = host.import_setup("bad", &read, &SetupKeep::All, &target, Some(&folders));
     assert!(matches!(
         setup_err,
         Err(ShareImportError::Copy(ShareFileError::InvalidName(_)))
@@ -1456,7 +1478,7 @@ fn preview_setup_checks_manifest_needs_and_study_set_propagates_skipped_nodes() 
         source: None,
     };
     let outcome = host
-        .import_share("chain", &read.study_sets[0].file, &target, None)
+        .import_share("chain", &read.study_sets[0].file, &Keep::All, &target, None)
         .unwrap();
     assert_eq!(outcome.skipped_nodes, vec!["src", "down"]);
     assert_eq!(outcome.waiting_plugins.len(), 1);
@@ -1556,7 +1578,7 @@ fn preview_theme_layout_version_and_waiting_preset_cases() {
     let mp = parse_share("about.kind = \"preset\"\n[settings.\"unloaded.plugin\"]\nx = 1\n");
     let mp_target = ImportTarget::Layer(workspace_layer("unloaded.plugin"));
     assert_eq!(
-        host.import_share("mp", &mp, &mp_target, None)
+        host.import_share("mp", &mp, &Keep::All, &mp_target, None)
             .unwrap()
             .waiting_plugins
             .len(),
@@ -1576,7 +1598,7 @@ fn preview_theme_layout_version_and_waiting_preset_cases() {
         source: None,
     };
     assert!(
-        host.import_share("es", &empty_study, &st_target, Some(&folders))
+        host.import_share("es", &empty_study, &Keep::All, &st_target, Some(&folders))
             .unwrap()
             .copied_to
             .is_none()
@@ -1695,7 +1717,9 @@ fn setup_manifest_needs_hold_child_defaults_presets_and_study_sets_waiting() {
     assert_eq!(by_path["fast.toml"].plugin_issues.len(), 1);
     assert!(by_path["ma.toml"].added_nodes.is_empty());
 
-    let outcome = host.import_setup("gated", &read, &target, None).unwrap();
+    let outcome = host
+        .import_setup("gated", &read, &SetupKeep::All, &target, None)
+        .unwrap();
     assert_eq!(host.graph().descriptions().count(), nodes_before);
     let resolved = host.resolve_settings(crate::Subject::Node(sma)).unwrap();
     assert_eq!(resolved.settings.get("period"), Some(&Setting::Int(20)));
@@ -1706,6 +1730,7 @@ fn setup_manifest_needs_hold_child_defaults_presets_and_study_sets_waiting() {
         .import_setup(
             "copy-only",
             &read,
+            &SetupKeep::All,
             &SetupImportTarget::default(),
             Some(&folders),
         )
@@ -1800,3 +1825,5 @@ fn share_import_and_export_errors_format_and_expose_sources() {
     }
     cleanup(&dir);
 }
+
+mod keep;
