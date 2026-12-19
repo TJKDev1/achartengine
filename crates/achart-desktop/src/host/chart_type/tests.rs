@@ -282,3 +282,54 @@ fn a_chart_with_no_price_series_has_no_type() {
     ));
     assert_eq!(host.command_state(None, &command(LINE)), None, "no mark");
 }
+
+#[test]
+fn the_price_series_skips_a_series_that_isnt_a_chart_type_and_other_charts() {
+    let (mut host, chart, id) = charted("chart-type-price-series");
+    let input = host.graph().series(id).unwrap().inputs.clone();
+    let mut volume = placed(VOLUME, input[0], chart);
+    volume.settings = Settings::new().with("column", "close").encode().unwrap();
+    let volume = host.graph_mut().add_series(volume).unwrap();
+    host.graph_mut().move_series(volume, 0).unwrap();
+    assert_eq!(
+        host.price_series(chart).map(|(found, _)| found),
+        Some(id),
+        "volume under the line isn't the chart's price series"
+    );
+    assert!(
+        host.price_series(ChartId(99)).is_none(),
+        "a chart the line isn't on has none"
+    );
+}
+
+#[test]
+fn errors_say_what_was_refused() {
+    let messages = [
+        (
+            ChartTypeError::NoSuchChart(ChartId(9)),
+            "there is no chart 9",
+        ),
+        (
+            ChartTypeError::NoPriceSeries(ChartId(9)),
+            "no series draws the prices of chart 9",
+        ),
+        (
+            ChartTypeError::UnknownKind("k".into()),
+            "no series of kind `k` is loaded",
+        ),
+        (
+            ChartTypeError::NotAChartType("k".into()),
+            "`k` doesn't draw a chart's prices",
+        ),
+        (
+            ChartTypeError::Unfit {
+                kind: "k".into(),
+                series: SeriesId(3),
+            },
+            "`k` can't read what series 3 is bound to",
+        ),
+    ];
+    for (error, message) in messages {
+        assert_eq!(error.to_string(), message, "{error:?}");
+    }
+}
