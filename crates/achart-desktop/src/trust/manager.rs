@@ -3,7 +3,7 @@
 
 use achart_draw::Point;
 use achart_draw::input::{
-    Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, TextEvent,
+    Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, PointerEvent, TextEvent,
 };
 use achart_draw::text::Measure;
 use achart_draw::theme::{Lengths, Theme};
@@ -15,7 +15,7 @@ use achart_view::ControlId;
 use bundled::{CANCEL, CONFIRM, Confirming, FieldMessage, INSTALL, RESTORE_DEFAULTS, UNDO};
 
 use super::describe::{PermissionText, describe};
-use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
+use super::layout::{ButtonKind, Panel, Screen, Tone, contains, scroll_by};
 use super::mark::TrustMark;
 use crate::LogicalSize;
 use crate::install::Listed;
@@ -81,7 +81,7 @@ pub struct BundledRow {
     /// How much the workspace uses it, in a few words such as "4 charts", or empty.
     pub usage: String,
     /// What removing it does, one or two short lines such as "Bars leave all 4 charts". A
-    /// one-line confirmation shows the first.
+    /// confirmation in the row shows the first.
     pub effects: Vec<String>,
     /// How the manager confirms its removal.
     pub confirm: ConfirmLevel,
@@ -101,7 +101,7 @@ pub enum BundledState {
 pub enum ConfirmLevel {
     /// Remove at once, with Undo after.
     None,
-    /// Turn the row into a one-line confirmation: the first effect line, Cancel and Remove.
+    /// Turn the row into a confirmation: the first effect line, Cancel and Remove.
     Ask,
     /// Show every effect line and a field, and take Remove only once the user typed the
     /// plugin's name exactly.
@@ -154,8 +154,13 @@ pub enum ManagerStage {
     },
 }
 
-/// The theme, size and measurer of the window the manager is drawn in.
-type Window<'a> = (&'a Theme, LogicalSize<u32>, &'a dyn Measure);
+/// The window the manager is drawn in: its theme, its size and what measures its text.
+#[derive(Clone, Copy)]
+struct ManagerWindow<'a> {
+    theme: &'a Theme,
+    size: LogicalSize<u32>,
+    measure: &'a dyn Measure,
+}
 
 /// What the user asked the manager for, which the app carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -318,6 +323,16 @@ impl PluginManager {
         size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> ManagerResponse {
+        let window = ManagerWindow {
+            theme,
+            size,
+            measure,
+        };
+        if let Input::Pointer(event) = input
+            && let Some(response) = self.field_pointer(event, window)
+        {
+            return response;
+        }
         match input {
             Input::Pointer(event) => match event.action {
                 PointerAction::Pressed(Button::Primary) => {
@@ -342,14 +357,19 @@ impl PluginManager {
                     request: None,
                 }
             }
-            Input::Key(event) => self.key(event, input, (theme, size, measure)),
+            Input::Key(event) => self.key(event, input, window),
             Input::Touch(_) => ManagerResponse::default(),
         }
     }
 
     /// What key `event`, the whole of `input`, does: Escape goes back from a confirmation, Enter
-    /// confirms a one-line one, and a typed confirmation's field takes the rest.
-    fn key(&mut self, event: &KeyEvent, input: &Input, window: Window<'_>) -> ManagerResponse {
+    /// confirms one in the row, and a typed confirmation's field takes the rest.
+    fn key(
+        &mut self,
+        event: &KeyEvent,
+        input: &Input,
+        window: ManagerWindow<'_>,
+    ) -> ManagerResponse {
         let pressed = |named| event.key == Key::Named(named) && event.state == KeyState::Pressed;
         let redrawn = ManagerResponse {
             redraw: true,
@@ -379,7 +399,7 @@ impl PluginManager {
         }
         match level {
             ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
-                ui.input(tree, input, lengths, window.2)
+                ui.input(tree, input, lengths, window.measure)
             }),
             ConfirmLevel::Ask if pressed(NamedKey::Enter) => {
                 self.confirming = None;
@@ -406,16 +426,49 @@ impl PluginManager {
         size: LogicalSize<u32>,
         measure: &dyn Measure,
     ) -> ManagerResponse {
-        self.field_input((theme, size, measure), |ui, tree, lengths| {
+        let window = ManagerWindow {
+            theme,
+            size,
+            measure,
+        };
+        self.field_input(window, |ui, tree, lengths| {
             ui.text(tree, event, lengths, measure)
         })
+    }
+
+    /// Hands pointer `event` to the open typed confirmation's field when it lands on the field,
+    /// so a click there gives the field the keyboard and puts its caret under the pointer.
+    /// Returns `None` for an event that goes on to the rest of the manager.
+    fn field_pointer(
+        &mut self,
+        event: &PointerEvent,
+        window: ManagerWindow<'_>,
+    ) -> Option<ManagerResponse> {
+        let (_, ConfirmLevel::TypeName) = self.confirming_row()? else {
+            return None;
+        };
+        let place = self.draw(window.theme, window.size, window.measure).field?;
+        if !contains(place.rect, event.point) {
+            return None;
+        }
+        let moved = Input::Pointer(PointerEvent {
+            action: event.action,
+            point: Point::new(
+                event.point.x - place.offset.x,
+                event.point.y - place.offset.y,
+            ),
+            modifiers: event.modifiers,
+        });
+        Some(self.field_input(window, |ui, tree, lengths| {
+            ui.input(tree, &moved, lengths, window.measure)
+        }))
     }
 
     /// Feeds the open typed confirmation's field one event through `dispatch`, and acts on what
     /// it sent: an edit, Enter, which removes once the name matches, or Cancel.
     fn field_input(
         &mut self,
-        window: Window<'_>,
+        window: ManagerWindow<'_>,
         dispatch: impl FnOnce(
             &mut Ui,
             &Widget<'static, FieldMessage>,
@@ -489,7 +542,7 @@ impl PluginManager {
             "Plugins",
             &[
                 (INSTALL, "Install…", ButtonKind::Quiet),
-                (CLOSE, "×", ButtonKind::Quiet),
+                (CLOSE, "Close", ButtonKind::Close),
             ],
         );
         if !self.bundled.is_empty() {

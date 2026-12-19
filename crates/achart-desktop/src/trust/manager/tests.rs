@@ -234,7 +234,7 @@ fn a_manager_with_no_plugins_says_so() {
     let shown = texts(&drawn);
     assert_eq!(
         shown,
-        ["Plugins", "Install…", "×", "No plugins are installed."],
+        ["Plugins", "Install…", "No plugins are installed."],
         "the screen"
     );
 }
@@ -267,7 +267,6 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
         [
             "Plugins",
             "Install…",
-            "×",
             "Built in",
             "candles",
             "Series",
@@ -304,7 +303,6 @@ fn installed_group_says_none_when_only_bundled() {
         [
             "Plugins",
             "Install…",
-            "×",
             "Built in",
             "candles",
             "Series",

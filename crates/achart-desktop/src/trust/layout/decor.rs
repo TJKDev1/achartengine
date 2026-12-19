@@ -16,7 +16,7 @@ use super::{Laid, Panel, Tree, button_row, row, translated};
 /// letters' feet and above most descenders.
 const UNDERLINE_DROP: f32 = 0.15;
 
-/// A group of rows drawn on a fill.
+/// A group of rows drawn on a fill across the panel, with a bar at its left edge.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Band {
     /// The first row of the group, by index.
@@ -25,21 +25,16 @@ pub(super) struct Band {
     pub(super) last: usize,
     /// What fills the band, or `None` for the bar alone.
     pub(super) fill: Option<ColorToken>,
-    /// How wide it is, and whether it has a bar.
-    pub(super) shape: BandShape,
+    /// The bar's colour.
+    pub(super) accent: ColorToken,
 }
 
-/// The shape of a [`Band`].
-#[derive(Clone, Copy, Debug)]
-pub(super) enum BandShape {
-    /// Across the panel inside its border, with a bar in `accent` at its left edge, as a row
-    /// being confirmed is.
-    Across {
-        /// The bar's colour.
-        accent: ColorToken,
-    },
-    /// As wide as the rows' content, with no bar, as a toast is.
-    Hugging,
+/// A toast laid out at the column's left edge, which the panel pins above its footer, and what
+/// fills it.
+#[derive(Debug)]
+pub(super) struct Toast {
+    pub(super) laid: Laid,
+    pub(super) fill: ColorToken,
 }
 
 impl Panel<'_> {
@@ -52,16 +47,6 @@ impl Panel<'_> {
     /// [`finish`](Self::finish) draws behind them: `fill`, if any, across the panel, with a bar
     /// in `accent` at its left edge.
     pub(crate) fn band(&mut self, start: usize, fill: Option<ColorToken>, accent: ColorToken) {
-        self.push_band(start, fill, BandShape::Across { accent });
-    }
-
-    /// Marks the rows added since the column had `start` of them as a toast: `fill` behind them,
-    /// as wide as their content.
-    pub(crate) fn toast_band(&mut self, start: usize, fill: ColorToken) {
-        self.push_band(start, Some(fill), BandShape::Hugging);
-    }
-
-    fn push_band(&mut self, start: usize, fill: Option<ColorToken>, shape: BandShape) {
         let Some(last) = self.rows.len().checked_sub(1) else {
             return;
         };
@@ -70,9 +55,44 @@ impl Panel<'_> {
                 first: start,
                 last,
                 fill,
-                shape,
+                accent,
             });
         }
+    }
+
+    /// Pins `tree`, whose controls are `ids`, above the footer as a toast, outside the column
+    /// that scrolls: its words in `ink`, `strong` among them in bold, on `fill` as wide as they
+    /// are.
+    pub(crate) fn toast(
+        &mut self,
+        tree: &Tree,
+        ids: &[ControlId],
+        (fill, ink): (ColorToken, ColorToken),
+        strong_word: &str,
+    ) {
+        let mut laid = self.lay(tree, self.width, ids);
+        strong(&mut laid, strong_word);
+        for command in &mut laid.commands {
+            if let Command::Text { color, .. } = command {
+                *color = Paint::Token(ink);
+            }
+        }
+        self.toast = Some(Toast { laid, fill });
+    }
+
+    /// The toast's fill, as wide as its content and a margin around it, for a toast placed
+    /// with its top left corner at `at`.
+    pub(super) fn toast_fill(&self, toast: &Toast, at: Point) -> Command {
+        let margin = self.padding / 2.0;
+        let pad = self.theme.length(LengthToken::SmallSpace) / 2.0;
+        let width = self.content_right(&toast.laid) + 2.0 * margin;
+        fill_rect(
+            toast.fill,
+            at.x - margin,
+            at.y - pad,
+            width,
+            toast.laid.height + 2.0 * pad,
+        )
     }
 
     /// Outlines the words `tags` as tags where they end the row's text, before its buttons.
@@ -170,18 +190,6 @@ impl Panel<'_> {
         };
         button.x -= label.x - start.x;
         label.x = start.x;
-    }
-
-    /// Draws every word of the row in `ink`, as on a toast's inverted fill.
-    pub(crate) fn ink_texts(&mut self, ink: ColorToken) {
-        let Some(row) = self.rows.last_mut() else {
-            return;
-        };
-        for command in &mut row.laid.commands {
-            if let Command::Text { color, .. } = command {
-                *color = Paint::Token(ink);
-            }
-        }
     }
 
     /// Fills button `id` of the row with `fill` and draws its label over it in `ink`, for a
@@ -300,52 +308,56 @@ impl Panel<'_> {
     }
 
     /// The bands' fills and bars for rows that start `body_top` below the panel's top, scrolled
-    /// by `scroll`. A band is drawn only when every row of it is in view between `body_top`
-    /// and `bottom`, as the rows themselves are.
+    /// by `scroll`, clipped to the column between `body_top` and `bottom`, so a band whose rows
+    /// are scrolled partly out of view shows the part in view. A band wholly out of view draws
+    /// nothing.
     pub(super) fn band_commands(&self, body_top: f32, bottom: f32, scroll: f32) -> Vec<Command> {
         let pad = self.theme.length(LengthToken::SmallSpace) / 2.0;
+        let bar = self.theme.length(LengthToken::SelectedRowMarkWidth);
+        let border = self.theme.length(LengthToken::ThinLineWidth);
+        let (left, right) = (
+            self.frame.x + border,
+            self.frame.x + self.frame.width - border,
+        );
+        let column = Rect {
+            x: left,
+            y: body_top,
+            width: right - left,
+            height: (bottom - body_top).max(0.0),
+        };
         let mut commands = Vec::new();
         for band in &self.bands {
             let (Some(first), Some(last)) = (self.rows.get(band.first), self.rows.get(band.last))
             else {
                 continue;
             };
-            let rows_top = body_top + first.top - scroll;
-            let rows_end = body_top + last.top + last.laid.height - scroll;
-            if rows_top + super::SLACK < body_top || rows_end > bottom + super::SLACK {
+            let top = body_top + first.top - scroll - pad;
+            let end = body_top + last.top + last.laid.height - scroll + pad;
+            if end <= body_top || top >= bottom {
                 continue;
             }
-            let (left, right) = self.band_span(band);
-            let (top, height) = (rows_top - pad, rows_end - rows_top + 2.0 * pad);
+            let mut drawn = Vec::new();
             if let Some(fill) = band.fill {
-                commands.push(fill_rect(fill, left, top, right - left, height));
+                drawn.push(fill_rect(fill, left, top, right - left, end - top));
             }
-            if let BandShape::Across { accent } = band.shape {
-                let bar = self.theme.length(LengthToken::SelectedRowMarkWidth);
-                commands.push(fill_rect(accent, left, top, bar, height));
-            }
+            drawn.push(fill_rect(band.accent, left, top, bar, end - top));
+            commands.push(Command::Clip {
+                offset: Point::new(0.0, 0.0),
+                rect: column,
+                commands: drawn,
+            });
         }
         commands
     }
 
-    /// Where `band` starts and ends across the panel: inside the panel's border, or around its
-    /// rows' content.
-    fn band_span(&self, band: &Band) -> (f32, f32) {
-        match band.shape {
-            BandShape::Across { .. } => {
-                let border = self.theme.length(LengthToken::ThinLineWidth);
-                (
-                    self.frame.x + border,
-                    self.frame.x + self.frame.width - border,
-                )
-            }
-            BandShape::Hugging => {
-                let content = (band.first..=band.last)
-                    .filter_map(|index| self.rows.get(index))
-                    .map(|row| self.content_right(&row.laid))
-                    .fold(0.0, f32::max);
-                let margin = self.padding / 2.0;
-                (self.left - margin, self.left + content + margin)
+    /// Draws every word of the row in `weight.strong`, however it wrapped.
+    pub(crate) fn strong_row(&mut self) {
+        let Some(row) = self.rows.last_mut() else {
+            return;
+        };
+        for command in &mut row.laid.commands {
+            if let Command::Text { weight, .. } = command {
+                *weight = Weight::Token(WeightToken::Strong);
             }
         }
     }
@@ -416,7 +428,7 @@ fn text_run(command: &Command) -> Option<(Point, Run<'_>)> {
 }
 
 /// Whether `point` lies in `rect`, edges included.
-fn contains(rect: Rect, point: Point) -> bool {
+pub(crate) fn contains(rect: Rect, point: Point) -> bool {
     point.x >= rect.x
         && point.x <= rect.x + rect.width
         && point.y >= rect.y

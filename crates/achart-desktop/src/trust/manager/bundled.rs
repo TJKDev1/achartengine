@@ -3,7 +3,7 @@
 //!
 //! A row the app gives [`ConfirmLevel::None`] asks the app to remove the plugin at once, and the
 //! manager shows a "Removed X" toast with Undo. [`ConfirmLevel::Ask`] turns the row into a
-//! one-line confirmation with the first effect line. [`ConfirmLevel::TypeName`] opens a warning
+//! confirmation with the first effect line. [`ConfirmLevel::TypeName`] opens a warning
 //! under the row with every effect line and a text field: Remove takes a click only once the
 //! field holds the plugin's name exactly.
 
@@ -16,7 +16,7 @@ use achart_ui::{
 use achart_view::ControlId;
 
 use super::super::layout::{Panel, Tree, key_of};
-use super::{BundledRow, BundledState, ConfirmLevel, Window};
+use super::{BundledRow, BundledState, ConfirmLevel};
 
 pub(super) const RESTORE_DEFAULTS: ControlId = ControlId(3);
 pub(super) const UNDO: ControlId = ControlId(4);
@@ -156,8 +156,8 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
     draw_toast(panel, rows, shown.toast);
 }
 
-/// Draws the "Removed X · Undo" toast for `toast`, the plugin removed last, once the app has
-/// removed it, so a refused removal shows none.
+/// Pins the "Removed X · Undo" toast for `toast`, the plugin removed last, above the footer once
+/// the app has removed it, so a refused removal shows none.
 fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
     let toasted = toast.and_then(|id| {
         rows.iter()
@@ -166,16 +166,16 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
     let Some(row) = toasted else {
         return;
     };
-    panel.gap();
-    let start = panel.row_count();
     let tree = line(vec![
         Widget::text(format!("Removed {}", row.name)),
         button(1, UNDO, "Undo", ButtonKind::Quiet),
     ]);
-    panel.custom_row(&tree, &[UNDO]);
-    panel.strong_text("Undo");
-    panel.ink_texts(ColorToken::Background);
-    panel.toast_band(start, ColorToken::Text);
+    panel.toast(
+        &tree,
+        &[UNDO],
+        (ColorToken::Text, ColorToken::Background),
+        "Undo",
+    );
 }
 
 /// Draws the rows added since the column had `start` of them as the row being confirmed.
@@ -199,11 +199,11 @@ pub(super) fn section(panel: &mut Panel<'_>, title: &str, count: Option<usize>) 
 pub(super) fn field_input(
     confirming: &mut Confirming,
     row: &BundledRow,
-    (theme, size, measure): Window<'_>,
+    window: super::ManagerWindow<'_>,
     dispatch: impl FnOnce(&mut Ui, &Widget<'static, FieldMessage>, &Lengths) -> Response<FieldMessage>,
 ) -> Response<FieldMessage> {
-    let panel = Panel::new(theme, measure, size, 0.0, None);
-    let lengths = Lengths::from_theme(theme);
+    let panel = Panel::new(window.theme, window.measure, window.size, 0.0, None);
+    let lengths = Lengths::from_theme(window.theme);
     let messages = FieldMessages {
         edit: Box::new(FieldMessage::Edit),
         submit: FieldMessage::Submit,
@@ -212,7 +212,7 @@ pub(super) fn field_input(
     let tree = typed_tree(row, &confirming.typed, messages);
     let _frame = confirming
         .field
-        .view(&tree, panel.focused_row_area(), &lengths, measure);
+        .view(&tree, panel.focused_row_area(), &lengths, window.measure);
     dispatch(&mut confirming.field, &tree, &lengths)
 }
 
@@ -273,7 +273,7 @@ fn tags(row: &BundledRow) -> Vec<Tree> {
     tags
 }
 
-/// A row asking in one line: its name, its first effect line, Cancel and Remove.
+/// A row asking for confirmation: its name, its first effect line, Cancel and Remove.
 fn ask_tree(row: &BundledRow) -> (Tree, Vec<ControlId>) {
     let mut children = vec![
         Widget::text(row.name.clone()),
@@ -294,7 +294,7 @@ fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) 
     let start = panel.row_count();
     let question = format!("Remove {}?", row.name);
     panel.text(&question, super::Tone::Normal);
-    panel.strong_text(&question);
+    panel.strong_row();
     for effect in &row.effects {
         panel.bullet(effect, ColorToken::Danger);
     }

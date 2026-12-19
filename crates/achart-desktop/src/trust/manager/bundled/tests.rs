@@ -423,9 +423,8 @@ fn shown_of_one(row: BundledRow) -> Vec<String> {
 fn the_row_being_confirmed_is_highlighted() {
     let fills = |manager: &PluginManager| -> usize {
         let screen = manager.draw(&Theme::default(), window(), measure());
-        screen
-            .commands
-            .iter()
+        achart_chart::testing::leaves(&screen.commands)
+            .into_iter()
             .filter(|command| {
                 matches!(
                     command,
@@ -441,4 +440,39 @@ fn the_row_being_confirmed_is_highlighted() {
     assert_eq!(fills(&manager), 0, "no row is highlighted at first");
     let _opened = click(&mut manager, row_control(0));
     assert_eq!(fills(&manager), 1, "the asking row is");
+}
+
+#[test]
+fn a_click_on_the_typed_field_gives_it_the_keyboard_again() {
+    let mut manager = manager(candles(ConfirmLevel::TypeName));
+    let _opened = click(&mut manager, row_control(0));
+    let _typed = type_text(&mut manager, "C");
+    let _tab = key(&mut manager, NamedKey::Tab);
+    let _ignored = type_text(&mut manager, "x");
+    assert!(
+        shown(&manager).iter().any(|s| s == "C"),
+        "after Tab the field takes no text: {:?}",
+        shown(&manager)
+    );
+    let theme = Theme::default();
+    let screen = manager.draw(&theme, window(), measure());
+    let field = screen.field.expect("the field is in view").rect;
+    let point = achart_draw::Point::new(field.x + field.width - 2.0, field.y + field.height / 2.0);
+    for action in [
+        achart_draw::input::PointerAction::Pressed(achart_draw::input::Button::Primary),
+        achart_draw::input::PointerAction::Released(achart_draw::input::Button::Primary),
+    ] {
+        let event = achart_chart::testing::pointer(action, point.x, point.y);
+        let response = manager.input(&event, &theme, window(), measure());
+        assert_eq!(
+            response.request, None,
+            "a click on the field asks for nothing"
+        );
+    }
+    let _typed = type_text(&mut manager, "a");
+    assert!(
+        shown(&manager).iter().any(|s| s == "Ca"),
+        "the click put the caret at the end and the field takes text again: {:?}",
+        shown(&manager)
+    );
 }

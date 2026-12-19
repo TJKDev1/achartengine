@@ -60,9 +60,9 @@ const ON_STEPS_TO_1: [ColorToken; 6] = [
 ];
 
 /// Colours on a fill of their own, on steps 0 to 3: the text of selected controls, the text on
-/// the accent, and a handle's fill, which needs 3 to 1 against the outline that marks the handle
+/// the accent and on a danger fill, and a handle's fill, which needs 3 to 1 against the outline that marks the handle
 /// against the chart.
-const ON_FILLS: [(ColorToken, ColorToken, f64); 7] = [
+const ON_FILLS: [(ColorToken, ColorToken, f64); 8] = [
     (ColorToken::SelectedRowText, ColorToken::SelectedRow, 4.5),
     (ColorToken::SelectedRowUp, ColorToken::SelectedRow, 4.5),
     (ColorToken::SelectedRowDown, ColorToken::SelectedRow, 4.5),
@@ -73,6 +73,8 @@ const ON_FILLS: [(ColorToken, ColorToken, f64); 7] = [
     ),
     (ColorToken::OnAccent, ColorToken::Accent, 4.5),
     (ColorToken::OnAccent, ColorToken::AccentHover, 4.5),
+    // The label of a button filled with the danger colour, such as the plugin manager's Remove.
+    (ColorToken::OnAccent, ColorToken::Danger, 4.5),
     (ColorToken::HandleFill, ColorToken::HandleOutline, 3.0),
 ];
 

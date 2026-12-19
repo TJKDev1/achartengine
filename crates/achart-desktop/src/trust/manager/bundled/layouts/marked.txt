@@ -4,8 +4,9 @@ fill Color(Color { r: 56, g: 130, b: 246, a: 255 }) [54.00 28.00 20.00 20.00]
 outline Border [54.00 28.00 20.00 20.00]
 text "▲" (60.50 41.50) Color(Color { r: 19, g: 23, b: 34, a: 255 }) Token(Strong)
 text "Plugins" (84.00 48.00) Text Token(Strong)
-text "Install…" (572.00 48.00) Text Token(Text)
-text "×" (650.00 48.00) Text Token(Text)
+text "Install…" (570.00 48.00) Text Token(Text)
+polyline TextMuted (648.50 41.50) (655.50 48.50)
+polyline TextMuted (655.50 41.50) (648.50 48.50)
 text "Built in" (54.00 74.00) Text Token(Strong)
 text "Candles" (54.00 104.00) Text Token(Text)
 text "Series · 4 charts" (126.00 104.00) TextMuted Token(Text)
@@ -28,8 +29,8 @@ text "0" (660.00 210.00) TextMuted Token(Text)
 text "3 built in" (54.00 481.00) TextMuted Token(Text)
 text "Restore defaults" (560.00 481.00) Text Token(Text)
 line Text (560.00 482.80)-(656.00 482.80)
-control 8 [562.00 31.00 68.00 28.00]
-control 2 [640.00 31.00 26.00 28.00]
+control 8 [560.00 31.00 68.00 28.00]
+control 2 [638.00 31.00 28.00 28.00]
 control 8589934592 [44.00 87.00 62.00 28.00]
 control 4294967296 [610.00 87.00 56.00 28.00]
 control 8589934593 [44.00 125.00 56.00 28.00]

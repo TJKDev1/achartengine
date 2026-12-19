@@ -4,6 +4,9 @@
 //! The theme's lengths and the window are picked so that sums, differences, products and
 //! quotients of them differ (no 2 px ring beside a 2 px pad), and the panel sits away from the
 //! window's corner, so a wrong operator in the layout moves something in the table.
+//!
+//! After a deliberate change to the layout, write the tables again with
+//! `cargo test -p achart-desktop write_layouts -- --ignored` and read the diff.
 
 use std::fmt::Write as _;
 
@@ -167,11 +170,19 @@ fn states() -> Vec<(&'static str, PluginManager)> {
     ]
 }
 
-/// `screen` as a table: one line per rectangle, line, word and control, in drawing order, with
-/// positions in pixels to two decimals.
+/// `screen` as a table: one line per rectangle, line, word and control, in drawing order, and
+/// where its text field is, with positions in pixels to two decimals.
 fn table(screen: &Screen) -> String {
     let mut out = String::new();
     write_commands(&mut out, &screen.commands, 0);
+    if let Some(field) = screen.field {
+        let _written = writeln!(
+            out,
+            "field {} less {}",
+            rect_text(field.rect),
+            point_text(field.offset)
+        );
+    }
     for shape in &screen.controls {
         if let (Target::Control(ControlId(id)), Shape::Rect(rect)) = (shape.target, shape.shape) {
             let _written = writeln!(out, "control {id} {}", rect_text(rect));
@@ -279,16 +290,45 @@ fn expected(state: &str) -> &'static str {
     }
 }
 
+/// How to write the tables again after a deliberate change to the layout.
+const REGENERATE: &str = "cargo test -p achart-desktop write_layouts -- --ignored";
+
 #[test]
 fn each_state_draws_exactly_its_checked_in_layout() {
-    for (state, manager) in states() {
-        let actual = table(&draw(&manager));
-        assert_eq!(
-            actual,
-            expected(state),
-            "layout {state} (layouts/{state}.txt)"
-        );
+    let failures: Vec<String> = states()
+        .into_iter()
+        .filter_map(|(state, manager)| first_difference(state, &table(&draw(&manager))))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{}\nIf the change is deliberate, write the tables again with `{REGENERATE}` and read \
+         the diff.",
+        failures.join("\n")
+    );
+}
+
+/// Where `actual` first differs from `state`'s checked-in table, as
+/// `layouts/{state}.txt:{line}: expected … / got …`, or `None` if they match.
+fn first_difference(state: &str, actual: &str) -> Option<String> {
+    let expected = expected(state);
+    if actual == expected {
+        return None;
     }
+    let mut expected_lines = expected.lines();
+    let mut actual_lines = actual.lines();
+    for line in 1.. {
+        match (expected_lines.next(), actual_lines.next()) {
+            (Some(want), Some(got)) if want == got => {}
+            (want, got) => {
+                return Some(format!(
+                    "layouts/{state}.txt:{line}: expected {} / got {}",
+                    want.unwrap_or("(end of file)"),
+                    got.unwrap_or("(end of layout)")
+                ));
+            }
+        }
+    }
+    None
 }
 
 #[test]
@@ -309,8 +349,8 @@ fn the_name_matching_enables_remove_only_in_the_named_state() {
     assert!(has_confirm("named"), "the exact name enables it");
 }
 
-/// Writes each state's table to its file; run by hand after a deliberate layout change, then
-/// read the diff.
+/// Writes each state's table to its file, run by hand after a deliberate layout change with
+/// [`REGENERATE`]; then read the diff.
 #[test]
 #[ignore = "writes the expected layouts"]
 fn write_layouts() {
