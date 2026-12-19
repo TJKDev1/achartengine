@@ -182,7 +182,11 @@ settings form's, which the row's "Open in settings" opens.
 
 The palette opens through two kinds of app command in the keymap, open and open on one scope, which
 the user can rebind like any other. They aren't reserved. Inside the palette, keys are read from the
-same keymap, so undo bound to another chord works in the box.
+same keymap, so undo bound to another chord works in the box. The engine names these commands, so
+every app on it declares the same ones: `palette` opens with no scope picked and
+`palette.commands`, `palette.symbols`, `palette.add`, `palette.settings`, `palette.workspaces` and
+`palette.ask` on one, and the app's undo is `undo`. Pressing an open command's chord in the box
+moves it to that command's scope, or closes it when it's on that scope already.
 
 **What the app adds.** The engine's palette parses what its contracts define: a command, or a
 plugin to add, followed by values for its parameters or inputs (`rsi 21`, `ema 50 200`); a symbol

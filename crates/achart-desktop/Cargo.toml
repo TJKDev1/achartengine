@@ -34,6 +34,8 @@ achart-ui = { path = "../achart-ui", version = "0.0.0" }
 achart-view = { path = "../achart-view", version = "0.0.0" }
 # Reads and writes a workspace's workspace.json (ADR 0035).
 achart-workspace = { path = "../achart-workspace", version = "0.0.0" }
+# The developer control channel's shared types (ADR 0074): the host is its server.
+achart-dev-channel = { path = "../achart-dev-channel", version = "0.0.0" }
 # The window. The version is the frontend's, so the input translator reads this winit's events.
 # `rwh_06` gives the window the handles wgpu takes. Wayland gets winit's title bars without
 # text, because the text needs ttf-parser, which is unmaintained (cargo deny).
@@ -47,6 +49,8 @@ winit = { version = "0.30.13", default-features = false, features = [
 # The native folder dialog an app opens to pick a workspace's folder (#478): the system's own on
 # Windows and macOS, and the XDG desktop portal on Linux, which needs no GTK.
 rfd = "0.18"
+# The developer control channel's token, from the system's random source (ADR 0074, #516).
+getrandom = "0.4"
 # Plugins' network calls (ADRs 0022, 0024, 0025): blocking clients on worker threads that wake
 # the event loop, so the host runs no async runtime. TLS is rustls with ring, which needs no C
 # toolchain, and certificates are checked against the operating system's store.
@@ -63,6 +67,22 @@ tungstenite = { version = "0.30", default-features = false, features = [
 ureq = { version = "3.6", default-features = false, features = [
   "rustls-no-provider",
   "platform-verifier",
+] }
+
+# The developer control channel's server checks who owns its folders and who connects (ADR 0074).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The developer control channel's named pipe, its access list and each client's user (ADR 0074).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

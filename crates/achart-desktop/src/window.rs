@@ -634,6 +634,7 @@ pub fn run_windows(
     let event_loop = EventLoop::<Woke>::with_user_event().build()?;
     let proxy = event_loop.create_proxy();
     let dialog_proxy = proxy.clone();
+    let channel_proxy = proxy.clone();
     runner.host.network_wake().set(move || {
         // Once the loop has ended there's nothing to wake.
         let _ended = proxy.send_event(Woke::Network);
@@ -641,6 +642,12 @@ pub fn run_windows(
     runner.host.file_dialogs.wake().set(move || {
         let _ended = dialog_proxy.send_event(Woke::FileDialog);
     });
+    runner.host.dev_wake().set(move || {
+        let _ended = channel_proxy.send_event(Woke::DevChannel);
+    });
+    // A request that came before the wake was set rang nothing, and its pending wake would
+    // swallow every later ring, so it's answered now.
+    runner.host.serve_dev_channel();
     event_loop.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
 }
@@ -653,6 +660,8 @@ enum Woke {
     Network,
     /// A folder or share dialog answered (#478, #599).
     FileDialog,
+    /// The developer channel has requests for the loop to answer, or it closed (ADR 0074).
+    DevChannel,
 }
 
 /// Whether a step runs the app's `before_step`, which wakes its sources.
@@ -1771,6 +1780,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Woke) {
         match event {
             Woke::Network => self.network_woke(event_loop),
+            Woke::DevChannel => self.host.serve_dev_channel(),
             Woke::FileDialog => {
                 let answered = self.file_answers();
                 if let Err(failure) = answered.and_then(|()| self.sync_windows(event_loop)) {

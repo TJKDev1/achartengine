@@ -1668,6 +1668,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::Palette
 impl !core::panic::unwind_safe::UnwindSafe for achart_palette::view::Palette
 pub struct achart_palette::view::PaletteFrame
 pub achart_palette::view::PaletteFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_palette::view::PaletteFrame::popover: alloc::vec::Vec<achart_draw::Command>
 pub achart_palette::view::PaletteFrame::rect: achart_draw::Rect
 pub achart_palette::view::PaletteFrame::semantic: core::option::Option<achart_draw::semantic::Node>
 pub achart_palette::view::PaletteFrame::text_area: core::option::Option<achart_ui::ui::TextArea>
@@ -3283,6 +3284,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::Palette
 impl !core::panic::unwind_safe::UnwindSafe for achart_palette::view::Palette
 pub struct achart_palette::PaletteFrame
 pub achart_palette::PaletteFrame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_palette::PaletteFrame::popover: alloc::vec::Vec<achart_draw::Command>
 pub achart_palette::PaletteFrame::rect: achart_draw::Rect
 pub achart_palette::PaletteFrame::semantic: core::option::Option<achart_draw::semantic::Node>
 pub achart_palette::PaletteFrame::text_area: core::option::Option<achart_ui::ui::TextArea>
