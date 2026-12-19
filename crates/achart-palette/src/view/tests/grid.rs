@@ -81,7 +81,7 @@ fn a_plugin_commands_owner_and_keys_sit_at_the_row_end() {
         .first()
         .map(|group| group.parts(0))
         .unwrap_or_default();
-    assert_eq!(parts.icon, Some(Icon::Run), "a command's icon");
+    assert_eq!(parts.icon, Some(Icon::RUN), "a command's icon");
     assert_eq!(
         parts.end,
         [
@@ -146,7 +146,7 @@ fn an_app_toggle_that_is_on_shows_its_dot_and_an_add_row_its_chevron() {
         .find(|(title, _)| title == "Crossover")
         .map(|(_, parts)| parts.clone())
         .expect("the add row");
-    assert_eq!(add.icon, Some(Icon::Pane), "an indicator's icon");
+    assert_eq!(add.icon, Some(Icon::PANE), "an indicator's icon");
     assert!(add.chevron, "Enter opens its form");
 }
 

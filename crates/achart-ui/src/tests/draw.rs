@@ -1,4 +1,5 @@
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -225,4 +226,50 @@ fn a_list_reports_the_rows_it_shows_with_the_selected_one() {
     );
     panel.inputs(&[press(5.0, 5.0), release(5.0, 5.0)]);
     assert!(find(&panel.tree(), Key(7)).is_some_and(|list| list.states.focused));
+}
+
+/// What a plugin's lists draw, which link `achart-ui` without `row-parts`: each row's text alone,
+/// a padding in from the left, and a screen reader hears its name and nothing after it.
+#[test]
+fn a_list_of_plain_rows_draws_and_describes_only_their_text() {
+    let mut panel = crate::testing::fixed(|| {
+        let rows = crate::testing::rows("Sym", 2);
+        Widget::list(Key(1), "Symbols", rows, Some(0), Message::Selected)
+    });
+    let frame = panel.view();
+    let texts: Vec<(String, achart_draw::Point)> = flat(&frame.commands)
+        .into_iter()
+        .filter_map(|command| {
+            let Command::Text {
+                content, origin, ..
+            } = command
+            else {
+                return None;
+            };
+            Some((content.clone(), *origin))
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("Sym0".into(), achart_draw::Point::new(8.0, 13.0)),
+            ("Sym1".into(), achart_draw::Point::new(8.0, 33.0)),
+        ],
+        "8 in from the left; a row is 20 tall, its line 12 with a baseline 9 down, 4 below its top"
+    );
+    let tree = panel.tree();
+    let rows: Vec<(String, String, bool)> = tree
+        .children
+        .iter()
+        .flat_map(|list| &list.children)
+        .filter(|node| node.role == Role::Row)
+        .map(|node| (node.name.clone(), node.value.clone(), node.states.checked))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Sym0".into(), String::new(), false),
+            ("Sym1".into(), String::new(), false),
+        ]
+    );
 }

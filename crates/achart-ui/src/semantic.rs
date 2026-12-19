@@ -9,6 +9,7 @@
 
 use alloc::format;
 use alloc::string::String;
+#[cfg(feature = "row-parts")]
 use alloc::vec::Vec;
 
 use achart_draw::Rect;
@@ -19,9 +20,9 @@ use crate::draw::{Look, menu_item_height, menu_popover_rect, popover_rect};
 use crate::layout::{Ctx, Laid, Part, float};
 use crate::number;
 use crate::ui::{Area, MenuAnchor, Open};
-use crate::widget::{
-    Choices, List, MenuItem, MenuTrigger, NumberField, RowEnd, RowParts, Table, Widget,
-};
+use crate::widget::{Choices, List, MenuItem, MenuTrigger, NumberField, Table, Widget};
+#[cfg(feature = "row-parts")]
+use crate::widget::{RowEnd, RowParts};
 
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
@@ -238,9 +239,13 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
         };
         let content = list.rows.row(i);
         let mut row_node = Node::new(list.row_key(i).0, Role::Row, content.as_ref(), row_rect);
-        let parts = list.rows.parts(i);
-        row_node.value = row_value(&parts, list.selected == Some(i));
-        row_node.states.checked = parts.end.contains(&RowEnd::Dot);
+        // A plain row, without the row grid, has nothing after its name to read.
+        #[cfg(feature = "row-parts")]
+        {
+            let parts = list.rows.parts(i);
+            row_node.value = row_value(&parts, list.selected == Some(i));
+            row_node.states.checked = parts.end.contains(&RowEnd::Dot);
+        }
         row_node.states.selected = list.selected == Some(i);
         row_node.states.disabled = list.on_select.is_none();
         node.children.push(row_node);
@@ -250,6 +255,7 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
 
 /// What a screen reader reads after a row's name: its hint and the text at its end, keys
 /// joined with `+`, as the row shows them.
+#[cfg(feature = "row-parts")]
 fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
     let mut said: Vec<String> = Vec::new();
     if !parts.hint.is_empty() {

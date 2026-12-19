@@ -20,6 +20,10 @@ exclude_re = [
   # The palette lays its tree out again only when the content overflows the box. With no
   # overflow, `>=` lays it out again at the same height, which draws the same frame.
   "achart-palette/src/view\\.rs:.*replace > with >= in Palette::draw",
+  # achart-ui's stub `RowGrid` in `draw.rs` builds only without `row-parts`, and the mutants run
+  # with `--all-features`, where the real one in `draw/rows.rs` replaces it. CI's test job runs
+  # `cargo test -p achart-ui` without features, which tests the stub (#699).
+  'achart-ui/src/draw\.rs:.* rows::RowGrid::',
   # `Rows::parts` defaults to `RowParts::default()`, which is what the mutant returns.
   "replace Rows::parts -> RowParts<'_> with Default::default\\(\\)",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another

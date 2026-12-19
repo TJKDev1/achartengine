@@ -135,35 +135,6 @@ impl core::marker::Unpin for achart_ui::Gap
 impl core::marker::UnsafeUnpin for achart_ui::Gap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Gap
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Gap
-pub enum achart_ui::Icon
-pub achart_ui::Icon::Chat
-pub achart_ui::Icon::File
-pub achart_ui::Icon::Layers
-pub achart_ui::Icon::Pane
-pub achart_ui::Icon::Run
-pub achart_ui::Icon::Search
-pub achart_ui::Icon::Setting
-pub achart_ui::Icon::Shield
-pub achart_ui::Icon::Symbol
-pub achart_ui::Icon::Warning
-impl core::clone::Clone for achart_ui::Icon
-pub fn achart_ui::Icon::clone(&self) -> Self
-impl core::cmp::Eq for achart_ui::Icon
-impl core::cmp::PartialEq for achart_ui::Icon
-pub fn achart_ui::Icon::eq(&self, &Self) -> bool
-impl core::fmt::Debug for achart_ui::Icon
-pub fn achart_ui::Icon::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for achart_ui::Icon
-impl core::marker::StructuralPartialEq for achart_ui::Icon
-impl core::marker::Forget for achart_ui::Icon
-impl core::marker::Freeze for achart_ui::Icon
-impl core::marker::Move for achart_ui::Icon
-impl core::marker::Send for achart_ui::Icon
-impl core::marker::Sync for achart_ui::Icon
-impl core::marker::Unpin for achart_ui::Icon
-impl core::marker::UnsafeUnpin for achart_ui::Icon
-impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Icon
-impl core::panic::unwind_safe::UnwindSafe for achart_ui::Icon
 pub enum achart_ui::MenuItem<'a, M>
 pub achart_ui::MenuItem::Action(achart_ui::MenuAction<'a, M>)
 pub achart_ui::MenuItem::Separator
@@ -440,6 +411,36 @@ impl<'a, T, M> core::marker::Unpin for achart_ui::Handler<'a, T, M> where alloc:
 impl<'a, T, M> core::marker::UnsafeUnpin for achart_ui::Handler<'a, T, M> where alloc::boxed::Box<(dyn core::ops::function::Fn(T) -> M + 'a)>: core::marker::UnsafeUnpin
 impl<'a, T, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Handler<'a, T, M>
 impl<'a, T, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Handler<'a, T, M>
+pub struct achart_ui::Icon(_)
+impl achart_ui::Icon
+pub const achart_ui::Icon::CHAT: Self
+pub const achart_ui::Icon::FILE: Self
+pub const achart_ui::Icon::LAYERS: Self
+pub const achart_ui::Icon::PANE: Self
+pub const achart_ui::Icon::RUN: Self
+pub const achart_ui::Icon::SEARCH: Self
+pub const achart_ui::Icon::SETTING: Self
+pub const achart_ui::Icon::SHIELD: Self
+pub const achart_ui::Icon::SYMBOL: Self
+pub const achart_ui::Icon::WARNING: Self
+pub const fn achart_ui::Icon::name(self) -> &'static str
+impl core::clone::Clone for achart_ui::Icon
+pub fn achart_ui::Icon::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::Icon
+impl core::cmp::PartialEq for achart_ui::Icon
+pub fn achart_ui::Icon::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_ui::Icon
+pub fn achart_ui::Icon::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::Icon
+impl core::marker::Forget for achart_ui::Icon
+impl core::marker::Freeze for achart_ui::Icon
+impl core::marker::Move for achart_ui::Icon
+impl core::marker::Send for achart_ui::Icon
+impl core::marker::Sync for achart_ui::Icon
+impl core::marker::Unpin for achart_ui::Icon
+impl core::marker::UnsafeUnpin for achart_ui::Icon
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Icon
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::Icon
 pub struct achart_ui::Key(pub u64)
 impl achart_ui::Key
 pub const fn achart_ui::Key::child(self, u64) -> Self

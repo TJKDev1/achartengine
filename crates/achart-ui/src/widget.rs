@@ -334,6 +334,9 @@ pub trait Rows {
     ///
     /// A list keeps a column for icons when any row it shows has one, and one for chevrons when
     /// any has one, so the rows' texts and ends line up.
+    ///
+    /// Only with the `row-parts` feature, which the host's command palette turns on.
+    #[cfg(feature = "row-parts")]
     fn parts(&self, index: usize) -> RowParts<'_> {
         let _ = index;
         RowParts::default()
@@ -341,7 +344,8 @@ pub trait Rows {
 }
 
 /// What a [`List`] row shows around its text, from [`Rows::parts`]: one grid for every row,
-/// `icon · text + hint · end · chevron`.
+/// `icon · text + hint · end · chevron`. Only with the `row-parts` feature.
+#[cfg(feature = "row-parts")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowParts<'a> {
     /// A drawing before the text, in `color.text-muted`.
@@ -356,6 +360,7 @@ pub struct RowParts<'a> {
 }
 
 /// One part at the right end of a [`List`] row.
+#[cfg(feature = "row-parts")]
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowEnd<'a> {
     /// Text in `color.text-muted`, such as a place or a count.

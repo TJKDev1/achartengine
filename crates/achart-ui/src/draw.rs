@@ -6,7 +6,6 @@
 //! selected-option tokens for a segmented control. Text sizes are drawn in the pixels they were
 //! measured at, so what was laid out is what is drawn.
 
-use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -16,16 +15,53 @@ use achart_draw::theme::{ColorToken, FontToken, LengthToken, WeightToken};
 use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 
 use crate::Key;
-use crate::icon::{self, Icon};
+use crate::icon::Icon;
 use crate::layout::{
     Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_look, x_at,
 };
 use crate::ui::{Area, Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
     Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu, MenuAction,
-    MenuItem, MenuTrigger, NumberField, RowEnd, RowParts, Swatch, Table, Text, TextField,
-    TextStyle, Widget,
+    MenuItem, MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
 };
+
+#[cfg(feature = "row-parts")]
+mod rows;
+
+/// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
+#[cfg(not(feature = "row-parts"))]
+mod rows {
+    use core::ops::Range;
+
+    use achart_draw::Rect;
+
+    use super::{Painter, RowLook};
+    use crate::widget::List;
+
+    pub(super) struct RowGrid;
+
+    impl RowGrid {
+        pub(super) const fn of<M>(_list: &List<'_, M>, _shown: Range<usize>) -> Self {
+            Self
+        }
+
+        /// The row's text, a padding in from the left of `rect`.
+        #[expect(
+            clippy::unused_self,
+            reason = "the same call as the row grid's, which reads its parts"
+        )]
+        pub(super) fn draw_row(
+            &self,
+            painter: &mut Painter<'_, '_>,
+            (_, content): (usize, &str),
+            rect: Rect,
+            look: RowLook,
+        ) {
+            let left = rect.x + painter.ctx.pad_x();
+            painter.row_text((content, ""), rect, left, look);
+        }
+    }
+}
 
 /// What drawing needs of `Ui`'s state: what has focus while the panel has it, what the pointer
 /// is over, the open popover and any active column resize drag.
@@ -296,35 +332,15 @@ pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, height: f32)
 /// A text colour and weight.
 type Ink = (ColorToken, WeightToken);
 
-/// Which of the row grid's optional columns a list keeps: an icon column when any row it shows
-/// has an icon, and a chevron column when any has a chevron.
-#[derive(Clone, Copy, Debug)]
-struct RowColumns {
-    icon: bool,
-    chevron: bool,
-}
-
-impl RowColumns {
-    fn of(parts: &[RowParts<'_>]) -> Self {
-        Self {
-            icon: parts.iter().any(|parts| parts.icon.is_some()),
-            chevron: parts.iter().any(|parts| parts.chevron),
-        }
-    }
-}
-
-/// How much of its slot, `space.medium` wide, a row's on-dot fills, so it doesn't touch the
-/// next part.
-const DOT_FILL: f32 = 0.75;
-
-/// How one list row is drawn: its text's ink, the colour of its secondary parts, whether it is
-/// selected and the list's columns.
+/// How one list row is drawn: its text's ink, the colour of its secondary parts and whether it
+/// is selected.
 #[derive(Clone, Copy, Debug)]
 struct RowLook {
     ink: Ink,
     muted: ColorToken,
+    /// Read only by the row grid's end, which shows some text on the selected row alone.
+    #[cfg_attr(not(feature = "row-parts"), expect(dead_code, reason = "no row grid"))]
     selected: bool,
-    columns: RowColumns,
 }
 
 struct Painter<'a, 'c> {
@@ -731,7 +747,7 @@ impl Painter<'_, '_> {
             height: side,
         };
         self.out
-            .extend(Icon::Search.commands(square, ColorToken::TextMuted));
+            .extend(Icon::SEARCH.commands(square, ColorToken::TextMuted));
     }
 
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {
@@ -860,46 +876,24 @@ impl Painter<'_, '_> {
         let hovered = self.look.hovered(list.key);
         let mut inside = Vec::new();
         let mut rules = Vec::new();
-        // Each shown row's parts, read once: the columns depend on all of them.
         let shown = list.shown_rows(first);
-        let parts: Vec<RowParts<'_>> = shown.clone().map(|i| list.rows.parts(i)).collect();
-        let columns = RowColumns::of(&parts);
-        let muted = if enabled {
-            ColorToken::TextMuted
-        } else {
-            ColorToken::TextFaint
-        };
-        for (i, row_parts) in shown.zip(&parts) {
+        let grid = rows::RowGrid::of(list, shown.clone());
+        for i in shown {
             let content = list.rows.row(i);
             let row_rect = Rect {
                 y: rect.y + row * float(i) - offset,
                 height: row,
                 ..rect
             };
-            let selected = list.selected == Some(i);
             let mut painter = Painter {
                 ctx: self.ctx,
                 look: self.look,
                 out: &mut inside,
             };
-            if selected {
-                painter.selected_row(row_rect);
-            } else {
-                let over = matches!(hovered, Some(Spot::Row { key, .. }) if key == list.row_key(i));
-                painter.hover_fill(enabled && over, row_rect);
-            }
-            let (color, weight) = match (selected, enabled) {
-                (_, false) => (ColorToken::TextFaint, WeightToken::Text),
-                (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
-                (false, true) => (self.look.roles.text, WeightToken::Text),
-            };
-            let look = RowLook {
-                ink: (color, weight),
-                muted,
-                selected,
-                columns,
-            };
-            painter.list_row(&content, row_parts, row_rect, look);
+            let over = matches!(hovered, Some(Spot::Row { key, .. }) if key == list.row_key(i));
+            let selected = list.selected == Some(i);
+            let look = painter.row_ground(row_rect, selected, enabled, enabled && over);
+            grid.draw_row(&mut painter, (i, &content), row_rect, look);
             let bottom = row_rect.y + row;
             rules.push([
                 Point::new(rect.x, bottom),
@@ -913,6 +907,31 @@ impl Painter<'_, '_> {
             commands: inside,
         });
         self.ring(list.key, rect);
+    }
+
+    /// A list row's fill, the selected row's or the hover's, and the colours of its text and
+    /// its secondary parts.
+    fn row_ground(&mut self, rect: Rect, selected: bool, enabled: bool, hovered: bool) -> RowLook {
+        if selected {
+            self.selected_row(rect);
+        } else {
+            self.hover_fill(hovered, rect);
+        }
+        let ink = match (selected, enabled) {
+            (_, false) => (ColorToken::TextFaint, WeightToken::Text),
+            (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
+            (false, true) => (self.look.roles.text, WeightToken::Text),
+        };
+        let muted = if enabled {
+            ColorToken::TextMuted
+        } else {
+            ColorToken::TextFaint
+        };
+        RowLook {
+            ink,
+            muted,
+            selected,
+        }
     }
 
     /// A selected list row's fill, with the selected row's mark down its left edge when the
@@ -1306,70 +1325,6 @@ impl Painter<'_, '_> {
         self.push(text_command(content, origin, size, (color, weight)));
     }
 
-    /// One list row on the grid `icon · text + hint · end · chevron`: the icon and chevron in
-    /// the columns `look` keeps and the end's parts right-aligned, then the text and hint in
-    /// what is left.
-    fn list_row(&mut self, content: &str, parts: &RowParts<'_>, rect: Rect, look: RowLook) {
-        let (left, right) = self.row_edges(parts, rect, look);
-        let mut text = Vec::new();
-        let mut painter = Painter {
-            ctx: self.ctx,
-            look: self.look,
-            out: &mut text,
-        };
-        painter.row_text((content, &parts.hint), rect, left, look);
-        if right < rect.x + rect.width - self.ctx.pad_x() {
-            self.push(Command::Clip {
-                offset: Point::new(0.0, 0.0),
-                rect: Rect {
-                    x: left,
-                    width: (right - left).max(0.0),
-                    ..rect
-                },
-                commands: text,
-            });
-        } else {
-            // Nothing at the end to keep clear: the list's own clip is enough.
-            self.out.extend(text);
-        }
-    }
-
-    /// Draws a row's icon, chevron and end, and returns where its text may go, left to right.
-    fn row_edges(&mut self, parts: &RowParts<'_>, rect: Rect, look: RowLook) -> (f32, f32) {
-        let gap = self.ctx.space(Gap::Medium);
-        let side = self.ctx.line_height();
-        let square = |x: f32| Rect {
-            x,
-            y: rect.y + (rect.height - side) / 2.0,
-            width: side,
-            height: side,
-        };
-        let mut left = rect.x + self.ctx.pad_x();
-        if look.columns.icon {
-            if let Some(icon) = parts.icon {
-                self.out.extend(icon.commands(square(left), look.muted));
-            }
-            left += side + gap;
-        }
-        let mut right = rect.x + rect.width - self.ctx.pad_x();
-        if look.columns.chevron {
-            right -= side;
-            if parts.chevron {
-                self.chevron(square(right), look.muted);
-            }
-            right -= gap;
-        }
-        let end_width = self.row_end_width(parts, look.selected);
-        if end_width > 0.0 {
-            // A row too narrow for its end lets the end start at the text's edge, so the end
-            // never covers the icon; the text then gets no room.
-            let start = (right - end_width).max(left);
-            self.row_end(parts, rect, start, look);
-            right = (start - gap).max(left);
-        }
-        (left, right)
-    }
-
     /// A row's text in its ink, then its hint, smaller and muted.
     fn row_text(&mut self, (content, hint): (&str, &str), rect: Rect, left: f32, look: RowLook) {
         let advance = self.sized_label(content, rect, left, (LengthToken::TextMd, look.ink));
@@ -1378,114 +1333,6 @@ impl Painter<'_, '_> {
             let ink = (look.muted, WeightToken::Text);
             self.sized_label(hint, rect, left + advance + gap, (LengthToken::TextSm, ink));
         }
-    }
-
-    /// How wide a row's end is: its parts and the gaps between them.
-    fn row_end_width(&self, parts: &RowParts<'_>, selected: bool) -> f32 {
-        let gap = self.ctx.space(Gap::Medium);
-        let widths: Vec<f32> = parts
-            .end
-            .iter()
-            .filter_map(|part| self.end_part_width(part, selected))
-            .collect();
-        let count = float(widths.len());
-        widths.iter().sum::<f32>() + gap * (count - 1.0).max(0.0)
-    }
-
-    /// How wide one end part is, or `None` when it draws nothing: text shown only on the
-    /// selected row when the row isn't selected, or no keys.
-    fn end_part_width(&self, part: &RowEnd<'_>, selected: bool) -> Option<f32> {
-        match part {
-            RowEnd::Text(text) => Some(self.small_advance(text)),
-            RowEnd::Selected(text) => selected.then(|| self.small_advance(text)),
-            RowEnd::Keys(keys) if keys.is_empty() => None,
-            RowEnd::Keys(keys) => {
-                let small = self.ctx.space(Gap::Small);
-                let caps: f32 = keys.iter().map(|key| self.key_cap_width(key)).sum();
-                Some(caps + small * float(keys.len().saturating_sub(1)))
-            }
-            RowEnd::Dot => Some(self.ctx.space(Gap::Medium)),
-        }
-    }
-
-    fn small_advance(&self, text: &str) -> f32 {
-        self.ctx
-            .measure_run(text, LengthToken::TextSm, WeightToken::Text)
-            .advance
-    }
-
-    fn key_label_advance(&self, key: &str) -> f32 {
-        self.ctx
-            .measure_run(key, LengthToken::TextXs, WeightToken::Text)
-            .advance
-    }
-
-    /// A key's box: its label in `size.text-xs` with a small space each side, and at least as
-    /// wide as a line is high so a one-letter key is square.
-    fn key_cap_width(&self, key: &str) -> f32 {
-        (self.key_label_advance(key) + 2.0 * self.ctx.space(Gap::Small)).max(self.ctx.line_height())
-    }
-
-    /// A row's end parts, left to right from `x`.
-    fn row_end(&mut self, parts: &RowParts<'_>, rect: Rect, mut x: f32, look: RowLook) {
-        let gap = self.ctx.space(Gap::Medium);
-        let muted = (look.muted, WeightToken::Text);
-        for part in &parts.end {
-            let Some(width) = self.end_part_width(part, look.selected) else {
-                continue;
-            };
-            match part {
-                RowEnd::Text(text) | RowEnd::Selected(text) => {
-                    self.sized_label(text, rect, x, (LengthToken::TextSm, muted));
-                }
-                RowEnd::Keys(keys) => self.key_caps(keys, rect, x, look.muted),
-                RowEnd::Dot => {
-                    let centre = Point::new(x + width / 2.0, rect.y + rect.height / 2.0);
-                    self.push(icon::dot(centre, width * DOT_FILL, look.ink.0));
-                }
-            }
-            x += width + gap;
-        }
-    }
-
-    /// Each key in a box outlined in `color.divider`, its label centred in `muted`, from `x`.
-    fn key_caps(&mut self, keys: &[Cow<'_, str>], rect: Rect, mut x: f32, muted: ColorToken) {
-        let side = self.ctx.line_height();
-        for key in keys {
-            let cap = Rect {
-                x,
-                y: rect.y + (rect.height - side) / 2.0,
-                width: self.key_cap_width(key),
-                height: side,
-            };
-            self.push(outline(
-                ColorToken::Divider,
-                LengthToken::ThinLineWidth,
-                cap,
-            ));
-            let start = cap.x + (cap.width - self.key_label_advance(key)) / 2.0;
-            let ink = (LengthToken::TextXs, (muted, WeightToken::Text));
-            self.sized_label(key, cap, start, ink);
-            x += cap.width + self.ctx.space(Gap::Small);
-        }
-    }
-
-    /// A `›` half as tall as `square`, centred in it.
-    fn chevron(&mut self, square: Rect, color: ColorToken) {
-        let centre = Point::new(
-            square.x + square.width / 2.0,
-            square.y + square.height / 2.0,
-        );
-        let half_height = square.height / 4.0;
-        let half_width = half_height / 2.0;
-        self.push(Command::Polyline {
-            stroke: stroke(color, LengthToken::ThinLineWidth),
-            points: vec![
-                Point::new(centre.x - half_width, centre.y - half_height),
-                Point::new(centre.x + half_width, centre.y),
-                Point::new(centre.x - half_width, centre.y + half_height),
-            ],
-        });
     }
 
     /// `content` in `size` on one line in `rect`, from `x` in the panel's pixels (`rect.x` and
