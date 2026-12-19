@@ -4,7 +4,8 @@ use achart_host_wasmtime::testing::{
     Measure, Metrics, PanelCallError, Run, TestHost, TestPanel, exact_text, plugin_panel_in,
 };
 use achart_sdk::core::{
-    Change, Column, ColumnValues, Context, Dataset, Input, Node, Rng, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, Rng,
+    Schema, Timestamp,
 };
 use achart_sdk::draw::input::{
     Button, Input as Event, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent,
@@ -16,7 +17,7 @@ use achart_sdk::draw::{Command, Point, Rect};
 use achart_sdk::panel::{Cursor, Event as PanelEvent, Handled, ThemeValues, View};
 use achart_sdk::{Panel, Settings, SettingsCodec};
 
-use super::{SHOWN, Sparkline, bars_schema, sparkline};
+use super::{SHOWN, Sparkline, sparkline};
 
 /// Fuel for each request and message, far more than any of them takes.
 const FUEL: u64 = 1_000_000_000;
@@ -101,13 +102,31 @@ fn rising(count: u32) -> Vec<f64> {
     (0..count).map(f64::from).collect()
 }
 
-fn update(node: &mut dyn Node, now: i64, dataset: &Dataset, changes: &[Change]) {
+/// Updates `node` with one input and returns what it wrote.
+fn update(
+    node: &mut dyn Node,
+    now: i64,
+    dataset: &Dataset,
+    changes: &[Change],
+) -> Vec<Vec<Change>> {
     let mut rng = Rng::new(1);
     let mut context = Context::new(Timestamp(now), &mut rng, now == 0);
-    let written = node
-        .update(&mut context, &[Input { dataset, changes }])
-        .unwrap();
-    assert!(written.is_empty(), "no outputs");
+    node.update(&mut context, &[Input { dataset, changes }])
+        .unwrap()
+}
+
+/// How far back an update wrote that the line ends, or `None` if it wrote nothing.
+fn written_back(written: &[Vec<Change>]) -> Option<i64> {
+    let [changes] = written else {
+        panic!("one output: {written:?}");
+    };
+    let Some(Change::Reset(back)) = changes.first() else {
+        return None;
+    };
+    let Some(ColumnValues::I64(back)) = back.column("back").map(|column| &column.values) else {
+        panic!("{back:?}");
+    };
+    back.first().copied()
 }
 
 /// A sparkline that has seen `closes` and drawn once.
@@ -159,7 +178,7 @@ impl Twins {
         }
     }
 
-    /// What each panel answers to `step`, the `n`th, as text. An update writes nothing.
+    /// What each panel answers to `step`, the `n`th, as text.
     fn answer(&mut self, n: usize, step: Step) -> (String, String) {
         let Self {
             plugin,
@@ -192,9 +211,10 @@ impl Twins {
             ),
             Step::Update(dataset, changes) => {
                 let now = i64::try_from(n).unwrap();
-                update(&mut plugin.node, now, &dataset, &changes);
-                update(native, now, &dataset, &changes);
-                (String::new(), String::new())
+                (
+                    exact_text(&update(&mut plugin.node, now, &dataset, &changes)),
+                    exact_text(&update(native, now, &dataset, &changes)),
+                )
             }
         }
     }
@@ -301,8 +321,10 @@ fn a_drag_pans_a_bar_a_step_and_stops_at_the_first_and_the_latest() {
         input(&mut native, &release(75.0, 40.0)),
         Handled {
             used: true,
+            wake: true,
             ..Handled::default()
-        }
+        },
+        "the line moved, so the node writes where"
     );
     let after = input(&mut native, &moved(200.0, 40.0));
     assert_eq!(after, Handled::default(), "off the line with no drag");
@@ -396,8 +418,69 @@ fn an_update_without_changes_keeps_the_closes_and_fewer_closes_bring_the_line_fo
 }
 
 #[test]
-fn the_node_takes_bars_and_writes_nothing() {
+fn the_node_takes_bars_and_writes_how_far_back_the_line_ends() {
     let native = sparkline(&Settings::new()).unwrap();
-    assert_eq!(native.inputs(), [bars_schema()]);
-    assert!(native.outputs().is_empty());
+    assert_eq!(
+        native.inputs(),
+        [Schema {
+            columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    );
+    assert_eq!(
+        native.outputs(),
+        [Schema {
+            columns: vec![ColumnSpec::new("back", ColumnType::I64)],
+            key: None,
+            tags: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn a_drag_that_moved_the_line_wakes_the_node_to_write_where_it_ends() {
+    let mut native = sparkline(&Settings::new()).unwrap();
+    let closes = bars(0, &rising(30));
+    let first = update(&mut native, 0, &closes, &[Change::Reset(closes.clone())]);
+    assert_eq!(
+        written_back(&first),
+        Some(0),
+        "the first update writes the latest"
+    );
+    assert_eq!(
+        written_back(&update(&mut native, 1, &closes, &[])),
+        None,
+        "once"
+    );
+    native.view(&view(true), &Lengths::base(), &HalfEm).unwrap();
+    for (x, wakes) in [(50.0, false), (80.0, true)] {
+        input(&mut native, &press(50.0, 40.0));
+        input(&mut native, &moved(x, 40.0));
+        assert_eq!(input(&mut native, &release(x, 40.0)).wake, wakes, "to {x}");
+    }
+    let written = update(&mut native, 2, &closes, &[]);
+    assert_eq!(written_back(&written), Some(3), "three steps right");
+    let fewer = bars(0, &rising(21));
+    let written = update(&mut native, 3, &fewer, &[Change::Reset(fewer.clone())]);
+    assert_eq!(
+        written_back(&written),
+        Some(1),
+        "as far back as 21 closes go"
+    );
+}
+
+#[test]
+fn a_line_with_no_width_doesnt_pan() {
+    let mut native = drawn(&rising(30));
+    input(&mut native, &press(50.0, 40.0));
+    // The panel shrinks to its margins during the drag, so the line's steps have no width.
+    let narrow = View {
+        width: 16.0,
+        ..view(true)
+    };
+    native.view(&narrow, &Lengths::base(), &HalfEm).unwrap();
+    let moved = input(&mut native, &moved(80.0, 40.0));
+    assert!(moved.used && !moved.redraw, "{moved:?}");
+    assert_eq!(native.back, 0);
 }

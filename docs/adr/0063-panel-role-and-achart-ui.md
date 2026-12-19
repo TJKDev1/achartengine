@@ -532,3 +532,4 @@ Until every port has a wire the node doesn't update, so it doesn't read the stor
 plugin id as the source and the link group of its setting `group`, where 0 is none, and wakes the
 node, whose next update writes the symbol on its one output. The output is what a replay sees:
 the panel's Inputs never run in a replay, and the journal gives back the symbol each update wrote.
+The sparkline writes how far back its line ends in the same way, after a drag that moved it.

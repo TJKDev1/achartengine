@@ -6,9 +6,14 @@
 //! the line the pointer moves right shows one bar further back, and it stops at the first bar
 //! and at the latest. It hit-tests the pointer itself against where its last View drew, with
 //! no widgets. A Theme or a View lays the line out again from the closes it has.
+//!
+//! A drag that moved the line wakes the node when it ends, and the node's next update writes how
+//! far back the line ends on its one output, so a replay of the journal gives back where the
+//! user left it.
 
 use achart_sdk::core::{
-    Change, ColumnSpec, ColumnType, ColumnValues, Context, Input, Node, NodeError, Schema,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Schema,
 };
 use achart_sdk::draw::input::{Button, Input as Event, PointerAction, PointerEvent};
 use achart_sdk::draw::text::Measure;
@@ -21,7 +26,7 @@ use achart_sdk::{Panel, Settings};
 const SHOWN: usize = 20;
 
 /// The sparkline and how far back the user panned it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Sparkline {
     closes: Vec<f64>,
     /// How many bars before the latest the line ends: 0 shows the latest.
@@ -30,6 +35,8 @@ struct Sparkline {
     drag: Option<Drag>,
     /// Where the last View drew the line, which Input pans against until the next View.
     plot: Option<Plot>,
+    /// The `back` the node last wrote, or `None` before its first update.
+    written: Option<usize>,
 }
 
 /// Where a drag started and how far back the line was then.
@@ -77,10 +84,11 @@ impl Sparkline {
                 dragging(false)
             }
             (PointerAction::Moved, Some(drag)) => dragging(self.pan(drag, pointer.point.x)),
-            (PointerAction::Released(Button::Primary), Some(_)) => {
+            (PointerAction::Released(Button::Primary), Some(drag)) => {
                 self.drag = None;
                 Handled {
                     used: true,
+                    wake: drag.back != self.back,
                     ..Handled::default()
                 }
             }
@@ -197,13 +205,22 @@ fn bars_schema() -> Schema {
     }
 }
 
+/// The one output: how many bars before the latest the line ends.
+fn back_schema() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("back", ColumnType::I64)],
+        key: None,
+        tags: Vec::new(),
+    }
+}
+
 impl Node for Sparkline {
     fn inputs(&self) -> Vec<Schema> {
         vec![bars_schema()]
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        Vec::new()
+        vec![back_schema()]
     }
 
     fn update(
@@ -211,15 +228,28 @@ impl Node for Sparkline {
         _context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
-        let Some(bars) = inputs.first().filter(|bars| !bars.changes.is_empty()) else {
-            return Ok(Vec::new());
-        };
-        self.closes = match bars.dataset.column("close").map(|column| &column.values) {
-            Some(ColumnValues::F64(closes)) => closes.clone(),
-            Some(_) | None => Vec::new(),
-        };
-        self.back = self.back.min(self.max_back());
-        Ok(Vec::new())
+        if let Some(bars) = inputs.first().filter(|bars| !bars.changes.is_empty()) {
+            self.closes = match bars.dataset.column("close").map(|column| &column.values) {
+                Some(ColumnValues::F64(closes)) => closes.clone(),
+                Some(_) | None => Vec::new(),
+            };
+            self.back = self.back.min(self.max_back());
+        }
+        if self.written == Some(self.back) {
+            return Ok(vec![Vec::new()]);
+        }
+        self.written = Some(self.back);
+        let back = i64::try_from(self.back).map_err(|_too_far| NodeError {
+            message: "the line is panned too far back to write".into(),
+        })?;
+        let written = Dataset::new(
+            vec![Column::new("back", ColumnValues::I64(vec![back]))],
+            None,
+        )
+        .map_err(|error| NodeError {
+            message: error.to_string(),
+        })?;
+        Ok(vec![vec![Change::Reset(written)]])
     }
 }
 
@@ -279,7 +309,13 @@ impl Panel for Sparkline {
     reason = "`panel_plugin!` takes a constructor that may refuse its settings"
 )]
 fn sparkline(_settings: &Settings) -> Result<Sparkline, String> {
-    Ok(Sparkline::default())
+    Ok(Sparkline {
+        closes: Vec::new(),
+        back: 0,
+        drag: None,
+        plot: None,
+        written: None,
+    })
 }
 
 achart_sdk::panel_plugin!(sparkline, id = "test.sparkline");

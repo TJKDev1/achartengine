@@ -6,8 +6,8 @@ use achart_host_wasmtime::testing::{
     Measure, Metrics, PanelCallError, Run, TestHost, TestPanel, exact_text, plugin_panel_in,
 };
 use achart_sdk::core::{
-    Change, Column, ColumnValues, Context, Dataset, Graph, Input, Node, NodeDescription, NodeError,
-    Rng, Schema, StrValues, Timestamp,
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Graph, Input, Node,
+    NodeDescription, NodeError, Rng, Schema, StrValues, Timestamp,
 };
 use achart_sdk::draw::input::{
     Button, Input as Event, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction,
@@ -18,10 +18,11 @@ use achart_sdk::draw::theme::{LengthToken, Lengths};
 use achart_sdk::draw::{Command, Point};
 use achart_sdk::panel::{Cursor, Event as PanelEvent, Handled, ThemeValues, View};
 use achart_sdk::{Panel, Settings, SettingsCodec};
+use achart_ui::{Key, TableRows};
 
 use super::{
-    ID, MAX_SYMBOLS, Quote, SETTINGS, SYMBOLS_KEY, Watchlist, bars_schema, decode_symbols,
-    encode_symbols, quote_of, watchlist,
+    ID, MAX_SYMBOLS, Quote, Rows, SETTINGS, SYMBOLS_KEY, Watchlist, decode_symbols, encode_symbols,
+    quote_of, watchlist,
 };
 
 /// Fuel for each request and message, far more than any of them takes.
@@ -589,8 +590,40 @@ fn the_settings_give_the_ports_and_the_group() {
         assert_eq!(built(&settings), Err(refusal.into()), "{field} {value}");
     }
     let list = watchlist(&settings(3)).unwrap();
-    assert_eq!(list.inputs(), vec![bars_schema(); 3]);
-    assert_eq!(list.outputs().len(), 1);
+    assert_eq!(list.inputs(), vec![closes_by_time(); 3]);
+    assert_eq!(
+        list.outputs(),
+        [Schema {
+            columns: vec![ColumnSpec::new("symbol", ColumnType::Str)],
+            key: None,
+            tags: Vec::new(),
+        }]
+    );
+}
+
+/// What a watchlist's port takes and a source of bars gives: closes keyed by time.
+fn closes_by_time() -> Schema {
+    Schema {
+        columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+#[test]
+fn a_row_is_keyed_by_its_symbol() {
+    let rows = Rows {
+        symbols: vec!["BTC".into(), "ETH".into()],
+        quotes: Vec::new(),
+    };
+    assert_eq!(rows.key(0), Some(Key::named("BTC")));
+    assert_eq!(rows.key(1), Some(Key::named("ETH")));
+    assert_eq!(rows.key(2), None, "past the last row");
+    let moved = Rows {
+        symbols: vec!["SOL".into(), "BTC".into()],
+        quotes: Vec::new(),
+    };
+    assert_eq!(moved.key(1), rows.key(0), "the key follows the symbol");
 }
 
 /// A source that sends its batches of bars, one a step it's woken.
@@ -603,7 +636,7 @@ impl Node for ScriptSource {
     }
 
     fn outputs(&self) -> Vec<Schema> {
-        vec![bars_schema()]
+        vec![closes_by_time()]
     }
 
     fn update(
