@@ -856,6 +856,36 @@ impl core::marker::Unpin for achart_desktop::PaneChoice
 impl core::marker::UnsafeUnpin for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaneChoice
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaneChoice
+pub enum achart_desktop::PlanError
+pub achart_desktop::PlanError::Failed
+pub achart_desktop::PlanError::Failed::app_edits: alloc::vec::Vec<alloc::vec::Vec<u8>>
+pub achart_desktop::PlanError::Failed::cause: achart_desktop::StepError
+pub achart_desktop::PlanError::Failed::step: alloc::string::String
+pub achart_desktop::PlanError::NoChart
+pub achart_desktop::PlanError::NothingToRun
+pub achart_desktop::PlanError::Partway
+pub achart_desktop::PlanError::Partway::abandon: alloc::boxed::Box<achart_core::graph::history::AbandonError>
+pub achart_desktop::PlanError::Partway::cause: achart_desktop::StepError
+pub achart_desktop::PlanError::Partway::made: alloc::vec::Vec<alloc::string::String>
+pub achart_desktop::PlanError::Partway::step: alloc::string::String
+pub achart_desktop::PlanError::Preview(alloc::boxed::Box<achart_core::graph::history::AbandonError>)
+pub achart_desktop::PlanError::Refused
+pub achart_desktop::PlanError::Refused::rejection: achart_palette::plan::StepRejection
+pub achart_desktop::PlanError::Refused::step: alloc::string::String
+impl core::error::Error for achart_desktop::PlanError
+impl core::fmt::Debug for achart_desktop::PlanError
+pub fn achart_desktop::PlanError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PlanError
+pub fn achart_desktop::PlanError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PlanError
+impl core::marker::Freeze for achart_desktop::PlanError
+impl core::marker::Move for achart_desktop::PlanError
+impl core::marker::Send for achart_desktop::PlanError
+impl core::marker::Sync for achart_desktop::PlanError
+impl core::marker::Unpin for achart_desktop::PlanError
+impl core::marker::UnsafeUnpin for achart_desktop::PlanError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlanError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlanError
 pub enum achart_desktop::Platform
 pub achart_desktop::Platform::MacOs
 pub achart_desktop::Platform::Other
@@ -1509,6 +1539,24 @@ impl core::marker::Unpin for achart_desktop::StackError
 impl core::marker::UnsafeUnpin for achart_desktop::StackError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StackError
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StackError
+pub enum achart_desktop::StepError
+pub achart_desktop::StepError::Add(alloc::boxed::Box<achart_desktop::AddToChartError>)
+pub achart_desktop::StepError::App(alloc::string::String)
+pub achart_desktop::StepError::Set(alloc::boxed::Box<achart_desktop::StackError>)
+impl core::error::Error for achart_desktop::StepError
+impl core::fmt::Debug for achart_desktop::StepError
+pub fn achart_desktop::StepError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::StepError
+pub fn achart_desktop::StepError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::StepError
+impl core::marker::Freeze for achart_desktop::StepError
+impl core::marker::Move for achart_desktop::StepError
+impl core::marker::Send for achart_desktop::StepError
+impl core::marker::Sync for achart_desktop::StepError
+impl core::marker::Unpin for achart_desktop::StepError
+impl core::marker::UnsafeUnpin for achart_desktop::StepError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::StepError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::StepError
 pub enum achart_desktop::Subject
 pub achart_desktop::Subject::Node(achart_core::graph::NodeId)
 pub achart_desktop::Subject::Series(achart_core::series::SeriesId)
@@ -3122,6 +3170,8 @@ pub fn achart_desktop::PaletteLayer::apply_add(&mut self, &mut achart_desktop::W
 pub fn achart_desktop::PaletteLayer::before_outside_edit(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::PaletteAddError>
 pub const fn achart_desktop::PaletteLayer::is_previewing(&self) -> bool
 impl achart_desktop::PaletteLayer
+pub fn achart_desktop::PaletteLayer::apply_plan(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &mut achart_desktop::PalettePlan<'_, '_>) -> core::option::Option<core::result::Result<achart_desktop::PlanRan, achart_desktop::PlanError>>
+impl achart_desktop::PaletteLayer
 pub fn achart_desktop::PaletteLayer::close(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub const fn achart_desktop::PaletteLayer::cursor(&self) -> achart_abi::panel::Cursor
 pub fn achart_desktop::PaletteLayer::draw(&mut self, achart_desktop::WindowKey, dpi::LogicalSize<u32>, &achart_desktop::PaletteContext<'_>) -> core::option::Option<achart_desktop::PaletteLayerFrame>
@@ -3197,6 +3247,21 @@ impl core::marker::Unpin for achart_desktop::PaletteLayerResponse
 impl core::marker::UnsafeUnpin for achart_desktop::PaletteLayerResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteLayerResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteLayerResponse
+pub struct achart_desktop::PalettePlan<'a, 'f>
+pub achart_desktop::PalettePlan::add: achart_desktop::PaletteAdd<'a>
+pub achart_desktop::PalettePlan::app: &'a achart_abi::commands::Commands
+pub achart_desktop::PalettePlan::run_app_command: &'a mut achart_desktop::RunAppCommand<'f>
+impl core::fmt::Debug for achart_desktop::PalettePlan<'_, '_>
+pub fn achart_desktop::PalettePlan<'_, '_>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a, 'f> core::marker::Forget for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> core::marker::Freeze for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> core::marker::Move for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> !core::marker::Send for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> !core::marker::Sync for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> core::marker::Unpin for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> core::marker::UnsafeUnpin for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PalettePlan<'a, 'f>
+impl<'a, 'f> !core::panic::unwind_safe::UnwindSafe for achart_desktop::PalettePlan<'a, 'f>
 pub struct achart_desktop::PaletteSources
 pub achart_desktop::PaletteSources::add_plugins: alloc::vec::Vec<achart_palette::rows::AddPlugin>
 pub achart_desktop::PaletteSources::app_commands: alloc::vec::Vec<achart_palette::rows::AppCommand>
@@ -3331,6 +3396,48 @@ impl core::marker::Unpin for achart_desktop::Placement
 impl core::marker::UnsafeUnpin for achart_desktop::Placement
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Placement
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Placement
+pub struct achart_desktop::PlanRan
+pub achart_desktop::PlanRan::label: alloc::string::String
+pub achart_desktop::PlanRan::steps: alloc::vec::Vec<alloc::string::String>
+impl core::clone::Clone for achart_desktop::PlanRan
+pub fn achart_desktop::PlanRan::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PlanRan
+impl core::cmp::PartialEq for achart_desktop::PlanRan
+pub fn achart_desktop::PlanRan::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PlanRan
+pub fn achart_desktop::PlanRan::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlanRan
+impl core::marker::Forget for achart_desktop::PlanRan
+impl core::marker::Freeze for achart_desktop::PlanRan
+impl core::marker::Move for achart_desktop::PlanRan
+impl core::marker::Send for achart_desktop::PlanRan
+impl core::marker::Sync for achart_desktop::PlanRan
+impl core::marker::Unpin for achart_desktop::PlanRan
+impl core::marker::UnsafeUnpin for achart_desktop::PlanRan
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlanRan
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlanRan
+pub struct achart_desktop::PlanSources
+impl achart_desktop::PlanSources
+pub fn achart_desktop::PlanSources::environment(&self) -> achart_palette::plan::PlanEnvironment<'_>
+pub fn achart_desktop::PlanSources::gather(&achart_desktop::Host, &achart_abi::commands::Commands, core::option::Option<achart_core::chart::ChartId>) -> Self
+impl core::clone::Clone for achart_desktop::PlanSources
+pub fn achart_desktop::PlanSources::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::PlanSources
+pub fn achart_desktop::PlanSources::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::PlanSources
+pub fn achart_desktop::PlanSources::default() -> Self
+impl core::fmt::Debug for achart_desktop::PlanSources
+pub fn achart_desktop::PlanSources::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PlanSources
+impl core::marker::Forget for achart_desktop::PlanSources
+impl core::marker::Freeze for achart_desktop::PlanSources
+impl core::marker::Move for achart_desktop::PlanSources
+impl core::marker::Send for achart_desktop::PlanSources
+impl core::marker::Sync for achart_desktop::PlanSources
+impl core::marker::Unpin for achart_desktop::PlanSources
+impl core::marker::UnsafeUnpin for achart_desktop::PlanSources
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PlanSources
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PlanSources
 pub struct achart_desktop::PlannedChange
 pub achart_desktop::PlannedChange::field: alloc::string::String
 pub achart_desktop::PlannedChange::layer: alloc::string::String
@@ -4403,3 +4510,4 @@ pub fn achart_desktop::target_label(&achart_desktop::LayerTarget) -> alloc::stri
 pub fn achart_desktop::upstream_of_live_brokers(&achart_core::graph::Graph) -> alloc::collections::btree::map::BTreeMap<achart_core::graph::NodeId, alloc::vec::Vec<achart_core::graph::NodeId>>
 pub fn achart_desktop::valid_host(&str) -> bool
 pub fn achart_desktop::valid_version(&str) -> bool
+pub type achart_desktop::RunAppCommand<'a> = (dyn core::ops::function::FnMut(&mut achart_desktop::Windows, &mut achart_desktop::Host, &str, core::option::Option<&achart_core::settings::Settings>) -> core::result::Result<(), alloc::string::String> + 'a)

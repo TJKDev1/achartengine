@@ -222,7 +222,11 @@ impl PaletteLayer {
     }
 
     /// Takes the preview back, if there is one.
-    fn abandon(&mut self, windows: &mut Windows, host: &mut Host) -> Result<(), PaletteAddError> {
+    pub(super) fn abandon(
+        &mut self,
+        windows: &mut Windows,
+        host: &mut Host,
+    ) -> Result<(), PaletteAddError> {
         if self.preview.take().is_none() {
             return Ok(());
         }
@@ -232,7 +236,7 @@ impl PaletteLayer {
     }
 
     /// The chart the palette opened over: the one its window focuses.
-    fn chart(&self, windows: &Windows) -> Result<ChartId, PaletteAddError> {
+    pub(super) fn chart(&self, windows: &Windows) -> Result<ChartId, PaletteAddError> {
         self.over
             .and_then(|key| windows.window(key))
             .and_then(crate::ChartWindow::focus)
@@ -241,7 +245,7 @@ impl PaletteLayer {
 }
 
 /// Your defaults for `plugin` from `preferences`, for the schema the host loaded it with.
-fn your_defaults(host: &Host, preferences: &Preferences, plugin: &str) -> SavedDefaults {
+pub(super) fn your_defaults(host: &Host, preferences: &Preferences, plugin: &str) -> SavedDefaults {
     host.schema_of(plugin).map_or_else(
         |_no_schema| SavedDefaults::default(),
         |schema| preferences.your_defaults(plugin, schema),
@@ -249,7 +253,7 @@ fn your_defaults(host: &Host, preferences: &Preferences, plugin: &str) -> SavedD
 }
 
 /// The add of `plugin` with `inputs` at `place` on `chart`.
-fn to_chart<'a>(
+pub(super) fn to_chart<'a>(
     add: &PaletteAdd<'a>,
     chart: ChartId,
     (plugin, inputs, place): (&'a str, &'a Settings, PanePlace),
@@ -269,4 +273,4 @@ fn to_chart<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
