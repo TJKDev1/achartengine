@@ -83,3 +83,9 @@ pub use widget::{
 };
 #[cfg(feature = "row-parts")]
 pub use widget::{KeyHint, MAX_WHY_WIDTH, RowEnd, RowParts};
+
+/// `value` kept from `min` to `max`, with `max` winning when the limits cross. `f32::clamp`
+/// panics then, and its panic message links float formatting into every plugin (#732).
+fn within(value: f32, min: f32, max: f32) -> f32 {
+    value.max(min).min(max)
+}

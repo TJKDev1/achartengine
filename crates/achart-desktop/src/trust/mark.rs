@@ -100,7 +100,7 @@ impl TrustMark {
     pub fn oklch(&self) -> Oklch {
         let oklch = self.color.to_oklch();
         Oklch {
-            lightness: oklch.lightness.clamp(0.0, 1.0),
+            lightness: oklch.lightness.max(0.0).min(1.0),
             ..oklch
         }
     }
@@ -275,7 +275,7 @@ fn luminance(color: Color) -> f64 {
 /// this crate stays free of `powf` and keeps `achart-draw`'s exact transfer curve.
 fn linear_channel(byte: u8) -> f64 {
     let lightness = Color::rgb(byte, byte, byte).to_oklab().lightness;
-    (lightness * lightness * lightness).clamp(0.0, 1.0)
+    (lightness * lightness * lightness).max(0.0).min(1.0)
 }
 
 #[cfg(test)]

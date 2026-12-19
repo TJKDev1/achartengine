@@ -169,7 +169,9 @@ fn distance_to_segment(point: (f64, f64), start: Point, end: Point) -> f64 {
     // How far along the segment the nearest point is, from 0 at `start` to 1 at `end`. A
     // segment with both ends in one place is that point.
     let fraction = if squared_length > 0.0 {
-        ((to_x * along_x + to_y * along_y) / squared_length).clamp(0.0, 1.0)
+        ((to_x * along_x + to_y * along_y) / squared_length)
+            .max(0.0)
+            .min(1.0)
     } else {
         0.0
     };

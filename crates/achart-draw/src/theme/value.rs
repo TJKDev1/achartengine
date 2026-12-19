@@ -830,7 +830,7 @@ pub(super) fn mix(a: Oklab, b: Oklab, t: f64) -> Oklab {
 
 /// `t` clamped to 0 to 1. A NaN stays NaN, which the resolver drops as not finite.
 fn unit(t: f64) -> f64 {
-    t.clamp(0.0, 1.0)
+    if t.is_nan() { t } else { t.max(0.0).min(1.0) }
 }
 
 fn color<E>(operand: &Operand) -> Result<Oklab, Failure<E>> {

@@ -334,7 +334,7 @@ impl ChartWindow {
     fn frame(&self, size: LogicalSize<u32>) -> Frame {
         let (width, height) = (pixels(size.width), pixels(size.height));
         let title_bar = self.panel_state.shell.title_bar;
-        let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).clamp(0.0, height));
+        let top = title_bar.map_or(0.0, |bar| (bar.y + bar.height).max(0.0).min(height));
         Frame {
             content: Rect {
                 x: 0.0,

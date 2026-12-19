@@ -315,7 +315,7 @@ pub(crate) fn clamp_column_width(width: f32, min: f32) -> f32 {
     if width.is_nan() {
         low
     } else {
-        width.clamp(low, high)
+        crate::within(width, low, high)
     }
 }
 
@@ -748,10 +748,11 @@ impl Placer<'_, '_> {
         let row = self.ctx.row_height();
         let height = row * float(list.shown);
         let content = row * float(list.rows.len());
-        let offset = self
-            .state
-            .scroll(list.key)
-            .clamp(0.0, (content - height).max(0.0));
+        let offset = crate::within(
+            self.state.scroll(list.key),
+            0.0,
+            (content - height).max(0.0),
+        );
         let first = fits(offset, row);
         laid(widget, slot.rect(height), Part::Rows { first, offset })
     }
@@ -781,7 +782,7 @@ impl Placer<'_, '_> {
         } else {
             (content - body_height).max(0.0)
         };
-        let offset = self.state.scroll(table.key).clamp(0.0, max_offset);
+        let offset = crate::within(self.state.scroll(table.key), 0.0, max_offset);
         let first = fits(offset, row);
         laid(
             widget,
@@ -841,10 +842,11 @@ impl Placer<'_, '_> {
         let mut child = self.place(&scroll.child, child_wants, slot.inside(ring));
         let content = child.rect.height + 2.0 * ring;
         let height = content.min(scroll.height.max(0.0));
-        let offset = self
-            .state
-            .scroll(scroll.key)
-            .clamp(0.0, (content - height).max(0.0));
+        let offset = crate::within(
+            self.state.scroll(scroll.key),
+            0.0,
+            (content - height).max(0.0),
+        );
         child.shift(-offset);
         let part = Part::Scroll { offset, content };
         let mut laid = laid(widget, slot.rect(height), part);
@@ -1164,7 +1166,9 @@ fn x_before(metrics: &Metrics, count: usize) -> f32 {
 fn scroll_to_caret(part: &FieldPart, inner: f32) -> f32 {
     let caret = x_at(&part.metrics, part.caret_in_shown());
     let most = (part.metrics.advance - inner).max(0.0);
-    part.scroll.clamp(0.0, most).max(caret - inner).min(caret)
+    crate::within(part.scroll, 0.0, most)
+        .max(caret - inner)
+        .min(caret)
 }
 
 impl FieldPart {

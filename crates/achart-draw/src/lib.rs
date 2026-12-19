@@ -497,7 +497,7 @@ impl Weight {
         if number.is_nan() {
             return 400;
         }
-        let hundreds = libm::roundf(number / 100.0).clamp(1.0, 9.0);
+        let hundreds = libm::roundf(number / 100.0).max(1.0).min(9.0);
         // Between 1 and 9 after clamping, so the cast is exact.
         #[expect(
             clippy::cast_possible_truncation,

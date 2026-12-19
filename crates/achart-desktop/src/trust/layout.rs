@@ -618,7 +618,7 @@ pub(crate) fn panel_rect(theme: &Theme, size: LogicalSize<u32>) -> Rect {
     // Window sizes are far below where `f32` loses whole pixels.
     #[expect(clippy::cast_precision_loss, reason = "window sizes fit in f32")]
     let (window_width, window_height) = (size.width as f32, size.height as f32);
-    let width = (window_width - 2.0 * margin).clamp(0.0, MAX_PANEL_WIDTH);
+    let width = (window_width - 2.0 * margin).max(0.0).min(MAX_PANEL_WIDTH);
     Rect {
         x: (window_width - width) / 2.0,
         y: margin,
@@ -790,7 +790,7 @@ pub(crate) fn scroll_by(scroll: &mut f32, delta: WheelDelta, max: f32) -> bool {
         WheelDelta::Lines { y, .. } => y * PIXELS_PER_LINE,
         WheelDelta::Pixels { y, .. } => y,
     };
-    let moved = (*scroll - pixels).clamp(0.0, max.max(0.0));
+    let moved = (*scroll - pixels).max(0.0).min(max.max(0.0));
     let changed = (moved - *scroll).abs() > 0.0;
     *scroll = moved;
     changed

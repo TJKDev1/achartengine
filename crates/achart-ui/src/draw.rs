@@ -306,7 +306,7 @@ fn place_axis((primary, fallback): (f32, f32), size: f32, (start, end): (f32, f3
     } else {
         max
     };
-    raw.clamp(start, max)
+    crate::within(raw, start, max)
 }
 
 fn finite_non_neg(value: f32) -> f32 {

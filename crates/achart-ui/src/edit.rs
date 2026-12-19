@@ -152,7 +152,22 @@ fn another_character(text: &str, unmodified: &Key) -> bool {
     let Key::Character(own) = unmodified else {
         return true;
     };
-    text.to_lowercase() != own.to_lowercase()
+    !text.chars().map(lower_case).eq(own.chars().map(lower_case))
+}
+
+/// `letter` in lower case, for the letters of ASCII, Latin-1, Greek and basic Cyrillic, which
+/// is what keyboard layouts put on their keys; other characters are returned as they are.
+///
+/// In those blocks each capital is a fixed distance below its small letter. Unicode's full case
+/// tables, through `str::to_lowercase`, would add about 9 KB to every plugin's gzipped `.wasm`
+/// (#732).
+fn lower_case(letter: char) -> char {
+    let distance = match letter {
+        'A'..='Z' | 'À'..='Ö' | 'Ø'..='Þ' | 'Α'..='Ρ' | 'Σ'..='Ω' | 'А'..='Я' => 0x20,
+        'Ѐ'..='Џ' => 0x50,
+        _ => return letter,
+    };
+    char::from_u32(u32::from(letter) + distance).unwrap_or(letter)
 }
 
 fn named_key(

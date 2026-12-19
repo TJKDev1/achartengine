@@ -324,7 +324,9 @@ fn near_segment(a: Point, b: Point, point: Point, reach: f32) -> bool {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length_squared = dx * dx + dy * dy;
     let along = if length_squared > 0.0 {
-        (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared).clamp(0.0, 1.0)
+        (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared)
+            .max(0.0)
+            .min(1.0)
     } else {
         0.0
     };

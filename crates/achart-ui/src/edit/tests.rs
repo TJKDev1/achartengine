@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use achart_draw::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::text::{Boundary, Metrics};
 
-use super::{Caret, Edited, key, replace, stops};
+use super::{Caret, Edited, key, lower_case, replace, stops};
 use crate::history::EditKind;
 
 /// The boundaries a measurer would give for `text`, one per character, with `e` and a combining
@@ -425,5 +425,34 @@ fn a_key_that_types_is_no_command() {
             (Caret::at(1), Edited::default()),
             "{event:?}"
         );
+    }
+}
+
+#[test]
+fn letters_fold_to_lower_case_in_the_blocks_layouts_use() {
+    let cases = [
+        ('A', 'a', "ASCII's first capital"),
+        ('Z', 'z', "and its last"),
+        ('@', '@', "before the ASCII capitals"),
+        ('[', '[', "after them"),
+        ('a', 'a', "a small letter"),
+        ('À', 'à', "Latin-1's first capital"),
+        ('Ö', 'ö', "before the multiplication sign"),
+        ('×', '×', "the multiplication sign has no case"),
+        ('Ø', 'ø', "after it"),
+        ('Þ', 'þ', "Latin-1's last capital"),
+        ('ß', 'ß', "sharp s, a small letter"),
+        ('Α', 'α', "Greek's first capital"),
+        ('Ρ', 'ρ', "before the gap"),
+        ('Σ', 'σ', "after it"),
+        ('Ω', 'ω', "Greek's last capital"),
+        ('Ѐ', 'ѐ', "Cyrillic's first capital"),
+        ('Џ', 'џ', "the last of the first block"),
+        ('А', 'а', "the basic capitals"),
+        ('Я', 'я', "and their last"),
+        ('Ą', 'Ą', "Latin Extended-A isn't folded"),
+    ];
+    for (letter, lower, case) in cases {
+        assert_eq!(lower_case(letter), lower, "{case}");
     }
 }

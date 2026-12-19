@@ -975,7 +975,7 @@ impl ImeArea {
         if !edges.iter().all(|edge| edge.is_finite()) {
             return None;
         }
-        let limit = |value: f32| value.clamp(-1e9, 1e9);
+        let limit = |value: f32| value.max(-1e9).min(1e9);
         let [left, top, right, bottom] = edges.map(limit);
         let (x, y) = (left.floor() as i32, top.floor() as i32);
         let (end_x, end_y) = (right.ceil() as i32, bottom.ceil() as i32);
@@ -1060,7 +1060,8 @@ fn logical_size(size: PhysicalSize<u32>, scale_factor: f64) -> LogicalSize<u32> 
         } else {
             (f64::from(physical) / scale)
                 .round()
-                .clamp(1.0, f64::from(u32::MAX)) as u32
+                .max(1.0)
+                .min(f64::from(u32::MAX)) as u32
         }
     };
     LogicalSize::new(axis(size.width), axis(size.height))

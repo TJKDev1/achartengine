@@ -118,7 +118,8 @@ fn fitted(size: FrameSize, monitor: &Monitor) -> FrameSize {
     let most = |physical: u32| {
         (f64::from(physical) / monitor.scale)
             .floor()
-            .clamp(1.0, f64::from(u32::MAX)) as u32
+            .max(1.0)
+            .min(f64::from(u32::MAX)) as u32
     };
     FrameSize {
         width: size.width.min(most(monitor.width)),
@@ -190,7 +191,8 @@ fn physical_size(size: Option<FrameSize>, monitor: &Monitor) -> (i64, i64) {
     let scaled = |logical: u32| {
         (f64::from(logical) * monitor.scale)
             .round()
-            .clamp(1.0, f64::from(u32::MAX)) as i64
+            .max(1.0)
+            .min(f64::from(u32::MAX)) as i64
     };
     (scaled(size.width), scaled(size.height))
 }

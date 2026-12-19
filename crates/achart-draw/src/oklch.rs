@@ -108,12 +108,12 @@ impl Oklch {
         let lightness = if self.lightness.is_nan() {
             0.0
         } else {
-            self.lightness.clamp(0.0, 1.0)
+            self.lightness.max(0.0).min(1.0)
         };
         let color = Self { lightness, ..self };
         Self {
             chroma: srgb_chroma(color),
-            alpha: self.alpha.clamp(0.0, 1.0),
+            alpha: self.alpha.max(0.0).min(1.0),
             ..color
         }
         .to_oklab()
