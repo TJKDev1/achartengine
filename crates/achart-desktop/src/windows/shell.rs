@@ -43,7 +43,7 @@ use super::{
 };
 use crate::host::{PanelTheme, ShellBridge, WasmShell};
 use crate::keymap::{CommandRef, Owner, PrimaryModifier};
-use crate::{CommandRun, DesktopError, Host};
+use crate::{CommandRun, DesktopError, Host, TimeZone};
 
 /// The point and chart of the latest secondary-button press on a chart in a window, which went
 /// to the shell so it could open the chart's context menu (ADR 0064). A command the user picks
@@ -812,6 +812,7 @@ impl Windows {
     fn arrange(&mut self, host: &mut Host, key: WindowKey, size: LogicalSize<u32>, app: &Theme) {
         let running = host.running_shell();
         self.sync_shell_state(host, Some(key));
+        let zone = self.zone.clone();
         let Some(window) = self.open.get_mut(&key) else {
             return;
         };
@@ -820,7 +821,7 @@ impl Windows {
             give_shell_keys(host, WindowId(key.0), window);
         }
         let viewed = running
-            .map(|_| window_view(window, host, key, size))
+            .map(|_| window_view(window, host, (key, size), &zone))
             .and_then(|view| {
                 let frame = Frame {
                     content: view.content,
@@ -871,13 +872,13 @@ impl Windows {
 }
 
 /// The View of `window`, the window `key` of `size`, as the shell gets it: its frame, its charts
-/// in the layout's order with their symbols and readouts, its panels with their titles, and
-/// what has its keyboard.
+/// in the layout's order with their symbols and readouts, its panels with their titles, what
+/// has its keyboard, and `zone`, the time zone its charts show times in.
 fn window_view(
     window: &ChartWindow,
     host: &mut Host,
-    key: WindowKey,
-    size: LogicalSize<u32>,
+    (key, size): (WindowKey, LogicalSize<u32>),
+    zone: &TimeZone,
 ) -> WindowView {
     let frame = window.frame(size);
     let panels = window
@@ -928,6 +929,7 @@ fn window_view(
         panels,
         // `arrange` gave the shell the keyboard of a window nothing else has it of.
         keyboard: window.keyboard_target().unwrap_or(KeyboardTarget::Shell),
+        zone: zone.label(host.stepped_at()),
     }
 }
 

@@ -20,7 +20,7 @@ use achart_sdk::panel::{Cursor, Event, Handled, TextArea, ThemeValues};
 use achart_sdk::shell::{
     Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
     ShellCall, ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    WindowChart, WindowPanel, WindowView,
+    WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 
 use super::tabs;
@@ -238,7 +238,10 @@ fn window(panels: usize) -> WindowView {
         symbol: symbol.into(),
         timeframe: timeframe.into(),
         link: None,
-        readout: readout.map(Into::into),
+        readout: readout.map(|value| achart_sdk::view::Readout {
+            value: value.into(),
+            change: None,
+        }),
     };
     WindowView {
         window: WINDOW,
@@ -258,6 +261,7 @@ fn window(panels: usize) -> WindowView {
             })
             .collect(),
         keyboard: KeyboardTarget::Chart(ChartId(1)),
+        zone: ZoneLabel::utc(),
     }
 }
 
@@ -1299,5 +1303,41 @@ fn report_logs_what_installed_gave() {
     assert_eq!(
         logged,
         ["tools: achart.trendline=Trend line; active: achart.trendline; shortcuts: undo=⇧⌘N"]
+    );
+}
+
+#[test]
+fn report_logs_the_last_views_zone_and_readouts() {
+    let mut shells = shells();
+    shells.start(None);
+    let mut view = window(0);
+    view.zone = ZoneLabel {
+        name: "Europe/Berlin".into(),
+        offset: "UTC+01:00".into(),
+    };
+    view.charts[0].readout = Some(achart_sdk::view::Readout {
+        value: "64,000.5".into(),
+        change: Some(achart_sdk::view::ReadoutChange {
+            amount: "-12.5".into(),
+            percent: None,
+            direction: achart_sdk::view::ChangeDirection::Down,
+        }),
+    });
+    let _viewed = shells.both(&ShellRequest::View(view));
+    let _cleared = shells.host.logs.take();
+    assert_eq!(shells.command("report"), ShellResponse::Done);
+    let logged: Vec<String> = shells
+        .host
+        .logs
+        .take()
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        logged,
+        [
+            "tools: ; active: -; shortcuts: ; zone: Europe/Berlin UTC+01:00; readouts: \
+          BTCUSDT=64,000.5 -12.5 - Down, ETHUSDT=-"
+        ]
     );
 }

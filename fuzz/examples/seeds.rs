@@ -19,7 +19,7 @@ use achart_abi::settings_schema::{
 use achart_abi::shell::{
     CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin,
     SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput, ShellRequest,
-    ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
+    ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{
     CallResult, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel, MacAlgorithm,
@@ -40,8 +40,9 @@ use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke
 use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
 use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
 use achart_view::{
-    AxisFit, Direction, FitColumn, Frame, LinearScale, LinkGroup, LogScale, Place, Session,
-    SessionScale, Sessions, Shape, Span, TimeScale, XScale, YScale,
+    AxisFit, ChangeDirection, Direction, FitColumn, Frame, LinearScale, LinkGroup, LogScale, Place,
+    Readout, ReadoutChange, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
+    YScale,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -386,7 +387,14 @@ fn window_view() -> WindowView {
             symbol: "BTCUSDT".into(),
             timeframe: "1h".into(),
             link: Some(LinkGroup(1)),
-            readout: Some("97 512.40".into()),
+            readout: Some(Readout {
+                value: "97 512.40".into(),
+                change: Some(ReadoutChange {
+                    amount: "+1 822.20".into(),
+                    percent: Some("+1.92%".into()),
+                    direction: ChangeDirection::Up,
+                }),
+            }),
         }],
         panels: vec![WindowPanel {
             node: 3,
@@ -394,6 +402,10 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         keyboard: KeyboardTarget::Shell,
+        zone: ZoneLabel {
+            name: "Europe/Berlin".into(),
+            offset: "UTC+01:00".into(),
+        },
     }
 }
 
