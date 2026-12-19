@@ -102,7 +102,7 @@ declare -A allowed=(
   # bus and real I/O, the charts in windows laid out with the view, and workspaces (ADR 0053,
   # ADR 0055, ADR 0068). It draws its trust screens and settings forms with achart-ui (ADR 0063)
   # and runs the command palette model with achart-palette (ADR 0075). No market crates or plugins.
-  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-ui achart-palette achart-workspace"
+  [achart-desktop]="achart-core achart-abi achart-draw achart-view achart-series achart-chart achart-host achart-host-wasmtime achart-frontend-wgpu achart-ui achart-palette achart-workspace achart-dev-channel"
   # The browser host, the web counterpart of the desktop host: the graph, feeds, the chart, the
   # theme stack and the state hand-off (ADR 0068). No market crates or plugins; the plugin host
   # joins with its `plugins` feature (#227).
