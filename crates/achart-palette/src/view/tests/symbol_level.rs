@@ -177,7 +177,7 @@ fn escape_left_arrow_and_back_return_to_the_query() {
 }
 
 #[test]
-fn a_symbol_row_has_a_chevron_and_its_levels_rows_none() {
+fn a_symbol_row_shows_a_chevron_and_its_levels_rows_do_not() {
     let entries = vec![entry()];
     let sources = Sources {
         catalog_entries: &entries,
@@ -202,5 +202,234 @@ fn a_symbol_row_has_a_chevron_and_its_levels_rows_none() {
         chevrons(&palette),
         [false, false],
         "its timeframes open nothing more"
+    );
+}
+
+fn entry_titled(id: &str) -> CatalogEntry {
+    let mut entry = entry();
+    entry.entry.id = String::from(id);
+    entry.entry.title = String::from(id);
+    entry.entry.kind = EntryKind::Symbol(String::from(id));
+    entry
+}
+
+fn held(
+    named: NamedKey,
+    state: achart_draw::input::KeyState,
+    control: bool,
+) -> achart_draw::input::Input {
+    achart_draw::input::Input::Key(achart_draw::input::KeyEvent {
+        key: achart_draw::input::Key::Named(named),
+        unmodified: achart_draw::input::Key::Named(named),
+        state,
+        modifiers: achart_draw::input::Modifiers {
+            control,
+            ..achart_draw::input::Modifiers::NONE
+        },
+    })
+}
+
+#[test]
+fn going_back_up_keeps_the_selection_and_puts_the_caret_at_the_end() {
+    let entries = vec![entry_titled("BTC-EUR"), entry_titled("BTC-USD")];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "btc", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
+    let usd = Some(RowId::catalog_entry("src.cb", "BTC-USD"));
+    assert_eq!(palette.selected_row().map(|row| row.id.clone()), usd);
+    for round in 0..2 {
+        drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+        assert_eq!(
+            palette.level(),
+            &PaletteLevel::Symbol {
+                title: String::from("BTC-USD")
+            },
+            "round {round}: → opens the selected symbol"
+        );
+        // Drawing the level, which has no query field, drops the field's caret.
+        drop(palette.draw(placement(), &draw));
+        drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+        drop(palette.draw(placement(), &draw));
+        assert_eq!(
+            palette.selected_row().map(|row| row.id.clone()),
+            usd,
+            "round {round}: the selection waited"
+        );
+    }
+    drop(commit(&mut palette, "x", &ctx, &draw));
+    assert_eq!(palette.query(), "btcx", "typing goes on at the end");
+}
+
+#[test]
+fn the_level_takes_only_a_plain_enter_or_esc_press() {
+    let entries = vec![entry()];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let runs = |effects: &[PaletteEffect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PaletteEffect::Activate(_)))
+    };
+    for (name, key) in [
+        (
+            "a repeat",
+            held(
+                NamedKey::Enter,
+                achart_draw::input::KeyState::Repeated,
+                false,
+            ),
+        ),
+        (
+            "Ctrl Enter",
+            held(NamedKey::Enter, achart_draw::input::KeyState::Pressed, true),
+        ),
+        (
+            "Ctrl Esc",
+            held(
+                NamedKey::Escape,
+                achart_draw::input::KeyState::Pressed,
+                true,
+            ),
+        ),
+        (
+            "a held Esc",
+            held(
+                NamedKey::Escape,
+                achart_draw::input::KeyState::Repeated,
+                false,
+            ),
+        ),
+    ] {
+        let (mut palette, _) = drilled(&ctx, &draw);
+        let response = palette.input(&key, &ctx, &draw);
+        assert!(!runs(&response.effects), "{name} runs nothing");
+        assert!(
+            matches!(palette.level(), PaletteLevel::Symbol { .. }),
+            "{name} stays on the level"
+        );
+    }
+}
+
+#[test]
+fn a_row_that_named_a_timeframe_starts_its_level_there() {
+    let entries = vec![entry()];
+    let sources = Sources {
+        catalog_entries: &entries,
+        chart_timeframe: Some("1d"),
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "btc 1h", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(
+        palette.selected_row().map(|row| row.id.clone()),
+        Some(RowId::symbol_level("tf:1h")),
+        "`btc 1h` starts on 1h, not the chart's 1d"
+    );
+}
+
+#[test]
+fn an_entry_with_nothing_to_list_opens_at_once() {
+    let mut bare = entry();
+    bare.entry.timeframes.clear();
+    let entries = vec![bare];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let (palette, effects) = drilled(&ctx, &draw);
+    assert_eq!(
+        effects.first(),
+        Some(&PaletteEffect::Activate(PaletteAction::OpenCatalogEntry {
+            plugin: String::from("src.cb"),
+            entry_id: String::from("BTC-USD"),
+            timeframe: None,
+        })),
+        "no timeframes and no commands: → opens the symbol"
+    );
+    assert!(!palette.is_open());
+}
+
+#[test]
+fn a_timeframe_the_entry_no_longer_lists_starts_on_the_first() {
+    let entries = vec![entry()];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Symbols), &ctx);
+    drop(palette.draw(placement(), &draw));
+    // The row names 1d, the entry's second timeframe.
+    drop(commit(&mut palette, "btc 1d", &ctx, &draw));
+    // The catalog's answer since lists 1h alone, and the app offers Add alert.
+    let mut fewer = entry();
+    fewer.entry.timeframes.truncate(1);
+    let entries = vec![fewer];
+    let commands = vec![alert()];
+    let symbol_commands = vec![String::from("app.alert")];
+    let now = Sources {
+        catalog_entries: &entries,
+        app_commands: &commands,
+        symbol_commands: &symbol_commands,
+        ..Sources::default()
+    };
+    let ctx = qctx(&now, &history, 100);
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(
+        palette.selected_row().map(|row| row.id.clone()),
+        Some(RowId::symbol_level("tf:1h")),
+        "never Add alert, which sits where 1d was"
+    );
+}
+
+#[test]
+fn enter_on_back_goes_up_and_page_down_moves_to_the_last_row() {
+    let entries = vec![entry()];
+    let sources = Sources {
+        catalog_entries: &entries,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let runs = |effects: &[PaletteEffect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, PaletteEffect::Activate(_)))
+    };
+    let (mut palette, _) = drilled(&ctx, &draw);
+    drop(palette.draw(placement(), &draw));
+    let tab = palette.input(&named_key(NamedKey::Tab), &ctx, &draw);
+    assert!(tab.used, "the level's controls take Tab");
+    let enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(!runs(&enter.effects), "Enter on Back runs no row");
+    assert_eq!(palette.level(), &PaletteLevel::Search, "it goes back up");
+
+    let (mut palette, _) = drilled(&ctx, &draw);
+    drop(palette.input(&named_key(NamedKey::PageDown), &ctx, &draw));
+    assert_eq!(
+        palette.selected_index(),
+        Some(1),
+        "Page Down moves to the last row"
     );
 }

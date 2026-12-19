@@ -22,9 +22,10 @@ pub const SYMBOL_ARGUMENT: &str = "symbol";
 /// plugin id, if the command declares it.
 pub const SOURCE_ARGUMENT: &str = "source";
 
-/// The rows of the level `entry` drills into, and the index of the one Enter runs: one row per
-/// timeframe the entry lists, which opens the entry on it, then each of
-/// [`Sources::symbol_commands`] that the app declares and that takes the symbol, run with it.
+/// The rows of `entry`'s level and the index of the row Enter runs. First comes one row per
+/// timeframe the entry lists, each opening the entry on that timeframe. Then comes a row for
+/// each of [`Sources::symbol_commands`] that the app declares, that isn't sensitive, and whose
+/// parameters accept the symbol.
 ///
 /// The row Enter runs is the timeframe the current chart shows, or the first timeframe, or
 /// `None` when the entry lists none. A file or a metric has no symbol, so it gets its
@@ -44,7 +45,7 @@ pub fn symbol_level_rows(
             level_row(
                 &format!("tf:{name}"),
                 name,
-                RowIcon::Symbol,
+                (RowKind::Symbol, RowIcon::Symbol),
                 PaletteAction::OpenCatalogEntry {
                     plugin: entry.plugin_id.clone(),
                     entry_id: entry.entry.id.clone(),
@@ -56,6 +57,7 @@ pub fn symbol_level_rows(
     let current = sources
         .chart_timeframe
         .and_then(|shown| rows.iter().position(|row| row.title == shown));
+    // Computed before the commands are added, so Enter starts on a timeframe, never a command.
     let default = current.or_else(|| (!rows.is_empty()).then_some(0));
     if let EntryKind::Symbol(symbol) = &entry.entry.kind {
         rows.extend(
@@ -69,7 +71,8 @@ pub fn symbol_level_rows(
 }
 
 /// The row running the app command `id` on `symbol` from `source`, or `None` if the app
-/// doesn't declare the command, it is sensitive, or the arguments fail its parameters.
+/// doesn't declare the command, it is sensitive, it takes no parameters, or its parameters
+/// refuse the arguments.
 fn symbol_command_row(
     id: &str,
     symbol: &str,
@@ -100,21 +103,28 @@ fn symbol_command_row(
     let mut row = level_row(
         &format!("cmd:{id}"),
         command.title.clone(),
-        RowIcon::Command,
+        (RowKind::Command, RowIcon::Command),
         PaletteAction::RunAppCommand {
             command: command.id.clone(),
             arguments,
         },
     );
-    row.kind = RowKind::Command;
     row.shortcut.clone_from(&target.shortcut);
+    row.toggled_on = target.toggled_on;
     Some(row)
 }
 
-fn level_row(part: &str, title: String, icon: RowIcon, action: PaletteAction) -> PaletteRow {
+/// One of the level's rows. Every row of the level sits in the Symbols group: the level shows
+/// one list, headed with the group's name.
+fn level_row(
+    part: &str,
+    title: String,
+    (kind, icon): (RowKind, RowIcon),
+    action: PaletteAction,
+) -> PaletteRow {
     PaletteRow {
         id: RowId::symbol_level(part),
-        kind: RowKind::Symbol,
+        kind,
         icon,
         origin: RowOrigin::App,
         group: RowGroup::Symbols,

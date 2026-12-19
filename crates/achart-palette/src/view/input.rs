@@ -25,7 +25,9 @@ use crate::rows::{
 use crate::scope::parse_scope;
 use crate::wait::{EnterDecision, QueryState, SelectionState};
 
-use super::tree::{EscapeStep, PIN_SOURCE, SYMBOL_TABS, UiMessage, build_tree, escape_step};
+use super::tree::{
+    EscapeStep, PIN_SOURCE, SYMBOL_BACK, SYMBOL_TABS, UiMessage, build_tree, escape_step,
+};
 use super::{
     AskSession, DrawContext, FOLLOWUP_FIELD, ImeState, PALETTE_LIST, Palette, PaletteEffect,
     PaletteLevel, PaletteResponse, PressState, QUERY_FIELD,
@@ -397,8 +399,12 @@ impl Palette {
                 self.activate_row_index(index, ctx)
             }
             PaletteAction::OpenCatalogEntry {
-                plugin, entry_id, ..
-            } => self.enter_symbol_level(&plugin, &entry_id, ctx),
+                plugin,
+                entry_id,
+                timeframe,
+            } => self
+                .enter_symbol_level((&plugin, &entry_id), timeframe, ctx)
+                .unwrap_or_else(|| self.activate_row_index(index, ctx)),
             PaletteAction::RunAppCommand { .. }
             | PaletteAction::RunPluginCommand { .. }
             | PaletteAction::OpenSymbol { .. }
@@ -419,26 +425,35 @@ impl Palette {
     }
 
     /// Opens the level of the catalog entry `entry_id` from `plugin`: its timeframes, then the
-    /// app's commands that act on a symbol. The query and its rows wait underneath.
+    /// app's commands that act on a symbol, starting on `timeframe` when the row named one. The
+    /// query, its rows and the selection wait underneath. Returns `None`, opening nothing, when
+    /// the entry is gone or its level would be empty, so the caller runs the row instead.
     fn enter_symbol_level(
         &mut self,
-        plugin: &str,
-        entry_id: &str,
+        (plugin, entry_id): (&str, &str),
+        timeframe: Option<usize>,
         ctx: &QueryContext<'_>,
-    ) -> Vec<PaletteEffect> {
-        let Some(entry) = ctx
+    ) -> Option<Vec<PaletteEffect>> {
+        let entry = ctx
             .sources
             .catalog_entries
             .iter()
-            .find(|entry| entry.plugin_id == plugin && entry.entry.id == entry_id)
-        else {
-            return Vec::new();
-        };
+            .find(|entry| entry.plugin_id == plugin && entry.entry.id == entry_id)?;
         let (rows, default_enter) = symbol_level_rows(entry, ctx.sources);
+        if rows.is_empty() {
+            return None;
+        }
+        // A row such as `btc 4h` named its timeframe; the level starts there.
+        let default_enter = timeframe
+            .filter(|index| *index < entry.entry.timeframes.len())
+            .or(default_enter);
+        self.state.level_return = Some((
+            self.state.selected_id.take(),
+            self.state.user_moved_selection,
+        ));
         self.state.selected_id = default_enter
             .and_then(|index| rows.get(index))
             .map(|row| row.id.clone());
-        self.state.user_moved_selection = false;
         self.state.rows = BuiltRows {
             rows,
             default_enter,
@@ -449,30 +464,40 @@ impl Palette {
             title: entry.entry.title.clone(),
         };
         self.ui.set_focus(Some(QUERY_FIELD));
-        Vec::new()
+        Some(Vec::new())
     }
 
-    /// Goes back from a symbol's level to the query it was opened from, with its rows.
+    /// Goes back from a symbol's level to the query it was opened from: its rows, the row that
+    /// was selected if it is still there, and the caret at the query's end, where → found it.
     fn leave_symbol_level(&mut self, ctx: &QueryContext<'_>) {
         self.state.level = PaletteLevel::Search;
-        self.state.user_moved_selection = false;
-        self.ui.set_focus(Some(QUERY_FIELD));
+        let (selected, moved) = self.state.level_return.take().unwrap_or((None, false));
+        self.state.user_moved_selection = moved;
+        self.state.selected_id = selected;
         self.refresh(ctx);
+        // The level's tree has no query field, so drawing it dropped the field's caret.
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.ui.set_caret(QUERY_FIELD, self.state.query.len());
     }
 
     /// A key on a symbol's level: ↑ and ↓ move, Enter runs the row, Esc and ← go back up, and
-    /// the rest reach the list (the palette mock's SPEC §6). The level has no text field, so ←
-    /// always finds the input empty.
+    /// the rest reach the controls (the palette mock's SPEC §6). ← always goes up, since the
+    /// level has no text field whose caret it could move. Keys held with Ctrl, Alt or the
+    /// platform key, and Enter on the focused Back button, reach the controls too.
     fn handle_symbol_key(
         &mut self,
         event: &KeyEvent,
         ctx: &QueryContext<'_>,
         draw: &DrawContext<'_>,
     ) -> PaletteResponse {
+        let modifiers = event.modifiers;
+        let plain = !modifiers.control && !modifiers.alt && !modifiers.meta && !modifiers.shift;
         let named = match &event.key {
-            KeyName::Named(named) => Some(*named),
-            KeyName::Character(_) | KeyName::Other => None,
+            KeyName::Named(named) if plain => Some(*named),
+            KeyName::Named(_) | KeyName::Character(_) | KeyName::Other => None,
         };
+        let pressed = event.state == KeyState::Pressed;
+        let on_back = self.ui.focus() == Some(SYMBOL_BACK);
         let handled = |effects| PaletteResponse {
             effects,
             used: true,
@@ -480,7 +505,7 @@ impl Palette {
             ..PaletteResponse::default()
         };
         match named {
-            Some(NamedKey::Escape | NamedKey::ArrowLeft) => {
+            Some(NamedKey::Escape | NamedKey::ArrowLeft) if pressed => {
                 self.leave_symbol_level(ctx);
                 handled(Vec::new())
             }
@@ -490,7 +515,7 @@ impl Palette {
                 self.move_selection(named);
                 handled(Vec::new())
             }
-            Some(NamedKey::Enter) => {
+            Some(NamedKey::Enter) if pressed && !on_back => {
                 let effects = self
                     .selected_index()
                     .map(|index| self.activate_row_index(index, ctx))

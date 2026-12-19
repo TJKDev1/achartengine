@@ -331,6 +331,9 @@ pub(crate) struct PaletteState {
     pub(crate) scope: Option<Scope>,
     /// Which sources the `@` scope's search reaches.
     pub(crate) symbols: SymbolSearch,
+    /// While a symbol's level is open, the selection it replaced and whether the user had
+    /// moved it, put back on leaving.
+    pub(crate) level_return: Option<(Option<RowId>, bool)>,
     /// The `@` scope's source tabs after the Pinned one: the pinned sources, then the others,
     /// each in the order the host listed them. Empty outside `@`.
     pub(crate) tabs: Vec<SymbolSource>,
@@ -412,6 +415,7 @@ impl Palette {
                 style,
                 scope: None,
                 symbols: SymbolSearch::CurrentAndPinned,
+                level_return: None,
                 tabs: Vec::new(),
                 query: String::new(),
                 level: PaletteLevel::Search,
@@ -444,6 +448,7 @@ impl Palette {
         self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
+        self.state.level_return = None;
         self.state.selected_id = None;
         self.state.user_moved_selection = false;
         self.state.wait.reset();
@@ -466,6 +471,7 @@ impl Palette {
         self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
+        self.state.level_return = None;
         self.state.rows = BuiltRows::default();
         self.state.groups.clear();
         self.state.selected_id = None;

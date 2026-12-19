@@ -28,7 +28,7 @@ const ASK_SCROLL: Key = Key::named("palette.ask.scroll");
 const ASK_BACK: Key = Key::named("palette.ask.back");
 const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
 pub(crate) const SYMBOL_TABS: Key = Key::named("palette.symbols.tabs");
-const SYMBOL_BACK: Key = Key::named("palette.symbol.back");
+pub(crate) const SYMBOL_BACK: Key = Key::named("palette.symbol.back");
 pub(crate) const PIN_SOURCE: Key = Key::named("palette.symbols.pin");
 /// The Ask follow-up field's placeholder and name.
 const FOLLOW_UP: &str = "Follow-up";
@@ -144,7 +144,8 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         hint: Cow::Owned(row.hint.clone()),
         why: row.why.clone().map(Cow::Owned).unwrap_or_default(),
         end,
-        // A symbol's level is the last: its timeframes open the symbol rather than a level.
+        // Nothing opens below a symbol's level, so its rows (told apart by their ids) get no
+        // chevron, though a timeframe row's `OpenCatalogEntry` would draw one elsewhere.
         chevron: !row.id.is_symbol_level()
             && (opens_a_level(&row.action) || drill_label(&row.action).is_some()),
     }
@@ -389,52 +390,6 @@ pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMe
         PaletteLevel::Ask(session) => ask_tree(session, height),
         PaletteLevel::Symbol { title } => symbol_tree(palette, title, height),
     }
-}
-
-/// A symbol's level: Back and the symbol's title in the head, its rows, and the footer's keys.
-fn symbol_tree<'a>(
-    palette: &'a PaletteState,
-    title: &'a str,
-    height: f32,
-) -> Widget<'a, UiMessage> {
-    let head = Widget::Stack(Stack {
-        axis: Axis::Row,
-        gap: Gap::Small,
-        padding: Gap::None,
-        children: vec![
-            Widget::Button(Button {
-                key: SYMBOL_BACK,
-                label: Cow::Borrowed("Back"),
-                icon: ButtonIcon::None,
-                kind: ButtonKind::Quiet,
-                on_press: Some(UiMessage::SymbolBack),
-            }),
-            Widget::styled(title, TextStyle::Heading),
-        ],
-    });
-    let mut keys = Vec::new();
-    if let Some(verb) = palette.selected_row().and_then(enter_verb) {
-        keys.push(Widget::key_hint(["↵"], verb));
-    }
-    keys.push(Widget::Fill);
-    keys.push(Widget::key_hint(["Esc"], "Back"));
-    Widget::Stack(Stack {
-        axis: Axis::Column,
-        gap: Gap::Small,
-        padding: Gap::None,
-        children: vec![
-            head,
-            Widget::Divider,
-            results_area(palette, list_room(height)),
-            Widget::Divider,
-            Widget::Stack(Stack {
-                axis: Axis::Row,
-                gap: Gap::Large,
-                padding: Gap::None,
-                children: keys,
-            }),
-        ],
-    })
 }
 
 fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
@@ -707,6 +662,11 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     }
     let escape = escape_step(&palette.query, palette.scope);
     keys.push(Widget::key_hint(["Esc"], escape.label()));
+    footer_row(keys)
+}
+
+/// A footer's key hints in a row.
+fn footer_row(keys: Vec<Widget<'_, UiMessage>>) -> Widget<'_, UiMessage> {
     Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Large,
@@ -793,6 +753,49 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
                 })),
             }),
             follow_up,
+        ],
+    })
+}
+
+/// A symbol's level: the head, its rows, and a footer of the selected row's Enter and Esc
+/// Back. The head has Back before the title, where SPEC §1 of the palette mock puts a level's
+/// Back. The level opens only with rows, so its list is never empty.
+fn symbol_tree<'a>(
+    palette: &'a PaletteState,
+    title: &'a str,
+    height: f32,
+) -> Widget<'a, UiMessage> {
+    let head = Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: vec![
+            Widget::Button(Button {
+                key: SYMBOL_BACK,
+                label: Cow::Borrowed("Back"),
+                icon: ButtonIcon::None,
+                kind: ButtonKind::Quiet,
+                on_press: Some(UiMessage::SymbolBack),
+            }),
+            Widget::styled(title, TextStyle::Heading),
+        ],
+    });
+    let mut keys = Vec::new();
+    if let Some(verb) = palette.selected_row().and_then(enter_verb) {
+        keys.push(Widget::key_hint(["↵"], verb));
+    }
+    keys.push(Widget::Fill);
+    keys.push(Widget::key_hint(["Esc"], "Back"));
+    Widget::Stack(Stack {
+        axis: Axis::Column,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: vec![
+            head,
+            Widget::Divider,
+            results_area(palette, list_room(height)),
+            Widget::Divider,
+            footer_row(keys),
         ],
     })
 }

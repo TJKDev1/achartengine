@@ -399,3 +399,22 @@ fn the_caret_reads_where_it_stands_and_nothing_over_a_selection() {
     panel.input(&key_with(NamedKey::ArrowLeft, Modifiers::SHIFT));
     assert_eq!(panel.ui.caret(NAME), None, "a selection again");
 }
+
+#[test]
+fn a_set_caret_takes_the_next_key_and_stays_within_the_text() {
+    let mut panel = named("bé");
+    panel.ui.set_caret(NAME, 1);
+    assert_eq!(
+        panel.ui.caret(NAME),
+        Some(1),
+        "between b and é, nothing selected"
+    );
+    let sent = panel.text(&commit("x"));
+    assert_eq!(sent.messages, [typed("bxé")], "typing goes in at the caret");
+    // "bxé" is four bytes: 4 is its end, and 3 falls inside é, which starts at 2.
+    for (asked, kept) in [(99, 4), (3, 2)] {
+        panel.ui.set_caret(NAME, asked);
+        drop(panel.view());
+        assert_eq!(panel.ui.caret(NAME), Some(kept), "{asked} draws at {kept}");
+    }
+}

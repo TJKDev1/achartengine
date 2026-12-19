@@ -712,9 +712,11 @@ pub struct Sources<'a> {
     pub symbol_tabs: &'a [SymbolSource],
     /// Prices the host already holds for catalog entries.
     pub quotes: &'a [SymbolQuote],
-    /// The app commands a symbol's level offers after its timeframes, such as Add alert and
-    /// Compare, by id. Each takes the symbol in a text parameter named [`SYMBOL_ARGUMENT`],
-    /// and its source's plugin id in [`SOURCE_ARGUMENT`] if it declares one.
+    /// Ids of the app commands a symbol's level lists after its timeframes, such as Add alert
+    /// and Compare. Each runs with the symbol in its text parameter [`SYMBOL_ARGUMENT`], and with
+    /// the source's plugin id in [`SOURCE_ARGUMENT`] when the command has that parameter. An id
+    /// the app doesn't declare, a sensitive command, or one whose parameters refuse the symbol
+    /// gets no row.
     pub symbol_commands: &'a [String],
     /// Current chart's symbol, if any.
     pub chart_symbol: Option<&'a str>,

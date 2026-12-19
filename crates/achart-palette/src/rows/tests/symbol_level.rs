@@ -66,7 +66,7 @@ fn titles(rows: &[crate::rows::PaletteRow]) -> Vec<&str> {
 }
 
 #[test]
-fn a_symbols_level_lists_its_timeframes_on_the_current_one() {
+fn a_symbols_level_lists_its_timeframes_and_starts_on_the_charts() {
     let entry = entry();
     let sources = Sources {
         chart_timeframe: Some("1d"),
@@ -110,8 +110,8 @@ fn a_symbols_level_lists_its_timeframes_on_the_current_one() {
     );
 }
 
-/// The app's commands for a symbol's level, and the ids the app names: Add alert (keys Alt A)
-/// and Compare take the symbol, Compare its source too; Note takes other text, the bare one
+/// The app's commands for a symbol's level, and the ids the app names: Add alert (keys Alt A,
+/// a toggle that is on) and Compare take the symbol, Compare its source too; Note takes other text, the bare one
 /// nothing, Trade is sensitive and `app.missing` isn't declared.
 fn named_commands() -> (Vec<AppCommand>, Vec<String>) {
     let mut sensitive = command("app.trade", "Trade", &["symbol"]);
@@ -121,6 +121,7 @@ fn named_commands() -> (Vec<AppCommand>, Vec<String>) {
     });
     let mut alert = command("app.alert", "Add alert", &["symbol"]);
     alert.shortcut = Some(String::from("Alt A"));
+    alert.toggled_on = Some(true);
     let commands = vec![
         alert,
         command("app.compare", "Compare with current", &["symbol", "source"]),
@@ -143,7 +144,7 @@ fn named_commands() -> (Vec<AppCommand>, Vec<String>) {
 }
 
 #[test]
-fn the_apps_symbol_commands_follow_with_the_symbol_and_source() {
+fn only_declared_safe_commands_that_take_the_symbol_follow_the_timeframes() {
     let entry = entry();
     let (commands, symbol_commands) = named_commands();
     let sources = Sources {
@@ -155,7 +156,14 @@ fn the_apps_symbol_commands_follow_with_the_symbol_and_source() {
     let commands: Vec<_> = rows
         .iter()
         .filter(|row| row.kind == RowKind::Command)
-        .map(|row| (row.title.as_str(), row.shortcut.as_deref(), &row.action))
+        .map(|row| {
+            (
+                row.title.as_str(),
+                row.shortcut.as_deref(),
+                row.toggled_on,
+                &row.action,
+            )
+        })
         .collect();
     let symbol = || Settings::new().with("symbol", Setting::Str(String::from("BTC/USDT")));
     assert_eq!(
@@ -164,6 +172,7 @@ fn the_apps_symbol_commands_follow_with_the_symbol_and_source() {
             (
                 "Add alert",
                 Some("Alt A"),
+                Some(true),
                 &PaletteAction::RunAppCommand {
                     command: String::from("app.alert"),
                     arguments: Some(symbol()),
@@ -171,6 +180,7 @@ fn the_apps_symbol_commands_follow_with_the_symbol_and_source() {
             ),
             (
                 "Compare with current",
+                None,
                 None,
                 &PaletteAction::RunAppCommand {
                     command: String::from("app.compare"),
