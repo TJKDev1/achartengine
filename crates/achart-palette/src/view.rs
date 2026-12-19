@@ -284,8 +284,9 @@ pub(crate) struct PaletteState {
     pub(crate) wait: CatalogWait,
     pub(crate) rect: Rect,
     pub(crate) inner: Rect,
-    /// The height the widget tree was last laid out in: the tallest box's inside, which the
-    /// fitted [`inner`](Self::inner) may be shorter than.
+    /// The height of the tallest box's inside. The tree is laid out in it on every pass,
+    /// drawing and input alike, so input hits the layout that was drawn; `inner` is only as
+    /// tall as the content, and laying out in it would give other scroll heights.
     pub(crate) room: f32,
     pub(crate) press: PressState,
     pub(crate) active_touch: Option<u64>,
@@ -588,30 +589,22 @@ impl Palette {
         let padding = draw.theme.length(LengthToken::MediumSpace);
         let width = draw.theme.length(self.state.style.width);
         let radius = draw.theme.length(self.state.style.radius);
-        let tallest = palette_rect(placement, width, self.state.style.max_height, margin);
-        let inner_most = inset_rect(tallest, padding);
+        let tallest_box = palette_rect(placement, width, self.state.style.max_height, margin);
+        let room = inset_rect(tallest_box, padding);
         let area = Area {
-            width: inner_most.width,
-            height: inner_most.height,
+            width: room.width,
+            height: room.height,
             focused: true,
         };
-        let widget_tree = tree::build_tree(&self.state, inner_most.height);
-        let frame = self.ui.view(&widget_tree, area, &lengths, draw.measure);
-        drop(widget_tree);
-        // The box fits what it holds, from its top, up to the tallest the window allows; the
-        // scroll areas inside it keep their content within that.
-        let content = frame.height.clamp(0.0, inner_most.height);
-        let rect = Rect {
-            height: (content + 2.0 * padding).min(tallest.height),
-            ..tallest
+        let frame = {
+            // The tree borrows the state, which is written below.
+            let widget_tree = tree::build_tree(&self.state, room.height);
+            self.ui.view(&widget_tree, area, &lengths, draw.measure)
         };
-        let inner = Rect {
-            height: content,
-            ..inner_most
-        };
+        let (rect, inner) = fit_box(tallest_box, room, frame.height, padding);
         self.state.rect = rect;
         self.state.inner = inner;
-        self.state.room = inner_most.height;
+        self.state.room = room.height;
         assemble_frame(self.state.style, rect, inner, radius, frame)
     }
 
@@ -829,6 +822,21 @@ fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {
     for child in &mut node.children {
         offset_semantic(child, dx, dy);
     }
+}
+
+/// The box and its inside cut to `content` high, from the top, never past the tallest box the
+/// window allows. The scroll areas inside keep longer content within that.
+fn fit_box(tallest_box: Rect, room: Rect, content: f32, padding: f32) -> (Rect, Rect) {
+    let content = content.clamp(0.0, room.height);
+    let rect = Rect {
+        height: (content + 2.0 * padding).min(tallest_box.height),
+        ..tallest_box
+    };
+    let inner = Rect {
+        height: content,
+        ..room
+    };
+    (rect, inner)
 }
 
 fn inset_rect(rect: Rect, padding: f32) -> Rect {

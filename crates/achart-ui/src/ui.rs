@@ -104,9 +104,9 @@ pub struct Frame {
     pub text_area: Option<TextArea>,
     /// The open dropdown's or menu's list, drawn above everything on surface step 2.
     pub popover: Option<Popover>,
-    /// How tall the laid-out tree is with the room for the focus ring around it, in pixels.
-    /// It may be less than the area's height, so a
-    /// box that holds the panel can fit its content, or more, when the content overflows.
+    /// The laid-out tree's height in pixels, with the focus ring's room above and below. A box
+    /// around the panel can fit its content with it: it is less than the area's height when the
+    /// content is short, and more when the content overflows.
     pub height: f32,
     /// What the widgets are, for screen readers (#132): a group the size of the panel, holding
     /// a node for each widget. `None` unless [`Ui::set_semantic_tree`] asked for it, since

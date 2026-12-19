@@ -139,10 +139,13 @@ fn search_header(palette: &PaletteState) -> Widget<'_, UiMessage> {
         }));
     }
     let placeholder = scope_placeholder(palette.scope);
+    // The scope badge isn't part of the field's accessible name, so a scoped field is named by
+    // its scope (`Add`) rather than by the placeholder (`Search`).
+    let label = palette.scope.map_or(placeholder, scope_label);
     row.push(Widget::TextField(TextField {
         key: QUERY_FIELD,
         text: Cow::Borrowed(palette.query.as_str()),
-        label: Cow::Borrowed(placeholder),
+        label: Cow::Borrowed(label),
         placeholder: Cow::Borrowed(placeholder),
         look: FieldLook::Search,
         on_change: Some(Handler::new(UiMessage::QueryEdited)),
@@ -196,13 +199,13 @@ fn format_row_line(row: &PaletteRow) -> String {
     line
 }
 
-/// The rows under the head, or `None` when there are none to show: an empty query with no
-/// rows leaves the head alone, and the field's placeholder says what to type.
+/// The rows under the head, or `None` when there are none to show: an unscoped empty query
+/// with no rows leaves the head alone, and the field's placeholder says what to type.
 fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMessage>> {
     if palette.rows.rows.is_empty() {
         let message = if palette.wait.is_waiting() {
             "Waiting for sources..."
-        } else if palette.query.trim().is_empty() {
+        } else if palette.scope.is_none() && palette.query.trim().is_empty() {
             return None;
         } else {
             "No matches"
@@ -222,6 +225,7 @@ fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMess
                     key: PALETTE_LIST,
                     rows: single,
                     selected,
+                    // At least one row, even with a limit of 0, and no blank rows past the last.
                     shown: single
                         .items
                         .len()

@@ -98,10 +98,11 @@ fn the_box_grows_a_row_at_a_time_from_its_head() {
         .text_area
         .map(|area| area.field)
         .expect("the query field has focus");
+    let divider = theme.length(LengthToken::ThinLineWidth);
     assert_eq!(
         none,
-        field.height + 2.0 * (padding + ring) + theme.length(LengthToken::SmallSpace) + 1.0,
-        "the head, its divider and the box's padding"
+        field.height + 2.0 * (padding + ring) + theme.length(LengthToken::SmallSpace) + divider,
+        "the empty box is the head, the gap and divider under it, and the padding around them"
     );
 }
 
@@ -116,7 +117,7 @@ fn one_long_group_shows_its_row_limit_and_many_groups_stop_at_the_greatest_heigh
         "a single group lists 8 rows and scrolls the rest"
     );
     let seven = frame_for(&grids(7), "grid").rect.height;
-    assert_eq!(eight - seven, row);
+    assert_eq!(eight - seven, row, "up to 8 rows, each row adds its height");
 
     let adds = |count: usize| -> Vec<_> {
         (0..count)
@@ -135,7 +136,7 @@ fn one_long_group_shows_its_row_limit_and_many_groups_stop_at_the_greatest_heigh
     let style = crate::view::PaletteStyle::default();
     assert!(
         tall == taller && taller <= style.max_height && taller > 10.0 * row,
-        "two long groups scroll inside a box that stops growing: {tall}, {taller}"
+        "two long groups stop the box growing, more than 10 rows tall, and scroll: {tall}, {taller}"
     );
 }
 
@@ -182,6 +183,43 @@ fn the_query_field_has_no_outline_or_ring_and_a_magnifier() {
     assert!(
         matches!(frame.commands.get(1), Some(Command::Polyline { stroke, .. })
             if stroke.color == Paint::Token(ColorToken::Divider)),
-        "the box's outline is a divider-weight line"
+        "the box's outline, drawn after its fill, is in color.divider"
+    );
+}
+
+/// The frame of a palette opened in the Add scope with nothing to add.
+fn empty_add_scope() -> PaletteFrame {
+    let sources = Sources::default();
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(achart_abi::palette::Scope::Add), &ctx);
+    palette.draw(placement(), &draw)
+}
+
+#[test]
+fn an_empty_scoped_query_with_no_rows_says_no_matches() {
+    let said: Vec<_> = inks(&empty_add_scope())
+        .into_iter()
+        .map(|(text, _)| text)
+        .collect();
+    assert!(
+        said.contains(&String::from("No matches")),
+        "a scope with no rows says No matches: {said:?}"
+    );
+}
+
+#[test]
+fn a_scoped_query_field_is_named_by_its_scope() {
+    let frame = empty_add_scope();
+    let name = frame
+        .semantic
+        .as_ref()
+        .and_then(|root| super::find_role(root, achart_draw::semantic::Role::TextField))
+        .map(|node| node.name.clone());
+    assert_eq!(
+        name.as_deref(),
+        Some("Add"),
+        "the query field is named for its scope, not its placeholder"
     );
 }

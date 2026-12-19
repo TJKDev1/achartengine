@@ -92,10 +92,16 @@ fn the_placeholder_shows_in_the_muted_colour_only_while_the_field_is_empty() {
 
 #[test]
 fn a_box_field_shows_its_placeholder_too() {
-    let mut panel = field_panel(FieldLook::Box, "");
-    assert!(texts(&panel.view().commands).contains(&String::from("Search")));
+    let mut empty = field_panel(FieldLook::Box, "");
+    assert!(
+        texts(&empty.view().commands).contains(&String::from("Search")),
+        "an empty box field shows the placeholder"
+    );
     let mut filled = field_panel(FieldLook::Box, "btc");
-    assert!(!texts(&filled.view().commands).contains(&String::from("Search")));
+    assert!(
+        !texts(&filled.view().commands).contains(&String::from("Search")),
+        "a filled box field hides it"
+    );
 }
 
 #[test]
@@ -130,10 +136,15 @@ fn a_focused_search_field_draws_a_magnifier_but_no_outline_or_ring() {
     assert_eq!(outlined(&commands, ColorToken::Focus).len(), 1, "ring");
 }
 
+/// Where a box field's text starts: its padding.
+const BOX_TEXT_START: f32 = 8.0;
+/// Where a search field's text starts: the padding, the 12-pixel magnifier and an 8-pixel gap.
+const SEARCH_TEXT_START: f32 = 8.0 + 12.0 + 8.0;
+/// How wide two characters are with the half-em measurer.
+const TWO_CHARACTERS: f32 = 12.0;
+
 #[test]
 fn a_search_field_starts_its_text_caret_and_clicks_after_the_magnifier() {
-    // The line is 12 high and the medium space 8, so the text starts 8 + 12 + 8 = 28 in,
-    // past a box field's 8.
     let mut boxed = field_panel(FieldLook::Box, "abc");
     let mut search = field_panel(FieldLook::Search, "abc");
     let x_of = |panel: &mut Panel<String>, what: &str| {
@@ -142,17 +153,32 @@ fn a_search_field_starts_its_text_caret_and_clicks_after_the_magnifier() {
             .find(|(content, ..)| content == what)
             .map(|(.., origin)| origin.x)
     };
-    assert_eq!(x_of(&mut boxed, "abc"), Some(8.0));
-    assert_eq!(x_of(&mut search, "abc"), Some(28.0));
+    assert_eq!(
+        x_of(&mut boxed, "abc"),
+        Some(BOX_TEXT_START),
+        "a box field's text"
+    );
+    assert_eq!(
+        x_of(&mut search, "abc"),
+        Some(SEARCH_TEXT_START),
+        "a search field's text starts after the magnifier"
+    );
     search.state.clear();
-    assert_eq!(x_of(&mut search, "Search"), Some(28.0), "placeholder too");
+    assert_eq!(
+        x_of(&mut search, "Search"),
+        Some(SEARCH_TEXT_START),
+        "and so does its placeholder"
+    );
     search.state = "abc".into();
 
-    // A click 2 characters (12 pixels) past the text's start puts the caret there.
-    search.input(&press(28.0 + 12.0 + 1.0, 10.0));
+    search.input(&press(SEARCH_TEXT_START + TWO_CHARACTERS + 1.0, 10.0));
     let area: Option<TextArea> = search.view().text_area;
     let caret = area.map(|area| area.caret.x);
-    assert_eq!(caret, Some(28.0 + 12.0), "caret after b");
+    assert_eq!(
+        caret,
+        Some(SEARCH_TEXT_START + TWO_CHARACTERS),
+        "a click two characters in puts the caret after b"
+    );
 }
 
 /// A scroll area at most `height` high holding three buttons, 76 high together.

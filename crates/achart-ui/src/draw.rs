@@ -24,29 +24,39 @@ use crate::widget::{
     MenuItem, MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
 };
 
-/// A unit circle as `(cos, sin)` in 16 steps of 22.5 degrees, back to where it starts.
 /// The cosine and sine of 45 degrees.
-const H: f32 = core::f32::consts::FRAC_1_SQRT_2;
+const COS_45: f32 = core::f32::consts::FRAC_1_SQRT_2;
 
+/// A unit circle as `(cos, sin)` in 16 steps of 22.5 degrees, back to where it starts. The
+/// values are written out because the crate has no float maths library and std's sine and
+/// cosine aren't deterministic across platforms.
 const CIRCLE: [(f32, f32); 17] = [
     (1.0, 0.0),
-    (0.923_88, 0.382_683),
-    (H, H),
-    (0.382_683, 0.923_88),
+    (0.923_880, 0.382_683),
+    (COS_45, COS_45),
+    (0.382_683, 0.923_880),
     (0.0, 1.0),
-    (-0.382_683, 0.923_88),
-    (-H, H),
-    (-0.923_88, 0.382_683),
+    (-0.382_683, 0.923_880),
+    (-COS_45, COS_45),
+    (-0.923_880, 0.382_683),
     (-1.0, 0.0),
-    (-0.923_88, -0.382_683),
-    (-H, -H),
-    (-0.382_683, -0.923_88),
+    (-0.923_880, -0.382_683),
+    (-COS_45, -COS_45),
+    (-0.382_683, -0.923_880),
     (0.0, -1.0),
-    (0.382_683, -0.923_88),
-    (H, -H),
-    (0.923_88, -0.382_683),
+    (0.382_683, -0.923_880),
+    (COS_45, -COS_45),
+    (0.923_880, -0.382_683),
     (1.0, 0.0),
 ];
+
+/// The magnifier's ring radius, as a fraction of the square it fills.
+const MAGNIFIER_RING_RADIUS: f32 = 0.3;
+/// How far the ring's centre is from the square's top left, across and down, as a fraction.
+const MAGNIFIER_RING_CENTRE: f32 = 0.42;
+/// Where the handle ends, across and down, as a fraction: short of the corner, so the stroke
+/// stays inside the square.
+const MAGNIFIER_HANDLE_END: f32 = 0.9;
 
 /// What drawing needs of `Ui`'s state: what has focus while the panel has it, what the pointer
 /// is over, the open popover and any active column resize drag.
@@ -710,14 +720,17 @@ impl Painter<'_, '_> {
         }
     }
 
-    /// A search field's magnifier, a line high, after the field's left padding: a ring and a
-    /// handle to its lower right, in `color.text-muted`.
+    /// A magnifier in `color.text-muted` filling a square one line high after the field's left
+    /// padding: a ring, and a handle from it to the square's lower right.
     fn magnifier(&mut self, rect: Rect) {
         let side = self.ctx.line_height();
         let left = rect.x + self.ctx.pad_x();
         let top = rect.y + (rect.height - side) / 2.0;
-        let radius = side * 0.3;
-        let center = Point::new(left + side * 0.42, top + side * 0.42);
+        let radius = side * MAGNIFIER_RING_RADIUS;
+        let center = Point::new(
+            left + side * MAGNIFIER_RING_CENTRE,
+            top + side * MAGNIFIER_RING_CENTRE,
+        );
         let ring = CIRCLE
             .iter()
             .map(|(cos, sin)| Point::new(center.x + radius * cos, center.y + radius * sin))
@@ -728,8 +741,8 @@ impl Painter<'_, '_> {
             points: ring,
         });
         // The handle leaves the ring at 45 degrees, down and to the right.
-        let edge = radius * core::f32::consts::FRAC_1_SQRT_2;
-        let reach = side * 0.9;
+        let edge = radius * COS_45;
+        let reach = side * MAGNIFIER_HANDLE_END;
         self.push(Command::Segments {
             stroke: ink,
             segments: vec![[
