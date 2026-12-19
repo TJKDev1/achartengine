@@ -9,13 +9,13 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::PlanStep;
 use achart_ui::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Key, List, Rows,
-    Scroll, Stack, TextField, TextStyle, Widget,
+    Axis, Button, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Icon, Key, List,
+    RowEnd, RowParts, Rows, Scroll, Stack, TextField, TextStyle, Widget,
 };
 
 use crate::form::{FormMessage, form_tree};
 use crate::plan::{CheckedPlan, CheckedStep};
-use crate::rows::{PaletteRow, RowGroup};
+use crate::rows::{PaletteAction, PaletteRow, RowGroup, RowIcon, RowKind, RowOrigin};
 use crate::scope::{scope_label, scope_placeholder};
 
 use super::{AskSession, FOLLOWUP_FIELD, PALETTE_LIST, PaletteLevel, PaletteState, QUERY_FIELD};
@@ -29,11 +29,30 @@ const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
 const FOLLOW_UP: &str = "Follow-up";
 
 /// Contiguous rows sharing one [`RowGroup`], pre-formatted for `achart-ui`'s [`List`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct GroupRows {
     pub(crate) group: RowGroup,
     pub(crate) start: usize,
-    pub(crate) items: Vec<(Key, String)>,
+    pub(crate) items: Vec<RowView>,
+}
+
+/// One row as the list draws it: its key, title and the parts around the title. The parts are
+/// built once, with the groups, since the list asks for them on every draw.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RowView {
+    pub(crate) key: Key,
+    pub(crate) title: String,
+    pub(crate) parts: RowParts<'static>,
+}
+
+impl RowView {
+    fn from_row(row: &PaletteRow) -> Self {
+        Self {
+            key: Key::named(row.id.as_str()),
+            title: row.title.clone(),
+            parts: row_parts(row),
+        }
+    }
 }
 
 impl GroupRows {
@@ -51,18 +70,25 @@ impl Rows for GroupRows {
     fn row(&self, index: usize) -> Cow<'_, str> {
         self.items
             .get(index)
-            .map_or(Cow::Borrowed(""), |(_, line)| Cow::Borrowed(line.as_str()))
+            .map_or(Cow::Borrowed(""), |item| Cow::Borrowed(item.title.as_str()))
     }
 
     fn key(&self, index: usize) -> Option<Key> {
-        self.items.get(index).map(|(key, _)| *key)
+        self.items.get(index).map(|item| item.key)
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        self.items
+            .get(index)
+            .map(|item| item.parts.clone())
+            .unwrap_or_default()
     }
 }
 
 pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
     let mut groups: Vec<GroupRows> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let entry = (Key::named(row.id.as_str()), format_row_line(row));
+        let entry = RowView::from_row(row);
         if let Some(last) = groups.last_mut().filter(|g| g.group == row.group) {
             last.items.push(entry);
         } else {
@@ -75,6 +101,127 @@ pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
     }
     groups
 }
+
+/// The icon, hint, end parts and chevron that draw `row` on the list's grid. The end holds, in
+/// order, the dot of a toggle that is on, the row's keys and the plugin it came from.
+fn row_parts(row: &PaletteRow) -> RowParts<'static> {
+    let mut end = Vec::new();
+    if row.toggled_on == Some(true) {
+        end.push(RowEnd::Dot);
+    }
+    let keys = row.shortcut.as_deref().map(chord_keys).unwrap_or_default();
+    if !keys.is_empty() {
+        end.push(RowEnd::Keys(keys.into_iter().map(Cow::Owned).collect()));
+    }
+    if let RowOrigin::Plugin { name, .. } = &row.origin
+        && let Some(owner) = owner_end(row.kind, name)
+    {
+        end.push(owner);
+    }
+    RowParts {
+        icon: Some(row_icon(row.icon)),
+        hint: Cow::Owned(row.hint.clone()),
+        end,
+        chevron: opens_a_level(&row.action),
+    }
+}
+
+/// How a row of `kind` names the plugin `name` it came from. An Ask or provider row's plugin is
+/// the source of what it says, so it always shows; a trust row's title is already the plugin's
+/// name; other rows show it only while active.
+pub(crate) fn owner_end(kind: RowKind, name: &str) -> Option<RowEnd<'static>> {
+    let name = Cow::Owned(String::from(name));
+    match kind {
+        RowKind::Ask | RowKind::Provider | RowKind::ProviderSearch => Some(RowEnd::Text(name)),
+        RowKind::Trust => None,
+        RowKind::Intent
+        | RowKind::Command
+        | RowKind::Symbol
+        | RowKind::Add
+        | RowKind::Setting
+        | RowKind::Workspace
+        | RowKind::ProviderProblem => Some(RowEnd::Selected(name)),
+    }
+}
+
+const fn row_icon(icon: RowIcon) -> Icon {
+    match icon {
+        RowIcon::Intent | RowIcon::Command => Icon::Run,
+        RowIcon::Symbol | RowIcon::Metric => Icon::Symbol,
+        RowIcon::File => Icon::File,
+        RowIcon::Add => Icon::Pane,
+        RowIcon::Setting => Icon::Setting,
+        RowIcon::Workspace => Icon::Layers,
+        // A search provider's row, such as "Search News": the magnifier.
+        RowIcon::Plugin => Icon::Search,
+        RowIcon::Ask => Icon::Chat,
+        RowIcon::Trust => Icon::Shield,
+        RowIcon::Warning => Icon::Warning,
+    }
+}
+
+/// Whether Enter on a row with `action` opens one of the palette's levels: a form or an Ask
+/// answer.
+const fn opens_a_level(action: &PaletteAction) -> bool {
+    match action {
+        PaletteAction::OpenCommandForm { .. }
+        | PaletteAction::OpenAddForm { .. }
+        | PaletteAction::SubmitAsk { .. } => true,
+        PaletteAction::RunAppCommand { .. }
+        | PaletteAction::RunPluginCommand { .. }
+        | PaletteAction::OpenCatalogEntry { .. }
+        | PaletteAction::OpenSymbol { .. }
+        | PaletteAction::AddPlugin { .. }
+        | PaletteAction::SetAppSetting { .. }
+        | PaletteAction::SetNodeSetting { .. }
+        | PaletteAction::OpenSettingInForm { .. }
+        | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchProviderOnce { .. }
+        | PaletteAction::RetryProvider { .. }
+        | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::NoOp => false,
+    }
+}
+
+/// The keys of a keymap chord, each in its own box. A chord written with separators
+/// (`Ctrl+Shift+P`, `Mod K`) splits at them; one written in macOS glyphs (`⌘⇧D`, `⌥2`) has none,
+/// so each modifier glyph comes apart from the key.
+pub(crate) fn chord_keys(chord: &str) -> Vec<String> {
+    let chord = chord.trim();
+    // A lone `+`, or one after a separator or a modifier glyph (`Ctrl++`, `⌘+`), is the key.
+    if let Some(before) = chord.strip_suffix('+')
+        && (before.is_empty() || before.ends_with(['+', ' ']) || before.ends_with(MODIFIER_GLYPHS))
+    {
+        let mut keys = chord_keys(before.trim_end_matches(['+', ' ']));
+        keys.push(String::from("+"));
+        return keys;
+    }
+    if chord.contains(['+', ' ']) {
+        return chord
+            .split(['+', ' '])
+            .filter(|key| !key.is_empty())
+            .map(String::from)
+            .collect();
+    }
+    glyph_keys(chord)
+}
+
+/// The keys of a chord in macOS glyphs: each leading modifier glyph, then the rest as the key.
+fn glyph_keys(chord: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut rest = chord;
+    while let Some(glyph) = rest.chars().next().filter(|c| MODIFIER_GLYPHS.contains(c)) {
+        keys.push(String::from(glyph));
+        rest = rest.get(glyph.len_utf8()..).unwrap_or("");
+    }
+    if !rest.is_empty() {
+        keys.push(String::from(rest));
+    }
+    keys
+}
+
+/// The modifier glyphs macOS writes before a key: Command, Option, Shift and Control.
+const MODIFIER_GLYPHS: [char; 4] = ['⌘', '⌥', '⇧', '⌃'];
 
 pub(crate) fn group_list_key(group_index: usize) -> Key {
     Key::named("palette.group").child(group_index as u64)
@@ -181,24 +328,6 @@ fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a
     }
 }
 
-fn format_row_line(row: &PaletteRow) -> String {
-    let mut line = String::new();
-    if row.toggled_on == Some(true) {
-        line.push_str("✓ ");
-    }
-    line.push_str(&row.title);
-    if !row.hint.is_empty() {
-        line.push_str(" — ");
-        line.push_str(&row.hint);
-    }
-    if let Some(shortcut) = &row.shortcut {
-        line.push_str(" [");
-        line.push_str(shortcut);
-        line.push(']');
-    }
-    line
-}
-
 /// The rows under the head, or `None` when there are none to show: an unscoped empty query
 /// with no rows leaves the head alone, and the field's placeholder says what to type.
 fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMessage>> {
@@ -280,14 +409,17 @@ impl Rows for crate::rows::BuiltRows {
     }
 
     fn row(&self, index: usize) -> Cow<'_, str> {
-        let Some(row) = self.rows.get(index) else {
-            return Cow::Borrowed("");
-        };
-        Cow::Owned(format_row_line(row))
+        self.rows
+            .get(index)
+            .map_or(Cow::Borrowed(""), |row| Cow::Borrowed(row.title.as_str()))
     }
 
     fn key(&self, index: usize) -> Option<Key> {
         self.rows.get(index).map(|row| Key::named(row.id.as_str()))
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        self.rows.get(index).map(row_parts).unwrap_or_default()
     }
 }
 

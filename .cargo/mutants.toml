@@ -17,6 +17,8 @@ exclude_re = [
   "<impl Node for (AlertSink|PaletteProvider|Symbols|Visitor)>::outputs",
   # `achart_ui::Rows::key` and `TableRows::key` default to `None`, which is what the mutant returns.
   "replace (Rows|TableRows)::key -> Option<Key> with None",
+  # `Rows::parts` defaults to `RowParts::default()`, which is what the mutant returns.
+  "replace Rows::parts -> RowParts<'_> with Default::default\\(\\)",
   # The greeter test plugin has no tests of its own: the visitor test plugin's tests, in another
   # package, are what run it, and cargo-mutants runs only the mutated package's tests.
   "<impl Node for Greeter>::",

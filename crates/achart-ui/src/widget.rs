@@ -328,6 +328,44 @@ pub trait Rows {
         let _ = index;
         None
     }
+
+    /// What row `index` shows around its text: an icon before it, a hint after it, the parts
+    /// at its end and a chevron. The default, [`RowParts::default`], shows the text alone.
+    ///
+    /// A list keeps a column for icons when any row it shows has one, and one for chevrons when
+    /// any has one, so the rows' texts and ends line up.
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        let _ = index;
+        RowParts::default()
+    }
+}
+
+/// What a [`List`] row shows around its text, from [`Rows::parts`]: one grid for every row,
+/// `icon · text + hint · end · chevron`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowParts<'a> {
+    /// A drawing before the text, in `color.text-muted`.
+    pub icon: Option<crate::Icon>,
+    /// Secondary text right after the row's text, smaller and in `color.text-muted`, such as
+    /// a command's inputs. Empty for none.
+    pub hint: Cow<'a, str>,
+    /// What the row shows at its right end, left to right.
+    pub end: Vec<RowEnd<'a>>,
+    /// Whether a chevron at the far right says the row opens a level of its own.
+    pub chevron: bool,
+}
+
+/// One part at the right end of a [`List`] row.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowEnd<'a> {
+    /// Text in `color.text-muted`, such as a place or a count.
+    Text(Cow<'a, str>),
+    /// Muted text the row shows only while it is selected, such as who made it.
+    Selected(Cow<'a, str>),
+    /// Keys to press, each in a small box outlined in `color.divider`, such as `⌥` and `2`.
+    Keys(Vec<Cow<'a, str>>),
+    /// A dot in the row's text colour: a toggle that is on.
+    Dot,
 }
 
 impl<S: AsRef<str>, const N: usize> Rows for [S; N] {

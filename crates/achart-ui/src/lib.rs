@@ -52,6 +52,7 @@ extern crate alloc;
 mod draw;
 mod edit;
 mod history;
+mod icon;
 mod input;
 mod key;
 mod layout;
@@ -66,10 +67,11 @@ mod tests;
 mod ui;
 mod widget;
 
+pub use icon::Icon;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
 pub use widget::{
     Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Column, FieldLook, Gap, Grid, Handler,
-    List, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Rows, Scroll, Stack, Swatch, Table,
-    TableRows, Text, TextField, TextStyle, Widget,
+    List, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, RowEnd, RowParts, Rows, Scroll,
+    Stack, Swatch, Table, TableRows, Text, TextField, TextStyle, Widget,
 };
