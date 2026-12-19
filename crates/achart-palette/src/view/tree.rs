@@ -106,6 +106,10 @@ pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
 /// order, the dot of a toggle that is on, the row's keys and the plugin it came from.
 fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     let mut end = Vec::new();
+    if let Some(quote) = &row.quote {
+        end.push(RowEnd::Text(Cow::Owned(quote.price.clone())));
+        end.push(RowEnd::Text(Cow::Owned(quote.change.clone())));
+    }
     if row.toggled_on == Some(true) {
         end.push(RowEnd::Dot);
     }
@@ -133,7 +137,7 @@ pub(crate) fn owner_end(kind: RowKind, name: &str) -> Option<RowEnd<'static>> {
     let name = Cow::Owned(String::from(name));
     match kind {
         RowKind::Ask | RowKind::Provider | RowKind::ProviderSearch => Some(RowEnd::Text(name)),
-        RowKind::Trust => None,
+        RowKind::Trust | RowKind::AllSources => None,
         RowKind::Intent
         | RowKind::Command
         | RowKind::Symbol
@@ -152,8 +156,8 @@ const fn row_icon(icon: RowIcon) -> Icon {
         RowIcon::Add => Icon::PANE,
         RowIcon::Setting => Icon::SETTING,
         RowIcon::Workspace => Icon::LAYERS,
-        // A search provider's row, such as "Search News": the magnifier.
-        RowIcon::Plugin => Icon::SEARCH,
+        // A search provider's row, such as "Search News", and "All sources": the magnifier.
+        RowIcon::Plugin | RowIcon::Search => Icon::SEARCH,
         RowIcon::Ask => Icon::CHAT,
         RowIcon::Trust => Icon::SHIELD,
         RowIcon::Warning => Icon::WARNING,
@@ -176,6 +180,7 @@ const fn opens_a_level(action: &PaletteAction) -> bool {
         | PaletteAction::SetNodeSetting { .. }
         | PaletteAction::OpenSettingInForm { .. }
         | PaletteAction::OpenWorkspace { .. }
+        | PaletteAction::SearchAllSources
         | PaletteAction::SearchProviderOnce { .. }
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::ReviewPlugin { .. }
@@ -479,7 +484,7 @@ pub(crate) fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
         RowKind::Symbol | RowKind::Workspace | RowKind::Provider => "Open",
         RowKind::Add => "Add",
         RowKind::Setting => "Set",
-        RowKind::ProviderSearch => "Search",
+        RowKind::ProviderSearch | RowKind::AllSources => "Search",
         RowKind::ProviderProblem => "Retry",
         RowKind::Ask => "Ask",
         RowKind::Trust => "Review",

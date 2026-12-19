@@ -25,7 +25,7 @@ use crate::history::{History, RowId};
 use crate::query::Intents;
 use crate::routing::{AskSharing, ChartSnapshot};
 
-pub use build::build_rows;
+pub use build::{build_rows, build_rows_with};
 
 /// Host-assigned category of a palette row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,8 @@ pub enum RowKind {
     Setting,
     /// A workspace folder to open.
     Workspace,
+    /// The `@` scope's "All sources" row, which widens the search to every symbol source.
+    AllSources,
     /// A row from a `palette.search` provider.
     Provider,
     /// A manual `"Search <name>"` trigger for a networked provider with search-as-you-type off.
@@ -81,6 +83,8 @@ pub enum RowIcon {
     Trust,
     /// Retry / error notice.
     Warning,
+    /// Search more sources.
+    Search,
 }
 
 /// Where a palette row came from.
@@ -290,6 +294,9 @@ pub enum PaletteAction {
         /// Workspace folder path.
         folder: String,
     },
+    /// Widens the `@` search from the current source and the pins to every symbol source
+    /// ([`SymbolSearch::AllSources`]). The palette handles it and stays open.
+    SearchAllSources,
     /// Send the current query once to a networked `palette.search` provider.
     SearchProviderOnce {
         /// Provider plugin id.
@@ -343,6 +350,9 @@ pub struct PaletteRow {
     /// for a row that isn't a toggle or whose state is unknown (ADR 0078). The palette draws a
     /// dot at the end of the row of one that is on, and a screen reader hears it as checked.
     pub toggled_on: Option<bool>,
+    /// The symbol's last price and change, for a symbol row whose quote the host passed in
+    /// [`Sources::quotes`], or `None`.
+    pub quote: Option<SymbolQuote>,
     /// Whether the underlying command is sensitive (never Recent, never default Enter).
     pub sensitive: bool,
     /// Whether this row may become the default Enter target when a query is typed.
@@ -401,6 +411,89 @@ pub struct CatalogEntry {
     pub installed_at: Timestamp,
     /// The catalog entry itself (ADR 0067).
     pub entry: Entry,
+}
+
+/// A plugin whose catalog lists symbols, shown as a source tab in the `@` scope (ADR 0067,
+/// ADR 0075).
+///
+/// The user pins sources, not entries: a pinned source's catalog starts when `@` opens, beside
+/// the current chart's, and its tab comes first. The app keeps the pins where its symbol picker
+/// keeps them and passes them in here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolSource {
+    /// Source plugin id, shown as the tab's tooltip.
+    pub plugin_id: String,
+    /// Source plugin display name, shown on the tab.
+    pub name: String,
+    /// Whether the user pinned it.
+    pub pinned: bool,
+    /// Whether the current chart's symbol comes from it.
+    pub current: bool,
+}
+
+/// Which sources a search in the `@` scope reaches (ADR 0075's amendment for #708).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SymbolSearch {
+    /// The current chart's source and the pinned ones: the Pinned tab, where `@` opens.
+    #[default]
+    CurrentAndPinned,
+    /// Every source in [`Sources::symbol_tabs`], after the user picked "All sources".
+    AllSources,
+    /// One source's tab, by plugin id.
+    Source(String),
+}
+
+impl SymbolSearch {
+    /// Whether this search reaches the source `plugin_id` among `sources`. A plugin that isn't
+    /// in `sources` has no tab, so every search but another source's tab reaches its entries.
+    #[must_use]
+    pub fn reaches(&self, sources: &[SymbolSource], plugin_id: &str) -> bool {
+        let source = sources.iter().find(|source| source.plugin_id == plugin_id);
+        match self {
+            Self::CurrentAndPinned => source.is_none_or(|source| source.pinned || source.current),
+            Self::AllSources => true,
+            Self::Source(tab) => tab == plugin_id,
+        }
+    }
+
+    /// The plugin ids among `sources` this search reaches, in `sources` order: the catalogs the
+    /// host runs for the `@` scope.
+    #[must_use]
+    pub fn reached<'a>(&self, sources: &'a [SymbolSource]) -> Vec<&'a str> {
+        sources
+            .iter()
+            .map(|source| source.plugin_id.as_str())
+            .filter(|plugin_id| self.reaches(sources, plugin_id))
+            .collect()
+    }
+}
+
+/// Which way a symbol's price moved, for the colour of its change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuoteTrend {
+    /// The price rose.
+    Up,
+    /// The price fell.
+    Down,
+    /// No change.
+    Flat,
+}
+
+/// A symbol's last price and change, which the host already holds from an open chart or the
+/// watchlist (ADR 0075's amendment for #708). The palette asks no plugin for prices; a symbol
+/// without a quote shows none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SymbolQuote {
+    /// Source plugin id of the catalog entry.
+    pub plugin_id: String,
+    /// Catalog entry id.
+    pub entry_id: String,
+    /// Last price, formatted by the host at the symbol's precision, such as `"67,412.50"`.
+    pub price: String,
+    /// Change over the host's period, formatted, such as `"+2.14%"`.
+    pub change: String,
+    /// Which way the price moved.
+    pub trend: QuoteTrend,
 }
 
 /// An installed plugin that can be added to a chart from the `+` scope or unscoped search.
@@ -545,6 +638,10 @@ pub struct Sources<'a> {
     pub ask_providers: &'a [AskProvider],
     /// Host trust notices for unapproved or denied plugins.
     pub trust_notices: &'a [TrustNotice],
+    /// Plugins whose catalogs list symbols, with their pins, for the `@` scope's tabs.
+    pub symbol_tabs: &'a [SymbolSource],
+    /// Prices the host already holds for catalog entries.
+    pub quotes: &'a [SymbolQuote],
     /// Current chart's symbol, if any.
     pub chart_symbol: Option<&'a str>,
     /// Current chart's timeframe, if any.

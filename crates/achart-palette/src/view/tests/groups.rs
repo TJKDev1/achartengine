@@ -249,6 +249,7 @@ fn the_footer_names_what_enter_does_for_each_kind() {
         hint: String::new(),
         shortcut: None,
         toggled_on: None,
+        quote: None,
         sensitive: false,
         can_be_default: true,
         action,

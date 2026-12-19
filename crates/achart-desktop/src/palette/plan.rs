@@ -263,7 +263,8 @@ impl PaletteLayer {
             | PaletteEffect::DisableSearchAsYouType { .. }
             | PaletteEffect::UpdatePreview { .. }
             | PaletteEffect::AbandonPreview
-            | PaletteEffect::SubmitAsk { .. } => None,
+            | PaletteEffect::SubmitAsk { .. }
+            | PaletteEffect::SymbolSearchChanged(_) => None,
         }
     }
 

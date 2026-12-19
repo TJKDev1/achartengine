@@ -117,6 +117,12 @@ impl RowId {
         Self(format!("ask:{plugin}"))
     }
 
+    /// Row id for the `@` scope's "All sources" row (never stored in history).
+    #[must_use]
+    pub fn all_sources() -> Self {
+        Self(String::from("all-sources"))
+    }
+
     /// Row id for an app intent row (never stored in history).
     #[must_use]
     pub fn intent(id: &str) -> Self {

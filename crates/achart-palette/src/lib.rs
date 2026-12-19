@@ -68,8 +68,9 @@ pub use routing::{
 };
 pub use rows::{
     AddPlugin, AppCommand, AskProvider, BuiltRows, CatalogEntry, CommandOwner, PaletteAction,
-    PaletteRow, PaletteSetting, PluginCommand, ProviderStatus, QueryContext, RowGroup, RowIcon,
-    RowKind, RowOrigin, SearchProvider, SettingTarget, Sources, TrustNotice, Workspace, build_rows,
+    PaletteRow, PaletteSetting, PluginCommand, ProviderStatus, QueryContext, QuoteTrend, RowGroup,
+    RowIcon, RowKind, RowOrigin, SearchProvider, SettingTarget, Sources, SymbolQuote, SymbolSearch,
+    SymbolSource, TrustNotice, Workspace, build_rows, build_rows_with,
 };
 pub use scope::{
     ParsedQuery, Scope, parse_scope, scope_label, scope_placeholder, strip_scope_prefix,

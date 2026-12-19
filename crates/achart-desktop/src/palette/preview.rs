@@ -126,7 +126,8 @@ impl PaletteLayer {
             | PaletteEffect::QueryChanged { .. }
             | PaletteEffect::DisableSearchAsYouType { .. }
             | PaletteEffect::RunPlan { .. }
-            | PaletteEffect::SubmitAsk { .. } => return None,
+            | PaletteEffect::SubmitAsk { .. }
+            | PaletteEffect::SymbolSearchChanged(_) => return None,
         };
         Some(applied)
     }
