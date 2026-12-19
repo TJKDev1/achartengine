@@ -500,6 +500,40 @@ impl core::marker::Unpin for achart_palette::query::FieldScope
 impl core::marker::UnsafeUnpin for achart_palette::query::FieldScope
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::FieldScope
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::FieldScope
+pub enum achart_palette::query::IntentAction
+pub achart_palette::query::IntentAction::AddPlugin
+pub achart_palette::query::IntentAction::AddPlugin::inputs: achart_core::settings::Settings
+pub achart_palette::query::IntentAction::AddPlugin::place: achart_abi::palette::ask::PanePlace
+pub achart_palette::query::IntentAction::AddPlugin::plugin: alloc::string::String
+pub achart_palette::query::IntentAction::OpenSymbol
+pub achart_palette::query::IntentAction::OpenSymbol::entry_id: alloc::string::String
+pub achart_palette::query::IntentAction::OpenSymbol::plugin: alloc::string::String
+pub achart_palette::query::IntentAction::OpenSymbol::timeframe: core::option::Option<alloc::string::String>
+pub achart_palette::query::IntentAction::OpenWorkspace
+pub achart_palette::query::IntentAction::OpenWorkspace::folder: alloc::string::String
+pub achart_palette::query::IntentAction::RunAppCommand
+pub achart_palette::query::IntentAction::RunAppCommand::arguments: core::option::Option<achart_core::settings::Settings>
+pub achart_palette::query::IntentAction::RunAppCommand::command: alloc::string::String
+pub achart_palette::query::IntentAction::SetSetting
+pub achart_palette::query::IntentAction::SetSetting::field: alloc::string::String
+pub achart_palette::query::IntentAction::SetSetting::node: core::option::Option<achart_core::graph::NodeId>
+pub achart_palette::query::IntentAction::SetSetting::value: achart_core::settings::Setting
+impl core::clone::Clone for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::query::IntentAction
+impl core::marker::Forget for achart_palette::query::IntentAction
+impl core::marker::Freeze for achart_palette::query::IntentAction
+impl core::marker::Move for achart_palette::query::IntentAction
+impl core::marker::Send for achart_palette::query::IntentAction
+impl core::marker::Sync for achart_palette::query::IntentAction
+impl core::marker::Unpin for achart_palette::query::IntentAction
+impl core::marker::UnsafeUnpin for achart_palette::query::IntentAction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::IntentAction
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::IntentAction
 pub struct achart_palette::query::IntentContext<'a>
 pub achart_palette::query::IntentContext::chart_symbol: core::option::Option<&'a str>
 pub achart_palette::query::IntentContext::chart_timeframe: core::option::Option<&'a str>
@@ -524,8 +558,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_palette::query::IntentContext<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::IntentContext<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::query::IntentContext<'a>
 pub struct achart_palette::query::IntentRow
-pub achart_palette::query::IntentRow::arguments: core::option::Option<achart_core::settings::Settings>
-pub achart_palette::query::IntentRow::command: alloc::string::String
+pub achart_palette::query::IntentRow::action: achart_palette::query::IntentAction
 pub achart_palette::query::IntentRow::hint: alloc::string::String
 pub achart_palette::query::IntentRow::id: alloc::string::String
 pub achart_palette::query::IntentRow::title: alloc::string::String
@@ -2127,6 +2160,40 @@ impl core::marker::Unpin for achart_palette::rank::InstallOrder
 impl core::marker::UnsafeUnpin for achart_palette::rank::InstallOrder
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rank::InstallOrder
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::InstallOrder
+pub enum achart_palette::IntentAction
+pub achart_palette::IntentAction::AddPlugin
+pub achart_palette::IntentAction::AddPlugin::inputs: achart_core::settings::Settings
+pub achart_palette::IntentAction::AddPlugin::place: achart_abi::palette::ask::PanePlace
+pub achart_palette::IntentAction::AddPlugin::plugin: alloc::string::String
+pub achart_palette::IntentAction::OpenSymbol
+pub achart_palette::IntentAction::OpenSymbol::entry_id: alloc::string::String
+pub achart_palette::IntentAction::OpenSymbol::plugin: alloc::string::String
+pub achart_palette::IntentAction::OpenSymbol::timeframe: core::option::Option<alloc::string::String>
+pub achart_palette::IntentAction::OpenWorkspace
+pub achart_palette::IntentAction::OpenWorkspace::folder: alloc::string::String
+pub achart_palette::IntentAction::RunAppCommand
+pub achart_palette::IntentAction::RunAppCommand::arguments: core::option::Option<achart_core::settings::Settings>
+pub achart_palette::IntentAction::RunAppCommand::command: alloc::string::String
+pub achart_palette::IntentAction::SetSetting
+pub achart_palette::IntentAction::SetSetting::field: alloc::string::String
+pub achart_palette::IntentAction::SetSetting::node: core::option::Option<achart_core::graph::NodeId>
+pub achart_palette::IntentAction::SetSetting::value: achart_core::settings::Setting
+impl core::clone::Clone for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::query::IntentAction
+pub fn achart_palette::query::IntentAction::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::query::IntentAction
+impl core::marker::Forget for achart_palette::query::IntentAction
+impl core::marker::Freeze for achart_palette::query::IntentAction
+impl core::marker::Move for achart_palette::query::IntentAction
+impl core::marker::Send for achart_palette::query::IntentAction
+impl core::marker::Sync for achart_palette::query::IntentAction
+impl core::marker::Unpin for achart_palette::query::IntentAction
+impl core::marker::UnsafeUnpin for achart_palette::query::IntentAction
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::IntentAction
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::IntentAction
 pub enum achart_palette::MatchTier
 pub achart_palette::MatchTier::Exact
 pub achart_palette::MatchTier::Fuzzy
@@ -3153,8 +3220,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_palette::query::IntentContext<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::IntentContext<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_palette::query::IntentContext<'a>
 pub struct achart_palette::IntentRow
-pub achart_palette::IntentRow::arguments: core::option::Option<achart_core::settings::Settings>
-pub achart_palette::IntentRow::command: alloc::string::String
+pub achart_palette::IntentRow::action: achart_palette::query::IntentAction
 pub achart_palette::IntentRow::hint: alloc::string::String
 pub achart_palette::IntentRow::id: alloc::string::String
 pub achart_palette::IntentRow::title: alloc::string::String

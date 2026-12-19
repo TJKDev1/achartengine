@@ -12,9 +12,11 @@ use achart_abi::palette::{
 use achart_abi::settings_schema::{FieldKind, Group, GroupRole};
 use achart_core::{Licence, LicenceRule, NodeId, Setting, Settings, Timestamp};
 
+mod intents;
+
 use super::*;
 use crate::history::{History, RowId, Sensitivity};
-use crate::query::{IntentContext, IntentRow, Intents, NoIntents};
+use crate::query::{IntentAction, IntentContext, IntentRow, Intents, NoIntents};
 use crate::routing::{AskSharing, ChartNodeSnapshot, ChartSnapshot};
 use crate::test_support::{
     add_plugin, app_cmd, ask_provider, command_with, field, indicator_schema, manifest_with,
@@ -277,8 +279,10 @@ fn intents_win_default_enter_when_valid_and_drop_invalid_or_sensitive() {
         id: String::from(id),
         title: String::from(title),
         hint: String::new(),
-        command: String::from(cmd),
-        arguments: args,
+        action: IntentAction::RunAppCommand {
+            command: String::from(cmd),
+            arguments: args,
+        },
     };
     let ok_args = Some(Settings::new().with("period", Setting::Int(21)));
     let bad_args = Some(Settings::new().with("period", Setting::Int(9999)));
@@ -1142,15 +1146,19 @@ fn provider_and_intent_caps_enforce_symbol_length_and_argument_limits() {
             id: String::from("ok-1024"),
             title: String::from("Valid 1024B"),
             hint: String::new(),
-            command: String::from("app.note"),
-            arguments: Some(intent_ok),
+            action: IntentAction::RunAppCommand {
+                command: String::from("app.note"),
+                arguments: Some(intent_ok),
+            },
         },
         IntentRow {
             id: String::from("over-1025"),
             title: String::from("Oversized 1025B"),
             hint: String::new(),
-            command: String::from("app.note"),
-            arguments: Some(intent_over),
+            action: IntentAction::RunAppCommand {
+                command: String::from("app.note"),
+                arguments: Some(intent_over),
+            },
         },
     ]);
     let sources = Sources {
@@ -1603,8 +1611,10 @@ fn sensitive_provider_row_and_intent_respect_alias_demotion() {
         id: String::from("wire-intent"),
         title: String::from("Wire Funds"),
         hint: String::new(),
-        command: String::from("app.wire"),
-        arguments: None,
+        action: IntentAction::RunAppCommand {
+            command: String::from("app.wire"),
+            arguments: None,
+        },
     }]);
     let sources = Sources {
         app_commands: &app_cmds,

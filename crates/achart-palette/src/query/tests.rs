@@ -20,8 +20,10 @@ impl Intents for SampleIntents {
                 id: String::from("alert-1"),
                 title: String::from("Create alert"),
                 hint: String::from("App intent"),
-                command: String::from("alerts.create"),
-                arguments: None,
+                action: IntentAction::RunAppCommand {
+                    command: String::from("alerts.create"),
+                    arguments: None,
+                },
             }]
         } else {
             Vec::new()
@@ -497,7 +499,10 @@ fn intents_trait_and_no_intents_behave_as_expected() {
     assert!(NoIntents.parse(ctx).is_empty(), "NoIntents returns empty");
     let rows = SampleIntents.parse(ctx);
     assert_eq!(rows.len(), 1, "custom Intents returns row");
-    assert_eq!(rows[0].command, "alerts.create", "custom intent command");
+    assert!(
+        matches!(&rows[0].action, IntentAction::RunAppCommand { command, .. } if command == "alerts.create"),
+        "custom intent command"
+    );
 }
 
 #[test]
