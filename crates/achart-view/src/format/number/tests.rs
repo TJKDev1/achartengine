@@ -220,6 +220,7 @@ fn min_decimals_raise_every_precision() {
         (Precision::Auto, 2, 1.5, "1.50"),
         (Precision::Auto, 2, 1.25, "1.25"),
         (Precision::Auto, 2, 100.0, "100.00"),
+        (Precision::Auto, 1, 100.0, "100.0"),
         (Precision::Auto, 2, 0.0, "0.00"),
         (Precision::Auto, 2, 119.591_203_469, "119.5912"),
         (Precision::Auto, 1, 12_345_678.94, "12,345,678.9"),

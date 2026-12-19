@@ -203,3 +203,23 @@ fn y_scales_tick_as_their_scales() {
     );
     assert_eq!(values(log.into()), [1.0, 10.0, 100.0], "log");
 }
+
+#[test]
+fn a_y_scale_gives_its_scales_tick_decimals() {
+    let pixels = Span::new(100.0, 0.0);
+    let format = NumberFormat::default();
+    let cases = [
+        // Linear ticks 0.2 apart, and log ticks 0.05 apart inside one power of ten.
+        (
+            YScale::Linear(LinearScale::new(Span::new(100.0, 101.0), pixels).unwrap()),
+            1,
+        ),
+        (
+            YScale::Log(LogScale::new(Span::new(0.1, 0.3), pixels).unwrap()),
+            2,
+        ),
+    ];
+    for (scale, decimals) in cases {
+        assert_eq!(scale.tick_decimals(5, &format), decimals, "{scale:?}");
+    }
+}

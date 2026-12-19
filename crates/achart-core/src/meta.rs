@@ -182,8 +182,10 @@ mod tests {
             (Precision::Step(5.0), Some(0)),
             (Precision::Step(0.25), Some(2)),
             (Precision::Step(0.1 * 3.0), Some(1)),
-            // 0.29 × 100 is a hair below 29.
-            (Precision::Step(0.29), Some(2)),
+            // 0.011 × 10 × 10 × 10 is a hair below 11.
+            (Precision::Step(0.011), Some(3)),
+            (Precision::Step(1e20), Some(0)),
+            (Precision::Step(f64::NAN), Some(9)),
             (Precision::Step(-0.25), Some(2)),
             (Precision::Step(0.000_001), Some(6)),
             (Precision::Step(1e-12), Some(9)),

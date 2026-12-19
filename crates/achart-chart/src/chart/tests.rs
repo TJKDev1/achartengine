@@ -4522,3 +4522,11 @@ fn pane_reordering_removal_and_replacement_keep_cached_fits_in_sync() {
         "new pane p3 kept in cache across swap/truncate"
     );
 }
+
+#[test]
+fn each_series_shows_the_decimals_of_its_own_axis() {
+    let (mut graph, mut chart) = both_axes_chart();
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    // The right axis reads in hundredths, the left one in whole numbers.
+    assert_eq!(legend(&commands), ["close 10.00", "half 5"], "the legend");
+}

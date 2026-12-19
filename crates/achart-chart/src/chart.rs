@@ -144,6 +144,9 @@ pub struct ChartView {
     /// The y-axis widths measured on the last measured draw, so input and hit-testing line up
     /// with the plot that was drawn.
     axis_widths: AxisWidths,
+    /// The decimals of each visible axis's tick labels on the last draw, which the legend and
+    /// the readout show at least of.
+    axis_decimals: Vec<(PaneId, AxisId, u8)>,
 }
 
 /// What lies under a point of a chart's plot, from [`ChartView::point_at`].
@@ -452,9 +455,12 @@ struct PlotDraw<'a> {
 
 /// One visible y-axis's scale and formatted ticks, with measured metrics on a measured draw.
 struct AxisTicks {
+    axis: AxisId,
     side: AxisSide,
     scale: YScale,
     ticks: Vec<(Tick<f64>, Option<Metrics>)>,
+    /// The decimals of the labels, from [`YScale::tick_decimals`].
+    decimals: u8,
 }
 
 /// One pane's y scales and value-axis ticks, computed before `plot.x` is chosen so measured label
@@ -492,12 +498,11 @@ struct GraphChart<'a> {
     chart: ChartId,
 }
 
-/// What [`ChartView::legend`] needs for each pane: the crosshair row to read, the viewport the
-/// axes show, and the label measurer when placing each legend value in its own paint.
+/// What [`ChartView::legend`] needs for each pane: the crosshair row to read, and the label
+/// measurer when placing each legend value in its own paint.
 #[derive(Clone, Copy)]
 struct LegendDraw<'a> {
     crosshair: Option<Crosshair>,
-    viewport: Option<&'a Viewport>,
     labels: Option<LabelMeasure<'a>>,
 }
 
@@ -556,6 +561,7 @@ impl ChartView {
             axis_fits_computed: 0,
             hovered: None,
             axis_widths: AxisWidths::default(),
+            axis_decimals: Vec::new(),
         }
     }
 
@@ -831,6 +837,8 @@ impl ChartView {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         let plot_y = Span::new(area.y.min() + MARGIN, area.y.max() - MARGIN);
+        // Laying out the axes fills it again, if there is a plot.
+        self.axis_decimals.clear();
         let prepared = self.prepare_measured(
             Reading {
                 graph,
@@ -861,11 +869,7 @@ impl ChartView {
         if !self.show_legend {
             return Ok(commands);
         }
-        let legend = LegendDraw {
-            crosshair,
-            viewport: plot.as_ref().map(|plot| &plot.viewport),
-            labels,
-        };
+        let legend = LegendDraw { crosshair, labels };
         let reading = Reading {
             graph,
             series,
@@ -875,7 +879,7 @@ impl ChartView {
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
             let corner = point(pixels.0.start, span.min());
             let first = self.legend_start(area, corner, index);
-            commands.extend(self.legend(reading, (pane, span), first, legend));
+            commands.extend(self.legend(reading, pane.id, first, legend));
         }
         Ok(commands)
     }
@@ -995,9 +999,14 @@ impl ChartView {
         let spans = chart.panes.pane_spans(plot_y);
         let mut used = 0;
         let mut prepared = Vec::with_capacity(panes.len());
+        self.axis_decimals.clear();
         for (pane, span) in panes.iter().zip(spans) {
             let scales = self.pane_y_scales(reading, (pane, span), viewport, &mut used);
             let axis_ticks = self.pane_axis_ticks(reading, (pane, span), &scales, labels);
+            for ticks in &axis_ticks {
+                self.axis_decimals
+                    .push((pane.id, ticks.axis, ticks.decimals));
+            }
             prepared.push(PreparedPane {
                 pane,
                 span,
@@ -1109,29 +1118,14 @@ impl ChartView {
         scale_for_span(axis.scale, values, pixels)
     }
 
-    /// The decimals of the tick labels of `axis` in `pane` across vertical pixel span `span`,
-    /// or 0 if the axis is hidden or fits nothing. A legend or readout value from a series on
-    /// the axis shows at least this many, so it never reads coarser than the axis.
-    fn axis_decimals(
-        &self,
-        reading: Reading<'_>,
-        (pane, span): (&Pane, Span),
-        axis: AxisId,
-        viewport: &Viewport,
-    ) -> u8 {
-        let Some(found) = pane
-            .axes
+    /// The decimals of the tick labels of `axis` in `pane` on the last draw, or 0 if the axis
+    /// was hidden or fitted nothing. A legend or readout value from a series on the axis shows
+    /// at least this many, so it never reads coarser than the axis.
+    fn axis_decimals(&self, pane: PaneId, axis: AxisId) -> u8 {
+        self.axis_decimals
             .iter()
-            .find(|found| found.id == axis && found.side != AxisSide::Hidden)
-        else {
-            return 0;
-        };
-        let pixels = Span::new(span.end, span.start);
-        self.axis_y_scale(reading, (pane.id, found), (pixels, viewport))
-            .map_or(0, |scale| {
-                let format = Self::axis_format(reading, pane.id, axis);
-                scale.tick_decimals(value_tick_target(span), &format)
-            })
+            .find(|&&(on_pane, on_axis, _)| on_pane == pane && on_axis == axis)
+            .map_or(0, |&(_, _, decimals)| decimals)
     }
 
     /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
@@ -1159,9 +1153,11 @@ impl ChartView {
                 ticks.push(measure_tick(tick, labels));
             }
             out.push(AxisTicks {
+                axis: axis.id,
                 side: axis.side,
                 scale,
                 ticks,
+                decimals: scale.tick_decimals(target, &format),
             });
         }
         out
@@ -1281,7 +1277,8 @@ impl ChartView {
     /// The number a shell's corner readout shows for `chart`, the graph's chart's id with its
     /// state in the layout, drawn in `area` (ADR 0064): the first value the legend of the first
     /// series of its first pane shows, at the crosshair or at the last row, written as the
-    /// legend writes it. `None` if no series of that pane has a legend.
+    /// legend writes it, with at least the decimals its axis showed on the last draw. `None` if
+    /// no series of that pane has a legend.
     ///
     /// # Errors
     ///
@@ -1297,8 +1294,7 @@ impl ChartView {
         let Some(pane) = panes.first() else {
             return Ok(None);
         };
-        let plot_pixels = self.plot_pixels(area, panes);
-        let plot = self.plot(graph_chart, chart.viewport, plot_pixels)?;
+        let plot = self.plot(graph_chart, chart.viewport, self.plot_pixels(area, panes))?;
         let crosshair = plot
             .as_ref()
             .and_then(|plot| self.crosshair(graph_chart, chart, plot));
@@ -1311,17 +1307,7 @@ impl ChartView {
         let Some((value, on, placed)) = first else {
             return Ok(None);
         };
-        let min_decimals = match (&plot, chart.panes.pane_spans(plot_pixels.1).first()) {
-            (Some(plot), Some(&span)) => {
-                let reading = Reading {
-                    graph,
-                    series,
-                    chart: id,
-                };
-                self.axis_decimals(reading, (pane, span), on, &plot.viewport)
-            }
-            (None, _) | (_, None) => 0,
-        };
+        let min_decimals = self.axis_decimals(pane.id, on);
         let text = self.legend_value_text(graph, placed, &value, (crosshair, min_decimals));
         Ok(Some(text))
     }
@@ -1499,7 +1485,7 @@ impl ChartView {
     fn legend(
         &self,
         reading: Reading<'_>,
-        (pane, span): (&Pane, Span),
+        pane: PaneId,
         first: Point,
         draw: LegendDraw<'_>,
     ) -> Vec<Command> {
@@ -1511,16 +1497,14 @@ impl ChartView {
         let mut lines = Vec::new();
         let mut shown: Vec<SeriesId> = Vec::new();
         let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
-        for (id, on, placed) in graph.series_in_pane(chart, pane.id) {
+        for (id, on, placed) in graph.series_in_pane(chart, pane) {
             // A series placed on two axes of the pane gets one line, with the decimals of the
             // first.
             let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {
                 continue;
             };
             shown.push(id);
-            let min_decimals = draw.viewport.map_or(0, |viewport| {
-                self.axis_decimals(reading, (pane, span), on, viewport)
-            });
+            let min_decimals = self.axis_decimals(pane, on);
             let pieces =
                 self.legend_pieces(graph, placed, &bound.legend, (draw.crosshair, min_decimals));
             if pieces.is_empty() {

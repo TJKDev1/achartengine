@@ -112,6 +112,7 @@ pub(super) fn write(locale: &Locale, value: f64, format: &NumberFormat) -> Strin
     let decimals = Decimals {
         precision: format.precision,
         min: usize::from(format.min_decimals),
+        significant: AUTO_SIGNIFICANT_DIGITS,
     };
     let number = match format.notation {
         Notation::Standard => standard(locale, value, decimals),
@@ -126,14 +127,13 @@ pub(super) fn write(locale: &Locale, value: f64, format: &NumberFormat) -> Strin
 
 /// `value`, which must be finite, as [`Locale::plain_number`] writes it.
 pub(super) fn write_plain(locale: &Locale, value: f64) -> String {
-    let abs = value.abs();
-    let rounded = rounded(abs, MAX_DECIMALS);
-    let number = trim_zero_decimals_to(&rounded, 0);
-    if (abs > 0.0 && !has_nonzero_digit(number)) || whole_digits(number) > MAX_WHOLE_DIGITS {
-        scientific(locale, value)
-    } else {
-        digits(locale, value.is_sign_negative(), number)
-    }
+    let decimals = Decimals {
+        precision: Precision::Auto,
+        min: 0,
+        // Enough digits for nine decimals on any value.
+        significant: i32::MAX,
+    };
+    standard(locale, value, decimals)
 }
 
 /// The labels of one axis's ticks, which share a notation and a number of decimals.
@@ -171,10 +171,26 @@ impl<'a> TickLabels<'a> {
         largest: f64,
         exponent: i32,
     ) -> Self {
+        let compact = match format.notation {
+            Notation::Standard => None,
+            Notation::Compact => axis_tier(largest, exponent),
+        };
+        let notation = if let Some((tier, power_exponent)) = compact {
+            TickNotation::Compact {
+                tier,
+                // Dividing by 10^power_exponent turns a step of 10^exponent into
+                // 10^(exponent - power_exponent).
+                decimals: usize::try_from(power_exponent.saturating_sub(exponent)).unwrap_or(0),
+            }
+        } else {
+            TickNotation::Standard {
+                decimals: standard_tick_decimals(format.precision, exponent),
+            }
+        };
         Self {
             locale,
             percent: format.unit == Unit::Percent,
-            notation: TickNotation::new(format, largest, exponent),
+            notation,
         }
     }
 
@@ -195,39 +211,26 @@ impl<'a> TickLabels<'a> {
     }
 }
 
-impl TickNotation {
-    /// How [`TickLabels::new`] writes ticks in multiples of 10^`exponent`, the largest of
-    /// which has magnitude `largest`.
-    fn new(format: &NumberFormat, largest: f64, exponent: i32) -> Self {
-        let compact = match format.notation {
-            Notation::Standard => None,
-            Notation::Compact => axis_tier(largest, exponent),
-        };
-        if let Some((tier, power_exponent)) = compact {
-            Self::Compact {
-                tier,
-                // Dividing by 10^power_exponent turns a step of 10^exponent into
-                // 10^(exponent - power_exponent).
-                decimals: usize::try_from(power_exponent.saturating_sub(exponent)).unwrap_or(0),
-            }
-        } else {
-            let step_decimals = usize::try_from(exponent.saturating_neg()).unwrap_or(0);
-            Self::Standard {
-                decimals: step_decimals.max(decimals(format.precision).min(MAX_DECIMALS)),
-            }
-        }
-    }
+/// The decimals of standard tick labels in multiples of 10^`exponent`: as many as the step
+/// needs, or as `precision` gives, up to [`MAX_DECIMALS`], if that is more.
+fn standard_tick_decimals(precision: Precision, exponent: i32) -> usize {
+    let step_decimals = usize::try_from(exponent.saturating_neg()).unwrap_or(0);
+    step_decimals.max(decimals(precision).min(MAX_DECIMALS))
 }
 
-/// The decimals [`TickLabels::new`] gives ticks in multiples of 10^`exponent`, the largest of
-/// which has magnitude `largest`: 0 for compact labels and for labels written as `1e-12`, whose
-/// decimals aren't the value's.
-pub(crate) fn tick_decimals(format: &NumberFormat, largest: f64, exponent: i32) -> u8 {
-    match TickNotation::new(format, largest, exponent) {
-        TickNotation::Standard { decimals } if decimals <= MAX_DECIMALS => {
-            u8::try_from(decimals).unwrap_or(0)
+/// The decimals of the labels [`TickLabels::new`] gives ticks in multiples of 10^`exponent`:
+/// 0 for compact notation and for labels written as `1e-12`, whose decimals aren't the
+/// value's.
+pub(crate) fn tick_decimals(format: &NumberFormat, exponent: i32) -> u8 {
+    match format.notation {
+        Notation::Standard => {
+            let decimals = standard_tick_decimals(format.precision, exponent);
+            u8::try_from(decimals)
+                .ok()
+                .filter(|&decimals| usize::from(decimals) <= MAX_DECIMALS)
+                .unwrap_or(0)
         }
-        TickNotation::Standard { .. } | TickNotation::Compact { .. } => 0,
+        Notation::Compact => 0,
     }
 }
 
@@ -236,6 +239,8 @@ pub(crate) fn tick_decimals(format: &NumberFormat, largest: f64, exponent: i32) 
 struct Decimals {
     precision: Precision,
     min: usize,
+    /// The most significant digits [`Precision::Auto`] shows.
+    significant: i32,
 }
 
 /// The index into [`COMPACT_POWERS`] and the exponent of the largest power at or below
@@ -276,11 +281,16 @@ fn compact_or_standard(locale: &Locale, value: f64, decimals: Decimals) -> Strin
 /// `abs` with the decimals `decimals` gives, as digits and a `.`, or `None` if
 /// [`Precision::Auto`] would show only zeros for a value that isn't zero.
 fn unsigned(abs: f64, decimals: Decimals) -> Option<String> {
-    let Decimals { precision, min } = decimals;
+    let Decimals {
+        precision,
+        min,
+        significant,
+    } = decimals;
     match precision {
         Precision::Auto => {
-            let rounded = rounded(abs, auto_decimals(abs).max(min));
-            let trimmed = trim_zero_decimals_to(&rounded, min);
+            let shown = auto_decimals(abs, significant).max(min);
+            let rounded = rounded(abs, shown);
+            let trimmed = trim_zero_decimals(&rounded, shown - min);
             if abs > 0.0 && !has_nonzero_digit(trimmed) {
                 None
             } else {
@@ -293,14 +303,14 @@ fn unsigned(abs: f64, decimals: Decimals) -> Option<String> {
     }
 }
 
-/// The decimals that write `abs`, which must be finite and not negative, to
-/// [`AUTO_SIGNIFICANT_DIGITS`], up to [`MAX_DECIMALS`]: 2 for 12345.678, 4 for 119.59, and
-/// none past the whole part for 12345678.9.
-fn auto_decimals(abs: f64) -> usize {
+/// The decimals that write `abs`, which must be finite and not negative, to `significant`
+/// digits, up to [`MAX_DECIMALS`]: with 7, 2 for 12345.678, 4 for 119.59, and none past the
+/// whole part for 12345678.9.
+fn auto_decimals(abs: f64, significant: i32) -> usize {
     if abs == 0.0 {
         return 0;
     }
-    let wanted = AUTO_SIGNIFICANT_DIGITS
+    let wanted = significant
         .saturating_sub(1)
         .saturating_sub(leading_exponent(abs));
     usize::try_from(wanted).map_or(0, |wanted| wanted.min(MAX_DECIMALS))
@@ -345,7 +355,7 @@ fn compact(locale: &Locale, value: f64) -> String {
     let number = digits(
         locale,
         value.is_sign_negative(),
-        trim_zero_decimals_to(&scaled(abs, tier, 1), 0),
+        trim_zero_decimals(&scaled(abs, tier, 1), 1),
     );
     format!("{number}{}", compact_suffix(locale, tier))
 }
@@ -467,20 +477,16 @@ fn whole_digits(number: &str) -> usize {
         .map_or(0, |whole| whole.trim_start_matches('0').len())
 }
 
-/// `number` without trailing zero decimals past the first `keep`, and without the `.` if no
-/// decimals are left.
-fn trim_zero_decimals_to(number: &str, keep: usize) -> &str {
-    let Some(point) = number.find('.') else {
-        return number;
-    };
-    let mut end = number.len();
-    while end > point + 1 + keep && number.as_bytes().get(end - 1) == Some(&b'0') {
-        end -= 1;
-    }
-    if end == point + 1 {
-        end = point;
-    }
-    number.get(..end).unwrap_or(number)
+/// `number` without up to `most` trailing zero decimals, which it must have as many decimals
+/// as. With none left it ends in the `.`, which [`digits`] leaves out.
+fn trim_zero_decimals(number: &str, most: usize) -> &str {
+    let zeros = number
+        .bytes()
+        .rev()
+        .take(most)
+        .take_while(|&byte| byte == b'0')
+        .count();
+    number.get(..number.len() - zeros).unwrap_or(number)
 }
 
 /// `decimals` as an `i32`. Decimals come from a `u8` or [`MAX_DECIMALS`], so they fit.

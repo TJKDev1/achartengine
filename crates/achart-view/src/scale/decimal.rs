@@ -17,36 +17,11 @@ pub(super) fn round_ticks(
     locale: &Locale,
     format: &NumberFormat,
 ) -> Vec<Tick<f64>> {
-    let Some((values, exponent)) = round_tick_values(min, max, target) else {
-        return Vec::new();
-    };
-    let labels = TickLabels::new(locale, format, largest_magnitude(&values), exponent);
-    let mut ticks = Vec::with_capacity(values.len());
-    for value in values {
-        ticks.push(Tick {
-            value,
-            label: labels.label(value),
-        });
-    }
-    ticks
-}
-
-/// The decimals of the labels [`round_ticks`] gives, or 0 if it gives none: see
-/// [`LinearScale::tick_decimals`](super::LinearScale::tick_decimals).
-pub(super) fn round_tick_decimals(min: f64, max: f64, target: usize, format: &NumberFormat) -> u8 {
-    round_tick_values(min, max, target).map_or(0, |(values, exponent)| {
-        tick_decimals(format, largest_magnitude(&values), exponent)
-    })
-}
-
-/// The values of [`round_ticks`] and the exponent of their step, or `None` if there is no
-/// round step to show.
-fn round_tick_values(min: f64, max: f64, target: usize) -> Option<(Vec<f64>, i32)> {
     let min_step = (max - min) / count_as_f64(target);
     // Zero ticks were asked for, the domain is empty, or it is so narrow that the step
     // underflows. None of those has a round step to show.
     if !min_step.is_normal() {
-        return None;
+        return Vec::new();
     }
     let (mantissa, exponent) = round_step(min_step);
     let mut multiple = libm::ceil(min / decimal(mantissa, exponent));
@@ -64,16 +39,29 @@ fn round_tick_values(min: f64, max: f64, target: usize) -> Option<(Vec<f64>, i32
         values.push(value);
         multiple += 1.0;
     }
-    Some((values, exponent))
-}
-
-/// The largest magnitude among `values`, or 0 if there are none.
-fn largest_magnitude(values: &[f64]) -> f64 {
     let mut largest = 0.0_f64;
-    for &value in values {
+    for &value in &values {
         largest = largest.max(value.abs());
     }
-    largest
+    let labels = TickLabels::new(locale, format, largest, exponent);
+    let mut ticks = Vec::with_capacity(values.len());
+    for value in values {
+        ticks.push(Tick {
+            value,
+            label: labels.label(value),
+        });
+    }
+    ticks
+}
+
+/// The decimals of the labels [`round_ticks`] gives, or 0 if it gives none: see
+/// [`LinearScale::tick_decimals`](super::LinearScale::tick_decimals).
+pub(super) fn round_tick_decimals(min: f64, max: f64, target: usize, format: &NumberFormat) -> u8 {
+    let min_step = (max - min) / count_as_f64(target);
+    if !min_step.is_normal() {
+        return 0;
+    }
+    tick_decimals(format, round_step(min_step).1)
 }
 
 /// `mantissa × 10^exponent`, rounded once.
