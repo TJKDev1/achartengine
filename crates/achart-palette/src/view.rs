@@ -120,15 +120,17 @@ impl core::fmt::Debug for DrawContext<'_> {
 pub struct PaletteFrame {
     /// Clamped palette box rectangle in window pixels.
     pub rect: Rect,
-    /// Draw commands in window pixels (surface, border, clipped widgets, optional popover).
+    /// Draw commands in window pixels: the surface, the border and the clipped widgets.
     ///
     /// Commands sit on surface step 1 (`color.surface-1`, matching `achart-draw`'s palette
     /// contrast checks), so hosts must resolve [`Paint::Token`]s at step 1 (for example via
     /// [`Theme::resolve_tokens`] or [`Theme::paint`]). Resolving at step 0 collapses
     /// [`ColorToken::PaletteSelectedRow`] (`{surface+1}` -> `color.surface-1`) onto
-    /// [`ColorToken::PaletteSurface`]. Open dropdown popovers are currently appended here and
-    /// will move to a separate surface step 2 layer when host integration lands (#500).
+    /// [`ColorToken::PaletteSurface`].
     pub commands: Vec<Command>,
+    /// An open dropdown's list in window pixels, drawn after
+    /// [`commands`](Self::commands) on surface step 2, or empty when none is open.
+    pub popover: Vec<Command>,
     /// Focused text field and caret in window pixels for the OS input method.
     pub text_area: Option<TextArea>,
     /// Accessibility semantic tree in window pixels (#132).
@@ -561,9 +563,8 @@ impl Palette {
     ///
     /// The returned [`PaletteFrame::commands`] sit on surface step 1 (matching `achart-draw`'s
     /// contrast checks): hosts must resolve [`Paint::Token`]s at step 1, because step 0 collapses
-    /// [`ColorToken::PaletteSelectedRow`] to [`ColorToken::PaletteSurface`]. Any open dropdown
-    /// popover is appended in [`PaletteFrame::commands`] until step-2 popover separation lands
-    /// in #500.
+    /// [`ColorToken::PaletteSelectedRow`] to [`ColorToken::PaletteSurface`]. An open dropdown's
+    /// list is in [`PaletteFrame::popover`], on step 2.
     ///
     /// Returns an empty [`PaletteFrame`] when the palette is closed.
     pub fn draw(&mut self, placement: Placement, draw: &DrawContext<'_>) -> PaletteFrame {
@@ -571,6 +572,7 @@ impl Palette {
             return PaletteFrame {
                 rect: empty_rect(),
                 commands: Vec::new(),
+                popover: Vec::new(),
                 text_area: None,
                 semantic: None,
             };
@@ -658,7 +660,7 @@ fn assemble_frame(
     frame: achart_ui::Frame,
 ) -> PaletteFrame {
     let [surface_cmd, border_cmd] = box_commands(style, rect, radius);
-    let mut commands = vec![
+    let commands = vec![
         surface_cmd,
         border_cmd,
         Command::Clip {
@@ -672,13 +674,15 @@ fn assemble_frame(
             commands: frame.commands,
         },
     ];
-    if let Some(popover) = frame.popover {
-        commands.push(Command::Clip {
+    let popover = frame
+        .popover
+        .into_iter()
+        .map(|popover| Command::Clip {
             offset: Point::new(inner.x, inner.y),
             rect: popover.rect,
             commands: popover.commands,
-        });
-    }
+        })
+        .collect();
     let shift = |r: Rect| Rect {
         x: r.x + inner.x,
         y: r.y + inner.y,
@@ -695,6 +699,7 @@ fn assemble_frame(
     PaletteFrame {
         rect,
         commands,
+        popover,
         text_area,
         semantic,
     }
