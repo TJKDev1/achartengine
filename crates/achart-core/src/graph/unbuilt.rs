@@ -59,6 +59,117 @@ impl Graph {
         self.take_step_keeping_unbuilt(Direction::Redo, factory, unbuilt, unconnected)
     }
 
+    /// Moves live `node` out of the graph into `unbuilt`, and its wires into `unconnected`.
+    ///
+    /// The entry keeps the node's owner and its settings layers, as [`Graph::load`] does for a
+    /// node whose plugin is missing (ADR 0059, #693). An app calls this for each node of a
+    /// plugin it removes, so a [save](super::SavedGraph::keep_unbuilt) keeps the node and
+    /// [`rebuild_unbuilt`](Self::rebuild_unbuilt) can put it back.
+    ///
+    /// The undo history doesn't change: its steps that touch `node` apply to the `unbuilt`
+    /// entry through [`undo_keeping_unbuilt`](Self::undo_keeping_unbuilt). The journal records
+    /// the removal, so a replay matches. `error` is what the entry reports, such as "plugin
+    /// removed". Returns `false`, changing nothing, if `node` isn't live.
+    pub fn unbuild(
+        &mut self,
+        node: NodeId,
+        error: NodeError,
+        unbuilt: &mut Vec<Unbuilt>,
+        unconnected: &mut Vec<Unconnected>,
+    ) -> bool {
+        let Some((description, _)) = self.recipe(node) else {
+            return false;
+        };
+        // `recipe` is `None` for a node that isn't live, so this only guards against an entry
+        // the caller already holds for a live node.
+        if has_unbuilt(unbuilt, node) {
+            return false;
+        }
+        let demoted = self.take_live_for_demote(node);
+        unbuilt.push(Unbuilt {
+            node: SavedNode {
+                id: node,
+                description,
+            },
+            owner: demoted.owner,
+            layers: demoted.layers,
+            error,
+        });
+        unbuilt.sort_by_key(|entry| entry.node.id);
+        self.without_inverse(|graph| {
+            let _stashed =
+                graph.stash_demoted_wires(demoted.wires, demoted.derived_dropped, unconnected);
+        });
+        true
+    }
+
+    /// Builds the nodes of kind `kind` in `unbuilt` with `factory` and puts them back in the
+    /// graph, and returns those it put back.
+    ///
+    /// It goes in id order and works outside the undo history (ADR 0059, #693). Each node gets
+    /// back its owner, if the graph still has it, its settings layers and every wire in
+    /// `unconnected` that fits again. A node that doesn't build or doesn't go back stays in
+    /// `unbuilt` with the error that stopped it. The journal records each node put back, so a
+    /// replay matches.
+    pub fn rebuild_unbuilt(
+        &mut self,
+        kind: &str,
+        factory: &mut dyn NodeFactory,
+        unbuilt: &mut Vec<Unbuilt>,
+        unconnected: &mut Vec<Unconnected>,
+    ) -> Vec<NodeId> {
+        let of_kind: Vec<(NodeId, NodeDescription)> = unbuilt
+            .iter()
+            .filter(|entry| entry.node.description.kind == kind)
+            .map(|entry| (entry.node.id, entry.node.description.clone()))
+            .collect();
+        let mut rebuilt = Vec::new();
+        for (node, description) in of_kind {
+            if !self.is_removed(node) {
+                continue;
+            }
+            let lists = (&mut *unbuilt, &mut *unconnected);
+            match self.rebuild_one(node, &description, factory, lists) {
+                Ok(()) => rebuilt.push(node),
+                Err(error) => {
+                    if let Some(entry) = unbuilt.iter_mut().find(|entry| entry.node.id == node) {
+                        entry.error = error;
+                    }
+                }
+            }
+        }
+        rebuilt
+    }
+
+    /// Builds unbuilt `node` from `description` and puts it back in the graph, as
+    /// [`rebuild_unbuilt`](Self::rebuild_unbuilt) does for each node, or says why it can't.
+    fn rebuild_one(
+        &mut self,
+        node: NodeId,
+        description: &NodeDescription,
+        factory: &mut dyn NodeFactory,
+        (unbuilt, unconnected): (&mut Vec<Unbuilt>, &mut Vec<Unconnected>),
+    ) -> Result<(), NodeError> {
+        let built = Built::new(factory.build(node, description)?, description.clone());
+        let mut state = ApplyState {
+            planned: Vec::new().into_iter(),
+            nodes: unbuilt,
+            wires: unconnected,
+        };
+        let diverged = || ReplayError::Diverged {
+            edit: HostEdit::Restore {
+                node,
+                description: description.clone(),
+            },
+        };
+        self.without_inverse(|graph| {
+            graph.promote_unbuilt_to_live(node, built, &mut state, diverged)
+        })
+        .map_err(|error| NodeError {
+            message: alloc::format!("{error}"),
+        })
+    }
+
     fn take_step_keeping_unbuilt(
         &mut self,
         direction: Direction,
