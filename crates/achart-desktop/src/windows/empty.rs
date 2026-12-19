@@ -215,3 +215,6 @@ fn text(run: Run<'_>, origin: Point, color: ColorToken) -> Command {
         weight: run.weight,
     }
 }
+
+#[cfg(test)]
+mod tests;

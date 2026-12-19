@@ -80,7 +80,9 @@ impl Graph {
         let Some((description, _)) = self.recipe(node) else {
             return false;
         };
-        if !self.exists(node) || has_unbuilt(unbuilt, node) {
+        // `recipe` is `None` for a node that isn't live, so this only guards against an entry
+        // the caller already holds for a live node.
+        if has_unbuilt(unbuilt, node) {
             return false;
         }
         let demoted = self.take_live_for_demote(node);

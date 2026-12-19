@@ -256,3 +256,78 @@ fn loading_a_plugin_after_an_open_builds_the_nodes_it_left_out() {
     );
     assert!(reopened.node_link(sma1).is_some());
 }
+
+#[test]
+fn keeping_unload_of_a_plugin_still_compiling_cancels_its_load() {
+    let mut host = host(&empty_folder("keep-compiling"));
+    let bytes = wasm("achart-test-plugin-counter");
+    let id = host.begin_load(bytes, vec![Permission::Storage]).unwrap();
+    assert!(host.is_compiling(&id));
+    assert_eq!(host.unload_plugin_keeping(&id), Ok(Kept::default()));
+    assert!(!host.is_compiling(&id), "the load is cancelled");
+    assert!(
+        host.removed_plugins().is_empty(),
+        "nothing was loaded to remove"
+    );
+}
+
+#[test]
+fn only_wires_into_a_node_lead_upstream() {
+    let SmaChain {
+        mut host,
+        chart,
+        walk,
+        ..
+    } = build_sma_chain("keep-upstream");
+    host.add_native_series("native.histogram", || Box::new(Histogram))
+        .unwrap();
+    let rows = achart_chart::testing::rows(host.graph_mut(), vec![0, 10, 20]).unwrap();
+    host.graph_mut()
+        .add_series(histogram_series("native.histogram", rows.output(0), chart))
+        .unwrap();
+    let walk_plugin = host.graph().description(walk).unwrap().kind.clone();
+    host.unload_plugin_keeping(&walk_plugin).unwrap();
+    assert!(
+        !host.unconnected().is_empty(),
+        "the walk's wires wait, leading out of it"
+    );
+    assert_eq!(
+        host.missing_plugin(chart),
+        None,
+        "a series on another source doesn't miss the walk"
+    );
+}
+
+#[test]
+fn a_plugin_stays_removed_until_all_of_it_is_back() {
+    let SmaChain {
+        mut host,
+        chart,
+        walk,
+        ..
+    } = build_sma_chain("keep-back");
+    host.add_native_series("native.histogram", || Box::new(Histogram))
+        .unwrap();
+    host.graph_mut()
+        .add_series(histogram_series("native.histogram", walk.output(0), chart))
+        .unwrap();
+    let walk_plugin = host.graph().description(walk).unwrap().kind.clone();
+    host.unload_plugin_keeping(SMA).unwrap();
+    host.unload_plugin_keeping(&walk_plugin).unwrap();
+
+    host.forget_removal_if_back(SMA);
+    assert!(
+        host.removed_plugins().contains_key(SMA),
+        "SMA's nodes are still unbuilt"
+    );
+
+    load_pkg(&mut host, "achart-plugin-sma");
+    assert!(
+        !host.removed_plugins().contains_key(SMA),
+        "SMA is back, whatever else is unbuilt or in the graph"
+    );
+    assert!(
+        host.removed_plugins().contains_key(&walk_plugin),
+        "the walk is still removed"
+    );
+}
