@@ -1,6 +1,6 @@
 # 0059: Installing plugins and keeping the user's grants
 
-- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch) and [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders)
+- Status: accepted, amended by [ADR 0063](0063-panel-role-and-achart-ui.md) (the screens measure their text with `achart-ui`), [ADR 0071](0071-compiled-module-cache.md) (an install compiles the plugin ahead of the next launch), [ADR 0074](0074-developer-control-channel.md) (a developer tool's install opens a labelled prompt that ignores early clicks and never offers live orders) and [ADR 0079](0079-changing-a-loaded-plugins-grants.md) (a review applies to the loaded plugin at once)
 - Date: 2026-12-10
 - Issue: #59
 
@@ -137,9 +137,10 @@ drawings and series rows because a control is drawn over the chart.
 
 - An app keeps its installed plugins in a folder it chooses and loads each with
   `Host::load_plugin`, passing `file.wasm()` and the `approved` list of its `approval`, or an
-  empty list when `approval` is `None`. Removing a plugin's nodes and unloading
-  it from a running `Host`, and loading it again after the user changes its grants, are the
-  app's until the host can unload plugins.
+  empty list when `approval` is `None`. `Host::unload_plugin` unloads a removed plugin from a
+  running `Host` (#518), and after a review the app passes the saved approval to
+  `Host::set_approval`, which restarts the plugin's nodes and open catalog with the new grants
+  ([ADR 0079](0079-changing-a-loaded-plugins-grants.md)).
 - A plugin that asks for `user-hosts` needs the app to ask for the hosts with a text field and
   pass them to `PermissionPrompt::set_user_hosts`.
 - `achart-host`'s grants and the order gate are unchanged: the desktop stores, shows and edits

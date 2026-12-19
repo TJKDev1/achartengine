@@ -18,7 +18,14 @@ use crate::net::Network;
 use crate::storage::FileStorage;
 
 /// A source's catalog on wasmtime.
-pub(super) type Catalog = PluginCatalog<WasmtimePlugin<HostServices>>;
+type Catalog = PluginCatalog<WasmtimePlugin<HostServices>>;
+
+/// An open catalog and the settings it opened with, which
+/// [`restart_catalog`](Host::restart_catalog) opens it with again.
+pub(super) struct OpenCatalog {
+    pub(super) catalog: Catalog,
+    settings: Vec<u8>,
+}
 
 /// A catalog that failed while the host stepped it, which the host closed. Its pending
 /// requests failed with the error, and the app opens it again the next time its picker opens.
@@ -75,29 +82,9 @@ impl Host {
             }));
         }
         let settings = self.catalog_settings(plugin, your_defaults)?;
-        let id = &loaded.manifest.id;
-        let storage: Rc<RefCell<dyn StorageBackend>> =
-            Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
-        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
-        let services = HostServices::new(
-            self.logs.clone(),
-            Grants::new(&loaded.manifest, &loaded.approved),
-        )
-        .with_storage(id, storage)
-        .with_net(id, network)
-        .with_bus(self.bus.clone())
-        .with_services(id, loaded.services.clone())
-        .for_catalog();
-        let link = services.link();
-        let limits = Limits {
-            fuel: FUEL_PER_REQUEST,
-            memory_bytes: MEMORY_BYTES,
-            deadline_ticks: None,
-        };
-        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
-        let seed = self.catalog_seeds.next_u64();
-        let catalog = PluginCatalog::open(instance, &settings, FUEL_PER_REQUEST, seed, link)?;
-        self.catalogs.insert(plugin.to_owned(), catalog);
+        let catalog = self.start_catalog(plugin, &settings)?;
+        self.catalogs
+            .insert(plugin.to_owned(), OpenCatalog { catalog, settings });
         Ok(())
     }
 
@@ -105,6 +92,28 @@ impl Host {
     /// connections and event streams. Returns whether it was open.
     pub fn close_catalog(&mut self, plugin: &str) -> bool {
         self.catalogs.remove(plugin).is_some()
+    }
+
+    /// Closes the open catalog of `plugin` and opens it again with the settings it opened with
+    /// and the plugin's grants now, as [`set_approval`](Self::set_approval) does when they
+    /// change. The requests the catalog held fail, those it was fetching an answer for once
+    /// the fetch finishes, and the app asks the new one for the query's first page again,
+    /// since a cursor of the old one may not hold for it. Returns whether it was open.
+    ///
+    /// # Errors
+    ///
+    /// What [`open_catalog`](Self::open_catalog) reports when the catalog doesn't start again.
+    /// It is then closed.
+    pub fn restart_catalog(&mut self, plugin: &str) -> Result<bool, DesktopError> {
+        let Some(OpenCatalog { catalog, settings }) = self.catalogs.remove(plugin) else {
+            return Ok(false);
+        };
+        // The old instance goes first, so the requests it held fail before the new one serves.
+        drop(catalog);
+        let catalog = self.start_catalog(plugin, &settings)?;
+        self.catalogs
+            .insert(plugin.to_owned(), OpenCatalog { catalog, settings });
+        Ok(true)
     }
 
     /// Closes every catalog, as the app does when its picker closes.
@@ -146,11 +155,11 @@ impl Host {
         self.network.borrow_mut().deliver();
         self.deliver();
         let mut failed = Vec::new();
-        self.catalogs.retain(|plugin, catalog| {
-            if !catalog.has_work() {
+        self.catalogs.retain(|plugin, open| {
+            if !open.catalog.has_work() {
                 return true;
             }
-            match catalog.update(now) {
+            match open.catalog.update(now) {
                 Ok(()) => true,
                 Err(error) => {
                     failed.push(CatalogFailed {
@@ -163,6 +172,42 @@ impl Host {
         });
         self.deliver();
         failed
+    }
+
+    /// Starts the catalog of the loaded plugin `plugin` with `settings` and its grants now.
+    fn start_catalog(&mut self, plugin: &str, settings: &[u8]) -> Result<Catalog, DesktopError> {
+        let loaded = self
+            .plugins
+            .get(plugin)
+            .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
+        let id = &loaded.manifest.id;
+        let storage: Rc<RefCell<dyn StorageBackend>> =
+            Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
+        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
+        let services = HostServices::new(
+            self.logs.clone(),
+            Grants::new(&loaded.manifest, &loaded.approved),
+        )
+        .with_storage(id, storage)
+        .with_net(id, network)
+        .with_bus(self.bus.clone())
+        .with_services(id, loaded.services.clone())
+        .for_catalog();
+        let link = services.link();
+        let limits = Limits {
+            fuel: FUEL_PER_REQUEST,
+            memory_bytes: MEMORY_BYTES,
+            deadline_ticks: None,
+        };
+        let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
+        let seed = self.catalog_seeds.next_u64();
+        Ok(PluginCatalog::open(
+            instance,
+            settings,
+            FUEL_PER_REQUEST,
+            seed,
+            link,
+        )?)
     }
 }
 

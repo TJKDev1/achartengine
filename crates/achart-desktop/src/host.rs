@@ -16,6 +16,7 @@ use achart_host::{
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
+pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub use series::decode_settings;
 pub use shell::CommandRun;
@@ -79,7 +80,7 @@ pub struct Host {
     network: Rc<RefCell<Network>>,
     plugins: BTreeMap<String, Loaded>,
     /// The catalogs the app opened, by plugin id.
-    catalogs: BTreeMap<String, catalog::Catalog>,
+    catalogs: BTreeMap<String, catalog::OpenCatalog>,
     /// Seeds each catalog's generator as it opens. Nothing replays a catalog, so the numbers
     /// need not repeat, and taking them from here keeps the host from reading the clock.
     catalog_seeds: Rng,
@@ -525,6 +526,7 @@ impl std::fmt::Debug for Host {
     }
 }
 
+mod approval;
 mod catalog;
 pub(crate) mod factory;
 mod panel;
