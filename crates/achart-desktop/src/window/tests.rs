@@ -693,6 +693,30 @@ fn a_share_answer_changes_nothing_by_default() {
 }
 
 #[test]
+fn a_finished_load_changes_nothing_by_default() {
+    let loaded = || PluginLoaded {
+        plugin: "test.plugin".into(),
+        result: Ok(()),
+    };
+    let folder = empty_folder("load-default");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    assert!(
+        !Defaults.plugin_loaded(&mut host, loaded()).unwrap(),
+        "a finished load changes nothing by default"
+    );
+    assert!(
+        !MultiDefaults.plugin_loaded(&mut host, loaded()).unwrap(),
+        "nor in an app of several windows"
+    );
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn the_app_hears_of_each_switch_of_the_system_mode_once() {
     let cases = [
         ("unknown", None, None, None),
