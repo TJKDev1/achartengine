@@ -27,6 +27,7 @@ mod frame;
 mod hit;
 mod layout;
 mod panes;
+mod readout;
 mod scale;
 mod session;
 mod viewport;
@@ -46,6 +47,7 @@ pub use layout::{
     LinkGroup, Place, Split, SplitChild, SplitId,
 };
 pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
+pub use readout::{ChangeDirection, Readout, ReadoutChange};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,
 };

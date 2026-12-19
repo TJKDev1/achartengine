@@ -12,8 +12,9 @@ use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Theme, Value
 use achart_draw::{Command, Paint, Point, Rect};
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisFit, AxisScale, AxisSide, Chart, FitColumn, Frame, Hit, Locale, LogScale, Pane,
-    PaneLayout, Session, Span, Target, Viewport, YAxis, YRange, ZoneOffsets,
+    Area, AxisFit, AxisScale, AxisSide, ChangeDirection, Chart, FitColumn, Frame, Hit, Locale,
+    LogScale, Pane, PaneLayout, Readout, Session, Span, Target, Viewport, YAxis, YRange,
+    ZoneOffsets,
 };
 use alloc::boxed::Box;
 use alloc::string::{String, ToString};
@@ -581,8 +582,13 @@ fn the_crosshair_follows_the_pointer_and_the_legend_reads_its_row() {
 }
 
 impl ShownChart {
-    /// The corner readout of the chart, drawn in a window of `size`.
+    /// The corner readout's value, drawn in a window of `size`.
     fn readout(&self, graph: &Graph, size: Size) -> Option<String> {
+        self.full_readout(graph, size).map(|readout| readout.value)
+    }
+
+    /// The corner readout, drawn in a window of `size`.
+    fn full_readout(&self, graph: &Graph, size: Size) -> Option<Readout> {
         self.view
             .readout((graph, &self.series), (self.id, &self.chart), size.area())
             .unwrap()
@@ -612,9 +618,39 @@ fn the_readout_is_the_first_series_value_at_the_crosshair_or_the_last_row() {
     let mut empty = ShownChart::new(chart_id);
     empty.draw(&mut empty_graph, SIZE).unwrap();
     assert_eq!(
-        empty.readout(&empty_graph, SIZE).as_deref(),
-        Some("—"),
-        "no value yet"
+        empty.full_readout(&empty_graph, SIZE),
+        Some(Readout {
+            value: "—".into(),
+            change: None
+        }),
+        "no value yet, and no change"
+    );
+}
+
+#[test]
+fn the_readout_changes_since_the_row_before_the_one_it_shows() {
+    let (mut lines, mut shown_chart, _) = shown(10, &["close", "half"]);
+    shown_chart.draw(&mut lines, SIZE).unwrap();
+    let change = |shown_chart: &ShownChart, lines: &Graph| {
+        let change = shown_chart
+            .full_readout(lines, SIZE)
+            .unwrap()
+            .change
+            .unwrap();
+        (change.amount, change.percent, change.direction)
+    };
+    assert_eq!(
+        change(&shown_chart, &lines),
+        ("+1".into(), Some("+11.11%".into()), ChangeDirection::Up),
+        "10 after 9"
+    );
+    shown_chart
+        .input(&lines, &pointer(PointerAction::Moved, 70.0, 60.0), SIZE)
+        .unwrap();
+    assert_eq!(
+        change(&shown_chart, &lines),
+        ("+1".into(), Some("+50.00%".into()), ChangeDirection::Up),
+        "3 after 2, at the crosshair's row"
     );
 }
 

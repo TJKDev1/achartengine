@@ -4,7 +4,7 @@ use achart_draw::input::{
     TouchEvent, TouchPhase, WheelDelta, WheelEvent,
 };
 use achart_draw::{Point, Rect};
-use achart_view::LinkGroup;
+use achart_view::{ChangeDirection, LinkGroup, Readout, ReadoutChange};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use super::{
     Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
     ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart,
-    WindowPanel, WindowView,
+    WindowPanel, WindowView, ZoneLabel,
 };
 use crate::DecodeError;
 use crate::commands::{Availability, Chord, ChordKey, MenuContext};
@@ -101,7 +101,14 @@ fn window_view() -> WindowView {
                 symbol: "BTCUSDT".into(),
                 timeframe: "1h".into(),
                 link: Some(LinkGroup(2)),
-                readout: Some("97 512.40".into()),
+                readout: Some(Readout {
+                    value: "97 512.40".into(),
+                    change: Some(ReadoutChange {
+                        amount: "+1 822.20".into(),
+                        percent: Some("+1.92%".into()),
+                        direction: ChangeDirection::Up,
+                    }),
+                }),
             },
             WindowChart {
                 id: ChartId(4),
@@ -117,6 +124,7 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         keyboard: KeyboardTarget::Panel(12),
+        zone: ZoneLabel::utc(),
     }
 }
 
@@ -377,6 +385,9 @@ fn flat(x: f32) -> Rect {
     }
 }
 
+/// The bytes of [`ZoneLabel::utc`], the last field of a View: `["UTC", "UTC"]`.
+const UTC_BYTES: &[u8] = &[0x92, 0xa3, b'U', b'T', b'C', 0xa3, b'U', b'T', b'C'];
+
 #[test]
 fn the_view_layout_is_fixed() {
     let view = ShellRequest::View(WindowView {
@@ -390,7 +401,14 @@ fn the_view_layout_is_fixed() {
             symbol: "s".into(),
             timeframe: "t".into(),
             link: None,
-            readout: Some("9".into()),
+            readout: Some(Readout {
+                value: "9".into(),
+                change: Some(ReadoutChange {
+                    amount: "-1".into(),
+                    percent: None,
+                    direction: ChangeDirection::Down,
+                }),
+            }),
         }],
         panels: vec![WindowPanel {
             node: 6,
@@ -398,17 +416,27 @@ fn the_view_layout_is_fixed() {
             title: "T".into(),
         }],
         keyboard: KeyboardTarget::Chart(ChartId(4)),
+        zone: ZoneLabel {
+            name: "z".into(),
+            offset: "o".into(),
+        },
     });
-    let mut expected = vec![0x99, 14, 2, 0x92];
+    let mut expected = vec![0x9a, 14, 2, 0x92];
     expected.extend(f32_bytes(1.0));
     expected.extend(f32_bytes(2.0));
     expected.extend(rect_bytes(3.0));
     expected.push(0xc0);
-    expected.extend([0x91, 0x95, 4, 0xa1, b's', 0xa1, b't', 0xc0, 0xa1, b'9']);
+    expected.extend([0x91, 0x95, 4, 0xa1, b's', 0xa1, b't', 0xc0]);
+    // The readout: ["9", ["-1", nil, down]].
+    expected.extend([0x92, 0xa1, b'9', 0x93, 0xa2, b'-', b'1', 0xc0, 1]);
     expected.extend([0x91, 0x93, 6, 0xa1, b'p', 0xa1, b'T']);
     expected.extend([0x92, 1, 4]);
+    expected.extend([0x92, 0xa1, b'z', 0xa1, b'o']);
     assert_eq!(view.encode().unwrap(), expected);
+}
 
+#[test]
+fn a_view_writes_a_link_group_and_each_keyboard_target() {
     let linked = ShellRequest::View(WindowView {
         title_bar: Some(flat(5.0)),
         charts: vec![WindowChart {
@@ -425,13 +453,19 @@ fn the_view_layout_is_fixed() {
     let bytes = linked.encode().unwrap();
     let mut tail = rect_bytes(5.0);
     tail.extend([0x91, 0x95, 4, 0xa0, 0xa0, 8, 0xc0, 0x90, 0x91, 0]);
+    tail.extend(UTC_BYTES);
     assert!(bytes.ends_with(&tail), "{bytes:x?}");
     let panel = ShellRequest::View(WindowView {
         keyboard: KeyboardTarget::Panel(12),
         ..window_view()
     });
     assert!(
-        panel.encode().unwrap().ends_with(&[0x92, 2, 12]),
+        panel
+            .encode()
+            .unwrap()
+            .strip_suffix(UTC_BYTES)
+            .unwrap()
+            .ends_with(&[0x92, 2, 12]),
         "a panel's target"
     );
 }
@@ -797,16 +831,6 @@ fn values_out_of_range_are_refused_where_they_are() {
         "a context menu: 0 a chart's plot or 1 a node",
         12,
     );
-    // A keyboard target of 3.
-    let view = ShellRequest::View(window_view()).encode().unwrap();
-    let mut wrong = view.get(..view.len() - 3).unwrap().to_vec();
-    let at = wrong.len();
-    wrong.extend([0x91, 3]);
-    refused(
-        &wrong,
-        "a keyboard target: [0] the shell, [1, chart] or [2, node]",
-        at,
-    );
     // A drawing on step 4.
     assert_eq!(
         ShellResponse::decode(&[0x93, 13, 0x91, 0x94, 0, 4, 0x90, 0x90, 0xc0]),
@@ -1017,4 +1041,138 @@ fn the_active_tool_is_one_of_the_tools() {
         }),
         "a tool plugin whose id has a capital"
     );
+}
+
+/// A View of [`window_view`] with its first chart's readout's bytes, from its array header to
+/// the change's direction, replaced by `readout`, and where they start.
+fn view_with_readout(readout: &[u8]) -> (Vec<u8>, usize) {
+    let view = ShellRequest::View(window_view()).encode().unwrap();
+    // The first readout is ["97 512.40", ["+1 822.20", "+1.92%", up]].
+    let start = view
+        .windows(2)
+        .position(|pair| pair == [0x92, 0xa9])
+        .unwrap();
+    let end = start + 2 + 9 + 1 + 1 + 9 + 1 + 6 + 1;
+    assert_eq!(
+        view.get(end - 1),
+        Some(&0),
+        "the direction ends the readout"
+    );
+    let mut bytes = view.get(..start).unwrap().to_vec();
+    bytes.extend(readout);
+    bytes.extend(view.get(end..).unwrap());
+    (bytes, start)
+}
+
+#[test]
+fn a_readouts_change_has_a_direction() {
+    let decoded = |readout: &[u8]| ShellRequest::decode(&view_with_readout(readout).0);
+    let Ok(ShellRequest::View(view)) = decoded(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, 2]) else {
+        panic!("a flat change decodes");
+    };
+    let change = view.charts[0].readout.clone().unwrap().change.unwrap();
+    assert_eq!(change.direction, ChangeDirection::Flat);
+    assert_eq!(change.percent, None);
+    let Ok(ShellRequest::View(view)) = decoded(&[0x92, 0xa1, b'1', 0xc0]) else {
+        panic!("no change decodes");
+    };
+    assert_eq!(view.charts[0].readout.as_ref().unwrap().change, None);
+
+    let (bytes, start) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, 3]);
+    assert_eq!(
+        ShellRequest::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a change's direction: 0 up, 1 down or 2 flat",
+            at: start + 6
+        }),
+        "a direction of 3"
+    );
+    let (bytes, start) = view_with_readout(&[0xa1, b'1']);
+    assert_eq!(
+        ShellRequest::decode(&bytes),
+        Err(DecodeError::Malformed {
+            expected: "a readout: [value: str, change or nil]",
+            at: start
+        }),
+        "the string readout from before"
+    );
+}
+
+#[test]
+fn a_view_names_its_time_zone() {
+    let view = ShellRequest::View(window_view()).encode().unwrap();
+    let mut berlin = view.get(..view.len() - UTC_BYTES.len()).unwrap().to_vec();
+    let at = berlin.len();
+    berlin.extend([0x92, 0xa1, b'B', 0xa2, b'+', b'2']);
+    let Ok(ShellRequest::View(decoded)) = ShellRequest::decode(&berlin) else {
+        panic!("a zone decodes");
+    };
+    assert_eq!(
+        decoded.zone,
+        ZoneLabel {
+            name: "B".into(),
+            offset: "+2".into()
+        }
+    );
+    berlin.truncate(at);
+    berlin.extend([0x91, 0xa1, b'B']);
+    assert_eq!(
+        ShellRequest::decode(&berlin),
+        Err(DecodeError::Malformed {
+            expected: "a time zone: [name: str, offset: str]",
+            at
+        }),
+        "a zone without its offset"
+    );
+}
+
+#[test]
+fn a_keyboard_target_of_3_is_refused() {
+    let refused = |bytes: &[u8], expected: &'static str, at: usize| {
+        assert_eq!(
+            ShellRequest::decode(bytes),
+            Err(DecodeError::Malformed { expected, at }),
+            "{bytes:x?}"
+        );
+    };
+    // A keyboard target of 3.
+    let view = ShellRequest::View(window_view()).encode().unwrap();
+    let mut wrong = view
+        .get(..view.len() - 3 - UTC_BYTES.len())
+        .unwrap()
+        .to_vec();
+    let at = wrong.len();
+    wrong.extend([0x91, 3]);
+    wrong.extend(UTC_BYTES);
+    refused(
+        &wrong,
+        "a keyboard target: [0] the shell, [1, chart] or [2, node]",
+        at,
+    );
+}
+
+#[test]
+fn each_direction_decodes_from_its_tag_and_round_trips() {
+    for (tag, direction) in [
+        (0, ChangeDirection::Up),
+        (1, ChangeDirection::Down),
+        (2, ChangeDirection::Flat),
+    ] {
+        let (bytes, _) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, tag]);
+        let Ok(ShellRequest::View(view)) = ShellRequest::decode(&bytes) else {
+            panic!("direction {tag} decodes");
+        };
+        let readout = view.charts[0].readout.clone().unwrap();
+        assert_eq!(
+            readout.change.as_ref().map(|change| change.direction),
+            Some(direction),
+            "tag {tag}"
+        );
+        let request = ShellRequest::View(view);
+        assert_eq!(
+            ShellRequest::decode(&request.encode().unwrap()),
+            Ok(request.clone()),
+            "{direction:?} round-trips"
+        );
+    }
 }

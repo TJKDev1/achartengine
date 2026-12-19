@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 and #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone and the readout's parts)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -478,11 +478,13 @@ the corner.
 - **It stays in ABI 11.** The shell role's messages may change until the ABI is published (DESIGN
   §6.5), and only shells send Charts items.
 
-## Amendment: what the shell's chrome needs from the host (#684 and #689)
+## Amendment: what the shell's chrome needs from the host (#684 to #689)
 
-AChart's shell (achart-app PR #92) draws a top bar, a rail of drawing tools and a status bar.
-It needs a label for each chord and the list of tool plugins, and Installed carried neither.
-The host now sends both, so no shell formats a chord or guesses a tool from its id.
+AChart's shell (achart-app PR #92) draws a top bar, a rail of drawing tools, a price header and
+a status bar. It needs a label for each chord, the list of tool plugins, the time zone and the
+readout's change apart from its value, and the messages carried none of them. The host now
+sends each, formatted, so no shell formats a chord, a number or an offset, or guesses a tool
+from its id.
 
 **Chord labels (#684).** Installed's command gains `chord labels: [str]` after its chords, one
 for each chord in the same order, written as the host's platform writes them: `⌘K` on macOS
@@ -502,6 +504,29 @@ a toggle's state does (ADR 0078), so a rail that is open marks it on its next Vi
 icon joins its entry once achart-ui has icons (#690). The desktop doesn't draw with tool
 plugins yet (#696).
 
+**The time zone (#686).** View gains `zone: [name: str, offset: str]` as its last field: the
+IANA name, such as `Europe/Berlin`, and the UTC offset at the host's last step, written
+`UTC+01:00`, with the locale's minus sign west of UTC and `UTC` alone for an offset of 0. The
+host writes the offset so a status bar needs no zone rules and no clock, and sends the name too
+because an offset alone can't tell two zones apart. A change of offset reaches the shell on the
+first View after the step it falls in. The desktop host shows UTC until the app calls
+`Windows::set_time_zone` with a name and the zone's `ZoneOffsets` (its UTC offsets over time),
+which every chart's time axis then uses too, so the status bar can't name a zone the charts
+don't show.
+
+**The readout's parts (#687).** A chart's readout becomes `[value: str, change or nil]`, and a
+change `[amount: str, percent: str or nil, direction]`, so a price header can style the change
+apart from the price. The change is against the row before the one the readout shows (the
+crosshair's, or the last), keyed before its time, so it means the same on every timeframe. A
+change over a session or a day would need session rules the readout lacks. The amount uses the
+value's format: the column's decimals (ADR 0076), raised to the decimals the axis shows. The
+percent has two decimals. Each has a `+` when the value rose and the locale's minus when it
+fell. The percent is nil when the
+row before is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
+or 2 flat, compares the values themselves, so a rise too small for the decimals still colours
+the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
+one string; nothing outside the shell role read it.
+
 **It stays in ABI 11.** The shell role's messages may change until the ABI is published
-(DESIGN §6.5), and a shell built before this change no longer decodes Installed, so shells
-rebuild.
+(DESIGN §6.5), and a shell built before this change no longer decodes Installed or View, so
+shells rebuild.
