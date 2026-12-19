@@ -389,6 +389,7 @@ fn append_all_sources_row(
         shortcut: None,
         toggled_on: None,
         quote: None,
+        value: None,
         sensitive: false,
         can_be_default: false,
         action: PaletteAction::SearchAllSources,
