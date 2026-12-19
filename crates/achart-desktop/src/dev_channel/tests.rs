@@ -44,14 +44,71 @@ fn host(scratch: &Path) -> (Host, Receiver<()>) {
     (host, rings)
 }
 
-fn open(host: &mut Host, folder: &Path, hello_within: Duration) -> DevChannel {
-    host.open_dev_channel_with(&Options {
-        folder,
-        socket_folder: None,
-        app: APP,
-        hello_within,
-    })
-    .unwrap()
+fn open(host: &mut Host, folder: &Path, hello_within: Duration) -> Open {
+    Open(Some(
+        host.open_dev_channel_with(&Options {
+            folder,
+            socket_folder: None,
+            app: APP,
+            hello_within,
+        })
+        .unwrap(),
+    ))
+}
+
+/// An open channel that closes within about 5 s or fails the test. A broken close would
+/// otherwise hang the test, even while it unwinds from a failed assert.
+struct Open(Option<DevChannel>);
+
+impl Open {
+    fn close(mut self) {
+        self.close_now();
+    }
+
+    fn close_now(&mut self) {
+        let Some(channel) = self.0.take() else {
+            return;
+        };
+        let closing = thread::spawn(move || drop(channel));
+        // Panicking again while a failed assert unwinds would abort every test.
+        assert!(
+            finishes(&closing) || thread::panicking(),
+            "closing the channel took over 5 s"
+        );
+    }
+}
+
+impl std::ops::Deref for Open {
+    type Target = DevChannel;
+
+    fn deref(&self) -> &DevChannel {
+        self.0.as_ref().expect("open until closed")
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.close_now();
+    }
+}
+
+/// Runs `work` on its own thread and returns what it gives, failing the test if it takes over
+/// about 5 s. The client has no timeout of its own (#609), so a broken host would hang it.
+fn within<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let worker = thread::spawn(work);
+    assert!(finishes(&worker), "the work finished within about 5 s");
+    worker.join().unwrap()
+}
+
+/// Waits up to about 5 s for `worker` to finish, and says whether it did.
+fn finishes<T>(worker: &JoinHandle<T>) -> bool {
+    for _ in 0..LOOP_TURNS {
+        if worker.is_finished() {
+            return true;
+        }
+        thread::park_timeout(LOOP_TURN);
+    }
+    worker.is_finished()
 }
 
 /// Runs `client` on its own thread while this thread answers the channel's requests, as the
@@ -80,7 +137,8 @@ const LOOP_TURN: Duration = Duration::from_millis(10);
 const LOOP_TURNS: u32 = 500;
 
 fn connect(discovery: &Discovery) -> Result<Client, ClientError> {
-    Client::connect(discovery, "test 0.0.0")
+    let discovery = discovery.clone();
+    within(move || Client::connect(&discovery, "test 0.0.0"))
 }
 
 #[test]
@@ -112,9 +170,9 @@ fn a_client_says_hello_and_the_loop_answers_its_requests() {
         let answer = client.request("graph.hash", None).unwrap();
         (client.host().clone(), answer)
     });
-    let shown = format!("{channel:?}");
+    let shown = format!("{:?}", *channel);
     assert!(
-        shown.starts_with("DevChannel") && shown.contains(&discovery.address),
+        shown.starts_with("DevChannel") && shown.contains(&format!("{:?}", discovery.address)),
         "Debug names the channel and its address: {shown}"
     );
     assert!(!shown.contains(&discovery.token), "Debug hides the token");
@@ -190,11 +248,11 @@ fn a_second_host_gets_already_open_until_the_first_closes() {
     );
     assert!(!second.dev_channel_open(), "the second host has no channel");
 
-    drop(channel);
-    let reopened = second.open_dev_channel(&folder, None, APP).unwrap();
+    channel.close();
+    let reopened = Open(Some(second.open_dev_channel(&folder, None, APP).unwrap()));
     let new = Discovery::read(&folder).unwrap();
     assert_ne!(new.token, old.token, "each open has a new token");
-    drop(reopened);
+    reopened.close();
 }
 
 #[test]
@@ -205,7 +263,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
     let channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
     let discovery = Discovery::read(&folder).unwrap();
     let address = discovery.clone();
-    let mut idle = connect(&discovery).unwrap();
+    let idle = connect(&discovery).unwrap();
     // A request the loop never answers: closing must end its wait too.
     let waiting = thread::spawn(move || {
         let mut client = connect(&discovery).unwrap();
@@ -214,7 +272,8 @@ fn closing_joins_every_thread_and_removes_its_files() {
     rings.recv_timeout(Duration::from_secs(2)).unwrap();
 
     // `drop` returns once every thread is joined.
-    drop(channel);
+    channel.close();
+    assert!(finishes(&waiting), "the waiting request ends");
     let waited = waiting.join().unwrap();
     assert!(
         matches!(
@@ -223,7 +282,10 @@ fn closing_joins_every_thread_and_removes_its_files() {
         ),
         "the waiting request ends without an answer: {waited:?}"
     );
-    let idle_after = idle.request("app.info", None);
+    let idle_after = within(move || {
+        let mut idle = idle;
+        idle.request("app.info", None).map(drop)
+    });
     assert!(
         matches!(
             idle_after,
@@ -274,6 +336,7 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
         host.serve_dev_channel();
         thread::park_timeout(LOOP_TURN);
     }
+    assert!(finishes(&early), "the early request is answered in time");
     let (mut client, early) = early.join().unwrap();
     assert!(early.is_err(), "the early request is answered");
 
@@ -286,9 +349,17 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
         .expect("a later request rings the loop");
     host.serve_dev_channel();
     assert!(
-        later.join().unwrap().is_err(),
+        finishes(&later) && later.join().unwrap().is_err(),
         "the later request is answered"
     );
+}
+
+#[test]
+fn hex_writes_two_lowercase_digits_a_byte() {
+    assert_eq!(hex(&[0x01, 0xab, 0xf0]), "01abf0", "high digit first");
+    let token = random_hex(32).unwrap();
+    assert_eq!(token.len(), 64, "32 bytes");
+    assert_ne!(token, random_hex(32).unwrap(), "new each time");
 }
 
 #[test]

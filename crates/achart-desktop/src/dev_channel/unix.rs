@@ -11,7 +11,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-use super::{Create, DevChannelError, random_hex, remove_if_present};
+use super::{Create, DevChannelError, random_hex, remove_leftover};
 
 // The two ways to read the peer's user live in files of their own, so CI's mutation testing,
 // which runs on Linux, can leave out the one it can't build (`.cargo/mutants.toml`).
@@ -131,7 +131,7 @@ pub(super) fn bind(
 fn socket_path(folder: &Path, socket_folder: Option<&Path>) -> Result<PathBuf, DevChannelError> {
     let in_folder = folder.join(SOCKET_FILE);
     if fits(&in_folder) {
-        remove_if_present(&in_folder)?;
+        remove_leftover(&in_folder);
         return Ok(in_folder);
     }
     let socket_folder = socket_folder.ok_or(DevChannelError::PathTooLong)?;

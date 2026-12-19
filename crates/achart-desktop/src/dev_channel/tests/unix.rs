@@ -12,7 +12,7 @@ use achart_dev_channel::{Answer, Discovery, ErrorKind, PROTOCOL};
 use super::super::{
     DISCOVERY_FILE, DISCOVERY_TEMP, DevChannelError, LOCK_FILE, OUT_FOLDER, Options,
 };
-use super::{APP, TEST_HELLO_WITHIN, connect, host, open, scratch, with_loop};
+use super::{APP, Open, TEST_HELLO_WITHIN, connect, host, open, scratch, with_loop};
 
 /// How long a raw client waits for a line. A host that never answers, or a broken encoding,
 /// fails the test after this instead of hanging it.
@@ -198,15 +198,76 @@ fn opening_replaces_what_a_crash_left_and_empties_out() {
         elsewhere.join("keep.png").exists(),
         "the folder the link pointed to is untouched"
     );
-    drop(channel);
+    channel.close();
 
     fs::write(folder.join(OUT_FOLDER).join("render.png"), "old").unwrap();
-    let _channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
     assert_eq!(
         fs::read_dir(folder.join(OUT_FOLDER)).unwrap().count(),
         0,
         "out is emptied on open"
     );
+    channel.close();
+
+    fs::remove_dir(folder.join(OUT_FOLDER)).unwrap();
+    fs::write(folder.join(OUT_FOLDER), "a file").unwrap();
+    let _channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    assert!(
+        fs::symlink_metadata(folder.join(OUT_FOLDER))
+            .unwrap()
+            .is_dir(),
+        "a file named out is replaced by the folder"
+    );
+}
+
+#[test]
+fn a_leftover_that_cant_be_removed_fails_the_open() {
+    let scratch = scratch("leftover");
+    let folder = scratch.join("dev");
+    fs::create_dir(&folder).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(folder.join(DISCOVERY_TEMP)).unwrap();
+    let (mut host, _rings) = host(&scratch);
+    let opened = host
+        .open_dev_channel(&folder, None, APP)
+        .map(|channel| Open(Some(channel)));
+    assert!(
+        matches!(opened, Err(DevChannelError::Io(_))),
+        "a folder where the temporary file goes: {:?}",
+        opened.as_ref().err()
+    );
+}
+
+#[test]
+fn a_missing_socket_folder_is_refused_and_not_made() {
+    let scratch = scratch("no-sockets");
+    let (mut host, _rings) = host(&scratch);
+    let folder = scratch.join("d".repeat(120));
+    let missing = PathBuf::from(format!("/tmp/adc-{}-missing", std::process::id()));
+    drop(fs::remove_dir_all(&missing));
+    let opened = host
+        .open_dev_channel(&folder, Some(&missing), APP)
+        .map(|channel| Open(Some(channel)));
+    assert!(
+        matches!(opened, Err(DevChannelError::Io(_))),
+        "the socket folder must exist: {:?}",
+        opened.as_ref().err()
+    );
+    assert!(!missing.exists(), "the host doesn't make a socket folder");
+}
+
+#[test]
+fn closing_ends_a_connection_that_sends_nothing() {
+    let scratch = scratch("idle");
+    let folder = scratch.join("dev");
+    let (mut host, _rings) = host(&scratch);
+    let channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let discovery = Discovery::read(&folder).unwrap();
+    let mut idle = raw(&discovery);
+    let hello = exchange(&mut idle, &hello_line(&discovery.token, PROTOCOL)).unwrap();
+    assert!(hello.result.is_ok(), "the hello is accepted");
+    channel.close();
+    assert!(closed(&mut idle), "closing shut the idle connection down");
 }
 
 #[test]
@@ -265,14 +326,15 @@ fn a_long_folder_puts_the_socket_in_the_socket_folder() {
     drop(fs::remove_dir_all(&sockets));
     fs::create_dir(&sockets).unwrap();
     fs::set_permissions(&sockets, fs::Permissions::from_mode(0o700)).unwrap();
-    let channel = host
-        .open_dev_channel_with(&Options {
+    let channel = Open(Some(
+        host.open_dev_channel_with(&Options {
             folder: &folder,
             socket_folder: Some(&sockets),
             app: APP,
             hello_within: TEST_HELLO_WITHIN,
         })
-        .unwrap();
+        .unwrap(),
+    ));
     let discovery = Discovery::read(&folder).unwrap();
     let socket = PathBuf::from(&discovery.address);
     assert_eq!(
@@ -293,7 +355,7 @@ fn a_long_folder_puts_the_socket_in_the_socket_folder() {
         connect(&reach).unwrap().request("app.info", None).unwrap()
     });
     assert!(answer.is_err(), "reached through the socket folder");
-    drop(channel);
+    channel.close();
     assert!(!socket.exists(), "the socket is removed on close");
 
     fs::set_permissions(&sockets, fs::Permissions::from_mode(0o755)).unwrap();

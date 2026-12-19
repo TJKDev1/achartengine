@@ -186,6 +186,11 @@ mod tests {
                 "the first digit differs",
             ),
             ("ab".repeat(31), false, "shorter"),
+            (
+                format!("cbcb{}", "ab".repeat(30)),
+                false,
+                "two digits differ by the same bits",
+            ),
             (String::new(), false, "empty"),
         ];
         for (given, same, case) in cases {

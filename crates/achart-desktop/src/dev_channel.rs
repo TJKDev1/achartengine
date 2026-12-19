@@ -373,28 +373,28 @@ fn take_lock(folder: &Path) -> Result<File, DevChannelError> {
 /// removed as a link: the host never empties a folder it points to.
 fn empty_out_folder(folder: &Path) -> io::Result<()> {
     let out = folder.join(OUT_FOLDER);
-    match fs::symlink_metadata(&out) {
-        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&out)?,
-        Ok(_) => fs::remove_file(&out)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+    // If `out` can't be read, making it below fails with the reason.
+    if let Ok(metadata) = fs::symlink_metadata(&out) {
+        if metadata.is_dir() {
+            fs::remove_dir_all(&out)?;
+        } else {
+            fs::remove_file(&out)?;
+        }
     }
     platform::create_private_folder(&out)
 }
 
-/// Removes the file at `path`, if there is one.
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        removed => removed,
-    }
+/// Removes what a crash left at `path`, if anything. If it can't go, making a file in its place
+/// fails with the reason.
+fn remove_leftover(path: &Path) {
+    drop(fs::remove_file(path));
 }
 
 /// Writes `channel.json` in `folder` through a temporary file renamed over it.
 fn write_discovery(folder: &Path, discovery: &Discovery) -> io::Result<()> {
     let temp = folder.join(DISCOVERY_TEMP);
     // A crash may have left one. It holds an old token, so nothing of it is kept.
-    remove_if_present(&temp)?;
+    remove_leftover(&temp);
     let mut file = platform::create_private_file(&temp)?;
     io::Write::write_all(&mut file, discovery.to_text().as_bytes())?;
     file.sync_all()?;
@@ -406,11 +406,16 @@ fn write_discovery(folder: &Path, discovery: &Discovery) -> io::Result<()> {
 fn random_hex(len: usize) -> Result<String, DevChannelError> {
     let mut bytes = vec![0_u8; len];
     getrandom::fill(&mut bytes).map_err(|error| DevChannelError::Random(error.to_string()))?;
+    Ok(hex(&bytes))
+}
+
+/// `bytes` as lowercase hex digits, two for each byte.
+fn hex(bytes: &[u8]) -> String {
     let digit = |nibble: u8| char::from_digit(u32::from(nibble), 16).unwrap_or('0');
-    Ok(bytes
+    bytes
         .iter()
         .flat_map(|byte| [digit(byte >> 4), digit(byte & 0xf)])
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]
