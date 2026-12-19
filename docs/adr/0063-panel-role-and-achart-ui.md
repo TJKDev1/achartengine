@@ -401,10 +401,10 @@ isn't a number. A colour setting gets a swatch that names its token, and opening
 message its press sends.
 
 **The clipboard stays with the host.** Copy and cut return the selected text with the response,
-and a paste isn't an edit key, so the host's keymap gets it and can send the clipboard's text as
-committed text. The host call that writes the clipboard, and the permission rules for both, are
-#461. A table and a menu, which the decision lists among the first widgets, wait for the
-watchlist (#18) in #460, and dragging a list with a finger in #464.
+which the panel writes to the clipboard with host call 35. A paste isn't an edit key, so the host
+takes it and sends the clipboard's text as committed text. ADR 0009's amendment (#461) has the
+permission rules for both. A table and a menu, which the decision lists among the first widgets,
+wait for the watchlist (#18) in #460, and dragging a list with a finger in #464.
 
 ## Amendment: what a panel's messages cost (#455)
 

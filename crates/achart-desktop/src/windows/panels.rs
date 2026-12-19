@@ -63,13 +63,14 @@ pub struct Routed {
     /// Whether a chart, a panel or the shell used the event. A key nothing used goes on to the
     /// [`Keymap`](crate::Keymap).
     pub used: bool,
-    /// Whether the event was the platform's paste chord in the shell's focused text field: the
-    /// app reads the clipboard's text and hands it to [`Windows::paste`] (ADR 0064).
-    pub paste: bool,
 }
 
 /// The step a popover is drawn on, above every panel (ADR 0063).
 pub(super) const POPOVER_STEP: u8 = 2;
+
+/// The most text a paste sends, in bytes. Longer text, such as a copied log, could run the panel
+/// out of fuel or memory as it inserts it, so the chord goes on as a key instead (ADR 0009).
+pub(super) const MAX_PASTE_BYTES: usize = 64 * 1024;
 
 /// A window's panels as it shows them, and who has its pointer and keys.
 #[derive(Clone, Debug, Default)]
@@ -538,7 +539,6 @@ impl Windows {
             return Routed {
                 redraw: false,
                 used: true,
-                paste: false,
             };
         }
         let shown = window.shown_panels();
@@ -656,8 +656,9 @@ impl Windows {
     /// the title bar where the shell claims no region moves the window. A touch goes to what
     /// its finger's start landed on, and the wheel to what is under it. A key goes to the shell
     /// or the panel with the keyboard, which takes it even when it doesn't use it, so the key
-    /// goes on to the keymap rather than to a chart; the paste chord in the shell's text field
-    /// asks the app for the clipboard instead.
+    /// goes on to the keymap rather than to a chart. The platform's paste chord, while the
+    /// shell's or the panel's last View reported a text area, sends the clipboard's text as a
+    /// commit in place of the key (ADR 0009).
     pub(super) fn route_to_panel(
         &mut self,
         host: &mut Host,
@@ -884,26 +885,43 @@ impl Routing<'_> {
     }
 
     /// Routes a key: to the shell or the panel with the keyboard, which takes it, and to the
-    /// charts otherwise. The paste chord while the shell has a focused `text_field` asks the
-    /// app for the clipboard instead.
+    /// charts otherwise. The paste chord while the shell has a focused `text_field`, or the
+    /// panel's last View reported a text area, pastes instead.
     fn key(&mut self, input: &Input, text_field: bool) -> ForCharts {
+        let paste = is_paste(input);
         if !self.state.plain.is_active() && self.state.shell.keys {
-            if text_field && is_paste(input) {
-                self.routed.paste = true;
-                self.routed.used = true;
-            } else {
-                self.send_shell(Event::Input(input.clone()), None);
-            }
+            let pasted = (paste && text_field).then(|| self.pasted()).flatten();
+            self.send_shell(pasted.unwrap_or_else(|| Event::Input(input.clone())), None);
             return ForCharts::Nothing;
         }
         let target = self.state.focus.filter(|&node| is_shown(self.shown, node));
-        match target {
-            Some(node) => {
-                self.send(node, Event::Input(input.clone()), false);
-                ForCharts::Nothing
-            }
-            None => ForCharts::All,
-        }
+        let Some(node) = target else {
+            return ForCharts::All;
+        };
+        let paste_in_field = paste
+            && self
+                .host
+                .panel_viewed(node)
+                .is_some_and(|viewed| viewed.text_area.is_some());
+        let pasted = paste_in_field.then(|| self.pasted()).flatten();
+        self.send(
+            node,
+            pasted.unwrap_or_else(|| Event::Input(input.clone())),
+            false,
+        );
+        ForCharts::Nothing
+    }
+
+    /// The clipboard's text as a commit, which the field inserts as if typed, or `None` if the
+    /// clipboard holds no text or more than [`MAX_PASTE_BYTES`]. No permission guards a paste:
+    /// the user pressed the chord, and the plugin gets only what typing would give it
+    /// (ADR 0009).
+    fn pasted(&self) -> Option<Event> {
+        let text = self
+            .host
+            .clipboard_text()
+            .filter(|text| !text.is_empty() && text.len() <= MAX_PASTE_BYTES)?;
+        Some(Event::Text(TextEvent::Commit(text)))
     }
 
     /// What a press captured the pointer for, unless it was a panel no longer shown, whose
@@ -1454,5 +1472,7 @@ fn text(content: &str, origin: Point, size: f32, color: Paint) -> Command {
     }
 }
 
+#[cfg(test)]
+mod clipboard_tests;
 #[cfg(test)]
 mod tests;

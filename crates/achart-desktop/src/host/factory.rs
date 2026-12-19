@@ -14,8 +14,8 @@ use achart_core::{
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
-    Bus, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink, PluginNode,
-    PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
+    Bus, Clipboard, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink,
+    PluginNode, PluginPanel, Runtime, SharedPlugin, StorageBackend, check_settings_for,
 };
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
@@ -66,6 +66,7 @@ impl Host {
             bus: &self.bus,
             logs: &self.logs,
             measurer: self.measurer.as_ref(),
+            clipboard: &self.clipboard,
             built: Vec::new(),
         };
         let (unbuilt, unconnected) = self.left_out.parts_mut();
@@ -145,6 +146,7 @@ impl Host {
             bus: &self.bus,
             logs: &self.logs,
             measurer: self.measurer.as_ref(),
+            clipboard: &self.clipboard,
             built: Vec::new(),
         };
         let result = edit(&mut self.graph, &mut factory);
@@ -165,6 +167,7 @@ impl Host {
             bus: &self.bus,
             logs: &self.logs,
             measurer: self.measurer.as_ref(),
+            clipboard: &self.clipboard,
             built: Vec::new(),
         };
         let loaded = Graph::load(saved, &mut factory)?;
@@ -196,6 +199,7 @@ impl Host {
             bus: &self.bus,
             logs: &self.logs,
             measurer: self.measurer.as_ref(),
+            clipboard: &self.clipboard,
             built: Vec::new(),
         };
         factory.start(description, None)
@@ -291,6 +295,8 @@ struct Factory<'a> {
     logs: &'a Logs,
     /// What answers a panel's measure calls, if the host has it.
     measurer: Option<&'a Rc<TextMeasurer>>,
+    /// Where a panel's copies go (ADR 0009).
+    clipboard: &'a Rc<RefCell<dyn Clipboard>>,
     built: Vec<(NodeId, Linked)>,
 }
 
@@ -353,27 +359,8 @@ impl Factory<'_> {
         if let Some(schema) = &loaded.schema {
             check_settings_for(schema, &description.settings, Some(&loaded.manifest.id))?;
         }
-        let id = &loaded.manifest.id;
-        let storage: Rc<RefCell<dyn StorageBackend>> =
-            Rc::<RefCell<FileStorage>>::clone(self.storage);
-        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
-        let logs = node_logs(self.logs, id, node);
-        let services = HostServices::new(
-            logs.clone(),
-            Grants::new(&loaded.manifest, &loaded.approved),
-        )
-        .with_storage(id, storage)
-        .with_net(id, network)
-        .with_bus(self.bus.clone())
-        .with_services(id, loaded.services.clone())
-        .with_commands(id, loaded.commands.clone());
-        let services = match self.measurer {
-            Some(measurer) => {
-                let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
-                services.with_measure(measure)
-            }
-            None => services,
-        };
+        let logs = node_logs(self.logs, &loaded.manifest.id, node);
+        let services = self.services(loaded, logs.clone());
         let link = services.link();
         let limits = Limits {
             // What starting the module may spend. The node then gives each request its own.
@@ -396,6 +383,28 @@ impl Factory<'_> {
             _alive: alive,
         };
         Ok((Box::new(tracked), linked))
+    }
+
+    /// The services a node of `loaded` calls the host through, writing its log lines to `logs`.
+    fn services(&self, loaded: &Loaded, logs: Logs) -> HostServices {
+        let id = &loaded.manifest.id;
+        let storage: Rc<RefCell<dyn StorageBackend>> =
+            Rc::<RefCell<FileStorage>>::clone(self.storage);
+        let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
+        let services = HostServices::new(logs, Grants::new(&loaded.manifest, &loaded.approved))
+            .with_storage(id, storage)
+            .with_net(id, network)
+            .with_bus(self.bus.clone())
+            .with_services(id, loaded.services.clone())
+            .with_commands(id, loaded.commands.clone())
+            .with_clipboard(Rc::clone(self.clipboard));
+        match self.measurer {
+            Some(measurer) => {
+                let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
+                services.with_measure(measure)
+            }
+            None => services,
+        }
     }
 }
 

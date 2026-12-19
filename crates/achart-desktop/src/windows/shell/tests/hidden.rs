@@ -50,7 +50,10 @@ fn hidden_panel_with_permission_is_marked_and_listed_in_title_bar() {
     assert_eq!(hidden.len(), 1);
     assert_eq!(hidden[0].node, panel);
     assert_eq!(hidden[0].plugin, "test.panel");
-    assert_eq!(hidden[0].permissions, vec![Permission::Storage]);
+    assert_eq!(
+        hidden[0].permissions,
+        vec![Permission::Storage, Permission::Clipboard]
+    );
     let marks = app
         .windows
         .window(key)
@@ -134,9 +137,10 @@ fn hidden_panels_without_approved_permissions_are_not_marked() {
     let mut app = App::new("hidden-no-perms", false);
     let form_wasm = wasm("achart-test-plugin-form");
     let form_manifest = read_manifest(&form_wasm).unwrap();
-    assert!(
-        form_manifest.permissions.is_empty(),
-        "form panel asks for no permissions"
+    assert_eq!(
+        form_manifest.permissions,
+        [Permission::Clipboard],
+        "the form asks only for the clipboard, which this host doesn't approve"
     );
     app.host.load_plugin(&form_wasm, &[]).unwrap();
     let (key, _) = app.chart_window();
@@ -460,7 +464,6 @@ fn hidden_marks_no_title_bar_narrow_clamp_and_input_guards() {
     let used_only = Some(crate::Routed {
         redraw: false,
         used: true,
-        paste: false,
     });
     assert_eq!(
         hidden_marks_input(&mut state, &mut cursor, &secondary(at.x, at.y)),
@@ -519,12 +522,10 @@ fn long_badge_title_is_clamped_and_clipped_to_window_width() {
 const USED_ONLY: crate::Routed = crate::Routed {
     redraw: false,
     used: true,
-    paste: false,
 };
 const USED_REDRAW: crate::Routed = crate::Routed {
     redraw: true,
     used: true,
-    paste: false,
 };
 
 #[test]

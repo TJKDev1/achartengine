@@ -1,10 +1,11 @@
 use std::rc::Rc;
 
 use achart_host_wasmtime::testing::{
-    Measure, Metrics, PanelCallError, Run, TestHost, TestPanel, exact_text, plugin_panel_in,
+    Measure, Metrics, PanelCallError, Permission, Run, TestHost, TestPanel, exact_text,
+    plugin_panel_in,
 };
 use achart_sdk::core::{
-    Change, ColumnSpec, ColumnType, ColumnValues, Context, Node, Rng, Schema, Timestamp,
+    Change, ColumnSpec, ColumnType, ColumnValues, Context, Licence, Node, Rng, Schema, Timestamp,
 };
 use achart_sdk::draw::input::{
     Button, Input, Key, KeyEvent, KeyState, Modifiers, PointerAction, PointerEvent, TextEvent,
@@ -228,18 +229,59 @@ fn the_view_lays_out_with_the_measured_label() {
     );
 }
 
-#[test]
-fn a_view_may_not_reach_the_store_but_an_input_may_and_an_update_may_not_measure() {
-    let (mut plugin, _native) = panels(true);
-    update(&mut plugin.node, 0);
+/// The probe panel in `host`, after an update, an Input and a View, and the title that lists
+/// what the host answered its calls.
+fn probed(host: &TestHost) -> String {
+    let wasm = achart_host_wasmtime::build_plugin!().unwrap();
+    let encoded = settings(true).encode().unwrap();
+    let mut plugin = plugin_panel_in(host, &wasm, &encoded, FUEL, Rc::new(HalfEm)).unwrap();
+    // An update that read rows whose licence allows a copy, as a graph's does, so the Input's
+    // clipboard write passes the licence check.
+    let mut rng = Rng::new(1);
+    let mut context =
+        Context::new(Timestamp(0), &mut rng, true).with_read_licence(Licence::default());
+    plugin.node.update(&mut context, &[]).unwrap();
     plugin.panel.input(key("q")).unwrap();
-    let title = plugin.panel.view(view(true)).unwrap().title;
+    plugin.panel.view(view(true)).unwrap().title
+}
+
+#[test]
+fn which_calls_a_panel_may_make_in_each_message() {
+    let host = TestHost::default();
+    let view_refusal = "a panel makes only log and measure calls while it lays out and draws";
     assert_eq!(
-        title,
-        "update: the host measures text only for a panel's Theme, View and Input; \
-         input: took the call; \
-         view: a panel makes only log and measure calls while it lays out and draws"
+        probed(&host),
+        format!(
+            "update: the host measures text only for a panel's Theme, View and Input; \
+             update copy: the host writes the clipboard only while a panel handles an Input; \
+             input: took the call; \
+             input copy: copied; \
+             view: {view_refusal}; \
+             view copy: {view_refusal}"
+        )
     );
+    assert_eq!(
+        host.clipboard.borrow().text.as_deref(),
+        Some("Clicks"),
+        "the Input's copy"
+    );
+}
+
+#[test]
+fn without_the_clipboard_permission_an_input_copies_nothing() {
+    let host = TestHost {
+        approved: Some(vec![Permission::Storage]),
+        ..TestHost::default()
+    };
+    let title = probed(&host);
+    assert!(
+        title.contains(
+            "input: took the call; \
+             input copy: the plugin wasn't granted the clipboard permission;"
+        ),
+        "{title}"
+    );
+    assert_eq!(host.clipboard.borrow().text, None);
 }
 
 /// A native panel after the first update, laid out with [`theme`]: its button is at (10, 10),

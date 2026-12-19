@@ -81,6 +81,35 @@ pub fn measure_text(run: &Run<'_>) -> Result<Metrics, HostError> {
     value(&HostRequest::MeasureText(*run))
 }
 
+/// Puts `text` on the system clipboard, for a copy or a cut in a panel's text field
+/// (ADR 0009). It needs the `clipboard` permission.
+///
+/// The host takes the call only while the panel handles an Input, so text reaches the clipboard
+/// only when the user acted. A panel built with `achart-ui` passes on what a copy or a cut took:
+///
+/// ```
+/// # struct Response { copied: Option<String> }
+/// # let response = Response { copied: Some("BTCUSD".into()) };
+/// use achart_sdk::host::write_clipboard;
+///
+/// if let Some(text) = &response.copied {
+///     // On a refusal the clipboard keeps what it held, and a cut has already removed the text.
+///     let _copied = write_clipboard(text);
+/// }
+/// ```
+///
+/// A paste needs no call: on the platform's paste chord in a panel's text field, the host reads
+/// the clipboard and sends its text as a commit, as if typed.
+///
+/// # Errors
+///
+/// The host's refusal: [`ErrorKind::Denied`] without the permission, outside an Input, or while
+/// the rows the node has read forbid export, and [`ErrorKind::Failed`] if the platform's
+/// clipboard couldn't be written.
+pub fn write_clipboard(text: &str) -> Result<(), HostError> {
+    finish(&HostRequest::WriteClipboard { text })
+}
+
 /// Measures text through the host, with [`measure_text`], so a panel and `achart-ui` lay out
 /// the same in a plugin as in a native host (ADR 0063). A run the host doesn't measure, such
 /// as one measured outside a panel's messages, or natively, where there's no host, gives

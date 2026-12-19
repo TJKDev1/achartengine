@@ -51,7 +51,8 @@ pub use achart_host::{Binding, NoHostCalls, PluginSeries, SeriesCallError};
 /// What a [`TestHost`] holds, and the link [`plugin_node_in`] returns.
 pub use achart_host::{
     Bus, CannedNet, CannedSecrets, CannedSocket, Delivered, HttpResponse, Listener, LogLine, Logs,
-    MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents, SocketMessage,
+    MemoryClipboard, MemoryStorage, NodeLink, Secret, SecretKind, SentMessage, SocketEvents,
+    SocketMessage,
 };
 /// Reads the commands a plugin offers, what the app sends when it runs one and who started it,
 /// and the messages of the engine's topics (ADR 0052).
@@ -305,6 +306,8 @@ pub struct TestHost {
     /// The permissions the user approved, or `None` to approve every one a plugin asks for.
     /// A plugin that asks for `user-hosts` gets the hosts of a `net` approval here.
     pub approved: Option<Vec<Permission>>,
+    /// The clipboard a panel's copies go to, so a test never touches the machine's (ADR 0009).
+    pub clipboard: Rc<RefCell<MemoryClipboard>>,
 }
 
 impl Default for TestHost {
@@ -320,6 +323,7 @@ impl Default for TestHost {
             secrets: Rc::new(CannedSecrets::new()),
             bus: Bus::new(),
             approved: None,
+            clipboard: Rc::default(),
         }
     }
 }
@@ -407,9 +411,9 @@ pub struct TestPanel {
 /// `measure` (ADR 0063).
 ///
 /// The harness reads the manifest and checks the settings as [`plugin_node_in`] does, and gives
-/// the plugin the permissions the host approves, the host's store, network, secrets and bus,
-/// and its services and commands. Its Views get no deadline, so a test never depends on the
-/// machine's speed.
+/// the plugin the permissions the host approves, the host's store, network, secrets, bus and
+/// clipboard, and its services and commands. Its Views get no deadline, so a test never depends
+/// on the machine's speed.
 ///
 /// # Errors
 ///
@@ -445,7 +449,8 @@ pub fn plugin_panel_in(
         .with_bus(host.bus.clone())
         .with_services(&manifest.id, services)
         .with_commands(&manifest.id, commands)
-        .with_measure(measure);
+        .with_measure(measure)
+        .with_clipboard(Rc::<RefCell<MemoryClipboard>>::clone(&host.clipboard));
     let runtime = cached_runtime().map_err(|error| node_error(&error))?;
     let module = runtime.load(wasm).map_err(|error| node_error(&error))?;
     let link = services.link();

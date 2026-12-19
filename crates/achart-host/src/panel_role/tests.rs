@@ -67,7 +67,7 @@ fn measured() -> Vec<u8> {
         .unwrap()
 }
 
-fn refusal(kind: ErrorKind, message: &str) -> Vec<u8> {
+pub(super) fn refusal(kind: ErrorKind, message: &str) -> Vec<u8> {
     HostResponse::Error(HostError {
         kind,
         message: message.into(),
@@ -76,7 +76,7 @@ fn refusal(kind: ErrorKind, message: &str) -> Vec<u8> {
     .unwrap()
 }
 
-fn panel_refusal() -> Vec<u8> {
+pub(super) fn panel_refusal() -> Vec<u8> {
     refusal(
         ErrorKind::Denied,
         "a panel makes only log and measure calls while it lays out and draws",
@@ -93,10 +93,10 @@ fn outside_refusal() -> Vec<u8> {
 /// A panel with no ports, its node and the instance they share, whose plugin answers with
 /// `responses` after Init, each message on `fuel`, and whose services measure with [`HalfEm`]
 /// and allow `grants`.
-struct Fixture {
+pub(super) struct Fixture {
     shared: Shared,
-    node: PluginNode<Shared>,
-    panel: PluginPanel<TestPlugin<HostServices>>,
+    pub(super) node: PluginNode<Shared>,
+    pub(super) panel: PluginPanel<TestPlugin<HostServices>>,
 }
 
 impl Fixture {
@@ -106,7 +106,7 @@ impl Fixture {
         Self::with_services(services, responses, fuel)
     }
 
-    fn with_services(services: HostServices, responses: &[Vec<u8>], fuel: u64) -> Self {
+    pub(super) fn with_services(services: HostServices, responses: &[Vec<u8>], fuel: u64) -> Self {
         let link = services.link();
         let limits = Limits {
             fuel,
@@ -137,11 +137,11 @@ impl Fixture {
     }
 
     /// Queues the host calls the plugin makes in its next answers, one list for each.
-    fn calls(&self, calls: Vec<Vec<Vec<u8>>>) {
+    pub(super) fn calls(&self, calls: Vec<Vec<Vec<u8>>>) {
         self.plugin(|plugin| plugin.host_calls = calls.into());
     }
 
-    fn host_answers(&self) -> Vec<Vec<u8>> {
+    pub(super) fn host_answers(&self) -> Vec<Vec<u8>> {
         self.plugin(|plugin| core::mem::take(&mut plugin.host_answers))
     }
 
@@ -149,7 +149,9 @@ impl Fixture {
         self.plugin(|plugin| plugin.requests.last().cloned().unwrap())
     }
 
-    fn update(&mut self) -> Result<Vec<Vec<achart_core::Change>>, achart_core::NodeError> {
+    pub(super) fn update(
+        &mut self,
+    ) -> Result<Vec<Vec<achart_core::Change>>, achart_core::NodeError> {
         let mut rng = Rng::new(1);
         let mut context = Context::new(Timestamp(7), &mut rng, false);
         self.node.update(&mut context, &[])
@@ -157,16 +159,16 @@ impl Fixture {
 }
 
 /// A panel's answer, as the plugin writes it.
-fn p(response: &PanelResponse) -> Vec<u8> {
+pub(super) fn p(response: &PanelResponse) -> Vec<u8> {
     response.encode().unwrap()
 }
 
 /// A node's answer, as the plugin writes it.
-fn n(response: &Response) -> Vec<u8> {
+pub(super) fn n(response: &Response) -> Vec<u8> {
     response.encode().unwrap()
 }
 
-fn view() -> View {
+pub(super) fn view() -> View {
     View {
         width: 300.0,
         height: 120.0,
@@ -175,14 +177,14 @@ fn view() -> View {
     }
 }
 
-fn viewed() -> Viewed {
+pub(super) fn viewed() -> Viewed {
     Viewed {
         title: "Watchlist".into(),
         ..Viewed::default()
     }
 }
 
-fn handled() -> Handled {
+pub(super) fn handled() -> Handled {
     Handled {
         used: true,
         redraw: true,
@@ -191,7 +193,7 @@ fn handled() -> Handled {
     }
 }
 
-fn click() -> Event {
+pub(super) fn click() -> Event {
     Event::Text(TextEvent::Commit("x".into()))
 }
 

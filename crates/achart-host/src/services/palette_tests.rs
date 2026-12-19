@@ -508,6 +508,13 @@ fn a_palette_instance_refuses_bus_commands_measure_and_shell_calls() {
             "palette refuses {request:?} even with grants, services and commands"
         );
     }
+    assert_eq!(
+        call(&mut palette, &HostRequest::WriteClipboard { text: "typed" }),
+        HostResponse::Error(HostError {
+            kind: ErrorKind::Denied,
+            message: "a palette instance may not write the clipboard".into(),
+        })
+    );
 
     let measure = HostRequest::MeasureText(Run {
         content: "hi",

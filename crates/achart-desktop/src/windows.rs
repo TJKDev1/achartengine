@@ -1445,11 +1445,7 @@ impl Windows {
                     return None;
                 }
                 let redraw = event.state == KeyState::Pressed && self.open_shells_menu(host, key);
-                Some(Routed {
-                    redraw,
-                    used: true,
-                    paste: false,
-                })
+                Some(Routed { redraw, used: true })
             }
             ReservedAction::Save
             | ReservedAction::Settings
@@ -1464,7 +1460,6 @@ impl Windows {
                 Some(Routed {
                     redraw: false,
                     used: true,
-                    paste: false,
                 })
             }
         }
@@ -1487,7 +1482,6 @@ impl Windows {
         Some(Routed {
             redraw: changed,
             used: true,
-            paste: false,
         })
     }
 

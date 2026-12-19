@@ -49,12 +49,19 @@ impl Measure for HalfEm {
 
 /// The wasm panel and its native twin.
 fn panels() -> (TestPanel, Form) {
+    (panel_in(&TestHost::default()), form(&settings()).unwrap())
+}
+
+/// The form's settings, with a swatch of `#102030`.
+fn settings() -> Settings {
+    SETTINGS.defaults().with("swatch", "#102030")
+}
+
+/// The wasm panel in `host`.
+fn panel_in(host: &TestHost) -> TestPanel {
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let settings = SETTINGS.defaults().with("swatch", "#102030");
-    let encoded = settings.encode().unwrap();
-    let plugin =
-        plugin_panel_in(&TestHost::default(), &wasm, &encoded, FUEL, Rc::new(HalfEm)).unwrap();
-    (plugin, form(&settings).unwrap())
+    let encoded = settings().encode().unwrap();
+    plugin_panel_in(host, &wasm, &encoded, FUEL, Rc::new(HalfEm)).unwrap()
 }
 
 /// A theme with wider gaps and less padding than the base.
@@ -357,4 +364,70 @@ fn the_swatch_takes_the_colour_of_its_setting_in_the_bottom_right_corner() {
     }
     let refused = form(&Settings::new().with("swatch", "teal")).map(|_| ());
     assert_eq!(refused, Err("swatch isn't a colour".into()));
+}
+
+/// The primary modifier of every platform with the letter `letter`, as `achart-ui` reads a
+/// copy or a cut.
+fn primary_chord(letter: &str) -> Event {
+    let modifiers = Modifiers {
+        control: true,
+        meta: true,
+        ..Modifiers::NONE
+    };
+    Event::Input(Input::Key(KeyEvent {
+        key: KeyName::Character(letter.into()),
+        unmodified: KeyName::Character(letter.into()),
+        state: KeyState::Pressed,
+        modifiers,
+    }))
+}
+
+/// Types "btc" into the name field of the panel in `host`, selects it and presses the
+/// command key with `letter`, and returns the panel.
+fn select_all_and_press(host: &TestHost, letter: &str) -> TestPanel {
+    let mut plugin = panel_in(host);
+    plugin.panel.view(view(true)).unwrap();
+    for event in [
+        key(NamedKey::Tab),
+        text(TextEvent::FocusGained),
+        text(TextEvent::Commit("btc".into())),
+        primary_chord("a"),
+        primary_chord(letter),
+    ] {
+        plugin.panel.input(event).unwrap();
+    }
+    plugin
+}
+
+#[test]
+fn a_copy_or_a_cut_in_the_field_goes_to_the_clipboard() {
+    for letter in ["c", "x"] {
+        let host = TestHost::default();
+        let _plugin = select_all_and_press(&host, letter);
+        assert_eq!(
+            host.clipboard.borrow().text.as_deref(),
+            Some("btc"),
+            "the command key with {letter}"
+        );
+    }
+}
+
+#[test]
+fn without_the_clipboard_permission_a_copy_is_logged_and_the_clipboard_left_alone() {
+    let host = TestHost {
+        approved: Some(Vec::new()),
+        ..TestHost::default()
+    };
+    let _plugin = select_all_and_press(&host, "c");
+    assert_eq!(host.clipboard.borrow().text, None);
+    let logged: Vec<String> = host
+        .logs
+        .take()
+        .into_iter()
+        .map(|line| line.message)
+        .collect();
+    assert_eq!(
+        logged,
+        ["couldn't copy: the plugin wasn't granted the clipboard permission"]
+    );
 }

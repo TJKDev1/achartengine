@@ -771,6 +771,8 @@ fn the_shell_makes_only_log_measure_command_state_and_its_own_calls() {
             topic: "symbol.1",
             message: &[],
         },
+        // The shell can't copy out (ADR 0064).
+        HostRequest::WriteClipboard { text: "a" },
     ]]);
     fixture.shell.input(press()).unwrap();
     let refused = denied("the shell makes only log, measure, command state and its own calls");
@@ -779,6 +781,7 @@ fn the_shell_makes_only_log_measure_command_state_and_its_own_calls() {
         [
             HostResponse::Done,
             HostResponse::Value(OnePixel.measure(&run).encode().unwrap()),
+            refused.clone(),
             refused.clone(),
             refused,
         ]

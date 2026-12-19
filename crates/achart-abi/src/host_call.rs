@@ -36,6 +36,9 @@
 //! once with [`HostResponse::Value`], the one call that gets a value without a later Update
 //! (ADR 0063).
 //!
+//! [`HostRequest::WriteClipboard`] puts the text a panel's user copied or cut on the system
+//! clipboard (ADR 0009).
+//!
 //! Each of the four network calls ends with a list of [`SecretUse`]s, with which the host puts the
 //! user's tokens and signatures into the call without the plugin seeing them (ADR 0026).
 //!
@@ -96,6 +99,8 @@ const MEASURE_TEXT: u64 = 16;
 // The shell's calls, 17 to 33, are the `shell` module's `ShellCall` (ADR 0064, ADR 0075).
 /// Says whether one of the plugin's toggle commands is on (ADR 0078).
 const COMMAND_STATE: u64 = 34;
+/// Puts text on the clipboard, for a panel's copy and cut (ADR 0009).
+const WRITE_CLIPBOARD: u64 = 35;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -277,6 +282,17 @@ pub enum HostRequest<'a> {
         /// Whether it is on.
         on: bool,
     },
+    /// Puts `text` on the system clipboard in place of what it held, for a copy or a cut in a
+    /// panel's text field (ADR 0009). The host takes it only while a panel handles an Input,
+    /// with the `clipboard` permission, and while what the node read allows export. It answers
+    /// [`HostResponse::Done`].
+    ///
+    /// Reading the clipboard has no call: on the platform's paste chord in a panel's text field,
+    /// the host reads it and sends the text as a commit.
+    WriteClipboard {
+        /// The text, at most the 64 KiB a host call carries.
+        text: &'a str,
+    },
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -384,6 +400,11 @@ impl<'a> HostRequest<'a> {
             Self::MeasureText(run) => write_measure_text(&mut writer, run),
             Self::Shell(call) => call.write(&mut writer),
             Self::CommandState { command, on } => write_command_state(&mut writer, command, *on),
+            Self::WriteClipboard { text } => {
+                writer.array(2);
+                writer.uint(WRITE_CLIPBOARD);
+                writer.str(text);
+            }
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -414,7 +435,8 @@ impl<'a> HostRequest<'a> {
             | Self::HandleCommands
             | Self::MeasureText(_)
             | Self::Shell(_)
-            | Self::CommandState { .. } => None,
+            | Self::CommandState { .. }
+            | Self::WriteClipboard { .. } => None,
         }
     }
 
@@ -505,6 +527,12 @@ impl<'a> HostRequest<'a> {
                 Self::CommandState {
                     command: reader.str("a command's id: a str")?,
                     on: reader.bool("whether the command is on: a bool")?,
+                }
+            }
+            WRITE_CLIPBOARD => {
+                check_fields(fields, 2, "a clipboard write: an array of 2")?;
+                Self::WriteClipboard {
+                    text: reader.str("the text to copy: a str")?,
                 }
             }
             tag if is_shell_call(tag) => Self::Shell(ShellCall::read(reader, tag, fields)?),

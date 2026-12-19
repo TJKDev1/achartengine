@@ -3,7 +3,8 @@
 //!
 //! The form has a text field, a number field, a checkbox, a segmented control, a dropdown and
 //! a button, so a test that sends it the same requests natively and on wasmtime goes through
-//! layout, focus, the keyboard, the input method's events and the popover. The button wakes the
+//! layout, focus, the keyboard, the input method's events and the popover. A copy or a cut in
+//! the text field goes to the clipboard, and a refusal to the log (ADR 0009). The button wakes the
 //! node, whose next update writes the period on its one output. In its bottom right corner a
 //! swatch shows the colour of the setting `swatch`, so a host's tests can trace a panel's pixel
 //! to the setting that painted it (ADR 0093).
@@ -17,9 +18,10 @@ use achart_sdk::core::{
 use achart_sdk::draw::text::Measure;
 use achart_sdk::draw::theme::{ColorToken, Lengths};
 use achart_sdk::draw::{Command, Paint, Rect};
+use achart_sdk::host::{LogLevel, log, write_clipboard};
 use achart_sdk::panel::{self, Cursor, Handled, Popover, TextArea, View, Viewed};
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
-use achart_sdk::{Panel, Settings};
+use achart_sdk::{Panel, Permission, Settings};
 use achart_ui::{Area, Gap, Grid, Handler, Key, NumberField, Response, Ui, Widget};
 
 /// What the form holds.
@@ -110,8 +112,14 @@ impl Form {
         }
     }
 
-    /// Applies what the widgets sent, and says what the event did.
+    /// Applies what the widgets sent, puts what they copied on the clipboard, and says what the
+    /// event did.
     fn handled(&mut self, response: Response<Message>) -> Handled {
+        if let Some(text) = &response.copied
+            && let Err(error) = write_clipboard(text)
+        {
+            log(LogLevel::Warn, &format!("couldn't copy: {error}"));
+        }
         let mut wake = false;
         for message in response.messages {
             wake |= message == Message::Apply;
@@ -286,7 +294,12 @@ fn form(settings: &Settings) -> Result<Form, String> {
     })
 }
 
-achart_sdk::panel_plugin!(form, id = "test.form", settings = SETTINGS);
+achart_sdk::panel_plugin!(
+    form,
+    id = "test.form",
+    settings = SETTINGS,
+    permissions = [Permission::Clipboard]
+);
 
 #[cfg(test)]
 mod tests;

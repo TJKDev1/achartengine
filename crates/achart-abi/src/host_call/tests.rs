@@ -495,7 +495,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 35, 0, 0xa0][..], 35), // tag 35, with a log's fields
+        (&[0x93, 36, 0, 0xa0][..], 36), // tag 36, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -738,6 +738,22 @@ fn the_command_state_layout_is_fixed() {
             &[0x93, 34, 0xa1, b'x', 1],
             "whether the command is on: a bool at byte 4",
         ),
+    ]);
+}
+
+#[test]
+fn the_write_clipboard_layout_is_fixed() {
+    let request = HostRequest::WriteClipboard { text: "ab" };
+    let bytes = request.encode().unwrap();
+    assert_eq!(bytes, [0x92, 35, 0xa2, b'a', b'b']);
+    assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
+    assert_eq!(request.secrets(), None, "it carries no secrets");
+    assert_malformed(&[
+        (
+            &[0x93, 35, 0xa1, b'x', 0],
+            "a clipboard write: an array of 2 at byte 0",
+        ),
+        (&[0x92, 35, 1], "the text to copy: a str at byte 2"),
     ]);
 }
 

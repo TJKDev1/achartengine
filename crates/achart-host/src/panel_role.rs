@@ -342,4 +342,6 @@ fn busy() -> PluginError {
 }
 
 #[cfg(test)]
+mod clipboard_tests;
+#[cfg(test)]
 mod tests;
