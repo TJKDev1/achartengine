@@ -21,7 +21,7 @@ pub use layout::Screen;
 pub(crate) use layout::tests;
 pub(crate) use layout::{fill, outline, panel_rect, translated, visit};
 pub use manager::{
-    ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PluginManager, RowState,
+    BundledRow, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PluginManager, RowState,
 };
 pub use mark::{TrustMark, TrustMarkError};
 pub use prompt::{Choice, Decision, PermissionPrompt, PromptItem, PromptStage, Purpose};

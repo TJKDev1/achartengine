@@ -109,6 +109,11 @@ install replaced the module since, the saved approval names the old module and g
 provides (`Bus::dependents`), and returns the plugins that turn to another provider. The plugin
 manager then asks the user, and `remove_anyway` removes it. The plugin's store stays.
 
+**Bundled plugins.** An app lists the plugins it bundles with `PluginManager::with_bundled`. The
+manager draws them under "Built in", above the installed ones, with the grants the app gives
+them and whether the app needs them. They have no review button, because the app decides their
+grants (#596).
+
 **The screens.** `PermissionPrompt` and `PluginManager` are plain state with a `draw` that
 returns draw commands and the controls' hit shapes, laid out in a panel with fixed rules and
 coloured only with theme tokens. An app can draw the models with its own widgets, and restyle

@@ -1487,6 +1487,28 @@ impl core::marker::Unpin for achart_desktop::Binding
 impl core::marker::UnsafeUnpin for achart_desktop::Binding
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Binding
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Binding
+pub struct achart_desktop::BundledRow
+pub achart_desktop::BundledRow::granted: alloc::vec::Vec<achart_desktop::PermissionText>
+pub achart_desktop::BundledRow::id: alloc::string::String
+pub achart_desktop::BundledRow::required: bool
+pub achart_desktop::BundledRow::version: alloc::string::String
+impl core::clone::Clone for achart_desktop::BundledRow
+pub fn achart_desktop::BundledRow::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::BundledRow
+impl core::cmp::PartialEq for achart_desktop::BundledRow
+pub fn achart_desktop::BundledRow::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::BundledRow
+pub fn achart_desktop::BundledRow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::BundledRow
+impl core::marker::Forget for achart_desktop::BundledRow
+impl core::marker::Freeze for achart_desktop::BundledRow
+impl core::marker::Move for achart_desktop::BundledRow
+impl core::marker::Send for achart_desktop::BundledRow
+impl core::marker::Sync for achart_desktop::BundledRow
+impl core::marker::Unpin for achart_desktop::BundledRow
+impl core::marker::UnsafeUnpin for achart_desktop::BundledRow
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BundledRow
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BundledRow
 pub struct achart_desktop::BundledThemes
 pub achart_desktop::BundledThemes::default: core::option::Option<alloc::string::String>
 pub achart_desktop::BundledThemes::folder: std::path::PathBuf
@@ -2725,6 +2747,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginFolder
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginFolder
 pub struct achart_desktop::PluginManager
 impl achart_desktop::PluginManager
+pub fn achart_desktop::PluginManager::bundled(&self) -> &[achart_desktop::BundledRow]
 pub fn achart_desktop::PluginManager::cancel(&mut self)
 pub fn achart_desktop::PluginManager::confirm_removal(&mut self, &str, &[achart_host::service_registry::Dependent])
 pub fn achart_desktop::PluginManager::draw(&self, &achart_draw::theme::Theme, dpi::LogicalSize<u32>, &dyn achart_draw::text::Measure) -> achart_desktop::Screen
@@ -2734,6 +2757,7 @@ pub fn achart_desktop::PluginManager::rows(&self) -> &[achart_desktop::ManagerRo
 pub fn achart_desktop::PluginManager::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PluginManager::stage(&self) -> &achart_desktop::ManagerStage
 pub fn achart_desktop::PluginManager::trust_mark(&self) -> core::option::Option<&achart_desktop::TrustMark>
+pub fn achart_desktop::PluginManager::with_bundled(self, alloc::vec::Vec<achart_desktop::BundledRow>) -> Self
 pub fn achart_desktop::PluginManager::with_trust_mark(self, core::option::Option<achart_desktop::TrustMark>) -> Self
 impl core::clone::Clone for achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::clone(&self) -> Self

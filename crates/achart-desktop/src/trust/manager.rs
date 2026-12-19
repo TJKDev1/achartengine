@@ -1,4 +1,5 @@
-//! The plugin manager: the installed plugins, what each may do, and removing them (ADR 0059).
+//! The plugin manager: the bundled and installed plugins, what each may do, and removing the
+//! installed ones (ADR 0059).
 
 use achart_draw::Point;
 use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction};
@@ -17,6 +18,10 @@ use crate::install::Listed;
 /// The screen that lists the installed plugins with the permissions each was granted, and lets
 /// the user review a plugin's permissions or remove it.
 ///
+/// An app that bundles plugins lists them too, with [`with_bundled`](Self::with_bundled). They
+/// are drawn under "Built in", above the installed ones under "Installed", and have no buttons:
+/// their grants come from the app, so there is nothing for the user to review.
+///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
 /// [`PluginFolder::remove`](crate::PluginFolder::remove). When that refuses because other
@@ -29,12 +34,26 @@ use crate::install::Listed;
 /// the removal confirmation headings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginManager {
+    bundled: Vec<BundledRow>,
     rows: Vec<ManagerRow>,
     stage: ManagerStage,
     /// How far the list has scrolled, in pixels.
     scroll: f32,
     /// The user's trust mark, shown on both the list and removal confirmation headings.
     trust_mark: Option<TrustMark>,
+}
+
+/// A plugin the app bundles, as the manager lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundledRow {
+    /// The plugin's id.
+    pub id: String,
+    /// Its version.
+    pub version: String,
+    /// What the app grants it, each permission in words from [`describe`](crate::describe).
+    pub granted: Vec<PermissionText>,
+    /// Whether the app can't run without it.
+    pub required: bool,
 }
 
 /// An installed plugin as the manager lists it.
@@ -118,11 +137,19 @@ impl PluginManager {
     #[must_use]
     pub fn new(listed: &[Listed]) -> Self {
         Self {
+            bundled: Vec::new(),
             rows: listed.iter().map(row).collect(),
             stage: ManagerStage::List,
             scroll: 0.0,
             trust_mark: None,
         }
+    }
+
+    /// Lists the plugins the app bundles, `bundled`, above the installed ones.
+    #[must_use]
+    pub fn with_bundled(mut self, bundled: Vec<BundledRow>) -> Self {
+        self.bundled = bundled;
+        self
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -142,6 +169,12 @@ impl PluginManager {
     #[must_use]
     pub fn trust_mark(&self) -> Option<&TrustMark> {
         self.trust_mark.as_ref()
+    }
+
+    /// The plugins the app bundles, as given to [`with_bundled`](Self::with_bundled).
+    #[must_use]
+    pub fn bundled(&self) -> &[BundledRow] {
+        &self.bundled
     }
 
     /// The installed plugins, by id.
@@ -241,6 +274,15 @@ impl PluginManager {
     fn draw_list(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         panel.heading("Plugins");
+        if !self.bundled.is_empty() {
+            panel.heading("Built in");
+            for bundled in &self.bundled {
+                panel.gap();
+                draw_bundled(&mut panel, bundled);
+            }
+            panel.gap();
+            panel.heading("Installed");
+        }
         if self.rows.is_empty() {
             panel.text("No plugins are installed.", Tone::Muted);
         }
@@ -333,6 +375,22 @@ fn row(listed: &Listed) -> ManagerRow {
     }
 }
 
+fn draw_bundled(panel: &mut Panel<'_>, bundled: &BundledRow) {
+    let BundledRow {
+        id,
+        version,
+        granted,
+        required,
+    } = bundled;
+    let label = if *required {
+        format!("{id} {version}, required")
+    } else {
+        format!("{id} {version}")
+    };
+    panel.text(&label, Tone::Normal);
+    draw_granted(panel, granted);
+}
+
 fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
     match &row.state {
         RowState::Ready {
@@ -348,12 +406,7 @@ fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
                 format!("{} {version}", row.id)
             };
             panel.text(&label, Tone::Normal);
-            if granted.is_empty() {
-                panel.detail("May do nothing beyond computing on its inputs.");
-            }
-            for text in granted {
-                panel.detail(&text.summary);
-            }
+            draw_granted(panel, granted);
             if !newly_asked.is_empty() {
                 let note = if *decided {
                     "Asks for more since you approved it. Review it to decide:"
@@ -370,6 +423,15 @@ fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
             panel.text(&row.id, Tone::Normal);
             panel.text(&format!("Doesn't load: {reason}"), Tone::Warning);
         }
+    }
+}
+
+fn draw_granted(panel: &mut Panel<'_>, granted: &[PermissionText]) {
+    if granted.is_empty() {
+        panel.detail("May do nothing beyond computing on its inputs.");
+    }
+    for text in granted {
+        panel.detail(&text.summary);
     }
 }
 
