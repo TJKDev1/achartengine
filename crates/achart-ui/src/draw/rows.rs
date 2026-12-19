@@ -148,13 +148,14 @@ impl Painter<'_, '_> {
         // when that is narrower than a line is high.
         let room = (right - left) / 3.0;
         if !parts.why.is_empty() && room >= self.ctx.line_height() {
+            // At most a third of the room, so it always fits between the text's edge and the end.
             let width = self.why_width(&parts.why).min(room);
-            let start = (right - width).max(left);
+            let start = right - width;
             let side = self.ctx.line_height();
             let badge = Rect {
                 x: start,
                 y: rect.y + (rect.height - side) / 2.0,
-                width: (right - start).min(width),
+                width,
                 height: side,
             };
             self.why_badge(&parts.why, badge, look.muted);
