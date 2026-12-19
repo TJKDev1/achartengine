@@ -231,6 +231,32 @@ impl core::marker::Unpin for achart_desktop::DesktopError
 impl core::marker::UnsafeUnpin for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DesktopError
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DesktopError
+pub enum achart_desktop::DevChannelError
+pub achart_desktop::DevChannelError::AlreadyOpen
+pub achart_desktop::DevChannelError::Io(core::io::error::Error)
+pub achart_desktop::DevChannelError::NotAFolder(std::path::PathBuf)
+pub achart_desktop::DevChannelError::NotOwned(std::path::PathBuf)
+pub achart_desktop::DevChannelError::OpenToOthers(std::path::PathBuf)
+pub achart_desktop::DevChannelError::PathTooLong
+pub achart_desktop::DevChannelError::Random(alloc::string::String)
+pub achart_desktop::DevChannelError::Symlink(std::path::PathBuf)
+impl core::convert::From<core::io::error::Error> for achart_desktop::DevChannelError
+pub fn achart_desktop::DevChannelError::from(core::io::error::Error) -> Self
+impl core::error::Error for achart_desktop::DevChannelError
+pub fn achart_desktop::DevChannelError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Debug for achart_desktop::DevChannelError
+pub fn achart_desktop::DevChannelError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::DevChannelError
+pub fn achart_desktop::DevChannelError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::DevChannelError
+impl core::marker::Freeze for achart_desktop::DevChannelError
+impl core::marker::Move for achart_desktop::DevChannelError
+impl core::marker::Send for achart_desktop::DevChannelError
+impl core::marker::Sync for achart_desktop::DevChannelError
+impl core::marker::Unpin for achart_desktop::DevChannelError
+impl core::marker::UnsafeUnpin for achart_desktop::DevChannelError
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DevChannelError
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DevChannelError
 pub enum achart_desktop::DialogError
 pub achart_desktop::DialogError::Control(achart_desktop::DialogPart)
 pub achart_desktop::DialogError::Empty(achart_desktop::DialogPart)
@@ -1893,6 +1919,23 @@ impl core::marker::Unpin for achart_desktop::DamagedLine
 impl core::marker::UnsafeUnpin for achart_desktop::DamagedLine
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DamagedLine
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::DamagedLine
+pub struct achart_desktop::DevChannel
+impl achart_desktop::DevChannel
+pub fn achart_desktop::DevChannel::address(&self) -> alloc::string::String
+pub fn achart_desktop::DevChannel::folder(&self) -> &std::path::Path
+impl core::fmt::Debug for achart_desktop::DevChannel
+pub fn achart_desktop::DevChannel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for achart_desktop::DevChannel
+pub fn achart_desktop::DevChannel::drop(&mut self)
+impl core::marker::Forget for achart_desktop::DevChannel
+impl core::marker::Freeze for achart_desktop::DevChannel
+impl core::marker::Move for achart_desktop::DevChannel
+impl core::marker::Send for achart_desktop::DevChannel
+impl core::marker::Sync for achart_desktop::DevChannel
+impl core::marker::Unpin for achart_desktop::DevChannel
+impl core::marker::UnsafeUnpin for achart_desktop::DevChannel
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::DevChannel
+impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::DevChannel
 pub struct achart_desktop::DialogBusy
 pub achart_desktop::DialogBusy::open: achart_desktop::DialogId
 impl core::clone::Clone for achart_desktop::DialogBusy
@@ -2252,6 +2295,9 @@ pub fn achart_desktop::Host::start_shell(&mut self, &str, core::option::Option<a
 pub fn achart_desktop::Host::stop_shell(&mut self)
 pub fn achart_desktop::Host::swap_shell(&mut self, &achart_desktop::ShellChoice, &achart_desktop::ShellContext<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub const fn achart_desktop::Host::uses_shells(&self) -> bool
+impl achart_desktop::Host
+pub fn achart_desktop::Host::dev_channel_open(&self) -> bool
+pub fn achart_desktop::Host::open_dev_channel(&mut self, &std::path::Path, core::option::Option<&std::path::Path>, &str) -> core::result::Result<achart_desktop::DevChannel, achart_desktop::DevChannelError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::export_defaults(&self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginDefaults>, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::Host::export_preset(&self, &str, &achart_core::settings::Settings, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
@@ -3692,7 +3738,9 @@ pub const achart_desktop::APPEARANCE: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::DEFAULTS_FOLDER: &str
 pub const achart_desktop::DOUBLE_CLICK: core::time::Duration
 pub const achart_desktop::FUEL_PER_REQUEST: u64
+pub const achart_desktop::HELLO_WITHIN: core::time::Duration
 pub const achart_desktop::MAX_BASES: usize
+pub const achart_desktop::MAX_CONNECTIONS: usize
 pub const achart_desktop::MAX_HOST_LEN: usize
 pub const achart_desktop::MAX_OVERLAYS: usize
 pub const achart_desktop::MAX_PLUGIN_BYTES: u64
@@ -3702,6 +3750,7 @@ pub const achart_desktop::MAX_SHARE_FILE_BYTES: u64
 pub const achart_desktop::MAX_VERSION_LEN: usize
 pub const achart_desktop::MEMORY_BYTES: usize
 pub const achart_desktop::MODE_SETTING: &str
+pub const achart_desktop::OUT_FOLDER: &str
 pub const achart_desktop::OVERLAYS_SETTING: &str
 pub const achart_desktop::PALETTE_HISTORY: achart_core::settings::schema::StaticGroup
 pub const achart_desktop::PALETTE_HISTORY_FILE: &str

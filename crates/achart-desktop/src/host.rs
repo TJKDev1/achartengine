@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::SeriesInstances;
@@ -23,6 +24,7 @@ pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
 pub use unload::{UnloadError, Unloaded};
 
 use crate::DesktopError;
+use crate::dev_channel::Inbox;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
@@ -120,6 +122,11 @@ pub struct Host {
     last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
     /// Whether each of the app's toggle commands is on, as the app set it (ADR 0078).
     app_command_states: BTreeMap<String, bool>,
+    /// The developer channel's requests while it is open (ADR 0074), and `None` while it is
+    /// closed.
+    dev_inbox: Option<Arc<Inbox>>,
+    /// What the channel's connections ring for the event loop to answer their requests.
+    dev_wake: Wake,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -203,6 +210,8 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            dev_inbox: None,
+            dev_wake: Wake::default(),
         }
     }
 
@@ -474,6 +483,8 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
+            dev_inbox: None,
+            dev_wake: Wake::default(),
         }
     }
 
@@ -531,6 +542,7 @@ impl std::fmt::Debug for Host {
 }
 
 mod catalog;
+mod dev_channel;
 pub(crate) mod factory;
 mod panel;
 mod series;

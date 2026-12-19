@@ -1,0 +1,336 @@
+//! The channel against `achart-dev-channel`'s client, on a real socket or pipe. The tests with
+//! raw clients and the folder checks are in `tests/unix.rs`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use achart_dev_channel::{Client, ClientError, Discovery, ErrorKind, PROTOCOL};
+
+use super::*;
+use crate::{FileStorage, Host};
+
+/// How long a test connection has to say hello: long enough for any test that says it.
+const TEST_HELLO_WITHIN: Duration = Duration::from_secs(2);
+
+const APP: &str = "Test App 1.2.3";
+
+/// A fresh folder for a test's dev folder and stores, short enough for a socket path.
+fn scratch(case: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("adc-{}-{case}", std::process::id()));
+    drop(fs::remove_dir_all(&folder));
+    fs::create_dir(&folder).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    folder
+}
+
+/// A host whose channel wakes are sent to the returned receiver, so the test thread can serve
+/// them as the event loop would.
+fn host(scratch: &Path) -> (Host, Receiver<()>) {
+    let storage = FileStorage::new(scratch.join("stores"), 1024);
+    let catalogs = FileStorage::new(scratch.join("catalogs"), 1024);
+    let host = Host::new(1, storage, catalogs).unwrap();
+    let (rang, rings) = mpsc::channel();
+    host.dev_wake().set(move || {
+        // The test may have finished.
+        let _finished = rang.send(());
+    });
+    (host, rings)
+}
+
+fn open(host: &mut Host, folder: &Path, hello_within: Duration) -> DevChannel {
+    host.open_dev_channel_with(&Options {
+        folder,
+        socket_folder: None,
+        app: APP,
+        hello_within,
+    })
+    .unwrap()
+}
+
+/// Runs `client` on its own thread while this thread answers the channel's requests, as the
+/// event loop does, and returns what `client` returns. The client has no timeout of its own
+/// (#609), so a host that never answers fails the test after about 5 s instead of hanging it.
+fn with_loop<T: Send + 'static>(
+    host: &mut Host,
+    rings: &Receiver<()>,
+    client: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let client = thread::spawn(client);
+    for _ in 0..LOOP_TURNS {
+        if client.is_finished() {
+            break;
+        }
+        if rings.recv_timeout(LOOP_TURN).is_ok() {
+            host.serve_dev_channel();
+        }
+    }
+    assert!(client.is_finished(), "the client got its answers in time");
+    client.join().unwrap()
+}
+
+/// How long [`with_loop`] waits for a ring at a time, and how many times: about 5 s in all.
+const LOOP_TURN: Duration = Duration::from_millis(10);
+const LOOP_TURNS: u32 = 500;
+
+fn connect(discovery: &Discovery) -> Result<Client, ClientError> {
+    Client::connect(discovery, "test 0.0.0")
+}
+
+#[test]
+fn a_client_says_hello_and_the_loop_answers_its_requests() {
+    let scratch = scratch("round-trip");
+    let folder = scratch.join("dev");
+    let (mut host, rings) = host(&scratch);
+    let channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    assert!(host.dev_channel_open(), "open after open_dev_channel");
+    assert_eq!(channel.folder(), folder, "the channel's folder");
+
+    let discovery = Discovery::read(&folder).unwrap();
+    assert_eq!(discovery.app, APP, "channel.json's app");
+    assert_eq!(discovery.pid, std::process::id(), "channel.json's pid");
+    assert_eq!(
+        discovery.address,
+        channel.address(),
+        "channel.json's address"
+    );
+    #[cfg(unix)]
+    assert_eq!(
+        discovery.address,
+        folder.join("channel.sock").display().to_string(),
+        "the socket is in the dev folder"
+    );
+    let reach = discovery.clone();
+    let (hello, answer) = with_loop(&mut host, &rings, move || {
+        let mut client = connect(&reach).unwrap();
+        let answer = client.request("graph.hash", None).unwrap();
+        (client.host().clone(), answer)
+    });
+    let shown = format!("{channel:?}");
+    assert!(
+        shown.starts_with("DevChannel") && shown.contains(&discovery.address),
+        "Debug names the channel and its address: {shown}"
+    );
+    assert!(!shown.contains(&discovery.token), "Debug hides the token");
+    assert_eq!(hello.app, APP, "the hello's app");
+    assert_eq!(hello.engine, ENGINE_VERSION, "the hello's engine");
+    assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
+    let error = answer.unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::UnknownOp,
+        "the loop answers an operation it doesn't have: {error}"
+    );
+    assert!(error.message.contains("graph.hash"), "{error}");
+}
+
+#[test]
+fn a_wrong_token_is_refused() {
+    let scratch = scratch("token");
+    let folder = scratch.join("dev");
+    let (mut host, _rings) = host(&scratch);
+    let _channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let mut discovery = Discovery::read(&folder).unwrap();
+    let wrong = "0".repeat(64);
+    assert_ne!(discovery.token, wrong, "the test needs another token");
+    discovery.token = wrong;
+
+    let Err(ClientError::HelloRefused(error)) = connect(&discovery) else {
+        panic!("a wrong token is refused");
+    };
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+}
+
+#[test]
+fn a_fifth_connection_is_closed_at_once() {
+    let scratch = scratch("fifth");
+    let folder = scratch.join("dev");
+    let (mut host, _rings) = host(&scratch);
+    let _channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let discovery = Discovery::read(&folder).unwrap();
+
+    let clients: Vec<_> = (0..MAX_CONNECTIONS)
+        .map(|n| connect(&discovery).unwrap_or_else(|error| panic!("client {n}: {error}")))
+        .collect();
+    let fifth = connect(&discovery);
+    assert!(
+        matches!(
+            fifth,
+            Err(ClientError::Closed | ClientError::Io(_) | ClientError::Line(_))
+        ),
+        "the fifth connection is closed before its hello is answered: {fifth:?}"
+    );
+    assert_eq!(clients.len(), 4, "four at once are served");
+}
+
+#[test]
+fn a_second_host_gets_already_open_until_the_first_closes() {
+    let scratch = scratch("second");
+    let folder = scratch.join("dev");
+    let (mut first, _rings) = host(&scratch);
+    let (mut second, _second_rings) = host(&scratch);
+    let channel = open(&mut first, &folder, TEST_HELLO_WITHIN);
+    let old = Discovery::read(&folder).unwrap();
+
+    let again = second.open_dev_channel(&folder, None, APP);
+    assert!(
+        matches!(again, Err(DevChannelError::AlreadyOpen)),
+        "another host on the folder: {again:?}"
+    );
+    let twice = first.open_dev_channel(&scratch.join("other"), None, APP);
+    assert!(
+        matches!(twice, Err(DevChannelError::AlreadyOpen)),
+        "the same host in another folder: {twice:?}"
+    );
+    assert!(!second.dev_channel_open(), "the second host has no channel");
+
+    drop(channel);
+    let reopened = second.open_dev_channel(&folder, None, APP).unwrap();
+    let new = Discovery::read(&folder).unwrap();
+    assert_ne!(new.token, old.token, "each open has a new token");
+    drop(reopened);
+}
+
+#[test]
+fn closing_joins_every_thread_and_removes_its_files() {
+    let scratch = scratch("close");
+    let folder = scratch.join("dev");
+    let (mut host, rings) = host(&scratch);
+    let channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let discovery = Discovery::read(&folder).unwrap();
+    let address = discovery.clone();
+    let mut idle = connect(&discovery).unwrap();
+    // A request the loop never answers: closing must end its wait too.
+    let waiting = thread::spawn(move || {
+        let mut client = connect(&discovery).unwrap();
+        client.request("app.info", None).map(drop)
+    });
+    rings.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // `drop` returns once every thread is joined.
+    drop(channel);
+    let waited = waiting.join().unwrap();
+    assert!(
+        matches!(
+            waited,
+            Err(ClientError::Closed | ClientError::Io(_) | ClientError::Line(_))
+        ),
+        "the waiting request ends without an answer: {waited:?}"
+    );
+    let idle_after = idle.request("app.info", None);
+    assert!(
+        matches!(
+            idle_after,
+            Err(ClientError::Closed | ClientError::Io(_) | ClientError::Line(_))
+        ),
+        "the idle client finds the connection closed: {idle_after:?}"
+    );
+    assert!(
+        !folder.join(DISCOVERY_FILE).exists(),
+        "channel.json is removed"
+    );
+    #[cfg(unix)]
+    assert!(
+        !folder.join("channel.sock").exists(),
+        "the socket is removed"
+    );
+    assert!(!host.dev_channel_open(), "closed once the handle dropped");
+    host.serve_dev_channel();
+    let error = connect(&address).unwrap_err();
+    assert!(
+        matches!(error, ClientError::Unreachable(_)),
+        "nothing listens: {error}"
+    );
+}
+
+#[test]
+fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
+    let scratch = scratch("early");
+    let folder = scratch.join("dev");
+    let storage = FileStorage::new(scratch.join("stores"), 1024);
+    let catalogs = FileStorage::new(scratch.join("catalogs"), 1024);
+    let mut host = Host::new(1, storage, catalogs).unwrap();
+    let _channel = open(&mut host, &folder, TEST_HELLO_WITHIN);
+    let discovery = Discovery::read(&folder).unwrap();
+    let mut client = connect(&discovery).unwrap();
+    // No ring is set yet, as before the event loop starts.
+    let early = thread::spawn(move || {
+        let answer = client.request("early", None).unwrap();
+        (client, answer)
+    });
+    let (rang, rings) = mpsc::channel();
+    // What `run_windows` does once it has set the wake. The request may not have reached the
+    // inbox yet, so this serves until it has.
+    for _ in 0..LOOP_TURNS {
+        if early.is_finished() {
+            break;
+        }
+        host.serve_dev_channel();
+        thread::park_timeout(LOOP_TURN);
+    }
+    let (mut client, early) = early.join().unwrap();
+    assert!(early.is_err(), "the early request is answered");
+
+    host.dev_wake().set(move || {
+        let _finished = rang.send(());
+    });
+    let later = thread::spawn(move || client.request("later", None).unwrap());
+    rings
+        .recv_timeout(Duration::from_secs(2))
+        .expect("a later request rings the loop");
+    host.serve_dev_channel();
+    assert!(
+        later.join().unwrap().is_err(),
+        "the later request is answered"
+    );
+}
+
+#[test]
+fn errors_say_what_failed() {
+    use std::error::Error as _;
+
+    let path = PathBuf::from("/x");
+    let cases = [
+        (DevChannelError::AlreadyOpen, "another instance has"),
+        (DevChannelError::PathTooLong, "socket path is too long"),
+        (
+            DevChannelError::Symlink(path.clone()),
+            "/x is a symbolic link",
+        ),
+        (
+            DevChannelError::NotAFolder(path.clone()),
+            "/x isn't a folder",
+        ),
+        (
+            DevChannelError::NotOwned(path.clone()),
+            "/x belongs to another",
+        ),
+        (
+            DevChannelError::OpenToOthers(path),
+            "other users can open /x",
+        ),
+        (
+            DevChannelError::Random("no".to_owned()),
+            "random source failed: no",
+        ),
+    ];
+    for (error, message) in cases {
+        assert!(
+            error.to_string().contains(message),
+            "`{error}` should say `{message}`"
+        );
+        assert!(error.source().is_none(), "{error} has no source");
+    }
+    let io = DevChannelError::from(io::Error::other("disk"));
+    assert!(io.to_string().contains("disk"), "{io}");
+    assert!(io.source().is_some(), "an I/O error keeps its cause");
+}
+
+#[cfg(unix)]
+mod unix;

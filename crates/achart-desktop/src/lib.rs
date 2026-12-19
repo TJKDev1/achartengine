@@ -40,8 +40,13 @@
 //! and turns the user's input into edits of it (ADR 0062). [`Dialogs`] shows the app's
 //! messages and confirms over its windows (#277, ADR 0059, ADR 0063).
 //!
+//! [`Host::open_dev_channel`] opens the developer control channel, a local socket through which
+//! the user's own developer tools steer the running app (ADR 0074); the [`DevChannel`] it returns
+//! closes the channel when dropped.
+//!
 //! Like the frontend, the crate is native only and stays out of the `wasm32` checks (D1).
 
+mod dev_channel;
 mod dialog;
 mod folder_dialog;
 mod form;
@@ -78,6 +83,7 @@ pub use achart_workspace::{
     FramePosition, FrameSize, MAX_WINDOW_KEY, ReadWarning, SavedTheme, SavedWindow, THEME_PLUGIN,
     ThemeScope, ViewportProblem, WindowFrame, WindowsError, check_windows,
 };
+pub use dev_channel::{DevChannel, DevChannelError, HELLO_WITHIN, MAX_CONNECTIONS, OUT_FOLDER};
 pub use dialog::{
     Answer, Answered, Confirm, ConfirmId, ConfirmStyle, DialogError, DialogPart, DialogResponse,
     Dialogs,
