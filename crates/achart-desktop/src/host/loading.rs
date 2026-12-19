@@ -272,6 +272,7 @@ impl Host {
             };
             finished.push(PluginLoaded { plugin, result });
         }
+        self.note_dev_loads(&finished);
         finished
     }
 

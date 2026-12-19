@@ -15,7 +15,11 @@ use crate::windows::WindowKey;
 
 mod answers;
 mod json;
+mod plugins;
 mod usage;
+
+use answers::{is_sensitive, is_shell};
+use plugins::Linked;
 
 use json::{Args, error};
 use usage::UsageHistory;
@@ -33,6 +37,8 @@ pub(super) struct DevState {
     /// client can tell its cursor is from an earlier opening.
     session: String,
     usage: UsageHistory,
+    /// The plugins the channel linked, and the install waiting for the user.
+    linked: Linked,
     /// The time of the latest step since the channel opened, which each answer that reads the
     /// graph names as `step`.
     last_step: Option<Timestamp>,
@@ -49,11 +55,7 @@ pub(crate) struct AppView<'a> {
 /// The operations of ADR 0074's table that a later issue adds, each with that issue. A request
 /// for one gets `unsupported` naming it, so a client knows the protocol has it and this host
 /// doesn't yet.
-const LATER: [(&str, &str); 8] = [
-    ("plugins.load", "#519 and #521"),
-    ("plugins.reload", "#519 and #521"),
-    ("plugins.unload", "#518"),
-    ("commands.run", "#520"),
+const LATER: [(&str, &str); 4] = [
     ("record.start", "#262"),
     ("record.stop", "#262"),
     ("record.list", "#262"),
@@ -126,6 +128,9 @@ impl Host {
         if self.dev_channel_open() {
             return Err(DevChannelError::AlreadyOpen);
         }
+        // A channel that closed before the loop saw it is forgotten first, which unloads the
+        // plugins it linked.
+        self.close_dev_channel();
         let (channel, inbox) = dev_channel::open(options, self.dev_wake.clone())?;
         self.logs.keep_history();
         self.dev = Some(DevState {
@@ -134,6 +139,7 @@ impl Host {
             app: options.app.to_owned(),
             session: dev_channel::random_hex(8)?,
             usage: UsageHistory::default(),
+            linked: Linked::new(options.folder),
             last_step: None,
         });
         // The loop adds the `Dev` mark to the windows' titles when it serves.
@@ -157,13 +163,28 @@ impl Host {
         };
         // `take` gives `None` once the channel has closed.
         let Some(requests) = dev.inbox.take() else {
-            self.dev = None;
-            self.logs.drop_history();
+            self.close_dev_channel();
             return;
         };
         for pending in requests {
-            let result = self.answer_dev_request(&pending.request, app);
+            let result = self.answer_dev_request(&pending.request, &pending.client, app);
             pending.answer(result);
+        }
+    }
+
+    /// Forgets the closed channel: frees its histories and unloads every plugin it linked.
+    /// Their nodes stay in the graph as nodes of a plugin that isn't loaded, and their installs
+    /// stay in the dev folder for the next session (ADR 0074).
+    fn close_dev_channel(&mut self) {
+        let Some(dev) = self.dev.take() else {
+            return;
+        };
+        self.logs.drop_history();
+        // Turning dev mode off unloads them all, broker plugins included: the app asks the user
+        // first while a linked broker holds paper orders (ADR 0074). A plugin that's no longer
+        // loaded, or that another needs, stays as it is.
+        for plugin in dev.linked.ids() {
+            let _kept = self.unload_plugin(plugin);
         }
     }
 
@@ -184,21 +205,30 @@ impl Host {
 
     /// The answer to one request.
     fn answer_dev_request(
-        &self,
+        &mut self,
         request: &Request,
+        client: &str,
         app: &AppView<'_>,
     ) -> Result<Json, ErrorAnswer> {
+        let args = Args::of(request.args.as_ref())?;
+        // These change the host, so they run before the channel's state is borrowed to read.
+        match request.op.as_str() {
+            "commands.run" => return self.commands_run(&args),
+            "plugins.load" => return self.plugins_load(&args, client),
+            "plugins.reload" => return self.plugins_reload(&args, client),
+            "plugins.unload" => return self.plugins_unload(&args),
+            _ => {}
+        }
         let Some(dev) = &self.dev else {
             return Err(error(ErrorKind::Failed, "the channel closed"));
         };
-        let args = Args::of(request.args.as_ref())?;
         match request.op.as_str() {
             "app.info" => Ok(answers::app_info(dev, app)),
             "commands.list" => Ok(self.commands_list()),
             "graph.hash" => self.graph_hash(dev, &args),
             "graph.nodes" => Ok(self.graph_nodes(dev)),
             "logs.read" => self.logs_read(dev, &args),
-            "plugins.list" => Ok(self.plugins_list()),
+            "plugins.list" => Ok(self.plugins_list(dev)),
             "usage.read" => answers::usage_read(dev, &args),
             op => Err(unavailable(op)),
         }

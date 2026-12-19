@@ -1,0 +1,516 @@
+//! The plugins the channel links, and the operations that load, reload, unload and run them
+//! (ADR 0074). A plugin that asks for permissions waits for the user: the event loop hands the
+//! app a [`PermissionPrompt`], one at a time, and the app answers with
+//! [`Host::answer_dev_prompt`].
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use achart_abi::manifest::{Manifest, Permission};
+use achart_abi::{Setting, Settings};
+use achart_dev_channel::{ErrorAnswer, ErrorKind, Json};
+use achart_host::{Invocation, InvokedBy};
+
+use super::json::{Args, error, number, object, text};
+use super::{DevState, is_sensitive, is_shell};
+use crate::host::Host;
+use crate::{
+    Approval, Decision, InstallError, PermissionPrompt, PluginFile, PluginFolder, PluginLoaded,
+};
+
+/// The folder in the dev folder that linked plugins are installed in, apart from the app's
+/// plugins, so a client never replaces the code of a plugin the user installed.
+pub(super) const LINKED_FOLDER: &str = "plugins";
+
+/// What the channel keeps of its linked plugins.
+#[derive(Debug)]
+pub(super) struct Linked {
+    /// Where linked plugins are installed: `plugins` in the dev folder.
+    folder: PluginFolder,
+    /// Each linked plugin's `.wasm` path, which `plugins.reload` reads again, and why its last
+    /// load or reload failed, if it did.
+    plugins: BTreeMap<String, LinkedPlugin>,
+    /// The install waiting for the user's answer. One at a time: another load or reload gets
+    /// `busy` meanwhile.
+    waiting: Option<Waiting>,
+}
+
+#[derive(Debug)]
+struct LinkedPlugin {
+    path: PathBuf,
+    failed: Option<String>,
+}
+
+/// An install a developer tool asked for, whose prompt the app shows.
+#[derive(Debug)]
+struct Waiting {
+    file: PluginFile,
+    /// Where the file came from, which the plugin is linked to once the user approves.
+    path: PathBuf,
+    /// The prompt, until the event loop takes it for the app.
+    prompt: Option<PermissionPrompt>,
+}
+
+impl Linked {
+    pub(super) fn new(dev_folder: &Path) -> Self {
+        Self {
+            folder: PluginFolder::new(dev_folder.join(LINKED_FOLDER)),
+            plugins: BTreeMap::new(),
+            waiting: None,
+        }
+    }
+
+    /// Whether the channel linked `plugin`.
+    pub(super) fn has(&self, plugin: &str) -> bool {
+        self.plugins.contains_key(plugin)
+    }
+
+    /// The path `plugin` was linked from, if the channel linked it.
+    pub(super) fn path(&self, plugin: &str) -> Option<&Path> {
+        Some(self.plugins.get(plugin)?.path.as_path())
+    }
+
+    /// Each linked plugin's id, in order.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.plugins.keys().map(String::as_str)
+    }
+
+    /// The plugin whose prompt waits, and the path it would be linked to, if one waits.
+    pub(super) fn waiting(&self) -> Option<(&str, &Path)> {
+        let waiting = self.waiting.as_ref()?;
+        Some((waiting.file.manifest().id.as_str(), waiting.path.as_path()))
+    }
+
+    /// Whether `plugin`'s install waits for the user's answer.
+    pub(super) fn is_waiting(&self, plugin: &str) -> bool {
+        self.waiting_plugin() == Some(plugin)
+    }
+
+    /// Why `plugin`'s last load or reload failed, if it did.
+    pub(super) fn failure(&self, plugin: &str) -> Option<&str> {
+        self.plugins.get(plugin)?.failed.as_deref()
+    }
+
+    fn waiting_plugin(&self) -> Option<&str> {
+        Some(self.waiting.as_ref()?.file.manifest().id.as_str())
+    }
+
+    /// Links `plugin` to `path`, with how its load started.
+    fn remember(&mut self, plugin: &str, path: &Path, started: Result<(), String>) {
+        self.plugins.insert(
+            plugin.to_owned(),
+            LinkedPlugin {
+                path: path.to_owned(),
+                failed: started.err(),
+            },
+        );
+    }
+}
+
+impl Host {
+    /// The permission prompt a developer tool's `plugins.load` or `plugins.reload` opened, once.
+    /// The event loop of [`run_windows`](crate::run_windows) hands it to
+    /// [`MultiWindowApp::developer_tool_prompt`](crate::MultiWindowApp::developer_tool_prompt).
+    pub fn take_dev_prompt(&mut self) -> Option<PermissionPrompt> {
+        self.dev.as_mut()?.linked.waiting.as_mut()?.prompt.take()
+    }
+
+    /// Ends the wait of the prompt for `plugin` that [`take_dev_prompt`](Self::take_dev_prompt)
+    /// gave, with the user's `decision`. An approved plugin is installed in the dev folder and
+    /// starts loading or reloading; a refused one stays as it was, and `plugins.list` says why.
+    /// A decision for any other plugin, such as one from a prompt of a channel that has closed
+    /// since, does nothing.
+    pub fn answer_dev_prompt(&mut self, plugin: &str, decision: &Decision) {
+        let Some(dev) = self.dev.as_mut() else {
+            return;
+        };
+        if dev.linked.waiting_plugin() != Some(plugin) {
+            return;
+        }
+        let Some(waiting) = dev.linked.waiting.take() else {
+            return;
+        };
+        let started = match decision {
+            Decision::Approved(approval) => self.start_linked(&waiting.file, approval),
+            Decision::Refused => Err("the user refused the plugin".to_owned()),
+        };
+        let Some(dev) = self.dev.as_mut() else {
+            return;
+        };
+        match (started, dev.linked.plugins.get_mut(plugin)) {
+            // A refused or failed reload leaves the plugin linked to its old path, which its
+            // running module came from.
+            (Err(why), Some(linked)) => linked.failed = Some(why),
+            (started, _) => dev.linked.remember(plugin, &waiting.path, started),
+        }
+    }
+
+    /// Notes how each load or reload of a linked plugin in `finished` ended, which
+    /// `plugins.list` says.
+    pub(crate) fn note_dev_loads(&mut self, finished: &[PluginLoaded]) {
+        let Some(dev) = self.dev.as_mut() else {
+            return;
+        };
+        for loaded in finished {
+            if let Some(linked) = dev.linked.plugins.get_mut(&loaded.plugin) {
+                linked.failed = loaded.result.as_ref().err().map(ToString::to_string);
+            }
+        }
+    }
+
+    /// `plugins.load`: links the `.wasm` at the absolute `path`, installing it in the dev folder
+    /// and loading it, or opening the permission prompt if it asks for anything.
+    pub(super) fn plugins_load(
+        &mut self,
+        args: &Args<'_>,
+        client: &str,
+    ) -> Result<Json, ErrorAnswer> {
+        let path = Path::new(args.required_text("path")?);
+        if !path.is_absolute() {
+            return Err(error(ErrorKind::BadRequest, "path must be absolute"));
+        }
+        let file = PluginFile::read(path).map_err(|why| failed(&why.to_string()))?;
+        let plugin = file.manifest().id.clone();
+        self.refuse_while_waiting()?;
+        let linked = self.dev_state()?.linked.has(&plugin);
+        if !linked && (self.plugins.contains_key(&plugin) || self.is_compiling(&plugin)) {
+            return Err(error(
+                ErrorKind::Refused,
+                &format!(
+                    "the app installed {plugin}; only a plugin the channel linked can be replaced"
+                ),
+            ));
+        }
+        self.link(file, path, client)
+    }
+
+    /// `plugins.reload`: installs a linked plugin again from its path and reloads it.
+    pub(super) fn plugins_reload(
+        &mut self,
+        args: &Args<'_>,
+        client: &str,
+    ) -> Result<Json, ErrorAnswer> {
+        let plugin = args.required_text("plugin")?;
+        let path = self
+            .dev_state()?
+            .linked
+            .path(plugin)
+            .map(Path::to_owned)
+            .ok_or_else(|| not_linked(plugin))?;
+        self.refuse_while_waiting()?;
+        let file = PluginFile::read(&path).map_err(|why| failed(&why.to_string()))?;
+        if file.manifest().id != plugin {
+            return Err(failed(&format!(
+                "{} now holds {}, not {plugin}",
+                path.display(),
+                file.manifest().id
+            )));
+        }
+        self.link(file, &path, client)
+    }
+
+    /// `plugins.unload`: removes a linked plugin's nodes as one undo step, unloads it and
+    /// removes its install. A plugin that asks for orders stays: its nodes may hold resting
+    /// orders, which the user decides about in the window. A linked plugin that isn't loaded,
+    /// such as one the user refused, is forgotten and its install removed.
+    pub(super) fn plugins_unload(&mut self, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
+        let plugin = args.required_text("plugin")?;
+        if !self.dev_state()?.linked.has(plugin) {
+            return Err(not_linked(plugin));
+        }
+        if self
+            .plugins
+            .get(plugin)
+            .is_some_and(|loaded| asks_for_orders(&loaded.manifest))
+        {
+            return Err(error(
+                ErrorKind::Refused,
+                &format!("{plugin} asks for orders; remove it in the window"),
+            ));
+        }
+        let loaded = self.plugins.contains_key(plugin) || self.is_compiling(plugin);
+        // `unload_plugin` removes the nodes as one undo step.
+        let removed_nodes = if loaded {
+            self.unload_plugin(plugin)
+                .map_err(|why| failed(&why.to_string()))?
+                .nodes
+                .len()
+        } else {
+            0
+        };
+        let linked = &mut self.dev_state_mut()?.linked;
+        if linked.is_waiting(plugin) {
+            linked.waiting = None;
+        }
+        linked.plugins.remove(plugin);
+        match linked.folder.remove_anyway(plugin) {
+            // A plugin the user refused was never installed.
+            Ok(()) | Err(InstallError::NotInstalled(_)) => {}
+            Err(why) => return Err(failed(&why.to_string())),
+        }
+        Ok(object([
+            ("plugin", text(plugin)),
+            ("removed_nodes", number(removed_nodes as u64)),
+        ]))
+    }
+
+    /// `commands.run`: runs a command of a plugin that isn't sensitive, marked as started by a
+    /// developer tool, so the shell's host calls are Denied while it runs (ADR 0074).
+    pub(super) fn commands_run(&mut self, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
+        let plugin = args.required_text("plugin")?;
+        let command = args.required_text("command")?;
+        let loaded = self
+            .plugins
+            .get(plugin)
+            .ok_or_else(|| not_found(&format!("no plugin {plugin} is loaded")))?;
+        if is_sensitive(&loaded.manifest) || is_shell(&loaded.manifest) {
+            return Err(refused(&format!(
+                "{plugin}'s commands are the user's to run"
+            )));
+        }
+        let declared = loaded
+            .commands
+            .commands
+            .iter()
+            .find(|declared| declared.id == command)
+            .ok_or_else(|| not_found(&format!("{plugin} has no command {command}")))?;
+        if declared.flags.sensitive {
+            return Err(refused(&format!(
+                "{command} is sensitive; the user runs it"
+            )));
+        }
+        let invocation = Invocation {
+            command: command.to_owned(),
+            point: None,
+            arguments: args.object("arguments")?.map(arguments).transpose()?,
+        };
+        self.bus
+            .invoke(plugin, &invocation, InvokedBy::DeveloperTool)
+            .map_err(|why| failed(&why.to_string()))?;
+        Ok(object([
+            ("plugin", text(plugin)),
+            ("command", text(command)),
+        ]))
+    }
+
+    /// Links `file`, read from `path`: loads or reloads it at once if it needs no prompt, and
+    /// otherwise opens the prompt and answers that it waits for the user.
+    fn link(&mut self, file: PluginFile, path: &Path, client: &str) -> Result<Json, ErrorAnswer> {
+        let plugin = file.manifest().id.clone();
+        let folder = &self.dev_state()?.linked.folder;
+        let previous = folder
+            .approval(&plugin)
+            .map_err(|why| failed(&why.to_string()))?;
+        let replaces = folder
+            .replaces(&file)
+            .map_err(|why| failed(&why.to_string()))?;
+        if let Some(approval) = approves_itself(file.manifest(), previous.as_ref()) {
+            let started = self.start_linked(&file, &approval);
+            let answer = started.clone().map_err(|why| failed(&why));
+            self.dev_state_mut()?
+                .linked
+                .remember(&plugin, path, started);
+            return answer.map(|()| state_json(&plugin, "compiling"));
+        }
+        let prompt =
+            PermissionPrompt::for_developer_tool(&file, replaces, previous.as_ref(), client);
+        self.dev_state_mut()?.linked.waiting = Some(Waiting {
+            file,
+            path: path.to_owned(),
+            prompt: Some(prompt),
+        });
+        // The loop hands the prompt to the app when it wakes.
+        self.dev_wake.ring();
+        Ok(state_json(&plugin, "waiting-for-user"))
+    }
+
+    /// Starts loading `file` with `approval`, or reloading it if it is loaded, then installs
+    /// it in the dev folder. The install comes second, so a load or reload the host refuses
+    /// leaves the install the running module came from.
+    fn start_linked(&mut self, file: &PluginFile, approval: &Approval) -> Result<(), String> {
+        let plugin = file.manifest().id.clone();
+        let wasm = file.wasm().to_vec();
+        let started = if self.plugins.contains_key(&plugin) {
+            self.begin_reload(&plugin, wasm, approval)
+        } else {
+            self.begin_load(wasm, approval.approved.clone()).map(drop)
+        };
+        started.map_err(|why| why.to_string())?;
+        let installed = match self.dev.as_ref() {
+            Some(dev) => dev.linked.folder.install(file, approval),
+            None => return Err("the channel closed".to_owned()),
+        };
+        installed.map_err(|why| {
+            let _cancelled = self.cancel_load(&plugin);
+            why.to_string()
+        })
+    }
+
+    fn refuse_while_waiting(&self) -> Result<(), ErrorAnswer> {
+        match self.dev_state()?.linked.waiting_plugin() {
+            Some(waiting) => Err(error(
+                ErrorKind::Busy,
+                &format!("{waiting}'s permission prompt is still open"),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn dev_state(&self) -> Result<&DevState, ErrorAnswer> {
+        self.dev
+            .as_ref()
+            .ok_or_else(|| error(ErrorKind::Failed, "the channel closed"))
+    }
+
+    fn dev_state_mut(&mut self) -> Result<&mut DevState, ErrorAnswer> {
+        self.dev
+            .as_mut()
+            .ok_or_else(|| error(ErrorKind::Failed, "the channel closed"))
+    }
+}
+
+/// The approval a linked plugin loads with at once, without asking: none for a plugin that
+/// asks for nothing, and the earlier approval for one that asks for nothing new and isn't
+/// sensitive. `None` means the user is asked, as for every reload of a sensitive plugin.
+fn approves_itself(manifest: &Manifest, previous: Option<&Approval>) -> Option<Approval> {
+    if manifest.permissions.is_empty() {
+        return Some(Approval::default());
+    }
+    let previous = previous?;
+    let nothing_new = previous.newly_asked(manifest).is_empty();
+    (nothing_new && !is_sensitive(manifest)).then(|| previous.clone())
+}
+
+/// Whether the plugin asks for orders, paper or live, so its nodes may hold resting orders.
+fn asks_for_orders(manifest: &Manifest) -> bool {
+    manifest
+        .permissions
+        .iter()
+        .any(|permission| matches!(permission, Permission::Orders(_)))
+}
+
+/// A command's arguments as settings: each member a bool, a whole number, a number or text.
+fn arguments(members: &[(String, Json)]) -> Result<Settings, ErrorAnswer> {
+    members
+        .iter()
+        .try_fold(Settings::new(), |settings, (name, value)| {
+            let setting = match value {
+                Json::Bool(value) => Setting::Bool(*value),
+                Json::Number(number) => match number.parse::<i64>() {
+                    Ok(whole) => Setting::Int(whole),
+                    Err(_) => Setting::F64(number.parse().map_err(|_bad| {
+                        error(ErrorKind::BadRequest, &format!("{name} isn't a number"))
+                    })?),
+                },
+                Json::Str(value) => Setting::Str(value.clone()),
+                Json::Null | Json::Array(_) | Json::Object(_) => {
+                    return Err(error(
+                        ErrorKind::BadRequest,
+                        &format!("{name} must be a bool, a number or text"),
+                    ));
+                }
+            };
+            Ok(settings.with(name.clone(), setting))
+        })
+}
+
+fn state_json(plugin: &str, state: &str) -> Json {
+    object([("plugin", text(plugin)), ("state", text(state))])
+}
+
+fn not_linked(plugin: &str) -> ErrorAnswer {
+    not_found(&format!("no plugin {plugin} is linked"))
+}
+
+fn not_found(message: &str) -> ErrorAnswer {
+    error(ErrorKind::NotFound, message)
+}
+
+fn refused(message: &str) -> ErrorAnswer {
+    error(ErrorKind::Refused, message)
+}
+
+fn failed(message: &str) -> ErrorAnswer {
+    error(ErrorKind::Failed, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use achart_abi::manifest::{Orders, Role};
+
+    use super::*;
+
+    fn manifest(permissions: Vec<Permission>) -> Manifest {
+        Manifest {
+            id: "dev.plugin".to_owned(),
+            version: "1".to_owned(),
+            roles: vec![Role::Compute],
+            permissions,
+            name: None,
+        }
+    }
+
+    fn approval(permissions: &[Permission]) -> Approval {
+        Approval {
+            asked: permissions.to_vec(),
+            approved: permissions.to_vec(),
+        }
+    }
+
+    #[test]
+    fn only_a_plugin_that_asks_for_nothing_new_and_isnt_sensitive_skips_the_prompt() {
+        let storage = vec![Permission::Storage];
+        let orders = vec![Permission::Orders(Orders::Paper)];
+        let cases = [
+            (
+                manifest(Vec::new()),
+                None,
+                Some(Approval::default()),
+                "asks for nothing",
+            ),
+            (
+                manifest(storage.clone()),
+                None,
+                None,
+                "asks, and never approved",
+            ),
+            (
+                manifest(storage.clone()),
+                Some(approval(&storage)),
+                Some(approval(&storage)),
+                "asks for what was approved",
+            ),
+            (
+                manifest(vec![Permission::Storage, Permission::Notify]),
+                Some(approval(&storage)),
+                None,
+                "asks for more",
+            ),
+            (
+                manifest(orders.clone()),
+                Some(approval(&orders)),
+                None,
+                "a sensitive plugin asks every time",
+            ),
+        ];
+        for (manifest, previous, expected, case) in cases {
+            assert_eq!(
+                approves_itself(&manifest, previous.as_ref()),
+                expected,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_plugin_that_asks_for_orders_holds_them() {
+        assert!(
+            asks_for_orders(&manifest(vec![Permission::Orders(Orders::Paper)])),
+            "paper"
+        );
+        assert!(
+            !asks_for_orders(&manifest(vec![Permission::Secrets(Vec::new())])),
+            "secrets alone"
+        );
+    }
+}

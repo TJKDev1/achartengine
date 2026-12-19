@@ -18,11 +18,11 @@ use winit::event::{Ime, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
-use crate::DesktopError;
 use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
 use crate::host::{AppView, Host, PluginLoaded};
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
+use crate::{Decision, DesktopError, PermissionPrompt};
 use frame::{Seen, next_frame, still_settling, with_frame};
 
 mod frame;
@@ -142,6 +142,24 @@ pub trait App {
         _id: DialogId,
         _answer: ShareAnswer,
     ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// A developer tool's `plugins.load` or `plugins.reload` opened `prompt` over the developer
+    /// channel (ADR 0074). The app shows it like an install's prompt, with the tool's name, and
+    /// passes the user's decision to [`Host::answer_dev_prompt`]; until then a load or reload
+    /// over the channel gets `busy`. Returns whether the window should draw again. The default
+    /// refuses the plugin, since an app that shows no prompt can't ask the user.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn developer_tool_prompt(
+        &mut self,
+        host: &mut Host,
+        prompt: PermissionPrompt,
+    ) -> Result<bool, DesktopError> {
+        host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
         Ok(false)
     }
 
@@ -408,6 +426,21 @@ pub trait MultiWindowApp {
         _id: DialogId,
         _answer: ShareAnswer,
     ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// A developer tool opened `prompt` over the developer channel, as
+    /// [`App::developer_tool_prompt`] says. Returns whether the windows should draw again.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn developer_tool_prompt(
+        &mut self,
+        host: &mut Host,
+        prompt: PermissionPrompt,
+    ) -> Result<bool, DesktopError> {
+        host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
         Ok(false)
     }
 
@@ -687,7 +720,7 @@ pub fn run_windows(
     });
     // A request that came before the wake was set rang nothing, and its pending wake would
     // swallow every later ring, so it's answered now.
-    runner.serve_dev_channel();
+    runner.serve_dev_channel()?;
     runner.host.loads.wake().set(move || {
         let _ended = load_proxy.send_event(Woke::PluginCompiled);
     });
@@ -1193,6 +1226,14 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         self.app.plugin_loaded(host, loaded)
     }
 
+    fn developer_tool_prompt(
+        &mut self,
+        host: &mut Host,
+        prompt: PermissionPrompt,
+    ) -> Result<bool, DesktopError> {
+        self.app.developer_tool_prompt(host, prompt)
+    }
+
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
     }
@@ -1273,13 +1314,30 @@ struct Runner<A> {
 }
 
 impl<A: MultiWindowApp> Runner<A> {
-    /// Answers the developer channel's requests, with the app's windows for `app.info`.
-    fn serve_dev_channel(&mut self) {
+    /// Serves the developer channel, and gives the windows the `Dev` mark in their titles if it
+    /// opened, or takes it away if it closed.
+    fn dev_channel_woke(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
+        self.serve_dev_channel()?;
+        if self.host.dev_channel_open() == self.titled_dev {
+            return Ok(());
+        }
+        self.sync_windows(event_loop)
+    }
+
+    /// Answers the developer channel's requests, with the app's windows for `app.info`,
+    /// and hands the app the permission prompt a request opened, if one did.
+    fn serve_dev_channel(&mut self) -> Result<(), DesktopError> {
         let view = AppView {
             windows: self.app.windows(),
             layout: self.app.chart_windows(),
         };
         self.host.serve_dev_channel(&view);
+        if let Some(prompt) = self.host.take_dev_prompt()
+            && self.app.developer_tool_prompt(&mut self.host, prompt)?
+        {
+            self.redraw_all();
+        }
+        Ok(())
     }
 
     /// Opens and closes windows to match the app's list, and stops the loop once it's empty.
@@ -1876,11 +1934,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
         match event {
             Woke::Network => self.network_woke(event_loop),
             Woke::DevChannel => {
-                self.serve_dev_channel();
-                // Opening or closing the channel changes every window's title.
-                if self.host.dev_channel_open() != self.titled_dev
-                    && let Err(failure) = self.sync_windows(event_loop)
-                {
+                if let Err(failure) = self.dev_channel_woke(event_loop) {
                     self.fail(event_loop, failure);
                 }
             }

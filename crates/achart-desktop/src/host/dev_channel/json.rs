@@ -82,6 +82,21 @@ impl<'a> Args<'a> {
         }
     }
 
+    /// The member `name` as an object's members, or `None` if it is left out.
+    pub(super) fn object(&self, name: &str) -> Result<Option<&'a [(String, Json)]>, ErrorAnswer> {
+        match self.get(name) {
+            None => Ok(None),
+            Some(Json::Object(members)) => Ok(Some(members)),
+            Some(_) => Err(bad_request(&format!("{name} must be an object"))),
+        }
+    }
+
+    /// The member `name` as text, which the request must give.
+    pub(super) fn required_text(&self, name: &str) -> Result<&'a str, ErrorAnswer> {
+        self.text(name)?
+            .ok_or_else(|| bad_request(&format!("{name} is missing")))
+    }
+
     /// The member `name` as text, or `None` if it is left out.
     pub(super) fn text(&self, name: &str) -> Result<Option<&'a str>, ErrorAnswer> {
         match self.get(name) {

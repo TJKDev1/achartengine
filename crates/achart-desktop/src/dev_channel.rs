@@ -49,10 +49,14 @@ pub const OUT_FOLDER: &str = "out";
 pub(crate) const OPERATIONS: &[&str] = &[
     "app.info",
     "commands.list",
+    "commands.run",
     "graph.hash",
     "graph.nodes",
     "logs.read",
     "plugins.list",
+    "plugins.load",
+    "plugins.reload",
+    "plugins.unload",
     "usage.read",
 ];
 

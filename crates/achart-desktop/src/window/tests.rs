@@ -56,6 +56,8 @@ struct Recorder {
     share_answers: Vec<(DialogId, bool)>,
     /// The plugins whose loads ended, each with whether it loaded.
     loads: Vec<(String, bool)>,
+    /// The plugins whose developer-tool prompts it was given.
+    prompts: Vec<String>,
     /// For each last call, whether a failure stopped the app.
     exits: Vec<bool>,
     /// Whether the last call fails, as an app's does when its save fails.
@@ -139,6 +141,15 @@ impl App for Recorder {
 
     fn plugin_loaded(&mut self, _: &mut Host, loaded: PluginLoaded) -> Result<bool, DesktopError> {
         self.loads.push((loaded.plugin, loaded.result.is_ok()));
+        Ok(self.changed)
+    }
+
+    fn developer_tool_prompt(
+        &mut self,
+        _: &mut Host,
+        prompt: crate::PermissionPrompt,
+    ) -> Result<bool, DesktopError> {
+        self.prompts.push(prompt.plugin().to_owned());
         Ok(self.changed)
     }
 
@@ -2158,4 +2169,41 @@ fn ime_update_resends_cursor_area_when_scale_factor_changes() {
 fn the_title_carries_the_dev_mark_while_the_channel_is_open() {
     assert_eq!(super::window_title("AChart", true), "AChart · Dev", "open");
     assert_eq!(super::window_title("AChart", false), "AChart", "closed");
+}
+
+#[test]
+fn one_window_hands_a_developer_tools_prompt_to_its_app() {
+    let folder = empty_folder("one-window-prompt");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let mut one = OneWindow {
+        title: "chart".into(),
+        app: Recorder::default(),
+        open: true,
+    };
+    let file = crate::PluginFile::from_wasm(crate::host::tests::wasm("achart-test-plugin-marker"))
+        .unwrap();
+    for changed in [false, true] {
+        one.app.changed = changed;
+        let prompt = crate::PermissionPrompt::for_developer_tool(
+            &file,
+            crate::Replaces::Nothing,
+            None,
+            "tool",
+        );
+        assert_eq!(
+            one.developer_tool_prompt(&mut host, prompt).unwrap(),
+            changed,
+            "the app's answer"
+        );
+    }
+    assert_eq!(
+        one.app.prompts,
+        ["test.marker", "test.marker"],
+        "both reached the app"
+    );
 }
