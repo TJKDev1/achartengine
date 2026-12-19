@@ -235,7 +235,7 @@ fn an_empty_search_field_draws_its_magnifier_and_placeholder_exactly() {
 line TextMuted/ThinLineWidth 16.64,9.04 16.37,10.42 15.59,11.59 14.42,12.37 13.04,12.64 \
 11.66,12.37 10.49,11.59 9.71,10.42 9.44,9.04 9.71,7.66 10.49,6.49 11.66,5.71 13.04,5.44 \
 14.42,5.71 15.59,6.49 16.37,7.66 16.64,9.04
-lines TextMuted/ThinLineWidth 15.59,11.59-18.8,14.8
+line TextMuted/ThinLineWidth 15.59,11.59 18.8,14.8
 clip 24,0 272x20 by 0,0
   text \"\" 28,13 12px Text/Text
 clip 28,0 264x20 by 0,0
