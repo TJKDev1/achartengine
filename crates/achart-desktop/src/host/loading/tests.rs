@@ -9,8 +9,10 @@ use crate::host::tests::{host, no_settings, wasm};
 use crate::host::{Host, PluginLoaded};
 use crate::tests::empty_folder;
 
-/// A cold compile of a test plugin takes a few seconds on a busy machine; this is far above it.
-const COMPILE_WAIT: Duration = Duration::from_mins(2);
+/// How long a test waits for a worker. The test plugins compile in under a second, or come from
+/// the shared test cache, so 10 s is far above it. It stays below CI's 20 s mutant timeout, so a
+/// mutant that loses a wake fails a test instead of timing out.
+pub(crate) const COMPILE_WAIT: Duration = Duration::from_secs(10);
 
 /// A channel that gets a message each time a worker wakes `host`'s event loop.
 fn rings(host: &Host) -> Receiver<()> {

@@ -608,7 +608,7 @@ mod approval;
 mod catalog;
 mod dev_channel;
 pub(crate) mod factory;
-mod loading;
+pub(crate) mod loading;
 mod panel;
 mod series;
 mod settings_stack;

@@ -1400,7 +1400,7 @@ fn begin_load_and_wait(host: &mut Host) -> String {
         )
         .unwrap();
     rings
-        .recv_timeout(Duration::from_mins(2))
+        .recv_timeout(crate::host::loading::tests::COMPILE_WAIT)
         .expect("the worker woke the loop");
     id
 }
