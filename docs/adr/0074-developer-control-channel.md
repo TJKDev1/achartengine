@@ -602,8 +602,20 @@ call per watched file every 200 ms and needs no new dependency; the platforms' f
 each need code of their own or a watcher crate. `unwatch_plugin_file` and `unload_plugin` stop
 the watch. A file past `MAX_PLUGIN_BYTES` isn't read.
 
-A series plugin is loaded apart from these, and `begin_reload` doesn't reach its series kind
-yet (#644).
+**Series plugins (#644).** A series plugin is loaded apart from these, into the host's series
+kinds (ADR 0065), and `begin_reload` and `watch_plugin_file` reach it too: a plugin that is only a
+series, or one with node and series roles. Before the compile, the module must keep the series
+role and the series kind's settings version, or the reload is refused as `OtherRole` (with
+`loaded` the series role) or `SettingsVersion`; a series runs with no permissions, so the approval
+is checked only for a plugin that is also a node plugin.
+
+When the module arrives, the series kind takes it and its settings schema, which the settings
+stack and `settings_schemas` read from then on. The host drops the running series of the kind,
+so at the next frame each starts on the new module with the settings the graph holds.
+
+Starting the series again changes nothing in the graph and adds no undo step: the `Reload` step
+holds the restarted nodes only, and undoing it, or any step before it, leaves the series on the
+new module. `Reloaded::series` lists the series that start again.
 
 ## Amendment: the client gives up on a host that doesn't answer (#609)
 

@@ -76,8 +76,9 @@ declare -A allowed=(
   # that holds a WebSocket open, achart-transforms' bar replay, which passes its input's
   # columns on, two that provide and call a service, one that offers commands and follows the
   # crosshair, a source that caches the older bars it fetches, achart-series' histogram as a
-  # series, a button that counts its clicks as a panel drawn on its canvas, a settings form as a
-  # panel built with achart-ui, and a contained plugin whose toggle may be a plan step.
+  # series and its next build, a button that counts its clicks as a panel drawn on its canvas, a
+  # settings form as a panel built with achart-ui, and a contained plugin whose toggle may be a
+  # plan step.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
@@ -86,6 +87,7 @@ declare -A allowed=(
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
   [achart-test-plugin-histogram]="achart-sdk"
+  [achart-test-plugin-histogram-next]="achart-sdk"
   [achart-test-plugin-history]="achart-sdk"
   [achart-test-plugin-palette]="achart-sdk"
   [achart-test-plugin-panel]="achart-sdk"
@@ -158,6 +160,7 @@ declare -A forbidden=(
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"
   [achart-test-plugin-histogram]="$engine_forbidden"
+  [achart-test-plugin-histogram-next]="$engine_forbidden"
   [achart-test-plugin-history]="$engine_forbidden"
   [achart-test-plugin-palette]="$engine_forbidden"
   [achart-test-plugin-panel]="$engine_forbidden"

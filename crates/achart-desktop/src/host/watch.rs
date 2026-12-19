@@ -101,9 +101,10 @@ impl Watches {
 }
 
 impl Host {
-    /// Reloads the loaded plugin `plugin` each time a build writes `path`, with the
-    /// permissions `approval` gives, as [`begin_reload`](Self::begin_reload) does. It replaces
-    /// the plugin's earlier watch, if it had one.
+    /// Reloads the loaded plugin `plugin` each time a build writes `path`, as
+    /// [`begin_reload`](Self::begin_reload) does with the permissions `approval` gives. The
+    /// plugin may be a node plugin, a series plugin or both. This replaces the plugin's earlier
+    /// watch, if it had one.
     ///
     /// A thread checks the file every [`WATCH_INTERVAL`] and reads it once it has changed and
     /// then stayed the same for one interval, so a build that writes the file in parts causes
@@ -128,7 +129,7 @@ impl Host {
         path: PathBuf,
         approval: Approval,
     ) -> Result<(), DesktopError> {
-        if !self.plugins.contains_key(plugin) {
+        if !self.is_reloadable(plugin) {
             return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
         let wake = self.loads.wake().clone();

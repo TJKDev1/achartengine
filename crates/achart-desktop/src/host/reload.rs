@@ -2,16 +2,19 @@
 //!
 //! The new module compiles on a worker thread as a load's does ([`Host::begin_load`]), and the
 //! old one keeps running meanwhile. When it arrives, [`Host::finish_loads`] puts it in the old
-//! one's place and starts the plugin's nodes, catalog and shell again on it, with the settings
-//! they had (ADR 0074's amendment for reloads).
+//! one's place and starts the plugin's nodes, catalog, shell and series again on it, with the
+//! settings they had (ADR 0074's amendment for reloads, #644).
 
 use std::{error, fmt};
 
-use achart_host::Runtime;
-use achart_host::manifest::{Permission, Role};
+use achart_core::SeriesId;
+use achart_host::manifest::{Manifest, Permission, Role};
+use achart_host::settings_schema::SettingsSchema;
+use achart_host::{Runtime, read_manifest, read_settings_schema};
 use achart_host_wasmtime::WasmtimeRuntime;
 
-use super::loading::{Load, LoadKind};
+use super::loading::Load;
+use super::series::SeriesKind;
 use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
 use crate::{Approval, DesktopError};
 
@@ -27,6 +30,10 @@ pub struct Reloaded {
     /// state it saved first. `false` if it isn't the shell, or if the new instance didn't
     /// start and the old one runs on.
     pub shell: bool,
+    /// The graph's series of the plugin's series kind, in the graph's order, if the plugin is a
+    /// loaded series plugin. Each starts again on the new module at the next
+    /// [`before_frame`](Host::before_frame), with the settings the graph holds for it.
+    pub series: Vec<SeriesId>,
 }
 
 /// Why [`Host::begin_reload`] refused a module before compiling it. The old module keeps
@@ -36,7 +43,9 @@ pub enum ReloadRefused {
     /// The module's manifest names this other plugin.
     OtherPlugin(String),
     /// The module's nodes would take another role than the loaded plugin's: a panel, compute,
-    /// sink or shell. Its nodes and windows would not fit what the graph holds.
+    /// sink or shell. Its nodes and windows would not fit what the graph holds. Or the plugin
+    /// is a loaded series plugin, `loaded` is [`Role::Series`], and the module has no series
+    /// role; `new` is then the first role its manifest lists.
     OtherRole {
         /// The loaded plugin's role.
         loaded: Role,
@@ -83,8 +92,8 @@ impl fmt::Display for ReloadRefused {
 impl error::Error for ReloadRefused {}
 
 impl Host {
-    /// Starts reloading the loaded plugin `plugin` from the new build in `wasm`, to run with
-    /// the permissions `approval` gives.
+    /// Starts reloading the loaded plugin `plugin`, a node plugin, a series plugin or both,
+    /// from the new build in `wasm`, to run with the permissions `approval` gives.
     ///
     /// The module compiles on a worker thread, and the plugin keeps running its old module
     /// meanwhile ([`is_compiling`](Self::is_compiling)). When it is ready,
@@ -96,14 +105,20 @@ impl Host {
     ///   [`set_approval`](Self::set_approval) does;
     /// - starts its open catalog again with the settings it opened with;
     /// - starts the app's shell again with the state it saves first, if the plugin is the
-    ///   shell.
+    ///   shell;
+    /// - takes the new module's settings schema for its series kind, if it is a series plugin,
+    ///   and drops the running series of that kind, so the next
+    ///   [`before_frame`](Self::before_frame) starts each on the new module with its settings.
     ///
     /// The app gets the [`Reloaded`] report, or the compile error with the old module still
     /// running, in [`App::plugin_loaded`](crate::App::plugin_loaded).
     ///
     /// The plugin's kind stays its id, so an undo or a replay across the reload builds its
-    /// nodes on the module loaded then, the new one (ADR 0074). The series kind of a plugin
-    /// that is also a series plugin stays on its old module (#644).
+    /// nodes and series on the module loaded then, the new one (ADR 0074). Starting the series
+    /// again changes nothing in the graph, so it adds no undo step of its own.
+    ///
+    /// A series plugin's series run with no permissions (ADR 0065), so `approval` matters only
+    /// for a plugin that is also a node plugin.
     ///
     /// # Errors
     ///
@@ -119,50 +134,123 @@ impl Host {
         wasm: Vec<u8>,
         approval: &Approval,
     ) -> Result<(), DesktopError> {
-        let loaded = self
-            .plugins
+        let loaded = self.plugins.get(plugin);
+        let series = self
+            .series_kinds
             .get(plugin)
-            .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
+            .filter(|kind| kind.is_plugin());
+        if loaded.is_none() && series.is_none() {
+            return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
+        }
         if self.loads.is_compiling(plugin) {
             return Err(DesktopError::Compiling(plugin.to_owned()));
         }
-        let read = ReadPlugin::from_wasm(&wasm)?;
-        if read.manifest.id != plugin {
+        let manifest = read_manifest(&wasm)?;
+        if manifest.id != plugin {
             return Err(DesktopError::Reload(ReloadRefused::OtherPlugin(
-                read.manifest.id,
+                manifest.id,
             )));
         }
-        refuse_replacing(loaded, &read, approval).map_err(DesktopError::Reload)?;
-        let load = Load {
-            read,
-            approved: approval.approved.clone(),
-            kind: LoadKind::Reload,
+        let node = match loaded {
+            Some(loaded) => {
+                let read = ReadPlugin::from_wasm(&wasm)?;
+                refuse_replacing(loaded, &read, approval).map_err(DesktopError::Reload)?;
+                Some((read, approval.approved.clone()))
+            }
+            None => None,
         };
-        self.loads.begin(&self.runtime.compiler(), wasm, load);
+        let series = match series {
+            Some(kind) => {
+                let schema = read_settings_schema(&wasm)?;
+                refuse_replacing_series(kind, &manifest, schema.as_ref())
+                    .map_err(DesktopError::Reload)?;
+                Some(ReadSeries { manifest, schema })
+            }
+            None => None,
+        };
+        let load = Load::Reload(Reload { node, series });
+        self.loads
+            .begin(&self.runtime.compiler(), plugin.to_owned(), wasm, load);
         Ok(())
     }
 
-    /// Installs `module`, the compiled build that `read` describes, in place of the plugin's
-    /// old one, then starts its nodes, catalog and shell again on it.
+    /// Whether `plugin` is a loaded node plugin or series plugin, which
+    /// [`begin_reload`](Self::begin_reload) can reload.
+    pub(super) fn is_reloadable(&self, plugin: &str) -> bool {
+        self.plugins.contains_key(plugin)
+            || self
+                .series_kinds
+                .get(plugin)
+                .is_some_and(SeriesKind::is_plugin)
+    }
+
+    /// Installs `module`, the compiled build of plugin `plugin` that `reload` describes, in
+    /// place of the old one, then starts its nodes, catalog, shell and series again on it.
     pub(super) fn swap_module(
         &mut self,
-        read: ReadPlugin,
+        plugin: &str,
+        reload: Reload,
         module: <WasmtimeRuntime as Runtime>::Module,
-        approved: Vec<Permission>,
     ) -> Result<Reloaded, DesktopError> {
-        let id = read.manifest.id.clone();
         // `unload_plugin` cancels the reload, so its module arrives only while the plugin is
         // loaded. The check keeps a module from being installed for a plugin that isn't there.
-        if !self.plugins.contains_key(&id) {
-            return Err(DesktopError::UnknownPlugin(id));
+        if !self.is_reloadable(plugin) {
+            return Err(DesktopError::UnknownPlugin(plugin.to_owned()));
         }
-        let label = format!("Reload {}", read.manifest.display_name());
-        self.install_plugin(read, module, approved);
-        let restarted = self.restart_plugin(&id, label);
-        let is_shell = self.shell() == Some(id.as_str());
-        let shell = is_shell && self.restart_shell_on_new_module();
-        Ok(Reloaded { restarted, shell })
+        let mut reloaded = Reloaded::default();
+        if let Some(series) = reload.series {
+            reloaded.series = self.swap_series_module(plugin, series, module.clone());
+        }
+        if let Some((read, approved)) = reload.node {
+            let label = format!("Reload {}", read.manifest.display_name());
+            self.install_plugin(read, module, approved);
+            reloaded.restarted = self.restart_plugin(plugin, label);
+            let is_shell = self.shell() == Some(plugin);
+            reloaded.shell = is_shell && self.restart_shell_on_new_module();
+        }
+        Ok(reloaded)
     }
+
+    /// Puts `module` in place of the series kind `plugin`'s module, with the manifest and
+    /// settings schema in `read`, and drops the running series of the kind, so each starts again
+    /// on it at the next frame. Returns the graph's series of the kind.
+    fn swap_series_module(
+        &mut self,
+        plugin: &str,
+        read: ReadSeries,
+        module: <WasmtimeRuntime as Runtime>::Module,
+    ) -> Vec<SeriesId> {
+        let ReadSeries { manifest, schema } = read;
+        self.series_kinds.insert(
+            plugin.to_owned(),
+            SeriesKind::Plugin {
+                module,
+                manifest,
+                schema,
+            },
+        );
+        self.series.drop_kind(plugin);
+        self.graph
+            .series_in_order()
+            .filter(|(_, series)| series.kind == plugin)
+            .map(|(id, _)| id)
+            .collect()
+    }
+}
+
+/// What [`Host::begin_reload`] read from the new module, for what the plugin has loaded.
+pub(super) struct Reload {
+    /// The module read as a node plugin, with the permissions its nodes run with, if the plugin
+    /// is a loaded node plugin.
+    node: Option<(ReadPlugin, Vec<Permission>)>,
+    /// The module read as a series plugin, if the plugin is a loaded series plugin.
+    series: Option<ReadSeries>,
+}
+
+/// A series plugin's manifest and settings schema, read from its new module.
+struct ReadSeries {
+    manifest: Manifest,
+    schema: Option<SettingsSchema>,
 }
 
 /// Why the module `read` describes, approved by `approval`, can't replace the plugin `loaded`.
@@ -187,6 +275,28 @@ fn refuse_replacing(
     let newly_asked = approval.newly_asked(&read.manifest);
     if !newly_asked.is_empty() {
         return Err(ReloadRefused::NewlyAsked(newly_asked));
+    }
+    Ok(())
+}
+
+/// Why the module with `manifest` and settings schema `schema` can't replace the series kind
+/// `loaded`'s module.
+fn refuse_replacing_series(
+    loaded: &SeriesKind,
+    manifest: &Manifest,
+    schema: Option<&SettingsSchema>,
+) -> Result<(), ReloadRefused> {
+    if !manifest.roles.contains(&Role::Series) {
+        // A manifest that reads lists at least one role.
+        let new = manifest.roles.first().copied().unwrap_or(Role::Series);
+        return Err(ReloadRefused::OtherRole {
+            loaded: Role::Series,
+            new,
+        });
+    }
+    let (old, new) = (settings_version(loaded.schema()), settings_version(schema));
+    if old != new {
+        return Err(ReloadRefused::SettingsVersion { loaded: old, new });
     }
     Ok(())
 }

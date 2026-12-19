@@ -3,7 +3,8 @@ use std::path::Path;
 
 use achart_abi::manifest::{self, Role, StaticManifest, StaticPermission};
 use achart_abi::settings_schema;
-use achart_core::{NodeId, Timestamp};
+use achart_chart::testing::{AXIS, PANE};
+use achart_core::{ChartState, NodeId, Placement, Series, SeriesId, Timestamp, WindowId};
 use achart_draw::theme::{Mode, Theme};
 use achart_host::manifest::Permission;
 use achart_host::with_section;
@@ -93,6 +94,7 @@ fn a_reload_runs_the_nodes_on_the_new_module_in_one_undo_step() {
             ..Regranted::default()
         },
         shell: false,
+        series: Vec::new(),
     };
     assert_eq!(loaded.plugin, COUNTER);
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
@@ -222,6 +224,93 @@ fn a_module_that_cannot_replace_the_loaded_one_is_refused() {
     );
     wake_and_step(&mut host, node, 2);
     assert_eq!(i64s(&host, node, "count"), [2], "the old module runs on");
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+/// The counter's manifest with the series role as well.
+const COUNTER_AND_SERIES: StaticManifest = StaticManifest {
+    roles: &[Role::Compute, Role::Series],
+    permissions: &[StaticPermission::Storage],
+    ..WIDER
+};
+
+/// The counter's own manifest, with no series role.
+const COUNTER_ONLY: StaticManifest = StaticManifest {
+    roles: &[Role::Compute],
+    ..COUNTER_AND_SERIES
+};
+
+/// Adds a series of the counter's series kind, bound to `node`'s output, on a new chart, and
+/// returns its id.
+fn add_series_of(host: &mut Host, node: NodeId) -> SeriesId {
+    let graph = host.graph_mut();
+    assert!(graph.add_window(WindowId(1)));
+    let chart = graph
+        .add_chart(ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(1),
+        })
+        .unwrap();
+    graph
+        .add_series(Series {
+            kind: COUNTER.into(),
+            settings: Vec::new(),
+            inputs: vec![node.output(0)],
+            owner: None,
+            placements: vec![Placement {
+                chart,
+                pane: PANE,
+                axis: AXIS,
+            }],
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_plugin_with_node_and_series_roles_reloads_both() {
+    let folder = empty_folder("reload-node-and-series");
+    let mut host = host(&folder);
+    let both = with_section(
+        &wasm("achart-test-plugin-counter"),
+        manifest::SECTION,
+        &encoded!(COUNTER_AND_SERIES),
+    )
+    .unwrap();
+    host.load_plugin(&both, &[Permission::Storage]).unwrap();
+    host.load_series_plugin(&both).unwrap();
+    let node = host
+        .add_node(
+            COUNTER,
+            crate::host::tests::no_settings(),
+            crate::YourDefaults::none(),
+        )
+        .unwrap();
+    let series = add_series_of(&mut host, node);
+
+    let next = with_manifest(&encoded!(COUNTER_AND_SERIES));
+    let node_only = with_manifest(&encoded!(COUNTER_ONLY));
+    let refused = host.begin_reload(COUNTER, node_only, &storage());
+    let no_series = ReloadRefused::OtherRole {
+        loaded: Role::Series,
+        new: Role::Compute,
+    };
+    assert!(
+        matches!(&refused, Err(DesktopError::Reload(why)) if *why == no_series),
+        "a build without the series role: {refused:?}"
+    );
+    let loaded = reload(&mut host, next);
+
+    let reloaded = Reloaded {
+        restarted: Regranted {
+            restarted: vec![node],
+            ..Regranted::default()
+        },
+        shell: false,
+        series: vec![series],
+    };
+    assert_eq!(loaded.result.unwrap(), Some(reloaded));
+    assert_eq!(host.graph().undo_label(), Some("Reload test.counter"));
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
