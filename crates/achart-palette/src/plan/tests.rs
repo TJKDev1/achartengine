@@ -71,7 +71,8 @@ fn sample_plugins() -> Vec<PlanPlugin> {
 }
 
 /// Every sample plugin's commands: `labels` may be a step, `bands` is a toggle the plugin doesn't
-/// mark plannable, `alert` is sensitive and `width` takes parameters.
+/// mark plannable, `alert` is sensitive, `width` takes parameters, and `reset`, `grid` and `fill`
+/// each lack one of the flags a step needs.
 fn plugin_commands() -> Vec<Command> {
     let sensitive_toggle = CommandFlags {
         sensitive: true,
@@ -84,6 +85,26 @@ fn plugin_commands() -> Vec<Command> {
         command_with("alert", "Alert", sensitive_toggle),
         command_with("width", "Band width", CommandFlags::PLANNABLE_TOGGLE)
             .with_parameters(all_kinds_schema()),
+        // Each lacks one of the three flags a plugin's step needs.
+        command_with("reset", "Reset", CommandFlags::PLANNABLE),
+        command_with(
+            "grid",
+            "Grid",
+            CommandFlags {
+                undoable: true,
+                toggle: true,
+                ..CommandFlags::NONE
+            },
+        ),
+        command_with(
+            "fill",
+            "Fill",
+            CommandFlags {
+                plannable: true,
+                toggle: true,
+                ..CommandFlags::NONE
+            },
+        ),
     ]
 }
 
@@ -949,4 +970,23 @@ fn a_plugin_command_step_switches_with_the_add_it_needs() {
         [true, false, true, true],
         "the RSI's toggle needs no Add"
     );
+}
+
+#[test]
+fn a_plugins_command_needs_all_three_step_flags() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    // `reset` isn't a toggle, `grid` isn't plannable and `fill` isn't undoable.
+    for command in ["reset", "grid", "fill"] {
+        let plan = check_plan(&[plugin_step("achart.rsi", command, None)], &env);
+        assert_eq!(
+            plan.steps[0].status,
+            StepStatus::Rejected(StepRejection::NotPlannable),
+            "{command}"
+        );
+    }
 }
