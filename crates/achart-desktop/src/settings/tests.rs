@@ -1453,6 +1453,25 @@ fn an_edit_that_changes_nothing_keeps_what_the_file_holds() {
 }
 
 #[test]
+fn a_step_over_a_version_1_section_that_holds_another_value_is_left_alone() {
+    let folder = empty_folder("prefs-v1-other");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 1\n[plugin.\"achart.sma\"]\nperiod = 25\n").unwrap();
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let stale = FieldChange {
+        plugin: "achart.sma".into(),
+        field: "period".into(),
+        before: Some(Setting::Int(20)),
+        after: Some(Setting::Int(40)),
+    };
+    preferences.make_changes(&[stale], |_| Some(&sma)).unwrap();
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(25));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn a_step_recorded_over_a_version_1_default_still_walks() {
     let folder = empty_folder("prefs-v1-walk");
     let path = folder.join("preferences.toml");
