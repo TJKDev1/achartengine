@@ -7,7 +7,7 @@ use achart_core::{Placement, Series, SeriesId};
 use achart_draw::Point;
 use achart_draw::theme::{Layer, LengthToken, Mode, Origin, Theme, Token};
 use achart_draw::{Color, Rect};
-use achart_series::{Histogram, Series as _};
+use achart_series::{Histogram, Line, Series as _};
 
 use super::*;
 use crate::host::tests::wasm;
@@ -17,9 +17,11 @@ use crate::{
     ThemeFiles, ThemeOptions, ThemeStack, Variant,
 };
 
-/// The test plugin's kind: `achart-series`' histogram built as a series plugin, whose
-/// settings have a stack, as a native series' don't.
+/// The test plugin's kind: `achart-series`' histogram built as a series plugin.
 const HISTOGRAM: &str = "test.histogram";
+
+/// The kind `achart-series`' line runs as, natively.
+const NATIVE_LINE: &str = "native.line";
 
 /// A colour no token has, to tell a chart's layer from the base.
 const PICKED: Color = Color::rgb(3, 4, 5);
@@ -42,6 +44,19 @@ impl Bars {
             .load_series_plugin(&wasm("achart-test-plugin-histogram"))
             .unwrap();
         assert_eq!(kind, HISTOGRAM);
+        let settings = Histogram
+            .settings()
+            .defaults()
+            .with("column", "close")
+            .with("colors", "by-sign")
+            .encode()
+            .unwrap();
+        Self::with_series(app, HISTOGRAM, settings)
+    }
+
+    /// `app` with one window whose chart has two panes, and a series of `kind` with `settings`
+    /// in the top one, owned by the chart.
+    fn with_series(mut app: App, kind: &str, settings: Vec<u8>) -> Self {
         let mut panes = PaneLayout::default();
         panes.add_pane(1, 1.0).unwrap();
         let shown = NewChart {
@@ -52,18 +67,11 @@ impl Bars {
             ..new_chart(None)
         };
         let (key, chart) = app.windows.open(&mut app.host, shown).unwrap();
-        let settings = Histogram
-            .settings()
-            .defaults()
-            .with("column", "close")
-            .with("colors", "by-sign")
-            .encode()
-            .unwrap();
         let series = app
             .host
             .graph_mut()
             .add_series(Series {
-                kind: HISTOGRAM.into(),
+                kind: kind.into(),
                 settings,
                 inputs: vec![app.rows.output(0)],
                 owner: Some(Owner::Chart(chart)),
@@ -135,6 +143,30 @@ fn on_a_bar(commands: &[Command]) -> Point {
                  height,
              }| Point::new(x + width / 2.0, y + height / 2.0),
         )
+        .unwrap()
+}
+
+/// A point halfway along the first segment of the first line `commands` draw in `color`.
+fn on_a_line(commands: &[Command], color: ColorToken) -> Point {
+    leaves(commands)
+        .into_iter()
+        .find_map(|command| match command {
+            Command::Polyline { stroke, points } if stroke.color == color.into() => {
+                match points.as_slice() {
+                    [a, b, ..] => {
+                        Some(Point::new(f32::midpoint(a.x, b.x), f32::midpoint(a.y, b.y)))
+                    }
+                    _ => None,
+                }
+            }
+            Command::FillRects { .. }
+            | Command::FillTriangles { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::StrokeRects { .. }
+            | Command::Text { .. }
+            | Command::Clip { .. } => None,
+        })
         .unwrap()
 }
 
@@ -214,6 +246,53 @@ fn a_bar_names_the_settings_layers_topmost_first() {
         "the chart's layer won"
     );
     assert_eq!(setting.setters, [chart_layer, workspace], "topmost first");
+}
+
+#[test]
+fn a_native_line_names_its_colour_setting_and_the_chart_layer_that_set_it() {
+    let mut app = App::new("inspect-native-line", true);
+    app.host
+        .add_native_series(NATIVE_LINE, || Box::new(Line))
+        .unwrap();
+    let settings = Line
+        .settings()
+        .defaults()
+        .with("column", "close")
+        .encode()
+        .unwrap();
+    let mut lines = Bars::with_series(app, NATIVE_LINE, settings);
+    let chart_layer = LayerTarget {
+        plugin: NATIVE_LINE.into(),
+        scope: TargetScope::Chart(lines.chart),
+        variant: Variant::All,
+    };
+    lines
+        .app
+        .host
+        .set_layer_value(&chart_layer, "color", Some("{color.series-2}".into()))
+        .unwrap();
+    let point = on_a_line(&lines.draw(), ColorToken::Series2);
+    let found = lines.inspect(point).unwrap();
+    assert_eq!(found.part, Part::Series(lines.series), "the native line");
+    assert_eq!(
+        found.tokens.first().unwrap().token,
+        Token::Color(ColorToken::Series2),
+        "the chart layer's colour"
+    );
+    let setting = |field: &str, source: Option<&LayerTarget>| InspectedSetting {
+        subject: Subject::Series(lines.series),
+        field: field.into(),
+        source: source.cloned(),
+        setters: source.into_iter().cloned().collect(),
+    };
+    assert_eq!(
+        found.settings,
+        [
+            setting("color", Some(&chart_layer)),
+            setting("line_style", None),
+        ],
+        "the colour set by the chart's layer, and the line style its dash comes from"
+    );
 }
 
 #[test]
