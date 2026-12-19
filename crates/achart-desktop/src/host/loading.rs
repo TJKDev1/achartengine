@@ -17,6 +17,7 @@ use achart_host::manifest::Permission;
 use achart_host::{PluginError, Runtime};
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
+use super::reload::Reload;
 use super::watch::Watches;
 use super::{Host, ReadPlugin, Reloaded};
 use crate::DesktopError;
@@ -63,13 +64,25 @@ struct Compiling {
 }
 
 /// What a load does with its module once it arrives.
-pub(super) struct Load {
-    /// What was read from the module's sections.
-    pub(super) read: ReadPlugin,
-    /// The permissions the user approved, which the plugin runs with.
-    pub(super) approved: Vec<Permission>,
+pub(super) enum Load {
+    /// [`Host::begin_load`]: the plugin `read` describes isn't loaded yet, and runs with the
+    /// permissions `approved` once it is.
+    New {
+        read: ReadPlugin,
+        approved: Vec<Permission>,
+    },
+    /// [`Host::begin_reload`]: the module replaces the loaded plugin's.
+    Reload(Reload),
+}
+
+impl Load {
     /// Whether the module loads a new plugin or replaces a loaded one's.
-    pub(super) kind: LoadKind,
+    fn kind(&self) -> LoadKind {
+        match self {
+            Self::New { .. } => LoadKind::New,
+            Self::Reload(_) => LoadKind::Reload,
+        }
+    }
 }
 
 /// Whether a compiling module is for a plugin that isn't loaded yet or replaces a loaded one's.
@@ -118,13 +131,18 @@ impl Loads {
     pub(super) fn is_compiling_as(&self, id: &str, kind: LoadKind) -> bool {
         self.compiling
             .get(id)
-            .is_some_and(|compiling| compiling.load.kind == kind)
+            .is_some_and(|compiling| compiling.load.kind() == kind)
     }
 
-    /// Starts compiling `wasm` with `compiler` on a worker thread, for `load`, which was read
-    /// from it.
-    pub(super) fn begin(&mut self, compiler: &ModuleCompiler, wasm: Vec<u8>, load: Load) {
-        let id = load.read.manifest.id.clone();
+    /// Starts compiling `wasm` with `compiler` on a worker thread, for `load` of plugin `id`,
+    /// which was read from it.
+    pub(super) fn begin(
+        &mut self,
+        compiler: &ModuleCompiler,
+        id: String,
+        wasm: Vec<u8>,
+        load: Load,
+    ) {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
         self.spawn(compiler, id.clone(), ticket, &wasm.into());
@@ -206,12 +224,9 @@ impl Host {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
         self.refuse_taken_id(&id)?;
-        let load = Load {
-            read,
-            approved,
-            kind: LoadKind::New,
-        };
-        self.loads.begin(&self.runtime.compiler(), wasm, load);
+        let load = Load::New { read, approved };
+        self.loads
+            .begin(&self.runtime.compiler(), id.clone(), wasm, load);
         Ok(id)
     }
 
@@ -245,19 +260,14 @@ impl Host {
             };
             // No other load can take the id while this one compiles: `load_plugin` and
             // `begin_load` refuse it with `Compiling`.
-            let Load {
-                read,
-                approved,
-                kind,
-            } = compiling.load;
             let result = match module {
                 Err(error) => Err(DesktopError::Plugin(error)),
-                Ok(module) => match kind {
-                    LoadKind::New => {
+                Ok(module) => match compiling.load {
+                    Load::New { read, approved } => {
                         self.install_plugin(read, module, approved);
                         Ok(None)
                     }
-                    LoadKind::Reload => self.swap_module(read, module, approved).map(Some),
+                    Load::Reload(reload) => self.swap_module(&plugin, reload, module).map(Some),
                 },
             };
             finished.push(PluginLoaded { plugin, result });
