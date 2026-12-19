@@ -2,6 +2,7 @@
 //! series (ADR 0065).
 
 use achart_abi::SettingsCodec as _;
+use achart_abi::settings_schema::ToSchema as _;
 use achart_chart::{NativeSeries, SeriesInstance, SeriesInstances, SeriesKinds};
 use achart_core::{Change, ChartId, Dataset, Graph, Schema, SeriesId, Settings};
 use achart_draw::text::Measure;
@@ -20,8 +21,12 @@ use crate::DesktopError;
 
 /// A kind of series the host can start.
 pub(super) enum SeriesKind {
-    /// A native series, made fresh for each series of the kind.
-    Native(fn() -> Box<dyn Series>),
+    /// A native series, made fresh for each series of the kind, and the settings schema its
+    /// [`Series::settings`] declares.
+    Native {
+        start: fn() -> Box<dyn Series>,
+        schema: SettingsSchema,
+    },
     /// A series plugin's compiled module, manifest and settings schema, if it declares one,
     /// instantiated for each series of the kind.
     Plugin {
@@ -32,11 +37,10 @@ pub(super) enum SeriesKind {
 }
 
 impl SeriesKind {
-    /// The series plugin's settings schema, or `None` for a native series or a plugin that
-    /// declares none.
+    /// The kind's settings schema, or `None` for a series plugin that declares none.
     pub(super) fn schema(&self) -> Option<&SettingsSchema> {
         match self {
-            Self::Native(_) => None,
+            Self::Native { schema, .. } => Some(schema),
             Self::Plugin { schema, .. } => schema.as_ref(),
         }
     }
@@ -44,7 +48,7 @@ impl SeriesKind {
     /// Whether this kind is a loaded series plugin rather than a native series.
     pub(super) fn is_plugin(&self) -> bool {
         match self {
-            Self::Native(_) => false,
+            Self::Native { .. } => false,
             Self::Plugin { .. } => true,
         }
     }
@@ -57,7 +61,7 @@ impl SeriesKind {
     /// The series plugin's manifest, or `None` for a native series.
     pub(super) fn manifest(&self) -> Option<&Manifest> {
         match self {
-            Self::Native(_) => None,
+            Self::Native { .. } => None,
             Self::Plugin { manifest, .. } => Some(manifest),
         }
     }
@@ -105,6 +109,11 @@ impl Host {
     /// Runs the graph's series of kind `kind` as the native series `start` makes, with their
     /// settings decoded as a workspace saves them.
     ///
+    /// The kind's settings schema is the one [`Series::settings`] declares. Like a series
+    /// plugin's, it is listed by [`settings_schemas`](Self::settings_schemas) and gives series of
+    /// the kind a settings stack (ADR 0062), so their settings have layers, your defaults and a
+    /// form.
+    ///
     /// # Errors
     ///
     /// [`DesktopError::AlreadyLoaded`] if a series of the kind is.
@@ -116,8 +125,9 @@ impl Host {
         if self.series_kinds.contains_key(kind) {
             return Err(DesktopError::AlreadyLoaded(kind.to_owned()));
         }
+        let schema = start().settings().to_schema();
         self.series_kinds
-            .insert(kind.to_owned(), SeriesKind::Native(start));
+            .insert(kind.to_owned(), SeriesKind::Native { start, schema });
         Ok(())
     }
 
@@ -183,7 +193,9 @@ struct HostKinds<'a> {
 impl SeriesKinds for HostKinds<'_> {
     fn start(&mut self, kind: &str) -> Option<Result<Box<dyn SeriesInstance>, String>> {
         let started: Result<Box<dyn SeriesInstance>, String> = match self.kinds.get(kind)? {
-            SeriesKind::Native(start) => Ok(Box::new(NativeSeries::new(start(), decode_settings))),
+            SeriesKind::Native { start, .. } => {
+                Ok(Box::new(NativeSeries::new(start(), decode_settings)))
+            }
             SeriesKind::Plugin { module, .. } => {
                 let limits = Limits {
                     fuel: FUEL_PER_REQUEST,

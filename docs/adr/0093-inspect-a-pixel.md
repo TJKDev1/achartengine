@@ -84,9 +84,10 @@ gave as a literal has no token, and Inspect names the setting alone.
 names every field whose value reads as the command's paint or dash, in the settings' name order,
 with the layer that set it (`Resolved::source`) and every layer that holds one
 (`Resolved::setters`), as stack targets a form can open on. This needs nothing from the series,
-so a plugin series is attributed as a native one would be. The desktop host keeps settings stacks
-only for plugin kinds today, and the app ships its series as plugins, so a native series' pixels
-name the series and the tokens but no setting until native kinds get stacks. Matching by value
+so a plugin series is attributed as a native one would be. (Amended by #652: the desktop host
+first kept settings stacks only for plugin kinds, so a native series' pixels named no setting.
+Native kinds now get a stack from the schema `Series::settings` declares, so they are attributed
+the same way.) Matching by value
 finds nothing when a series computes a colour, such as a setting's colour at half its alpha, and
 names every field that holds the same value, such as an up body and border both set to `#26a69a`.
 The card then shows each candidate. A solid line names no line-style setting, since most strokes
@@ -108,5 +109,5 @@ layers. A point on no command of a chart, such as the line between two charts, r
   chart's tests inspect each part.
 - Inspect costs nothing while off, which CI's instruction counts of the frame benchmarks
   (ADR 0070) show on this change. A benchmark of the inspect draw itself is a follow-up issue.
-- Panels, the shell, drawing tools, the lines between a window's charts, settings stacks for
-  native series and keyboard Inspect (Shift+F10 on a focused object) are follow-up issues.
+- Panels, the shell, drawing tools, the lines between a window's charts and keyboard Inspect
+  (Shift+F10 on a focused object) are follow-up issues.

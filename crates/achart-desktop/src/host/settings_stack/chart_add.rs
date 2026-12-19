@@ -365,8 +365,8 @@ impl Host {
     }
 
     /// The settings of a series of `kind` owned by `owner` that draws `column`: what its stack
-    /// resolves to with the column on top for a plugin with a settings schema, the native
-    /// series' defaults with the column, or the column alone.
+    /// resolves to with the column on top for a kind with a settings schema, native or plugin,
+    /// or the column alone.
     fn column_series_settings(
         &self,
         kind: &str,
@@ -374,20 +374,14 @@ impl Host {
         column: &str,
     ) -> Result<Vec<u8>, StackError> {
         let top = Settings::new().with("column", column);
-        match self.series_kinds.get(kind) {
-            Some(SeriesKind::Plugin {
-                schema: Some(schema),
-                ..
-            }) => {
+        match self.series_kinds.get(kind).and_then(SeriesKind::schema) {
+            Some(schema) => {
                 let pending = Pending::default();
                 let stack = self.stack_of(kind, Some(owner), None, &pending);
                 let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&top)?)?;
                 encoded(&resolved.settings)
             }
-            Some(SeriesKind::Native(start)) => {
-                encoded(&start().settings().defaults().with("column", column))
-            }
-            Some(SeriesKind::Plugin { schema: None, .. }) | None => encoded(&top),
+            None => encoded(&top),
         }
     }
 }
