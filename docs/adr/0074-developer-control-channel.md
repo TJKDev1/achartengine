@@ -247,6 +247,7 @@ for people:
 | `licence` | The licence record forbids exporting the rows ([ADR 0016](0016-column-metadata.md)) |
 | `busy` | Another developer tool's permission prompt is still open, and its answer names that plugin |
 | `failed` | The operation ran and failed, such as a module that doesn't validate |
+| `unsupported` | The operation is in the protocol, but this host doesn't offer it yet (amendment below) |
 
 Answers that can grow, such as logs and usage, come in pages with a `next` cursor and say how many
 entries the host dropped since the cursor, so a client that polls slowly knows it missed some.
@@ -606,3 +607,39 @@ yet (#644).
 
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md
+
+## Amendment: the first operations (#516)
+
+#516 ships the first operations before the issues the table builds some of them on: #263's
+logs by plugin, #518's unload, #519's compile off the loop, #520's mark on an invocation and
+#521's prompt. This records how each works with what the host has.
+
+**Logs.** Each log line names the plugin, and the node if it is one, that wrote it
+(`LogLine::source`): the host gives each instance's services a log made with
+`Logs::written_by`, which names the node once the graph has given it an id. A node the graph
+builds itself, in a load, an undo or a restart, is named from Init on; one the app adds is named
+from its first update, so its Init lines have a plugin and no node. While the channel is open the
+log also keeps a numbered history under the same limits, 1,000 lines and 1 MiB, which
+`logs.read` pages through and the app's `take` never empties. `logs.read` takes a plugin, a node,
+`after` and `limit`, refuses a sensitive plugin asked for by name, and leaves sensitive plugins'
+lines out of every other answer.
+
+**Usage.** The history of each node's usage reads the meter with `Meter::latest` after each step,
+which leaves the latest usage for the app's `take`. `usage.read` with a node pages through its
+entries, numbered from 1; without one it gives each node's newest entry.
+
+**`app.info`.** The windows and their charts are the app's, so the event loop passes them in when
+it answers: the titles the app lists, and the charts and panels of an app built on `Windows`,
+which it returns from `MultiWindowApp::chart_windows`.
+
+**Not yet offered.** `plugins.load` and `plugins.reload` wait for #519 and #521, `plugins.unload`
+for #518, `commands.run` for #520, the recordings for #262 and `render.chart` for #264. A request
+for one gets the error kind `unsupported`, added to the table: the operation is in the protocol,
+but this host doesn't offer it yet, and the message names the issue. The hello's `ops` lists only
+what the host answers. A new error kind keeps the protocol version, since a client shows a kind it
+doesn't know by its message.
+
+**The `Dev` mark.** The live and paper marks the title bar would show it beside don't exist yet,
+so while the channel is open every window's system title ends in ` · Dev`, and
+`Host::dev_channel_open` tells a shell, which draws its own title bar, to show its mark. #627
+draws the mark in the host's title bar beside the live and paper marks once those exist.

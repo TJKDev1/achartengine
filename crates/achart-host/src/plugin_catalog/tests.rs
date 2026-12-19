@@ -536,6 +536,7 @@ fn catalog_logs_carry_the_step_time_during_update_and_none_during_open() {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        source: None,
     };
     assert_eq!(
         logs.take(),

@@ -4639,6 +4639,7 @@ pub fn achart_desktop::App::system_mode_changed(&mut self, achart_draw::theme::M
 pub fn achart_desktop::App::theme(&self) -> core::option::Option<&achart_draw::theme::Theme>
 pub trait achart_desktop::MultiWindowApp
 pub fn achart_desktop::MultiWindowApp::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::chart_windows(&self) -> core::option::Option<&achart_desktop::Windows>
 pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>

@@ -638,9 +638,12 @@ impl Host {
         // A shell may hold no permission (ADR 0064), so it gets no grants, storage, network or
         // bus: what it sees of the user's work it can't send anywhere. It only reports its
         // toggles' states, which the app shows (ADR 0078).
-        let services = HostServices::new(self.logs.clone(), Grants::new(&loaded.manifest, &[]))
-            .with_plugin(&loaded.manifest.id)
-            .with_command_states(self.bus.clone());
+        let services = HostServices::new(
+            self.logs.written_by(&loaded.manifest.id),
+            Grants::new(&loaded.manifest, &[]),
+        )
+        .with_plugin(&loaded.manifest.id)
+        .with_command_states(self.bus.clone());
         let services = match &self.measurer {
             Some(measurer) => {
                 let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);

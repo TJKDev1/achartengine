@@ -1436,6 +1436,15 @@ impl Graph {
         Some(&ports.inputs)
     }
 
+    /// The schemas of `node`'s output ports, as they are derived from its inputs now, or `None`
+    /// if the graph doesn't have the node. A sink has none.
+    #[must_use]
+    pub fn outputs(&self, node: NodeId) -> Option<&[Schema]> {
+        let ports = self.ports.get(node.0)?;
+        ports.description.as_ref()?;
+        Some(&ports.outputs)
+    }
+
     /// The connections into `node`, by input port, then those out of it, so a host that puts
     /// another node in its place can move them. Empty if the graph doesn't have the node.
     #[must_use]

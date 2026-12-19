@@ -46,10 +46,18 @@ pub const OUT_FOLDER: &str = "out";
 
 /// The operations the host answers, in the order the hello lists them. The event loop answers
 /// each in `host/dev_channel.rs`.
-pub(crate) const OPERATIONS: &[&str] = &[];
+pub(crate) const OPERATIONS: &[&str] = &[
+    "app.info",
+    "commands.list",
+    "graph.hash",
+    "graph.nodes",
+    "logs.read",
+    "plugins.list",
+    "usage.read",
+];
 
 /// The engine's version, as the hello and `channel.json` give it.
-const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The lock file the open channel holds, in the dev folder.
 const LOCK_FILE: &str = "channel.lock";

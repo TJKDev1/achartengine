@@ -25,7 +25,7 @@ use core::cell::RefCell;
 
 use super::{MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, InvokedBy, Limits, LogLine, Logs, Plugin, PluginError, Runtime};
+use crate::{Grants, HostServices, InvokedBy, Limits, Logs, Plugin, PluginError, Runtime};
 
 /// Fuel for each message and its host calls: `alloc`, `call` and `free` cost one each, and each
 /// host call two more.
@@ -982,15 +982,13 @@ fn shell_messages_log_without_a_step() {
     };
     fixture.shell.command(toggle, InvokedBy::User).unwrap();
     fixture.shell.save().unwrap();
-    let expected: Vec<LogLine> = names
+    let logged: Vec<(String, Option<achart_core::Timestamp>)> = logs
+        .take()
         .into_iter()
-        .map(|message| LogLine {
-            level: LogLevel::Info,
-            message: message.into(),
-            step: None,
-        })
+        .map(|line| (line.message, line.step))
         .collect();
-    assert_eq!(logs.take(), expected);
+    let expected: Vec<_> = names.into_iter().map(|name| (name.into(), None)).collect();
+    assert_eq!(logged, expected);
 }
 
 #[test]

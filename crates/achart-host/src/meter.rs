@@ -130,6 +130,14 @@ impl Meter {
         self.state.borrow_mut().latest.take()
     }
 
+    /// The latest update's usage, if no one took it since, without clearing it. A second reader,
+    /// such as the developer channel's usage history (ADR 0074), reads it after each step and
+    /// leaves it for the app's [`take`](Self::take).
+    #[must_use]
+    pub fn latest(&self) -> Option<Usage> {
+        self.state.borrow().latest
+    }
+
     /// How many updates the node ran since its meter was made, failed ones included. A panel's
     /// host compares it with the count it last saw to tell whether a step updated the node, so
     /// its last draw list may be stale (ADR 0063). Taking the usage doesn't change it.

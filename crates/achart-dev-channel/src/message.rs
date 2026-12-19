@@ -209,6 +209,9 @@ pub enum ErrorKind {
     Busy,
     /// The operation ran and failed, such as a module that doesn't validate.
     Failed,
+    /// The operation is in the protocol, but this host doesn't offer it yet; the message names
+    /// the issue that adds it.
+    Unsupported,
     /// A kind this crate doesn't know, by its wire name. A newer host may add kinds, and the
     /// client still shows their message.
     Other(String),
@@ -216,7 +219,7 @@ pub enum ErrorKind {
 
 impl ErrorKind {
     /// Every kind ADR 0074's table names, in its order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::BadRequest,
         Self::UnknownOp,
         Self::NotFound,
@@ -224,6 +227,7 @@ impl ErrorKind {
         Self::Licence,
         Self::Busy,
         Self::Failed,
+        Self::Unsupported,
     ];
 
     /// The kind's name on the wire, such as `bad-request`.
@@ -237,6 +241,7 @@ impl ErrorKind {
             Self::Licence => "licence",
             Self::Busy => "busy",
             Self::Failed => "failed",
+            Self::Unsupported => "unsupported",
             Self::Other(name) => name,
         }
     }
@@ -500,7 +505,8 @@ mod tests {
                 "refused",
                 "licence",
                 "busy",
-                "failed"
+                "failed",
+                "unsupported"
             ],
             "names from ADR 0074"
         );

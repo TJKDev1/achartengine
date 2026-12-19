@@ -10,6 +10,7 @@ use std::time::Duration;
 use achart_dev_channel::{Client, ClientError, Discovery, ErrorKind, PROTOCOL};
 
 use super::*;
+use crate::host::AppView;
 use crate::{FileStorage, Host};
 
 /// How long a test connection has to say hello: long enough for any test that says it.
@@ -125,7 +126,7 @@ fn with_loop<T: Send + 'static>(
             break;
         }
         if rings.recv_timeout(LOOP_TURN).is_ok() {
-            host.serve_dev_channel();
+            host.serve_dev_channel(&AppView::default());
         }
     }
     assert!(client.is_finished(), "the client got its answers in time");
@@ -167,7 +168,7 @@ fn a_client_says_hello_and_the_loop_answers_its_requests() {
     let reach = discovery.clone();
     let (hello, answer) = with_loop(&mut host, &rings, move || {
         let mut client = connect(&reach).unwrap();
-        let answer = client.request("graph.hash", None).unwrap();
+        let answer = client.request("no.such", None).unwrap();
         (client.host().clone(), answer)
     });
     let shown = format!("{:?}", *channel);
@@ -179,13 +180,14 @@ fn a_client_says_hello_and_the_loop_answers_its_requests() {
     assert_eq!(hello.app, APP, "the hello's app");
     assert_eq!(hello.engine, ENGINE_VERSION, "the hello's engine");
     assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
+    assert_eq!(hello.ops, OPERATIONS, "the hello lists the operations");
     let error = answer.unwrap_err();
     assert_eq!(
         error.kind,
         ErrorKind::UnknownOp,
         "the loop answers an operation it doesn't have: {error}"
     );
-    assert!(error.message.contains("graph.hash"), "{error}");
+    assert!(error.message.contains("no.such"), "{error}");
 }
 
 #[test]
@@ -264,6 +266,10 @@ fn closing_joins_every_thread_and_removes_its_files() {
     let discovery = Discovery::read(&folder).unwrap();
     let address = discovery.clone();
     let idle = connect(&discovery).unwrap();
+    rings
+        .recv_timeout(Duration::from_secs(2))
+        .expect("opening rings the loop, which adds the Dev mark");
+    host.serve_dev_channel(&AppView::default());
     // A request the loop never answers: closing must end its wait too.
     let waiting = thread::spawn(move || {
         let mut client = connect(&discovery).unwrap();
@@ -303,7 +309,7 @@ fn closing_joins_every_thread_and_removes_its_files() {
         "the socket is removed"
     );
     assert!(!host.dev_channel_open(), "closed once the handle dropped");
-    host.serve_dev_channel();
+    host.serve_dev_channel(&AppView::default());
     let error = connect(&address).unwrap_err();
     assert!(
         matches!(error, ClientError::Unreachable(_)),
@@ -333,7 +339,7 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
         if early.is_finished() {
             break;
         }
-        host.serve_dev_channel();
+        host.serve_dev_channel(&AppView::default());
         thread::park_timeout(LOOP_TURN);
     }
     assert!(finishes(&early), "the early request is answered in time");
@@ -347,7 +353,7 @@ fn a_request_before_the_loop_starts_is_answered_and_later_rings_arrive() {
     rings
         .recv_timeout(Duration::from_secs(2))
         .expect("a later request rings the loop");
-    host.serve_dev_channel();
+    host.serve_dev_channel(&AppView::default());
     assert!(
         finishes(&later) && later.join().unwrap().is_err(),
         "the later request is answered"

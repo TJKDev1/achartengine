@@ -104,6 +104,11 @@ fn a_meter_records_the_latest_update_until_taken() {
     meter.set_clock(ticking(5));
     run_metered(&meter, &[1, 2]);
     assert_eq!(
+        meter.latest().map(|usage| usage.now),
+        Some(Timestamp(2)),
+        "readable without taking"
+    );
+    assert_eq!(
         meter.take(),
         Some(Usage {
             now: Timestamp(2),
@@ -113,6 +118,7 @@ fn a_meter_records_the_latest_update_until_taken() {
         "the second update, timed by two reads of the clock"
     );
     assert_eq!(meter.take(), None, "taking empties it");
+    assert_eq!(meter.latest(), None, "and leaves nothing to read");
 }
 
 #[test]

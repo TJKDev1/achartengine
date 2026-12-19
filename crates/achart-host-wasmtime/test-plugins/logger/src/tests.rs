@@ -12,6 +12,7 @@ fn line(level: LogLevel, message: &str, step: Option<Timestamp>) -> LogLine {
         level,
         message: message.into(),
         step,
+        source: None,
     }
 }
 
