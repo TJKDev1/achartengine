@@ -36,6 +36,7 @@ use achart_view::{Direction, LinkGroup, Place};
 use winit::dpi::PhysicalSize;
 
 use super::{App, SHELL, key_press, moved, new_chart, press, secondary, texts};
+use crate::YourDefaults;
 use crate::host::tests::{f64s, no_settings, wake_and_step, wasm};
 use crate::windows::shell::{act_shell_call, node_number, place_palette};
 use crate::{
@@ -118,7 +119,7 @@ fn load_plugin(app: &mut App, package: &str) -> String {
 fn load_random_walk_on_chart(app: &mut App, chart: ChartId) -> NodeId {
     let id = load_plugin(app, "achart-test-plugin-random-walk");
     app.host
-        .add_resolved(&id, Some(GraphOwner::Chart(chart)))
+        .add_resolved(&id, Some(GraphOwner::Chart(chart)), YourDefaults::none())
         .unwrap()
 }
 
@@ -312,7 +313,7 @@ fn calls_committed_before_a_trap_mid_input_stay_applied() {
 fn chart_context_menu_command_gets_host_point_never_from_shell() {
     let mut app = App::new("shell-context-point", true);
     load_plugin(&mut app, "achart-test-plugin-marker");
-    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let marker = add_marker(&mut app);
     let (key, chart) = app.chart_window();
     attach_price_series(&mut app, chart);
     let app_cmds = Commands {
@@ -695,12 +696,12 @@ fn non_panel_nodes_are_refused_in_panel_calls_and_run_command() {
     load_plugin(&mut app, "achart-test-plugin-marker");
     let (key, chart) = app.chart_window();
     let (other, _) = app.chart_window();
-    let unowned = app.host.add_node("test.marker", no_settings()).unwrap();
-    let chart_owned = app.host.add_node("test.marker", no_settings()).unwrap();
+    let unowned = add_marker(&mut app);
+    let chart_owned = add_marker(&mut app);
     app.host
         .set_owner(Subject::Node(chart_owned), Some(GraphOwner::Chart(chart)))
         .unwrap();
-    let window_owned = app.host.add_node("test.marker", no_settings()).unwrap();
+    let window_owned = add_marker(&mut app);
     let owner = Some(GraphOwner::Window(WindowId(key.0)));
     app.host
         .set_owner(Subject::Node(window_owned), owner)
@@ -758,7 +759,10 @@ fn open_settings_refuses_unreachable_and_invalid_nodes() {
     let mut app = App::new("shell-refuse-settings", false);
     let (key, _) = app.chart_window();
     let walk_id = load_plugin(&mut app, "achart-test-plugin-random-walk");
-    let unowned = app.host.add_resolved(&walk_id, None).unwrap();
+    let unowned = app
+        .host
+        .add_resolved(&walk_id, None, YourDefaults::none())
+        .unwrap();
     assert_eq!(
         open_settings_err(
             &mut app,
@@ -1091,7 +1095,7 @@ fn host_is_panel_and_node_link_distinguish_live_panels_from_compute_nodes() {
     let mut app = App::new("shell-is-panel", false);
     load_plugin(&mut app, "achart-test-plugin-marker");
     let (key, _) = app.chart_window();
-    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let marker = add_marker(&mut app);
     assert!(!app.host.is_panel(marker), "compute node is not a panel");
     let owner = Some(GraphOwner::Window(WindowId(key.0)));
     app.host.set_owner(Subject::Node(marker), owner).unwrap();
@@ -1272,7 +1276,11 @@ fn open_settings_checks_empty_symbol_and_timeframe_variants() {
     let (_, c_blank_tf) = app.windows.open(&mut app.host, blank_tf).unwrap();
     let walk_tf = app
         .host
-        .add_resolved("test.random-walk", Some(GraphOwner::Chart(c_blank_tf)))
+        .add_resolved(
+            "test.random-walk",
+            Some(GraphOwner::Chart(c_blank_tf)),
+            YourDefaults::none(),
+        )
         .unwrap();
     for variant in [
         SettingsVariant::Timeframe,
@@ -1335,10 +1343,7 @@ fn open_settings_checks_panel_schema_and_non_open_window_owner() {
     load_plugin(&mut app, "achart-test-plugin-random-walk");
     let closed_win = WindowId(777);
     assert!(app.host.graph_mut().add_window(closed_win));
-    let hidden_node = app
-        .host
-        .add_resolved("test.random-walk", Some(GraphOwner::Window(closed_win)))
-        .unwrap();
+    let hidden_node = add_walk(&mut app, GraphOwner::Window(closed_win));
     assert_eq!(
         act(
             &mut app,
@@ -1359,7 +1364,7 @@ fn open_settings_checks_panel_schema_and_non_open_window_owner() {
 fn bus_fallback_menus_and_app_node_command_omit_chart_point() {
     let mut app = App::new("shell-bus-fallback", false);
     load_plugin(&mut app, "achart-test-plugin-marker");
-    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let marker = add_marker(&mut app);
     let (w1, c1) = app.chart_window();
     attach_price_series(&mut app, c1);
     app.draw(w1);
@@ -1754,7 +1759,7 @@ fn app_with_toggles() -> (App, NodeId) {
 
     let mut app = App::new("shell-toggle-state", true);
     load_plugin(&mut app, "achart-test-plugin-marker");
-    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let marker = add_marker(&mut app);
     let app_cmds = Commands {
         commands: vec![
             AppCommand::new("crosshair", "Crosshair").with_flags(CommandFlags::TOGGLE),
@@ -1884,4 +1889,18 @@ fn a_shell_with_no_installed_yet_gets_none_when_a_state_changes() {
         app.host.shell_installed_sent().is_none(),
         "a state change sends no first Installed"
     );
+}
+
+/// Adds an unowned node of the marker plugin, which has no settings schema.
+fn add_marker(app: &mut App) -> NodeId {
+    app.host
+        .add_node("test.marker", no_settings(), YourDefaults::none())
+        .unwrap()
+}
+
+/// Adds a node of the random walk owned by `owner`, with the settings its stack resolves to.
+fn add_walk(app: &mut App, owner: GraphOwner) -> NodeId {
+    app.host
+        .add_resolved("test.random-walk", Some(owner), YourDefaults::none())
+        .unwrap()
 }

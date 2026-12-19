@@ -284,24 +284,37 @@ impl Host {
     /// unconnected, and returns its id. Its description names the plugin and holds the
     /// settings at the plugin's settings version, so a workspace can save it. An edit of
     /// another layer keeps the values the node's stack doesn't give it: the edit writes them as
-    /// the node's own layer first (ADR 0062).
+    /// the node's own layer first (ADR 0062). If the plugin has a settings schema and this is
+    /// the workspace's first node of it, the workspace copies `your_defaults` in the same undo
+    /// step, so the nodes added after it and the edits that reach it resolve over the copy.
     ///
     /// # Errors
     ///
     /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded,
     /// [`DesktopError::Node`] if the settings don't fit the plugin's schema or its Init fails,
-    /// and [`DesktopError::Plugin`] if wasmtime can't start it.
-    pub fn add_node(&mut self, plugin: &str, settings: Vec<u8>) -> Result<NodeId, DesktopError> {
+    /// [`DesktopError::Settings`] if your defaults take more than
+    /// [`MAX_LAYER_BYTES`](achart_host::MAX_LAYER_BYTES), and [`DesktopError::Plugin`] if wasmtime
+    /// can't start it.
+    pub fn add_node(
+        &mut self,
+        plugin: &str,
+        settings: Vec<u8>,
+        your_defaults: YourDefaults<'_>,
+    ) -> Result<NodeId, DesktopError> {
+        let schema = self
+            .plugins
+            .get(plugin)
+            .and_then(|loaded| loaded.schema.as_ref());
         let description = NodeDescription {
             kind: plugin.to_owned(),
             settings,
-            settings_version: settings_version(
-                self.plugins
-                    .get(plugin)
-                    .and_then(|loaded| loaded.schema.as_ref()),
-            ),
+            settings_version: settings_version(schema),
         };
-        self.add_started(description, None)
+        let copy = match schema {
+            Some(_) => self.defaults_copy(plugin, your_defaults)?,
+            None => Vec::new(),
+        };
+        self.add_started(description, None, copy)
     }
 
     /// Passes on the responses and stream events the network received since the last step,
@@ -437,7 +450,9 @@ impl Host {
             return Err(DesktopError::NotAPanel(plugin.to_owned()));
         }
         if loaded.schema.is_some() {
-            return self.add_resolved(plugin, Some(Owner::Window(window)));
+            // A shell's call reaches the host without the preferences file, so a panel it
+            // opens takes no copy of your defaults (#633).
+            return self.add_resolved(plugin, Some(Owner::Window(window)), YourDefaults::none());
         }
         let settings = Settings::new()
             .encode()

@@ -60,6 +60,18 @@ pub struct YourDefaults<'a> {
     pub variants: &'a [(Variant, Settings)],
 }
 
+impl YourDefaults<'static> {
+    /// No defaults of yours, as an empty preferences file gives.
+    pub(crate) fn none() -> Self {
+        static NONE: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(Settings::new);
+        Self {
+            version: 1,
+            values: &NONE,
+            variants: &[],
+        }
+    }
+}
+
 /// What opening an entry made.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenedEntry {
@@ -323,7 +335,7 @@ impl Host {
     /// The layers of the copy of `your_defaults` the workspace takes for `plugin`, with their
     /// keys, if it has neither a copy nor a node of the plugin (ADR 0062). They keep the
     /// settings version the preferences file wrote them for, so the resolver migrates them.
-    pub(super) fn defaults_copy(
+    pub(in crate::host) fn defaults_copy(
         &self,
         plugin: &str,
         your_defaults: YourDefaults<'_>,

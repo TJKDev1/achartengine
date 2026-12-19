@@ -86,8 +86,12 @@ fn build_sma_chain(name: &str) -> SmaChain {
         .unwrap();
     let walk = add(&mut host, "achart-test-plugin-random-walk");
     load_pkg(&mut host, "achart-plugin-sma");
-    let sma1 = host.add_node(SMA, sma_settings(3)).unwrap();
-    let sma2 = host.add_node(SMA, sma_settings(5)).unwrap();
+    let sma1 = host
+        .add_node(SMA, sma_settings(3), YourDefaults::none())
+        .unwrap();
+    let sma2 = host
+        .add_node(SMA, sma_settings(5), YourDefaults::none())
+        .unwrap();
     host.graph_mut()
         .set_owner(sma1, Some(Owner::Chart(chart)))
         .unwrap();
@@ -160,7 +164,9 @@ fn unload_removes_multiple_nodes_in_one_step_clears_bus_and_keeps_store() {
     let folder = empty_folder("unload-basic");
     let mut host = host(&folder);
     let c1 = add(&mut host, "achart-test-plugin-counter");
-    let c2 = host.add_node(COUNTER, no_settings()).unwrap();
+    let c2 = host
+        .add_node(COUNTER, no_settings(), YourDefaults::none())
+        .unwrap();
     host.step(Timestamp(1)).unwrap();
     wake_and_step(&mut host, c1, 2);
     wake_and_step(&mut host, c1, 3);
@@ -280,7 +286,8 @@ fn unload_refuses_sole_provider_and_switches_when_fallback_exists() {
     assert!(host.node_link(greeter).is_some() && host.graph().revision() == rev_before);
 
     let backup_id = host.load_plugin(&greeter_backup_wasm(), &[]).unwrap();
-    host.add_node(&backup_id, no_settings()).unwrap();
+    host.add_node(&backup_id, no_settings(), YourDefaults::none())
+        .unwrap();
     let unloaded = host.unload_plugin(GREETER).unwrap();
     assert_eq!(unloaded.nodes, vec![greeter]);
     assert_eq!(
@@ -295,7 +302,8 @@ fn unload_refuses_sole_provider_and_switches_when_fallback_exists() {
         }]
     );
     let _prior = host.logs().take();
-    host.add_node(VISITOR, no_settings()).unwrap();
+    host.add_node(VISITOR, no_settings(), YourDefaults::none())
+        .unwrap();
     for now in 4..=6 {
         host.step(Timestamp(now)).unwrap();
     }
@@ -438,7 +446,8 @@ fn unload_with_zero_nodes_pushes_no_undo_step_and_uses_display_name() {
     let _repaired = host.graph_mut().end_repair();
 
     host.load_plugin(&named, &[Permission::Storage]).unwrap();
-    host.add_node(COUNTER, no_settings()).unwrap();
+    host.add_node(COUNTER, no_settings(), YourDefaults::none())
+        .unwrap();
     host.unload_plugin(COUNTER).unwrap();
     assert_eq!(host.graph().undo_label(), Some("Unload My Counter"));
 }

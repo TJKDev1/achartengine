@@ -398,7 +398,9 @@ impl Host {
     }
 
     /// Adds a node of `plugin` owned by `owner`, built from what its stack resolves to, and
-    /// returns its id. The add and the owner are one undo step.
+    /// returns its id. If it's the workspace's first node of the plugin, the workspace copies
+    /// `your_defaults` first and the node resolves over the copy (ADR 0062). The copy, the add
+    /// and the owner are one undo step.
     ///
     /// # Errors
     ///
@@ -409,16 +411,22 @@ impl Host {
         &mut self,
         plugin: &str,
         owner: Option<Owner>,
+        your_defaults: YourDefaults<'_>,
     ) -> Result<NodeId, DesktopError> {
         let schema = self.schema_of(plugin)?;
-        let stack = self.stack_of(plugin, owner, None, &Pending::default());
-        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
+        let copy = self.defaults_copy(plugin, your_defaults)?;
+        let mut pending = Pending::default();
+        for (key, layer) in &copy {
+            pending.layers.insert(key.clone(), Some(layer.clone()));
+        }
+        let stack = self.stack_of(plugin, owner, None, &pending);
+        let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
         let description = NodeDescription {
             kind: plugin.to_owned(),
             settings: encoded(&resolved.settings)?,
             settings_version: schema.version,
         };
-        self.add_started(description, owner)
+        self.add_started(description, owner, copy)
     }
 
     /// Adds `series` with the settings its stack resolves to in place of its own, and returns
@@ -625,13 +633,16 @@ impl Host {
         }
     }
 
-    /// Starts a node from `description` and adds it, owned by `owner`. It gets no own layer:
-    /// it reads the one its description gives until an edit reaches it and writes that layer,
-    /// so a workspace that never edits a layer has none to save.
+    /// Starts a node from `description` and adds it, owned by `owner`, after setting the
+    /// layers of `copy`, the workspace's copy of your defaults if the add takes it, in one undo
+    /// step. The node gets no own layer: it reads the one its description gives until an edit
+    /// reaches it and writes that layer, so a workspace that never edits a layer has none to
+    /// save.
     pub(super) fn add_started(
         &mut self,
         description: NodeDescription,
         owner: Option<Owner>,
+        copy: Vec<(Vec<u8>, SettingsLayer)>,
     ) -> Result<NodeId, DesktopError> {
         if let Some(owner) = owner
             && !self.has_owner(owner)
@@ -639,13 +650,22 @@ impl Host {
             return Err(StackError::Owner(OwnerError::NoSuchOwner(owner)).into());
         }
         let (node, linked) = self.start(&description)?;
-        let id = match owner {
-            Some(owner) => self
-                .graph
-                .add_owned(node, description, owner)
-                .map_err(StackError::Owner)?,
-            None => self.graph.add_node(node, description),
-        };
+        self.graph.begin_group();
+        // The copy's layers are the workspace's, under keys that aren't empty, and the owner is
+        // checked above, so the graph takes every edit.
+        let added = copy
+            .into_iter()
+            .try_for_each(|(key, layer)| self.graph.set_layer(key, layer))
+            .map_err(StackError::Layer)
+            .and_then(|()| match owner {
+                Some(owner) => self
+                    .graph
+                    .add_owned(node, description, owner)
+                    .map_err(StackError::Owner),
+                None => Ok(self.graph.add_node(node, description)),
+            });
+        self.graph.end_group();
+        let id = added?;
         keep_links(&mut self.links, vec![(id, linked)]);
         Ok(id)
     }
@@ -1381,7 +1401,7 @@ impl Host {
     ) -> Result<NodeId, DesktopError> {
         let version = description.settings_version;
         let kind = description.kind.clone();
-        let node = self.add_started(description, Some(owner))?;
+        let node = self.add_started(description, Some(owner), Vec::new())?;
         if let Some(values) = own_bytes {
             let layer = SettingsLayer {
                 scope: LayerScope::Node(node),
@@ -1420,6 +1440,15 @@ impl NodeFactory for Prebuilt {
 }
 
 /// Adds `part` to `key` as a netstring.
+/// The start of every key of the workspace's copy of your defaults for `plugin`: one key for
+/// the values for every symbol and timeframe, and one for each variant.
+fn defaults_prefix(plugin: &str) -> Vec<u8> {
+    let mut prefix = Vec::new();
+    push_part(&mut prefix, plugin);
+    push_part(&mut prefix, "defaults");
+    prefix
+}
+
 fn push_part(key: &mut Vec<u8>, part: &str) {
     key.extend_from_slice(part.len().to_string().as_bytes());
     key.push(b':');
@@ -1475,6 +1504,7 @@ fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
 }
 
 mod chart_add;
+mod copies;
 mod defaults;
 mod entry;
 mod reset;

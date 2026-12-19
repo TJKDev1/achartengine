@@ -13,6 +13,7 @@ use achart_host_wasmtime::{WasmtimeRuntime, build_plugin};
 
 use super::Host;
 use crate::DesktopError;
+use crate::YourDefaults;
 use crate::install::fixtures::COMMANDS;
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
@@ -48,7 +49,7 @@ pub(crate) fn add(host: &mut Host, package: &str) -> NodeId {
         .unwrap()
         .as_ref()
         .map_or_else(no_settings, defaults);
-    host.add_node(&id, settings).unwrap()
+    host.add_node(&id, settings, YourDefaults::none()).unwrap()
 }
 
 /// The settings of a plugin that takes none: an empty map.
@@ -120,7 +121,9 @@ fn a_plugin_without_its_storage_grant_cant_reach_its_store() {
     let mut host = host(&folder);
     let wasm = wasm("achart-test-plugin-counter");
     let id = host.load_plugin(&wasm, &[]).unwrap();
-    let error = host.add_node(&id, no_settings()).unwrap_err();
+    let error = host
+        .add_node(&id, no_settings(), YourDefaults::none())
+        .unwrap_err();
     assert!(
         matches!(&error, DesktopError::Node(error) if error.message.contains("denied")
             || error.message.contains("permission")),
@@ -142,7 +145,8 @@ fn a_step_wakes_nodes_with_results_and_delivers_the_bus() {
     );
     add(&mut host, "achart-test-plugin-greeter");
     assert_eq!(host.bus().unmet_needs(), [], "the greeter meets the need");
-    host.add_node(&visitor, no_settings()).unwrap();
+    host.add_node(&visitor, no_settings(), YourDefaults::none())
+        .unwrap();
     // The visitor's request reaches the greeter at the first delivery, the greeter answers in
     // the second step, and the visitor logs the answer in the third.
     for now in 0..3 {
@@ -166,7 +170,9 @@ fn a_walk_feeds_the_sma_plugin() {
     let sma_id = host.load_plugin(&wasm, &[]).unwrap();
     let schema = read_settings_schema(&wasm).unwrap().unwrap();
     let settings = schema.defaults().with("period", 3_i64).encode().unwrap();
-    let sma = host.add_node(&sma_id, settings).unwrap();
+    let sma = host
+        .add_node(&sma_id, settings, YourDefaults::none())
+        .unwrap();
     host.graph_mut()
         .connect(walk.output(0), sma.input(0))
         .unwrap();
@@ -206,7 +212,9 @@ fn plugins_are_loaded_once_and_nodes_need_a_loaded_plugin() {
         matches!(&error, DesktopError::AlreadyLoaded(id) if id == "test.random-walk"),
         "{error}"
     );
-    let error = host.add_node("test.none", Vec::new()).unwrap_err();
+    let error = host
+        .add_node("test.none", Vec::new(), YourDefaults::none())
+        .unwrap_err();
     assert!(
         matches!(&error, DesktopError::UnknownPlugin(id) if id == "test.none"),
         "{error}"
@@ -229,7 +237,9 @@ fn settings_that_dont_fit_the_schema_are_refused() {
     let id = host.load_plugin(&wasm, &[]).unwrap();
     let schema = read_settings_schema(&wasm).unwrap().unwrap();
     let settings = schema.defaults().with("period", 0_i64).encode().unwrap();
-    let error = host.add_node(&id, settings).unwrap_err();
+    let error = host
+        .add_node(&id, settings, YourDefaults::none())
+        .unwrap_err();
     assert!(
         matches!(&error, DesktopError::Node(error) if error.message.contains("period")),
         "{error}"
@@ -415,7 +425,9 @@ fn a_plugin_at_settings_version_3_builds_only_descriptions_at_3() {
     let schema = host.plugins.get_mut(&id).unwrap().schema.as_mut().unwrap();
     schema.version = 3;
     let settings = defaults(schema);
-    let walk = host.add_node(&id, settings.clone()).unwrap();
+    let walk = host
+        .add_node(&id, settings.clone(), YourDefaults::none())
+        .unwrap();
     let (_, description) = host
         .graph()
         .descriptions()

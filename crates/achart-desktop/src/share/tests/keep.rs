@@ -12,6 +12,7 @@ use achart_workspace::share::{DefaultsVariant, ShareBody, ShareFile, StudyInput}
 use super::super::keep::{kept_file, left_empty, line_needs_of};
 use super::super::preview::to_host_variant;
 use super::{add_btc_chart, cleanup, parse_share, write_file};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::share::{
@@ -73,7 +74,7 @@ fn defaults_import_applies_kept_layers_leaves_unticked_alone_and_undoes() {
     let sma_id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
     let chart = add_btc_chart(&mut host);
     let sma = host
-        .add_resolved(&sma_id, Some(Owner::Chart(chart)))
+        .add_resolved(&sma_id, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
     let file = defaults_file();
     let target = ImportTarget::WorkspaceDefaults;
@@ -141,7 +142,7 @@ fn study_node_kept_without_the_node_it_reads_is_refused_before_any_change() {
     host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
     let chart = add_btc_chart(&mut host);
     let walk = host
-        .add_resolved(&walk_id, Some(Owner::Chart(chart)))
+        .add_resolved(&walk_id, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
     let nodes_before = host.graph().descriptions().count();
     let label_before = host.graph().undo_label().map(str::to_owned);
@@ -499,7 +500,7 @@ fn setup_import_applies_kept_lines_per_file_and_skips_files_left_empty() {
     let sma_id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
     let chart = add_btc_chart(&mut host);
     let sma = host
-        .add_resolved(&sma_id, Some(Owner::Chart(chart)))
+        .add_resolved(&sma_id, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
     let setup_dir = dir.join("setup");
     write_starter_setup(&setup_dir);

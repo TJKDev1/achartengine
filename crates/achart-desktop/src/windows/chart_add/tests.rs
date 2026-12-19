@@ -71,7 +71,7 @@ impl App {
             chart: self.chart,
             pane,
             series: LINE,
-            your_defaults: no_defaults(),
+            your_defaults: YourDefaults::none(),
         };
         self.windows.add_to_chart(&mut self.host, &add)
     }
@@ -124,16 +124,6 @@ impl App {
             .map(|(id, _)| id)
             .skip(1)
             .collect()
-    }
-}
-
-/// No defaults of yours: an empty preferences file.
-fn no_defaults() -> YourDefaults<'static> {
-    static NONE: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(Settings::new);
-    YourDefaults {
-        version: 1,
-        values: &NONE,
-        variants: &[],
     }
 }
 
@@ -259,7 +249,7 @@ fn an_add_is_refused_without_a_series_kind_a_chart_or_a_fitting_output() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: "missing",
-        your_defaults: no_defaults(),
+        your_defaults: YourDefaults::none(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(
@@ -354,7 +344,7 @@ fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
         chart: app.chart,
         pane: PaneChoice::New,
         series: LINE,
-        your_defaults: no_defaults(),
+        your_defaults: YourDefaults::none(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(
@@ -402,7 +392,7 @@ fn a_plugin_that_isnt_compute_is_refused() {
         chart: app.chart,
         pane: PaneChoice::Price,
         series: LINE,
-        your_defaults: no_defaults(),
+        your_defaults: YourDefaults::none(),
     };
     let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
     assert!(

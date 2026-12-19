@@ -5,6 +5,7 @@ use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{ChartId, ChartState, NodeId, Owner, Series, SeriesId, Walked, WindowId};
 
 use super::{ChartReset, target_in};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{DefaultsError, LayerTarget, TargetScope, Variant};
 use crate::tests::empty_folder;
@@ -40,7 +41,9 @@ fn setup(name: &str) -> Charts {
                 window: WindowId(1),
             })
             .unwrap();
-        let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+        let node = host
+            .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+            .unwrap();
         (chart, node)
     };
     let (reset, node) = chart("BTCUSDT", "1h");

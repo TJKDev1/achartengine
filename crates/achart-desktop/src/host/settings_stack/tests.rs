@@ -7,6 +7,7 @@ use achart_core::{
 use achart_host::{LayerValues, MAX_LAYER_BYTES, Source, View, read_manifest};
 
 use super::{LayerTarget, StackError, Subject, TargetScope, Variant};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::tests::empty_folder;
 use crate::{DesktopError, Host};
@@ -185,7 +186,9 @@ fn a_key_holds_each_part_as_a_netstring() {
 #[test]
 fn a_stack_follows_the_owner() {
     let (mut host, chart) = charted("stack-owner");
-    let on_chart = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let on_chart = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let variants = || {
         vec![
             Variant::All,
@@ -222,9 +225,9 @@ fn a_stack_follows_the_owner() {
 fn a_node_outside_a_chart_has_no_variants() {
     let (mut host, _chart) = charted("stack-unowned");
     let in_window = host
-        .add_resolved(SMA, Some(Owner::Window(WindowId(2))))
+        .add_resolved(SMA, Some(Owner::Window(WindowId(2))), YourDefaults::none())
         .unwrap();
-    let alone = host.add_resolved(SMA, None).unwrap();
+    let alone = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
     let all = |scopes: &[TargetScope]| -> Vec<LayerTarget> {
         scopes
             .iter()
@@ -260,7 +263,9 @@ fn a_node_outside_a_chart_has_no_variants() {
 #[test]
 fn a_scope_beats_a_variant_of_a_broader_scope() {
     let (mut host, chart) = charted("stack-order");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let btc = Variant::Symbol("BTCUSDT".into());
     for (scope, variant, value) in [
         (TargetScope::Defaults, Variant::All, 10),
@@ -293,8 +298,12 @@ fn a_layer_edit_replaces_only_the_nodes_whose_settings_change() {
             window: WindowId(1),
         })
         .unwrap();
-    let first = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
-    let second = host.add_resolved(SMA, Some(Owner::Chart(other))).unwrap();
+    let first = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
+    let second = host
+        .add_resolved(SMA, Some(Owner::Chart(other)), YourDefaults::none())
+        .unwrap();
     let _added = replaced(&mut host, 0);
     let chart_layer = target(TargetScope::Chart(chart), Variant::All);
     host.set_settings_layer(&chart_layer, &period(9)).unwrap();
@@ -338,7 +347,9 @@ fn a_layer_edit_replaces_only_the_nodes_whose_settings_change() {
 #[test]
 fn a_symbol_or_timeframe_switch_resolves_the_charts_nodes_again() {
     let (mut host, chart) = charted("stack-switch");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let series = chart_series(&mut host, Some(Owner::Chart(chart)));
     let eth = target(TargetScope::Workspace, Variant::Symbol("ETHUSDT".into()));
     host.set_settings_layer(&eth, &period(7)).unwrap();
@@ -385,10 +396,12 @@ fn a_symbol_or_timeframe_switch_resolves_the_charts_nodes_again() {
 #[test]
 fn moving_a_chart_or_a_panel_takes_the_other_windows_layers() {
     let (mut host, chart) = charted("stack-move");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let series = chart_series(&mut host, Some(Owner::Chart(chart)));
     let panel = host
-        .add_resolved(SMA, Some(Owner::Window(WindowId(1))))
+        .add_resolved(SMA, Some(Owner::Window(WindowId(1))), YourDefaults::none())
         .unwrap();
     let second = target(TargetScope::Window(WindowId(2)), Variant::All);
     host.set_settings_layer(&second, &period(11)).unwrap();
@@ -432,7 +445,9 @@ fn an_edit_is_refused_if_a_node_doesnt_build() {
     let alert = wasm("achart-plugin-alert");
     let manifest = read_manifest(&alert).unwrap();
     host.load_plugin(&alert, &manifest.permissions).unwrap();
-    let node = host.add_resolved(ALERT, None).unwrap();
+    let node = host
+        .add_resolved(ALERT, None, YourDefaults::none())
+        .unwrap();
     let before = host.graph().description(node).unwrap().clone();
     let workspace = LayerTarget {
         plugin: ALERT.into(),
@@ -458,7 +473,9 @@ fn an_edit_is_refused_if_a_node_doesnt_build() {
 #[test]
 fn a_layer_edit_checks_its_target() {
     let (mut host, chart) = charted("stack-checks");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let unknown = LayerTarget {
         plugin: "test.none".into(),
         scope: TargetScope::Workspace,
@@ -541,7 +558,7 @@ fn a_layer_of_another_plugins_node_is_refused() {
     let alert = wasm("achart-plugin-alert");
     let manifest = read_manifest(&alert).unwrap();
     host.load_plugin(&alert, &manifest.permissions).unwrap();
-    let node = host.add_resolved(SMA, None).unwrap();
+    let node = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
     let wrong = LayerTarget {
         plugin: ALERT.into(),
         scope: TargetScope::Node(node),
@@ -670,7 +687,9 @@ fn a_series_stack_follows_the_graphs_chain() {
 #[test]
 fn a_form_edits_one_layer_of_the_stack() {
     let (mut host, chart) = charted("stack-form");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let chart_layer = target(TargetScope::Chart(chart), Variant::All);
     host.set_settings_layer(&chart_layer, &period(9)).unwrap();
     host.set_settings_layer(&target(TargetScope::Node(node), Variant::All), &period(12))
@@ -701,9 +720,11 @@ fn a_form_edits_one_layer_of_the_stack() {
 #[test]
 fn closing_a_chart_takes_its_layers_and_nodes_and_leaves_the_rest() {
     let (mut host, chart) = charted("stack-close");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let panel = host
-        .add_resolved(SMA, Some(Owner::Window(WindowId(1))))
+        .add_resolved(SMA, Some(Owner::Window(WindowId(1))), YourDefaults::none())
         .unwrap();
     let chart_layer = target(TargetScope::Chart(chart), Variant::All);
     host.set_settings_layer(&chart_layer, &period(9)).unwrap();
@@ -751,7 +772,9 @@ fn moving_a_windows_last_chart_closes_it_in_the_group() {
 #[test]
 fn a_node_added_with_its_settings_keeps_them_through_an_edit() {
     let (mut host, _chart) = charted("stack-keeps");
-    let node = host.add_node(SMA, full(21).encode().unwrap()).unwrap();
+    let node = host
+        .add_node(SMA, full(21).encode().unwrap(), YourDefaults::none())
+        .unwrap();
     let own = target(TargetScope::Node(node), Variant::All);
     assert_eq!(
         host.graph().layers().count(),
@@ -819,7 +842,9 @@ fn a_node_without_an_own_layer_keeps_its_description_through_an_edit() {
 #[test]
 fn a_replace_keeps_the_nodes_own_layer_up_to_date() {
     let (mut host, chart) = charted("stack-replace-own");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let own = target(TargetScope::Node(node), Variant::All);
     assert_eq!(
         host.graph().layer(&own.key()),
@@ -874,7 +899,7 @@ fn an_edit_of_something_missing_makes_no_edit() {
         Err(StackError::Replace(ReplaceError::NoSuchNode { node })) if node == gone
     ));
     for owner in [Owner::Chart(ChartId(99)), Owner::Window(WindowId(9))] {
-        let refused = host.add_resolved(SMA, Some(owner));
+        let refused = host.add_resolved(SMA, Some(owner), YourDefaults::none());
         assert!(
             matches!(
                 refused,
@@ -900,7 +925,9 @@ fn an_edit_of_something_missing_makes_no_edit() {
 #[test]
 fn a_value_of_a_layer_is_set_or_reset() {
     let (mut host, chart) = charted("stack-value");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let chart_layer = target(TargetScope::Chart(chart), Variant::All);
     assert_eq!(host.settings_layer(&chart_layer).unwrap(), None);
     host.set_layer_value(&chart_layer, "period", Some(Setting::Int(8)))
@@ -975,8 +1002,12 @@ fn an_edit_replaces_no_node_if_one_doesnt_build() {
     let alert = wasm("achart-plugin-alert");
     let manifest = read_manifest(&alert).unwrap();
     host.load_plugin(&alert, &manifest.permissions).unwrap();
-    let first = host.add_resolved(ALERT, None).unwrap();
-    let second = host.add_resolved(ALERT, None).unwrap();
+    let first = host
+        .add_resolved(ALERT, None, YourDefaults::none())
+        .unwrap();
+    let second = host
+        .add_resolved(ALERT, None, YourDefaults::none())
+        .unwrap();
     let alert_target = |scope| LayerTarget {
         plugin: ALERT.into(),
         scope,
@@ -1161,7 +1192,7 @@ fn an_edit_reaches_only_the_nodes_its_scope_covers() {
                 settings: full(21).encode().unwrap(),
                 settings_version: 1,
             };
-            let node = host.add_started(description, owner).unwrap();
+            let node = host.add_started(description, owner, Vec::new()).unwrap();
             target(TargetScope::Node(node), Variant::All)
         };
         // 0 in the chart in window 1, 1 in window 1, 2 in window 2, 3 in the chart in window
@@ -1218,7 +1249,9 @@ fn a_series_moved_to_an_owner_without_layers_keeps_its_settings() {
 #[test]
 fn a_seed_keeps_out_what_the_subjects_own_variants_give() {
     let (mut host, chart) = charted("stack-own-variant");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let series = chart_series(&mut host, Some(Owner::Chart(chart)));
     let hourly = Variant::Timeframe("1h".into());
     for scope in [TargetScope::Node(node), TargetScope::Series(series)] {
@@ -1247,7 +1280,9 @@ fn a_seed_keeps_out_what_the_subjects_own_variants_give() {
 #[test]
 fn a_replace_an_own_variant_overrides_is_refused() {
     let (mut host, chart) = charted("stack-replace-overridden");
-    let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    let node = host
+        .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let all = target(TargetScope::Node(node), Variant::All);
     let hourly = target(TargetScope::Node(node), Variant::Timeframe("1h".into()));
     host.set_settings_layer(&hourly, &period(50)).unwrap();
@@ -1280,7 +1315,7 @@ fn a_replace_an_own_variant_overrides_is_refused() {
 #[test]
 fn a_replace_keeps_an_own_layer_the_host_cant_read() {
     let (mut host, _chart) = charted("stack-replace-unwritable");
-    let node = host.add_resolved(SMA, None).unwrap();
+    let node = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
     let own = target(TargetScope::Node(node), Variant::All);
     let newer = SettingsLayer {
         scope: LayerScope::Node(node),

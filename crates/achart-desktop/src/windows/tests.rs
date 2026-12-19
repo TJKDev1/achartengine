@@ -13,6 +13,7 @@ use achart_view::{Chart, ChartId, ChartLayoutError, Direction, LinkGroup, PaneLa
 use winit::dpi::LogicalSize;
 
 use super::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
+use crate::YourDefaults;
 use crate::host::tests::cached_host;
 use crate::storage::FileStorage;
 use crate::tests::{deliver_all, empty_folder};
@@ -1601,7 +1602,7 @@ fn a_linked_chart_s_symbol_resolves_its_nodes_in_the_switch_s_group() {
     let (in_a, in_b) = (app.first(a), app.first(b));
     let node = app
         .host
-        .add_resolved("achart.sma", Some(Owner::Chart(in_b)))
+        .add_resolved("achart.sma", Some(Owner::Chart(in_b)), YourDefaults::none())
         .unwrap();
     let eth = LayerTarget {
         plugin: "achart.sma".into(),
