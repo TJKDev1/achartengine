@@ -250,7 +250,8 @@ fn a_copy_holding_only_a_variant_still_replaces_the_file() {
 fn the_files_variants_apply_while_the_workspace_has_no_copy() {
     let (mut host, chart) = charted("without-node-file-variants");
     // A node of the plugin without a copy, as one added before the workspace took copies.
-    host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+    host.add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
     let file = period(30);
     let variants = [(btc(), period(40))];
     let defaults = defaults();

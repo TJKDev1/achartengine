@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -293,6 +293,19 @@ preset in the app's settings screen updates the open workspace's copy as one edi
 replaces it causes. When a workspace opens and a copy differs from the file it came from, the
 host keeps the copy and lists the difference, and the app can offer to update it, which is an
 edit like any other.
+
+(Amended by #329.) The desktop host takes the copy of your defaults on every path that adds a
+node: opening a catalog's entry, adding to a chart, `Host::add_resolved` and `Host::add_node`,
+which take a `YourDefaults` from the app. The copy's layers and the add are one undo step, and
+a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node of
+the plugin or a layer of the copy, even only a variant's, takes no other. A panel a shell opens
+doesn't take one yet, since the shell's call doesn't carry the preferences (#633).
+`Host::outdated_defaults_copies` lists the loaded plugins whose copy reads differently from the
+preferences file at the plugin's settings version: a value, or a variant, that one holds and the
+other doesn't. It leaves out a plugin with no node and no copy, and one whose section in the file
+is for a newer settings version. `Host::update_defaults_copy` makes the copy the file's, dropping
+the variants the file doesn't hold, in one undo group with the node replacements and series
+updates it causes.
 
 An edit of your defaults changes a file outside the workspace, which the graph's history can't
 take back, so the step carries the file's change as an app edit of the desktop host's own. Its

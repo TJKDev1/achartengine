@@ -6,6 +6,7 @@ use achart_core::{ChartState, HostEdit, NodeId, Owner, Series, UndoError, Walked
 use achart_host::LayerValues;
 
 use super::{DefaultsError, PreferencesUndoError, decode, encode, is_preferences, record};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::settings::FieldChange;
@@ -30,7 +31,10 @@ fn setup(name: &str, node: bool) -> (Host, PathBuf, Option<NodeId>) {
             window: WindowId(1),
         })
         .unwrap();
-    let node = node.then(|| host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap());
+    let node = node.then(|| {
+        host.add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+            .unwrap()
+    });
     // Start with an empty history, so a test can tell whether an edit left a step.
     host.graph_mut().set_undo_limit(0);
     host.graph_mut().set_undo_limit(100);

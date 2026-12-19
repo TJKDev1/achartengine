@@ -116,7 +116,7 @@ fn undo(host: &mut Host) -> Vec<Vec<u8>> {
 fn an_entry_of_the_sources_plugin_sets_its_own_layer_and_the_charts() {
     let (mut host, chart_id, linked) = charted("entry-in-place");
     let node = host
-        .add_resolved(CATALOG, Some(Owner::Chart(chart_id)))
+        .add_resolved(CATALOG, Some(Owner::Chart(chart_id)), YourDefaults::none())
         .unwrap();
     let eth = entry("SYM042");
     let opened = host
@@ -248,13 +248,15 @@ struct Wired {
 /// series bound to it.
 fn wired(host: &mut Host, chart_id: ChartId) -> Wired {
     let owner = Some(Owner::Chart(chart_id));
-    let walk = host.add_resolved(WALK, owner).unwrap();
-    let close = host.add_resolved(SMA, owner).unwrap();
+    let walk = host
+        .add_resolved(WALK, owner, YourDefaults::none())
+        .unwrap();
+    let close = host.add_resolved(SMA, owner, YourDefaults::none()).unwrap();
     let schema = read_settings_schema(&wasm("achart-plugin-sma"))
         .unwrap()
         .unwrap();
     let opens = schema.defaults().with("column", "open").encode().unwrap();
-    let open_sma = host.add_node(SMA, opens).unwrap();
+    let open_sma = host.add_node(SMA, opens, YourDefaults::none()).unwrap();
     let graph = host.graph_mut();
     graph.connect(walk.output(0), close.input(0)).unwrap();
     graph.connect(walk.output(0), open_sma.input(0)).unwrap();
@@ -361,7 +363,7 @@ fn an_entry_that_doesnt_fit_the_schema_opens_nothing() {
 fn an_entry_that_the_sources_own_variant_overrides_is_refused() {
     let (mut host, chart_id, _) = charted("entry-overridden");
     let node = host
-        .add_resolved(CATALOG, Some(Owner::Chart(chart_id)))
+        .add_resolved(CATALOG, Some(Owner::Chart(chart_id)), YourDefaults::none())
         .unwrap();
     let variant = LayerTarget {
         variant: Variant::Symbol("SYM042".into()),
@@ -385,7 +387,7 @@ fn an_entry_that_the_sources_own_variant_overrides_is_refused() {
 #[test]
 fn a_source_that_isnt_in_the_graph_is_refused() {
     let (mut host, chart_id, _) = charted("entry-missing");
-    let node = host.add_resolved(WALK, None).unwrap();
+    let node = host.add_resolved(WALK, None, YourDefaults::none()).unwrap();
     assert!(host.graph_mut().remove(node));
     let eth = entry("SYM001");
     let refused = host
@@ -437,8 +439,10 @@ fn an_output_of_the_same_kind_has_the_same_key_and_tags() {
 fn a_feedback_wire_moves_as_a_feedback_wire() {
     let (mut host, chart_id, _) = charted("entry-feedback");
     let owner = Some(Owner::Chart(chart_id));
-    let walk = host.add_resolved(WALK, owner).unwrap();
-    let sma = host.add_resolved(SMA, owner).unwrap();
+    let walk = host
+        .add_resolved(WALK, owner, YourDefaults::none())
+        .unwrap();
+    let sma = host.add_resolved(SMA, owner, YourDefaults::none()).unwrap();
     host.graph_mut()
         .connect_feedback(walk.output(0), sma.input(0))
         .unwrap();
@@ -461,7 +465,7 @@ fn a_series_with_no_output_of_its_kind_stays_on_the_removed_port() {
         wires: Vec::new(),
         series: vec![series],
     };
-    let other = host.add_resolved(WALK, None).unwrap();
+    let other = host.add_resolved(WALK, None, YourDefaults::none()).unwrap();
     moves.rebind(host.graph_mut(), other).unwrap();
     assert_eq!(
         host.graph().series(series).unwrap().inputs,
@@ -490,9 +494,11 @@ fn an_entry_needs_a_plugin_with_a_catalog() {
 fn an_entry_replaces_only_a_source_the_chart_owns() {
     let (mut host, chart_id, other) = charted("entry-not-source");
     let owner = Some(Owner::Chart(chart_id));
-    let sma = host.add_resolved(SMA, owner).unwrap();
-    let elsewhere = host.add_resolved(WALK, Some(Owner::Chart(other))).unwrap();
-    let unowned = host.add_resolved(WALK, None).unwrap();
+    let sma = host.add_resolved(SMA, owner, YourDefaults::none()).unwrap();
+    let elsewhere = host
+        .add_resolved(WALK, Some(Owner::Chart(other)), YourDefaults::none())
+        .unwrap();
+    let unowned = host.add_resolved(WALK, None, YourDefaults::none()).unwrap();
     let revision = host.graph().revision();
     let eth = entry("SYM001");
     let refused = host
@@ -625,7 +631,7 @@ fn the_copy_of_your_defaults_keeps_the_version_they_were_written_for() {
 #[test]
 fn entry_errors_read_as_sentences() {
     let (mut host, chart_id, _) = charted("entry-errors");
-    let node = host.add_resolved(WALK, None).unwrap();
+    let node = host.add_resolved(WALK, None, YourDefaults::none()).unwrap();
     let invalid = InvalidEntry {
         invalid: vec![InvalidValue {
             name: "region".into(),
@@ -688,8 +694,10 @@ fn entry_errors_read_as_sentences() {
 fn an_entry_of_another_plugin_resolves_the_charts_other_nodes_again() {
     let (mut host, chart_id, _) = charted("entry-replace-resolves");
     let owner = Some(Owner::Chart(chart_id));
-    let walk = host.add_resolved(WALK, owner).unwrap();
-    let sma = host.add_resolved(SMA, owner).unwrap();
+    let walk = host
+        .add_resolved(WALK, owner, YourDefaults::none())
+        .unwrap();
+    let sma = host.add_resolved(SMA, owner, YourDefaults::none()).unwrap();
     let for_symbol = LayerTarget {
         plugin: SMA.into(),
         scope: TargetScope::Chart(chart_id),

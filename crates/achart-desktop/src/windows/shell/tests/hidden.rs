@@ -12,6 +12,7 @@ use achart_host::read_manifest;
 use winit::dpi::LogicalSize;
 
 use super::{App, key_press, moved, press, rect, release, secondary, texts};
+use crate::YourDefaults;
 use crate::host::Estimate;
 use crate::host::tests::{no_settings, wasm};
 use crate::windows::Placement;
@@ -677,7 +678,10 @@ fn hidden_marks_skip_non_panel_window_nodes_and_active_drags() {
         .load_plugin(&marker_wasm, &manifest.permissions)
         .unwrap();
     let (key, _, _) = app.two_charts();
-    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let marker = app
+        .host
+        .add_node("test.marker", no_settings(), YourDefaults::none())
+        .unwrap();
     app.host
         .set_owner(
             Subject::Node(marker),

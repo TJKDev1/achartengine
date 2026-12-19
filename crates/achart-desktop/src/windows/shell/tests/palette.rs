@@ -9,6 +9,7 @@ use achart_host::{Commands, InvokeError, read_manifest};
 use achart_palette::{History, NoIntents, QueryContext};
 
 use super::{App, SHELL};
+use crate::YourDefaults;
 use crate::host::tests::{no_settings, wasm};
 use crate::keymap::{KeyOverrides, Keymap, Platform, PrimaryModifier, chord_from_text};
 use crate::trust::tests::Halves;
@@ -138,7 +139,10 @@ fn command_rows_carry_each_toggles_state() {
     let manifest = read_manifest(&bytes).unwrap();
     app.host.load_plugin(&bytes, &manifest.permissions).unwrap();
     // The marker reports its toggle on when its node is built.
-    let _marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let _marker = app
+        .host
+        .add_node("test.marker", no_settings(), YourDefaults::none())
+        .unwrap();
     let commands = Commands {
         commands: vec![
             AbiCommand::new("crosshair", "Crosshair").with_flags(CommandFlags::TOGGLE),
