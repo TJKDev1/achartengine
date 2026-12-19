@@ -186,3 +186,19 @@ fn waits_round_up_to_whole_milliseconds_and_never_forever() {
     );
     assert_eq!(millis(None), INFINITE, "no limit");
 }
+
+#[test]
+fn a_pipe_the_server_closed_is_a_closed_connection_not_a_failed_check() {
+    for code in [ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE] {
+        let error = io::Error::from_raw_os_error(i32::try_from(code).unwrap());
+        assert!(
+            matches!(server_process_error(error), ClientError::Closed),
+            "error {code}"
+        );
+    }
+    let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert!(
+        matches!(server_process_error(denied), ClientError::PeerCheck(_)),
+        "another failure is a failed check"
+    );
+}

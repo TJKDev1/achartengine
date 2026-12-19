@@ -11,8 +11,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, HANDLE, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED,
+    ERROR_PIPE_NOT_CONNECTED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Security::{
     GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
@@ -221,7 +221,7 @@ fn has_win32_code(error: &io::Error, code: u32) -> bool {
 /// Checks the pipe's server is the process `channel.json` names, then returns that process's
 /// user.
 pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User, ClientError> {
-    let pid = server_process_id(stream.as_raw_handle()).map_err(ClientError::PeerCheck)?;
+    let pid = server_process_id(stream.as_raw_handle()).map_err(server_process_error)?;
     if pid != discovery.pid {
         return Err(ClientError::WrongProcess {
             expected: discovery.pid,
@@ -229,6 +229,20 @@ pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User
         });
     }
     process_user(pid).map_err(ClientError::PeerCheck)
+}
+
+/// A pipe the server has already closed, such as a host refusing a connection over its limit,
+/// is the app closing the connection, as a Unix client sees it when its read ends. Any other
+/// failure to read the server's process is a failed check.
+fn server_process_error(error: io::Error) -> ClientError {
+    let closed = [ERROR_PIPE_NOT_CONNECTED, ERROR_NO_DATA, ERROR_BROKEN_PIPE]
+        .into_iter()
+        .any(|code| has_win32_code(&error, code));
+    if closed {
+        ClientError::Closed
+    } else {
+        ClientError::PeerCheck(error)
+    }
 }
 
 /// The user this process runs as.
