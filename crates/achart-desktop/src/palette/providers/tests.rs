@@ -15,7 +15,7 @@ use achart_abi::palette::Problem;
 
 use super::{
     MAX_CACHED_ANSWERS, PALETTE_PROVIDERS, PaletteProviders, ProvidersContext,
-    SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS,
+    SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, licence_of, search_status,
 };
 use crate::host::tests::{cached_host, wasm};
 use crate::storage::FileStorage;
@@ -252,6 +252,14 @@ fn search_as_you_type_sends_once_the_query_settles_and_its_marker_turns_it_off()
     );
     fixture.tick(&mut palette, SEARCH_DEBOUNCE_NANOS);
     assert!(matches!(fixture.status(), ProviderStatus::Ready(_)));
+    fixture
+        .providers
+        .set_search_as_you_type(&mut fixture.preferences, PALETTE, true)
+        .unwrap();
+    assert!(
+        matches!(fixture.status(), ProviderStatus::Ready(_)),
+        "turning it on again keeps the rows"
+    );
 
     let off = PaletteEffect::DisableSearchAsYouType {
         plugin: PALETTE.into(),
@@ -263,6 +271,11 @@ fn search_as_you_type_sends_once_the_query_settles_and_its_marker_turns_it_off()
         "turned off and saved"
     );
     assert!(fixture.rows("jump").sent_to.is_empty(), "the marker goes");
+    assert_eq!(
+        fixture.status(),
+        ProviderStatus::Idle,
+        "and the rows it sent for go"
+    );
     fixture.type_query("reset", 2_000);
     fixture.tick(&mut palette, 2_000 + SEARCH_DEBOUNCE_NANOS);
     assert_eq!(
@@ -545,4 +558,127 @@ fn an_ask_answer_that_only_a_late_tick_takes_is_dropped() {
     fixture.tick(&mut palette, ASK_BUDGET_NANOS + 1);
     let (loading, answer, problem) = ask_card(&palette);
     assert!(!loading && answer.is_none() && problem.is_some());
+}
+
+#[test]
+fn each_tick_reports_what_changed() {
+    let folder = empty_folder("providers-tick");
+    let mut fixture = Fixture::new(&folder);
+    fixture.open("local");
+    fixture
+        .providers
+        .set_search_as_you_type(&mut fixture.preferences, PALETTE, true)
+        .unwrap();
+    let mut palette = Palette::new();
+    let tick = |fixture: &mut Fixture, palette: &mut Palette, now: i64| {
+        fixture
+            .providers
+            .tick(&mut fixture.host, palette, &no_plans(), Timestamp(now))
+    };
+
+    // Only the debounced send changes a status: the bus is full, so the provider shows it
+    // as busy and nothing waits for an answer.
+    fixture.type_query("jump", 0);
+    let mut held = Vec::new();
+    while let Ok(reply) = fixture.host.bus().call_palette(
+        PALETTE,
+        achart_host::palette::SEARCH_SERVICE,
+        Vec::new(),
+        achart_core::Licence::default(),
+    ) {
+        held.push(reply);
+    }
+    let sent = tick(&mut fixture, &mut palette, SEARCH_DEBOUNCE_NANOS);
+    assert!(sent.refresh && !sent.redraw, "the send alone, got {sent:?}");
+    assert!(matches!(fixture.status(), ProviderStatus::Problem { .. }));
+    drop(held);
+    let _drained = fixture
+        .host
+        .step_palette_providers(Timestamp(SEARCH_DEBOUNCE_NANOS + 1));
+
+    // Only an answer arriving changes a status.
+    let once = PaletteEffect::Activate(PaletteAction::SearchProviderOnce {
+        plugin: PALETTE.into(),
+        query: "jump".into(),
+        scope: None,
+    });
+    assert!(fixture.apply(&once, None, SEARCH_DEBOUNCE_NANOS + 2));
+    let answered = tick(&mut fixture, &mut palette, SEARCH_DEBOUNCE_NANOS + 3);
+    assert!(
+        answered.refresh && !answered.redraw,
+        "the answer alone, got {answered:?}"
+    );
+
+    // Only an Ask answer changes the card.
+    let (mut asking, submit) = asked(&fixture, "why");
+    assert!(fixture.apply(&submit, None, SEARCH_DEBOUNCE_NANOS + 4));
+    let card = tick(&mut fixture, &mut asking, SEARCH_DEBOUNCE_NANOS + 5);
+    assert!(
+        card.redraw && !card.refresh,
+        "the Ask answer alone, got {card:?}"
+    );
+}
+
+#[test]
+fn a_question_carries_the_licence_of_the_rows_it_holds() {
+    use achart_abi::palette::{AskRequest, ChartContext};
+    use achart_core::{Column, ColumnMeta, ColumnValues, Dataset, Licence, LicenceRule};
+
+    let licence = Licence {
+        export: LicenceRule::Allowed,
+        redistribute: LicenceRule::Forbidden,
+    };
+    let column = Column::new("close", ColumnValues::F64(vec![1.0])).with_meta(ColumnMeta {
+        licence,
+        ..ColumnMeta::default()
+    });
+    let rows = Dataset::new(vec![column], None).unwrap();
+    let request = |rows: Option<Dataset>| AskRequest {
+        question: "why".into(),
+        context: Some(ChartContext {
+            symbol: "BTCUSD".into(),
+            timeframe: "1h".into(),
+            visible: None,
+            nodes: Vec::new(),
+            rows,
+        }),
+        thread: 1,
+    };
+    assert_eq!(licence_of(&request(Some(rows))), licence);
+    assert_eq!(
+        licence_of(&request(None)),
+        Licence::default(),
+        "no rows, no restriction"
+    );
+}
+
+#[test]
+fn an_answer_with_more_rows_than_asked_for_is_a_failure() {
+    use achart_abi::palette::{Row, RowAction, SearchAnswer, SearchRequest};
+
+    let row = |id: &str| Row {
+        id: id.into(),
+        title: "BTC".into(),
+        hint: String::new(),
+        action: RowAction::Symbol("BTCUSD".into()),
+    };
+    let answer = SearchAnswer::Rows(vec![row("a"), row("b")])
+        .encode()
+        .unwrap();
+    let request = |limit| SearchRequest {
+        query: "btc".into(),
+        scope: None,
+        limit,
+    };
+    assert!(matches!(
+        search_status(&answer, &request(2)),
+        ProviderStatus::Ready(rows) if rows.len() == 2
+    ));
+    assert!(matches!(
+        search_status(&answer, &request(1)),
+        ProviderStatus::Problem {
+            problem: Problem::Failed,
+            ..
+        }
+    ));
 }

@@ -1,10 +1,11 @@
 use std::path::Path;
 
+use achart_abi::services::{Provided, Version};
 use achart_abi::{ErrorKind, Settings};
 use achart_core::Licence;
 use achart_core::Timestamp;
 use achart_host::manifest::Permission;
-use achart_host::palette::{Problem, SEARCH_SERVICE, SearchAnswer, SearchRequest};
+use achart_host::palette::{ASK_SERVICE, Problem, SEARCH_SERVICE, SearchAnswer, SearchRequest};
 use achart_host::{Reply, read_manifest};
 
 use crate::host::tests::{cached_host, wasm};
@@ -221,4 +222,86 @@ fn only_a_loaded_provider_starts() {
         Err(DesktopError::Node(_))
     ));
     assert_eq!(host.running_palette_providers().count(), 0);
+}
+
+/// Makes the loaded palette test plugin provide only `provides`.
+fn provide(host: &mut Host, provides: Vec<Provided>) {
+    host.plugins
+        .get_mut(PALETTE)
+        .expect("the palette test plugin is loaded")
+        .services
+        .provides = provides;
+}
+
+fn provided(name: &str, minor: u64) -> Provided {
+    Provided {
+        name: name.into(),
+        version: Version::new(0, minor, 0),
+    }
+}
+
+#[test]
+fn a_plugin_that_serves_one_contract_is_listed_for_that_one() {
+    let folder = empty_folder("palette-one-contract");
+    let mut host = host(&folder, &[]);
+    provide(&mut host, vec![provided(SEARCH_SERVICE, 1)]);
+    let listed: Vec<(bool, bool)> = host
+        .palette_providers()
+        .iter()
+        .map(|provider| (provider.search, provider.ask))
+        .collect();
+    assert_eq!(listed, [(true, false)], "search only");
+    // The plugin itself registers Ask too, so its instance may still fail, but not on the
+    // host's check that it serves a contract.
+    let started = host.open_palette_provider(PALETTE, yours(&defaults("local")));
+    assert!(
+        !matches!(&started, Err(DesktopError::Node(error)) if error.message.contains("serves neither")),
+        "serving one contract passes the host's check, got {started:?}"
+    );
+    host.close_palette_providers();
+    provide(&mut host, vec![provided(ASK_SERVICE, 1)]);
+    let listed: Vec<(bool, bool)> = host
+        .palette_providers()
+        .iter()
+        .map(|provider| (provider.search, provider.ask))
+        .collect();
+    assert_eq!(listed, [(false, true)], "Ask only");
+}
+
+#[test]
+fn a_plugin_built_for_another_contract_version_does_not_start() {
+    let folder = empty_folder("palette-other-version");
+    let mut host = host(&folder, &[]);
+    provide(
+        &mut host,
+        vec![provided(SEARCH_SERVICE, 2), provided(ASK_SERVICE, 2)],
+    );
+    assert!(host.palette_providers().is_empty(), "not listed");
+    let started = host.open_palette_provider(PALETTE, yours(&defaults("local")));
+    assert!(
+        matches!(&started, Err(DesktopError::Node(error)) if error.message.contains("serves neither")),
+        "refused before it starts, got {started:?}"
+    );
+    assert_eq!(host.running_palette_providers().count(), 0);
+}
+
+#[test]
+fn a_palette_instance_keeps_what_it_stores() {
+    let folder = empty_folder("palette-store");
+    let mut host = host(&folder, &[Permission::Storage]);
+    host.open_palette_provider(PALETTE, yours(&defaults("local")))
+        .unwrap();
+    assert!(
+        !host
+            .palette_storage
+            .borrow()
+            .backend()
+            .keys(PALETTE)
+            .is_empty(),
+        "the store has room for what it wrote on InitPalette"
+    );
+    assert!(
+        !folder.join(PALETTE).exists(),
+        "and none of it went to the nodes' store"
+    );
 }

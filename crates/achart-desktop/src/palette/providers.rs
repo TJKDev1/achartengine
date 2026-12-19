@@ -469,21 +469,17 @@ impl PaletteProviders {
     /// The user picked Retry on `plugin`'s failed row: starts its instance again if it
     /// stopped, and sends the current query again.
     fn retry(&mut self, host: &mut Host, preferences: &Preferences, plugin: &str, now: Timestamp) {
-        if !host
-            .running_palette_providers()
-            .any(|running| running == plugin)
-        {
-            let defaults = your_defaults(host, preferences, plugin);
-            if let Err(error) = host.open_palette_provider(plugin, defaults.as_your_defaults()) {
-                if let Some(provider) = self.provider_mut(plugin) {
-                    provider.refused = None;
-                    provider.status = ProviderStatus::Problem {
-                        problem: Problem::Failed,
-                        message: error.to_string(),
-                    };
-                }
-                return;
+        // Starting a running instance does nothing, so this starts only one that stopped.
+        let defaults = your_defaults(host, preferences, plugin);
+        if let Err(error) = host.open_palette_provider(plugin, defaults.as_your_defaults()) {
+            if let Some(provider) = self.provider_mut(plugin) {
+                provider.refused = None;
+                provider.status = ProviderStatus::Problem {
+                    problem: Problem::Failed,
+                    message: error.to_string(),
+                };
             }
+            return;
         }
         let request = search_request(
             self.scope,

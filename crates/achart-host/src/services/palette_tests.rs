@@ -695,3 +695,33 @@ fn an_ask_redistribution_restriction_blocks_network_and_persists_across_requests
         "later answer still carries the instance's record"
     );
 }
+
+#[test]
+fn a_catalog_and_a_palette_instance_record_their_refusals_and_a_node_does_not() {
+    let manifest = Manifest {
+        id: PROVIDER.into(),
+        version: "1.0.0".into(),
+        roles: vec![Role::Compute],
+        permissions: vec![Permission::Storage],
+        name: None,
+    };
+    for (kind, recorded) in [
+        (Instance::Node, false),
+        (Instance::Catalog, true),
+        (Instance::Palette, true),
+    ] {
+        let host = HostServices::new(Logs::new(), Grants::new(&manifest, &[]));
+        let host = match kind {
+            Instance::Node => host,
+            Instance::Catalog => host.for_catalog(),
+            Instance::Palette => host.for_palette(),
+        };
+        assert!(!host.grant_check().allows(&Permission::Storage));
+        let expected: &[Permission] = if recorded {
+            &[Permission::Storage]
+        } else {
+            &[]
+        };
+        assert_eq!(host.link().inbox().refused_permissions(), expected);
+    }
+}
