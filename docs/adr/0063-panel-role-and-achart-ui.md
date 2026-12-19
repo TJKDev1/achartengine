@@ -504,3 +504,32 @@ if it fits the field; otherwise the field keeps it and says why below. A field s
 when the target holds a value of its own, the target below that gave its value, and the layer
 above that overrides it. A field that doesn't apply, or a target the host can't edit, is drawn
 disabled. The app makes each `FormEdit` with `Host::set_layer_value` and builds the form again.
+
+## Amendment: what the watchlist settles (#18)
+
+The watchlist and the sparkline of T7 are test plugins, `achart-test-plugin-watchlist` and
+`achart-test-plugin-sparkline`, and building them settled how a panel gets the prices of a list
+the user edits.
+
+**A row's bars arrive on the port of its row.** A node's ports are fixed when it is built, and a
+node waits while any input is unconnected, so the watchlist can't add a port when the user adds a
+symbol, and a port for every symbol it might hold would keep it waiting forever. Its setting
+`ports` says how many ports it has, and port `i` feeds row `i`. A row without a port shows its
+symbol with no price, and a port past the last row is read and not shown.
+
+The symbols live in the store, one per line, because a settings edit replaces the node. The store
+answers a read only in an update after Init, so a new node shows no symbols until its first
+update. Its field keeps what the user types until then, since a list stored before would drop
+the stored symbols. When the user adds a symbol, the app or the shell:
+
+1. adds a source for it;
+2. raises `ports` by one, which replaces the node;
+3. wires the source to the new port.
+
+Until every port has a wire the node doesn't update, so it doesn't read the store either.
+
+**What a click publishes and writes.** A click on a row publishes `symbol.1` with the watchlist's
+plugin id as the source and the link group of its setting `group`, where 0 is none, and wakes the
+node, whose next update writes the symbol on its one output. The output is what a replay sees:
+the panel's Inputs never run in a replay, and the journal gives back the symbol each update wrote.
+The sparkline writes how far back its line ends in the same way, after a drag that moved it.
