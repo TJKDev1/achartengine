@@ -767,12 +767,8 @@ fn app_command_row(entry: &AppCommand, arguments: Option<Settings>) -> PaletteRo
 
 fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> PaletteRow {
     let sensitive = is_sensitive_command(&entry.command, Some(&entry.manifest));
-    let args_hint = format_args_hint(arguments.as_ref());
-    let hint = if args_hint.is_empty() {
-        entry.plugin_name.clone()
-    } else {
-        format!("{} · {args_hint}", entry.plugin_name)
-    };
+    // The plugin's name is the row's origin, which the palette shows at the row's end.
+    let hint = format_args_hint(arguments.as_ref());
     let action = match (&entry.command.parameters, arguments) {
         (Some(schema), None) => PaletteAction::OpenCommandForm {
             owner: CommandOwner::Plugin(entry.plugin_id.clone()),

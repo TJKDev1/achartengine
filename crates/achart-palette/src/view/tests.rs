@@ -1,4 +1,5 @@
 mod fit;
+mod grid;
 
 use alloc::format;
 use alloc::string::String;
@@ -1127,9 +1128,12 @@ fn multi_group_lists_headings_selection_and_secondary_click() {
     drop(commit(&mut palette, "grid", &ctx, &draw));
     let frame = palette.draw(placement(), &draw);
     let sem = frame.semantic.as_ref().expect("semantic tree present");
-    let has_toggle = find_label(sem, "✓ Grid Toggle [G]").is_some();
-    let has_hint = find_label(sem, "Grid Ind — Configure inputs").is_some();
-    assert!(has_toggle && has_hint, "formatted toggle, shortcut, hint");
+    let toggle = find_label(sem, "Grid Toggle").expect("the toggle's row");
+    let add = find_label(sem, "Grid Ind").expect("the add row");
+    assert!(
+        toggle.states.checked && toggle.value == "G" && add.value == "Configure inputs",
+        "an on toggle is checked with its key, and a hint is the row's value"
+    );
     let counts = (count_label(sem, "Commands"), count_label(sem, "Add"));
     assert_eq!(counts, (1, 1), "each group heading appears once");
     assert_eq!(
@@ -3383,7 +3387,7 @@ fn plugin_toggle(on: Option<bool>) -> PluginCommand {
 
 /// Opens `palette` on "show", or refreshes it if it's open, with the plugin's toggle `on` and
 /// the app's toggle off. Returns the plugin row's state and whether the plugin's and the app's
-/// rows draw a check mark.
+/// rows are checked.
 fn toggle_marks(palette: &mut Palette, on: Option<bool>) -> (Option<bool>, bool, bool) {
     let app_cmds = vec![AppCommand {
         toggled_on: Some(false),
@@ -3422,8 +3426,8 @@ fn toggle_marks(palette: &mut Palette, on: Option<bool>) -> (Option<bool>, bool,
     let sem = frame.semantic.as_ref().expect("semantic tree present");
     (
         plugin_row,
-        find_label(sem, "✓ Show marks").is_some(),
-        find_label(sem, "✓ Show crosshair").is_some(),
+        find_label(sem, "Show marks").is_some_and(|node| node.states.checked),
+        find_label(sem, "Show crosshair").is_some_and(|node| node.states.checked),
     )
 }
 

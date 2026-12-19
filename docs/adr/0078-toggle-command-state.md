@@ -112,7 +112,8 @@ has failed, or has had no Installed yet, gets none. The shell's own toggles repo
 as a node's do, so the palette can mark them; the shell draws its own menus from what it holds.
 
 **The palette (amends ADR 0075).** A plugin's command row carries the plugin's state as an app
-command row carries the app's, and the palette draws `✓` before the title of a toggle that is on.
+command row carries the app's, and the palette marks a toggle that is on: first with `✓` before
+its title, and since #676 with a dot at the row's end, which a screen reader hears as checked.
 The host reads the states each time it builds rows, so a palette that stays open shows a change
 made while it is open.
 

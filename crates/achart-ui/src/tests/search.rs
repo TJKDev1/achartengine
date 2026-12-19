@@ -122,9 +122,7 @@ fn a_focused_search_field_draws_a_magnifier_but_no_outline_or_ring() {
         .filter(|command| {
             let muted = Paint::Token(ColorToken::TextMuted);
             matches!(command, Command::Polyline { stroke, points }
-                if stroke.color == muted && points.len() == 17)
-                || matches!(command, Command::Segments { stroke, segments }
-                    if stroke.color == muted && segments.len() == 1)
+                if stroke.color == muted && (points.len() == 17 || points.len() == 2))
         })
         .collect();
     assert_eq!(magnifier.len(), 2, "a ring and a handle");

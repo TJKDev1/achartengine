@@ -339,8 +339,8 @@ pub struct PaletteRow {
     /// Formatted keyboard shortcut label, if bound.
     pub shortcut: Option<String>,
     /// Whether a toggle command is on, for the app's and the plugins' toggles alike, or `None`
-    /// for a row that isn't a toggle or whose state is unknown (ADR 0078). The palette draws `✓`
-    /// before the title of one that is on.
+    /// for a row that isn't a toggle or whose state is unknown (ADR 0078). The palette draws a
+    /// dot at the end of the row of one that is on, and a screen reader hears it as checked.
     pub toggled_on: Option<bool>,
     /// Whether the underlying command is sensitive (never Recent, never default Enter).
     pub sensitive: bool,
