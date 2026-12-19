@@ -1,6 +1,6 @@
 # 0070: Performance budgets, timed on a reference machine and guarded in CI by instruction counts
 
-- Status: accepted
+- Status: accepted, amended below (an Inspect query's budget, #651)
 - Date: 2026-12-13
 - Issue: #407
 - Work: #408 to #410 write the benchmarks, #411 the CI guard, #412 and #413 profile the desktop
@@ -411,3 +411,34 @@ budgets for the new one.
   frame budget on every pan.
 - The desktop start budget needs the compiled-module cache of #415.
 - ADR 0065's split of the frame is gone; its per-series ceiling stays.
+
+## Amendment: an Inspect query's budget (#651)
+
+Inspect ([ADR 0093](0093-inspect-a-pixel.md)) draws a chart again recording which part emitted
+which commands, and walks that list from the top for the command under the point. It runs on a
+right-click, not on every frame, so its budget is about the answer feeling instant: the menu or
+panel that shows it opens in the frame after the click.
+
+| What | Budget on the reference machine | Checked by |
+|------|-------------------------------|------------|
+| An Inspect query on the standard chart, 1,000 and 100,000 rows in view | 4 ms | benchmark |
+
+The benchmark, `inspect/1000` and `inspect/100000`, draws the standard chart once with the wgpu
+frontend's text measurer, as the desktop does, and times `ChartView::inspect` at the middle of the
+chart. No mark covers that point, so the walk tests every command down to the background, the
+slowest query on the chart. The query stops at the answer, with no frontend work, since the host
+draws its next frame as it would anyway. `benches/counts.rs` counts it too, so CI compares it with
+the base.
+
+Measured on the reference machine with other builds running (load average about 11), criterion's
+medians were 0.31 to 0.39 ms at 1,000 rows and 0.26 to 0.33 ms at 100,000, against 0.70 and 1.84 ms
+for `crosshair/1000` and `crosshair/100000` in the same runs. The query costs less at 100,000 rows
+because the series' lists come from level of detail (DESIGN §5), and the inspect draw reuses them.
+
+4 ms is the crosshair's budget, which ADR 0093 said an inspect would stay within. It is a quarter
+of a frame at 60 Hz, so a machine four times slower than the reference still answers within one
+frame, and the measured query leaves it ten times over.
+
+A normal frame with Inspect off has no benchmark of its own: the frame benchmarks are that frame,
+since a normal draw records no parts, and CI's counts of them against the base show what Inspect
+added to it.

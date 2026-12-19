@@ -52,6 +52,7 @@ mod linux {
     use achart_bench::data::{DatasetEdit, EditKind, GraphStep, StepKind};
     use achart_bench::frame::{CrosshairMove, Frame, Gesture, LinkedCrosshairMove, Output};
     use achart_bench::frontends::{CanvasPaint, Kind, WgpuMesh};
+    use achart_bench::inspect::InspectQuery;
     use achart_bench::memory::{Drawn, PluginChart, ROWS as MEMORY_ROWS};
     use achart_bench::panels::{PanelCall, PanelMessage};
     use achart_bench::plugins::Shared;
@@ -62,6 +63,7 @@ mod linux {
     use achart_bench::tools::{ToolAbi, ToolCall, ToolMessage};
     use achart_bench::workspace::{LargeWorkspace, Opened, open, save};
     use achart_bench::{Error, HUNDRED_THOUSAND as HUNDRED_K, THOUSAND as K};
+    use achart_chart::Inspected;
     use achart_host::PluginNode;
     use gungraun::{Dhat, LibraryBenchmarkConfig, library_benchmark, library_benchmark_group};
 
@@ -111,9 +113,17 @@ mod linux {
         (moves, black_box(bytes))
     }
 
+    #[library_benchmark]
+    #[bench::rows_1000(must(InspectQuery::new(K)))]
+    #[bench::rows_100000(must(InspectQuery::new(HUNDRED_K)))]
+    fn inspect(mut query: InspectQuery) -> (InspectQuery, Inspected) {
+        let found = must(query.run());
+        (query, black_box(found))
+    }
+
     library_benchmark_group!(
         name = frames,
-        benchmarks = [frame_cpu, crosshair_cpu, linked_crosshair_cpu]
+        benchmarks = [frame_cpu, crosshair_cpu, linked_crosshair_cpu, inspect]
     );
 
     #[library_benchmark]

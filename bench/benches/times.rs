@@ -15,6 +15,7 @@ use achart_bench::catalog::{self, Scenario};
 use achart_bench::data::{DatasetEdit, GraphStep};
 use achart_bench::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
 use achart_bench::frontends::{CanvasPaint, WgpuMesh};
+use achart_bench::inspect::InspectQuery;
 use achart_bench::panels::PanelCall;
 use achart_bench::series::SeriesScenario;
 use achart_bench::series_plugin::{SeriesAbi, SeriesCall};
@@ -61,6 +62,9 @@ fn time(criterion: &mut Criterion, scenario: Scenario) {
             || LinkedCrosshairMove::new(rows, output),
             LinkedCrosshairMove::run,
         ),
+        Scenario::Inspect { rows } => {
+            bench(criterion, id, || InspectQuery::new(rows), InspectQuery::run);
+        }
         Scenario::WorkspaceOpen => bench_dropping_after(
             criterion,
             id,

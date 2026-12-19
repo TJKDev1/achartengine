@@ -108,6 +108,7 @@ layers. A point on no command of a chart, such as the line between two charts, r
 - Every part the chart adds to its list needs a mark, or Inspect gives the part before it. The
   chart's tests inspect each part.
 - Inspect costs nothing while off, which CI's instruction counts of the frame benchmarks
-  (ADR 0070) show on this change. A benchmark of the inspect draw itself is a follow-up issue.
+  (ADR 0070) show on this change. The inspect draw itself has a benchmark and a 4 ms budget
+  (ADR 0070's amendment, #651).
 - Panels, the shell, drawing tools, the lines between a window's charts and keyboard Inspect
   (Shift+F10 on a focused object) are follow-up issues.
