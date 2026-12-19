@@ -1,0 +1,25 @@
+[package]
+name = "achart-text"
+description = "Text of AChartEngine's native frontends: Inter, shaped, measured and drawn into coverage masks."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Inter, in fonts/, is under the SIL Open Font License (ADR 0007).
+license = "(MIT OR Apache-2.0) AND OFL-1.1"
+repository.workspace = true
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+# Shapes text: kerning, ligatures and right-to-left runs (ADR 0007).
+harfrust = "0.16.2"
+# Reads the font and scales glyph outlines (ADR 0007).
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+# Fills glyph outlines into coverage masks (ADR 0007).
+zeno = "0.3.3"

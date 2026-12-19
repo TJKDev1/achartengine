@@ -26,7 +26,12 @@ declare -A allowed=(
   [achart-draw]=""
   # Series read their settings and declare their schemas with core's types (ADR 0073).
   [achart-series]="achart-core achart-draw achart-view"
-  [achart-frontend-wgpu]="achart-draw"
+  # Inter, shaped, measured and drawn into glyph masks, for both native frontends (ADR 0007).
+  [achart-text]="achart-draw"
+  [achart-frontend-wgpu]="achart-draw achart-text"
+  # The headless rasterizer answers the Canvas2D calls the canvas frontend maps commands to, and
+  # draws text with achart-text, as the wgpu frontend does (DESIGN §11).
+  [achart-render-cpu]="achart-draw achart-frontend-canvas achart-text"
   # The widget library: widget trees laid out with the theme's lengths and drawn as draw
   # commands, which panels and native hosts link (ADR 0063).
   [achart-ui]="achart-draw"
@@ -119,6 +124,9 @@ declare -A allowed=(
   # The demo of the desktop host, which loads its plugins as .wasm files (ADR 0023, ADR 0053),
   # and lays out its windows' charts with the view's layout (ADR 0058).
   [achart-demo]="achart-desktop achart-chart achart-core achart-draw achart-host achart-series achart-view"
+  # The Python bindings sit on top, as a host does: the graph with the CSV reader and the SMA,
+  # the chart with the candle and line series, and the headless rasterizer (DESIGN D11, T11).
+  [achart-py]="achart-abi achart-chart achart-core achart-draw achart-indicators achart-market-series achart-render-cpu achart-series achart-sources achart-view"
   # The benchmark scenarios (ADR 0070): never published, so they may use any crate.
   [achart-bench]="achart-abi achart-chart achart-core achart-draw achart-frontend-canvas achart-frontend-wgpu achart-host achart-host-wasmtime achart-indicators achart-market-series achart-series achart-sources achart-tools achart-view achart-workspace"
 )
@@ -145,6 +153,8 @@ declare -A forbidden=(
   [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-frontend-canvas]="$engine_forbidden"
+  [achart-text]="$engine_forbidden"
+  [achart-render-cpu]="$engine_forbidden"
   [achart-tools]="$engine_forbidden"
   [achart-market-series]="$engine_forbidden"
   [achart-chart]="$engine_forbidden"
@@ -184,6 +194,8 @@ declare -A forbidden=(
   # plugin runtime (ADR 0068).
   [achart-web]="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
   [achart-web-package]="wgpu* winit* wasmtime* wasmi* extism* pyo3* tokio*"
+  # The bindings bring in pyo3, and nothing that needs a window, a GPU or a plugin runtime.
+  [achart-py]="wgpu* winit* wasmtime* wasmi* extism* tokio* wasm-bindgen* js-sys web-sys"
 )
 
 meta=$(cargo metadata --format-version 1 --no-deps --locked)

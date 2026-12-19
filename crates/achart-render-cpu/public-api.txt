@@ -1,0 +1,93 @@
+pub mod achart_render_cpu
+pub enum achart_render_cpu::RenderError
+pub achart_render_cpu::RenderError::FontUnreadable
+pub achart_render_cpu::RenderError::Png(alloc::string::String)
+pub achart_render_cpu::RenderError::Scale
+pub achart_render_cpu::RenderError::Size
+pub achart_render_cpu::RenderError::Size::height: u32
+pub achart_render_cpu::RenderError::Size::width: u32
+impl core::clone::Clone for achart_render_cpu::RenderError
+pub fn achart_render_cpu::RenderError::clone(&self) -> Self
+impl core::cmp::Eq for achart_render_cpu::RenderError
+impl core::cmp::PartialEq for achart_render_cpu::RenderError
+pub fn achart_render_cpu::RenderError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_render_cpu::RenderError
+impl core::fmt::Debug for achart_render_cpu::RenderError
+pub fn achart_render_cpu::RenderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_render_cpu::RenderError
+pub fn achart_render_cpu::RenderError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_render_cpu::RenderError
+impl core::marker::Forget for achart_render_cpu::RenderError
+impl core::marker::Freeze for achart_render_cpu::RenderError
+impl core::marker::Move for achart_render_cpu::RenderError
+impl core::marker::Send for achart_render_cpu::RenderError
+impl core::marker::Sync for achart_render_cpu::RenderError
+impl core::marker::Unpin for achart_render_cpu::RenderError
+impl core::marker::UnsafeUnpin for achart_render_cpu::RenderError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::RenderError
+impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::RenderError
+pub struct achart_render_cpu::CpuMeasure
+impl achart_render_cpu::CpuMeasure
+pub fn achart_render_cpu::CpuMeasure::new(f64) -> core::result::Result<Self, achart_render_cpu::RenderError>
+impl achart_draw::text::Measure for achart_render_cpu::CpuMeasure
+pub fn achart_render_cpu::CpuMeasure::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
+impl core::clone::Clone for achart_render_cpu::CpuMeasure
+pub fn achart_render_cpu::CpuMeasure::clone(&self) -> Self
+impl core::fmt::Debug for achart_render_cpu::CpuMeasure
+pub fn achart_render_cpu::CpuMeasure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_render_cpu::CpuMeasure
+impl core::marker::Freeze for achart_render_cpu::CpuMeasure
+impl core::marker::Move for achart_render_cpu::CpuMeasure
+impl core::marker::Send for achart_render_cpu::CpuMeasure
+impl core::marker::Sync for achart_render_cpu::CpuMeasure
+impl core::marker::Unpin for achart_render_cpu::CpuMeasure
+impl core::marker::UnsafeUnpin for achart_render_cpu::CpuMeasure
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::CpuMeasure
+impl !core::panic::unwind_safe::UnwindSafe for achart_render_cpu::CpuMeasure
+pub struct achart_render_cpu::Image
+impl achart_render_cpu::Image
+pub fn achart_render_cpu::Image::height(&self) -> u32
+pub fn achart_render_cpu::Image::pixel(&self, u32, u32) -> core::option::Option<achart_draw::Color>
+pub fn achart_render_cpu::Image::to_png(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_render_cpu::RenderError>
+pub fn achart_render_cpu::Image::width(&self) -> u32
+impl core::clone::Clone for achart_render_cpu::Image
+pub fn achart_render_cpu::Image::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_render_cpu::Image
+pub fn achart_render_cpu::Image::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_render_cpu::Image
+pub fn achart_render_cpu::Image::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_render_cpu::Image
+impl core::marker::Forget for achart_render_cpu::Image
+impl core::marker::Freeze for achart_render_cpu::Image
+impl core::marker::Move for achart_render_cpu::Image
+impl core::marker::Send for achart_render_cpu::Image
+impl core::marker::Sync for achart_render_cpu::Image
+impl core::marker::Unpin for achart_render_cpu::Image
+impl core::marker::UnsafeUnpin for achart_render_cpu::Image
+impl core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::Image
+impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::Image
+pub struct achart_render_cpu::Size
+pub achart_render_cpu::Size::height: u32
+pub achart_render_cpu::Size::scale: f64
+pub achart_render_cpu::Size::width: u32
+impl achart_render_cpu::Size
+pub const fn achart_render_cpu::Size::new(u32, u32) -> Self
+impl core::clone::Clone for achart_render_cpu::Size
+pub fn achart_render_cpu::Size::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_render_cpu::Size
+pub fn achart_render_cpu::Size::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_render_cpu::Size
+pub fn achart_render_cpu::Size::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_render_cpu::Size
+impl core::marker::StructuralPartialEq for achart_render_cpu::Size
+impl core::marker::Forget for achart_render_cpu::Size
+impl core::marker::Freeze for achart_render_cpu::Size
+impl core::marker::Move for achart_render_cpu::Size
+impl core::marker::Send for achart_render_cpu::Size
+impl core::marker::Sync for achart_render_cpu::Size
+impl core::marker::Unpin for achart_render_cpu::Size
+impl core::marker::UnsafeUnpin for achart_render_cpu::Size
+impl core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::Size
+impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::Size
+pub const achart_render_cpu::MAX_PIXELS: u64
+pub fn achart_render_cpu::render(&[achart_draw::Command], &achart_draw::theme::Theme, achart_render_cpu::Size) -> core::result::Result<achart_render_cpu::Image, achart_render_cpu::RenderError>

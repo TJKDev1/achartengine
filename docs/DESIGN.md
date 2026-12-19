@@ -417,6 +417,8 @@ crates/
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
+  achart-text/            the Inter font, shaped with harfrust, measured and drawn into glyph masks,
+                          for both native frontends (ADR 0007)
   achart-frontend-wgpu/   native renderer + input
   achart-frontend-canvas/ Canvas2D renderer for browsers, on achart-draw alone (ADR 0068)
   achart-chart/           the chart a user pans, zooms and reads, shared by the desktop and web
@@ -437,8 +439,10 @@ crates/
   achart-workspace/       workspace.json: a saved graph with its drawings, settings layers and each
                           window's chart layout, as JSON text with a format version (ADR 0035,
                           ADR 0051, ADR 0066), and share files (ADR 0062)
-  achart-render-cpu/      headless rasterizer for PNG export (tiny-skia)
-  achart-py/              PyO3 bindings
+  achart-render-cpu/      headless rasterizer for PNG export: answers the Canvas2D calls of
+                          achart-frontend-canvas with tiny-skia, and draws achart-text's glyphs (T11)
+  achart-py/              PyO3 bindings: a chart of CSV bars with indicators, exported as a PNG
+                          (D11, T11)
   achart-sdk/             Rust plugin SDK: exports a node as a plugin
 abi/                      plugin message schemas (versioned)
 plugins/                  first-party plugins, and the native crates they're built from, which assume

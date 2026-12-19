@@ -10,7 +10,7 @@
 //! renderer needs a single pipeline. Draw commands are in logical pixels: the renderer scales them
 //! by the window's scale factor, snaps axis-aligned edges to device pixels (ADR 0068), and shapes
 //! text at the scaled size so glyphs are rasterised directly at device resolution into an atlas
-//! texture. Each glyph draws as a quad in the same call. The font is Inter, built into the crate.
+//! texture. Each glyph draws as a quad in the same call. The font is Inter, from `achart-text`.
 //! Edges of shapes aren't antialiased yet.
 //!
 //! An [`InputTranslator`] turns the window's winit events into `achart_draw::input` events in the

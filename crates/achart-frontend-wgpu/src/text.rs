@@ -1,14 +1,10 @@
-//! Laying out text: shaping it into glyphs and placing their masks in the atlas.
+//! Laying out text: placing glyphs with `achart-text` and their masks in the atlas.
 //!
-//! Text is shaped with harfrust, so it follows the font's kerning and ligature tables, and
-//! right-to-left scripts run from the right. Each glyph is drawn into a coverage mask once per size and kept in
-//! the [`Atlas`], and a line of text becomes one textured quad per glyph.
-//!
-//! The renderer ships one font, Inter Regular (`fonts/`), and draws all text in it. Plugins
-//! never ship fonts (DESIGN §4.2).
+//! `achart-text` shapes the text and draws each glyph into a coverage mask. Each mask is drawn
+//! once per glyph, size and subpixel step and kept in the [`Atlas`], and a line of text becomes
+//! one textured quad per glyph.
 
 mod atlas;
-mod glyph;
 
 #[cfg(test)]
 pub(crate) use atlas::MAX_ATLAS_SIZE;
@@ -20,27 +16,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use achart_draw::{Point, Rect};
-use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
-use skrifa::{Font, GlyphId};
-
-/// The font every [`Command::Text`](achart_draw::Command::Text) is drawn in.
-const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
-
-/// How many positions a glyph can start at between two whole pixels. Each position is drawn
-/// on its own, so the spacing follows the font. Snapping every glyph to a whole pixel would
-/// leave uneven gaps in small text.
-const SUBPIXEL_STEPS: u8 = 4;
-
-/// The largest size text is drawn at, in pixels per em. Glyphs much larger than this wouldn't
-/// fit even in the largest atlas, and drawing one to find out takes seconds and gigabytes at
-/// the sizes a broken draw list can ask for.
-pub(crate) const MAX_SIZE: f32 = 1024.0;
-
-/// Inter Regular, ready to shape and draw. `None` only if the file built into the crate isn't a
-/// font, which the tests rule out.
-pub(crate) fn inter() -> Option<Font> {
-    Font::new(INTER, 0)
-}
+use achart_text::{GlyphKey, Inter};
 
 /// One glyph of laid-out text: where it goes on the surface and where its mask is in the atlas.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,16 +29,16 @@ pub(crate) struct GlyphQuad {
 
 /// The font, the atlas and the glyphs drawn into it so far.
 pub(crate) struct Text {
-    font: Font,
+    font: Inter,
     atlas: Atlas,
     /// Every glyph drawn so far, with its place in the atlas. `None` for a glyph that has no
     /// ink, or is too large for the atlas at its largest, so it isn't drawn again.
-    glyphs: BTreeMap<GlyphKey, Option<PlacedGlyph>>,
+    glyphs: BTreeMap<GlyphKey, Option<AtlasGlyph>>,
     /// Whether a glyph was left out because the atlas was full.
     overflowed: bool,
 }
 
-// skrifa's `Font` has no `Debug`, and the atlas's million bytes wouldn't help anyone reading it.
+// The atlas's million bytes wouldn't help anyone reading it.
 impl fmt::Debug for Text {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Text")
@@ -72,42 +48,12 @@ impl fmt::Debug for Text {
     }
 }
 
-/// A glyph drawn at one size and one subpixel position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct GlyphKey {
-    glyph: u32,
-    /// The size in pixels per em, as the bits of its `f32`.
-    size: u32,
-    /// The pen position past a whole pixel, in steps of `1 / SUBPIXEL_STEPS` pixel.
-    step: u8,
-}
-
 /// A glyph's mask in the atlas, and where it sits from the pen position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PlacedGlyph {
+struct AtlasGlyph {
     mask: AtlasRect,
     left: i32,
     top: i32,
-}
-
-/// One shaped glyph, in pixels from the start of the text, y growing downward.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Shaped {
-    pub(crate) id: u32,
-    pub(crate) x: f32,
-    pub(crate) y: f32,
-    /// How far the pen moves past it.
-    pub(crate) advance: f32,
-    /// The byte offset in the text of the grapheme, or ligature, the glyph belongs to.
-    pub(crate) cluster: u32,
-}
-
-/// A run of shaped glyphs in visual order, left to right.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct ShapedRun {
-    pub(crate) glyphs: Vec<Shaped>,
-    /// Whether the text runs right to left, so its first grapheme is on the right.
-    pub(crate) right_to_left: bool,
 }
 
 impl Text {
@@ -115,7 +61,7 @@ impl Text {
     /// `None` if the font doesn't load.
     pub(crate) fn new(max_atlas_size: u32) -> Option<Self> {
         Some(Self {
-            font: inter()?,
+            font: Inter::new()?,
             atlas: Atlas::new(max_atlas_size),
             glyphs: BTreeMap::new(),
             overflowed: false,
@@ -123,40 +69,23 @@ impl Text {
     }
 
     /// The glyphs of `content` at `size` pixels per em, the first starting at `origin` on the
-    /// baseline, in drawing order.
+    /// baseline, in drawing order, placed as [`Inter::place`] places them.
     ///
-    /// Text gets no quads when its size isn't between 0 and [`MAX_SIZE`] or its origin isn't
-    /// finite. Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out,
-    /// and [`Self::take_overflowed`] says so.
+    /// Glyphs with no ink get no quad. A glyph that doesn't fit in the atlas is left out, and
+    /// [`Self::take_overflowed`] says so.
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
-        // From the smallest normal `f32` up, which also rules out zero, negatives and NaN.
-        let drawable = (f32::MIN_POSITIVE..=MAX_SIZE).contains(&size)
-            && origin.x.is_finite()
-            && origin.y.is_finite();
-        if !drawable {
-            return Vec::new();
-        }
-        let shaped = shape(&self.font, content, size);
-        let mut quads = Vec::with_capacity(shaped.len());
-        for glyph in shaped {
-            let x = origin.x + glyph.x;
-            let y = (origin.y + glyph.y).round();
-            let whole_x = x.floor();
-            let step = subpixel_step(x - whole_x);
-            let key = GlyphKey {
-                glyph: glyph.id,
-                size: size.to_bits(),
-                step,
-            };
-            if let Some(placed) = self.place(key) {
+        let glyphs = self.font.place(origin, content, size);
+        let mut quads = Vec::with_capacity(glyphs.len());
+        for glyph in glyphs {
+            if let Some(in_atlas) = self.atlas_glyph(glyph.key) {
                 quads.push(GlyphQuad {
                     rect: Rect {
-                        x: whole_x + whole_pixels(placed.left),
-                        y: y + whole_pixels(placed.top),
-                        width: whole_pixels(placed.mask.width),
-                        height: whole_pixels(placed.mask.height),
+                        x: glyph.x + whole_pixels(in_atlas.left),
+                        y: glyph.y + whole_pixels(in_atlas.top),
+                        width: whole_pixels(in_atlas.mask.width),
+                        height: whole_pixels(in_atlas.mask.height),
                     },
-                    mask: placed.mask,
+                    mask: in_atlas.mask,
                 });
             }
         }
@@ -216,13 +145,11 @@ impl Text {
     }
 
     /// Finds the glyph in the atlas, or draws it and adds it.
-    fn place(&mut self, key: GlyphKey) -> Option<PlacedGlyph> {
-        if let Some(placed) = self.glyphs.get(&key) {
-            return *placed;
+    fn atlas_glyph(&mut self, key: GlyphKey) -> Option<AtlasGlyph> {
+        if let Some(in_atlas) = self.glyphs.get(&key) {
+            return *in_atlas;
         }
-        let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
-        let size = f32::from_bits(key.size);
-        let mask = glyph::draw(&self.font, GlyphId::new(key.glyph), size, shift);
+        let mask = self.font.draw(key);
         // No ink, or too large for even an empty atlas at its largest: kept as `None`, so it
         // isn't drawn again.
         let atlas = &self.atlas;
@@ -235,79 +162,14 @@ impl Text {
             self.overflowed = true;
             return None;
         };
-        let placed = PlacedGlyph {
+        let in_atlas = AtlasGlyph {
             mask: rect,
             left: mask.left,
             top: mask.top,
         };
-        self.glyphs.insert(key, Some(placed));
-        Some(placed)
+        self.glyphs.insert(key, Some(in_atlas));
+        Some(in_atlas)
     }
-}
-
-/// Shapes `content` at `size` pixels per em. Text with no script of its own, such as digits,
-/// runs left to right. Text the shaper rejects gets no glyphs.
-fn shape(font: &Font, content: &str, size: f32) -> Vec<Shaped> {
-    shape_run(font, content, size).glyphs
-}
-
-/// Shapes `content` as [`shape`] does, and says which way it runs.
-pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
-    let mut buffer = Buffer::new();
-    buffer.push_str(content);
-    buffer.guess_segment_properties();
-    if buffer.direction() == Direction::Invalid {
-        buffer.set_direction(Direction::LeftToRight);
-    }
-    let shaping_font = ShaperFont::new(font);
-    if harfrust::shape(&shaping_font, &mut buffer, ShapeOptions::new()).is_err() {
-        return ShapedRun::default();
-    }
-    let right_to_left = buffer.direction() == Direction::RightToLeft;
-    // The shaper works in font units, and the font has `units_per_em` of them to the em.
-    let scale = size / f32::from(font.units_per_em());
-    // Text runs horizontally, so the pen only moves right, and only marks such as accents move
-    // off the baseline. Font units grow upward, so a mark's offset up is a negative y.
-    let mut pen = 0.0;
-    let glyphs = buffer.glyph_infos().iter().zip(buffer.glyph_positions());
-    let glyphs = glyphs
-        .map(|(info, position)| {
-            let advance = font_units(position.x_advance) * scale;
-            let shaped = Shaped {
-                id: info.glyph_id,
-                x: pen + font_units(position.x_offset) * scale,
-                y: -font_units(position.y_offset) * scale,
-                advance,
-                cluster: info.cluster,
-            };
-            pen += advance;
-            shaped
-        })
-        .collect();
-    ShapedRun {
-        glyphs,
-        right_to_left,
-    }
-}
-
-/// The subpixel step nearest below `fraction`, a part of a pixel from 0 up to 1.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is clamped to 0 to SUBPIXEL_STEPS - 1 first"
-)]
-fn subpixel_step(fraction: f32) -> u8 {
-    let steps = f32::from(SUBPIXEL_STEPS);
-    (fraction * steps).floor().clamp(0.0, steps - 1.0) as u8
-}
-
-/// A distance in font units as an `f32`.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "glyph positions are far below 2^24 font units, where f32 starts to round"
-)]
-const fn font_units(units: i32) -> f32 {
-    units as f32
 }
 
 /// A whole number of pixels as an `f32`.
@@ -325,22 +187,15 @@ mod tests {
 
     /// The largest size of an atlas that can't grow.
     const NO_GROWTH: u32 = START_ATLAS_SIZE;
-    use super::{
-        GlyphQuad, SUBPIXEL_STEPS, Text, glyph, inter, largest_size, shape, subpixel_step,
-        whole_pixels,
-    };
+    use super::{GlyphQuad, Text, largest_size, whole_pixels};
     use crate::text::AtlasRect;
     use achart_draw::{Point, Rect};
-    use skrifa::GlyphId;
+    use achart_text::Inter;
 
     fn layout(content: &str, origin: Point, size: f32) -> Vec<GlyphQuad> {
         Text::new(MAX_ATLAS_SIZE)
             .unwrap()
             .layout(origin, content, size)
-    }
-
-    fn glyph_id(character: char) -> GlyphId {
-        inter().unwrap().charmap().map_unicode(character).unwrap()
     }
 
     /// The coverage in `mask`, row by row.
@@ -353,11 +208,6 @@ mod tests {
                 coverage[start..start + mask.width as usize].to_vec()
             })
             .collect()
-    }
-
-    #[test]
-    fn the_built_in_font_loads() {
-        assert!(inter().is_some(), "Inter Regular is a font");
     }
 
     #[test]
@@ -394,7 +244,12 @@ mod tests {
         let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         // A quarter of a pixel past 10 is the first step. The baseline rounds to 30.
         let quads = text.layout(Point::new(10.25, 30.4), "H", 20.0);
-        let expected = glyph::draw(&inter().unwrap(), glyph_id('H'), 20.0, 0.25).unwrap();
+        let font = Inter::new().unwrap();
+        let [glyph] = font.place(Point::new(10.25, 30.4), "H", 20.0)[..] else {
+            panic!("one glyph")
+        };
+        assert_eq!(glyph.key.step, 1, "a quarter pixel right");
+        let expected = font.draw(glyph.key).unwrap();
         assert_ne!(expected.left, 0, "the H starts right of the pen");
         let [quad] = quads[..] else {
             panic!("one quad: {quads:?}")
@@ -417,20 +272,6 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::float_cmp,
-        reason = "quads are whole numbers of pixels, exact in f32"
-    )]
-    fn marks_rise_over_capitals() {
-        let accent = |base: char| {
-            let quads = layout(&format!("{base}\u{301}"), Point::new(0.0, 100.0), 20.0);
-            quads[1].rect
-        };
-        // Inter lifts the acute accent 372 units over a capital, 3.6 pixels at 20 pixels per em.
-        assert_eq!(accent('H').y, accent('x').y - 4.0, "lifted, then rounded");
-    }
-
-    #[test]
     fn the_same_glyph_at_the_same_place_reuses_its_mask() {
         let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
         let first = text.layout(Point::new(0.0, 20.0), "8", 12.0);
@@ -443,55 +284,6 @@ mod tests {
         );
         let other_step = text.layout(Point::new(0.5, 20.0), "8", 12.0);
         assert_ne!(first[0].mask, other_step[0].mask, "each subpixel step too");
-    }
-
-    #[test]
-    fn digits_run_left_to_right() {
-        let xs: Vec<f32> = shape(&inter().unwrap(), "1234", 20.0)
-            .iter()
-            .map(|glyph| glyph.x)
-            .collect();
-        assert!(xs[0].abs() < f32::EPSILON, "the first glyph is at the pen");
-        assert!(xs.windows(2).all(|pair| pair[0] < pair[1]), "{xs:?}");
-    }
-
-    #[test]
-    fn right_to_left_text_is_laid_out_in_visual_order() {
-        let font = inter().unwrap();
-        // Hebrew sets the direction. Inter has no Hebrew letters, so the alef is the missing
-        // glyph, and the A after it in the text is drawn left of it.
-        let shaped = shape(&font, "\u{5d0}A", 20.0);
-        assert_eq!(shaped.len(), 2, "two letters");
-        assert_eq!(shaped[0].id, glyph_id('A').to_u32(), "the A comes first");
-        assert!(shaped[0].x < shaped[1].x, "on the left");
-    }
-
-    #[test]
-    fn positions_scale_from_font_units() {
-        // Inter has 2048 units to the em, so at 4096 pixels per em a unit is two pixels. Its H
-        // is 1522 units wide, and the accent sits 1009 units back from the pen and 372 up.
-        let shaped = shape(&inter().unwrap(), "H\u{301}", 4096.0);
-        let positions: Vec<[f32; 2]> = shaped.iter().map(|glyph| [glyph.x, glyph.y]).collect();
-        assert_eq!(
-            positions,
-            [[0.0, 0.0], [2.0 * (1522.0 - 1009.0), -2.0 * 372.0]],
-            "the H at the pen, the accent over it"
-        );
-        assert_eq!(
-            shaped.first().map(|glyph| glyph.id),
-            Some(glyph_id('H').to_u32())
-        );
-    }
-
-    #[test]
-    fn kerning_pulls_pairs_together() {
-        let font = inter().unwrap();
-        let second_glyph_x = |content: &str| shape(&font, content, 100.0)[1].x;
-        // Inter kerns "AV" tighter than "AH".
-        assert!(
-            second_glyph_x("AV") < second_glyph_x("AH"),
-            "the V tucks under the A"
-        );
     }
 
     #[test]
@@ -633,23 +425,5 @@ mod tests {
             format!("{text:?}"),
             "Text { glyphs: 2, overflowed: false, .. }"
         );
-    }
-
-    #[test]
-    fn subpixel_steps_round_down() {
-        let steps = f32::from(SUBPIXEL_STEPS);
-        assert_eq!(subpixel_step(0.0), 0, "a whole pixel");
-        assert_eq!(
-            subpixel_step(0.99 / steps),
-            0,
-            "just short of the first step"
-        );
-        assert_eq!(subpixel_step(1.0 / steps), 1, "the first step");
-        assert_eq!(
-            subpixel_step(0.999),
-            SUBPIXEL_STEPS - 1,
-            "just short of a pixel"
-        );
-        assert_eq!(subpixel_step(1.0), SUBPIXEL_STEPS - 1, "clamped");
     }
 }

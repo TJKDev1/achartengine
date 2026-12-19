@@ -5,17 +5,17 @@ use zeno::{Command as PathCommand, Mask, Point as PathPoint};
 
 /// A glyph's coverage, and where it sits from the pen position.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct GlyphMask {
+pub struct GlyphMask {
     /// Pixels from the pen position to the mask's left edge.
-    pub(crate) left: i32,
+    pub left: i32,
     /// Pixels from the baseline down to the mask's top edge, so above the baseline is negative.
-    pub(crate) top: i32,
+    pub top: i32,
     /// Columns of coverage, in pixels.
-    pub(crate) width: u32,
+    pub width: u32,
     /// Rows of coverage, in pixels.
-    pub(crate) height: u32,
+    pub height: u32,
     /// One byte per pixel, `width` per row, top row first. 255 is fully covered.
-    pub(crate) coverage: Vec<u8>,
+    pub coverage: Vec<u8>,
 }
 
 /// Draws `glyph` of `font` at `size` pixels per em, with its pen position `shift` pixels to the
@@ -90,12 +90,16 @@ impl PathSink for Path {
 #[cfg(test)]
 mod tests {
     use super::{GlyphMask, Path, draw, fill};
-    use crate::text::inter;
-    use skrifa::{GlyphId, PathSink};
+    use crate::INTER;
+    use skrifa::{Font, GlyphId, PathSink};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
+    fn font() -> Font {
+        Font::new(INTER, 0).unwrap()
+    }
+
     fn glyph_id(character: char) -> GlyphId {
-        inter().unwrap().charmap().map_unicode(character).unwrap()
+        font().charmap().map_unicode(character).unwrap()
     }
 
     fn height(glyph: &GlyphMask) -> i32 {
@@ -103,7 +107,7 @@ mod tests {
     }
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
-        draw(&inter().unwrap(), glyph_id(character), size, shift).unwrap()
+        draw(&font(), glyph_id(character), size, shift).unwrap()
     }
 
     #[test]
@@ -197,6 +201,6 @@ mod tests {
 
     #[test]
     fn a_space_has_no_ink() {
-        assert_eq!(draw(&inter().unwrap(), glyph_id(' '), 20.0, 0.0), None);
+        assert_eq!(draw(&font(), glyph_id(' '), 20.0, 0.0), None);
     }
 }
