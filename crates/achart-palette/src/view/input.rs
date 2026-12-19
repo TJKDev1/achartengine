@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::{PlanStep, Scope};
 use achart_draw::input::{
-    Button as MouseButton, Input, Key as KeyName, KeyEvent, KeyState, NamedKey, PointerAction,
-    PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelEvent,
+    Button as MouseButton, Input, Key as KeyName, KeyEvent, KeyState, Modifiers, NamedKey,
+    PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase, WheelEvent,
 };
 use achart_draw::semantic::{Node as SemanticNode, Role as SemanticRole};
 use achart_draw::theme::Lengths;
@@ -23,7 +23,7 @@ use crate::rows::{CommandOwner, PaletteAction, QueryContext, SymbolSearch};
 use crate::scope::parse_scope;
 use crate::wait::{EnterDecision, QueryState, SelectionState};
 
-use super::tree::{PIN_SOURCE, SYMBOL_TABS, UiMessage, build_tree};
+use super::tree::{EscapeStep, PIN_SOURCE, SYMBOL_TABS, UiMessage, build_tree, escape_step};
 use super::{
     AskSession, DrawContext, FOLLOWUP_FIELD, ImeState, PALETTE_LIST, Palette, PaletteEffect,
     PaletteLevel, PaletteResponse, PressState, QUERY_FIELD,
@@ -279,34 +279,24 @@ impl Palette {
             KeyName::Character(_) | KeyName::Other => None,
         };
         if named == Some(NamedKey::Escape) && event.state == KeyState::Pressed {
-            if self.state.wait.cancel() {
-                return PaletteResponse {
-                    used: true,
-                    redraw: true,
-                    ..PaletteResponse::default()
-                };
-            }
-            return self.close_consuming();
+            return self.escape(ctx);
+        }
+        if named == Some(NamedKey::ArrowRight)
+            && event.state == KeyState::Pressed
+            && event.modifiers == Modifiers::NONE
+            && let Some(index) = self.drill_target()
+        {
+            return redrawn(self.drill(index, ctx));
         }
         if named == Some(NamedKey::Tab) && is_tab_step(event) && !self.state.tabs.is_empty() {
-            let effects = self.step_tab(event.modifiers.shift, ctx);
-            return PaletteResponse {
-                effects,
-                used: true,
-                redraw: true,
-                ..PaletteResponse::default()
-            };
+            return redrawn(self.step_tab(event.modifiers.shift, ctx));
         }
         if matches!(
             named,
             Some(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::PageUp | NamedKey::PageDown)
         ) {
             self.move_selection(named);
-            return PaletteResponse {
-                used: true,
-                redraw: true,
-                ..PaletteResponse::default()
-            };
+            return redrawn(Vec::new());
         }
         if named == Some(NamedKey::Backspace)
             && self.state.query.is_empty()
@@ -316,6 +306,9 @@ impl Palette {
             return self.clear_scope(ctx);
         }
         if named == Some(NamedKey::Enter) && self.is_search_enter_focus() {
+            if self.state.primary.is_held(event.modifiers) {
+                return self.run_and_keep_open(event.state, ctx);
+            }
             return self.handle_search_enter(event.state, ctx);
         }
         if self.state.wait.is_waiting() && is_wait_cancelling_key(event) {
@@ -324,6 +317,122 @@ impl Palette {
         let mut out = self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
         out.used = true;
         out
+    }
+
+    /// Esc in the search level: cancels an Enter wait, then clears the typed query, then drops
+    /// the scope, then closes the box (the palette mock's SPEC §5). The footer names the step
+    /// it takes next.
+    fn escape(&mut self, ctx: &QueryContext<'_>) -> PaletteResponse {
+        if self.state.wait.cancel() {
+            return PaletteResponse {
+                used: true,
+                redraw: true,
+                ..PaletteResponse::default()
+            };
+        }
+        match escape_step(&self.state.query, self.state.scope) {
+            EscapeStep::Clear => self.clear_query(ctx),
+            EscapeStep::Back => self.clear_scope(ctx),
+            EscapeStep::Close => self.close_consuming(),
+        }
+    }
+
+    /// Empties the query, keeping the scope, and lists what an empty query shows.
+    fn clear_query(&mut self, ctx: &QueryContext<'_>) -> PaletteResponse {
+        self.state.query.clear();
+        self.state.user_moved_selection = false;
+        self.state.press = PressState::Idle;
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.refresh(ctx);
+        PaletteResponse {
+            effects: vec![PaletteEffect::QueryChanged {
+                scope: self.state.scope,
+                query: String::new(),
+            }],
+            used: true,
+            redraw: true,
+            ..PaletteResponse::default()
+        }
+    }
+
+    /// The row Enter runs: the one the user moved to, or else the default.
+    fn enter_target(&self) -> Option<usize> {
+        if self.state.user_moved_selection {
+            self.selected_index()
+        } else {
+            self.state.rows.default_enter
+        }
+    }
+
+    /// The row → opens, if → would open one: the row Enter runs, when it has a level of its own
+    /// and the caret stands at the end of the query, where → has nothing left to move past.
+    fn drill_target(&self) -> Option<usize> {
+        if self.ui.focus() != Some(QUERY_FIELD)
+            || self.ui.caret(QUERY_FIELD) != Some(self.state.query.len())
+        {
+            return None;
+        }
+        let index = self.enter_target()?;
+        let row = self.state.rows.get(index)?;
+        super::tree::drill_label(&row.action).map(|_| index)
+    }
+
+    /// Opens the level of the row at `index`: its form, with the inputs or arguments the row
+    /// would run with. An Add row that Enter adds at once opens its form too.
+    fn drill(&mut self, index: usize, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        let _cancelled = self.state.wait.cancel();
+        let Some(action) = self.state.rows.get(index).map(|row| row.action.clone()) else {
+            return Vec::new();
+        };
+        match action {
+            PaletteAction::AddPlugin {
+                plugin,
+                inputs,
+                place,
+            } => self.enter_add_form(&plugin, inputs, place, ctx),
+            PaletteAction::OpenAddForm { .. } | PaletteAction::OpenCommandForm { .. } => {
+                self.activate_row_index(index, ctx)
+            }
+            PaletteAction::RunAppCommand { .. }
+            | PaletteAction::RunPluginCommand { .. }
+            | PaletteAction::OpenCatalogEntry { .. }
+            | PaletteAction::OpenSymbol { .. }
+            | PaletteAction::SetAppSetting { .. }
+            | PaletteAction::SetNodeSetting { .. }
+            | PaletteAction::OpenSettingInForm { .. }
+            | PaletteAction::OpenWorkspace { .. }
+            | PaletteAction::SearchProviderOnce { .. }
+            | PaletteAction::RetryProvider { .. }
+            | PaletteAction::SubmitAsk { .. }
+            | PaletteAction::ReviewPlugin { .. }
+            | PaletteAction::UseScope { .. }
+            | PaletteAction::SetSeriesSetting { .. }
+            | PaletteAction::SetDefaultSetting { .. }
+            | PaletteAction::SearchAllSources
+            | PaletteAction::NoOp => Vec::new(),
+        }
+    }
+
+    /// Mod+Enter: runs the row Enter runs and keeps the box open with the query cleared, so
+    /// pressing it again doesn't run the row twice (the palette mock's SPEC §5). While catalogs
+    /// load and the user hasn't picked a row, the default may still change, so it acts as Enter
+    /// does and waits; a row that can't stay open runs as Enter runs it too.
+    fn run_and_keep_open(&mut self, state: KeyState, ctx: &QueryContext<'_>) -> PaletteResponse {
+        let target = self.enter_target();
+        let keeps = target
+            .and_then(|index| self.state.rows.get(index))
+            .is_some_and(super::tree::keeps_open);
+        let settled = self.state.user_moved_selection || self.state.wait.pending_count() == 0;
+        let (Some(index), true, true, KeyState::Pressed) = (target, keeps, settled, state) else {
+            return self.handle_search_enter(state, ctx);
+        };
+        let _cancelled = self.state.wait.cancel();
+        let Some(action) = self.state.rows.get(index).map(|row| row.action.clone()) else {
+            return self.handle_search_enter(state, ctx);
+        };
+        let mut response = self.clear_query(ctx);
+        response.effects.insert(0, PaletteEffect::Activate(action));
+        response
     }
 
     fn is_search_enter_focus(&self) -> bool {
@@ -368,11 +477,7 @@ impl Palette {
                 ..PaletteResponse::default()
             },
             EnterDecision::RunNow => {
-                let target = if self.state.user_moved_selection {
-                    self.selected_index()
-                } else {
-                    self.state.rows.default_enter
-                };
+                let target = self.enter_target();
                 let effects = target.map_or_else(Vec::new, |idx| self.activate_row_index(idx, ctx));
                 PaletteResponse {
                     effects,
@@ -908,6 +1013,7 @@ impl Palette {
         };
         match action {
             PaletteAction::NoOp => Vec::new(),
+            PaletteAction::UseScope { scope } => self.use_scope(scope, ctx),
             PaletteAction::SearchProviderOnce { .. } | PaletteAction::RetryProvider { .. } => {
                 self.ui.set_focus(Some(QUERY_FIELD));
                 vec![PaletteEffect::Activate(action)]
@@ -1002,6 +1108,20 @@ impl Palette {
     fn search_all_sources(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
         self.ui.set_focus(Some(QUERY_FIELD));
         self.change_symbol_search(SymbolSearch::AllSources, ctx)
+    }
+
+    /// Narrows the palette to `scope` with an empty query, as typing its prefix does.
+    fn use_scope(&mut self, scope: Scope, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        self.state.scope = Some(scope);
+        self.state.query.clear();
+        self.state.user_moved_selection = false;
+        self.state.press = PressState::Idle;
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.refresh(ctx);
+        vec![PaletteEffect::QueryChanged {
+            scope: Some(scope),
+            query: String::new(),
+        }]
     }
 
     fn enter_add_form(
@@ -1236,7 +1356,18 @@ fn ask_plugin_of(action: &PaletteAction) -> Option<&str> {
         | PaletteAction::SearchProviderOnce { .. }
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::UseScope { .. }
         | PaletteAction::NoOp => None,
+    }
+}
+
+/// A response that used the event, redraws and carries `effects`.
+fn redrawn(effects: Vec<PaletteEffect>) -> PaletteResponse {
+    PaletteResponse {
+        effects,
+        used: true,
+        redraw: true,
+        ..PaletteResponse::default()
     }
 }
 

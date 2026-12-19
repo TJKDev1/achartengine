@@ -379,3 +379,23 @@ fn a_typed_number_is_read_on_enter_or_when_focus_leaves() {
     let up = panel.inputs(&[key(NamedKey::Backspace), key(NamedKey::ArrowUp)]);
     assert_eq!(up, [Message::Number(51.0)], "a step reads what is typed");
 }
+
+#[test]
+fn the_caret_reads_where_it_stands_and_nothing_over_a_selection() {
+    let panel = form_panel();
+    assert_eq!(panel.ui.caret(NAME), Some(0), "an untouched field");
+    let mut panel = named("btc");
+    assert_eq!(panel.ui.caret(NAME), None, "Tab selected the name");
+    panel.input(&key(NamedKey::End));
+    assert_eq!(panel.ui.caret(NAME), Some(3), "at the end");
+    panel.input(&key(NamedKey::ArrowLeft));
+    assert_eq!(panel.ui.caret(NAME), Some(2), "one back");
+    panel.text(&commit("é"));
+    assert_eq!(
+        panel.ui.caret(NAME),
+        Some(4),
+        "a byte offset, past the two bytes of é"
+    );
+    panel.input(&key_with(NamedKey::ArrowLeft, Modifiers::SHIFT));
+    assert_eq!(panel.ui.caret(NAME), None, "a selection again");
+}

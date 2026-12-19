@@ -395,7 +395,8 @@ const fn row_kind_storable(kind: RowKind) -> bool {
         | RowKind::ProviderSearch
         | RowKind::ProviderProblem
         | RowKind::Ask
-        | RowKind::Trust => false,
+        | RowKind::Trust
+        | RowKind::Scope => false,
     }
 }
 

@@ -335,3 +335,54 @@ fn a_change_takes_the_colour_of_its_direction() {
         "{fall}"
     );
 }
+
+/// A footer: two key hints at the start and one pushed to the end.
+fn footer() -> Panel<()> {
+    Panel::new(
+        (),
+        |()| {
+            Widget::row(vec![
+                Widget::key_hint(["↵"], "Run"),
+                Widget::key_hint(["⌘", "↵"], "Keep open"),
+                Widget::Fill,
+                Widget::key_hint(["Esc"], "Close"),
+            ])
+        },
+        |(), _| {},
+    )
+}
+
+#[test]
+fn a_key_hint_draws_its_keys_in_boxes_like_a_rows_then_its_label() {
+    let commands = render(&footer().view().commands);
+    // Each key's box is at least a line square, 4 apart, then 4 to the label; "Esc" is wider
+    // than a line, so its box grows.
+    let expected = "\
+outline Divider/ThinLineWidth 0,0 13x12
+text \"↵\" 4,8.5 10px TextMuted/Text
+text \"Run\" 17,8.75 11px TextMuted/Text
+outline Divider/ThinLineWidth 41.5,0 13x12
+text \"⌘\" 45.5,8.5 10px TextMuted/Text
+outline Divider/ThinLineWidth 58.5,0 13x12
+text \"↵\" 62.5,8.5 10px TextMuted/Text
+text \"Keep open\" 75.5,8.75 11px TextMuted/Text
+outline Divider/ThinLineWidth 245.5,0 23x12
+text \"Esc\" 249.5,8.5 10px TextMuted/Text
+text \"Close\" 272.5,8.75 11px TextMuted/Text
+";
+    assert_eq!(commands, expected);
+}
+
+#[test]
+fn a_screen_reader_hears_a_key_hint_as_its_keys_and_label() {
+    let tree = footer().tree();
+    let mut names = Vec::new();
+    let mut stack = vec![&tree];
+    while let Some(node) = stack.pop() {
+        if node.role == Role::Text {
+            names.push(node.name.clone());
+        }
+        stack.extend(node.children.iter().rev());
+    }
+    assert_eq!(names, ["↵ Run", "⌘ ↵ Keep open", "Esc Close"]);
+}

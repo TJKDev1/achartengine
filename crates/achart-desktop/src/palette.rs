@@ -36,11 +36,11 @@ use achart_draw::{Command, Rect};
 use achart_host::{Commands, Invocation, InvokeError, InvokedBy, SettingsForm, TargetState};
 use achart_palette::{
     AddPlugin, AppCommand, DrawContext, Palette, PaletteAction, PaletteEffect, PaletteSetting,
-    Placement, PluginCommand, QueryContext, SettingTarget, Sources,
+    Placement, PluginCommand, PrimaryKey, QueryContext, SettingTarget, Sources,
 };
 
 use crate::form::panel_cursor;
-use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
+use crate::keymap::{CommandRef, Keymap, Owner, Platform, PrimaryModifier, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
 mod plan;
@@ -241,6 +241,12 @@ impl PaletteLayer {
         rows: &QueryContext<'_>,
     ) -> Vec<PaletteEffect> {
         let effects = self.leave_preview();
+        // Mod+Enter in the box is the platform's primary modifier, as the keymap's chords are.
+        self.palette
+            .set_primary_key(match PrimaryModifier::of_this_platform() {
+                PrimaryModifier::Control => PrimaryKey::Control,
+                PrimaryModifier::Meta => PrimaryKey::Command,
+            });
         self.palette.open(scope, rows);
         self.window = Some(window);
         self.over = Some(window);
@@ -777,6 +783,7 @@ pub fn run_palette_command(
         | PaletteAction::RetryProvider { .. }
         | PaletteAction::SubmitAsk { .. }
         | PaletteAction::ReviewPlugin { .. }
+        | PaletteAction::UseScope { .. }
         | PaletteAction::NoOp => return None,
     };
     let is_shell = host.shell() == Some(plugin.as_str());

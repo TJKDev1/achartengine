@@ -16,6 +16,7 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::{AskAnswer, PanePlace, Scope};
 use achart_core::Settings;
+use achart_draw::input::Modifiers;
 use achart_draw::semantic::Node as SemanticNode;
 use achart_draw::text::Measure;
 use achart_draw::theme::{ColorToken, LengthToken, Lengths, Theme};
@@ -87,6 +88,39 @@ impl PaletteStyle {
             selected_row: self.selected_row,
             selected_row_text: self.text,
             row_height: Some(self.row_height),
+        }
+    }
+}
+
+/// The key a chord's primary modifier is on the host's platform (ADR 0056): Command on macOS,
+/// Control elsewhere. Mod+Enter in the palette runs a row and keeps the box open, and the footer
+/// names the key as the platform does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PrimaryKey {
+    /// Control, written `Ctrl`.
+    #[default]
+    Control,
+    /// Command, written `⌘`.
+    Command,
+}
+
+impl PrimaryKey {
+    /// How the footer writes the key.
+    #[must_use]
+    pub const fn glyph(self) -> &'static str {
+        match self {
+            Self::Control => "Ctrl",
+            Self::Command => "⌘",
+        }
+    }
+
+    /// Whether `modifiers` are this key alone, so Mod+Shift+Enter isn't Mod+Enter.
+    #[must_use]
+    pub const fn is_held(self, modifiers: Modifiers) -> bool {
+        let alone = !modifiers.shift && !modifiers.alt;
+        match self {
+            Self::Control => alone && modifiers.control && !modifiers.meta,
+            Self::Command => alone && modifiers.meta && !modifiers.control,
         }
     }
 }
@@ -312,6 +346,7 @@ pub(crate) struct PaletteState {
     pub(crate) active_touch: Option<u64>,
     pub(crate) ime: ImeState,
     pub(crate) next_thread: u64,
+    pub(crate) primary: PrimaryKey,
 }
 
 impl PaletteState {
@@ -387,6 +422,7 @@ impl Palette {
                 active_touch: None,
                 ime: ImeState::Idle,
                 next_thread: 1,
+                primary: PrimaryKey::default(),
             },
             ui,
         }
@@ -489,6 +525,18 @@ impl Palette {
     #[must_use]
     pub const fn show_plugin_ids(&self) -> bool {
         self.state.show_plugin_ids
+    }
+
+    /// The platform's primary modifier, which Mod+Enter means and the footer names.
+    #[must_use]
+    pub const fn primary_key(&self) -> PrimaryKey {
+        self.state.primary
+    }
+
+    /// Sets the platform's primary modifier, which Mod+Enter means and the footer names.
+    /// [`PrimaryKey::Control`] until a host sets it.
+    pub const fn set_primary_key(&mut self, primary: PrimaryKey) {
+        self.state.primary = primary;
     }
 
     /// Toggles showing plugin ids beside provider names on request.

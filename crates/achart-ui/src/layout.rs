@@ -9,6 +9,8 @@
 //! The whole tree sits `width.focus` inside the panel, and a scroll area's content as far inside
 //! the area, so the focus ring around a widget at an edge isn't clipped.
 
+#[cfg(feature = "row-parts")]
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -20,6 +22,8 @@ use achart_draw::theme::{LengthToken, Lengths, WeightToken};
 use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
+#[cfg(feature = "row-parts")]
+use crate::widget::KeyHint;
 use crate::widget::{
     Axis, ButtonIcon, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger,
     NumberField, Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
@@ -202,6 +206,32 @@ impl<'a> Ctx<'a> {
             .get(self.measure, content, self.length(size), weight)
     }
 
+    #[cfg(feature = "row-parts")]
+    /// How wide a key's box is: its label in `size.text-xs` with a small space each side, and
+    /// at least as wide as a line is high so a one-letter key is square.
+    pub(crate) fn key_cap_width(&self, key: &str) -> f32 {
+        let label = self
+            .measure_run(key, LengthToken::TextXs, WeightToken::Text)
+            .advance;
+        (label + 2.0 * self.space(Gap::Small)).max(self.line_height())
+    }
+
+    #[cfg(feature = "row-parts")]
+    /// How wide `keys` are, each in its box, a small space apart.
+    pub(crate) fn key_caps_width(&self, keys: &[Cow<'_, str>]) -> f32 {
+        let caps: f32 = keys.iter().map(|key| self.key_cap_width(key)).sum();
+        caps + self.space(Gap::Small) * float(keys.len().saturating_sub(1))
+    }
+
+    #[cfg(feature = "row-parts")]
+    /// How wide a [`KeyHint`] is: its keys, a small space, and its label in `size.text-sm`.
+    pub(crate) fn key_hint_width(&self, hint: &KeyHint<'_>) -> f32 {
+        let label = self
+            .measure_run(&hint.label, LengthToken::TextSm, WeightToken::Text)
+            .advance;
+        self.key_caps_width(&hint.keys) + self.space(Gap::Small) + label
+    }
+
     /// The height of a line of control text: the font's ascent and descent.
     pub(crate) fn line_height(&self) -> f32 {
         self.line
@@ -381,6 +411,8 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
         | Widget::Table(_)
         | Widget::Fill
         | Widget::Divider => leaf(leaf_width(ctx, widget)),
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(_) => leaf(leaf_width(ctx, widget)),
     }
 }
 
@@ -420,6 +452,8 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     let label = |content: &str| ctx.measure(content, TextStyle::Body).advance;
     match widget {
         Widget::Text(text) => ctx.measure(&text.content, text.style).advance,
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(hint) => ctx.key_hint_width(hint),
         Widget::Icon(_) => ctx.icon_side(),
         Widget::Button(button) => match button.icon {
             ButtonIcon::None => label(&button.label) + 2.0 * pad,
@@ -569,6 +603,8 @@ impl Placer<'_, '_> {
             Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
             Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            #[cfg(feature = "row-parts")]
+            Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
             Widget::Dropdown(choices) => {
                 let chosen = choices.options.get(choices.selected);
@@ -1016,6 +1052,8 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Stack(_)
         | Widget::Grid(_)
         | Widget::Divider => false,
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(_) => false,
     }
 }
 
@@ -1042,6 +1080,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Fill
         | Widget::Divider => false,
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(_) => false,
     }
 }
 

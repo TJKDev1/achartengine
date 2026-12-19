@@ -151,6 +151,11 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     let new = |role: Role, name: &str| Node::new(id.0, role, name, rect);
     let mut node = match laid.widget {
         Widget::Text(text) => new(Role::Text, &text.content),
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(hint) => {
+            let keys: Vec<&str> = hint.keys.iter().map(AsRef::as_ref).collect();
+            new(Role::Text, &format!("{} {}", keys.join(" "), hint.label))
+        }
         Widget::Button(button) => {
             let mut node = new(Role::Button, &button.label);
             // A toggle that is on reads as pressed, as a checked button.
@@ -227,6 +232,8 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Grid(_)
         | Widget::Fill
         | Widget::Divider => false,
+        #[cfg(feature = "row-parts")]
+        Widget::KeyHint(_) => false,
     }
 }
 
