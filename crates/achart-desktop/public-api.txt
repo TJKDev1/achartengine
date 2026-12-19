@@ -2164,6 +2164,25 @@ impl core::marker::Unpin for achart_desktop::FormResponse
 impl core::marker::UnsafeUnpin for achart_desktop::FormResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::FormResponse
+pub struct achart_desktop::FormWithoutNode<'a>
+pub achart_desktop::FormWithoutNode::owner: core::option::Option<achart_core::chart::Owner>
+pub achart_desktop::FormWithoutNode::plugin: &'a str
+pub achart_desktop::FormWithoutNode::target: &'a achart_desktop::LayerTarget
+pub achart_desktop::FormWithoutNode::your_defaults: achart_desktop::YourDefaults<'a>
+impl<'a> core::clone::Clone for achart_desktop::FormWithoutNode<'a>
+pub fn achart_desktop::FormWithoutNode<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_desktop::FormWithoutNode<'a>
+pub fn achart_desktop::FormWithoutNode<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Forget for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Freeze for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Move for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Send for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Sync for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::Unpin for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::FormWithoutNode<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::FormWithoutNode<'a>
 pub struct achart_desktop::HiddenPanel
 pub achart_desktop::HiddenPanel::node: achart_core::graph::NodeId
 pub achart_desktop::HiddenPanel::permissions: alloc::vec::Vec<achart_abi::manifest::Permission>
@@ -2280,6 +2299,8 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::export_defaults(&self, &alloc::collections::btree::map::BTreeMap<alloc::string::String, achart_workspace::share::PluginDefaults>, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::Host::export_preset(&self, &str, &achart_core::settings::Settings, achart_draw::theme::file::About) -> achart_workspace::share::ShareFile
 pub fn achart_desktop::Host::export_study_set(&self, achart_core::chart::ChartId, &[(alloc::string::String, achart_core::graph::NodeId)], core::option::Option<achart_core::graph::NodeId>, achart_draw::theme::file::About) -> core::result::Result<achart_workspace::share::ShareFile, achart_desktop::ShareExportError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::form_without_node<'a>(&'a self, &achart_desktop::FormWithoutNode<'_>, achart_host::settings_form::View, core::option::Option<&'a achart_core::schema::Schema>) -> core::result::Result<achart_desktop::PluginForm<'a>, achart_desktop::StackError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::import_setup(&mut self, &str, &achart_desktop::ReadSetup, &achart_desktop::SetupKeep, &achart_desktop::SetupImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::SetupImportOutcome, achart_desktop::ShareImportError>
 pub fn achart_desktop::Host::import_share(&mut self, &str, &achart_workspace::share::ShareFile, &achart_desktop::Keep, &achart_desktop::ImportTarget, core::option::Option<&achart_desktop::UserShareFolders>) -> core::result::Result<achart_desktop::ImportOutcome, achart_desktop::ShareImportError>
@@ -2628,6 +2649,25 @@ impl core::marker::Unpin for achart_desktop::NamedShare
 impl core::marker::UnsafeUnpin for achart_desktop::NamedShare
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::NamedShare
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::NamedShare
+pub struct achart_desktop::Narrower<'a>
+pub achart_desktop::Narrower::target: &'a achart_desktop::LayerTarget
+pub achart_desktop::Narrower::value: &'a achart_core::settings::Setting
+impl<'a> core::clone::Clone for achart_desktop::Narrower<'a>
+pub fn achart_desktop::Narrower<'a>::clone(&self) -> Self
+impl<'a> core::cmp::PartialEq for achart_desktop::Narrower<'a>
+pub fn achart_desktop::Narrower<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_desktop::Narrower<'a>
+pub fn achart_desktop::Narrower<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Forget for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Freeze for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Move for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Send for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Sync for achart_desktop::Narrower<'a>
+impl<'a> core::marker::Unpin for achart_desktop::Narrower<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::Narrower<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Narrower<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::Narrower<'a>
 pub struct achart_desktop::NewChart
 pub achart_desktop::NewChart::chart: achart_view::layout::Chart
 pub achart_desktop::NewChart::symbol: alloc::string::String
@@ -3008,6 +3048,26 @@ impl core::marker::Unpin for achart_desktop::PluginFolder
 impl core::marker::UnsafeUnpin for achart_desktop::PluginFolder
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginFolder
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginFolder
+pub struct achart_desktop::PluginForm<'a>
+pub achart_desktop::PluginForm::form: achart_host::settings_form::SettingsForm<'a>
+pub achart_desktop::PluginForm::resolved: achart_host::settings_stack::Resolved
+pub achart_desktop::PluginForm::stack: alloc::vec::Vec<achart_desktop::LayerTarget>
+impl achart_desktop::PluginForm<'_>
+pub fn achart_desktop::PluginForm<'_>::narrower(&self, &str) -> alloc::vec::Vec<achart_desktop::Narrower<'_>>
+pub fn achart_desktop::PluginForm<'_>::target(&self) -> core::option::Option<&achart_desktop::LayerTarget>
+impl<'a> core::clone::Clone for achart_desktop::PluginForm<'a>
+pub fn achart_desktop::PluginForm<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_desktop::PluginForm<'a>
+pub fn achart_desktop::PluginForm<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Forget for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::Freeze for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::Move for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::Send for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::Sync for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::Unpin for achart_desktop::PluginForm<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::PluginForm<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginForm<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginForm<'a>
 pub struct achart_desktop::PluginManager
 impl achart_desktop::PluginManager
 pub fn achart_desktop::PluginManager::bundled(&self) -> &[achart_desktop::BundledRow]

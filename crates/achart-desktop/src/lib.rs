@@ -88,10 +88,10 @@ pub use folder_dialog::{
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    CatalogFailed, CatalogRestart, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST, Host,
-    LayerTarget, MEMORY_BYTES, NotRestarted, OpenEntry, OpenedEntry, PreferencesUndoError,
-    Regranted, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant, YourDefaults,
-    decode_settings,
+    CatalogFailed, CatalogRestart, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST,
+    FormWithoutNode, Host, LayerTarget, MEMORY_BYTES, Narrower, NotRestarted, OpenEntry,
+    OpenedEntry, PluginForm, PreferencesUndoError, Regranted, StackError, Subject, TargetScope,
+    UnloadError, Unloaded, Variant, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,

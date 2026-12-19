@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps) and #615 (an undo of an edit of your defaults restores the preferences file)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file) and #616 (a form for a plugin with no node, in a chart's context)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -247,6 +247,18 @@ form has two views: **primary**, the primary fields only, for a quick panel, and
 field, with the advanced ones behind a switch. The shell's call that opens a settings form
 (ADR 0064, #269) takes a target and a view. Editing your defaults or a preset writes its file
 and updates the workspace's copy.
+
+The app's full settings page edits a plugin's layer, such as your defaults, often with no node of
+the plugin in view, and still has to say when a narrower layer wins on the chart the user is
+looking at. Its form is for the stack that a new node of the plugin would resolve from, owned by
+that chart, a window or nothing: the same layers and variants, without a node's own.
+
+Your defaults in that stack come from the workspace's copy if the graph holds any of its layers
+there, even only a variant, and otherwise from the preferences file, as a catalog reads them
+([ADR 0067](0067-sources-list-what-they-can-load.md)). The form includes the stack. Each entry
+names the layer that wins it, which the app can open a form on ("Edit there"), and the form lists
+for each field every layer above the target that sets it, from the one that wins down, with its
+value.
 
 Your defaults live in the preferences file, which goes to format version 2: each plugin's
 section holds only the values the user set, with their variants and the settings version. A
