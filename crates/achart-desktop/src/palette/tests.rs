@@ -12,7 +12,7 @@ use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{Command as AbiCommand, Commands, Keybinding, PluginCommands, SettingsForm};
 use achart_palette::{
     AddPlugin, AppCommand, CATALOG_WAIT_TIMEOUT_NANOS, History, NoIntents, PaletteAction,
-    PaletteEffect, QueryContext, SettingTarget, Sources,
+    PaletteEffect, QueryContext, SettingTarget, Sources, SymbolSource,
 };
 
 use super::{PaletteContext, PaletteLayer, PaletteSources, palette_command};
@@ -33,6 +33,7 @@ fn app_commands() -> Commands {
         ("palette", "Open the palette", "primary+p"),
         ("palette.commands", "Search commands", "primary+shift+p"),
         ("undo", "Undo", "primary+z"),
+        ("palette.pin", "Pin the source", "primary+k"),
     ];
     Commands {
         commands: bound
@@ -126,6 +127,7 @@ fn schema() -> SettingsSchema {
 struct Fixture {
     commands: Vec<AppCommand>,
     adds: Vec<AddPlugin>,
+    tabs: Vec<SymbolSource>,
     history: History,
     keymap: Keymap,
     theme: Theme,
@@ -151,6 +153,12 @@ impl Fixture {
         Self {
             commands: sources.app_commands,
             adds: vec![rsi()],
+            tabs: vec![SymbolSource {
+                plugin_id: "src.kraken".into(),
+                name: "Kraken".into(),
+                pinned: false,
+                current: false,
+            }],
             history: History::new(),
             keymap: keymap(),
             theme: Theme::new(Mode::Dark),
@@ -161,6 +169,7 @@ impl Fixture {
         Sources {
             app_commands: &self.commands,
             add_plugins: &self.adds,
+            symbol_tabs: &self.tabs,
             ..Sources::default()
         }
     }
@@ -289,7 +298,8 @@ fn ran(effects: &[PaletteEffect]) -> Vec<&PaletteAction> {
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SubmitAsk { .. }
-            | PaletteEffect::SymbolSearchChanged(_) => None,
+            | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::TogglePin { .. } => None,
         })
         .collect()
 }
@@ -512,6 +522,32 @@ fn the_undo_chord_abandons_a_preview() {
     assert!(undo.used);
     assert_eq!(undo.effects, vec![PaletteEffect::AbandonPreview]);
     assert!(layer.is_open(), "undo leaves the box open");
+}
+
+#[test]
+fn the_pin_chord_pins_the_source_whose_tab_shows() {
+    let fixture = Fixture::new();
+    let mut layer = opened(&fixture, Some(Scope::Symbols));
+    let on_pinned = input(&mut layer, &fixture, WINDOW, &control("k", false));
+    assert!(
+        on_pinned.effects.is_empty(),
+        "the Pinned tab has nothing to pin"
+    );
+    let tab = key(
+        Key::Named(NamedKey::Tab),
+        KeyState::Pressed,
+        Modifiers::NONE,
+    );
+    drop(input(&mut layer, &fixture, WINDOW, &tab));
+    let pinned = input(&mut layer, &fixture, WINDOW, &control("k", false));
+    assert!(pinned.used);
+    assert_eq!(
+        pinned.effects,
+        vec![PaletteEffect::TogglePin {
+            plugin: "src.kraken".into()
+        }]
+    );
+    assert!(layer.is_open(), "pinning leaves the box open");
 }
 
 #[test]

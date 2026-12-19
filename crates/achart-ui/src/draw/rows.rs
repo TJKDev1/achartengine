@@ -164,7 +164,7 @@ impl Painter<'_, '_> {
     /// selected row when the row isn't selected, or no keys.
     fn end_part_width(&self, part: &RowEnd<'_>, selected: bool) -> Option<f32> {
         match part {
-            RowEnd::Text(text) => Some(self.small_advance(text)),
+            RowEnd::Text(text) | RowEnd::Change { text, .. } => Some(self.small_advance(text)),
             RowEnd::Selected(text) => selected.then(|| self.small_advance(text)),
             RowEnd::Keys(keys) if keys.is_empty() => None,
             RowEnd::Keys(keys) => {
@@ -206,6 +206,21 @@ impl Painter<'_, '_> {
             match part {
                 RowEnd::Text(text) | RowEnd::Selected(text) => {
                     self.sized_label(text, rect, x, (LengthToken::TextSm, muted));
+                }
+                RowEnd::Change { text, rising } => {
+                    let color = match (rising, look.selected) {
+                        (Some(true), false) => ColorToken::UpText,
+                        (Some(true), true) => ColorToken::SelectedRowUp,
+                        (Some(false), false) => ColorToken::DownText,
+                        (Some(false), true) => ColorToken::SelectedRowDown,
+                        (None, _) => look.muted,
+                    };
+                    self.sized_label(
+                        text,
+                        rect,
+                        x,
+                        (LengthToken::TextSm, (color, WeightToken::Text)),
+                    );
                 }
                 RowEnd::Keys(keys) => self.key_caps(keys, rect, x, look.muted),
                 RowEnd::Dot => {

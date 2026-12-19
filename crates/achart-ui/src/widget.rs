@@ -404,6 +404,15 @@ pub enum RowEnd<'a> {
     /// that is on or off. A screen reader hears the row as checked when it's on, and "on" or
     /// "off" in its value. The row handles what pressing it does.
     Switch(bool),
+    /// A price's change, such as `+2.14%`, in `color.up-text` when `rising` is `Some(true)`,
+    /// `color.down-text` when `Some(false)`, and `color.text-muted` when `None` (on a selected
+    /// row, `color.selected-row-up` and `color.selected-row-down`).
+    Change {
+        /// The change as the row shows it.
+        text: Cow<'a, str>,
+        /// Which way the price moved, or `None` for no change.
+        rising: Option<bool>,
+    },
 }
 
 impl<S: AsRef<str>, const N: usize> Rows for [S; N] {

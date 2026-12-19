@@ -1717,6 +1717,8 @@ pub achart_palette::view::PaletteEffect::SubmitAsk::plugin: alloc::string::Strin
 pub achart_palette::view::PaletteEffect::SubmitAsk::question: alloc::string::String
 pub achart_palette::view::PaletteEffect::SubmitAsk::thread: u64
 pub achart_palette::view::PaletteEffect::SymbolSearchChanged(achart_palette::rows::SymbolSearch)
+pub achart_palette::view::PaletteEffect::TogglePin
+pub achart_palette::view::PaletteEffect::TogglePin::plugin: alloc::string::String
 pub achart_palette::view::PaletteEffect::UpdatePreview
 pub achart_palette::view::PaletteEffect::UpdatePreview::inputs: achart_core::settings::Settings
 pub achart_palette::view::PaletteEffect::UpdatePreview::place: achart_abi::palette::ask::PanePlace
@@ -1811,6 +1813,7 @@ pub const fn achart_palette::view::Palette::is_waiting_for_catalogs(&self) -> bo
 pub const fn achart_palette::view::Palette::level(&self) -> &achart_palette::view::PaletteLevel
 pub fn achart_palette::view::Palette::new() -> Self
 pub fn achart_palette::view::Palette::open(&mut self, core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::QueryContext<'_>)
+pub fn achart_palette::view::Palette::pin_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::query(&self) -> &str
 pub fn achart_palette::view::Palette::receive_ask_answer(&mut self, achart_abi::palette::ask::AskAnswer, &achart_palette::plan::PlanEnvironment<'_>)
 pub const fn achart_palette::view::Palette::rect(&self) -> achart_draw::Rect
@@ -2458,6 +2461,8 @@ pub achart_palette::PaletteEffect::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::PaletteEffect::SubmitAsk::question: alloc::string::String
 pub achart_palette::PaletteEffect::SubmitAsk::thread: u64
 pub achart_palette::PaletteEffect::SymbolSearchChanged(achart_palette::rows::SymbolSearch)
+pub achart_palette::PaletteEffect::TogglePin
+pub achart_palette::PaletteEffect::TogglePin::plugin: alloc::string::String
 pub achart_palette::PaletteEffect::UpdatePreview
 pub achart_palette::PaletteEffect::UpdatePreview::inputs: achart_core::settings::Settings
 pub achart_palette::PaletteEffect::UpdatePreview::place: achart_abi::palette::ask::PanePlace
@@ -3551,6 +3556,7 @@ pub const fn achart_palette::view::Palette::is_waiting_for_catalogs(&self) -> bo
 pub const fn achart_palette::view::Palette::level(&self) -> &achart_palette::view::PaletteLevel
 pub fn achart_palette::view::Palette::new() -> Self
 pub fn achart_palette::view::Palette::open(&mut self, core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::QueryContext<'_>)
+pub fn achart_palette::view::Palette::pin_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::query(&self) -> &str
 pub fn achart_palette::view::Palette::receive_ask_answer(&mut self, achart_abi::palette::ask::AskAnswer, &achart_palette::plan::PlanEnvironment<'_>)
 pub const fn achart_palette::view::Palette::rect(&self) -> achart_draw::Rect

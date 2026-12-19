@@ -277,7 +277,7 @@ fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
     }
     for part in &parts.end {
         match part {
-            RowEnd::Text(text) => said.push(text.as_ref().into()),
+            RowEnd::Text(text) | RowEnd::Change { text, .. } => said.push(text.as_ref().into()),
             RowEnd::Selected(text) => {
                 if selected {
                     said.push(text.as_ref().into());

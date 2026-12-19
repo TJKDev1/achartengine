@@ -23,7 +23,7 @@ use crate::rows::{CommandOwner, PaletteAction, QueryContext, SymbolSearch};
 use crate::scope::parse_scope;
 use crate::wait::{EnterDecision, QueryState, SelectionState};
 
-use super::tree::{UiMessage, build_tree};
+use super::tree::{PIN_SOURCE, SYMBOL_TABS, UiMessage, build_tree};
 use super::{
     AskSession, DrawContext, FOLLOWUP_FIELD, ImeState, PALETTE_LIST, Palette, PaletteEffect,
     PaletteLevel, PaletteResponse, PressState, QUERY_FIELD,
@@ -288,6 +288,15 @@ impl Palette {
             }
             return self.close_consuming();
         }
+        if named == Some(NamedKey::Tab) && is_tab_step(event) && !self.state.tabs.is_empty() {
+            let effects = self.step_tab(event.modifiers.shift, ctx);
+            return PaletteResponse {
+                effects,
+                used: true,
+                redraw: true,
+                ..PaletteResponse::default()
+            };
+        }
         if matches!(
             named,
             Some(NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::PageUp | NamedKey::PageDown)
@@ -486,6 +495,12 @@ impl Palette {
         for message in response.messages {
             self.apply_message(message, ctx, kind, &mut effects);
         }
+        // A press on the `@` tabs or the pin control takes the focus, and a press on the tab
+        // already shown sends no message, so the query field takes it back here: typing and
+        // Enter keep working, and Tab keeps stepping through the tabs.
+        if matches!(self.ui.focus(), Some(key) if key == SYMBOL_TABS || key == PIN_SOURCE) {
+            self.ui.set_focus(Some(QUERY_FIELD));
+        }
         PaletteResponse {
             effects,
             used: response.used,
@@ -512,6 +527,8 @@ impl Palette {
                 let cleared = self.clear_scope(ctx);
                 effects.extend(cleared.effects);
             }
+            UiMessage::SymbolTab(index) => effects.extend(self.select_tab(index, ctx)),
+            UiMessage::TogglePin => effects.extend(self.pin_pressed()),
             UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, kind),
             UiMessage::DisableSearchAsYouType(plugin) => {
                 self.ui.set_focus(Some(QUERY_FIELD));
@@ -928,20 +945,63 @@ impl Palette {
         }
     }
 
-    /// Widens the `@` search to every source and keeps the box open on the same query, so the
-    /// user picks from what the other catalogs answer.
-    fn search_all_sources(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
-        self.state.symbols = SymbolSearch::AllSources;
+    /// Moves to the next tab, or the one before with `back`, wrapping round. After All sources
+    /// it starts from the Pinned tab.
+    fn step_tab(&mut self, back: bool, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        let count = self.state.tabs.len() + 1;
+        let next = match (self.state.tab_index(), back) {
+            (None, false) => 1,
+            (None, true) => count - 1,
+            (Some(index), false) => (index + 1) % count,
+            (Some(index), true) => (index + count - 1) % count,
+        };
+        self.select_tab(next, ctx)
+    }
+
+    /// Shows tab `index`: 0 for Pinned, then the source tabs.
+    pub(crate) fn select_tab(
+        &mut self,
+        index: usize,
+        ctx: &QueryContext<'_>,
+    ) -> Vec<PaletteEffect> {
+        let symbols = match index.checked_sub(1) {
+            None => SymbolSearch::CurrentAndPinned,
+            Some(source) => match self.state.tabs.get(source) {
+                Some(tab) => SymbolSearch::Source(tab.plugin_id.clone()),
+                None => return Vec::new(),
+            },
+        };
+        self.change_symbol_search(symbols, ctx)
+    }
+
+    /// Shows `symbols`, refreshes the rows and tells the host which catalogs to run and to send
+    /// them the query.
+    fn change_symbol_search(
+        &mut self,
+        symbols: SymbolSearch,
+        ctx: &QueryContext<'_>,
+    ) -> Vec<PaletteEffect> {
+        if self.state.symbols == symbols {
+            return Vec::new();
+        }
+        self.state.symbols = symbols.clone();
         self.state.user_moved_selection = false;
-        self.ui.set_focus(Some(QUERY_FIELD));
+        let _cancelled = self.state.wait.cancel();
         self.refresh(ctx);
         vec![
-            PaletteEffect::SymbolSearchChanged(SymbolSearch::AllSources),
+            PaletteEffect::SymbolSearchChanged(symbols),
             PaletteEffect::QueryChanged {
                 scope: self.state.scope,
                 query: self.state.query.clone(),
             },
         ]
+    }
+
+    /// Widens the `@` search to every source and keeps the box open on the same query, so the
+    /// user picks from what the other catalogs answer.
+    fn search_all_sources(&mut self, ctx: &QueryContext<'_>) -> Vec<PaletteEffect> {
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.change_symbol_search(SymbolSearch::AllSources, ctx)
     }
 
     fn enter_add_form(
@@ -1145,6 +1205,15 @@ fn is_wait_cancelling_key(event: &KeyEvent) -> bool {
         }
         KeyName::Other => false,
     }
+}
+
+/// Whether a Tab press steps through the `@` scope's tabs: alone or with Shift, never with a
+/// chord modifier.
+const fn is_tab_step(event: &KeyEvent) -> bool {
+    matches!(event.state, KeyState::Pressed)
+        && !event.modifiers.control
+        && !event.modifiers.alt
+        && !event.modifiers.meta
 }
 
 fn ask_plugin_of(action: &PaletteAction) -> Option<&str> {
