@@ -1,0 +1,28 @@
+[package]
+name = "achart-test-plugin-dock"
+description = "The minimal shell of T10: a toolbar above each window's charts with the watchlist docked on the right behind a divider the user drags, built with shell_plugin!."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-sdk = { path = "../../../achart-sdk", version = "0.0.0" }
+
+[dev-dependencies]
+# Runs the plugin's wasm build as a shell beside the native shell.
+achart-host-wasmtime = { path = "../..", version = "0.0.0", features = [
+  "testing",
+] }

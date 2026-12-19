@@ -83,11 +83,13 @@ declare -A allowed=(
   # crosshair, a source that caches the older bars it fetches, achart-series' histogram as a
   # series and its next build, a button that counts its clicks as a panel drawn on its canvas, a
   # settings form as a panel built with achart-ui, a watchlist built with achart-ui and a
-  # sparkline drawn on its canvas, and a contained plugin whose toggle may be a plan step.
+  # sparkline drawn on its canvas, a contained plugin whose toggle may be a plan step, and the
+  # minimal shell of T10, which docks the watchlist beside the charts.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
   [achart-test-plugin-counter-next]="achart-sdk"
+  [achart-test-plugin-dock]="achart-sdk"
   [achart-test-plugin-form]="achart-ui achart-sdk"
   [achart-test-plugin-fetcher]="achart-sdk"
   [achart-test-plugin-greeter]="achart-sdk"
@@ -168,6 +170,7 @@ declare -A forbidden=(
   [achart-test-plugin-catalog]="$engine_forbidden"
   [achart-test-plugin-counter]="$engine_forbidden"
   [achart-test-plugin-counter-next]="$engine_forbidden"
+  [achart-test-plugin-dock]="$engine_forbidden"
   [achart-test-plugin-form]="$engine_forbidden"
   [achart-test-plugin-fetcher]="$engine_forbidden"
   [achart-test-plugin-greeter]="$engine_forbidden"
