@@ -18,6 +18,9 @@ use super::panels::contains;
 use super::{Routed, ShellEffect, WindowKey, Windows};
 use crate::Host;
 
+/// The empty state's heading, above the line naming the missing plugin. The host can't tell
+/// bars from lines or volume, so it doesn't name what the chart lacks.
+const HEADING: &str = "Nothing to draw";
 /// The label of the button that restores the missing plugin.
 const RESTORE: &str = "Restore";
 
@@ -66,12 +69,12 @@ impl Windows {
                 continue;
             };
             let rect = rect_of(area);
-            let title = if missing.removed {
+            let detail = if missing.removed {
                 format!("{} removed", missing.name)
             } else {
                 format!("{} missing", missing.name)
             };
-            let button = draw_empty_state(rect, &title, metrics, measure, &mut commands);
+            let button = draw_empty_state(rect, &detail, metrics, measure, &mut commands);
             buttons.push((button, missing.plugin));
         }
         window.panel_state.empty.buttons = buttons;
@@ -140,16 +143,19 @@ impl Metrics {
     }
 }
 
-/// Draws `title` and a Restore button centred in `area`, and returns the button's rectangle.
+/// Draws [`HEADING`], `detail` under it and a Restore button centred in `area`, and returns
+/// the button's rectangle.
 fn draw_empty_state(
     area: Rect,
-    title: &str,
+    detail: &str,
     metrics: Metrics,
     measure: &dyn Measure,
     commands: &mut Vec<Command>,
 ) -> Rect {
-    let title_run = run(title, metrics.font_size, WeightToken::Strong);
-    let title_size = measure.measure(&title_run);
+    let heading_run = run(HEADING, metrics.font_size, WeightToken::Strong);
+    let heading_size = measure.measure(&heading_run);
+    let detail_run = run(detail, metrics.font_size, WeightToken::Text);
+    let detail_size = measure.measure(&detail_run);
     let label_run = run(RESTORE, metrics.font_size, WeightToken::Text);
     let label_size = measure.measure(&label_run);
     let line = metrics.font_size * LINE_HEIGHT;
@@ -158,20 +164,31 @@ fn draw_empty_state(
         label_size.advance + 4.0 * metrics.padding,
         line + 2.0 * metrics.padding,
     );
-    let height = line + metrics.gap + button_height;
+    let height = 2.0 * line + metrics.gap + button_height;
     let top = area.y + ((area.height - height) * 0.5).max(0.0);
     let centre = area.x + area.width * 0.5;
     let button = Rect {
         x: centre - button_width * 0.5,
-        y: top + line + metrics.gap,
+        y: top + 2.0 * line + metrics.gap,
         width: button_width,
         height: button_height,
     };
     let drawn = vec![
         text(
-            title_run,
-            Point::new(centre - title_size.advance * 0.5, top + title_size.ascent),
+            heading_run,
+            Point::new(
+                centre - heading_size.advance * 0.5,
+                top + heading_size.ascent,
+            ),
             ColorToken::Text,
+        ),
+        text(
+            detail_run,
+            Point::new(
+                centre - detail_size.advance * 0.5,
+                top + line + detail_size.ascent,
+            ),
+            ColorToken::TextMuted,
         ),
         Command::FillRects {
             color: ColorToken::Accent.into(),
