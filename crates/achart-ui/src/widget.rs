@@ -372,7 +372,8 @@ pub enum RowEnd<'a> {
     /// A dot in the row's text colour: a toggle that is on.
     Dot,
     /// A switch, on or off, as a [`Checkbox`] with [`CheckLook::Switch`] draws it: a setting
-    /// that is on or off. The row handles what pressing it does.
+    /// that is on or off. A screen reader hears the row as checked when it's on, and "on" or
+    /// "off" in its value. The row handles what pressing it does.
     Switch(bool),
 }
 

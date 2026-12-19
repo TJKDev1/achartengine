@@ -285,7 +285,9 @@ fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
                 let keys: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
                 said.push(keys.join("+"));
             }
-            RowEnd::Dot | RowEnd::Switch(_) => {}
+            // Read out too, since not every screen reader says a row is checked.
+            RowEnd::Switch(on) => said.push(String::from(if *on { "on" } else { "off" })),
+            RowEnd::Dot => {}
         }
     }
     said.join(", ")
