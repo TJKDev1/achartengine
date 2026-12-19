@@ -8,9 +8,9 @@ use crate::trust::tests::Halves;
 #[test]
 fn the_title_and_button_are_centred_in_the_chart() {
     // With `Halves` each character is half the font size wide and its ascent is three
-    // quarters of it, so with a 10 px font: the title "ABCD" is 20 wide, "Restore" 35, a line
-    // 12.5 high; the button is 35 + 4 * 2 = 43 by 12.5 + 2 * 2 = 16.5, and the block
-    // 12.5 + 4 + 16.5 = 33 high, starting at 50 + (100 - 33) / 2 = 83.5.
+    // quarters of it, so with a 10 px font: "Nothing to draw" is 75 wide, the detail "ABCD" 20,
+    // "Restore" 35, a line 12.5 high; the button is 35 + 4 * 2 = 43 by 12.5 + 2 * 2 = 16.5, and
+    // the block 2 * 12.5 + 4 + 16.5 = 45.5 high, starting at 50 + (100 - 45.5) / 2 = 77.25.
     let metrics = Metrics {
         font_size: 10.0,
         padding: 2.0,
@@ -28,7 +28,7 @@ fn the_title_and_button_are_centred_in_the_chart() {
         button,
         Rect {
             x: 178.5,
-            y: 100.0,
+            y: 106.25,
             width: 43.0,
             height: 16.5,
         },
@@ -55,10 +55,11 @@ fn the_title_and_button_are_centred_in_the_chart() {
     assert_eq!(
         texts,
         [
-            ("ABCD", Point::new(190.0, 91.0)),
-            ("Restore", Point::new(182.5, 109.5)),
+            ("Nothing to draw", Point::new(162.5, 84.75)),
+            ("ABCD", Point::new(190.0, 97.25)),
+            ("Restore", Point::new(182.5, 115.75)),
         ],
-        "the title above the button's label"
+        "the heading, the detail and the button's label"
     );
 }
 
@@ -78,7 +79,7 @@ fn a_chart_too_short_for_the_state_starts_it_at_its_top() {
     let button = draw_empty_state(area, "A", metrics, &Halves, &mut Vec::new());
     assert_eq!(
         button.y.to_bits(),
-        (10.0_f32 + 12.5 + 4.0).to_bits(),
+        (10.0_f32 + 2.0 * 12.5 + 4.0).to_bits(),
         "the block starts at the chart's top"
     );
 }
