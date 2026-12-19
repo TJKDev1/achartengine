@@ -122,9 +122,9 @@ pub use theme::{
     ThemeStack, appearance_fields,
 };
 pub use trust::{
-    Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage, PermissionPrompt,
-    PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState, Screen, TrustMark,
-    TrustMarkError, describe, describe_host,
+    BundledRow, Choice, Decision, ManagerRequest, ManagerResponse, ManagerRow, ManagerStage,
+    PermissionPrompt, PermissionText, PluginManager, PromptItem, PromptStage, Purpose, RowState,
+    Screen, TrustMark, TrustMarkError, describe, describe_host,
 };
 pub use window::{
     App, DOUBLE_CLICK, FileDrop, MultiWindowApp, WindowIcon, WindowOptions, monotonic_clock, run,

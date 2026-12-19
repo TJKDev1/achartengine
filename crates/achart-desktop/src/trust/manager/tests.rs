@@ -14,8 +14,8 @@ use super::super::layout::tests::{
 };
 use super::super::mark::TrustMark;
 use super::{
-    CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager, REMOVE_ANYWAY,
-    RowState, row_ids,
+    BundledRow, CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager,
+    REMOVE_ANYWAY, RowState, row_ids,
 };
 use crate::LogicalSize;
 use crate::grants_file::Approval;
@@ -236,6 +236,85 @@ fn a_manager_with_no_plugins_says_so() {
         shown,
         ["Plugins", "No plugins are installed.", "Close"],
         "the screen"
+    );
+}
+
+fn bundled(id: &str, granted: &[Permission], required: bool) -> BundledRow {
+    BundledRow {
+        id: id.into(),
+        version: "0.1.0".into(),
+        granted: granted.iter().map(describe).collect(),
+        required,
+    }
+}
+
+#[test]
+fn bundled_plugins_are_listed_apart_from_installed_ones() {
+    let manager = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)])
+        .with_bundled(vec![
+            bundled("app.candles", &[], true),
+            bundled("app.feed", &[Permission::Storage], false),
+        ]);
+    let screen = manager.draw(&Theme::default(), window(), measure());
+    assert_eq!(
+        texts(&screen),
+        [
+            "Plugins",
+            "Built in",
+            "app.candles 0.1.0, required",
+            "May do nothing beyond computing on its inputs.",
+            "app.feed 0.1.0",
+            "Keep its own data on this computer",
+            "Installed",
+            "test.plain 1.0.0",
+            "May do nothing beyond computing on its inputs.",
+            "Review permissions",
+            "Remove",
+            "Close",
+        ],
+        "the screen"
+    );
+    assert!(all_tokens(&screen), "every colour is a token");
+}
+
+#[test]
+fn installed_group_says_none_when_only_bundled() {
+    let manager = PluginManager::new(&[]).with_bundled(vec![bundled("app.candles", &[], true)]);
+    assert_eq!(
+        manager.bundled(),
+        [bundled("app.candles", &[], true)],
+        "the bundled rows"
+    );
+    let drawn = manager.draw(&Theme::default(), window(), measure());
+    assert_eq!(
+        texts(&drawn),
+        [
+            "Plugins",
+            "Built in",
+            "app.candles 0.1.0, required",
+            "May do nothing beyond computing on its inputs.",
+            "Installed",
+            "No plugins are installed.",
+            "Close",
+        ],
+        "the screen"
+    );
+}
+
+#[test]
+fn bundled_rows_leave_the_installed_buttons_in_place() {
+    let mut manager = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)])
+        .with_bundled(vec![bundled("app.candles", &[], true)]);
+    let (review, remove) = row_ids(0);
+    assert_eq!(
+        click(&mut manager, review),
+        request(ManagerRequest::Review("test.plain".into())),
+        "review"
+    );
+    assert_eq!(
+        click(&mut manager, remove),
+        request(ManagerRequest::Remove("test.plain".into())),
+        "remove"
     );
 }
 
