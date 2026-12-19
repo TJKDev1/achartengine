@@ -162,4 +162,31 @@ mod tests {
             "invalid UTF-8"
         );
     }
+
+    #[test]
+    fn errors_say_what_failed_and_keep_their_cause() {
+        use std::error::Error as _;
+
+        let cases = [
+            (LineError::TooLong, "the line is longer than allowed", false),
+            (
+                LineError::Truncated,
+                "the connection closed inside a line",
+                false,
+            ),
+            (LineError::NotUtf8, "the line isn't UTF-8", false),
+            (
+                LineError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+                "reading failed: ",
+                true,
+            ),
+        ];
+        for (error, message, has_source) in cases {
+            assert!(
+                error.to_string().starts_with(message),
+                "`{error}` should start with `{message}`"
+            );
+            assert_eq!(error.source().is_some(), has_source, "source of {error}");
+        }
+    }
 }

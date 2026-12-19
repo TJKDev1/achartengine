@@ -143,3 +143,6 @@ fn token_user(token: &OwnedHandle) -> io::Result<User> {
     let bytes = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), sid_length) };
     Ok(bytes.to_vec())
 }
+
+#[cfg(test)]
+mod tests;

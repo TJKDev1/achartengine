@@ -1,13 +1,24 @@
 //! The client's socket and user check on macOS and Linux: a Unix domain socket, and the peer's
 //! user id from `getpeereid` or `SO_PEERCRED`.
 
-use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use super::ClientError;
 use crate::discovery::Discovery;
+
+// The two ways to read the peer's user live in files of their own, so CI's mutation testing,
+// which runs on Linux, can leave out the one it can't build (`.cargo/mutants.toml`).
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+mod getpeereid;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod so_peercred;
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+use getpeereid::peer_user;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use so_peercred::peer_user;
 
 pub(super) type Stream = UnixStream;
 
@@ -43,50 +54,4 @@ pub(super) fn current_user() -> Result<User, ClientError> {
     // The effective user, which is what getpeereid and SO_PEERCRED give for the host.
     // SAFETY: geteuid takes no arguments, can't fail and touches no memory of ours.
     Ok(unsafe { libc::geteuid() })
-}
-
-#[cfg(any(target_os = "linux", target_os = "android"))]
-#[expect(
-    unsafe_code,
-    reason = "SO_PEERCRED is read through libc; ADR 0074 requires the client to check the host's user"
-)]
-fn peer_user(socket: RawFd) -> io::Result<User> {
-    let mut credentials = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length =
-        libc::socklen_t::try_from(size_of::<libc::ucred>()).map_err(io::Error::other)?;
-    // SAFETY: `credentials` and `length` are live locals, and `length` holds the size of
-    // `credentials`, so the kernel writes only inside it.
-    let result = unsafe {
-        libc::getsockopt(
-            socket,
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&raw mut credentials).cast(),
-            &raw mut length,
-        )
-    };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(credentials.uid)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-#[expect(
-    unsafe_code,
-    reason = "getpeereid is a libc call; ADR 0074 requires the client to check the host's user"
-)]
-fn peer_user(socket: RawFd) -> io::Result<User> {
-    let mut uid: libc::uid_t = 0;
-    let mut gid: libc::gid_t = 0;
-    // SAFETY: `uid` and `gid` are live locals that getpeereid writes one id each into.
-    let result = unsafe { libc::getpeereid(socket, &raw mut uid, &raw mut gid) };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(uid)
 }

@@ -548,4 +548,48 @@ mod tests {
             "an op that isn't a string"
         );
     }
+
+    #[test]
+    fn errors_say_what_failed_and_keep_their_cause() {
+        use std::error::Error as _;
+
+        let syntax = achart_json::parse("{").expect_err("not JSON");
+        let cases = [
+            (
+                ParseError::NotJson(syntax),
+                format!("not JSON: {syntax}"),
+                true,
+            ),
+            (ParseError::NotObject, "not a JSON object".to_owned(), false),
+            (
+                ParseError::Missing("id"),
+                "no `id` member".to_owned(),
+                false,
+            ),
+            (
+                ParseError::Invalid("id"),
+                "the `id` member has the wrong type or value".to_owned(),
+                false,
+            ),
+        ];
+        for (error, message, has_source) in cases {
+            assert_eq!(error.to_string(), message, "message of {error:?}");
+            assert_eq!(error.source().is_some(), has_source, "source of {error}");
+        }
+        let answer = ErrorAnswer {
+            kind: ErrorKind::NotFound,
+            message: "no plugin ind.nope is linked".to_owned(),
+        };
+        assert_eq!(
+            answer.to_string(),
+            "not-found: no plugin ind.nope is linked",
+            "an error answer"
+        );
+        assert_eq!(ErrorKind::Busy.to_string(), "busy", "a kind");
+        assert_eq!(
+            ErrorKind::Other("later".to_owned()).to_string(),
+            "later",
+            "a kind from a newer host"
+        );
+    }
 }

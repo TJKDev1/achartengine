@@ -300,4 +300,54 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
         assert_eq!(read.unwrap(), example(), "the file's contents");
     }
+
+    #[test]
+    fn a_channel_json_that_cant_be_read_is_an_io_error() {
+        let folder = std::env::temp_dir().join(format!(
+            "achart-dev-channel-{}-unreadable",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(folder.join(DISCOVERY_FILE)).unwrap();
+        let read = Discovery::read(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(
+            matches!(read, Err(DiscoveryError::Io(_))),
+            "a folder named channel.json: {read:?}"
+        );
+    }
+
+    #[test]
+    fn errors_say_what_failed_and_keep_their_cause() {
+        use std::error::Error as _;
+
+        let cases = [
+            (
+                DiscoveryError::NoFile,
+                "no channel.json: the app isn't running with dev mode on",
+                false,
+            ),
+            (
+                DiscoveryError::Io(io::Error::from(io::ErrorKind::PermissionDenied)),
+                "can't read channel.json: ",
+                true,
+            ),
+            (
+                DiscoveryError::UnsupportedFormat(2),
+                "channel.json has format 2, and this client reads format 1",
+                false,
+            ),
+            (
+                DiscoveryError::Parse(ParseError::NotObject),
+                "channel.json is malformed: not a JSON object",
+                true,
+            ),
+        ];
+        for (error, message, has_source) in cases {
+            assert!(
+                error.to_string().starts_with(message),
+                "`{error}` should start with `{message}`"
+            );
+            assert_eq!(error.source().is_some(), has_source, "source of {error}");
+        }
+    }
 }

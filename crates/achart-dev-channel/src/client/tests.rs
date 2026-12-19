@@ -2,13 +2,21 @@
 
 #![cfg(unix)]
 
+use std::error::Error as _;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use super::*;
 use crate::message::ErrorKind;
+
+/// How long the fake host waits for a line. A client that sends no line, or one without its
+/// `\n`, fails the test after this instead of hanging it, since the client has no timeout of
+/// its own yet (#609).
+const HOST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -30,6 +38,9 @@ impl FakeHost {
         let listener = UnixListener::bind(&path).unwrap();
         let thread = thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
+            // macOS refuses the option once the client has closed, and then there is nothing
+            // left to wait for.
+            drop(stream.set_read_timeout(Some(HOST_READ_TIMEOUT)));
             let mut writer = stream.try_clone().unwrap();
             let mut lines = Vec::new();
             for line in BufReader::new(stream).lines() {
@@ -232,23 +243,33 @@ fn a_host_that_closes_before_answering_is_reported() {
 }
 
 #[test]
-fn a_request_over_1_mib_is_not_sent() {
+fn a_request_of_exactly_1_mib_is_sent_and_one_byte_more_is_not() {
     let host = FakeHost::start("long-request", host_answer);
     let mut client = Client::connect(&host.discovery(), "test").unwrap();
-    let args = Json::Str("x".repeat(MAX_REQUEST_LINE));
-    let result = client.request("app.info", Some(args));
+    // The line of a request with empty text arguments, without its `\n`. Ids 2 and 3, which the
+    // two requests get, have the same length.
+    let empty = Request {
+        id: 2,
+        op: "app.info".to_owned(),
+        args: Some(Json::Str(String::new())),
+    };
+    let room = MAX_REQUEST_LINE - (empty.to_line().len() - 1);
+
+    let over = client.request("app.info", Some(Json::Str("x".repeat(room + 1))));
     assert!(
-        matches!(result, Err(ClientError::RequestTooLong)),
-        "refused: {result:?}"
+        matches!(over, Err(ClientError::RequestTooLong)),
+        "one byte over 1 MiB: {over:?}"
     );
-    let fits = client.request("app.info", None).unwrap();
+    let at_cap = client.request("app.info", Some(Json::Str("x".repeat(room))));
     assert_eq!(
-        fits,
+        at_cap.unwrap(),
         Ok(Json::Str("app.info".to_owned())),
-        "the next request"
+        "exactly 1 MiB"
     );
     drop(client);
-    assert_eq!(host.lines().len(), 2, "the hello and the request that fits");
+    let lines = host.lines();
+    assert_eq!(lines.len(), 2, "the hello and the request at the cap");
+    assert_eq!(lines[1].len(), MAX_REQUEST_LINE, "the request's line");
 }
 
 #[test]
@@ -322,4 +343,113 @@ fn only_a_missing_or_refusing_socket_means_dev_mode_is_off() {
             "{kind}: `{error}` should start with `{message}`"
         );
     }
+}
+
+#[test]
+fn the_socket_peer_is_this_process_user() {
+    let file =
+        std::env::temp_dir().join(format!("achart-dev-channel-{}-owner", std::process::id()));
+    std::fs::write(&file, b"").unwrap();
+    let owner = std::fs::metadata(&file).unwrap().uid();
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(
+        platform::current_user().unwrap(),
+        owner,
+        "the user that owns the files this process creates"
+    );
+
+    let (client_end, _host_end) = UnixStream::pair().unwrap();
+    let peer = platform::server_user(&client_end, &discovery_at("/unused")).unwrap();
+    assert_eq!(peer, owner, "the peer's user");
+}
+
+/// Checks each error's message starts with the text given, and whether it has a source.
+fn check_errors(cases: Vec<(ClientError, &str, bool)>) {
+    for (error, message, has_source) in cases {
+        assert!(
+            error.to_string().starts_with(message),
+            "`{error}` should start with `{message}`"
+        );
+        assert_eq!(error.source().is_some(), has_source, "source of {error}");
+    }
+}
+
+#[test]
+fn connect_errors_say_what_failed_and_keep_their_cause() {
+    check_errors(vec![
+        (
+            ClientError::UnsupportedProtocol { host: 2 },
+            "the app speaks protocol 2 and this client speaks 1",
+            false,
+        ),
+        (
+            ClientError::BadAddress("x".to_owned()),
+            "\"x\" isn't a local channel address",
+            false,
+        ),
+        (
+            ClientError::Unreachable(io::Error::from(io::ErrorKind::NotFound)),
+            "the app isn't running with dev mode on",
+            true,
+        ),
+        (
+            ClientError::PeerCheck(io::Error::from(io::ErrorKind::PermissionDenied)),
+            "can't read the channel host's user",
+            true,
+        ),
+        (
+            ClientError::NotSameUser,
+            "the channel's host runs as another user",
+            false,
+        ),
+        (
+            ClientError::WrongProcess {
+                expected: 4,
+                actual: 8,
+            },
+            "the channel's pipe belongs to process 8, not the app's process 4",
+            false,
+        ),
+    ]);
+}
+
+#[test]
+fn answer_errors_say_what_failed_and_keep_their_cause() {
+    let refused = ErrorAnswer {
+        kind: ErrorKind::Refused,
+        message: "wrong token".to_owned(),
+    };
+    check_errors(vec![
+        (
+            ClientError::HelloRefused(refused),
+            "the app refused the connection: refused: wrong token",
+            true,
+        ),
+        (
+            ClientError::RequestTooLong,
+            "the request is over 1048576 bytes",
+            false,
+        ),
+        (ClientError::Closed, "the app closed the connection", false),
+        (
+            ClientError::Line(LineError::TooLong),
+            "can't read the answer: the line is longer than allowed",
+            true,
+        ),
+        (
+            ClientError::BadAnswer(ParseError::NotObject),
+            "the answer is malformed: not a JSON object",
+            true,
+        ),
+        (
+            ClientError::WrongId { sent: 2, got: 3 },
+            "the answer to request 2 has id 3",
+            false,
+        ),
+        (
+            ClientError::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+            "can't write to the app",
+            true,
+        ),
+    ]);
 }
