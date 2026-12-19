@@ -36,7 +36,8 @@ pub(crate) struct GroupRows {
     pub(crate) items: Vec<RowView>,
 }
 
-/// One row as the list draws it: its key, title and the parts around the title.
+/// One row as the list draws it: its key, title and the parts around the title. The parts are
+/// built once, with the groups, since the list asks for them on every draw.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct RowView {
     pub(crate) key: Key,
@@ -45,7 +46,7 @@ pub(crate) struct RowView {
 }
 
 impl RowView {
-    fn of(row: &PaletteRow) -> Self {
+    fn from_row(row: &PaletteRow) -> Self {
         Self {
             key: Key::named(row.id.as_str()),
             title: row.title.clone(),
@@ -87,7 +88,7 @@ impl Rows for GroupRows {
 pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
     let mut groups: Vec<GroupRows> = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let entry = RowView::of(row);
+        let entry = RowView::from_row(row);
         if let Some(last) = groups.last_mut().filter(|g| g.group == row.group) {
             last.items.push(entry);
         } else {
@@ -101,39 +102,45 @@ pub(crate) fn build_groups(rows: &[PaletteRow]) -> Vec<GroupRows> {
     groups
 }
 
-/// The row grid's parts for `row` (SPEC §1 of the palette mock): its kind's icon, its hint,
-/// then at its end the on-dot of a toggle that is on, its keys and the plugin it came from,
-/// and a chevron when Enter opens a level of its own.
+/// The icon, hint, end parts and chevron that draw `row` on the list's grid. The end holds, in
+/// order, the dot of a toggle that is on, the row's keys and the plugin it came from.
 fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     let mut end = Vec::new();
     if row.toggled_on == Some(true) {
         end.push(RowEnd::Dot);
     }
-    if let Some(shortcut) = row.shortcut.as_deref() {
-        end.push(RowEnd::Keys(
-            chord_keys(shortcut).into_iter().map(Cow::Owned).collect(),
-        ));
+    let keys = row.shortcut.as_deref().map(chord_keys).unwrap_or_default();
+    if !keys.is_empty() {
+        end.push(RowEnd::Keys(keys.into_iter().map(Cow::Owned).collect()));
     }
-    if let RowOrigin::Plugin { name, .. } = &row.origin {
-        let name = Cow::Owned(name.clone());
-        // Ask and provider rows always say whose they are; the rest say it on the active row.
-        end.push(match row.kind {
-            RowKind::Ask | RowKind::Provider | RowKind::ProviderSearch => RowEnd::Text(name),
-            RowKind::Intent
-            | RowKind::Command
-            | RowKind::Symbol
-            | RowKind::Add
-            | RowKind::Setting
-            | RowKind::Workspace
-            | RowKind::ProviderProblem
-            | RowKind::Trust => RowEnd::Selected(name),
-        });
+    if let RowOrigin::Plugin { name, .. } = &row.origin
+        && let Some(owner) = owner_end(row.kind, name)
+    {
+        end.push(owner);
     }
     RowParts {
         icon: Some(row_icon(row.icon)),
         hint: Cow::Owned(row.hint.clone()),
         end,
         chevron: opens_a_level(&row.action),
+    }
+}
+
+/// How a row of `kind` names the plugin `name` it came from. An Ask or provider row's plugin is
+/// the source of what it says, so it always shows; a trust row's title is already the plugin's
+/// name; other rows show it only while active.
+pub(crate) fn owner_end(kind: RowKind, name: &str) -> Option<RowEnd<'static>> {
+    let name = Cow::Owned(String::from(name));
+    match kind {
+        RowKind::Ask | RowKind::Provider | RowKind::ProviderSearch => Some(RowEnd::Text(name)),
+        RowKind::Trust => None,
+        RowKind::Intent
+        | RowKind::Command
+        | RowKind::Symbol
+        | RowKind::Add
+        | RowKind::Setting
+        | RowKind::Workspace
+        | RowKind::ProviderProblem => Some(RowEnd::Selected(name)),
     }
 }
 
@@ -145,6 +152,7 @@ const fn row_icon(icon: RowIcon) -> Icon {
         RowIcon::Add => Icon::Pane,
         RowIcon::Setting => Icon::Setting,
         RowIcon::Workspace => Icon::Layers,
+        // A search provider's row, such as "Search News": the magnifier.
         RowIcon::Plugin => Icon::Search,
         RowIcon::Ask => Icon::Chat,
         RowIcon::Trust => Icon::Shield,
@@ -175,17 +183,31 @@ const fn opens_a_level(action: &PaletteAction) -> bool {
     }
 }
 
-/// The keys of a keymap chord, each in its own box: split at `+` or spaces when it has them
-/// (`Ctrl+Shift+P`), else with each modifier glyph apart from the key (`⌘⇧D`, `⌥2`).
+/// The keys of a keymap chord, each in its own box. A chord written with separators
+/// (`Ctrl+Shift+P`, `Mod K`) splits at them; one written in macOS glyphs (`⌘⇧D`, `⌥2`) has none,
+/// so each modifier glyph comes apart from the key.
 pub(crate) fn chord_keys(chord: &str) -> Vec<String> {
     let chord = chord.trim();
-    if chord.contains(['+', ' ']) && chord.len() > 1 {
+    // A lone `+`, or one after a separator or a modifier glyph (`Ctrl++`, `⌘+`), is the key.
+    if let Some(before) = chord.strip_suffix('+')
+        && (before.is_empty() || before.ends_with(['+', ' ']) || before.ends_with(MODIFIER_GLYPHS))
+    {
+        let mut keys = chord_keys(before.trim_end_matches(['+', ' ']));
+        keys.push(String::from("+"));
+        return keys;
+    }
+    if chord.contains(['+', ' ']) {
         return chord
             .split(['+', ' '])
             .filter(|key| !key.is_empty())
             .map(String::from)
             .collect();
     }
+    glyph_keys(chord)
+}
+
+/// The keys of a chord in macOS glyphs: each leading modifier glyph, then the rest as the key.
+fn glyph_keys(chord: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut rest = chord;
     while let Some(glyph) = rest.chars().next().filter(|c| MODIFIER_GLYPHS.contains(c)) {

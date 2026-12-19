@@ -815,11 +815,8 @@ fn catalog_entry_row(entry: &CatalogEntry, timeframe: Option<usize>) -> PaletteR
         Some(tf) => format!("{} {tf}", entry.entry.title),
         None => entry.entry.title.clone(),
     };
-    let hint = if entry.entry.detail.is_empty() {
-        entry.plugin_name.clone()
-    } else {
-        format!("{} · {}", entry.entry.detail, entry.plugin_name)
-    };
+    // The source's name is the row's origin, which the palette shows at the row's end.
+    let hint = entry.entry.detail.clone();
     PaletteRow {
         id: RowId::catalog_entry(&entry.plugin_id, &entry.entry.id),
         kind: RowKind::Symbol,

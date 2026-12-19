@@ -54,12 +54,10 @@ fn panel(selected: Option<usize>) -> Panel<Option<usize>> {
 }
 
 #[test]
-fn each_row_draws_its_icon_text_hint_end_and_chevron_in_the_list_columns() {
+fn a_row_with_every_part_draws_on_the_grid() {
     let commands = panel(Some(0)).view().commands;
-    // The icon column is 8 to 20 and the chevron column 280 to 292, with 8-pixel gaps. Row 0's
-    // end is 65.5 wide (key boxes 13 and 13 with 4 between, a gap, "Shell" 27.5), so it starts
-    // at 206.5 and the text is clipped 8 short of it. Row 1 keeps both columns; its end, a dot 8
-    // wide, a gap and "On" 11 wide, starts at 245.
+    // Row 0 has every part; row 1 has no icon or chevron but keeps their columns, so its text
+    // and end line up with row 0's.
     let expected = "\
 clip 0,0 300x160 by 0,0
   fill SelectedRow 0,0 300x20
@@ -117,8 +115,23 @@ fn a_screen_reader_hears_a_rows_hint_and_end_and_a_dot_as_checked() {
     );
 }
 
-#[test]
-fn every_icon_draws_thin_lines_inside_its_square_in_its_colour() {
+/// Every icon, in the order the enum lists them.
+const ICONS: [Icon; 10] = [
+    Icon::Search,
+    Icon::Run,
+    Icon::Symbol,
+    Icon::File,
+    Icon::Pane,
+    Icon::Setting,
+    Icon::Layers,
+    Icon::Chat,
+    Icon::Shield,
+    Icon::Warning,
+];
+
+/// Every icon's drawing in a 16-pixel square at (10, 20), checking each is thin lines in its
+/// colour inside the square.
+fn icon_drawings() -> Vec<Vec<achart_draw::Command>> {
     use achart_draw::theme::{ColorToken, LengthToken};
     use achart_draw::{Command, Length, Paint, Rect};
 
@@ -128,21 +141,8 @@ fn every_icon_draws_thin_lines_inside_its_square_in_its_colour() {
         width: 16.0,
         height: 16.0,
     };
-    let icons = [
-        Icon::Search,
-        Icon::Run,
-        Icon::Symbol,
-        Icon::File,
-        Icon::Pane,
-        Icon::Setting,
-        Icon::Layers,
-        Icon::Chat,
-        Icon::Plug,
-        Icon::Shield,
-        Icon::Warning,
-    ];
     let mut drawings = Vec::new();
-    for icon in icons {
+    for icon in ICONS {
         let commands = icon.commands(square, ColorToken::TextMuted);
         assert!(!commands.is_empty(), "{icon:?} draws");
         for command in &commands {
@@ -162,8 +162,79 @@ fn every_icon_draws_thin_lines_inside_its_square_in_its_colour() {
         }
         drawings.push(commands);
     }
-    for (i, drawing) in drawings.iter().enumerate() {
+    drawings
+}
+
+#[test]
+fn every_icon_draws_thin_lines_inside_its_square_in_its_colour() {
+    assert_eq!(icon_drawings().len(), 10);
+}
+
+#[test]
+fn no_two_icons_look_alike() {
+    let drawings = icon_drawings();
+    for drawing in &drawings {
         let twins = drawings.iter().filter(|other| *other == drawing).count();
-        assert_eq!(twins, 1, "{:?} looks like no other icon", icons.get(i));
+        assert_eq!(twins, 1, "one icon's drawing is another's: {drawing:?}");
     }
+}
+
+/// One row, `Split`, with keys, an empty key list and text at its end.
+struct Crowded;
+
+impl Rows for Crowded {
+    fn len(&self) -> usize {
+        1
+    }
+
+    fn row(&self, _: usize) -> Cow<'_, str> {
+        Cow::Borrowed("Split")
+    }
+
+    fn parts(&self, _: usize) -> RowParts<'_> {
+        RowParts {
+            icon: Some(Icon::Run),
+            end: vec![
+                RowEnd::Keys(vec!["Ctrl".into(), "Shift".into(), "D".into()]),
+                RowEnd::Keys(Vec::new()),
+                RowEnd::Text("Workstation".into()),
+            ],
+            ..RowParts::default()
+        }
+    }
+}
+
+/// A panel `width` wide holding a list of [`Crowded`].
+fn crowded(width: f32) -> Panel<()> {
+    let mut panel = Panel::new(
+        (),
+        |()| Widget::list(Key(1), "Commands", &Crowded, None, Message::Selected),
+        |(), _| {},
+    );
+    panel.area.width = width;
+    panel
+}
+
+#[test]
+fn a_row_too_narrow_for_its_end_starts_the_end_after_the_icon() {
+    let commands = render(&crowded(80.0).view().commands);
+    assert!(
+        commands.contains("outline Divider/ThinLineWidth 28,4 "),
+        "the end starts at the text's edge, 28, not over the icon: {commands}"
+    );
+    assert!(
+        commands.contains("clip 28,0 0x20 by 0,0"),
+        "and the text gets no room: {commands}"
+    );
+}
+
+#[test]
+fn an_empty_key_list_adds_no_gap_to_the_end() {
+    let commands = render(&crowded(300.0).view().commands);
+    // The key boxes are 28, 33 and 13 wide with 4 between, then one 8 gap and "Workstation",
+    // 60.5: 150.5 in all, so the end starts at 292 - 150.5 = 141.5.
+    assert!(
+        commands.contains("outline Divider/ThinLineWidth 141.5,4 28x12"),
+        "the end is its parts and one gap: {commands}"
+    );
 }

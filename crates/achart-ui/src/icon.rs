@@ -27,8 +27,6 @@ pub enum Icon {
     Layers,
     /// A speech bubble: a question for an assistant.
     Chat,
-    /// A plug: a plugin.
-    Plug,
     /// A shield: a permission to review.
     Shield,
     /// A triangle with an exclamation mark: a problem.
@@ -61,6 +59,18 @@ pub(crate) const CIRCLE: [(f32, f32); 17] = [
     (1.0, 0.0),
 ];
 
+/// The magnifier's lens: its centre, across and down from the top left, and its radius, as
+/// fractions of the square.
+const LENS_CENTRE: f32 = 0.42;
+const LENS_RADIUS: f32 = 0.3;
+/// Where the magnifier's handle ends, across and down: short of the corner, so the stroke
+/// stays inside the square.
+const HANDLE_END: f32 = 0.9;
+/// The gear's hub radius, and where its eight teeth start and end, from its centre.
+const HUB_RADIUS: f32 = 0.2;
+const TOOTH_INNER: f32 = 0.3;
+const TOOTH_OUTER: f32 = 0.42;
+
 /// A drawing in a unit square, `(0, 0)` at its top left: lines through points, and circles as
 /// a centre and a radius.
 struct Sketch {
@@ -79,10 +89,13 @@ impl Icon {
             circles: Vec::new(),
         };
         match self {
-            Self::Search => Sketch {
-                lines: vec![vec![(0.42 + 0.3 * COS_45, 0.42 + 0.3 * COS_45), (0.9, 0.9)]],
-                circles: vec![((0.42, 0.42), 0.3)],
-            },
+            Self::Search => {
+                let rim = LENS_CENTRE + LENS_RADIUS * COS_45;
+                Sketch {
+                    lines: vec![vec![(rim, rim), (HANDLE_END, HANDLE_END)]],
+                    circles: vec![((LENS_CENTRE, LENS_CENTRE), LENS_RADIUS)],
+                }
+            }
             Self::Run => lines(vec![
                 vec![(0.85, 0.2), (0.85, 0.62), (0.18, 0.62)],
                 vec![(0.4, 0.4), (0.18, 0.62), (0.4, 0.84)],
@@ -127,12 +140,12 @@ impl Icon {
                     .take(8)
                     .map(|(cos, sin)| {
                         vec![
-                            (0.5 + 0.3 * cos, 0.5 + 0.3 * sin),
-                            (0.5 + 0.42 * cos, 0.5 + 0.42 * sin),
+                            (0.5 + TOOTH_INNER * cos, 0.5 + TOOTH_INNER * sin),
+                            (0.5 + TOOTH_OUTER * cos, 0.5 + TOOTH_OUTER * sin),
                         ]
                     })
                     .collect(),
-                circles: vec![((0.5, 0.5), 0.2)],
+                circles: vec![((0.5, 0.5), HUB_RADIUS)],
             },
             Self::Layers => lines(vec![
                 vec![
@@ -154,19 +167,6 @@ impl Icon {
                 (0.12, 0.68),
                 (0.12, 0.15),
             ]]),
-            Self::Plug => lines(vec![
-                vec![(0.36, 0.1), (0.36, 0.3)],
-                vec![(0.64, 0.1), (0.64, 0.3)],
-                vec![
-                    (0.2, 0.3),
-                    (0.8, 0.3),
-                    (0.8, 0.5),
-                    (0.5, 0.72),
-                    (0.2, 0.5),
-                    (0.2, 0.3),
-                ],
-                vec![(0.5, 0.72), (0.5, 0.92)],
-            ]),
             Self::Shield => lines(vec![vec![
                 (0.5, 0.08),
                 (0.86, 0.22),

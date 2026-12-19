@@ -11,10 +11,11 @@ use achart_ui::{Icon, RowEnd, Rows as _};
 
 use super::{commit, draw_ctx, placement, qctx};
 use crate::history::History;
+use crate::rows::RowKind;
 use crate::rows::{AppCommand, PluginCommand, Sources};
 use crate::test_support::{add_plugin, app_cmd, command_with, dark_theme, manifest_with};
 use crate::view::Palette;
-use crate::view::tree::{build_groups, chord_keys};
+use crate::view::tree::{build_groups, chord_keys, owner_end};
 
 fn split(id: &str, title: &str, shortcut: Option<&str>) -> PluginCommand {
     PluginCommand {
@@ -46,7 +47,7 @@ fn texts(commands: &[achart_draw::Command]) -> Vec<String> {
 }
 
 #[test]
-fn a_plugin_commands_title_stands_alone_with_its_owner_and_keys_at_the_end() {
+fn a_plugin_commands_owner_and_keys_sit_at_the_row_end() {
     let plugins = vec![
         split("below", "Split chart below", Some("⌘⇧D")),
         split("right", "Split chart right", None),
@@ -151,13 +152,51 @@ fn an_app_toggle_that_is_on_shows_its_dot_and_an_add_row_its_chevron() {
 
 #[test]
 fn a_chord_splits_into_its_keys() {
-    let keys = |chord| chord_keys(chord);
-    assert_eq!(keys("⌥2"), ["⌥", "2"]);
-    assert_eq!(keys("⌘⇧D"), ["⌘", "⇧", "D"]);
-    assert_eq!(keys("Ctrl+Shift+P"), ["Ctrl", "Shift", "P"]);
-    assert_eq!(keys("Mod K"), ["Mod", "K"]);
-    assert_eq!(keys("F5"), ["F5"], "a named key stays whole");
-    assert_eq!(keys("+"), ["+"], "a lone plus is the key");
-    assert_eq!(keys("⌃⌥"), ["⌃", "⌥"], "only modifiers");
-    assert!(keys("").is_empty(), "no keys");
+    assert_eq!(chord_keys("⌥2"), ["⌥", "2"]);
+    assert_eq!(chord_keys("⌘⇧D"), ["⌘", "⇧", "D"]);
+    assert_eq!(chord_keys("Ctrl+Shift+P"), ["Ctrl", "Shift", "P"]);
+    assert_eq!(chord_keys("Mod K"), ["Mod", "K"]);
+    assert_eq!(chord_keys("F5"), ["F5"], "a named key stays whole");
+    assert_eq!(chord_keys("+"), ["+"], "a lone plus is the key");
+    assert_eq!(
+        chord_keys("Ctrl++"),
+        ["Ctrl", "+"],
+        "a plus after a separator is the key"
+    );
+    assert_eq!(chord_keys("Ctrl + +"), ["Ctrl", "+"], "with spaces too");
+    assert_eq!(chord_keys("⌘+"), ["⌘", "+"], "a glyph chord ending in plus");
+    assert_eq!(
+        chord_keys("⌃⌥"),
+        ["⌃", "⌥"],
+        "a chord of only modifiers is one key per modifier"
+    );
+    assert!(chord_keys("").is_empty(), "an empty chord has no keys");
+}
+
+#[test]
+fn an_empty_shortcut_adds_no_key_boxes_and_a_trust_row_no_second_name() {
+    let commands = vec![AppCommand {
+        shortcut: Some(String::from(" ")),
+        ..app_cmd("grid", "Grid")
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(commit(&mut palette, "grid", &ctx, &draw_ctx(&dark_theme())));
+    let groups = build_groups(palette.rows());
+    let parts = groups
+        .first()
+        .map(|group| group.parts(0))
+        .unwrap_or_default();
+    assert!(parts.end.is_empty(), "no key boxes: {:?}", parts.end);
+    assert_eq!(
+        owner_end(RowKind::Trust, "Polygon"),
+        None,
+        "a trust row's title is the plugin's name already"
+    );
 }

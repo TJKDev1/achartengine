@@ -140,7 +140,6 @@ pub achart_ui::Icon::Chat
 pub achart_ui::Icon::File
 pub achart_ui::Icon::Layers
 pub achart_ui::Icon::Pane
-pub achart_ui::Icon::Plug
 pub achart_ui::Icon::Run
 pub achart_ui::Icon::Search
 pub achart_ui::Icon::Setting
