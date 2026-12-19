@@ -24,6 +24,33 @@ impl core::marker::Unpin for achart_chart::ChartError
 impl core::marker::UnsafeUnpin for achart_chart::ChartError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartError
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartError
+pub enum achart_chart::Part
+pub achart_chart::Part::Background
+pub achart_chart::Part::Legend(achart_core::series::SeriesId)
+pub achart_chart::Part::PaneDividers
+pub achart_chart::Part::Series(achart_core::series::SeriesId)
+pub achart_chart::Part::TimeLabels
+pub achart_chart::Part::ValueLabels(achart_core::series::PaneId)
+impl achart_chart::Part
+pub const fn achart_chart::Part::series(self) -> core::option::Option<achart_core::series::SeriesId>
+impl core::clone::Clone for achart_chart::Part
+pub fn achart_chart::Part::clone(&self) -> Self
+impl core::cmp::Eq for achart_chart::Part
+impl core::cmp::PartialEq for achart_chart::Part
+pub fn achart_chart::Part::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::Part
+pub fn achart_chart::Part::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_chart::Part
+impl core::marker::StructuralPartialEq for achart_chart::Part
+impl core::marker::Forget for achart_chart::Part
+impl core::marker::Freeze for achart_chart::Part
+impl core::marker::Move for achart_chart::Part
+impl core::marker::Send for achart_chart::Part
+impl core::marker::Sync for achart_chart::Part
+impl core::marker::Unpin for achart_chart::Part
+impl core::marker::UnsafeUnpin for achart_chart::Part
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Part
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::Part
 pub enum achart_chart::Problem
 pub achart_chart::Problem::Bind(alloc::string::String)
 pub achart_chart::Problem::Draw(alloc::string::String)
@@ -78,6 +105,8 @@ pub fn achart_chart::ChartView::set_zone(&mut self, achart_view::zone::ZoneOffse
 pub const fn achart_chart::ChartView::show_legend(&self) -> bool
 pub fn achart_chart::ChartView::snap_to(&mut self, core::option::Option<achart_core::series::SeriesId>) -> bool
 pub fn achart_chart::ChartView::touched(&self) -> bool
+impl achart_chart::ChartView
+pub fn achart_chart::ChartView::inspect(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), (achart_view::layout::Area, achart_draw::Point), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<core::option::Option<achart_chart::Inspected>, achart_chart::ChartError>
 impl core::clone::Clone for achart_chart::ChartView
 pub fn achart_chart::ChartView::clone(&self) -> Self
 impl core::default::Default for achart_chart::ChartView
@@ -93,6 +122,26 @@ impl core::marker::Unpin for achart_chart::ChartView
 impl core::marker::UnsafeUnpin for achart_chart::ChartView
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartView
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartView
+pub struct achart_chart::Inspected
+pub achart_chart::Inspected::command: achart_draw::Command
+pub achart_chart::Inspected::part: achart_chart::Part
+pub achart_chart::Inspected::tokens: alloc::vec::Vec<achart_draw::theme::tokens::Token>
+impl core::clone::Clone for achart_chart::Inspected
+pub fn achart_chart::Inspected::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_chart::Inspected
+pub fn achart_chart::Inspected::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_chart::Inspected
+pub fn achart_chart::Inspected::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_chart::Inspected
+impl core::marker::Forget for achart_chart::Inspected
+impl core::marker::Freeze for achart_chart::Inspected
+impl core::marker::Move for achart_chart::Inspected
+impl core::marker::Send for achart_chart::Inspected
+impl core::marker::Sync for achart_chart::Inspected
+impl core::marker::Unpin for achart_chart::Inspected
+impl core::marker::UnsafeUnpin for achart_chart::Inspected
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::Inspected
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::Inspected
 pub struct achart_chart::NativeSeries
 impl achart_chart::NativeSeries
 pub fn achart_chart::NativeSeries::new(alloc::boxed::Box<dyn achart_series::series::Series>, achart_chart::DecodeSettings) -> Self
@@ -223,5 +272,6 @@ pub fn achart_chart::NativeSeries::feed(&mut self, &[alloc::vec::Vec<achart_core
 pub fn achart_chart::NativeSeries::keeps_rows(&self) -> bool
 pub trait achart_chart::SeriesKinds
 pub fn achart_chart::SeriesKinds::start(&mut self, &str) -> core::option::Option<core::result::Result<alloc::boxed::Box<dyn achart_chart::SeriesInstance>, alloc::string::String>>
+pub fn achart_chart::naming_settings(&achart_draw::Command, &achart_core::settings::Settings) -> alloc::vec::Vec<alloc::string::String>
 pub type achart_chart::Clock = alloc::rcs::rc::Rc<dyn core::ops::function::Fn() -> u64>
 pub type achart_chart::DecodeSettings = fn(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
