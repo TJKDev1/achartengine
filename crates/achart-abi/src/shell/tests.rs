@@ -1129,3 +1129,29 @@ fn a_keyboard_target_of_3_is_refused() {
         at,
     );
 }
+
+#[test]
+fn each_direction_decodes_from_its_tag_and_round_trips() {
+    for (tag, direction) in [
+        (0, ChangeDirection::Up),
+        (1, ChangeDirection::Down),
+        (2, ChangeDirection::Flat),
+    ] {
+        let (bytes, _) = view_with_readout(&[0x92, 0xa1, b'1', 0x93, 0xa0, 0xc0, tag]);
+        let Ok(ShellRequest::View(view)) = ShellRequest::decode(&bytes) else {
+            panic!("direction {tag} decodes");
+        };
+        let readout = view.charts[0].readout.clone().unwrap();
+        assert_eq!(
+            readout.change.as_ref().map(|change| change.direction),
+            Some(direction),
+            "tag {tag}"
+        );
+        let request = ShellRequest::View(view);
+        assert_eq!(
+            ShellRequest::decode(&request.encode().unwrap()),
+            Ok(request.clone()),
+            "{direction:?} round-trips"
+        );
+    }
+}
