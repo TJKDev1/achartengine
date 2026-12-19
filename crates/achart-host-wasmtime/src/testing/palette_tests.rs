@@ -646,7 +646,7 @@ fn caller_wasm() -> Vec<u8> {
             },
             StaticNeeded {
                 name: ASK_SERVICE,
-                range: "^0.1",
+                range: "^0.2",
             },
         ],
     };
@@ -955,6 +955,13 @@ fn wasmtime_non_providers_and_wrong_versions_are_refused() {
         }],
         needs: &[],
     };
+    const ASK_V01: StaticServices = StaticServices {
+        provides: &[StaticProvided {
+            name: ASK_SERVICE,
+            version: "0.1.0",
+        }],
+        needs: &[],
+    };
     const V11: StaticServices = StaticServices {
         provides: &[StaticProvided {
             name: ASK_SERVICE,
@@ -977,8 +984,8 @@ fn wasmtime_non_providers_and_wrong_versions_are_refused() {
     let manifest = PALETTE_MANIFEST_V1
         .encode::<{ PALETTE_MANIFEST_V1.encoded_len() }>()
         .unwrap();
-    let unsupported_msg = "`test.palette` provides no supported version of `palette.search` or \
-                           `palette.ask` (expected ^0.1)";
+    let unsupported_msg = "`test.palette` provides no supported version of `palette.search` \
+                           (expected ^0.1) or `palette.ask` (expected ^0.2)";
     for (label, services) in [
         (
             "0.2.0",
@@ -987,6 +994,13 @@ fn wasmtime_non_providers_and_wrong_versions_are_refused() {
         (
             "1.1.0",
             V11.encode::<{ V11.encoded_len() }>().unwrap().to_vec(),
+        ),
+        (
+            "ask 0.1.0, from before the plugin command step",
+            ASK_V01
+                .encode::<{ ASK_V01.encoded_len() }>()
+                .unwrap()
+                .to_vec(),
         ),
     ] {
         let wasm = attach_sections(&build_wasm(&[]), &manifest, &services, None);

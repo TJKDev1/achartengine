@@ -1059,7 +1059,8 @@ macro_rules! __given {
 /// achart_sdk::compute_plugin!(marker, id = "example.marker", commands = COMMANDS);
 /// ```
 ///
-/// Nor does a plugin command marked undoable or plannable (ADR 0075):
+/// Nor does a plugin command marked undoable or plannable, unless it is a toggle marked both
+/// (ADR 0075, #512):
 ///
 /// ```compile_fail
 /// # use achart_sdk::Settings;
@@ -1454,7 +1455,7 @@ macro_rules! __given {
 /// #     Ok(Recomputed::new(Helper))
 /// # }
 /// const LATER: Services = Services {
-///     provides: &[Provided { name: ASK_SERVICE, version: "0.2.0" }],
+///     provides: &[Provided { name: ASK_SERVICE, version: "0.3.0" }],
 ///     needs: &[],
 /// };
 /// achart_sdk::compute_plugin!(helper, id = "example.helper", services = LATER, palette = helper);

@@ -76,8 +76,8 @@ declare -A allowed=(
   # that holds a WebSocket open, achart-transforms' bar replay, which passes its input's
   # columns on, two that provide and call a service, one that offers commands and follows the
   # crosshair, a source that caches the older bars it fetches, achart-series' histogram as a
-  # series, a button that counts its clicks as a panel drawn on its canvas, and a settings form
-  # as a panel built with achart-ui.
+  # series, a button that counts its clicks as a panel drawn on its canvas, a settings form as a
+  # panel built with achart-ui, and a contained plugin whose toggle may be a plan step.
   [achart-test-plugin-bar-replay]="achart-transforms achart-sdk"
   [achart-test-plugin-catalog]="achart-sdk"
   [achart-test-plugin-counter]="achart-sdk"
@@ -94,6 +94,7 @@ declare -A allowed=(
   [achart-test-plugin-logger]="achart-sources achart-sdk"
   [achart-test-plugin-marker]="achart-sdk"
   [achart-test-plugin-random-walk]="achart-sources achart-sdk"
+  [achart-test-plugin-switch]="achart-sdk"
   [achart-test-plugin-visitor]="achart-sdk"
   # The code of the "your first plugin" guide (docs/guide/first-plugin.md): a plugin built with
   # the SDK, and a program that runs it in a graph with the wasmtime host, as an app would.

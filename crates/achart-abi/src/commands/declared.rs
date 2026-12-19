@@ -374,7 +374,7 @@ const fn check_meta(command: &StaticCommand) -> Result<(), &'static str> {
         return Err("a plannable command must be undoable and not sensitive");
     }
     if !command.flags.fits_plugin() {
-        return Err("a plugin's command may be neither undoable nor plannable");
+        return Err("a plugin's command may be undoable and plannable only together, on a toggle");
     }
     if let Some(parameters) = &command.parameters
         && let Err(message) = check_parameters(parameters)

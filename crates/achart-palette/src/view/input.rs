@@ -752,7 +752,9 @@ impl Palette {
                     inputs,
                     place,
                 } => Some((plugin.clone(), inputs.clone(), *place)),
-                PlanStep::Command { .. } | PlanStep::Set { .. } => None,
+                PlanStep::Command { .. }
+                | PlanStep::Set { .. }
+                | PlanStep::PluginCommand { .. } => None,
             });
         let Some((plugin_id, inputs, place)) = found else {
             self.state.level = PaletteLevel::Ask(session);
@@ -1079,6 +1081,8 @@ fn plan_env_from_sources(ctx: &QueryContext<'_>) -> OwnedPlanEnv {
             name: plugin.name.clone(),
             manifest: plugin.manifest.clone(),
             schema: plugin.schema.clone(),
+            // This environment checks an edited Add step, which runs no command.
+            commands: Vec::new(),
         })
         .collect();
     OwnedPlanEnv {

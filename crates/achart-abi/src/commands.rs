@@ -24,7 +24,7 @@
 //! |-------|----------|
 //! | Commands | `[commands: [command, ...], keybindings: [keybinding, ...], menu: [entry, ...]]` |
 //! | Command | `[id: str, title: str]` or `[id: str, title: str, meta]` |
-//! | Meta | `[aliases: [str, ...], keywords: [str, ...], flags, parameters or nil]`; flags a sum of `1` undoable, `2` plannable, `4` sensitive and `8` toggle (a plugin's section may carry neither `1` nor `2`), and `parameters` a [`SettingsSchema`] of at most 8 input fields and 4 KiB encoded, with no style groups |
+//! | Meta | `[aliases: [str, ...], keywords: [str, ...], flags, parameters or nil]`; flags a sum of `1` undoable, `2` plannable, `4` sensitive and `8` toggle (a plugin's section may carry `1` and `2` only together and on a toggle), and `parameters` a [`SettingsSchema`] of at most 8 input fields and 4 KiB encoded, with no style groups |
 //! | Keybinding | `[chord, command: str]` |
 //! | Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta, `16` the primary modifier |
 //! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta, `18`..=`29` F1..=F12 |
@@ -177,8 +177,9 @@ impl Command {
 /// Flags on a [`Command`] (ADR 0075, ADR 0078).
 ///
 /// `plannable` needs `undoable` and excludes `sensitive` ([`fits`](Self::fits)). A plugin's
-/// `achart.commands` section may carry neither `undoable` nor `plannable`, since undo can't
-/// take back what a plugin's node did; only the app's [`Commands`] may carry them.
+/// `achart.commands` section may carry `undoable` and `plannable` only together and on a
+/// toggle ([`fits_plugin`](Self::fits_plugin)): undo can't take back what a plugin's node did,
+/// but it can invoke a toggle again, which flips it back (#512).
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each field is one bit of the flags sum on the wire"
@@ -220,6 +221,15 @@ impl CommandFlags {
         ..Self::NONE
     };
 
+    /// A toggle that is undoable and plannable (bits `1 + 2 + 8 = 11`), the only way a plugin's
+    /// command may be a step of a plan (#512).
+    pub const PLANNABLE_TOGGLE: Self = Self {
+        undoable: true,
+        plannable: true,
+        toggle: true,
+        ..Self::NONE
+    };
+
     /// Sensitive alone (bit `4`).
     pub const SENSITIVE: Self = Self {
         sensitive: true,
@@ -240,10 +250,14 @@ impl CommandFlags {
     }
 
     /// Whether a plugin's `achart.commands` section may carry these flags: neither `undoable`
-    /// nor `plannable`.
+    /// nor `plannable`, or both on a toggle.
     #[must_use]
     pub const fn fits_plugin(self) -> bool {
-        !self.undoable && !self.plannable
+        match (self.undoable, self.plannable) {
+            (false, false) => true,
+            (true, true) => self.toggle,
+            (true, false) | (false, true) => false,
+        }
     }
 
     /// Whether no flag is set.
@@ -336,8 +350,8 @@ impl Commands {
     ///   parameters or nil]`:
     ///   - At most [`MAX_ALIASES`] aliases of 1 to [`MAX_ALIAS_BYTES`] bytes each.
     ///   - At most [`MAX_KEYWORDS`] keywords of 1 to [`MAX_KEYWORD_BYTES`] bytes each.
-    ///   - Flags are a sum of `4` (sensitive) and `8` (toggle); a plugin's section may carry
-    ///     neither `1` (undoable) nor `2` (plannable), nor any unknown bit.
+    ///   - Flags are a sum of `4` (sensitive) and `8` (toggle), or `11`: undoable (`1`) and
+    ///     plannable (`2`) only together and on a toggle, and no unknown bit.
     ///   - Parameters, when present, are a [`SettingsSchema`] of at most
     ///     [`MAX_PARAMETER_FIELDS`] input fields and [`MAX_PARAMETERS_BYTES`] encoded, with no
     ///     style groups.
@@ -507,8 +521,8 @@ pub(crate) fn read_terms(
 }
 
 fn read_flags(reader: &mut Reader<'_>) -> Result<CommandFlags, DecodeError> {
-    const EXPECTED: &str = "a command's flags: a sum of 4 (sensitive) and 8 (toggle); a \
-                            plugin's command may be neither undoable (1) nor plannable (2)";
+    const EXPECTED: &str = "a command's flags: a sum of 4 (sensitive) and 8 (toggle), or 11 \
+                            (undoable, plannable and toggle)";
     let at = reader.at();
     let bits = reader.uint(EXPECTED)?;
     CommandFlags::from_bits(bits)

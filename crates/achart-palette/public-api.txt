@@ -279,6 +279,7 @@ pub achart_palette::plan::StepRejection::NotAnInputField
 pub achart_palette::plan::StepRejection::NotContained
 pub achart_palette::plan::StepRejection::NotPlannable
 pub achart_palette::plan::StepRejection::PluginNotInstalled
+pub achart_palette::plan::StepRejection::PluginNotOnChart
 pub achart_palette::plan::StepRejection::SensitiveCommand
 pub achart_palette::plan::StepRejection::UnknownCommand
 pub achart_palette::plan::StepRejection::UnknownField
@@ -354,6 +355,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::CheckedPlan
 pub struct achart_palette::plan::CheckedStep
 pub achart_palette::plan::CheckedStep::enabled: bool
 pub achart_palette::plan::CheckedStep::id: u32
+pub achart_palette::plan::CheckedStep::needs: core::option::Option<u32>
 pub achart_palette::plan::CheckedStep::status: achart_palette::plan::StepStatus
 pub achart_palette::plan::CheckedStep::step: achart_abi::palette::ask::PlanStep
 pub achart_palette::plan::CheckedStep::title: alloc::string::String
@@ -418,6 +420,7 @@ impl core::marker::UnsafeUnpin for achart_palette::plan::PlanNode
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::plan::PlanNode
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::PlanNode
 pub struct achart_palette::plan::PlanPlugin
+pub achart_palette::plan::PlanPlugin::commands: alloc::vec::Vec<achart_abi::commands::Command>
 pub achart_palette::plan::PlanPlugin::id: alloc::string::String
 pub achart_palette::plan::PlanPlugin::manifest: achart_abi::manifest::Manifest
 pub achart_palette::plan::PlanPlugin::name: alloc::string::String
@@ -2540,6 +2543,7 @@ pub achart_palette::StepRejection::NotAnInputField
 pub achart_palette::StepRejection::NotContained
 pub achart_palette::StepRejection::NotPlannable
 pub achart_palette::StepRejection::PluginNotInstalled
+pub achart_palette::StepRejection::PluginNotOnChart
 pub achart_palette::StepRejection::SensitiveCommand
 pub achart_palette::StepRejection::UnknownCommand
 pub achart_palette::StepRejection::UnknownField
@@ -2928,6 +2932,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::CheckedPlan
 pub struct achart_palette::CheckedStep
 pub achart_palette::CheckedStep::enabled: bool
 pub achart_palette::CheckedStep::id: u32
+pub achart_palette::CheckedStep::needs: core::option::Option<u32>
 pub achart_palette::CheckedStep::status: achart_palette::plan::StepStatus
 pub achart_palette::CheckedStep::step: achart_abi::palette::ask::PlanStep
 pub achart_palette::CheckedStep::title: alloc::string::String
@@ -3514,6 +3519,7 @@ impl core::marker::UnsafeUnpin for achart_palette::plan::PlanNode
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::plan::PlanNode
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::PlanNode
 pub struct achart_palette::PlanPlugin
+pub achart_palette::PlanPlugin::commands: alloc::vec::Vec<achart_abi::commands::Command>
 pub achart_palette::PlanPlugin::id: alloc::string::String
 pub achart_palette::PlanPlugin::manifest: achart_abi::manifest::Manifest
 pub achart_palette::PlanPlugin::name: alloc::string::String

@@ -272,6 +272,20 @@ fn unchecked_ask_answer(text: &str, plan: Option<&[PlanStep]>) -> Vec<u8> {
                         write_setting(&mut val_writer, value);
                         write_bin(&mut writer, &val_writer.finish().unwrap());
                     }
+                    PlanStep::PluginCommand {
+                        plugin,
+                        command,
+                        arguments,
+                    } => {
+                        writer.array(4);
+                        writer.uint(3);
+                        writer.str(plugin);
+                        writer.str(command);
+                        match arguments {
+                            Some(settings) => write_bin(&mut writer, &settings.encode().unwrap()),
+                            None => writer.nil(),
+                        }
+                    }
                 }
             }
         }
@@ -285,7 +299,7 @@ fn constants_match_adr_0075() {
     assert_eq!(SEARCH_SERVICE, "palette.search", "search service name");
     assert_eq!(SEARCH_VERSION, "0.1.0", "search contract version");
     assert_eq!(ASK_SERVICE, "palette.ask", "ask service name");
-    assert_eq!(ASK_VERSION, "0.1.0", "ask contract version");
+    assert_eq!(ASK_VERSION, "0.2.0", "ask contract version");
     assert_eq!(MAX_QUERY_BYTES, 256, "query cap");
     assert_eq!(MAX_SEARCH_ROWS, 20, "search rows cap");
     assert_eq!(MAX_ROW_ID_BYTES, 128, "row id cap");
@@ -353,7 +367,7 @@ fn palette_declaration_requires_matching_contracts_and_provider() {
         ),
         (decl(None, Some(ASK_VERSION), true), Ok(()), "ask only"),
         (
-            decl(Some("0.1.4"), Some("0.1.9"), true),
+            decl(Some("0.1.4"), Some("0.2.9"), true),
             Ok(()),
             "both patches",
         ),
@@ -399,6 +413,9 @@ fn palette_declaration_refuses_incompatible_contract_versions() {
             Err(bad_search),
             "search {version}"
         );
+    }
+    // Ask is at 0.2 since the plugin command step (#512), so a 0.1 provider is refused too.
+    for version in ["0.1.0", "0.3.0", "0.0.9", "1.0.0", "bad"] {
         assert_eq!(
             check_declaration(decl(None, Some(version))),
             Err(bad_ask),
@@ -1256,6 +1273,16 @@ fn sample_plan_steps() -> Vec<PlanStep> {
             field: "source".into(),
             value: Setting::Str("close".into()),
         },
+        PlanStep::PluginCommand {
+            plugin: "achart.rsi".into(),
+            command: "labels".into(),
+            arguments: None,
+        },
+        PlanStep::PluginCommand {
+            plugin: "achart.rsi".into(),
+            command: "bands".into(),
+            arguments: Some(Settings::new().with("width", 2_i64)),
+        },
     ]
 }
 
@@ -1327,19 +1354,29 @@ fn ask_answer_and_plan_layout_is_fixed() {
                 field: "f".into(),
                 value: Setting::Int(5),
             },
+            PlanStep::PluginCommand {
+                plugin: "p".into(),
+                command: "c".into(),
+                arguments: None,
+            },
         ]),
     };
     assert_eq!(
         with_plan.encode().unwrap(),
         [
-            0x93, 0, 0xa1, b'p', 0x94, // [0, "p", [4 steps]]
+            0x93, 0, 0xa1, b'p', 0x95, // [0, "p", [5 steps]]
             0x93, 0, 0xa1, b'c', 0xc0, // Command
             0x94, 1, 0xa1, b'p', 0xc4, 1, 0x80, 0, // Add on price pane
             0x94, 1, 0xa1, b'q', 0xc4, 1, 0x80, 1, // Add on new pane
             0x94, 2, 9, 0xa1, b'f', 0xc4, 1, 5, // Set node 9 field "f" to 5
+            0x94, 3, 0xa1, b'p', 0xa1, b'c', 0xc0, // Plugin "p"'s command "c"
         ],
         "plan steps layout"
     );
+}
+
+#[test]
+fn ask_problem_layout_is_fixed() {
     for (problem, code) in [
         (Problem::Denied, 0),
         (Problem::Unavailable, 1),
@@ -1440,10 +1477,43 @@ fn broken_plan_steps() -> Vec<(PlanStep, PaletteError, &'static str)> {
     ]
 }
 
+fn broken_plugin_command_steps() -> Vec<(PlanStep, PaletteError, &'static str)> {
+    vec![
+        (
+            PlanStep::PluginCommand {
+                plugin: "Bad".into(),
+                command: "labels".into(),
+                arguments: None,
+            },
+            PaletteError::InvalidPluginId,
+            "invalid plugin command's plugin id",
+        ),
+        (
+            PlanStep::PluginCommand {
+                plugin: "achart.rsi".into(),
+                command: "Bad".into(),
+                arguments: None,
+            },
+            PaletteError::InvalidCommandId,
+            "invalid plugin command's id",
+        ),
+        (
+            PlanStep::PluginCommand {
+                plugin: "achart.rsi".into(),
+                command: "labels".into(),
+                arguments: Some(settings_of_encoded_len(MAX_ARGUMENTS_BYTES + 1, 64)),
+            },
+            PaletteError::ArgumentsTooLarge,
+            "plugin command args past 1 KiB",
+        ),
+    ]
+}
+
 #[test]
 fn ask_answers_that_break_a_rule_are_refused_both_ways() {
     let step_cases = broken_plan_steps()
         .into_iter()
+        .chain(broken_plugin_command_steps())
         .map(|(step, error, case)| (String::new(), Some(vec![step]), error, case));
     for (text, plan, error, case) in broken_ask_answer_caps().into_iter().chain(step_cases) {
         let answer = AskAnswer::Answer {
@@ -1607,13 +1677,14 @@ fn ask_answer_unknown_tags_are_refused() {
 #[test]
 fn ask_answer_malformed_plan_steps_are_refused() {
     const STEP: &str = "a plan step: [0, command, arguments], \
-                        [1, plugin, inputs, place] or [2, node, field, value]";
-    let cases: [(&[u8], &str); 5] = [
+                        [1, plugin, inputs, place], [2, node, field, value] or \
+                        [3, plugin, command, arguments]";
+    let cases: [(&[u8], &str); 6] = [
         (
             &[0x93, 0, 0xa0, 0x92, 0x90, 0x93, 0, 0xa1, b'c', 0xc0],
             "empty step [] in 2-step plan",
         ),
-        (&[0x93, 0, 0xa0, 0x91, 0x91, 3], "unknown step tag 3"),
+        (&[0x93, 0, 0xa0, 0x91, 0x91, 4], "unknown step tag 4"),
         (
             &[0x93, 0, 0xa0, 0x91, 0x92, 0, 0xa1, b'c'],
             "command step with 2 fields",
@@ -1625,6 +1696,10 @@ fn ask_answer_malformed_plan_steps_are_refused() {
         (
             &[0x93, 0, 0xa0, 0x91, 0x93, 2, 1, 0xa1, b'f'],
             "set step with 3 fields",
+        ),
+        (
+            &[0x93, 0, 0xa0, 0x91, 0x93, 3, 0xa1, b'p', 0xa1, b'c'],
+            "plugin command step with 3 fields",
         ),
     ];
     for (bytes, case) in cases {

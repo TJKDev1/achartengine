@@ -9,16 +9,17 @@
 //! takes back every step before it, the windows' layout among them, and puts back the steps to
 //! redo there were before.
 //!
-//! A plan's Command step is always one of the app's own commands, which the app runs through
-//! [`PalettePlan::run_app_command`]. A plugin's command can't be a step (#512), so no step goes
-//! on the bus and none needs an [`InvokedBy`](achart_host::InvokedBy).
+//! A plan's Command step is one of the app's own commands, which the app runs through
+//! [`PalettePlan::run_app_command`]. A plugin command step runs a plugin's plannable toggle on
+//! the plugin's nodes on the chart, which `host/toggle.rs` takes back by running it again (#512).
 
 use core::fmt;
 
+use achart_abi::commands::Invocation;
 use achart_abi::palette::PlanStep;
 use achart_chart::ChartView;
 use achart_core::{AbandonError, ChartId, NodeId, Owner, Setting, Settings, Walked};
-use achart_host::Commands;
+use achart_host::{Commands, InvokeError, InvokedBy};
 use achart_palette::{
     CheckedStep, PaletteEffect, PlanEnvironment, PlanNode, PlanPlugin, StepRejection, StepStatus,
     check_plan, format_partial_stop,
@@ -135,6 +136,10 @@ pub enum StepError {
     Set(Box<StackError>),
     /// The app's command failed, with its words.
     App(String),
+    /// The plugin has no node on the chart, as when the user switched off the Add before it.
+    NotOnChart,
+    /// The bus refused the plugin's command.
+    Invoke(InvokeError),
 }
 
 impl fmt::Display for StepError {
@@ -143,6 +148,8 @@ impl fmt::Display for StepError {
             Self::Add(error) => write!(f, "{error}"),
             Self::Set(error) => write!(f, "{error}"),
             Self::App(words) => f.write_str(words),
+            Self::NotOnChart => f.write_str("the plugin has no node on the chart"),
+            Self::Invoke(error) => write!(f, "{error}"),
         }
     }
 }
@@ -162,8 +169,9 @@ pub struct PlanSources {
 impl PlanSources {
     /// The sources for a plan on `chart`, or with no nodes to set when it's `None`.
     ///
-    /// Each name is the plugin's from its manifest, never the provider's text. A node whose
-    /// plugin isn't loaded is listed under its plugin's id, and the checks refuse a Set on it.
+    /// Each name is the plugin's from its manifest, and each command's title is from its
+    /// `achart.commands` section, never the provider's text. A node whose plugin isn't loaded is
+    /// listed under its plugin's id, and the checks refuse a Set on it.
     #[must_use]
     pub fn gather(host: &Host, app: &Commands, chart: Option<ChartId>) -> Self {
         let plugins = host
@@ -173,6 +181,10 @@ impl PlanSources {
                 name: manifest.display_name().to_owned(),
                 manifest: manifest.clone(),
                 schema: schema.cloned().unwrap_or_default(),
+                commands: host
+                    .plugin_commands(id)
+                    .map(|commands| commands.commands.clone())
+                    .unwrap_or_default(),
             })
             .collect();
         Self {
@@ -344,7 +356,44 @@ fn run_step(
                 .map_err(|error| StepError::Add(Box::new(error)))
         }
         PlanStep::Set { node, field, value } => set_input(host, *node, field, value),
+        PlanStep::PluginCommand {
+            plugin,
+            command,
+            arguments,
+        } => {
+            let invocation = Invocation {
+                command: command.clone(),
+                point: None,
+                arguments: arguments.clone(),
+            };
+            run_toggle_step(host, chart, plugin, &invocation)
+        }
     }
+}
+
+/// Runs a plugin's toggle on each of its nodes on `chart`, including a node an earlier step's
+/// Add made.
+fn run_toggle_step(
+    host: &mut Host,
+    chart: ChartId,
+    plugin: &str,
+    invocation: &Invocation,
+) -> Result<(), StepError> {
+    let graph = host.graph();
+    let nodes: Vec<NodeId> = graph
+        .owned_by(Owner::Chart(chart))
+        .into_iter()
+        .filter(|&node| {
+            graph
+                .description(node)
+                .is_some_and(|description| description.kind == plugin)
+        })
+        .collect();
+    if nodes.is_empty() {
+        return Err(StepError::NotOnChart);
+    }
+    host.run_toggle_step(plugin, invocation, &nodes)
+        .map_err(StepError::Invoke)
 }
 
 /// Sets `field` of `node`'s own layer to `value`, as the node's settings form does.
@@ -377,6 +426,14 @@ fn abandon_plan(
     let walked = match host.with_factory(|graph, factory| graph.abandon_group(factory)) {
         Ok(walked) => walked,
         Err(abandon) => {
+            // A take-back that diverged made some app edits, and a toggle among them runs again
+            // as in an undo.
+            let abandon = match abandon {
+                AbandonError::Undo(error) => {
+                    AbandonError::Undo(host.rerun_failed_walk_toggles(error, InvokedBy::App))
+                }
+                AbandonError::Untracked => AbandonError::Untracked,
+            };
             return PlanError::Partway {
                 step: failed,
                 cause,
@@ -386,6 +443,8 @@ fn abandon_plan(
         }
     };
     let app_edits = if let Walked::Step { app_edits, .. } = walked {
+        // The toggles the plan ran are taken back by running them again, as an undo does.
+        let app_edits = host.rerun_toggles(app_edits, InvokedBy::App);
         // A chart that comes back after a step closed it shows its rows from the start.
         windows.walked(host.graph(), &app_edits, |_, _, _| ChartView::new())
     } else {

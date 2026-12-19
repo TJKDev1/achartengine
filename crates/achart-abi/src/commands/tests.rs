@@ -282,7 +282,8 @@ fn command_flags_follow_their_bit_and_combination_rules() {
         assert_eq!(flags.is_empty(), bits == 0, "is_empty for {bits}");
         let valid_general = matches!(bits & 7, 0 | 1 | 3 | 4 | 5);
         assert_eq!(flags.fits(), valid_general, "fits for {bits}");
-        let valid_plugin = matches!(bits & 7, 0 | 4);
+        // A plugin's command carries undoable and plannable only together, on a toggle (#512).
+        let valid_plugin = matches!(bits & 0b1011, 0b0000 | 0b1000 | 0b1011);
         assert_eq!(flags.fits_plugin(), valid_plugin, "fits_plugin for {bits}");
         assert_eq!(
             CommandFlags::from_bits(bits),
@@ -510,7 +511,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
             keybindings: &[],
             menu: &[],
         },
-        "a plugin's command may be neither undoable nor plannable",
+        "a plugin's command may be undoable and plannable only together, on a toggle",
     ),
     (
         StaticCommands {
@@ -531,7 +532,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
             keybindings: &[],
             menu: &[],
         },
-        "a plugin's command may be neither undoable nor plannable",
+        "a plugin's command may be undoable and plannable only together, on a toggle",
     ),
     (
         StaticCommands {
@@ -544,7 +545,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
             keybindings: &[],
             menu: &[],
         },
-        "a plugin's command may be neither undoable nor plannable",
+        "a plugin's command may be undoable and plannable only together, on a toggle",
     ),
     (
         StaticCommands {
@@ -1009,7 +1010,7 @@ fn decode_refuses_malformed_metadata_flags_and_style_groups() {
 
 #[test]
 fn decode_refuses_disallowed_and_unknown_flag_bits() {
-    for bits in [1_u8, 2, 3, 5, 6, 7, 9, 10, 16, 127] {
+    for bits in [1_u8, 2, 3, 5, 6, 7, 9, 10, 13, 14, 15, 16, 127] {
         let bytes = [
             0x93, 0x91, 0x93, 0xa1, b'a', 0xa1, b'A', 0x94, 0x90, 0x90, bits, 0xc0, 0x90, 0x90,
         ];
@@ -1024,8 +1025,34 @@ fn decode_refuses_disallowed_and_unknown_flag_bits() {
     }
 }
 
-const FLAGS_RULE: &str = "a command's flags: a sum of 4 (sensitive) and 8 (toggle); a \
-                          plugin's command may be neither undoable (1) nor plannable (2)";
+const FLAGS_RULE: &str = "a command's flags: a sum of 4 (sensitive) and 8 (toggle), or 11 \
+                          (undoable, plannable and toggle)";
+
+#[test]
+fn a_plugins_toggle_may_be_plannable() {
+    const PLANNABLE: StaticCommands = StaticCommands {
+        commands: &[command("labels", "Labels").with_flags(CommandFlags::PLANNABLE_TOGGLE)],
+        keybindings: &[],
+        menu: &[],
+    };
+    const NOT_A_TOGGLE: StaticCommands = StaticCommands {
+        commands: &[command("labels", "Labels").with_flags(CommandFlags::PLANNABLE)],
+        keybindings: &[],
+        menu: &[],
+    };
+    assert_eq!(CommandFlags::PLANNABLE_TOGGLE.bits(), 11, "1 + 2 + 8");
+    let bytes = PLANNABLE.encode::<{ PLANNABLE.encoded_len() }>().unwrap();
+    let decoded = Commands::decode(&bytes).unwrap();
+    assert_eq!(
+        decoded.command("labels").map(|command| command.flags),
+        Some(CommandFlags::PLANNABLE_TOGGLE),
+        "a plugin's plannable toggle decodes"
+    );
+    assert!(
+        NOT_A_TOGGLE.check().is_err(),
+        "a plugin's plannable command that isn't a toggle is refused"
+    );
+}
 
 #[test]
 fn a_toggle_round_trips_alone_and_with_sensitive() {

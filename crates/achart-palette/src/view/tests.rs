@@ -718,6 +718,7 @@ fn rsi_plan_plugin() -> PlanPlugin {
         name: String::from("RSI"),
         manifest: manifest_with("achart.rsi", vec![]),
         schema: indicator_schema(),
+        commands: Vec::new(),
     }
 }
 
@@ -1892,6 +1893,7 @@ fn open_note_plan_step_editor(ctx: &QueryContext<'_>, draw: &DrawContext<'_>) ->
         name: String::from("Note"),
         manifest: manifest_with("achart.note", vec![]),
         schema: crate::test_support::note_schema(),
+        commands: Vec::new(),
     }];
     let env = PlanEnvironment {
         app_commands: &[],
