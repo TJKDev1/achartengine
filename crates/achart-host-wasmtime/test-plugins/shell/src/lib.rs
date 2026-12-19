@@ -40,8 +40,9 @@
 //!   at the press point;
 //! - `open-palette-on-move`, after which every pointer move tries to open the palette (denied);
 //! - `open-palette-in-view`, after which every View tries to open the palette (denied);
-//! - `report`, which logs what the last Installed gave, so a host test can check what reached
-//!   the shell: each tool plugin's id and name, the active tool, and each command's shortcut.
+//! - `report`, which logs what reached the shell, so a host test can check it. From the last
+//!   Installed: each tool plugin's id and name, the active tool and each command's shortcut.
+//!   From the last View of the window it runs in: the time zone and each chart's readout.
 //!
 //! An Installed that lists a command with the id `refuse-shell` fails too, which fails the
 //! shell. The chart each window shows alone is its state, which Save gives as 16 bytes a
@@ -69,7 +70,7 @@ use achart_sdk::palette::Scope;
 use achart_sdk::panel::{Cursor, Event, Handled, TextArea};
 use achart_sdk::shell::{
     CommandName, Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES,
-    MAX_SYMBOL_BYTES, ShellCall, ShellCommand, ShellInput, ShellViewed, WindowView,
+    MAX_SYMBOL_BYTES, ShellCall, ShellCommand, ShellInput, ShellViewed, WindowChart, WindowView,
 };
 use achart_sdk::view::{Direction, Place};
 
@@ -142,6 +143,37 @@ const COMMANDS: Commands = Commands {
 /// The id of the command whose presence in Installed fails it.
 const REFUSED: &str = "refuse-shell";
 
+/// The View part of [`Tabs::report`]: its zone and each chart's readout, with `-` for a part it
+/// lacks.
+fn report_view(view: &WindowView) -> String {
+    let readouts: Vec<String> = view.charts.iter().map(report_readout).collect();
+    format!(
+        "zone: {} {}; readouts: {}",
+        view.zone.name,
+        view.zone.offset,
+        readouts.join(", ")
+    )
+}
+
+/// A chart's readout as `report` logs it: `symbol=value amount percent direction`, with `-`
+/// for a part it lacks.
+fn report_readout(chart: &WindowChart) -> String {
+    let Some(readout) = &chart.readout else {
+        return format!("{}=-", chart.symbol);
+    };
+    let Some(change) = &readout.change else {
+        return format!("{}={} -", chart.symbol, readout.value);
+    };
+    format!(
+        "{}={} {} {} {:?}",
+        chart.symbol,
+        readout.value,
+        change.amount,
+        change.percent.as_deref().unwrap_or("-"),
+        change.direction
+    )
+}
+
 /// The width of the panel dock, in pixels, at most a third of the content area.
 const DOCK_WIDTH: f32 = 240.0;
 
@@ -152,6 +184,8 @@ struct Tabs {
     alone: BTreeMap<WindowId, ChartId>,
     /// What the last Installed offered.
     installed: Installed,
+    /// Each window's last View, for `report`.
+    views: BTreeMap<WindowId, WindowView>,
     /// Each window's charts, as its last View listed them, and where it put what takes a press.
     windows: BTreeMap<WindowId, Placed>,
     /// The chart menu, while it's open.
@@ -277,9 +311,20 @@ impl Metrics {
 }
 
 impl Tabs {
-    /// What the last Installed gave, as `report` logs it: `tools: id=name, ...; active: id;
-    /// shortcuts: command=label, ...`, with `-` for no active tool.
-    fn report(&self) -> String {
+    /// What reached the shell, as `report` logs it: `tools: id=name, ...; active: id;
+    /// shortcuts: command=label, ...`, with `-` for no active tool, then the last View of
+    /// `window`, if it had one, as `; zone: name offset; readouts: symbol=value amount percent
+    /// direction, ...`.
+    fn report(&self, window: WindowId) -> String {
+        let installed = self.report_installed();
+        match self.views.get(&window) {
+            Some(view) => format!("{installed}; {}", report_view(view)),
+            None => installed,
+        }
+    }
+
+    /// The Installed part of [`report`](Self::report).
+    fn report_installed(&self) -> String {
         let installed = &self.installed;
         let tools: Vec<String> = installed
             .tools
@@ -613,7 +658,9 @@ impl Drawn<'_> {
             let typed = typing.filter(|typing| typing.chart == chart.id);
             let text = match (typed, &chart.readout) {
                 (Some(typing), _) => typing.text.clone(),
-                (None, Some(readout)) => format!("{} {} {readout}", chart.symbol, chart.timeframe),
+                (None, Some(readout)) => {
+                    format!("{} {} {}", chart.symbol, chart.timeframe, readout.value)
+                }
                 (None, None) => format!("{} {}", chart.symbol, chart.timeframe),
             };
             let on = shown == Some(chart.id);
@@ -736,6 +783,7 @@ impl Shell for Tabs {
         lengths: &Lengths,
         measure: &dyn Measure,
     ) -> Result<ShellViewed, String> {
+        self.views.insert(view.window, view.clone());
         if let Some(early) = self.view_override(view, measure) {
             return early;
         }
@@ -881,7 +929,7 @@ impl Shell for Tabs {
             "open-palette-on-press" => self.input_fault = InputFault::OpenPaletteOnPress,
             "open-palette-on-move" => self.open_palette_on_move = true,
             "open-palette-in-view" => self.view_mode = ViewMode::OpenPaletteInView,
-            "report" => log(LogLevel::Info, &self.report()),
+            "report" => log(LogLevel::Info, &self.report(command.window)),
             "disable-split" => {
                 command::set_availability("split", Availability::Disabled)
                     .map_err(|error| error.message)?;

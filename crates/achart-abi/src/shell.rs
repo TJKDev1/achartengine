@@ -27,7 +27,7 @@ pub(crate) mod call;
 use achart_core::{ChartId, MAX_CHART_ID, MAX_WINDOW_ID, WindowId};
 use achart_draw::input::{Button, Input, KeyState, PointerAction, TextEvent};
 use achart_draw::{Command, Point, Rect};
-use achart_view::LinkGroup;
+use achart_view::{ChangeDirection, LinkGroup, Readout, ReadoutChange};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -73,6 +73,11 @@ pub(crate) const SAVE: u64 = 16;
 // The tags of `ShellResponse`'s own variants; Done and Handled are the panel's.
 pub(crate) const VIEWED: u64 = 13;
 pub(crate) const SAVED: u64 = 14;
+
+// The wire values of a change's direction.
+const DIRECTION_UP: u64 = 0;
+const DIRECTION_DOWN: u64 = 1;
+const DIRECTION_FLAT: u64 = 2;
 
 /// A message from the host to the shell.
 #[derive(Clone, Debug, PartialEq)]
@@ -134,7 +139,7 @@ impl ShellRequest {
                 write_installed(&mut writer, installed);
             }
             Self::View(view) => {
-                writer.array(9);
+                writer.array(10);
                 writer.uint(VIEW);
                 write_window_view(&mut writer, view);
             }
@@ -170,7 +175,7 @@ impl ShellRequest {
                 Some(reader.bin("a saved state: a bin or nil")?.to_vec())
             }),
             (INSTALLED, 5) => Self::Installed(read_installed(&mut reader)?),
-            (VIEW, 9) => Self::View(read_window_view(&mut reader)?),
+            (VIEW, 10) => Self::View(read_window_view(&mut reader)?),
             (COMMAND, 3) => Self::Command(ShellCommand {
                 command: read_id(&mut reader, EXPECTED_COMMAND_ID)?.into(),
                 window: read_window(&mut reader)?,
@@ -419,6 +424,29 @@ pub struct WindowView {
     pub panels: Vec<WindowPanel>,
     /// What has the window's keyboard.
     pub keyboard: KeyboardTarget,
+    /// The time zone the window's charts show times in, which a status bar names.
+    pub zone: ZoneLabel,
+}
+
+/// A time zone as a status bar names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ZoneLabel {
+    /// Its IANA name, such as `Europe/Berlin`, or `UTC`.
+    pub name: String,
+    /// Its UTC offset at the host's last step, written in the locale: `UTC+02:00`, or `UTC`
+    /// for an offset of 0.
+    pub offset: String,
+}
+
+impl ZoneLabel {
+    /// UTC, which a host without a time zone shows times in.
+    #[must_use]
+    pub fn utc() -> Self {
+        Self {
+            name: "UTC".into(),
+            offset: "UTC".into(),
+        }
+    }
 }
 
 /// A chart of a window, as a View lists it.
@@ -432,9 +460,10 @@ pub struct WindowChart {
     pub timeframe: String,
     /// The link group it is in, or `None`.
     pub link: Option<LinkGroup>,
-    /// The corner readout: the first series' value at the crosshair or at the last row, written
-    /// with the locale and the column's precision, or `None` when there is no value to show.
-    pub readout: Option<String>,
+    /// The corner readout: the first series' value at the crosshair or at the last row, with
+    /// its change since the row before, each written with the locale and the column's
+    /// decimals (ADR 0076), or `None` when the chart has no series to read.
+    pub readout: Option<Readout>,
 }
 
 /// A panel of a window, as a View lists it.
@@ -754,8 +783,8 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
     })
 }
 
-/// Writes `window, size, content, title bar or nil, charts, panels, keyboard target` into the
-/// caller's array.
+/// Writes `window, size, content, title bar or nil, charts, panels, keyboard target, zone` into
+/// the caller's array.
 fn write_window_view(writer: &mut Writer, view: &WindowView) {
     writer.uint(view.window.0);
     writer.array(2);
@@ -777,7 +806,7 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
             None => writer.nil(),
         }
         match &chart.readout {
-            Some(readout) => writer.str(readout),
+            Some(readout) => write_readout(writer, readout),
             None => writer.nil(),
         }
     }
@@ -789,6 +818,9 @@ fn write_window_view(writer: &mut Writer, view: &WindowView) {
         writer.str(&panel.title);
     }
     write_keyboard_target(writer, view.keyboard);
+    writer.array(2);
+    writer.str(&view.zone.name);
+    writer.str(&view.zone.offset);
 }
 
 /// Reads what [`write_window_view`] wrote.
@@ -821,13 +853,87 @@ fn read_window_view(reader: &mut Reader<'_>) -> Result<WindowView, DecodeError> 
         charts,
         panels,
         keyboard: read_keyboard_target(reader)?,
+        zone: read_zone(reader)?,
     })
+}
+
+/// Reads a zone as View writes it: `[name: str, offset: str]`.
+fn read_zone(reader: &mut Reader<'_>) -> Result<ZoneLabel, DecodeError> {
+    reader.fields(2, "a time zone: [name: str, offset: str]")?;
+    Ok(ZoneLabel {
+        name: reader.str("a time zone's name: a str")?.into(),
+        offset: reader.str("a time zone's offset: a str")?.into(),
+    })
+}
+
+/// Writes a readout as `[value: str, change or nil]`, with a change as `[amount: str, percent:
+/// str or nil, direction]`.
+fn write_readout(writer: &mut Writer, readout: &Readout) {
+    writer.array(2);
+    writer.str(&readout.value);
+    let Some(change) = &readout.change else {
+        writer.nil();
+        return;
+    };
+    writer.array(3);
+    writer.str(&change.amount);
+    match &change.percent {
+        Some(percent) => writer.str(percent),
+        None => writer.nil(),
+    }
+    writer.uint(match change.direction {
+        ChangeDirection::Up => DIRECTION_UP,
+        ChangeDirection::Down => DIRECTION_DOWN,
+        ChangeDirection::Flat => DIRECTION_FLAT,
+    });
+}
+
+/// Reads what [`write_readout`] wrote.
+fn read_readout(reader: &mut Reader<'_>) -> Result<Readout, DecodeError> {
+    reader.fields(2, "a readout: [value: str, change or nil]")?;
+    let value = reader.str("a readout's value: a str")?.into();
+    if reader.nil() {
+        return Ok(Readout {
+            value,
+            change: None,
+        });
+    }
+    reader.fields(
+        3,
+        "a change: [amount: str, percent: str or nil, direction: 0 up, 1 down or 2 flat]",
+    )?;
+    let amount = reader.str("a change's amount: a str")?.into();
+    let percent = if reader.nil() {
+        None
+    } else {
+        Some(reader.str("a change's percent: a str or nil")?.into())
+    };
+    Ok(Readout {
+        value,
+        change: Some(ReadoutChange {
+            amount,
+            percent,
+            direction: read_direction(reader)?,
+        }),
+    })
+}
+
+/// Reads a change's direction: 0 up, 1 down or 2 flat.
+fn read_direction(reader: &mut Reader<'_>) -> Result<ChangeDirection, DecodeError> {
+    const EXPECTED: &str = "a change's direction: 0 up, 1 down or 2 flat";
+    let at = reader.at();
+    match reader.uint(EXPECTED)? {
+        DIRECTION_UP => Ok(ChangeDirection::Up),
+        DIRECTION_DOWN => Ok(ChangeDirection::Down),
+        DIRECTION_FLAT => Ok(ChangeDirection::Flat),
+        _ => Err(malformed(EXPECTED, at)),
+    }
 }
 
 fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError> {
     reader.fields(
         5,
-        "a chart: [id, symbol: str, timeframe: str, link group or nil, readout: str or nil]",
+        "a chart: [id, symbol: str, timeframe: str, link group or nil, readout or nil]",
     )?;
     let id = read_chart(reader)?;
     let symbol = reader.str("a symbol: a str")?.into();
@@ -840,7 +946,7 @@ fn read_window_chart(reader: &mut Reader<'_>) -> Result<WindowChart, DecodeError
     let readout = if reader.nil() {
         None
     } else {
-        Some(reader.str("a readout: a str or nil")?.into())
+        Some(read_readout(reader)?)
     };
     Ok(WindowChart {
         id,

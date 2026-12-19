@@ -95,7 +95,7 @@ pub fn achart_chart::ChartView::input_in(&mut self, &achart_core::graph::Graph, 
 pub const fn achart_chart::ChartView::legend_origin(&self) -> core::option::Option<achart_draw::Point>
 pub fn achart_chart::ChartView::new() -> Self
 pub fn achart_chart::ChartView::point_at(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area, achart_draw::Point) -> core::result::Result<core::option::Option<achart_chart::PlotPoint>, achart_chart::ChartError>
-pub fn achart_chart::ChartView::readout(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::result::Result<core::option::Option<alloc::string::String>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::readout(&self, (&achart_core::graph::Graph, &achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::result::Result<core::option::Option<achart_view::readout::Readout>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::sessions(&self) -> core::option::Option<&achart_view::session::Sessions>
 pub fn achart_chart::ChartView::set_legend_origin(&mut self, core::option::Option<achart_draw::Point>) -> bool
 pub fn achart_chart::ChartView::set_locale(&mut self, achart_view::format::Locale) -> bool

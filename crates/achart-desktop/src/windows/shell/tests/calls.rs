@@ -125,7 +125,7 @@ fn load_random_walk_on_chart(app: &mut App, chart: ChartId) -> NodeId {
         .unwrap()
 }
 
-fn attach_price_series(app: &mut App, chart: ChartId) -> NodeId {
+pub(super) fn attach_price_series(app: &mut App, chart: ChartId) -> NodeId {
     app.host
         .add_native_series("test.line", || Box::new(Line))
         .unwrap();

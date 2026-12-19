@@ -4,7 +4,7 @@ use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
     CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall,
     ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    WindowChart, WindowPanel, WindowView,
+    WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
@@ -155,7 +155,10 @@ fn window_view() -> WindowView {
             symbol: "BTCUSDT".into(),
             timeframe: "1h".into(),
             link: None,
-            readout: Some("1".into()),
+            readout: Some(achart_view::Readout {
+                value: "1".into(),
+                change: None,
+            }),
         }],
         panels: vec![WindowPanel {
             node: 3,
@@ -163,6 +166,7 @@ fn window_view() -> WindowView {
             title: "Watchlist".into(),
         }],
         keyboard: KeyboardTarget::Shell,
+        zone: ZoneLabel::utc(),
     }
 }
 

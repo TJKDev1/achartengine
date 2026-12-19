@@ -1,16 +1,19 @@
 //! What the shell's Installed and View carry for its chrome: chord labels for this platform, the
-//! tool plugins and the active tool (ADR 0064's amendment for #684 to #689).
+//! tool plugins and the active tool, the time zone and the readout's parts (ADR 0064's
+//! amendment for #684 to #689).
 
 use achart_abi::commands::Command as AppCommand;
-use achart_abi::shell::{Installed, ToolPlugin};
-use achart_core::WindowId;
+use achart_abi::shell::{Installed, ToolPlugin, ZoneLabel};
+use achart_core::{Timestamp, WindowId};
 use achart_draw::input::Modifiers;
 use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest};
+use achart_view::{OffsetChange, ZoneOffsets};
 
+use super::calls::attach_price_series;
 use super::{App, SHELL};
 use crate::host::tests::wasm;
 use crate::keymap::{Platform, chord_label};
-use crate::{DesktopError, KeyOverrides, Keymap};
+use crate::{DesktopError, KeyOverrides, Keymap, TimeZone};
 
 /// The trendline tool plugin's id, and its name: it declares no display name.
 const TRENDLINE: &str = "achart.trendline";
@@ -208,5 +211,94 @@ fn a_tool_the_shell_hasnt_heard_of_stays_unmarked_until_installed() {
             .shell_installed_sent()
             .unwrap()
             .is_active_tool(TRENDLINE)
+    );
+}
+
+/// When Berlin's clocks go back in 2026, from UTC+2 to UTC+1: 2026-10-25 01:00 UTC.
+const BERLIN_WINTER: Timestamp = Timestamp(1_792_890_000_000_000_000);
+
+fn berlin() -> TimeZone {
+    let change = OffsetChange {
+        at: BERLIN_WINTER,
+        offset_seconds: 3600,
+    };
+    TimeZone {
+        name: "Europe/Berlin".into(),
+        offsets: ZoneOffsets::new(2 * 3600, vec![change]).unwrap(),
+    }
+}
+
+#[test]
+fn a_view_names_the_zone_with_its_offset_at_the_last_step() {
+    let mut app = App::new("shell-zone", true);
+    let (key, _) = app.chart_window();
+    assert_eq!(
+        app.view(key).zone,
+        ZoneLabel::utc(),
+        "UTC until the app sets one"
+    );
+
+    app.windows.set_time_zone(berlin());
+    assert_eq!(app.windows.time_zone(), &berlin());
+    let offset = |app: &mut App| app.view(key).zone.offset;
+    assert_eq!(
+        offset(&mut app),
+        "UTC+02:00",
+        "its first offset before a step"
+    );
+    app.host.step(Timestamp(BERLIN_WINTER.0 - 1)).unwrap();
+    assert_eq!(offset(&mut app), "UTC+02:00", "summer time");
+    app.host.step(BERLIN_WINTER).unwrap();
+    assert_eq!(
+        offset(&mut app),
+        "UTC+01:00",
+        "the step the clocks went back in"
+    );
+    assert_eq!(app.view(key).zone.name, "Europe/Berlin");
+}
+
+#[test]
+fn a_new_zone_reaches_the_shell_and_the_charts() {
+    let mut app = App::new("shell-zone-sent", true);
+    let (key, chart) = app.chart_window();
+    let _walk = attach_price_series(&mut app, chart);
+    let before = app.draw(key);
+    let views = app.host.shell_views();
+    let twelve_hours_east = TimeZone {
+        name: "Pacific/Auckland".into(),
+        offsets: ZoneOffsets::fixed(12 * 3600).unwrap(),
+    };
+    app.windows.set_time_zone(twelve_hours_east);
+    let after = app.draw(key);
+    assert_eq!(
+        app.host.shell_views(),
+        views + 1,
+        "the shell arranges it again"
+    );
+    assert_ne!(before, after, "the time axis moved by twelve hours");
+    assert!(
+        reported(&mut app).contains("zone: Pacific/Auckland UTC+12:00;"),
+        "the shell got the zone"
+    );
+}
+
+#[test]
+fn the_readouts_parts_reach_the_shell() {
+    let mut app = App::new("shell-readout-parts", true);
+    let (key, chart) = app.chart_window();
+    let _walk = attach_price_series(&mut app, chart);
+    app.draw(key);
+    let view = app.view(key);
+    let readout = view.charts[0].readout.clone().unwrap();
+    let change = readout.change.clone().unwrap();
+    assert_eq!(
+        reported(&mut app),
+        format!(
+            "tools: ; active: -; shortcuts: ; zone: UTC UTC; readouts: BTC={} {} {} {:?}",
+            readout.value,
+            change.amount,
+            change.percent.as_deref().unwrap_or("-"),
+            change.direction
+        )
     );
 }

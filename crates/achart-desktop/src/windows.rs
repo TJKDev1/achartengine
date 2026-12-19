@@ -9,11 +9,13 @@ pub(crate) mod edit;
 mod inspect;
 mod panels;
 mod shell;
+mod zone;
 
 pub use inspect::{InspectedObject, InspectedSetting, InspectedToken, Inspection};
 pub use panels::{PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
+pub use zone::TimeZone;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -209,6 +211,8 @@ pub struct Windows {
     primary: PrimaryModifier,
     /// Shell generation temporarily hidden behind the plain-window escape hatch, if active.
     escape_generation: Option<u64>,
+    /// The time zone the charts show times in and the shell's View names.
+    zone: TimeZone,
 }
 
 /// An active drag of one of a window's chart dividers, recorded as one app edit on release.
@@ -570,6 +574,7 @@ impl Windows {
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
             escape_generation: None,
+            zone: TimeZone::utc(),
         }
     }
 
@@ -617,6 +622,7 @@ impl Windows {
             reserved_chords: ReservedChords::default(),
             primary: PrimaryModifier::of_this_platform(),
             escape_generation: None,
+            zone: TimeZone::utc(),
         }
     }
 
@@ -1749,6 +1755,7 @@ impl Windows {
         size: LogicalSize<u32>,
         measured: Option<(&Theme, &dyn Measure)>,
     ) -> Result<Vec<Command>, DesktopError> {
+        let zone = &self.zone.offsets;
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
@@ -1759,6 +1766,8 @@ impl Windows {
         let legend = window.legend_origin();
         for view in window.views.values_mut() {
             view.set_legend_origin(legend);
+            // It says whether the zone changed, and the chart draws below either way.
+            let _changed = view.set_zone(zone.clone());
         }
         let mut commands = Vec::new();
         for (id, area) in window.chart_areas(size) {
