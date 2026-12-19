@@ -725,7 +725,25 @@ any, and shows its icon and price. A symbol the host holds no entry for keeps `O
 asks the catalogs only when the user picks it. In `@` only an entry from a source the search
 reaches counts, so a row on one source's tab doesn't open another source's entry.
 
-**Left for later.** The tab strip and its pin control, Tab and Mod P, a coloured change and the
-symbol's drill-in level (its timeframes, Add alert, Compare with current) build on the view's
-drill-in (#681) and are #708's second part.
+**Tabs and pins.** Under the head `@` shows its tabs: Pinned, then each pinned source, then the
+others, each in the order the host listed them, by name. Tab and Shift Tab step through them and
+round, a click shows one, and each emits `SymbolSearchChanged` and `QueryChanged` as All sources
+does. On a source's tab a Pin or Unpin control, named with the source, and the app's `palette.pin`
+command on the chord the app binds it to, emit `TogglePin` with the source. In `@` Tab steps
+through the tabs and doesn't reach the control, so from the keyboard that chord is the way to pin,
+and an app offering pins binds it. The mock's Mod P is the app's `palette` chord already. The app
+saves the pin where its picker keeps pins and passes the new ones on the next refresh; the tab
+stays on the same source. When the host stops listing the source a tab shows, the palette goes
+back to the Pinned tab, and the host reads which catalogs to run from `symbol_search`.
 
+**The current source first.** Rows that match equally well rank the current chart's source's
+symbol first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
+Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries this as
+`in_context`, after the match and before frecency, as the mock's rank key has it.
+
+**A change's colour.** `achart-ui`'s row grid has `RowEnd::Change`, drawn in `color.up-text` or
+`color.down-text`, and in `color.selected-row-up` or `color.selected-row-down` on the selected row,
+so a quote's change reads as a rise or a fall.
+
+**Left for later.** The symbol's drill-in level (its timeframes, Add alert, Compare with current)
+builds on the view's drill-in (#681) and is #708's last part.

@@ -296,6 +296,23 @@ impl Icon {
         ]],
         circles: &[],
     });
+    /// A pushpin, its head above a needle: pinned, such as a source the palette starts first.
+    pub const PIN: Self = Self(&Drawing {
+        name: "pin",
+        lines: &[
+            &[
+                g(6.0, 2.0),
+                g(10.0, 2.0),
+                g(9.5, 6.0),
+                g(12.0, 8.5),
+                g(4.0, 8.5),
+                g(6.5, 6.0),
+                g(6.0, 2.0),
+            ],
+            &[g(8.0, 8.5), g(8.0, 14.0)],
+        ],
+        circles: &[],
+    });
     /// A pointer: the drawing tool that selects.
     pub const CURSOR: Self = Self(&Drawing {
         name: "cursor",
@@ -410,7 +427,7 @@ impl Icon {
     });
 
     /// Every icon, in the order they are declared.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::SEARCH,
         Self::RUN,
         Self::SYMBOL,
@@ -430,6 +447,7 @@ impl Icon {
         Self::MORE,
         Self::EYE,
         Self::STAR,
+        Self::PIN,
         Self::CURSOR,
         Self::TREND_LINE,
         Self::HORIZONTAL_LINE,

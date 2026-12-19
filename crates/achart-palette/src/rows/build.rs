@@ -844,7 +844,13 @@ fn push_symbol_row(
     let row = catalog_entry_row(entry, timeframe, ctx.sources.quotes);
     let frecency = ctx.history.frecency(&row.id, ctx.now);
     let order = plugin_order(entry.installed_at, &entry.plugin_id);
-    out.push((rank_key(score, frecency, order, &row.id), row));
+    let mut key = rank_key(score, frecency, order, &row.id);
+    key.in_context = ctx
+        .sources
+        .symbol_tabs
+        .iter()
+        .any(|tab| tab.current && tab.plugin_id == entry.plugin_id);
+    out.push((key, row));
 }
 
 fn match_add_plugins(
@@ -1317,6 +1323,7 @@ fn rank_key(
 ) -> RankKey {
     RankKey {
         match_score,
+        in_context: false,
         frecency,
         install_order,
         id: id.clone(),

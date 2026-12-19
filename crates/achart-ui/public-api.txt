@@ -46,6 +46,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::ButtonIcon
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::ButtonIcon
 pub enum achart_ui::ButtonKind
 pub achart_ui::ButtonKind::Destructive
+pub achart_ui::ButtonKind::On
 pub achart_ui::ButtonKind::Primary
 pub achart_ui::ButtonKind::Quiet
 pub achart_ui::ButtonKind::Secondary
@@ -195,6 +196,9 @@ impl<'a, M> core::marker::UnsafeUnpin for achart_ui::MenuTrigger<'a, M> where al
 impl<'a, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::MenuTrigger<'a, M>
 impl<'a, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::MenuTrigger<'a, M>
 pub enum achart_ui::RowEnd<'a>
+pub achart_ui::RowEnd::Change
+pub achart_ui::RowEnd::Change::rising: core::option::Option<bool>
+pub achart_ui::RowEnd::Change::text: alloc::borrow::Cow<'a, str>
 pub achart_ui::RowEnd::Dot
 pub achart_ui::RowEnd::Keys(alloc::vec::Vec<alloc::borrow::Cow<'a, str>>)
 pub achart_ui::RowEnd::Selected(alloc::borrow::Cow<'a, str>)
@@ -441,7 +445,7 @@ impl<'a, T, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Handler<'
 impl<'a, T, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::Handler<'a, T, M>
 pub struct achart_ui::Icon(_)
 impl achart_ui::Icon
-pub const achart_ui::Icon::ALL: [Self; 28]
+pub const achart_ui::Icon::ALL: [Self; 29]
 pub const achart_ui::Icon::BRUSH: Self
 pub const achart_ui::Icon::CHAT: Self
 pub const achart_ui::Icon::CHEVRON_DOWN: Self
@@ -457,6 +461,7 @@ pub const achart_ui::Icon::MAGNET: Self
 pub const achart_ui::Icon::MOON: Self
 pub const achart_ui::Icon::MORE: Self
 pub const achart_ui::Icon::PANE: Self
+pub const achart_ui::Icon::PIN: Self
 pub const achart_ui::Icon::PLUS: Self
 pub const achart_ui::Icon::RECTANGLE: Self
 pub const achart_ui::Icon::RULER: Self

@@ -323,3 +323,37 @@ fn in_a_tab_a_providers_symbol_opens_only_an_entry_the_tab_shows() {
         "a tab without the symbol leaves it to the catalogs"
     );
 }
+
+#[test]
+fn on_a_tie_the_current_sources_symbol_comes_first() {
+    // `zz` sorts after `aa` by id and install order, so only the current source moves it up.
+    let entries = vec![entry_from("aa", "BTC"), entry_from("zz", "BTC")];
+    let symbol_tabs = vec![source("aa", true, false), source("zz", false, true)];
+    let sources = Sources {
+        catalog_entries: &entries,
+        symbol_tabs: &symbol_tabs,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let first = |scope| {
+        build_rows(scope, "btc", &qctx(&sources, &history, 100))
+            .rows
+            .first()
+            .map(|row| String::from(row.id.as_str()))
+    };
+    let current = Some(String::from(RowId::catalog_entry("zz", "BTC").as_str()));
+    assert_eq!(first(Some(Scope::Symbols)), current, "in @");
+    assert_eq!(first(None), current, "and as Best match outside it");
+
+    let no_current = vec![source("aa", true, false), source("zz", false, false)];
+    let sources = Sources {
+        symbol_tabs: &no_current,
+        ..sources
+    };
+    let row = build_rows(Some(Scope::Symbols), "btc", &qctx(&sources, &history, 100));
+    assert_eq!(
+        row.rows.first().map(|row| String::from(row.id.as_str())),
+        Some(String::from(RowId::catalog_entry("aa", "BTC").as_str())),
+        "without a current source the tie goes by install order and id"
+    );
+}

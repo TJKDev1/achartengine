@@ -232,6 +232,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let better_match = RankKey {
         match_score: exact,
+        in_context: false,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(999),
@@ -241,6 +242,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let higher_frec_worse_match = RankKey {
         match_score: prefix,
+        in_context: false,
         frecency: 1_000_000,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -256,6 +258,7 @@ fn rank_key_orders_by_match_then_frecency() {
     };
     let low_frec_app = RankKey {
         match_score: exact,
+        in_context: false,
         frecency: 100,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -263,6 +266,22 @@ fn rank_key_orders_by_match_then_frecency() {
     assert!(
         high_frec < low_frec_app,
         "higher frecency breaks equal match tie"
+    );
+    let in_context = RankKey {
+        in_context: true,
+        ..low_frec_app.clone()
+    };
+    assert!(
+        in_context < high_frec,
+        "the current source beats frecency on an equal match"
+    );
+    let worse_in_context = RankKey {
+        in_context: true,
+        ..higher_frec_worse_match
+    };
+    assert!(
+        better_match < worse_in_context,
+        "and loses to a better match"
     );
 }
 
@@ -274,6 +293,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let app_a = RankKey {
         match_score: score,
+        in_context: false,
         frecency: 0,
         install_order: InstallOrder::App,
         id: RowId::app_command("a"),
@@ -284,6 +304,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let older_plugin = RankKey {
         match_score: score,
+        in_context: false,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(10),
@@ -293,6 +314,7 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
     };
     let newer_plugin = RankKey {
         match_score: score,
+        in_context: false,
         frecency: 0,
         install_order: InstallOrder::Plugin {
             installed_at: Timestamp(20),
