@@ -167,14 +167,11 @@ fn distance_to_segment(point: (f64, f64), start: Point, end: Point) -> f64 {
     let (to_x, to_y) = (point.0 - start_x, point.1 - start_y);
     let squared_length = along_x * along_x + along_y * along_y;
     // How far along the segment the nearest point is, from 0 at `start` to 1 at `end`. A
-    // segment with both ends in one place is that point.
-    let fraction = if squared_length > 0.0 {
-        ((to_x * along_x + to_y * along_y) / squared_length)
-            .max(0.0)
-            .min(1.0)
-    } else {
-        0.0
-    };
+    // segment with both ends in one place divides 0 by 0, and `max` turns that NaN into 0, so
+    // it is that point.
+    let fraction = ((to_x * along_x + to_y * along_y) / squared_length)
+        .max(0.0)
+        .min(1.0);
     length(to_x - fraction * along_x, to_y - fraction * along_y)
 }
 

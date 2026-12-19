@@ -126,13 +126,12 @@ fn large_digits(value: f64, decimals: usize) -> String {
     // Least significant first, each below BASE. The mantissa is at least 2^52, so the top limb
     // isn't 0, and multiplying keeps it so.
     let mut limbs = Vec::from([mantissa % BASE, mantissa / BASE]);
-    let mut left = exponent.unsigned_abs();
-    while left > 0 {
-        // A limb times 2^29 plus a carry stays below 2^64.
-        let shift = left.min(29);
-        multiply(&mut limbs, 1 << shift);
-        left -= shift;
+    // A limb times 2^29 plus a carry stays below 2^64.
+    let shift = exponent.unsigned_abs();
+    for _ in 0..shift / 29 {
+        multiply(&mut limbs, 1 << 29);
     }
+    multiply(&mut limbs, 1 << (shift % 29));
     multiply(&mut limbs, 10_u64.pow(u32::try_from(decimals).unwrap_or(0)));
     let Some((top, rest)) = limbs.split_last() else {
         return String::new();
@@ -150,9 +149,12 @@ fn multiply(limbs: &mut Vec<u64>, by: u64) {
         *limb = product % BASE;
         carry = product / BASE;
     }
-    while carry > 0 {
+    // The carry is below 2^64 / 10^9, so it adds at most two limbs.
+    if carry > 0 {
         limbs.push(carry % BASE);
-        carry /= BASE;
+    }
+    if carry / BASE > 0 {
+        limbs.push(carry / BASE);
     }
 }
 
@@ -367,23 +369,23 @@ fn power_of_two(exponent: i32) -> f64 {
 /// `digits × 10^exponent` within a few units in the last place: the digits as the nearest `f64`,
 /// then the power of ten in steps of 10^22, each of which rounds once.
 fn approximate(digits: u64, exponent: i64) -> f64 {
-    let power_of_ten = |exponent: i64| {
+    let power_of_ten = |exponent: u64| {
         usize::try_from(exponent)
             .ok()
             .and_then(|exponent| POWERS_OF_TEN.get(exponent).copied())
             .unwrap_or(1.0)
     };
     // 19 digits and an exponent past ±350 leave the range of an f64 on either side.
-    let mut left = exponent.clamp(-400, 400);
+    let exponent = exponent.clamp(-400, 400);
+    let size = exponent.unsigned_abs();
+    let steps = usize::try_from(size / 22).unwrap_or(0);
+    let powers = core::iter::repeat_n(22, steps).chain([size % 22]);
     let mut magnitude = to_f64(u128::from(digits));
-    while left != 0 {
-        let step = left.abs().min(22);
-        if left < 0 {
-            magnitude /= power_of_ten(step);
-            left += step;
+    for power in powers {
+        if exponent < 0 {
+            magnitude /= power_of_ten(power);
         } else {
-            magnitude *= power_of_ten(step);
-            left -= step;
+            magnitude *= power_of_ten(power);
         }
     }
     magnitude
