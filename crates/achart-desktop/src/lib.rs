@@ -118,9 +118,11 @@ pub use keymap::{
     default_shell_chord,
 };
 pub use palette::{
-    PALETTE_COMMANDS, PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext,
-    PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteSources, PlanError,
-    PlanRan, PlanSources, RunAppCommand, StepError, UNDO_COMMAND, palette_command,
+    ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_COMMANDS, PALETTE_PROVIDERS,
+    PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext, PaletteLayer,
+    PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteProviders, PaletteSources,
+    PlanError, PlanRan, PlanSources, ProvidersContext, ProvidersTick, RunAppCommand,
+    SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError, UNDO_COMMAND, palette_command,
     run_palette_command,
 };
 pub use palette_history::{
