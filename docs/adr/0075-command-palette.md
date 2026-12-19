@@ -736,6 +736,11 @@ saves the pin where its picker keeps pins and passes the new ones on the next re
 stays on the same source. When the host stops listing the source a tab shows, the palette goes
 back to the Pinned tab, and the host reads which catalogs to run from `symbol_search`.
 
+**The current source first.** Rows that match equally well rank the current chart's source's
+symbol first, before frecency, install order and row id, so `btc` on a Coinbase chart puts
+Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries this as
+`in_context`, after the match and before frecency, as the mock's rank key has it.
+
 **A change's colour.** `achart-ui`'s row grid has `RowEnd::Change`, drawn in `color.up-text` or
 `color.down-text`, and in `color.selected-row-up` or `color.selected-row-down` on the selected row,
 so a quote's change reads as a rise or a fall.
