@@ -399,13 +399,14 @@ impl Host {
 
     /// Adds a node of `plugin` owned by `owner`, built from what its stack resolves to, and
     /// returns its id. If it's the workspace's first node of the plugin, the workspace copies
-    /// `your_defaults` first and the node resolves over the copy (ADR 0062). The copy, the add
-    /// and the owner are one undo step.
+    /// `your_defaults` first and the node resolves over the copy (ADR 0062). The copy and the
+    /// add, with its owner, are one undo step.
     ///
     /// # Errors
     ///
     /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Owner`] if
-    /// the graph has no such chart or window, and [`DesktopError::Node`] or
+    /// the graph has no such chart or window, [`StackError::TooLarge`] if a layer of your
+    /// defaults is larger than [`MAX_LAYER_BYTES`], and [`DesktopError::Node`] or
     /// [`DesktopError::Plugin`] if the node doesn't start.
     pub fn add_resolved(
         &mut self,
@@ -633,11 +634,11 @@ impl Host {
         }
     }
 
-    /// Starts a node from `description` and adds it, owned by `owner`, after setting the
-    /// layers of `copy`, the workspace's copy of your defaults if the add takes it, in one undo
-    /// step. The node gets no own layer: it reads the one its description gives until an edit
-    /// reaches it and writes that layer, so a workspace that never edits a layer has none to
-    /// save.
+    /// Starts a node from `description` and adds it, owned by `owner`. `copy` holds the layers
+    /// of the workspace's copy of your defaults, empty if this add takes none; the layers and
+    /// the node are one undo step. The node gets no own layer: it reads the one its description
+    /// gives until an edit reaches it and writes that layer, so a workspace that never edits a
+    /// layer has none to save.
     pub(super) fn add_started(
         &mut self,
         description: NodeDescription,
@@ -651,8 +652,6 @@ impl Host {
         }
         let (node, linked) = self.start(&description)?;
         self.graph.begin_group();
-        // The copy's layers are the workspace's, under keys that aren't empty, and the owner is
-        // checked above, so the graph takes every edit.
         let added = copy
             .into_iter()
             .try_for_each(|(key, layer)| self.graph.set_layer(key, layer))
@@ -664,8 +663,19 @@ impl Host {
                     .map_err(StackError::Owner),
                 None => Ok(self.graph.add_node(node, description)),
             });
-        self.graph.end_group();
-        let id = added?;
+        let id = match added {
+            Ok(id) => {
+                self.graph.end_group();
+                id
+            }
+            Err(error) => {
+                // `set_layer` takes the copy's layers and the owner is checked above, so this
+                // isn't reached. Taking back layers and an add builds no node, so it can't
+                // fail; if it did, the edits would stay as one step to undo.
+                let _taken_back = self.with_factory(|graph, factory| graph.abandon_group(factory));
+                return Err(error.into());
+            }
+        };
         keep_links(&mut self.links, vec![(id, linked)]);
         Ok(id)
     }
@@ -1439,7 +1449,6 @@ impl NodeFactory for Prebuilt {
     }
 }
 
-/// Adds `part` to `key` as a netstring.
 /// The start of every key of the workspace's copy of your defaults for `plugin`: one key for
 /// the values for every symbol and timeframe, and one for each variant.
 fn defaults_prefix(plugin: &str) -> Vec<u8> {
@@ -1449,6 +1458,7 @@ fn defaults_prefix(plugin: &str) -> Vec<u8> {
     prefix
 }
 
+/// Adds `part` to `key` as a netstring.
 fn push_part(key: &mut Vec<u8>, part: &str) {
     key.extend_from_slice(part.len().to_string().as_bytes());
     key.push(b':');

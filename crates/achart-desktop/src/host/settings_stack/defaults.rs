@@ -206,7 +206,7 @@ impl Host {
 
     /// Whether the workspace has taken a copy of your defaults for `plugin`: it holds the copy,
     /// or a node or series of the plugin (ADR 0062).
-    pub(super) fn took_defaults_copy(&self, plugin: &str) -> bool {
+    fn took_defaults_copy(&self, plugin: &str) -> bool {
         let all = LayerTarget {
             plugin: plugin.to_owned(),
             scope: TargetScope::Defaults,

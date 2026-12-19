@@ -292,7 +292,7 @@ impl Host {
     ///
     /// [`DesktopError::UnknownPlugin`] if no plugin with that id is loaded,
     /// [`DesktopError::Node`] if the settings don't fit the plugin's schema or its Init fails,
-    /// [`DesktopError::Settings`] if your defaults take more than
+    /// [`DesktopError::Settings`] if a layer of your defaults is larger than
     /// [`MAX_LAYER_BYTES`](achart_host::MAX_LAYER_BYTES), and [`DesktopError::Plugin`] if wasmtime
     /// can't start it.
     pub fn add_node(

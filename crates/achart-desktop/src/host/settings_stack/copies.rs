@@ -23,9 +23,10 @@ impl Host {
     /// 0062). The copy and the file differ if one holds values, for every symbol and timeframe
     /// or for a variant, that the other doesn't, read at the plugin's settings version.
     ///
-    /// A plugin the workspace has taken no copy of isn't listed: its first node takes the
-    /// file's then. Neither is one whose section in the file is for a newer settings version
-    /// than the plugin's, which it can't read.
+    /// A plugin with no node and no copy in the workspace isn't listed, since its first node
+    /// takes the file's then. One whose node was added before the file held your defaults is,
+    /// since its copy is empty. One whose section in the file is for a newer settings version
+    /// than the plugin's isn't, since the plugin can't read it.
     #[must_use]
     pub fn outdated_defaults_copies(&self, preferences: &Preferences) -> Vec<String> {
         self.plugins
@@ -34,7 +35,7 @@ impl Host {
             .filter(|(plugin, schema)| {
                 let saved = preferences.your_defaults(plugin, schema);
                 saved.version <= schema.version
-                    && self.took_defaults_copy(plugin)
+                    && self.took_copy_on_add(plugin)
                     && defaults_layers(plugin, saved.as_your_defaults())
                         .is_ok_and(|file| self.copy_differs(plugin, schema, file))
             })
@@ -42,14 +43,14 @@ impl Host {
             .collect()
     }
 
-    /// Makes the workspace's copy of your defaults for `plugin` hold `your_defaults`, and
-    /// replaces every node and sets every series of the plugin whose settings that changes, in
-    /// one undo group. A variant the copy holds that `your_defaults` doesn't goes.
+    /// Makes the workspace's copy of your defaults for `plugin` hold `your_defaults`, in one
+    /// undo group with the node replacements and series updates it causes. A variant the copy
+    /// holds that `your_defaults` doesn't goes.
     ///
     /// # Errors
     ///
     /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::TooLarge`]
-    /// if a layer of `your_defaults` takes more than [`MAX_LAYER_BYTES`], and
+    /// if a layer of `your_defaults` is larger than [`MAX_LAYER_BYTES`], and
     /// [`StackError::Build`] if a node doesn't build with its new settings. The host then makes
     /// no edit.
     ///
@@ -105,19 +106,19 @@ impl Host {
         schema: &SettingsSchema,
         file: Vec<(Vec<u8>, SettingsLayer)>,
     ) -> bool {
-        let file: BTreeMap<Vec<u8>, SettingsLayer> = file.into_iter().collect();
+        let file_by_key: BTreeMap<Vec<u8>, SettingsLayer> = file.into_iter().collect();
         let copy: BTreeMap<&[u8], &SettingsLayer> = self.copy_layers(plugin).collect();
-        let read =
-            |layer: Option<&SettingsLayer>| layer.and_then(|layer| read(schema, plugin, layer));
-        copy.keys().any(|key| !file.contains_key(*key))
-            || file
-                .iter()
-                .any(|(key, layer)| read(copy.get(key.as_slice()).copied()) != read(Some(layer)))
+        copy.keys().any(|key| !file_by_key.contains_key(*key))
+            || file_by_key.iter().any(|(key, layer)| {
+                let held = copy.get(key.as_slice());
+                held.and_then(|held| values_of(schema, plugin, held))
+                    != values_of(schema, plugin, layer)
+            })
     }
 }
 
 /// `layer`'s values as the resolver reads them for `plugin` at `schema`'s settings version.
-fn read(schema: &SettingsSchema, plugin: &str, layer: &SettingsLayer) -> Option<LayerValues> {
+fn values_of(schema: &SettingsSchema, plugin: &str, layer: &SettingsLayer) -> Option<LayerValues> {
     let layers = [Layer {
         name: "",
         version: layer.version,

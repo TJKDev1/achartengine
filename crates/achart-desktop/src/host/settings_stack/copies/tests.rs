@@ -45,7 +45,8 @@ fn write_defaults(path: &Path, all: i64, hour: Option<i64>) -> Preferences {
     Preferences::open(path).unwrap()
 }
 
-fn your_defaults(host: &Host, preferences: &Preferences) -> crate::SavedDefaults {
+/// Your defaults for the SMA in `preferences`.
+fn saved_defaults(host: &Host, preferences: &Preferences) -> crate::SavedDefaults {
     preferences.your_defaults(SMA, host.schema_of(SMA).unwrap())
 }
 
@@ -69,10 +70,12 @@ fn undo(host: &mut Host) {
     assert!(matches!(walked, Ok(Walked::Step { .. })), "{walked:?}");
 }
 
+/// The variant for the 1h timeframe.
 fn hour() -> Variant {
     Variant::Timeframe("1h".into())
 }
 
+/// The period `node`'s description holds.
 fn node_period(host: &Host, node: NodeId) -> Option<Setting> {
     let description = host.graph().description(node).unwrap();
     Settings::decode(&description.settings)
@@ -85,7 +88,7 @@ fn node_period(host: &Host, node: NodeId) -> Option<Setting> {
 fn the_first_resolved_node_takes_the_copy_in_its_undo_step() {
     let (mut host, chart, path) = setup("copy-add-resolved");
     let preferences = write_defaults(&path, 12, Some(5));
-    let saved = your_defaults(&host, &preferences);
+    let saved = saved_defaults(&host, &preferences);
     let owner = Some(Owner::Chart(chart));
 
     let node = host
@@ -105,7 +108,7 @@ fn the_first_resolved_node_takes_the_copy_in_its_undo_step() {
 
     let other = write_defaults(&path, 40, None);
     let second = host
-        .add_resolved(SMA, owner, your_defaults(&host, &other).as_your_defaults())
+        .add_resolved(SMA, owner, saved_defaults(&host, &other).as_your_defaults())
         .unwrap();
     assert_eq!(
         copy_period(&host, Variant::All),
@@ -130,7 +133,7 @@ fn the_first_resolved_node_takes_the_copy_in_its_undo_step() {
 fn the_first_node_added_with_its_settings_takes_the_copy() {
     let (mut host, chart, path) = setup("copy-add-node");
     let preferences = write_defaults(&path, 12, None);
-    let saved = your_defaults(&host, &preferences);
+    let saved = saved_defaults(&host, &preferences);
     let settings = Settings::new().with("column", "close").with("period", 3);
 
     let node = host
@@ -157,43 +160,59 @@ fn the_first_node_added_with_its_settings_takes_the_copy() {
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
-#[test]
-fn a_copy_that_differs_from_the_file_is_listed_until_updated() {
-    let (mut host, chart, path) = setup("copy-outdated");
+/// A host as `setup` makes it, with an SMA node on its chart that took a copy of your defaults
+/// for every symbol and timeframe of 12 and for 1h of 5.
+fn with_copy(name: &str) -> (Host, NodeId, PathBuf) {
+    let (mut host, chart, path) = setup(name);
     let preferences = write_defaults(&path, 12, Some(5));
-    assert!(
-        host.outdated_defaults_copies(&preferences).is_empty(),
-        "a workspace that took no copy has none to update"
-    );
+    let saved = saved_defaults(&host, &preferences);
     let node = host
-        .add_resolved(
-            SMA,
-            Some(Owner::Chart(chart)),
-            your_defaults(&host, &preferences).as_your_defaults(),
-        )
+        .add_resolved(SMA, Some(Owner::Chart(chart)), saved.as_your_defaults())
         .unwrap();
     assert!(host.outdated_defaults_copies(&preferences).is_empty());
+    (host, node, path)
+}
 
-    let changed = write_defaults(&path, 20, Some(5));
-    assert_eq!(host.outdated_defaults_copies(&changed), [SMA]);
-    let fewer = write_defaults(&path, 12, None);
+#[test]
+fn a_workspace_that_took_no_copy_lists_none() {
+    let (host, _, path) = setup("copy-outdated-none");
+    let preferences = write_defaults(&path, 12, Some(5));
+    assert!(host.outdated_defaults_copies(&preferences).is_empty());
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn a_copy_is_listed_if_a_value_or_a_variant_differs_from_the_file() {
+    let (mut host, _, path) = with_copy("copy-outdated-differs");
+    let changed_value = write_defaults(&path, 20, Some(5));
+    assert_eq!(host.outdated_defaults_copies(&changed_value), [SMA]);
+    let without_hour = write_defaults(&path, 12, None);
     assert_eq!(
-        host.outdated_defaults_copies(&fewer),
+        host.outdated_defaults_copies(&without_hour),
         [SMA],
         "a variant the copy holds and the file doesn't counts"
     );
-    let more = write_defaults(&path, 12, Some(5));
+
+    let with_hour = write_defaults(&path, 12, Some(5));
+    // An empty copy, so the file holds what the copy doesn't.
     host.update_defaults_copy(SMA, YourDefaults::none())
         .unwrap();
     assert_eq!(copy_period(&host, Variant::All), None);
     assert_eq!(
-        host.outdated_defaults_copies(&more),
+        host.outdated_defaults_copies(&with_hour),
         [SMA],
-        "a variant the file holds and the copy doesn't counts"
+        "a value or a variant the file holds and the copy doesn't counts"
     );
-    undo(&mut host);
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
 
-    host.update_defaults_copy(SMA, your_defaults(&host, &fewer).as_your_defaults())
+#[test]
+fn an_update_drops_variants_and_replaces_nodes_in_one_undo_step() {
+    let (mut host, node, path) = with_copy("copy-update");
+    let without_hour = write_defaults(&path, 12, None);
+
+    let saved = saved_defaults(&host, &without_hour);
+    host.update_defaults_copy(SMA, saved.as_your_defaults())
         .unwrap();
     assert_eq!(copy_period(&host, Variant::All), Some(Setting::Int(12)));
     assert_eq!(
@@ -206,7 +225,7 @@ fn a_copy_that_differs_from_the_file_is_listed_until_updated() {
         Some(Setting::Int(12)),
         "the update replaces the node"
     );
-    assert!(host.outdated_defaults_copies(&fewer).is_empty());
+    assert!(host.outdated_defaults_copies(&without_hour).is_empty());
 
     undo(&mut host);
     assert_eq!(
@@ -219,28 +238,51 @@ fn a_copy_that_differs_from_the_file_is_listed_until_updated() {
 }
 
 #[test]
-fn a_node_without_a_copy_lists_the_file_and_a_newer_file_isnt_listed() {
-    let (mut host, chart, path) = setup("copy-outdated-no-copy");
+fn a_copy_taken_before_the_file_held_your_defaults_is_listed() {
+    let (mut host, chart, path) = setup("copy-outdated-empty");
     host.add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
     let preferences = write_defaults(&path, 12, None);
-    assert_eq!(
-        host.outdated_defaults_copies(&preferences),
-        [SMA],
-        "a node added before the file held your defaults took an empty copy"
-    );
+    assert_eq!(host.outdated_defaults_copies(&preferences), [SMA]);
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
 
-    fs::write(
-        &path,
-        format!(
-            "version = 2\n[settings-versions]\n\"{SMA}\" = 9\n[plugin.\"{SMA}\"]\nperiod = 12\n"
-        ),
-    )
-    .unwrap();
-    let newer = Preferences::open(&path).unwrap();
+#[test]
+fn a_file_for_a_newer_settings_version_isnt_listed() {
+    let (mut host, chart, path) = setup("copy-outdated-newer");
+    host.add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+        .unwrap();
+    let newer = format!(
+        "version = 2\n[settings-versions]\n\"{SMA}\" = 9\n[plugin.\"{SMA}\"]\nperiod = 12\n"
+    );
+    fs::write(&path, newer).unwrap();
+    let preferences = Preferences::open(&path).unwrap();
     assert!(
-        host.outdated_defaults_copies(&newer).is_empty(),
+        host.outdated_defaults_copies(&preferences).is_empty(),
         "the plugin can't read your defaults for a newer version"
     );
+    fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn a_copy_of_only_a_variant_is_one_the_workspace_took() {
+    let (mut host, chart, path) = setup("copy-variant-only");
+    let copy_of_hour = LayerTarget {
+        plugin: SMA.into(),
+        scope: TargetScope::Defaults,
+        variant: hour(),
+    };
+    host.set_settings_layer(&copy_of_hour, &Settings::new().with("period", 5))
+        .unwrap();
+    let preferences = write_defaults(&path, 12, None);
+    let saved = saved_defaults(&host, &preferences);
+    host.add_resolved(SMA, Some(Owner::Chart(chart)), saved.as_your_defaults())
+        .unwrap();
+    assert_eq!(
+        copy_period(&host, Variant::All),
+        None,
+        "the add keeps the copy the workspace holds"
+    );
+    assert_eq!(host.outdated_defaults_copies(&preferences), [SMA]);
     fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
