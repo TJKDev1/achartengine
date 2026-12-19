@@ -260,7 +260,10 @@ fn tab_steps_through_pinned_then_each_source_and_back() {
     let mut seen = Vec::new();
     for _ in 0..4 {
         let stepped = palette.input(&named_key(NamedKey::Tab), &ctx, &draw);
-        assert!(stepped.used, "the box takes Tab");
+        assert!(
+            stepped.used && stepped.redraw,
+            "the box takes Tab and draws the new tab"
+        );
         assert_eq!(
             stepped.effects,
             vec![
