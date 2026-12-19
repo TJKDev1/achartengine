@@ -69,6 +69,28 @@ impl core::marker::Unpin for achart_view::ChangeDirection
 impl core::marker::UnsafeUnpin for achart_view::ChangeDirection
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChangeDirection
 impl core::panic::unwind_safe::UnwindSafe for achart_view::ChangeDirection
+pub enum achart_view::ChangeSince
+pub achart_view::ChangeSince::Bar
+pub achart_view::ChangeSince::Day
+pub achart_view::ChangeSince::SessionClose
+impl core::clone::Clone for achart_view::ChangeSince
+pub fn achart_view::ChangeSince::clone(&self) -> Self
+impl core::cmp::Eq for achart_view::ChangeSince
+impl core::cmp::PartialEq for achart_view::ChangeSince
+pub fn achart_view::ChangeSince::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_view::ChangeSince
+pub fn achart_view::ChangeSince::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_view::ChangeSince
+impl core::marker::StructuralPartialEq for achart_view::ChangeSince
+impl core::marker::Forget for achart_view::ChangeSince
+impl core::marker::Freeze for achart_view::ChangeSince
+impl core::marker::Move for achart_view::ChangeSince
+impl core::marker::Send for achart_view::ChangeSince
+impl core::marker::Sync for achart_view::ChangeSince
+impl core::marker::Unpin for achart_view::ChangeSince
+impl core::marker::UnsafeUnpin for achart_view::ChangeSince
+impl core::panic::unwind_safe::RefUnwindSafe for achart_view::ChangeSince
+impl core::panic::unwind_safe::UnwindSafe for achart_view::ChangeSince
 pub enum achart_view::ChartLayoutError
 pub achart_view::ChartLayoutError::DuplicateChart(achart_core::chart::ChartId)
 pub achart_view::ChartLayoutError::DuplicateSplit(achart_view::SplitId)
@@ -1180,7 +1202,7 @@ pub struct achart_view::Readout
 pub achart_view::Readout::change: core::option::Option<achart_view::ReadoutChange>
 pub achart_view::Readout::value: alloc::string::String
 impl achart_view::Readout
-pub fn achart_view::Readout::new(&achart_view::Locale, (core::option::Option<f64>, core::option::Option<f64>), &achart_view::NumberFormat) -> Self
+pub fn achart_view::Readout::new(&achart_view::Locale, (core::option::Option<f64>, core::option::Option<f64>), achart_view::ChangeSince, &achart_view::NumberFormat) -> Self
 impl core::clone::Clone for achart_view::Readout
 pub fn achart_view::Readout::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::Readout
@@ -1202,6 +1224,7 @@ pub struct achart_view::ReadoutChange
 pub achart_view::ReadoutChange::amount: alloc::string::String
 pub achart_view::ReadoutChange::direction: achart_view::ChangeDirection
 pub achart_view::ReadoutChange::percent: core::option::Option<alloc::string::String>
+pub achart_view::ReadoutChange::since: achart_view::ChangeSince
 impl core::clone::Clone for achart_view::ReadoutChange
 pub fn achart_view::ReadoutChange::clone(&self) -> Self
 impl core::cmp::Eq for achart_view::ReadoutChange
@@ -1291,7 +1314,9 @@ pub struct achart_view::Sessions
 impl achart_view::Sessions
 pub fn achart_view::Sessions::between(&self, achart_core::column::Timestamp, achart_core::column::Timestamp) -> Self
 pub fn achart_view::Sessions::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = achart_view::Session> + '_
+pub fn achart_view::Sessions::last(&self) -> core::option::Option<achart_view::Session>
 pub fn achart_view::Sessions::new(alloc::vec::Vec<achart_view::Session>) -> core::result::Result<Self, achart_view::SessionError>
+pub fn achart_view::Sessions::opened_by(&self, achart_core::column::Timestamp) -> core::option::Option<(achart_view::Session, core::option::Option<achart_view::Session>)>
 pub fn achart_view::Sessions::origin(&self) -> core::option::Option<i64>
 pub fn achart_view::Sessions::session_time(&self, achart_core::column::Timestamp) -> i64
 pub fn achart_view::Sessions::time_at(&self, i64) -> achart_core::column::Timestamp

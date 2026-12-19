@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type) and #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -516,14 +516,13 @@ which every chart's time axis then uses too, so the status bar can't name a zone
 don't show.
 
 **The readout's parts (#687).** A chart's readout becomes `[value: str, change or nil]`, and a
-change `[amount: str, percent: str or nil, direction]`, so a price header can style the change
-apart from the price. The change is against the row before the one the readout shows (the
-crosshair's, or the last), keyed before its time, so it means the same on every timeframe. A
-change over a session or a day would need session rules the readout lacks. The amount uses the
-value's format: the column's decimals (ADR 0076), raised to the decimals the axis shows. The
+change `[amount: str, percent: str or nil, direction]` (#722 adds a fourth field, `since`), so
+a price header can style the change apart from the price. #722 measures the change from the
+previous session's close or a day before; see the amendment below. The amount uses the value's
+format: the column's decimals (ADR 0076), raised to the decimals the axis shows. The
 percent has two decimals. Each has a `+` when the value rose and the locale's minus when it
 fell. The percent is nil when the
-row before is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
+reference is 0, and the change nil when either value is missing. The direction, 0 up, 1 down
 or 2 flat, compares the values themselves, so a rise too small for the decimals still colours
 the change up. `achart-view`'s `Readout` writes them. The shell no longer gets the readout as
 one string; nothing outside the shell role read it.
@@ -559,3 +558,39 @@ shell gets a View again on the next frame, as for a new readout.
 **It stays in ABI 11.** The shell role's messages may change until the ABI is published
 (DESIGN §6.5), and a shell built before this change no longer decodes Installed or View, so
 shells rebuild.
+
+## Amendment: the readout's change is since the previous session's close or a day before (#722)
+
+A price header shows the change since the previous session's close, or over 24 hours for a
+market that never closes, and the readout's change was a one-bar change, so on a 1-hour chart
+it said almost nothing. The host now picks the reference from what the chart knows, and the
+change says which it picked.
+
+**The reference.** The readout's row is the crosshair's or the last, as before. On a chart
+with a calendar's sessions, the change is against the last row before the open of the session
+that row is in. A row in the gap after a session's close belongs to that session. That row is
+labelled the previous session's close only when it lies in the session before or in the gap
+after it, so it may be an after-hours row. When it is older, as on weekly bars, after a session
+with no rows or in the first session of the data, the change is against the row before the
+shown one instead, labelled a bar. A row at or after the last session's close falls back the
+same way, so a calendar that lags the feed doesn't label yesterday's session as today's.
+
+Without sessions, as for a market that is always open, the change is against the last row at
+or before 24 hours before the shown row's time, labelled a day only when that row is under two
+days older than the shown row. Across a longer gap in the data, on weekly bars, or before the
+data reaches back a day, the change is against the row before, labelled a bar. The label always
+says what the change was measured from; it never names a session or a day the reference isn't
+in.
+
+**What the change says.** The change in View gains a fourth field, `since`: 0 the bar before, 1
+the previous session's close, or 2 a day before (`achart-view`'s `ChangeSince`). The shell
+labels it in its own words, such as "since prev. close" (an after-hours reference isn't the
+day's close, so "since close" would mislead) and "24h", and nothing for a bar, so no wording
+sits in the engine. On a 24-hour calendar, which still has sessions, the session-close label
+marks the calendar's session boundary, such as the start of its trading day. The host computes
+the change from the series as it builds the readout, finding the session with a binary search
+over the calendar; no host call is added, and ABI stays 11.
+
+**No setting yet.** A chart can't yet choose its reference. A per-chart setting (ADR 0062) can
+come later without changing the message, because `since` already says which reference was
+used.

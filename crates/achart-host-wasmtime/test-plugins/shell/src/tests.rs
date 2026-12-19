@@ -1326,6 +1326,7 @@ fn report_logs_the_last_views_zone_and_readouts() {
             amount: "-12.5".into(),
             percent: None,
             direction: achart_sdk::view::ChangeDirection::Down,
+            since: achart_sdk::view::ChangeSince::SessionClose,
         }),
     });
     view.charts[0].source = Some(achart_sdk::shell::ChartSource {
@@ -1346,7 +1347,7 @@ fn report_logs_the_last_views_zone_and_readouts() {
         logged,
         [
             "tools: ; active: -; shortcuts: ; zone: Europe/Berlin UTC+01:00; readouts: \
-          BTCUSDT=64,000.5 -12.5 - Down from Kraken Reconnecting, ETHUSDT=- from -"
+          BTCUSDT=64,000.5 -12.5 - Down since SessionClose from Kraken Reconnecting, ETHUSDT=- from -"
         ]
     );
 }

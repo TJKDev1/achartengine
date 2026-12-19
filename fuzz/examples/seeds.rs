@@ -41,9 +41,9 @@ use achart_draw::{Color, Command, Dash, Font, Length, Paint, Point, Rect, Stroke
 use achart_series::{Bound, Histogram, LegendValue, RowShape, Series};
 use achart_tools::{Drag, Drawn, Look, Part, PartShape, Tool, Trendline};
 use achart_view::{
-    AxisFit, ChangeDirection, Direction, FitColumn, Frame, LinearScale, LinkGroup, LogScale, Place,
-    Readout, ReadoutChange, Session, SessionScale, Sessions, Shape, Span, TimeScale, XScale,
-    YScale,
+    AxisFit, ChangeDirection, ChangeSince, Direction, FitColumn, Frame, LinearScale, LinkGroup,
+    LogScale, Place, Readout, ReadoutChange, Session, SessionScale, Sessions, Shape, Span,
+    TimeScale, XScale, YScale,
 };
 
 type Seeds = Vec<(&'static str, Vec<u8>)>;
@@ -395,6 +395,7 @@ fn window_view() -> WindowView {
                     amount: "+1 822.20".into(),
                     percent: Some("+1.92%".into()),
                     direction: ChangeDirection::Up,
+                    since: ChangeSince::SessionClose,
                 }),
             }),
             source: Some(ChartSource {

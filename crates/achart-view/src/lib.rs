@@ -47,7 +47,7 @@ pub use layout::{
     LinkGroup, Place, Split, SplitChild, SplitId,
 };
 pub use panes::{AxisSide, LayoutError, Pane, PaneLayout, YAxis};
-pub use readout::{ChangeDirection, Readout, ReadoutChange};
+pub use readout::{ChangeDirection, ChangeSince, Readout, ReadoutChange};
 pub use scale::{
     BandScale, LinearScale, LogScale, ScaleError, SessionScale, Span, Tick, TimeScale,
 };

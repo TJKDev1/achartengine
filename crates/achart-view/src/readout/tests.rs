@@ -1,7 +1,7 @@
 use achart_core::Precision;
 use alloc::string::String;
 
-use super::{ChangeDirection, Readout};
+use super::{ChangeDirection, ChangeSince, Readout};
 use crate::{Locale, NumberFormat};
 
 fn two_decimals() -> NumberFormat {
@@ -22,7 +22,12 @@ fn parts(
     Option<String>,
     Option<ChangeDirection>,
 ) {
-    let readout = Readout::new(&Locale::default(), (value, previous), &two_decimals());
+    let readout = Readout::new(
+        &Locale::default(),
+        (value, previous),
+        ChangeSince::Bar,
+        &two_decimals(),
+    );
     let change = readout.change;
     (
         readout.value,
@@ -130,11 +135,33 @@ fn a_fall_and_an_offset_west_of_utc_take_the_locales_minus() {
         minus_sign: '−',
         ..Locale::default()
     };
-    let readout = Readout::new(&locale, (Some(97.5), Some(100.0)), &two_decimals());
+    let readout = Readout::new(
+        &locale,
+        (Some(97.5), Some(100.0)),
+        ChangeSince::Day,
+        &two_decimals(),
+    );
     let change = readout.change.unwrap();
     assert_eq!(
         (change.amount.as_str(), change.percent.as_deref()),
         ("−2.50", Some("−2.50%"))
     );
     assert_eq!(locale.utc_offset(-5 * 3600), "UTC−05:00");
+}
+
+#[test]
+fn a_change_keeps_the_reference_it_was_measured_from() {
+    for since in [
+        ChangeSince::Bar,
+        ChangeSince::SessionClose,
+        ChangeSince::Day,
+    ] {
+        let readout = Readout::new(
+            &Locale::default(),
+            (Some(2.0), Some(1.0)),
+            since,
+            &two_decimals(),
+        );
+        assert_eq!(readout.change.map(|change| change.since), Some(since));
+    }
 }

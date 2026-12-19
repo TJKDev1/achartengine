@@ -12,10 +12,10 @@ use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke};
 use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
-    Area, AxisId, AxisScale, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, LinearScale, Locale,
-    LogScale, NumberFormat, Pane, PaneId, Readout, ScaleError, SeriesFit, Session, SessionError,
-    Sessions, Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange, YScale, ZoneOffsets,
-    hit_test,
+    Area, AxisId, AxisScale, AxisSide, ChangeSince, Chart, Crosshair, Frame, Hit, HitShape,
+    LinearScale, Locale, LogScale, NumberFormat, Pane, PaneId, Readout, ScaleError, SeriesFit,
+    Session, SessionError, Sessions, Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange,
+    YScale, ZoneOffsets, hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -1293,7 +1293,7 @@ impl ChartView {
     }
 
     /// What a shell's corner readout shows for `chart`: the first series' value and its change
-    /// since the row before.
+    /// since a reference: the previous session's close, a day before or the row before.
     ///
     /// The value is the first one the legend of the first series of the first pane shows, at
     /// the crosshair or at the last row, written as the legend writes it, with the column's
@@ -1335,15 +1335,22 @@ impl ChartView {
             .get(value.input)
             .and_then(|&port| graph.output(port))
             .map_or_else(
-                || Readout::new(&self.locale, (None, None), &NumberFormat::default()),
+                || {
+                    Readout::new(
+                        &self.locale,
+                        (None, None),
+                        ChangeSince::Bar,
+                        &NumberFormat::default(),
+                    )
+                },
                 |dataset| self.readout_of(dataset, &value.column, (crosshair, min_decimals)),
             );
         Ok(Some(readout))
     }
 
     /// `column` of `dataset` at the crosshair's row, or at the last row without a crosshair,
-    /// with its change since the row before, written as [`value_text`](Self::value_text)
-    /// writes the value.
+    /// with its change since the reference [`change_reference`](Self::change_reference) picks,
+    /// written as [`value_text`](Self::value_text) writes the value.
     fn readout_of(
         &self,
         dataset: &Dataset,
@@ -1367,13 +1374,44 @@ impl ChartView {
             };
             at.values(dataset, &[column]).first().copied().flatten()
         };
-        // The last row keyed before this one's time, so a second row of the same time, as a
-        // revised bar can leave, doesn't count as the row before.
-        let previous = row
+        let (reference, since) = row
             .and_then(|row| times.get(row))
-            .and_then(|&time| times.partition_point(|&key| key < time).checked_sub(1));
+            .map_or((None, ChangeSince::Bar), |&time| {
+                self.change_reference(times, time)
+            });
         let format = value_format(dataset, column, min_decimals);
-        Readout::new(&self.locale, (value_at(row), value_at(previous)), &format)
+        Readout::new(
+            &self.locale,
+            (value_at(row), value_at(reference)),
+            since,
+            &format,
+        )
+    }
+
+    /// The row of `times` a readout at `time` measures its change from, and which kind of
+    /// reference it is (ADR 0064).
+    ///
+    /// With sessions it is the last row before the open of the session `time` is in, labelled
+    /// [`SessionClose`](ChangeSince::SessionClose) only when that row is in the session before
+    /// or the gap after it. Without, it is the last row at or before 24 hours before `time`,
+    /// labelled [`Day`](ChangeSince::Day) only when it is under two days older than `time`.
+    /// Otherwise, as on weekly bars, across a gap in the data, after a session with no rows, in
+    /// the first session of the data or after the last session the chart was given, it is the
+    /// row before `time`, or `None`, labelled [`Bar`](ChangeSince::Bar).
+    fn change_reference(
+        &self,
+        times: &[Timestamp],
+        time: Timestamp,
+    ) -> (Option<usize>, ChangeSince) {
+        // The last row keyed before `before`, so a second row of the same time, as a revised
+        // bar can leave, doesn't count.
+        let last_before = |before: i64| times.partition_point(|&key| key.0 < before).checked_sub(1);
+        let row_time = |row: usize| times.get(row).map(|key| key.0);
+        let reference = match self.sessions() {
+            Some(sessions) => session_reference(sessions, time, last_before, row_time),
+            None => day_reference(time, last_before, row_time),
+        };
+        reference.unwrap_or((last_before(time.0), ChangeSince::Bar))
     }
 
     /// Follows the crosshair of a linked chart at `time`, or stops following with `None`, and
@@ -2114,6 +2152,42 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
 fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
     let dataset = graph.output(*series.inputs.first()?)?;
     time_key(dataset).ok()
+}
+
+/// A day in nanoseconds, how far back an always-open market's readout measures its change.
+const DAY_NANOS: i64 = 24 * 60 * 60 * 1_000_000_000;
+
+/// The previous session's close for a readout at `time` on `sessions`, as
+/// [`ChartView::change_reference`] picks it, or `None` when there is no such row: `time` is
+/// at or after the last session's close, its session is the first, or the last row before its
+/// open is older than the session before it.
+fn session_reference(
+    sessions: &Sessions,
+    time: Timestamp,
+    last_before: impl Fn(i64) -> Option<usize>,
+    row_time: impl Fn(usize) -> Option<i64>,
+) -> Option<(Option<usize>, ChangeSince)> {
+    // A calendar that lags the feed mustn't call yesterday's session today's.
+    if sessions.last().is_some_and(|last| time >= last.close) {
+        return None;
+    }
+    let (current, previous) = sessions.opened_by(time)?;
+    let row = last_before(current.open.0)?;
+    (row_time(row)? >= previous?.open.0).then_some((Some(row), ChangeSince::SessionClose))
+}
+
+/// The row a day before `time`, as [`ChartView::change_reference`] picks it, or `None` when
+/// there is none or it is two days or more older than `time`.
+fn day_reference(
+    time: Timestamp,
+    last_before: impl Fn(i64) -> Option<usize>,
+    row_time: impl Fn(usize) -> Option<i64>,
+) -> Option<(Option<usize>, ChangeSince)> {
+    // `last_before` is strict, so stopping a nanosecond short of a day makes the day mark
+    // itself count.
+    let row = last_before(time.0.checked_sub(DAY_NANOS - 1)?)?;
+    let age = time.0.checked_sub(row_time(row)?)?;
+    (age < 2 * DAY_NANOS).then_some((Some(row), ChangeSince::Day))
 }
 
 /// How a legend writes `column` of `dataset`: as its metadata says, with at least

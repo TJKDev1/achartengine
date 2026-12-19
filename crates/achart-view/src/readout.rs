@@ -1,5 +1,6 @@
 //! A value as a price header shows it: written as its column's format says, with how far it
-//! moved since the row before (ADR 0064, ADR 0076).
+//! moved since a reference: the previous session's close, a day before or the row before
+//! (ADR 0064, ADR 0076).
 
 use alloc::string::String;
 
@@ -11,53 +12,70 @@ use crate::{Locale, NumberFormat};
 /// The decimals a change in percent shows: `+1.92%`.
 const PERCENT_DECIMALS: u8 = 2;
 
-/// A value and its change since the row before, each written in a locale, for a header that
+/// A value and its change since a reference, each written in a locale, for a header that
 /// styles the change apart from the value, as `96,631.9 +1,822.2 +1.92%`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Readout {
     /// The value, or the locale's [`missing`](Locale::missing) text when there is none.
     pub value: String,
-    /// The change since the row before, or `None` when the value or the one before it is
+    /// The change since the reference, or `None` when the value or the reference's is
     /// missing.
     pub change: Option<ReadoutChange>,
 }
 
-/// How far a value moved since the row before.
+/// How far a value moved since a reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadoutChange {
     /// The difference, with the value's decimals and a `+` when it rose: `+1,822.2`.
     pub amount: String,
-    /// The difference as a percentage of the value before, with two decimals and a `+` when it
-    /// rose: `+1.92%`. `None` when the value before is 0, since no percentage of it exists.
+    /// The difference as a percentage of the reference's value, with two decimals and a `+`
+    /// when it rose: `+1.92%`. `None` when the reference's value is 0, since no percentage of
+    /// it exists.
     pub percent: Option<String>,
     /// Whether the value rose, fell or stayed, which a header colours the change by.
     pub direction: ChangeDirection,
+    /// What the change is measured from, which the shell labels in its own words.
+    pub since: ChangeSince,
 }
 
-/// Whether a value rose, fell or stayed since the row before.
+/// What a readout's change is measured from (ADR 0064).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeSince {
+    /// The row before the one shown: the reference when neither of the others reaches.
+    Bar,
+    /// The previous session's close: the last row before the open of the shown row's session.
+    /// Used when the chart has sessions.
+    SessionClose,
+    /// The last row at or before 24 hours before the shown row, for a market that is always
+    /// open.
+    Day,
+}
+
+/// Whether a value rose, fell or stayed since its reference.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeDirection {
-    /// Above the value before.
+    /// Above the reference's value.
     Up,
-    /// Below the value before.
+    /// Below the reference's value.
     Down,
-    /// Equal to the value before.
+    /// Equal to the reference's value.
     Flat,
 }
 
 impl Readout {
-    /// The value of `(value, previous)` written in `locale` as `format` says, with its change
-    /// since `previous`.
+    /// The value of `(value, reference)` written in `locale` as `format` says, with its change
+    /// since `reference`, whose kind `since` names.
     ///
     /// The change compares the two values as they are, so a rise too small for `format`'s
     /// decimals shows as `+0.00` and still goes [`Up`](ChangeDirection::Up).
     ///
     /// ```
     /// use achart_core::Precision;
-    /// use achart_view::{ChangeDirection, Locale, NumberFormat, Readout};
+    /// use achart_view::{ChangeDirection, ChangeSince, Locale, NumberFormat, Readout};
     ///
     /// let price = NumberFormat { precision: Precision::Decimals(1), ..NumberFormat::default() };
-    /// let readout = Readout::new(&Locale::default(), (Some(96_631.9), Some(94_809.7)), &price);
+    /// let values = (Some(96_631.9), Some(94_809.7));
+    /// let readout = Readout::new(&Locale::default(), values, ChangeSince::SessionClose, &price);
     /// assert_eq!(readout.value, "96,631.9");
     /// let change = readout.change.unwrap();
     /// assert_eq!((change.amount.as_str(), change.percent.as_deref()), ("+1,822.2", Some("+1.92%")));
@@ -66,13 +84,16 @@ impl Readout {
     #[must_use]
     pub fn new(
         locale: &Locale,
-        (value, previous): (Option<f64>, Option<f64>),
+        (value, reference): (Option<f64>, Option<f64>),
+        since: ChangeSince,
         format: &NumberFormat,
     ) -> Self {
         let finite = |value: Option<f64>| value.filter(|value| value.is_finite());
         let change = finite(value)
-            .zip(finite(previous))
-            .map(|(value, previous)| ReadoutChange::new(locale, (value, previous), format));
+            .zip(finite(reference))
+            .map(|(value, reference)| {
+                ReadoutChange::new(locale, (value, reference), since, format)
+            });
         Self {
             value: locale.number(value, format),
             change,
@@ -81,12 +102,17 @@ impl Readout {
 }
 
 impl ReadoutChange {
-    /// How far `value` moved from `previous`, both finite.
-    fn new(locale: &Locale, (value, previous): (f64, f64), format: &NumberFormat) -> Self {
-        let amount = value - previous;
-        let direction = if value > previous {
+    /// How far `value` moved from `reference`, both finite.
+    fn new(
+        locale: &Locale,
+        (value, reference): (f64, f64),
+        since: ChangeSince,
+        format: &NumberFormat,
+    ) -> Self {
+        let amount = value - reference;
+        let direction = if value > reference {
             ChangeDirection::Up
-        } else if value < previous {
+        } else if value < reference {
             ChangeDirection::Down
         } else {
             ChangeDirection::Flat
@@ -96,12 +122,12 @@ impl ReadoutChange {
             unit: Unit::Percent,
             ..NumberFormat::default()
         };
-        // Divide by `previous.abs()`, so the percent has the amount's sign even when `previous`
+        // Divide by `reference.abs()`, so the percent has the amount's sign even when `reference`
         // is negative.
-        let percent = (previous != 0.0).then(|| {
+        let percent = (reference != 0.0).then(|| {
             signed(
                 locale,
-                amount / previous.abs() * 100.0,
+                amount / reference.abs() * 100.0,
                 &percent_format,
                 direction,
             )
@@ -110,6 +136,7 @@ impl ReadoutChange {
             amount: signed(locale, amount, format, direction),
             percent,
             direction,
+            since,
         }
     }
 }

@@ -378,3 +378,35 @@ fn assert_maps_as(
         );
     }
 }
+
+#[test]
+fn a_time_is_in_the_last_session_that_opened_by_it() {
+    let sessions = Sessions::new(vec![session(10, 20), session(30, 40), session(50, 60)]).unwrap();
+    for (time, expected, case) in [
+        (9, None, "before the first open"),
+        (10, Some((session(10, 20), None)), "at the first open"),
+        (
+            25,
+            Some((session(10, 20), None)),
+            "in the gap after the first",
+        ),
+        (
+            30,
+            Some((session(30, 40), Some(session(10, 20)))),
+            "at the second open",
+        ),
+        (
+            70,
+            Some((session(50, 60), Some(session(30, 40)))),
+            "after the last close",
+        ),
+    ] {
+        assert_eq!(
+            sessions.opened_by(Timestamp(time * HOUR)),
+            expected,
+            "{case}"
+        );
+    }
+    assert_eq!(sessions.last(), Some(session(50, 60)));
+    assert_eq!(Sessions::new(Vec::new()).unwrap().last(), None);
+}
