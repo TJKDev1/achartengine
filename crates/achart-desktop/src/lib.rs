@@ -88,11 +88,11 @@ pub use folder_dialog::{
 pub use form::{FormContext, FormEdit, FormFrame, FormResponse, SettingsScreen, target_label};
 pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
-    AddToChart, AddToChartError, AddedToChart, CatalogFailed, CatalogRestart, CommandRun,
-    DefaultsError, EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, LayerTarget, MEMORY_BYTES,
-    Narrower, NotRestarted, OpenEntry, OpenedEntry, PaneChoice, PluginForm, PreferencesUndoError,
-    Regranted, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant, YourDefaults,
-    decode_settings,
+    AddToChart, AddToChartError, AddedToChart, CatalogFailed, CatalogRestart, ChartReset,
+    CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, LayerTarget,
+    MEMORY_BYTES, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaneChoice, PluginForm,
+    PreferencesUndoError, Regranted, StackError, Subject, TargetScope, UnloadError, Unloaded,
+    Variant, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
