@@ -159,6 +159,8 @@ mod tests {
     )]
 
     use achart_draw::Point;
+    use achart_draw::text::Run;
+    use achart_draw::theme::{FontToken, WeightToken};
 
     use super::{GlyphKey, Inter, PlacedGlyph, SUBPIXEL_STEPS, subpixel_step};
 
@@ -245,6 +247,24 @@ mod tests {
             1,
             "the largest size draws"
         );
+    }
+
+    #[test]
+    fn a_run_measures_with_the_fonts_metrics() {
+        let run = |content| Run {
+            content,
+            size: 20.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        };
+        let short = inter().measure(&run("ab"), 1.0);
+        let long = inter().measure(&run("abcd"), 1.0);
+        assert!(short.advance > 0.0, "{short:?}");
+        assert!(long.advance > short.advance, "longer text is wider");
+        // Inter's line is 1984 units up and 494 down, of 2048 to the em.
+        assert_eq!(short.ascent, 20.0 * 1984.0 / 2048.0, "ascent");
+        assert_eq!(short.descent, 20.0 * 494.0 / 2048.0, "descent");
+        assert_eq!(short.boundaries.len(), 3, "before a, before b, at the end");
     }
 
     #[test]

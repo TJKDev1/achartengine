@@ -378,6 +378,14 @@ fn a_scale_draws_each_pixel_larger() {
         background,
         "the last pixel is filled too"
     );
+    // Below 1, the surface has more of its own pixels than the image, and still covers it.
+    let half = Size {
+        scale: 0.5,
+        ..Size::new(10, 10)
+    };
+    let image = render(&[], &theme, half).unwrap();
+    assert_eq!((image.width(), image.height()), (5, 5), "half the size");
+    assert_eq!(pixel(&image, 4, 4), background, "filled to the far corner");
 }
 
 #[test]

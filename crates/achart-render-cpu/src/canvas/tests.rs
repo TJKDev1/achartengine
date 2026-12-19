@@ -106,6 +106,8 @@ fn styles_a_browser_would_take_are_set() {
     );
     assert_eq!(state.line_dash_offset, -4.0, "offset");
     assert_eq!(state.font_size, 13.0, "font");
+    canvas.set_line_dash(&[3.0]);
+    assert_eq!(canvas.state.line_dash, [3.0, 3.0], "so does a list of one");
     canvas.set_line_dash(&[]);
     assert!(canvas.state.line_dash.is_empty(), "solid again");
 }
@@ -170,6 +172,25 @@ fn clips_nest_and_an_empty_one_hides_everything() {
     hidden.clip();
     fill_square(&mut hidden, 20.0);
     assert!(is_blank(&hidden), "an empty clip hides everything");
+}
+
+#[test]
+fn closing_a_path_strokes_back_to_its_start() {
+    let font = Inter::new().unwrap();
+    let mut canvas = red_canvas(&font);
+    canvas.set_line_width(2.0);
+    canvas.begin_path();
+    canvas.move_to(2.0, 2.0);
+    canvas.line_to(18.0, 2.0);
+    canvas.line_to(18.0, 18.0);
+    canvas.close_path();
+    canvas.stroke();
+    assert_eq!(
+        alpha(&canvas, 10, 10),
+        255,
+        "the closing edge, on the diagonal"
+    );
+    assert_eq!(alpha(&canvas, 5, 15), 0, "below the diagonal");
 }
 
 #[test]
