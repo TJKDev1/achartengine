@@ -200,3 +200,24 @@ fn an_empty_shortcut_adds_no_key_boxes_and_a_trust_row_no_second_name() {
         "a trust row's title is the plugin's name already"
     );
 }
+
+#[test]
+fn built_rows_read_as_list_rows_with_their_parts() {
+    let commands = vec![AppCommand {
+        shortcut: Some(String::from("G")),
+        ..app_cmd("grid", "Grid")
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let built = crate::rows::build_rows(None, "grid", &qctx(&sources, &history, 100));
+    assert_eq!(built.row(0), "Grid", "a row's text is its title alone");
+    assert_eq!(
+        built.parts(0).end,
+        [RowEnd::Keys(vec!["G".into()])],
+        "with its parts beside it"
+    );
+    assert_eq!(built.row(9), "", "a row past the end has no text");
+}

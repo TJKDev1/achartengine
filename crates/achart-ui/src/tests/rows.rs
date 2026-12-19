@@ -238,3 +238,48 @@ fn an_empty_key_list_adds_no_gap_to_the_end() {
         "the end is its parts and one gap: {commands}"
     );
 }
+
+#[test]
+fn an_on_dot_is_a_fan_of_triangles_round_the_middle_of_its_slot() {
+    use achart_draw::{Command, Point};
+
+    let commands = panel(None).view().commands;
+    let mut fans = Vec::new();
+    let mut stack: Vec<&Command> = commands.iter().collect();
+    while let Some(command) = stack.pop() {
+        match command {
+            Command::FillTriangles { triangles, .. } => fans.push(triangles.clone()),
+            Command::Clip { commands, .. } => stack.extend(commands),
+            Command::FillRects { .. }
+            | Command::StrokeRects { .. }
+            | Command::Segments { .. }
+            | Command::Polyline { .. }
+            | Command::Text { .. } => {}
+        }
+    }
+    let [fan] = fans.as_slice() else {
+        panic!("one dot: {fans:?}");
+    };
+    // Row 1's dot slot is 8 wide from 245, in a row from 20 to 40: its centre is (249, 30), and
+    // the dot fills three quarters of the slot, a radius of 3.
+    let centre = Point::new(249.0, 30.0);
+    assert!(
+        fan.iter().all(|[middle, ..]| *middle == centre),
+        "every triangle starts at the centre: {fan:?}"
+    );
+    let far = fan
+        .iter()
+        .flat_map(|[_, a, b]| [*a, *b])
+        .map(|p| {
+            let (dx, dy) = (p.x - centre.x, p.y - centre.y);
+            dx * dx + dy * dy
+        })
+        .fold(0.0_f32, f32::max);
+    assert!((far - 9.0).abs() < 0.01, "a radius of 3, squared: {far}");
+    let first = fan.first().map(|[_, a, b]| (*a, b.y > a.y));
+    assert_eq!(
+        first,
+        Some((Point::new(252.0, 30.0), true)),
+        "the fan starts due east and turns down the screen first"
+    );
+}
