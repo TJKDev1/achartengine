@@ -1,0 +1,24 @@
+[package]
+name = "achart-render-cpu"
+description = "Headless rasterizer of AChartEngine: draws draw lists into a PNG on the CPU."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+# Shapes text runs into glyphs, as the wgpu frontend does.
+harfrust = "0.16.2"
+# Reads glyph outlines from the font, as the wgpu frontend does.
+skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+# Fills and strokes paths into a pixmap, and encodes it as a PNG (DESIGN §11).
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
