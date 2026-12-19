@@ -292,6 +292,32 @@ fn a_button_that_is_on_looks_like_a_selected_option() {
 }
 
 #[test]
+fn a_screen_reader_hears_only_a_button_that_is_on_as_checked() {
+    let mut panel = crate::testing::Panel::new(
+        (),
+        |()| {
+            Widget::column(vec![
+                button(1, ButtonKind::On, true),
+                button(2, ButtonKind::Quiet, true),
+                button(3, ButtonKind::Secondary, true),
+            ])
+        },
+        |(), _| {},
+    );
+    let tree = panel.tree();
+    let mut checked = Vec::new();
+    let mut stack = vec![&tree];
+    while let Some(node) = stack.pop() {
+        if node.role == achart_draw::semantic::Role::Button {
+            checked.push((node.id, node.states.checked));
+        }
+        stack.extend(node.children.iter());
+    }
+    checked.sort_unstable();
+    assert_eq!(checked, [(1, true), (2, false), (3, false)]);
+}
+
+#[test]
 fn a_wide_button_centres_its_label() {
     let mut panel = fixed(|| Widget::column(vec![button(1, ButtonKind::Secondary, true)]));
     panel.area.width = 10.0;
