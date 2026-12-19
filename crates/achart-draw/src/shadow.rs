@@ -90,11 +90,11 @@ pub fn bands(rect: Rect, radius: f32, offset: f32, blur: f32, color: Color) -> V
 /// How many bands a blur of `blur` pixels is drawn with: one per pixel of blur, at least one and
 /// at most [`MAX_BANDS`].
 fn band_count(blur: f32) -> u16 {
-    let mut count = 1;
-    while count < MAX_BANDS && f32::from(count) < blur {
-        count += 1;
-    }
-    count
+    // The first count that covers the blur, over a bounded range rather than a loop that
+    // counts up, so no slip in the arithmetic can run forever.
+    (1..MAX_BANDS)
+        .find(|&count| f32::from(count) >= blur)
+        .unwrap_or(MAX_BANDS)
 }
 
 /// How far band `index` of `count` reaches past the shape's edge: from almost `blur` for the
