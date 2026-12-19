@@ -912,6 +912,14 @@ impl Host {
             .map(|hosted| hosted.generation)
     }
 
+    /// The id of the plugin of the shell that runs, or `None` if none runs or it failed.
+    pub(crate) fn running_shell_plugin(&self) -> Option<&str> {
+        self.shell
+            .as_ref()
+            .filter(|hosted| hosted.failed.is_none())
+            .map(|hosted| hosted.plugin.as_str())
+    }
+
     /// What the host last sent the shell as `Installed`, if any.
     pub(crate) fn shell_installed_snapshot(&self) -> Option<&Installed> {
         self.shell.as_ref()?.installed.as_ref()

@@ -69,15 +69,24 @@ pub fn topmost<'a>(commands: &'a [Command], point: Point, probe: &Probe<'_>) -> 
 /// ladder, where charts draw. A clip carries none.
 #[must_use]
 pub fn tokens(command: &Command) -> Vec<Token> {
+    tokens_on(command, 0)
+}
+
+/// As [`tokens`], for a command drawn on `step` of the ladder of surfaces, as a panel's list is
+/// (ADR 0061): a [`Paint::Surface`] gives the surface it names that many steps above `step`,
+/// as [`Theme::paint`] resolves it.
+#[must_use]
+pub fn tokens_on(command: &Command, step: u8) -> Vec<Token> {
+    let on_step = |paint| paint_token(paint, step);
     let mut tokens = Vec::new();
     match command {
         Command::FillRects { color, .. } | Command::FillTriangles { color, .. } => {
-            tokens.extend(paint_token(*color));
+            tokens.extend(on_step(*color));
         }
         Command::Segments { stroke, .. }
         | Command::Polyline { stroke, .. }
         | Command::StrokeRects { stroke, .. } => {
-            tokens.extend(paint_token(stroke.color));
+            tokens.extend(on_step(stroke.color));
             tokens.extend(length_token(stroke.width));
             if let Dash::Token(dash) = stroke.dash {
                 tokens.push(dash.into());
@@ -90,7 +99,7 @@ pub fn tokens(command: &Command) -> Vec<Token> {
             weight,
             ..
         } => {
-            tokens.extend(paint_token(*color));
+            tokens.extend(on_step(*color));
             tokens.extend(length_token(*size));
             let Font::Token(font) = font;
             tokens.push((*font).into());
@@ -181,12 +190,15 @@ fn in_text(origin: Point, run: &Run<'_>, point: Point, measure: &dyn Measure) ->
     in_rect(bounds, point, 0.0)
 }
 
-/// The colour token `paint` names, if it names one.
-fn paint_token(paint: Paint) -> Option<Token> {
+/// The colour token `paint` names on `step`, if it names one.
+fn paint_token(paint: Paint, step: u8) -> Option<Token> {
     match paint {
         Paint::Color(_) => None,
         Paint::Token(token) | Paint::Raised(token, _) => Some(token.into()),
-        Paint::Surface(raise) => Some(ColorToken::surface(raise.min(Theme::TOP_STEP)).into()),
+        Paint::Surface(raise) => {
+            let step = step.saturating_add(raise).min(Theme::TOP_STEP);
+            Some(ColorToken::surface(step).into())
+        }
     }
 }
 

@@ -235,6 +235,15 @@ impl PlainState {
         self.active && (self.dropdown_open() || self.ui.focus().is_some())
     }
 
+    /// Whether `point` is on what the plain window drew of its own over the content at the last
+    /// draw: the host bar, or its open dropdown. Nothing while the plain window isn't shown.
+    pub(crate) fn holds_host_ui(&self, point: Point) -> bool {
+        let on_dropdown = self
+            .popover_rect()
+            .is_some_and(|rect| contains(rect, point));
+        self.active && (contains(self.bar, point) || on_dropdown)
+    }
+
     /// The open dropdown popover rectangle from the last draw, if open.
     pub(crate) const fn popover_rect(&self) -> Option<Rect> {
         match self.dropdown {

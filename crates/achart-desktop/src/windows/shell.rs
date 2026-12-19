@@ -118,19 +118,19 @@ impl ShellState {
 /// A window's items from the shell, as its latest View gave them.
 #[derive(Clone, Debug)]
 pub(super) struct Arranged {
-    items: Vec<Item>,
+    pub(super) items: Vec<Item>,
     text_area: Option<TextArea>,
     /// The version of the View that gave them.
     version: u64,
     /// The window's content area and title-bar area when the View was asked.
-    frame: Frame,
+    pub(super) frame: Frame,
 }
 
 /// The parts of a window the shell arranges, in its pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Frame {
-    content: Rect,
-    title_bar: Option<Rect>,
+pub(super) struct Frame {
+    pub(super) content: Rect,
+    pub(super) title_bar: Option<Rect>,
 }
 
 impl Frame {

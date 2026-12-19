@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Probe, tokens, topmost};
+use super::{Probe, tokens, tokens_on, topmost};
 use crate::text::{Measure, Metrics, Run};
 use crate::theme::{
     ColorToken, DashToken, FontToken, LengthToken, Mode, Theme, Token, WeightToken,
@@ -539,6 +539,42 @@ fn tokens_list_colour_first_then_width_dash_and_text_tokens() {
         commands: vec![fill(ColorToken::Up, Vec::new())],
     };
     assert!(tokens(&clip).is_empty(), "a clip carries none");
+}
+
+#[test]
+fn tokens_on_a_step_name_the_surface_that_many_steps_up() {
+    let surface = |raise| Command::FillRects {
+        color: Paint::Surface(raise),
+        rects: Vec::new(),
+    };
+    let cases: [(u8, u8, ColorToken, &str); 4] = [
+        (0, 0, ColorToken::Background, "step 0 is the background"),
+        (1, 0, ColorToken::Surface1, "a panel on step 1"),
+        (2, 1, ColorToken::Surface3, "raised one above step 2"),
+        (
+            3,
+            9,
+            ColorToken::surface(Theme::TOP_STEP),
+            "capped at the top step",
+        ),
+    ];
+    for (step, raise, expected, case) in cases {
+        assert_eq!(
+            tokens_on(&surface(raise), step),
+            vec![Token::from(expected)],
+            "{case}"
+        );
+    }
+    assert_eq!(
+        tokens_on(&grid_line(), 2),
+        tokens(&grid_line()),
+        "a token that isn't a surface is the same on every step"
+    );
+    assert_eq!(
+        tokens_on(&surface(u8::MAX), u8::MAX),
+        vec![Token::from(ColorToken::surface(Theme::TOP_STEP))],
+        "a step and raise past u8 saturate"
+    );
 }
 
 #[test]

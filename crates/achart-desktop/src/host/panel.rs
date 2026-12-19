@@ -343,6 +343,11 @@ impl Host {
             .then_some(&hosted.cache.last)
     }
 
+    /// The id of the plugin the panel `node` runs, or `None` if the node isn't a panel.
+    pub(crate) fn panel_plugin(&self, node: NodeId) -> Option<&str> {
+        Some(&self.hosted(node)?.plugin)
+    }
+
     /// The title the panel `node` gave in its last View, for a tab or a header, or `None` if
     /// the node isn't a panel. It is empty before the panel's first View.
     #[must_use]

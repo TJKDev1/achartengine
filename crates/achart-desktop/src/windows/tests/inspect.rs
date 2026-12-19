@@ -13,8 +13,8 @@ use super::*;
 use crate::host::tests::wasm;
 use crate::tests::empty_folder;
 use crate::{
-    Appearance, InspectedSetting, Inspection, LayerTarget, ModeSetting, Subject, TargetScope,
-    ThemeFiles, ThemeOptions, ThemeStack, Variant,
+    Appearance, InspectedObject, InspectedSetting, Inspection, LayerTarget, ModeSetting, Subject,
+    TargetScope, ThemeFiles, ThemeOptions, ThemeStack, Variant,
 };
 
 /// The test plugin's kind: `achart-series`' histogram built as a series plugin.
@@ -109,6 +109,14 @@ impl Bars {
             .unwrap()
     }
 
+    /// The chart's `part` as Inspect names it.
+    const fn part(&self, part: Part) -> InspectedObject {
+        InspectedObject::Chart {
+            chart: self.chart,
+            part,
+        }
+    }
+
     /// The chart's layer of the histogram's settings.
     fn chart_layer(&self) -> LayerTarget {
         LayerTarget {
@@ -196,8 +204,11 @@ fn a_bar_names_its_series_its_colour_setting_and_the_token_from_the_base() {
     let mut bars = Bars::new("inspect-a-bar");
     let bar = on_a_bar(&bars.draw());
     let found = bars.inspect(bar).unwrap();
-    assert_eq!(found.chart, bars.chart);
-    assert_eq!(found.part, Part::Series(bars.series), "the histogram");
+    assert_eq!(
+        found.object,
+        bars.part(Part::Series(bars.series)),
+        "the histogram"
+    );
     let token = found.tokens.first().unwrap();
     assert_eq!(token.token, Token::Color(ColorToken::Up), "above's default");
     assert_eq!((token.origin, token.layer.as_deref()), (Origin::Base, None));
@@ -273,7 +284,11 @@ fn a_native_line_names_its_colour_setting_and_the_chart_layer_that_set_it() {
         .unwrap();
     let point = on_a_line(&lines.draw(), ColorToken::Series2);
     let found = lines.inspect(point).unwrap();
-    assert_eq!(found.part, Part::Series(lines.series), "the native line");
+    assert_eq!(
+        found.object,
+        lines.part(Part::Series(lines.series)),
+        "the native line"
+    );
     assert_eq!(
         found.tokens.first().unwrap().token,
         Token::Color(ColorToken::Series2),
@@ -378,7 +393,7 @@ fn the_background_and_the_grid_name_their_tokens_and_no_setting() {
     ];
     for (point, part, tokens, case) in cases {
         let found = bars.inspect(point).unwrap();
-        assert_eq!(found.part, part, "{case}");
+        assert_eq!(found.object, bars.part(part), "{case}");
         let found_tokens: Vec<Token> = found.tokens.iter().map(|token| token.token).collect();
         assert_eq!(found_tokens, tokens, "{case}");
         assert!(found.settings.is_empty(), "{case}: no series, no setting");
