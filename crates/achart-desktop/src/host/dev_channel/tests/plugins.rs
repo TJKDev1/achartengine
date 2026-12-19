@@ -26,16 +26,18 @@ fn load(host: &mut Host, path: &std::path::Path) -> Result<Json, achart_dev_chan
     ask(host, "plugins.load", Some(args(&request)))
 }
 
-/// Finishes the loads compiling on `host`, waiting up to about 5 s.
+/// Finishes the loads compiling on `host`, waiting up to about 30 s. A compile takes well under
+/// a second alone, but a busy machine (pre-push builds alongside other work) can slow it many
+/// times over, and only a broken load should fail this wait.
 fn finish(host: &mut Host, plugin: &str) {
-    for _ in 0..500 {
+    for _ in 0..3000 {
         let _finished = host.finish_loads();
         if !host.is_compiling(plugin) {
             return;
         }
         std::thread::park_timeout(std::time::Duration::from_millis(10));
     }
-    panic!("{plugin} still compiles after 5 s");
+    panic!("{plugin} still compiles after 30 s");
 }
 
 fn state_of(host: &mut Host, plugin: &str) -> Json {

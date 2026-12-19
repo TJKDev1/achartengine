@@ -1,7 +1,7 @@
 //! The channel against raw clients on a real Unix socket, and the checks of its folders.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -12,12 +12,12 @@ use achart_dev_channel::{Answer, Discovery, ErrorKind, PROTOCOL};
 use super::super::{
     DISCOVERY_FILE, DISCOVERY_TEMP, DevChannelError, LOCK_FILE, OUT_FOLDER, Options,
 };
-use super::{APP, Open, TEST_HELLO_WITHIN, connect, host, open, scratch, with_loop};
+use super::{APP, Open, PATIENCE, TEST_HELLO_WITHIN, connect, host, open, scratch, with_loop};
 
-/// How long a raw client waits for a line. A host that never answers, or a broken encoding,
-/// fails the test after this instead of hanging it. Other tests build plugins with cargo at
-/// the same time, which can hold the host's threads back for a second or two.
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a raw client waits for a read. A host that never answers or never closes fails the
+/// test after this instead of hanging it. It is [`PATIENCE`], so a busy machine can't make the
+/// client give up on an answer or a close that a passing run would get (#712, #726).
+const READ_TIMEOUT: Duration = PATIENCE;
 
 /// A connection with no hello said, which times out its reads.
 fn raw(discovery: &Discovery) -> UnixStream {
@@ -38,9 +38,15 @@ fn read_answer(stream: &UnixStream) -> Option<Answer> {
     (!line.is_empty()).then(|| Answer::from_line(&line).unwrap())
 }
 
-/// Whether the host closed `stream`: a read gives the end of the stream, not a timeout.
+/// Waits for the host to close `stream` and says whether it did: the read gives the end of the
+/// stream. More bytes, an error, or [`READ_TIMEOUT`] passing all mean it didn't.
 fn closed(stream: &mut UnixStream) -> bool {
-    matches!(stream.read(&mut [0; 1]), Ok(0))
+    loop {
+        match stream.read(&mut [0; 1]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            read => return matches!(read, Ok(0)),
+        }
+    }
 }
 
 fn hello_line(token: &str, protocol: u32) -> String {
