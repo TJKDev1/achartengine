@@ -17,14 +17,15 @@ use achart_abi::settings_schema::{
     static_len,
 };
 use achart_abi::shell::{
-    CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin,
-    SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput, ShellRequest,
-    ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
+    ChartSource, CommandName, FormView, Installed, InstalledCommand, Item, KeyboardTarget,
+    PanelPlugin, SettingsTarget, SettingsVariant, ShellCall, ShellCommand, ShellInput,
+    ShellRequest, ShellResponse, ShellViewed, ToolPlugin, WindowChart, WindowPanel, WindowView,
+    ZoneLabel,
 };
 use achart_abi::{
-    CallResult, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel, MacAlgorithm,
-    MessagePart, Request, Response, SecretPlace, SecretUse, Setting, Settings, SettingsCodec,
-    Signature, SignatureEncoding, SocketMessage,
+    CallResult, ConnectionState, ErrorKind, HostError, HostRequest, HttpMethod, KeyForm, LogLevel,
+    MacAlgorithm, MessagePart, Request, Response, SecretPlace, SecretUse, Setting, Settings,
+    SettingsCodec, Signature, SignatureEncoding, SocketMessage,
 };
 use achart_core::{
     Change, ChartId, Column, ColumnMeta, ColumnSpec, ColumnType, ColumnValues, Dataset, Licence,
@@ -395,6 +396,10 @@ fn window_view() -> WindowView {
                     percent: Some("+1.92%".into()),
                     direction: ChangeDirection::Up,
                 }),
+            }),
+            source: Some(ChartSource {
+                name: "Kraken".into(),
+                connection: Some(ConnectionState::Connected),
             }),
         }],
         panels: vec![WindowPanel {
@@ -929,6 +934,10 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
         (
             "write_clipboard",
             HostRequest::WriteClipboard { text: "BTCUSD" },
+        ),
+        (
+            "connection_state",
+            HostRequest::ConnectionState(ConnectionState::Reconnecting),
         ),
         (
             "measure_text_mono",

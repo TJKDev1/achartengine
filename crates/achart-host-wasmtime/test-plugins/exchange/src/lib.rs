@@ -1,0 +1,86 @@
+//! A source plugin for `achart-host-wasmtime`'s and `achart-desktop`'s tests, which reports
+//! whether it is connected (ADR 0064), as an exchange's feed would.
+//!
+//! When it's built it reports [`ConnectionState::Connecting`]. Each update outputs one bar at
+//! the update's time, whose close counts the updates from 100, and the first update reports
+//! [`ConnectionState::Connected`]. Its display name is `Test exchange`. It has no settings and
+//! no inputs, so it updates only when it's woken.
+
+use achart_sdk::Settings;
+use achart_sdk::core::{
+    Change, Column, ColumnSpec, ColumnType, ColumnValues, Context, Dataset, Input, Node, NodeError,
+    Schema, Timestamp,
+};
+use achart_sdk::host::source::{self, ConnectionState};
+
+/// The feed, with the bars it made so far, which an update that starts over sends again.
+#[derive(Debug, Default)]
+struct Exchange {
+    times: Vec<Timestamp>,
+    closes: Vec<f64>,
+}
+
+impl Node for Exchange {
+    fn inputs(&self) -> Vec<Schema> {
+        Vec::new()
+    }
+
+    fn outputs(&self) -> Vec<Schema> {
+        vec![Schema {
+            columns: vec![ColumnSpec::new("close", ColumnType::F64)],
+            key: Some(ColumnType::Timestamp),
+            tags: Vec::new(),
+        }]
+    }
+
+    fn update(
+        &mut self,
+        context: &mut Context<'_>,
+        _inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
+        if self.times.is_empty() {
+            report(ConnectionState::Connected)?;
+        }
+        let close = 100.0 + f64::from(u32::try_from(self.closes.len()).unwrap_or(u32::MAX));
+        self.times.push(context.now());
+        self.closes.push(close);
+        let change = if context.starting_over() {
+            Change::Reset(bars(self.times.clone(), self.closes.clone())?)
+        } else {
+            Change::Append(bars(vec![context.now()], vec![close])?)
+        };
+        Ok(vec![vec![change]])
+    }
+}
+
+/// The bars at `times` with `closes`, as a dataset.
+fn bars(times: Vec<Timestamp>, closes: Vec<f64>) -> Result<Dataset, NodeError> {
+    Dataset::new(
+        vec![
+            Column::new("time", ColumnValues::Timestamp(times)),
+            Column::new("close", ColumnValues::F64(closes)),
+        ],
+        Some("time"),
+    )
+    .map_err(|error| NodeError {
+        message: error.to_string(),
+    })
+}
+
+/// Reports `state`, failing the update if the host refuses it.
+fn report(state: ConnectionState) -> Result<(), NodeError> {
+    source::set_connection_state(state).map_err(|error| NodeError {
+        message: error.message,
+    })
+}
+
+/// Builds the feed and reports `Connecting`.
+fn exchange(_settings: &Settings) -> Result<Exchange, String> {
+    report(ConnectionState::Connecting).map_err(|error| error.message)?;
+    Ok(Exchange::default())
+}
+
+achart_sdk::compute_plugin!(exchange, id = "test.exchange", name = "Test exchange");
+
+#[cfg(test)]
+mod tests;

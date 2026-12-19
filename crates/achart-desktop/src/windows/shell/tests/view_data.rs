@@ -1,17 +1,19 @@
 //! What the shell's Installed and View carry for its chrome: chord labels for this platform, the
-//! tool plugins and the active tool, the time zone and the readout's parts (ADR 0064's
-//! amendment for #684 to #689).
+//! tool plugins and the active tool, the time zone, the readout's parts, and each chart's
+//! source with its connection state (ADR 0064's amendment for #684 to #689).
 
 use achart_abi::commands::Command as AppCommand;
-use achart_abi::shell::{Installed, ToolPlugin, ZoneLabel};
-use achart_core::{Timestamp, WindowId};
+use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
+use achart_abi::{ConnectionState, SettingsCodec as _};
+use achart_core::{NodeId, PaneId, Timestamp, WindowId};
 use achart_draw::input::Modifiers;
 use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest};
 use achart_view::{OffsetChange, ZoneOffsets};
 
-use super::calls::attach_price_series;
+use super::calls::{attach_price_series, show_close};
 use super::{App, SHELL};
-use crate::host::tests::wasm;
+use crate::YourDefaults;
+use crate::host::tests::{no_settings, wake_and_step, wasm};
 use crate::keymap::{Platform, chord_label};
 use crate::{DesktopError, KeyOverrides, Keymap, TimeZone};
 
@@ -294,11 +296,268 @@ fn the_readouts_parts_reach_the_shell() {
     assert_eq!(
         reported(&mut app),
         format!(
-            "tools: ; active: -; shortcuts: ; zone: UTC UTC; readouts: BTC={} {} {} {:?}",
+            "tools: ; active: -; shortcuts: ; zone: UTC UTC; readouts: BTC={} {} {} {:?} from \
+             test.random-walk",
             readout.value,
             change.amount,
             change.percent.as_deref().unwrap_or("-"),
             change.direction
         )
     );
+}
+
+/// The test exchange, which reports `Connecting` when built, as a node.
+fn add_exchange(app: &mut App) -> NodeId {
+    let bytes = wasm("achart-test-plugin-exchange");
+    let manifest = read_manifest(&bytes).unwrap();
+    let id = app.host.load_plugin(&bytes, &manifest.permissions).unwrap();
+    app.host
+        .add_node(&id, no_settings(), YourDefaults::none())
+        .unwrap()
+}
+
+/// The source of the View of the window `key`'s only chart.
+fn viewed_source(app: &mut App, key: crate::WindowKey) -> Option<ChartSource> {
+    app.view(key).charts[0].source.clone()
+}
+
+#[test]
+fn a_chart_names_its_source_and_how_it_is_connected() {
+    let mut app = App::new("shell-source", true);
+    let (key, chart) = app.chart_window();
+    assert_eq!(viewed_source(&mut app, key), None, "no series, no source");
+
+    let exchange = add_exchange(&mut app);
+    show_close(&mut app, chart, exchange);
+    let source = |connection| {
+        Some(ChartSource {
+            name: "Test exchange".into(),
+            connection: Some(connection),
+        })
+    };
+    assert_eq!(
+        viewed_source(&mut app, key),
+        source(ConnectionState::Connecting),
+        "the report it made when it was built"
+    );
+    app.draw(key);
+    let views = app.host.shell_views();
+    wake_and_step(&mut app.host, exchange, 1);
+    assert_eq!(
+        viewed_source(&mut app, key),
+        source(ConnectionState::Connected)
+    );
+    app.draw(key);
+    assert_eq!(
+        app.host.shell_views(),
+        views + 1,
+        "the shell arranges it again"
+    );
+    assert!(
+        reported(&mut app).contains("BTC=100 - from Test exchange Connected"),
+        "the shell got the source: {}",
+        reported(&mut app)
+    );
+}
+
+#[test]
+fn a_charts_source_is_the_node_above_its_transforms() {
+    let mut app = App::new("shell-source-upstream", true);
+    let (_, chart) = app.chart_window();
+    let exchange = add_exchange(&mut app);
+    let bytes = wasm("achart-plugin-sma");
+    let sma_id = app.host.load_plugin(&bytes, &[]).unwrap();
+    let schema = achart_host::read_settings_schema(&bytes).unwrap().unwrap();
+    let settings = schema.defaults().with("period", 3_i64).encode().unwrap();
+    let sma = app
+        .host
+        .add_node(&sma_id, settings, YourDefaults::none())
+        .unwrap();
+    app.host
+        .graph_mut()
+        .connect(exchange.output(0), sma.input(0))
+        .unwrap();
+    show_close(&mut app, chart, sma);
+    assert_eq!(
+        app.host.chart_source(chart, PaneId(0)),
+        Some(ChartSource {
+            name: "Test exchange".into(),
+            connection: Some(ConnectionState::Connecting),
+        }),
+        "the SMA reads the exchange"
+    );
+    assert_eq!(
+        app.host.chart_source(chart, PaneId(1)),
+        None,
+        "no such pane"
+    );
+}
+
+#[test]
+fn each_chart_of_a_window_names_its_own_source() {
+    let mut app = App::new("shell-source-two", true);
+    let (key, _left, right) = app.two_charts();
+    let exchange = add_exchange(&mut app);
+    show_close(&mut app, right, exchange);
+    let sources: Vec<Option<String>> = app
+        .view(key)
+        .charts
+        .into_iter()
+        .map(|chart| chart.source.map(|source| source.name))
+        .collect();
+    assert_eq!(sources, [None, Some("Test exchange".into())]);
+}
+
+#[test]
+fn the_source_is_that_of_the_series_the_readout_reads() {
+    use achart_core::{AxisId, Owner as GraphOwner, Placement, Series};
+    use achart_series::Line;
+
+    let mut app = App::new("shell-source-readout", true);
+    let (key, chart) = app.chart_window();
+    // Drawn first, but it reads a column the exchange doesn't have, so it never has a legend.
+    let exchange = add_exchange(&mut app);
+    let _added = app.host.add_native_series("test.line", || Box::new(Line));
+    let settings = Line::SETTINGS
+        .defaults()
+        .with("column", "missing")
+        .encode()
+        .unwrap();
+    app.host
+        .graph_mut()
+        .add_series(Series {
+            kind: "test.line".into(),
+            settings,
+            inputs: vec![exchange.output(0)],
+            owner: Some(GraphOwner::Chart(chart)),
+            placements: vec![Placement {
+                chart,
+                pane: PaneId(0),
+                axis: AxisId(1),
+            }],
+        })
+        .unwrap();
+    let walk = attach_price_series(&mut app, chart);
+    assert_eq!(
+        viewed_source(&mut app, key).map(|source| source.name),
+        Some("Test exchange".into()),
+        "the first series until one has a legend"
+    );
+    app.draw(key);
+    assert!(app.host.graph().description(walk).is_some());
+    assert_eq!(
+        viewed_source(&mut app, key).map(|source| source.name),
+        Some("test.random-walk".into()),
+        "the series whose legend the readout reads"
+    );
+}
+
+/// A native node with an input of each of `inputs`, and one output of times and closes. It
+/// changes nothing; the source tests only walk its wires.
+#[derive(Debug)]
+struct Merge {
+    inputs: Vec<achart_core::Schema>,
+}
+
+impl achart_core::Node for Merge {
+    fn inputs(&self) -> Vec<achart_core::Schema> {
+        self.inputs.clone()
+    }
+
+    fn outputs(&self) -> Vec<achart_core::Schema> {
+        vec![closes(true)]
+    }
+
+    fn update(
+        &mut self,
+        _context: &mut achart_core::Context<'_>,
+        _inputs: &[achart_core::Input<'_>],
+    ) -> Result<Vec<Vec<achart_core::Change>>, achart_core::NodeError> {
+        Ok(vec![Vec::new()])
+    }
+}
+
+/// Closes keyed by time, with a `time` column if `with_time`: the test exchange's output has
+/// none, and a feedback input needs one (ADR 0042).
+fn closes(with_time: bool) -> achart_core::Schema {
+    use achart_core::{ColumnSpec, ColumnType};
+    let mut columns = vec![ColumnSpec::new("close", ColumnType::F64)];
+    if with_time {
+        columns.insert(0, ColumnSpec::new("time", ColumnType::Timestamp));
+    }
+    achart_core::Schema {
+        columns,
+        key: Some(ColumnType::Timestamp),
+        tags: Vec::new(),
+    }
+}
+
+/// A [`Merge`] of `inputs` in the host's graph.
+fn add_merge(app: &mut App, kind: &str, inputs: Vec<achart_core::Schema>) -> NodeId {
+    let description = achart_core::NodeDescription {
+        kind: kind.into(),
+        settings: no_settings(),
+        settings_version: 1,
+    };
+    app.host
+        .graph_mut()
+        .add_node(Box::new(Merge { inputs }), description)
+}
+
+/// The name of the source of the only chart's first pane.
+fn source_name(app: &App, chart: achart_core::ChartId) -> Option<String> {
+    app.host
+        .chart_source(chart, PaneId(0))
+        .map(|source| source.name)
+}
+
+#[test]
+fn a_node_with_two_inputs_leads_to_the_source_of_its_lowest_connected_one() {
+    let mut app = App::new("shell-source-two-inputs", true);
+    let (_, chart) = app.chart_window();
+    let exchange = add_exchange(&mut app);
+    let walk = super::calls::load_random_walk_on_chart(&mut app, chart);
+    let merge = add_merge(&mut app, "test.merge", vec![closes(false), closes(false)]);
+    show_close(&mut app, chart, merge);
+    let graph = app.host.graph_mut();
+    graph.connect(walk.output(0), merge.input(1)).unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("test.random-walk"),
+        "port 1 is the only one connected"
+    );
+    let graph = app.host.graph_mut();
+    graph.connect(exchange.output(0), merge.input(0)).unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("Test exchange"),
+        "port 0 comes before port 1, whichever was connected first"
+    );
+}
+
+#[test]
+fn the_walk_to_the_source_skips_a_feedback_edge() {
+    let mut app = App::new("shell-source-feedback", true);
+    let (_, chart) = app.chart_window();
+    let exchange = add_exchange(&mut app);
+    // `merge` takes its port 0 back from `after`, which reads `merge`: a loop the walk must
+    // not follow, since port 0 comes first.
+    let merge = add_merge(&mut app, "test.merge", vec![closes(true), closes(false)]);
+    let after = add_merge(&mut app, "test.after", vec![closes(true)]);
+    show_close(&mut app, chart, merge);
+    let graph = app.host.graph_mut();
+    graph.connect(exchange.output(0), merge.input(1)).unwrap();
+    graph.connect(merge.output(0), after.input(0)).unwrap();
+    graph
+        .connect_feedback(after.output(0), merge.input(0))
+        .unwrap();
+    assert_eq!(
+        source_name(&app, chart).as_deref(),
+        Some("Test exchange"),
+        "the forward input on port 1"
+    );
+
+    // With only the feedback edge left, `merge` reads nothing forward, so it is the source.
+    let _taken = app.host.graph_mut().disconnect(merge.input(1));
+    assert_eq!(source_name(&app, chart).as_deref(), Some("test.merge"));
 }

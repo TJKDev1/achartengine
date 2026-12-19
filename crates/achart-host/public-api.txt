@@ -114,6 +114,7 @@ pub achart_host::HostCallKind::CallService
 pub achart_host::HostCallKind::CommandAvailability
 pub achart_host::HostCallKind::CommandState
 pub achart_host::HostCallKind::Connect
+pub achart_host::HostCallKind::ConnectionState
 pub achart_host::HostCallKind::EventStream
 pub achart_host::HostCallKind::Forget
 pub achart_host::HostCallKind::HandleCommands
@@ -1686,6 +1687,7 @@ pub struct achart_host::NodeLink
 impl achart_host::NodeLink
 pub fn achart_host::NodeLink::arm(&self) -> bool
 pub fn achart_host::NodeLink::arm_state(&self) -> core::option::Option<achart_host::ArmState>
+pub fn achart_host::NodeLink::connection(&self) -> core::option::Option<achart_abi::host_call::ConnectionState>
 pub fn achart_host::NodeLink::disarm(&self)
 pub fn achart_host::NodeLink::has_results(&self) -> bool
 pub fn achart_host::NodeLink::is_catalog(&self) -> bool

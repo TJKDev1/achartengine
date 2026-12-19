@@ -5,8 +5,8 @@ use achart_abi::commands::Availability;
 use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::shell::ShellCall;
 use achart_abi::{
-    Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
-    Services, SocketMessage,
+    Commands, ConnectionState, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod,
+    LogLevel, SecretUse, Services, SocketMessage,
 };
 use achart_core::{Licence, LicenceRule, NodeId, Timestamp};
 use achart_draw::text::{Measure, Run};
@@ -233,6 +233,11 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// a catalog or a palette instance, and as Failed without a bus or
 /// [`with_command_states`](Self::with_command_states). The shell may make it during any of
 /// its messages.
+///
+/// A connection state call ([`HostRequest::ConnectionState`]) keeps how the node's connection
+/// stands on its link, which [`NodeLink::connection`](crate::NodeLink::connection) reads until
+/// the node reports again or is rebuilt (ADR 0064). It needs no permission, and is refused as
+/// Denied from a catalog, a palette instance or the shell.
 ///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
@@ -713,7 +718,8 @@ impl HostServices {
             | HostRequest::CallService { .. }
             | HostRequest::HandleCommands
             | HostRequest::CommandState { .. }
-            | HostRequest::CommandAvailability { .. } => Some(refuse(
+            | HostRequest::CommandAvailability { .. }
+            | HostRequest::ConnectionState(_) => Some(refuse(
                 ErrorKind::Denied,
                 "a palette instance serves the app and takes no other part in the bus".into(),
             )),
@@ -804,7 +810,21 @@ impl HostServices {
                 availability,
             } => done_or_refused(self.report_availability(command, availability)),
             HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
+            HostRequest::ConnectionState(state) => done_or_refused(self.report_connection(state)),
         }
+    }
+
+    /// Keeps `state` as how the node's connection stands, or says why the host refuses it: a
+    /// catalog is no source of a chart (ADR 0064, ADR 0067).
+    fn report_connection(&self, state: ConnectionState) -> Result<(), HostError> {
+        if self.link.is_catalog() {
+            return Err(HostError {
+                kind: ErrorKind::Denied,
+                message: "a catalog lists what a source loads, and shows no connection".into(),
+            });
+        }
+        self.link.inbox().report_connection(state);
+        Ok(())
     }
 
     /// Puts `text` on the app's clipboard, or says why the host refuses to (ADR 0009).
@@ -928,6 +948,7 @@ impl HostServices {
             | HostRequest::Shell(_)
             | HostRequest::CommandState { .. }
             | HostRequest::CommandAvailability { .. }
+            | HostRequest::ConnectionState(_)
             | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
@@ -1976,6 +1997,9 @@ mod command_tests;
 mod command_availability_tests;
 #[cfg(test)]
 mod command_state_tests;
+
+#[cfg(test)]
+mod connection_state_tests;
 
 #[cfg(test)]
 mod catalog_tests;

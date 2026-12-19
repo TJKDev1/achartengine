@@ -110,6 +110,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
         (HostCallKind::CommandState, HostResponse::Done),
         (HostCallKind::WriteClipboard, HostResponse::Done),
         (HostCallKind::CommandAvailability, HostResponse::Done),
+        (HostCallKind::ConnectionState, HostResponse::Done),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
@@ -642,6 +643,18 @@ fn codec_errors_format_clearly() {
     assert!(
         format!("{}", RecordingDecodeError::InvalidDataset(ds_err)).contains("invalid dataset")
     );
+}
+
+#[test]
+fn a_connection_state_call_is_recorded_by_its_kind() {
+    assert_eq!(
+        HostCallKind::ConnectionState.to_string(),
+        "connection_state"
+    );
+    let kind = host_call_kind(&achart_abi::HostRequest::ConnectionState(
+        achart_abi::ConnectionState::Offline,
+    ));
+    assert_eq!(kind, Some(HostCallKind::ConnectionState));
 }
 
 #[test]

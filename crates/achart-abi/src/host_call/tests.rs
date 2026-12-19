@@ -836,3 +836,32 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }
+
+#[test]
+fn the_connection_state_layout_is_fixed() {
+    use super::ConnectionState::{Connected, Connecting, Error, Offline, Reconnecting};
+    for (tag, state) in [
+        (0, Connected),
+        (1, Connecting),
+        (2, Reconnecting),
+        (3, Offline),
+        (4, Error),
+    ] {
+        let request = HostRequest::ConnectionState(state);
+        let bytes = request.encode().unwrap();
+        assert_eq!(bytes, [0x92, 38, tag], "{state:?}");
+        assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
+        assert_eq!(request.secrets(), None, "it carries no secrets");
+    }
+    assert_malformed(&[
+        (
+            &[0x93, 38, 0, 0],
+            "a connection state call: an array of 2 at byte 0",
+        ),
+        (
+            &[0x92, 38, 5],
+            "a connection state: 0 connected, 1 connecting, 2 reconnecting, 3 offline or 4 \
+             error at byte 2",
+        ),
+    ]);
+}

@@ -898,6 +898,18 @@ fn window_view(
             title: host.panel_title(node).unwrap_or_default().to_owned(),
         })
         .collect();
+    // Read before `draw_parts` borrows the host: one entry a chart, in layout order, because
+    // `charts` below walks the same layout.
+    let mut sources = window
+        .layout
+        .iter()
+        .flat_map(|layout| layout.charts())
+        .map(|(id, chart)| {
+            let pane = chart.panes.panes().first()?;
+            host.chart_source(id, pane.id)
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
     let (graph, series) = host.draw_parts();
     let charts = window
         .layout
@@ -920,6 +932,7 @@ fn window_view(
                     .unwrap_or_default(),
                 link: chart.link,
                 readout,
+                source: sources.next().flatten(),
             }
         })
         .collect();
