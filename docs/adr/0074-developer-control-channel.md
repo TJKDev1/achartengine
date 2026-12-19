@@ -468,5 +468,33 @@ and joins the threads before it removes the socket and releases the lock.
 - Clients poll for logs and usage. If polling proves too slow for a live log view in a terminal,
   a later version can add a subscription that pushes lines, as a new operation.
 
+## Amendment: who started an invocation (#520)
+
+`achart_host::InvokedBy` says who started an invocation: `User` (a keybinding, a menu entry, the
+palette or a shell's Run command), `App` (the app on its own) or `DeveloperTool` (the channel).
+`Bus::invoke`, `Bus::invoke_node` and `PluginShell::command` take it, and each `Unreached` that
+`Bus::deliver` returns carries it, so the app tells whoever ran a command that did nothing: the
+channel answers the tool, and the user sees a notice only for their own.
+
+**It stays in the host.** The decision above asks only that the host deny shell calls. It asks
+nothing of plugins. An `Invocation` encodes as before, so a node can't tell who ran its command, and a
+plugin can't behave one way for a developer tool and another for the user, which would let a
+developer test a path users never take. A plugin that needs to know waits for an ADR that adds
+it to the ABI.
+
+**Where the denial lands.** The denial in "Running commands" covers the shell's own calls, 17 to
+33, during a shell command a developer tool started. Each is refused as Denied with a message that
+says a developer tool started the command. The host still answers a log, a measure and a command
+state then. A `User` or `App` command acts as before. A node's invocation isn't affected, since a
+node never makes shell calls (ADR 0064).
+
+**No `Plugin` origin.** A plugin can't invoke a command (ADR 0052). When #241 lets one, the
+invocation it starts takes the `InvokedBy` of the invocation its node was handling, so a developer
+tool's command can't reach a shell call through a plugin's. #241 decides how the host tracks that,
+since a node reads its invocations in its next update rather than in a call the host brackets.
+
+The desktop host's `Keymap::press`, `run_command`, `shell_command` and a shell's Run command pass
+`User`. The channel's `commands.run` (#516) passes `DeveloperTool`.
+
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

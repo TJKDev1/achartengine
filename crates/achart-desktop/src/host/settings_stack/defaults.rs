@@ -20,8 +20,9 @@ use crate::settings::{
 };
 use crate::windows::edit::{netstring, next};
 
-/// Why the host couldn't edit your defaults. It then made no edit, in the file or the graph,
-/// except with [`NotTakenBack`](Self::NotTakenBack).
+/// Why the host couldn't edit your defaults, with [`Host::set_your_defaults`], or reset a
+/// chart, with [`Host::reset_chart`]. It then made no edit, in the file or the graph, except
+/// with [`NotTakenBack`](Self::NotTakenBack).
 #[derive(Debug)]
 pub enum DefaultsError {
     /// The workspace's copy couldn't be resolved or edited, as for
@@ -313,7 +314,7 @@ impl Host {
     }
 
     /// Takes back the open group's edits after `error`, and returns the error to report.
-    fn abandon_defaults(&mut self, error: DefaultsError) -> DefaultsError {
+    pub(super) fn abandon_defaults(&mut self, error: DefaultsError) -> DefaultsError {
         match self.with_factory(|graph, factory| graph.abandon_group(factory)) {
             // The group recorded no app edit, so none needs taking back.
             Ok(_walked) => error,
@@ -364,7 +365,7 @@ fn split_preference_edits(app_edits: Vec<Vec<u8>>) -> (Vec<FieldChange>, Vec<Vec
 }
 
 /// Records `changes` in the graph's open group as an app edit, if there are any.
-fn record(graph: &mut Graph, changes: &[FieldChange]) {
+pub(super) fn record(graph: &mut Graph, changes: &[FieldChange]) {
     if changes.is_empty() {
         return;
     }

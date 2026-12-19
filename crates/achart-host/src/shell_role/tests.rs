@@ -25,7 +25,7 @@ use core::cell::RefCell;
 
 use super::{MAX_SHELL_STATE_BYTES, PluginShell, ShellActions, ShellCallError, ShellFailure};
 use crate::test_runtime::{TestPlugin, TestRuntime};
-use crate::{Grants, HostServices, Limits, LogLine, Logs, Plugin, PluginError, Runtime};
+use crate::{Grants, HostServices, InvokedBy, Limits, LogLine, Logs, Plugin, PluginError, Runtime};
 
 /// Fuel for each message and its host calls: `alloc`, `call` and `free` cost one each, and each
 /// host call two more.
@@ -280,7 +280,7 @@ fn each_message_reaches_the_shell_and_comes_back() {
         })
     );
     assert_eq!(shell.input(press()), Ok(HANDLED));
-    assert_eq!(shell.command(command()), Ok(()));
+    assert_eq!(shell.command(command(), InvokedBy::User), Ok(()));
     assert_eq!(shell.save(), Ok(state.clone()));
     assert_eq!(shell.failed(), None);
     assert_eq!(
@@ -357,7 +357,7 @@ fn an_error_to_input_command_or_save_fails_only_that_message() {
         Err(ShellCallError::Plugin("not now".into()))
     );
     assert_eq!(
-        shell.command(command()),
+        shell.command(command(), InvokedBy::User),
         Err(ShellCallError::Plugin("unknown command".into()))
     );
     assert_eq!(
@@ -430,7 +430,7 @@ fn an_answer_to_another_request_fails_the_shell() {
             "Input with done",
         ),
         (
-            |shell| shell.command(command()),
+            |shell| shell.command(command(), InvokedBy::User),
             handled(),
             "Command with a handled input",
         ),
@@ -464,7 +464,7 @@ fn a_trap_or_running_out_of_fuel_fails_the_shell() {
     // Each message gets a fresh tank: two run on `FUEL`, and one that makes many calls doesn't.
     let mut fixture = Fixture::new(&[ShellResponse::Done, ShellResponse::Done, handled()]);
     assert_eq!(fixture.shell.start(None), Ok(()));
-    assert_eq!(fixture.shell.command(command()), Ok(()));
+    assert_eq!(fixture.shell.command(command(), InvokedBy::User), Ok(()));
     let logs = (0..FUEL)
         .map(|_| HostRequest::Log {
             level: LogLevel::Info,
@@ -560,7 +560,7 @@ fn the_shell_acts_during_a_press_a_key_or_a_command() {
     fixture.calls(vec![Vec::new(), vec![OPEN, split, panel], vec![close]]);
     fixture.shell.installed(watchlist()).unwrap();
     assert!(fixture.shell.input(press()).is_ok());
-    assert!(fixture.shell.command(command()).is_ok());
+    assert!(fixture.shell.command(command(), InvokedBy::User).is_ok());
     assert_eq!(
         fixture.answers(),
         [
@@ -579,6 +579,42 @@ fn the_shell_acts_during_a_press_a_key_or_a_command() {
             "CloseWindow(WindowId(1))",
         ]
     );
+}
+
+#[test]
+fn the_shell_changes_nothing_during_a_command_a_developer_tool_started() {
+    let mut fixture = Fixture::new(&[
+        ShellResponse::Done,
+        ShellResponse::Done,
+        ShellResponse::Done,
+    ]);
+    let install = HostRequest::Shell(ShellCall::Install);
+    let log = HostRequest::Log {
+        level: LogLevel::Info,
+        message: "still logs",
+    };
+    fixture.calls(vec![vec![log, OPEN], vec![install], vec![OPEN]]);
+    for by in [
+        InvokedBy::DeveloperTool,
+        InvokedBy::DeveloperTool,
+        InvokedBy::App,
+    ] {
+        fixture.shell.command(command(), by).unwrap();
+    }
+    let refused = denied(
+        "a developer tool started this command, and the shell changes the app only for the user \
+         (ADR 0074)",
+    );
+    assert_eq!(
+        fixture.answers(),
+        [
+            HostResponse::Done,
+            refused.clone(),
+            refused,
+            HostResponse::Value(6_u64.encode().unwrap()),
+        ]
+    );
+    assert_eq!(fixture.acted(), ["OpenWindow"]);
 }
 
 /// What the app offers the shell: the watchlist panel, an app command with no menu and a
@@ -940,13 +976,11 @@ fn shell_messages_log_without_a_step() {
     fixture.shell.installed(Installed::default()).unwrap();
     fixture.shell.view(window_view()).unwrap();
     fixture.shell.input(press()).unwrap();
-    fixture
-        .shell
-        .command(ShellCommand {
-            command: "toggle".into(),
-            window: WindowId(1),
-        })
-        .unwrap();
+    let toggle = ShellCommand {
+        command: "toggle".into(),
+        window: WindowId(1),
+    };
+    fixture.shell.command(toggle, InvokedBy::User).unwrap();
     fixture.shell.save().unwrap();
     let expected: Vec<LogLine> = names
         .into_iter()
@@ -995,7 +1029,7 @@ fn open_palette_acts_only_during_acting_input_or_command() {
     fixture.shell.view(window_view()).unwrap();
     fixture.shell.input(pointer(PointerAction::Moved)).unwrap();
     fixture.shell.input(press()).unwrap();
-    fixture.shell.command(command()).unwrap();
+    fixture.shell.command(command(), InvokedBy::User).unwrap();
     fixture.shell.save().unwrap();
     let done = HostResponse::Value(().encode().unwrap());
     assert_eq!(
@@ -1081,7 +1115,7 @@ fn a_failed_shell_leaves_its_toggles_unknown() {
     assert_eq!(fixture.answers(), [HostResponse::Done]);
     assert_eq!(bus.command_state("test.shell", "toolbar"), Some(true));
     assert!(
-        fixture.shell.command(command()).is_err(),
+        fixture.shell.command(command(), InvokedBy::User).is_err(),
         "no answer left traps"
     );
     assert_eq!(

@@ -29,7 +29,7 @@ use achart_draw::input::{
 use achart_draw::theme::{ColorToken, Layer, Token, Value};
 use achart_draw::{Point, Rect};
 use achart_host::{
-    Commands, Invocation, ShellActions, ShellFailure, View, read_manifest, with_section,
+    Commands, Invocation, InvokedBy, ShellActions, ShellFailure, View, read_manifest, with_section,
 };
 use achart_series::Line;
 use achart_view::{Direction, LinkGroup, Place};
@@ -1113,7 +1113,7 @@ fn host_is_panel_and_node_link_distinguish_live_panels_from_compute_nodes() {
     };
     app.host
         .bus()
-        .invoke_node("test.marker", &link, &clear)
+        .invoke_node("test.marker", &link, &clear, InvokedBy::App)
         .unwrap();
     app.host.deliver();
     assert!(
@@ -1823,7 +1823,10 @@ fn installed_follows_a_toggles_changes() {
         point: None,
         arguments: None,
     };
-    app.host.bus().invoke("test.marker", &show).unwrap();
+    app.host
+        .bus()
+        .invoke("test.marker", &show, InvokedBy::App)
+        .unwrap();
     app.host.deliver();
     wake_and_step(&mut app.host, marker, 400_000);
     assert_eq!(

@@ -15,8 +15,8 @@ use achart_core::{
 use achart_draw::theme::{Mode, Theme};
 use achart_host::catalog::{CatalogAnswer, CatalogRequest, SERVICE as CATALOG_SERVICE};
 use achart_host::{
-    Dependent, Invocation, InvokeError, LogLevel, Provider, Reply, read_manifest, read_services,
-    with_section,
+    Dependent, Invocation, InvokeError, InvokedBy, LogLevel, Provider, Reply, read_manifest,
+    read_services, with_section,
 };
 use achart_series::Histogram;
 use achart_view::{Chart, ChartLayout, PaneLayout};
@@ -225,7 +225,7 @@ fn unload_takes_commands_and_services_off_the_bus() {
         arguments: None,
     };
     assert_eq!(
-        host.bus().invoke(MARKER, &refresh),
+        host.bus().invoke(MARKER, &refresh, InvokedBy::App),
         Err(InvokeError::UnknownCommand)
     );
 

@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use achart_host_wasmtime::testing::{
-    Measure, Metrics, Run, ShellActions, ShellCallError, ShellFailure, TestHost, TestShell,
-    exact_text, plugin_shell_in,
+    InvokedBy, Measure, Metrics, Run, ShellActions, ShellCallError, ShellFailure, TestHost,
+    TestShell, exact_text, plugin_shell_in,
 };
 use achart_sdk::ShellPlugin;
 use achart_sdk::commands::MenuContext;
@@ -113,9 +113,11 @@ impl Shells {
             ),
             ShellRequest::View(view) => (wasm.view(view).map(ShellResponse::Viewed), true),
             ShellRequest::Input(input) => (wasm.input(input).map(ShellResponse::Handled), false),
-            ShellRequest::Command(command) => {
-                (wasm.command(command).map(|()| ShellResponse::Done), false)
-            }
+            ShellRequest::Command(command) => (
+                wasm.command(command, InvokedBy::User)
+                    .map(|()| ShellResponse::Done),
+                false,
+            ),
             ShellRequest::Save => (wasm.save().map(ShellResponse::Saved), false),
         };
         assert_eq!(
@@ -538,10 +540,13 @@ fn spin_makes_every_view_run_until_the_host_stops_it() {
     shell.theme(ThemeValues::default()).unwrap();
     shell.view(window(0)).unwrap();
     shell
-        .command(ShellCommand {
-            command: "spin".into(),
-            window: WINDOW,
-        })
+        .command(
+            ShellCommand {
+                command: "spin".into(),
+                window: WINDOW,
+            },
+            InvokedBy::User,
+        )
         .unwrap();
     assert!(matches!(
         shell.view(window(0)),

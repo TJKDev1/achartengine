@@ -22,7 +22,7 @@ use crate::service_registry::{Dependent, Provider, ServiceRegistry, UnmetNeed};
 
 pub(crate) use commands::NotAToggle;
 use commands::{CommandRegistry, CommandStates, Handler};
-pub use commands::{InvokeError, PluginCommands};
+pub use commands::{InvokeError, InvokedBy, PluginCommands};
 
 /// How many messages the bus holds between two deliveries. A publish past it is refused, so a
 /// plugin that publishes in a loop can't fill the host's memory. A [`Listener`] keeps as many.
@@ -151,6 +151,7 @@ enum Queued {
         plugin: String,
         node: Option<WeakInbox>,
         invocation: Invocation,
+        by: InvokedBy,
         encoded: Vec<u8>,
     },
 }
@@ -164,6 +165,8 @@ pub struct Unreached {
     pub plugin: String,
     /// The invocation.
     pub invocation: Invocation,
+    /// Who started it, so the app can tell them the command reached no node.
+    pub by: InvokedBy,
 }
 
 /// An instance's serve call: it takes the requests to `service` sent to `plugin` for `target`.
@@ -314,10 +317,15 @@ impl Bus {
                     plugin,
                     node,
                     invocation,
+                    by,
                     encoded,
                 } => {
                     if !deliver_invocation(handlers, &plugin, node.as_ref(), &encoded) {
-                        unreached.push(Unreached { plugin, invocation });
+                        unreached.push(Unreached {
+                            plugin,
+                            invocation,
+                            by,
+                        });
                     }
                 }
             }
@@ -390,10 +398,12 @@ impl Bus {
     }
 
     /// Queues `invocation` of a command of `plugin` for every node of the plugin that handles
-    /// commands, in the order they started, at the next [`deliver`](Self::deliver). Each node
-    /// it reaches gets it as a result of its handle-commands call, and the app wakes the node
-    /// to read it. If no node handles commands at that delivery, the invocation goes nowhere,
-    /// and [`deliver`](Self::deliver) returns it.
+    /// commands, in the order they started, at the next [`deliver`](Self::deliver). `by` says
+    /// who started it; the host keeps it, and each node sees only the invocation. Each node it
+    /// reaches gets it as a result of its handle-commands call, and the app wakes the node to
+    /// read it. If no node
+    /// handles commands at that delivery, the invocation goes nowhere, and
+    /// [`deliver`](Self::deliver) returns it.
     ///
     /// # Errors
     ///
@@ -403,12 +413,17 @@ impl Bus {
     ///   that declares no parameters (ADR 0075).
     /// - [`InvokeError::InvalidArguments`] if the arguments don't fit the command's parameters.
     /// - [`InvokeError::Full`] if the bus is full.
-    pub fn invoke(&self, plugin: &str, invocation: &Invocation) -> Result<(), InvokeError> {
-        self.queue_invocation(plugin, None, invocation)
+    pub fn invoke(
+        &self,
+        plugin: &str,
+        invocation: &Invocation,
+        by: InvokedBy,
+    ) -> Result<(), InvokeError> {
+        self.queue_invocation(plugin, None, invocation, by)
     }
 
-    /// Queues `invocation` of a command of `plugin` for the node whose link is `node`, as a
-    /// menu entry on that node does, if it handles commands.
+    /// Queues `invocation` of a command of `plugin`, started by `by`, for the node whose link is
+    /// `node`, as a menu entry on that node does, if it handles commands.
     ///
     /// # Errors
     ///
@@ -418,8 +433,9 @@ impl Bus {
         plugin: &str,
         node: &NodeLink,
         invocation: &Invocation,
+        by: InvokedBy,
     ) -> Result<(), InvokeError> {
-        self.queue_invocation(plugin, Some(node.inbox().downgrade()), invocation)
+        self.queue_invocation(plugin, Some(node.inbox().downgrade()), invocation, by)
     }
 
     fn queue_invocation(
@@ -427,6 +443,7 @@ impl Bus {
         plugin: &str,
         node: Option<WeakInbox>,
         invocation: &Invocation,
+        by: InvokedBy,
     ) -> Result<(), InvokeError> {
         let mut topics = self.0.borrow_mut();
         let command = topics
@@ -451,6 +468,7 @@ impl Bus {
                 plugin: plugin.into(),
                 node,
                 invocation: invocation.clone(),
+                by,
                 encoded,
             })
             .map_err(|BusFull| InvokeError::Full)

@@ -19,8 +19,8 @@ use achart_draw::theme::Theme;
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
-    Commands, Grants, HostServices, Invocation, InvokeError, Limits, Measure, PluginShell, Runtime,
-    ShellActions, ShellCallError, ShellFailure,
+    Commands, Grants, HostServices, Invocation, InvokeError, InvokedBy, Limits, Measure,
+    PluginShell, Runtime, ShellActions, ShellCallError, ShellFailure,
 };
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -802,7 +802,7 @@ impl Host {
             command: command.to_owned(),
             window,
         };
-        let result = shell.command(command);
+        let result = shell.command(command, InvokedBy::User);
         hosted.failed = shell.failed().cloned();
         match result {
             Ok(()) => {
@@ -843,7 +843,7 @@ impl Host {
             point: None,
             arguments: None,
         };
-        self.bus.invoke(plugin, &invocation)?;
+        self.bus.invoke(plugin, &invocation, InvokedBy::User)?;
         Ok(CommandRun::Queued)
     }
 

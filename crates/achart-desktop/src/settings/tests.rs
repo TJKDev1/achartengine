@@ -1483,3 +1483,50 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
     );
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn removing_plugin_fields_writes_once_and_only_what_the_file_holds() {
+    let folder = empty_folder("prefs-remove-fields");
+    let path = folder.join("preferences.toml");
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let missing = [("achart.sma".to_owned(), "period".to_owned())];
+    assert_eq!(preferences.remove_plugin_fields(&missing).unwrap(), []);
+    assert!(
+        !path.exists(),
+        "removing what the file doesn't hold writes nothing"
+    );
+
+    preferences
+        .set_plugin("achart.sma", &sma, Settings::new().with("period", 9_i64))
+        .unwrap();
+    preferences
+        .set_plugin("b.sma", &sma, Settings::new().with("period", 7_i64))
+        .unwrap();
+    let both = [
+        ("achart.sma".to_owned(), "period".to_owned()),
+        ("b.sma".to_owned(), "period".to_owned()),
+    ];
+    let changes = preferences.remove_plugin_fields(&both).unwrap();
+    assert_eq!(
+        changes
+            .iter()
+            .map(|change| (
+                change.plugin.as_str(),
+                change.before.clone(),
+                change.after.clone()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("achart.sma", Some(Setting::Int(9)), None),
+            ("b.sma", Some(Setting::Int(7)), None),
+        ],
+        "each removed field with its value before"
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        !text.contains("achart.sma") && !text.contains("b.sma"),
+        "a section left empty is dropped: {text}"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}

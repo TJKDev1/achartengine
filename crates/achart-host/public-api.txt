@@ -174,6 +174,28 @@ impl core::marker::Unpin for achart_host::InvokeError
 impl core::marker::UnsafeUnpin for achart_host::InvokeError
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::InvokeError
 impl core::panic::unwind_safe::UnwindSafe for achart_host::InvokeError
+pub enum achart_host::InvokedBy
+pub achart_host::InvokedBy::App
+pub achart_host::InvokedBy::DeveloperTool
+pub achart_host::InvokedBy::User
+impl core::clone::Clone for achart_host::InvokedBy
+pub fn achart_host::InvokedBy::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::InvokedBy
+impl core::cmp::PartialEq for achart_host::InvokedBy
+pub fn achart_host::InvokedBy::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::InvokedBy
+pub fn achart_host::InvokedBy::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_host::InvokedBy
+impl core::marker::StructuralPartialEq for achart_host::InvokedBy
+impl core::marker::Forget for achart_host::InvokedBy
+impl core::marker::Freeze for achart_host::InvokedBy
+impl core::marker::Move for achart_host::InvokedBy
+impl core::marker::Send for achart_host::InvokedBy
+impl core::marker::Sync for achart_host::InvokedBy
+impl core::marker::Unpin for achart_host::InvokedBy
+impl core::marker::UnsafeUnpin for achart_host::InvokedBy
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::InvokedBy
+impl core::panic::unwind_safe::UnwindSafe for achart_host::InvokedBy
 pub enum achart_host::LayerValues
 pub achart_host::LayerValues::Applied(achart_core::settings::Settings)
 pub achart_host::LayerValues::Newer(u32)
@@ -904,8 +926,8 @@ pub fn achart_host::Bus::deliver(&self) -> alloc::vec::Vec<achart_host::Unreache
 pub fn achart_host::Bus::dependents(&self, &str) -> alloc::vec::Vec<achart_host::Dependent>
 pub fn achart_host::Bus::install_commands(&self, &str, achart_abi::commands::Commands)
 pub fn achart_host::Bus::install_services(&self, &str, achart_abi::services::Services) -> alloc::vec::Vec<achart_host::UnmetNeed>
-pub fn achart_host::Bus::invoke(&self, &str, &achart_abi::commands::Invocation) -> core::result::Result<(), achart_host::InvokeError>
-pub fn achart_host::Bus::invoke_node(&self, &str, &achart_host::NodeLink, &achart_abi::commands::Invocation) -> core::result::Result<(), achart_host::InvokeError>
+pub fn achart_host::Bus::invoke(&self, &str, &achart_abi::commands::Invocation, achart_host::InvokedBy) -> core::result::Result<(), achart_host::InvokeError>
+pub fn achart_host::Bus::invoke_node(&self, &str, &achart_host::NodeLink, &achart_abi::commands::Invocation, achart_host::InvokedBy) -> core::result::Result<(), achart_host::InvokeError>
 pub fn achart_host::Bus::listen(&self, &str) -> achart_host::Listener
 pub fn achart_host::Bus::new() -> Self
 pub fn achart_host::Bus::providers(&self, &str) -> alloc::vec::Vec<achart_host::Provider>
@@ -1781,7 +1803,7 @@ impl<P> core::panic::unwind_safe::RefUnwindSafe for achart_host::PluginSeries<P>
 impl<P> core::panic::unwind_safe::UnwindSafe for achart_host::PluginSeries<P> where P: core::panic::unwind_safe::UnwindSafe
 pub struct achart_host::PluginShell<P>
 impl<P: achart_host::Plugin> achart_host::PluginShell<P>
-pub fn achart_host::PluginShell<P>::command(&mut self, achart_abi::shell::ShellCommand) -> core::result::Result<(), achart_host::ShellCallError>
+pub fn achart_host::PluginShell<P>::command(&mut self, achart_abi::shell::ShellCommand, achart_host::InvokedBy) -> core::result::Result<(), achart_host::ShellCallError>
 pub fn achart_host::PluginShell<P>::failed(&self) -> core::option::Option<&achart_host::ShellFailure>
 pub fn achart_host::PluginShell<P>::input(&mut self, achart_abi::shell::ShellInput) -> core::result::Result<achart_abi::panel::Handled, achart_host::ShellCallError>
 pub fn achart_host::PluginShell<P>::installed(&mut self, achart_abi::shell::Installed) -> core::result::Result<(), achart_host::ShellCallError>
@@ -2307,6 +2329,7 @@ impl core::marker::UnsafeUnpin for achart_host::UnmetNeed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::UnmetNeed
 impl core::panic::unwind_safe::UnwindSafe for achart_host::UnmetNeed
 pub struct achart_host::Unreached
+pub achart_host::Unreached::by: achart_host::InvokedBy
 pub achart_host::Unreached::invocation: achart_abi::commands::Invocation
 pub achart_host::Unreached::plugin: alloc::string::String
 impl core::clone::Clone for achart_host::Unreached
