@@ -1,5 +1,6 @@
 //! The icon set: each icon draws inside its square, and no two are alike.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use achart_draw::theme::{ColorToken, LengthToken};
@@ -68,69 +69,59 @@ fn every_icon_has_its_own_name_and_equals_only_itself() {
 }
 
 #[test]
-fn the_gear_has_eight_teeth_pointing_out_from_its_centre_45_degrees_apart() {
+fn the_cog_is_a_toothed_outline_round_a_hollow_hub() {
     let unit = achart_draw::Rect {
         x: 0.0,
         y: 0.0,
         width: 1.0,
         height: 1.0,
     };
-    // The hub's circle, then a line for each tooth.
-    let teeth: Vec<[(f32, f32); 2]> = Icon::SETTING
-        .commands(unit, ColorToken::Text)
+    let commands = Icon::SETTING.commands(unit, ColorToken::Text);
+    let outlines: Vec<Vec<(f32, f32)>> = commands
         .iter()
         .filter_map(|command| {
             let Command::Polyline { points, .. } = command else {
                 return None;
             };
-            let [inner, outer] = points.as_slice() else {
-                return None;
-            };
-            Some([
-                (inner.x - 0.5, inner.y - 0.5),
-                (outer.x - 0.5, outer.y - 0.5),
-            ])
+            Some(points.iter().map(|p| (p.x - 0.5, p.y - 0.5)).collect())
         })
         .collect();
-    assert_eq!(teeth.len(), 8, "eight teeth");
-    // Squared distances, so no square root is needed.
-    let squared = |(x, y): (f32, f32)| x * x + y * y;
-    for [inner, outer] in &teeth {
-        assert!(
-            (squared(*inner) - 0.09).abs() < 1e-5,
-            "starts 0.3 out: {inner:?}"
-        );
-        assert!(
-            (squared(*outer) - 0.1764).abs() < 1e-5,
-            "ends 0.42 out: {outer:?}"
-        );
-        let along = (
-            outer.0 * 0.3 - inner.0 * 0.42,
-            outer.1 * 0.3 - inner.1 * 0.42,
-        );
-        assert!(
-            squared(along) < 1e-9,
-            "points straight out: {inner:?} {outer:?}"
-        );
-    }
-    // 45 degrees apart round a circle of 0.42: each tip 2 * 0.42 * sin(22.5 degrees), 0.3215,
-    // from its nearest neighbours; 0.1033 squared.
-    for [_, tip] in &teeth {
-        let at_tip = teeth
-            .iter()
-            .filter(|[_, other]| squared((other.0 - tip.0, other.1 - tip.1)) < 1e-9)
-            .count();
-        assert_eq!(at_tip, 1, "one tooth points at {tip:?}");
-        let nearest = teeth
-            .iter()
-            .map(|[_, other]| squared((other.0 - tip.0, other.1 - tip.1)))
-            .filter(|d| *d > 1e-9)
-            .fold(f32::INFINITY, f32::min);
-        assert!(
-            (nearest - 0.1033).abs() < 1e-3,
-            "{tip:?}'s nearest is {nearest} squared"
-        );
-    }
+    // Squared distances from the centre, so no square root is needed.
+    let squared = |(x, y): &(f32, f32)| x * x + y * y;
+    let [hub, outline] = outlines.as_slice() else {
+        panic!("a hub and an outline: {outlines:?}");
+    };
+    assert!(
+        hub.iter().all(|p| (squared(p) - 0.0225).abs() < 1e-5),
+        "the hub is a circle 0.15 out: {hub:?}"
+    );
+    // Root, tip, tip, root for each of the eight teeth, then back to the start.
+    let radii: Vec<char> = outline
+        .iter()
+        .map(|p| match squared(p) {
+            r if (r - 0.1089).abs() < 1e-5 => 'r',
+            r if (r - 0.2025).abs() < 1e-5 => 't',
+            _ => '?',
+        })
+        .collect();
+    let mut expected = "rttr".repeat(8);
+    expected.push('r');
+    assert_eq!(radii.iter().collect::<String>(), expected, "{outline:?}");
+    assert_eq!(outline.first(), outline.last(), "closed");
+    // Round once, clockwise on the screen: each step turns the same way or runs straight out.
+    let turns: Vec<f32> = outline
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [(x1, y1), (x2, y2)] => Some(x1 * y2 - y1 * x2),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        turns.iter().all(|turn| *turn > -1e-6),
+        "one way round: {turns:?}"
+    );
+    let swept: f32 = turns.iter().sum();
+    assert!(swept > 0.5, "all the way round: {swept}");
 }
 
 #[test]

@@ -91,17 +91,43 @@ impl Icon {
     /// A gear: a setting.
     pub const SETTING: Self = Self(&Drawing {
         name: "setting",
-        // Eight teeth, at every second step of `CIRCLE`.
-        lines: &[
-            &tooth(1.0, 0.0),
-            &tooth(COS_45, COS_45),
-            &tooth(0.0, 1.0),
-            &tooth(-COS_45, COS_45),
-            &tooth(-1.0, 0.0),
-            &tooth(-COS_45, -COS_45),
-            &tooth(0.0, -1.0),
-            &tooth(COS_45, -COS_45),
-        ],
+        // A cog: eight flat-topped teeth, each from one step of `CIRCLE` to the next at the tip
+        // and the next step back at the root, round a hollow hub.
+        lines: &[&[
+            cog(COG_ROOT, CIRCLE[0]),
+            cog(COG_TIP, CIRCLE[0]),
+            cog(COG_TIP, CIRCLE[1]),
+            cog(COG_ROOT, CIRCLE[1]),
+            cog(COG_ROOT, CIRCLE[2]),
+            cog(COG_TIP, CIRCLE[2]),
+            cog(COG_TIP, CIRCLE[3]),
+            cog(COG_ROOT, CIRCLE[3]),
+            cog(COG_ROOT, CIRCLE[4]),
+            cog(COG_TIP, CIRCLE[4]),
+            cog(COG_TIP, CIRCLE[5]),
+            cog(COG_ROOT, CIRCLE[5]),
+            cog(COG_ROOT, CIRCLE[6]),
+            cog(COG_TIP, CIRCLE[6]),
+            cog(COG_TIP, CIRCLE[7]),
+            cog(COG_ROOT, CIRCLE[7]),
+            cog(COG_ROOT, CIRCLE[8]),
+            cog(COG_TIP, CIRCLE[8]),
+            cog(COG_TIP, CIRCLE[9]),
+            cog(COG_ROOT, CIRCLE[9]),
+            cog(COG_ROOT, CIRCLE[10]),
+            cog(COG_TIP, CIRCLE[10]),
+            cog(COG_TIP, CIRCLE[11]),
+            cog(COG_ROOT, CIRCLE[11]),
+            cog(COG_ROOT, CIRCLE[12]),
+            cog(COG_TIP, CIRCLE[12]),
+            cog(COG_TIP, CIRCLE[13]),
+            cog(COG_ROOT, CIRCLE[13]),
+            cog(COG_ROOT, CIRCLE[14]),
+            cog(COG_TIP, CIRCLE[14]),
+            cog(COG_TIP, CIRCLE[15]),
+            cog(COG_ROOT, CIRCLE[15]),
+            cog(COG_ROOT, CIRCLE[16]),
+        ]],
         circles: &[((0.5, 0.5), HUB_RADIUS)],
     });
     /// Two stacked layers: a workspace.
@@ -499,12 +525,12 @@ const LENS_RIM: f32 = LENS_CENTRE + LENS_RADIUS * COS_45;
 /// Where the magnifier's handle ends, across and down: short of the corner, so the stroke
 /// stays inside the square.
 const HANDLE_END: f32 = 0.9;
-/// The gear's hub radius, as a fraction of the square.
-const HUB_RADIUS: f32 = 0.2;
-/// Where the gear's teeth start, from its centre.
-const TOOTH_INNER: f32 = 0.3;
-/// Where the gear's teeth end, from its centre.
-const TOOTH_OUTER: f32 = 0.42;
+/// The cog's hub radius, as a fraction of the square.
+const HUB_RADIUS: f32 = 0.15;
+/// How far out the cog's outline runs between its teeth, from its centre.
+const COG_ROOT: f32 = 0.33;
+/// How far out the cog's teeth reach, from its centre.
+const COG_TIP: f32 = 0.45;
 
 /// A point on the mock's 16-unit grid, as a fraction of the square.
 const fn g(x: f32, y: f32) -> (f32, f32) {
@@ -516,10 +542,8 @@ const fn bend((cos, sin): (f32, f32)) -> (f32, f32) {
     g(8.0 + 4.0 * cos, 7.5 + 4.0 * sin)
 }
 
-/// A gear's tooth pointing at `(cos, sin)` from the centre of the square.
-const fn tooth(cos: f32, sin: f32) -> [(f32, f32); 2] {
-    [
-        (0.5 + TOOTH_INNER * cos, 0.5 + TOOTH_INNER * sin),
-        (0.5 + TOOTH_OUTER * cos, 0.5 + TOOTH_OUTER * sin),
-    ]
+/// The point of the cog's outline `radius` out from the centre of the square towards
+/// `(cos, sin)`.
+const fn cog(radius: f32, (cos, sin): (f32, f32)) -> (f32, f32) {
+    (0.5 + radius * cos, 0.5 + radius * sin)
 }
