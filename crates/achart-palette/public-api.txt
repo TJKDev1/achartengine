@@ -1400,6 +1400,7 @@ pub achart_palette::rows::SearchProvider::installed_at: achart_core::column::Tim
 pub achart_palette::rows::SearchProvider::manifest: achart_abi::manifest::Manifest
 pub achart_palette::rows::SearchProvider::name: alloc::string::String
 pub achart_palette::rows::SearchProvider::plugin_id: alloc::string::String
+pub achart_palette::rows::SearchProvider::refused: core::option::Option<alloc::string::String>
 pub achart_palette::rows::SearchProvider::search_as_you_type: bool
 pub achart_palette::rows::SearchProvider::status: achart_palette::rows::ProviderStatus
 impl core::clone::Clone for achart_palette::rows::SearchProvider
@@ -3654,6 +3655,7 @@ pub achart_palette::SearchProvider::installed_at: achart_core::column::Timestamp
 pub achart_palette::SearchProvider::manifest: achart_abi::manifest::Manifest
 pub achart_palette::SearchProvider::name: alloc::string::String
 pub achart_palette::SearchProvider::plugin_id: alloc::string::String
+pub achart_palette::SearchProvider::refused: core::option::Option<alloc::string::String>
 pub achart_palette::SearchProvider::search_as_you_type: bool
 pub achart_palette::SearchProvider::status: achart_palette::rows::ProviderStatus
 impl core::clone::Clone for achart_palette::rows::SearchProvider

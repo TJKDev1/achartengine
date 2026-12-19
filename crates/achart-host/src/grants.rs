@@ -84,38 +84,52 @@ impl Grants {
     /// `files: pick` and `read-graph`, so no text reaches the instance except through the
     /// palette's requests.
     pub(crate) fn restrict_for_palette(&mut self) {
-        self.permissions.retain(|permission| match permission {
-            Permission::Net(_)
-            | Permission::Storage
-            | Permission::Secrets(_)
-            | Permission::Orders(_)
-            | Permission::Notify => true,
-            Permission::Bus { .. }
-            | Permission::Clipboard
-            | Permission::FilesPick
-            | Permission::ReadGraph
-            | Permission::UserHosts => false,
-        });
+        self.permissions.retain(palette_may_hold);
     }
 }
 
-/// A plugin instance's grants, as its services check its calls against them. A catalog's check
-/// also records each permission it refuses, for
-/// [`PluginCatalog::refused_permissions`](crate::PluginCatalog::refused_permissions) (ADR 0067).
+/// Whether a palette instance may hold `permission` when the user grants it (ADR 0075).
+fn palette_may_hold(permission: &Permission) -> bool {
+    match permission {
+        Permission::Net(_)
+        | Permission::Storage
+        | Permission::Secrets(_)
+        | Permission::Orders(_)
+        | Permission::Notify => true,
+        Permission::Bus { .. }
+        | Permission::Clipboard
+        | Permission::FilesPick
+        | Permission::ReadGraph
+        | Permission::UserHosts => false,
+    }
+}
+
+/// A plugin instance's grants, as its services check its calls against them. The check of a
+/// catalog or a palette instance also records each permission it refuses, for
+/// [`PluginCatalog::refused_permissions`](crate::PluginCatalog::refused_permissions) (ADR 0067)
+/// and [`PluginPalette::refused_permissions`](crate::PluginPalette::refused_permissions)
+/// (ADR 0075).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GrantCheck<'g> {
     pub(crate) grants: &'g Grants,
-    /// Where a catalog's check records the permissions it refuses. `None` for every other
-    /// instance.
+    /// Where a catalog's or a palette instance's check records the permissions it refuses.
+    /// `None` for every other instance.
     pub(crate) refusals: Option<&'g Inbox>,
+    /// Whether the instance is a palette instance, whose check records only the permissions a
+    /// grant would let it use.
+    pub(crate) palette: bool,
 }
 
 impl GrantCheck<'_> {
     /// Whether the plugin may do what `needed` describes, as [`Grants::allows`] says. A check
-    /// with `refusals` records `needed` there when the answer is no.
+    /// with `refusals` records `needed` there when the answer is no, unless no grant would let
+    /// a palette instance use it.
     pub(crate) fn allows(self, needed: &Permission) -> bool {
         let allowed = self.grants.allows(needed);
-        if !allowed && let Some(refusals) = self.refusals {
+        if !allowed
+            && let Some(refusals) = self.refusals
+            && (!self.palette || palette_may_hold(needed))
+        {
             refusals.record_refused_permission(needed);
         }
         allowed
@@ -128,6 +142,7 @@ impl<'g> From<&'g Grants> for GrantCheck<'g> {
         Self {
             grants,
             refusals: None,
+            palette: false,
         }
     }
 }

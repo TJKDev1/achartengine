@@ -103,9 +103,10 @@ pub use grants_file::{Approval, DamagedGrants, MAX_HOST_LEN, valid_host};
 pub use host::{
     AddToChart, AddToChartError, AddedToChart, CatalogFailed, CatalogRestart, ChartReset,
     CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST, FormWithoutNode, Host, LayerTarget,
-    MEMORY_BYTES, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaneChoice, PluginForm,
-    PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded, StackError, Subject,
-    TargetScope, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
+    MEMORY_BYTES, Narrower, NotRestarted, OpenEntry, OpenedEntry, PaletteProvider,
+    PaletteProviderFailed, PaneChoice, PluginForm, PluginLoaded, PreferencesUndoError, Regranted,
+    ReloadRefused, Reloaded, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
+    WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -117,9 +118,11 @@ pub use keymap::{
     default_shell_chord,
 };
 pub use palette::{
-    PALETTE_COMMANDS, PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext,
-    PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteSources, PlanError,
-    PlanRan, PlanSources, RunAppCommand, StepError, UNDO_COMMAND, palette_command,
+    ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_COMMANDS, PALETTE_PROVIDERS,
+    PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext, PaletteLayer,
+    PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteProviders, PaletteSources,
+    PlanError, PlanRan, PlanSources, ProvidersContext, ProvidersTick, RunAppCommand,
+    SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError, UNDO_COMMAND, palette_command,
     run_palette_command,
 };
 pub use palette_history::{

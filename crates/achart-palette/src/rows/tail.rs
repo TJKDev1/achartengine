@@ -45,7 +45,7 @@ pub(super) fn append_tail(
         body,
         aliases,
     };
-    let mut denied_trust: Vec<TrustNotice> = Vec::new();
+    let mut denied_trust: Vec<DeniedTrust> = Vec::new();
     if scope != Some(Scope::Ask) && !body.is_empty() {
         append_search_providers(&query, sources.search_providers, out, &mut denied_trust);
     }
@@ -59,7 +59,7 @@ fn append_search_providers(
     query: &TailQuery<'_>,
     providers: &[SearchProvider],
     out: &mut Vec<PaletteRow>,
-    denied_trust: &mut Vec<TrustNotice>,
+    denied_trust: &mut Vec<DeniedTrust>,
 ) {
     let mut ordered: Vec<&SearchProvider> = providers.iter().collect();
     ordered.sort_by(|a, b| {
@@ -76,7 +76,7 @@ fn append_one_provider(
     query: &TailQuery<'_>,
     provider: &SearchProvider,
     out: &mut Vec<PaletteRow>,
-    denied_trust: &mut Vec<TrustNotice>,
+    denied_trust: &mut Vec<DeniedTrust>,
 ) {
     let route = route_search_provider(
         &provider.manifest,
@@ -97,16 +97,22 @@ fn append_one_provider(
             problem: Problem::Denied,
             message,
         } => {
-            denied_trust.push(TrustNotice {
-                plugin_id: provider.plugin_id.clone(),
-                plugin_name: provider.name.clone(),
-                bundled: provider.bundled,
-                installed_at: provider.installed_at,
-                reason: if message.is_empty() {
-                    String::from("Permission denied")
-                } else {
-                    message.clone()
+            // Only a refusal the host recorded leads to its review; a plugin can claim `Denied`
+            // to send the user to the prompt.
+            let (reason, review) = match &provider.refused {
+                Some(refused) => (format!("Refused: {refused}"), true),
+                None if message.is_empty() => (String::from("Not allowed"), false),
+                None => (format!("Not allowed · {message}"), false),
+            };
+            denied_trust.push(DeniedTrust {
+                notice: TrustNotice {
+                    plugin_id: provider.plugin_id.clone(),
+                    plugin_name: provider.name.clone(),
+                    bundled: provider.bundled,
+                    installed_at: provider.installed_at,
+                    reason,
                 },
+                review,
             });
         }
         ProviderStatus::Problem {
@@ -320,23 +326,37 @@ fn append_ask_providers(body: &str, sources: &Sources<'_>, out: &mut Vec<Palette
     }
 }
 
+/// A provider's `Denied` answer as a trust row, and whether the row offers the host's review.
+struct DeniedTrust {
+    notice: TrustNotice,
+    review: bool,
+}
+
 fn append_trust_rows(
     host_notices: &[TrustNotice],
-    denied_notices: &[TrustNotice],
+    denied_notices: &[DeniedTrust],
     out: &mut Vec<PaletteRow>,
 ) {
-    let mut combined: Vec<&TrustNotice> = host_notices.iter().chain(denied_notices).collect();
-    combined.sort_by(|a, b| {
+    let mut combined: Vec<(&TrustNotice, bool)> = host_notices
+        .iter()
+        .map(|notice| (notice, true))
+        .chain(
+            denied_notices
+                .iter()
+                .map(|denied| (&denied.notice, denied.review)),
+        )
+        .collect();
+    combined.sort_by(|(a, _), (b, _)| {
         a.installed_at
             .cmp(&b.installed_at)
             .then_with(|| a.plugin_id.cmp(&b.plugin_id))
     });
     let mut seen = BTreeSet::new();
-    for notice in combined {
+    for (notice, review) in combined {
         if !seen.insert(notice.plugin_id.as_str()) {
             continue;
         }
-        let action = if notice.bundled {
+        let action = if notice.bundled || !review {
             PaletteAction::NoOp
         } else {
             PaletteAction::ReviewPlugin {
@@ -345,8 +365,10 @@ fn append_trust_rows(
         };
         let hint = if notice.bundled {
             format!("{} · bundled", notice.reason)
-        } else {
+        } else if review {
             format!("{} · Review permissions", notice.reason)
+        } else {
+            notice.reason.clone()
         };
         out.push(PaletteRow {
             id: RowId::trust(&notice.plugin_id),

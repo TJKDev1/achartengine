@@ -17,9 +17,10 @@
 //! runs a picked command row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
 //! and previews it while its form's values change; the app asks
 //! [`PaletteLayer::before_outside_edit`] before any edit that doesn't come from the palette.
-//! [`PaletteLayer::apply_plan`] runs an Ask plan as one undo group. Search providers and Ask
-//! (#501) reach the palette through [`PaletteLayer::palette_mut`], with [`PlanSources`] for the
-//! plan's checks.
+//! [`PaletteLayer::apply_plan`] runs an Ask plan as one undo group. [`PaletteProviders`] runs
+//! the search providers and Ask: it starts their instances as the box opens, sends them what
+//! ADR 0075 allows, and gives their answers to the palette, with [`PlanSources`] for an answer's
+//! plan checks.
 
 use achart_abi::palette::PanePlace;
 use achart_abi::palette::Scope;
@@ -44,11 +45,16 @@ use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
 mod plan;
 mod preview;
+mod providers;
 #[cfg(test)]
 mod tests;
 
 pub use plan::{PalettePlan, PlanError, PlanRan, PlanSources, RunAppCommand, StepError};
 pub use preview::{PaletteAdd, PaletteAddError, PaletteAdded};
+pub use providers::{
+    ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_PROVIDERS, PaletteProviders,
+    ProvidersContext, ProvidersTick, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS,
+};
 
 /// One of the app's commands that open the palette, and the scope it opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

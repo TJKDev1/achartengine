@@ -12,8 +12,8 @@ use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
-    Bus, Commands, Grants, Logs, NodeLink, Runtime, Services, Unreached, read_commands,
-    read_manifest, read_services, read_settings_schema,
+    Bus, Commands, Grants, Logs, ModuleDigest, NodeLink, Runtime, Services, Unreached,
+    read_commands, read_manifest, read_services, read_settings_schema,
 };
 use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
@@ -21,6 +21,7 @@ pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
+pub use palette::{PaletteProvider, PaletteProviderFailed};
 pub use reload::{ReloadRefused, Reloaded};
 pub use series::decode_settings;
 pub use shell::CommandRun;
@@ -88,8 +89,13 @@ pub struct Host {
     plugins: BTreeMap<String, Loaded>,
     /// The catalogs the app opened, by plugin id.
     catalogs: BTreeMap<String, catalog::OpenCatalog>,
-    /// Seeds each catalog's generator as it opens. Nothing replays a catalog, so the numbers
-    /// need not repeat, and taking them from here keeps the host from reading the clock.
+    /// The palette instances the app started, by plugin id (ADR 0075).
+    palettes: BTreeMap<String, palette::OpenPalette>,
+    /// Each palette instance's store, apart from its nodes' and its catalog's.
+    palette_storage: palette::PaletteStores,
+    /// Seeds each catalog's and palette instance's generator as it opens. Nothing replays
+    /// either, so the numbers need not repeat, and taking them from here keeps the host from
+    /// reading the clock.
     catalog_seeds: Rng,
     /// The link of each node that runs a plugin, which says when its calls have results.
     links: BTreeMap<NodeId, Linked>,
@@ -145,6 +151,8 @@ struct ReadPlugin {
     schema: Option<SettingsSchema>,
     services: Services,
     commands: Commands,
+    /// The digest of its module, which clears its palette store when the module changes.
+    digest: ModuleDigest,
 }
 
 impl ReadPlugin {
@@ -161,6 +169,7 @@ impl ReadPlugin {
             schema: read_settings_schema(wasm)?,
             services: read_services(wasm)?,
             commands: read_commands(wasm)?,
+            digest: ModuleDigest::of(wasm),
             manifest,
             role,
         })
@@ -178,6 +187,8 @@ struct Loaded {
     services: Services,
     commands: Commands,
     approved: Vec<Permission>,
+    /// The digest of its module, which clears its palette store when the module changes.
+    digest: ModuleDigest,
 }
 
 impl Host {
@@ -229,6 +240,8 @@ impl Host {
             ))),
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
+            palettes: BTreeMap::new(),
+            palette_storage: palette::palette_stores(),
             catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
@@ -331,6 +344,7 @@ impl Host {
             schema,
             services,
             commands,
+            digest,
         } = read;
         // What's unmet is the app's to ask about, once it has loaded every plugin.
         let _unmet = self.bus.install_services(&manifest.id, services.clone());
@@ -346,6 +360,7 @@ impl Host {
                 services,
                 commands,
                 approved,
+                digest,
             },
         );
         id
@@ -544,6 +559,8 @@ impl Host {
             network: Rc::clone(&self.network),
             plugins: BTreeMap::new(),
             catalogs: BTreeMap::new(),
+            palettes: BTreeMap::new(),
+            palette_storage: Rc::clone(&self.palette_storage),
             catalog_seeds: Rng::new(0),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
@@ -613,6 +630,7 @@ impl std::fmt::Debug for Host {
             .field("plugins", &self.plugins.keys().collect::<Vec<_>>())
             .field("nodes_with_links", &self.links.keys().collect::<Vec<_>>())
             .field("catalogs", &self.catalogs.keys().collect::<Vec<_>>())
+            .field("palettes", &self.palettes.keys().collect::<Vec<_>>())
             .field(
                 "series_kinds",
                 &self.series_kinds.keys().collect::<Vec<_>>(),
@@ -626,6 +644,7 @@ mod catalog;
 mod dev_channel;
 pub(crate) mod factory;
 pub(crate) mod loading;
+mod palette;
 mod panel;
 mod reload;
 mod series;

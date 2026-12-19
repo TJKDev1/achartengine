@@ -80,6 +80,7 @@ fn search_provider(
         commands: Vec::new(),
         search_as_you_type: false,
         status,
+        refused: None,
     }
 }
 
@@ -140,6 +141,7 @@ fn sample_tail_providers() -> Vec<SearchProvider> {
         },
     );
     denied.search_as_you_type = true;
+    denied.refused = Some(String::from("Connect to these servers"));
     let failed = search_provider(
         "net.failed",
         "Flaky",
@@ -388,6 +390,61 @@ fn fixed_tail_orders_providers_ask_and_trust_and_checks_actions() {
             },
         ),
         "bundled trust row is NoOp and non-bundled trust row opens review"
+    );
+}
+
+#[test]
+fn a_denied_answer_offers_review_only_after_the_host_refused_a_call() {
+    let mut claimed = search_provider(
+        "net.denied",
+        "DeniedNet",
+        vec![Permission::Net(vec![String::from("x.com")])],
+        30,
+        ProviderStatus::Problem {
+            problem: Problem::Denied,
+            message: String::from("Network off"),
+        },
+    );
+    let trust_row = |provider: &SearchProvider| {
+        let providers = [provider.clone()];
+        let sources = Sources {
+            search_providers: &providers,
+            ..Sources::default()
+        };
+        let history = History::new();
+        build_rows(None, "btc", &qctx(&sources, &history, 100))
+            .rows
+            .into_iter()
+            .find(|row| row.kind == RowKind::Trust)
+            .map(|row| (row.hint, row.action))
+    };
+    assert_eq!(
+        trust_row(&claimed),
+        Some((
+            String::from("Not allowed · Network off"),
+            PaletteAction::NoOp
+        )),
+        "a Denied the host didn't cause is a trust row without review"
+    );
+    claimed.refused = Some(String::from("Connect to these servers"));
+    assert_eq!(
+        trust_row(&claimed),
+        Some((
+            String::from("Refused: Connect to these servers · Review permissions"),
+            PaletteAction::ReviewPlugin {
+                plugin: String::from("net.denied"),
+            },
+        )),
+        "a refusal the host recorded opens the review, and names what was refused"
+    );
+    if let ProviderStatus::Problem { message, .. } = &mut claimed.status {
+        message.clear();
+    }
+    claimed.refused = None;
+    assert_eq!(
+        trust_row(&claimed).map(|(hint, _)| hint),
+        Some(String::from("Not allowed")),
+        "an empty message leaves the reason alone"
     );
 }
 
