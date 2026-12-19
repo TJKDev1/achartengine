@@ -344,10 +344,9 @@ fn ime_preedit_holds_escape_and_commit_updates_query() {
     assert_eq!(palette.rows().len(), 1, "IME commit filters rows");
 }
 
-#[test]
-fn pointer_click_guard_turn_off_banner_and_row_activation() {
-    let app_cmds = vec![app_cmd("view.reset", "Reset View")];
-    let providers = vec![SearchProvider {
+/// A provider with network whose "search as you type" is on.
+fn web_lookup() -> SearchProvider {
+    SearchProvider {
         plugin_id: String::from("net.search"),
         name: String::from("WebLookup"),
         manifest: manifest_with("net.search", vec![Permission::UserHosts]),
@@ -356,7 +355,14 @@ fn pointer_click_guard_turn_off_banner_and_row_activation() {
         commands: vec![],
         search_as_you_type: true,
         status: ProviderStatus::Idle,
-    }];
+        refused: None,
+    }
+}
+
+#[test]
+fn pointer_click_guard_turn_off_banner_and_row_activation() {
+    let app_cmds = vec![app_cmd("view.reset", "Reset View")];
+    let providers = vec![web_lookup()];
     let sources = Sources {
         app_commands: &app_cmds,
         search_providers: &providers,
@@ -1973,6 +1979,7 @@ fn focus_test_providers() -> Vec<SearchProvider> {
         commands: vec![],
         search_as_you_type: sayt,
         status,
+        refused: None,
     };
     vec![
         mk("net.sayt", "LiveWeb", 10, true, ProviderStatus::Idle),

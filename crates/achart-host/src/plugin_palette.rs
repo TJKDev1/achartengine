@@ -1,8 +1,10 @@
 //! Runs a palette provider outside the graph (ADR 0075).
 
+use achart_abi::manifest::Permission;
 use achart_abi::{Response, encode_init_palette, encode_update};
 use achart_core::{Context, Licence, NodeError, Rng, Timestamp};
 use alloc::format;
+use alloc::vec::Vec;
 
 use crate::node::{exchange, node_error};
 use crate::{NodeLink, Plugin};
@@ -137,6 +139,18 @@ impl<P: Plugin> PluginPalette<P> {
             self.failed = Some(error.clone());
         }
         outcome
+    }
+
+    /// The permissions whose absence made the host refuse a call of the palette instance since
+    /// the app's latest request reached it, each once, in the order of first refusal, as
+    /// [`PluginCatalog::refused_permissions`](crate::PluginCatalog::refused_permissions) gives
+    /// them for a catalog.
+    ///
+    /// A `Denied` answer is only the plugin's claim, so the app offers to review the plugin's
+    /// grants only when this list isn't empty (ADR 0075).
+    #[must_use]
+    pub fn refused_permissions(&self) -> Vec<Permission> {
+        self.link.inbox().refused_permissions()
     }
 
     /// The link of the palette instance's services.

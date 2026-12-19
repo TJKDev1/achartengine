@@ -300,12 +300,37 @@ fn for_palette_drops_bus_clipboard_files_and_read_graph_and_keeps_the_rest() {
 }
 
 #[test]
+fn a_palette_instances_check_records_only_what_a_grant_would_allow() {
+    let mut grants = Grants::new(
+        &manifest(vec![Permission::Clipboard]),
+        &[Permission::Clipboard],
+    );
+    grants.restrict_for_palette();
+    let inbox = Inbox::default();
+    let check = GrantCheck {
+        grants: &grants,
+        refusals: Some(&inbox),
+        palette: true,
+    };
+    assert!(!check.allows(&Permission::Clipboard));
+    assert!(!check.allows(&Permission::ReadGraph));
+    assert_eq!(
+        inbox.refused_permissions(),
+        [],
+        "no grant lets a palette instance read the clipboard or the graph"
+    );
+    assert!(!check.allows(&net(&["a.example"])));
+    assert_eq!(inbox.refused_permissions(), [net(&["a.example"])]);
+}
+
+#[test]
 fn a_catalogs_check_records_each_refused_permission_once_and_stops_at_sixteen() {
     let grants = Grants::new(&manifest(vec![net(&["a.example"])]), &[net(&["a.example"])]);
     let inbox = Inbox::default();
     let check = GrantCheck {
         grants: &grants,
         refusals: Some(&inbox),
+        palette: false,
     };
     assert!(check.allows(&net(&["a.example"])));
     assert_eq!(

@@ -24,6 +24,9 @@ pub struct Regranted {
     pub removed: Vec<NotRestarted>,
     /// What happened to the plugin's catalog.
     pub catalog: CatalogRestart,
+    /// What happened to the plugin's palette instance, which the variants of
+    /// [`CatalogRestart`] say as for its catalog.
+    pub palette: CatalogRestart,
 }
 
 /// A node of the plugin that [`Host::set_approval`] or a reload couldn't build again, and
@@ -56,14 +59,14 @@ impl Host {
     /// that widens the grants is one the user has just allowed.
     ///
     /// If the grants change, the host builds the plugin's nodes again from their descriptions
-    /// and restarts its open catalog with the settings it opened with
-    /// ([`restart_catalog`](Self::restart_catalog)). Each instance holds the grants it started
-    /// with, so a narrowed grant holds from the plugin's next host call, and the old instances
-    /// go with their connections and event streams. A response to a request an old instance
-    /// sent arrives after it is gone and reaches no instance: the call it answers fails, and
-    /// so do the service requests the old instance held, once the last of its network
-    /// requests has finished. The restarts are one undo step,
-    /// labelled `Restart` and the plugin's name: an undo builds the nodes again with the grants
+    /// and restarts its open catalog and its running palette instance with the settings they
+    /// started with ([`restart_catalog`](Self::restart_catalog)). Each instance holds the
+    /// grants it started with, so a narrowed grant holds from the plugin's next host call, and
+    /// the old instances go with their connections and event streams. A response to a request
+    /// an old instance sent arrives after it is gone and reaches no instance: the call it
+    /// answers fails, and so do the service requests the old instance held, once the last of
+    /// its network requests has finished. The restarts are one undo step, labelled `Restart`
+    /// and the plugin's name: an undo builds the nodes again with the grants
     /// they have then, since the grants aren't in the history. During a
     /// [repair](achart_core::Graph::begin_repair) the restarts leave no undo step, as every
     /// edit of a repair. If the grants don't change, nothing starts again.
@@ -91,7 +94,7 @@ impl Host {
     }
 
     /// Builds the nodes of `plugin` again in one undo step labelled `label`, removing those
-    /// that fail, and restarts its open catalog, as [`set_approval`](Self::set_approval) does
+    /// that fail, and restarts its open catalog and running palette instance, as [`set_approval`](Self::set_approval) does
     /// when the grants change and a reload does with the new module.
     pub(super) fn restart_plugin(&mut self, plugin: &str, label: String) -> Regranted {
         let (restarted, removed) = self.restart_nodes_of(plugin, label);
@@ -100,10 +103,16 @@ impl Host {
             Ok(false) => CatalogRestart::NotOpen,
             Err(error) => CatalogRestart::Failed(node_error(error)),
         };
+        let palette = match self.restart_palette(plugin) {
+            Ok(true) => CatalogRestart::Restarted,
+            Ok(false) => CatalogRestart::NotOpen,
+            Err(error) => CatalogRestart::Failed(node_error(error)),
+        };
         Regranted {
             restarted,
             removed,
             catalog,
+            palette,
         }
     }
 

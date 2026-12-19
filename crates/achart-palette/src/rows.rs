@@ -485,6 +485,10 @@ pub struct SearchProvider {
     pub search_as_you_type: bool,
     /// Current answer or problem for the active query.
     pub status: ProviderStatus,
+    /// What the host refused the provider since its latest request, in words, such as
+    /// "Connect to these servers", or `None` if it refused nothing. A `Denied` answer is only
+    /// the plugin's claim, so its trust row offers the host's review only when this is set.
+    pub refused: Option<String>,
 }
 
 /// State of one installed `palette.ask` provider.

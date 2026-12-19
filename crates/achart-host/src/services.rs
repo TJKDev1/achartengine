@@ -949,7 +949,8 @@ impl HostServices {
     fn grant_check(&self) -> GrantCheck<'_> {
         GrantCheck {
             grants: &self.grants,
-            refusals: self.link.is_catalog().then(|| self.link.inbox()),
+            refusals: (self.link.is_catalog() || self.link.is_palette()).then(|| self.link.inbox()),
+            palette: self.link.is_palette(),
         }
     }
 
