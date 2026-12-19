@@ -3,7 +3,7 @@
 use achart_abi::panel::{Cursor, Event, Handled, ThemeValues};
 use achart_abi::shell::{
     Installed, InstalledCommand, Item, KeyboardTarget, MAX_SHELL_STATE_BYTES, PanelPlugin,
-    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowView,
+    ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed, WindowView, ZoneLabel,
 };
 use achart_core::WindowId;
 use achart_draw::Rect;
@@ -168,6 +168,7 @@ fn window_view(width: f32) -> ShellRequest {
         charts: Vec::new(),
         panels: Vec::new(),
         keyboard: KeyboardTarget::Shell,
+        zone: ZoneLabel::utc(),
     })
 }
 

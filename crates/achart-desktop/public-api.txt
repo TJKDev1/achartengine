@@ -4473,6 +4473,28 @@ impl core::marker::Unpin for achart_desktop::ThemeStack
 impl core::marker::UnsafeUnpin for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ThemeStack
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ThemeStack
+pub struct achart_desktop::TimeZone
+pub achart_desktop::TimeZone::name: alloc::string::String
+pub achart_desktop::TimeZone::offsets: achart_view::zone::ZoneOffsets
+impl achart_desktop::TimeZone
+pub fn achart_desktop::TimeZone::utc() -> Self
+impl core::clone::Clone for achart_desktop::TimeZone
+pub fn achart_desktop::TimeZone::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::TimeZone
+impl core::cmp::PartialEq for achart_desktop::TimeZone
+pub fn achart_desktop::TimeZone::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::TimeZone
+pub fn achart_desktop::TimeZone::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::TimeZone
+impl core::marker::Forget for achart_desktop::TimeZone
+impl core::marker::Freeze for achart_desktop::TimeZone
+impl core::marker::Move for achart_desktop::TimeZone
+impl core::marker::Send for achart_desktop::TimeZone
+impl core::marker::Sync for achart_desktop::TimeZone
+impl core::marker::Unpin for achart_desktop::TimeZone
+impl core::marker::UnsafeUnpin for achart_desktop::TimeZone
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::TimeZone
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::TimeZone
 pub struct achart_desktop::ToolName(_)
 impl achart_desktop::ToolName
 pub fn achart_desktop::ToolName::as_str(&self) -> &str
@@ -4695,6 +4717,9 @@ impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::shells_menu_open(&self, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::title_bar_shells_rect(&self, achart_desktop::WindowKey) -> core::option::Option<achart_draw::Rect>
+impl achart_desktop::Windows
+pub fn achart_desktop::Windows::set_time_zone(&mut self, achart_desktop::TimeZone)
+pub fn achart_desktop::Windows::time_zone(&self) -> &achart_desktop::TimeZone
 impl core::fmt::Debug for achart_desktop::Windows
 pub fn achart_desktop::Windows::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Windows

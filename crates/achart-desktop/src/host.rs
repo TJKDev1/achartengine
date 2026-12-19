@@ -117,6 +117,8 @@ pub struct Host {
     tool_plugins: BTreeMap<String, Manifest>,
     /// The tool plugin the app made active, if any, which Installed names (ADR 0064).
     active_tool: Option<String>,
+    /// The time of the latest step, or `None` before the first.
+    stepped_at: Option<Timestamp>,
     /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
     /// when panels' measure calls fail.
     measurer: Option<Rc<TextMeasurer>>,
@@ -267,6 +269,7 @@ impl Host {
             series: SeriesInstances::new(),
             tool_plugins: BTreeMap::new(),
             active_tool: None,
+            stepped_at: None,
             // The font is built into the renderer, so it doesn't fail to load in practice.
             measurer: TextMeasurer::new().ok().map(Rc::new),
             view_watch: None,
@@ -457,10 +460,16 @@ impl Host {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
+        self.stepped_at = Some(now);
         self.record_dev_usage(now);
         self.deliver();
         self.refresh_installed_states();
         stepped.map_err(DesktopError::Step)
+    }
+
+    /// The time of the latest [`step`](Self::step), or `None` before the first.
+    pub(crate) fn stepped_at(&self) -> Option<Timestamp> {
+        self.stepped_at
     }
 
     /// Delivers what is queued on the bus, such as what an input published, as
@@ -620,6 +629,7 @@ impl Host {
             series: SeriesInstances::new(),
             tool_plugins: BTreeMap::new(),
             active_tool: None,
+            stepped_at: None,
             measurer: None,
             view_watch: None,
             file_dialogs: FileDialogs::default(),

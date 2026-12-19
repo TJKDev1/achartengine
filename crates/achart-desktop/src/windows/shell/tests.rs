@@ -124,6 +124,17 @@ impl App {
             .unwrap()
     }
 
+    /// The View the shell would get of the window `key`.
+    fn view(&mut self, key: WindowKey) -> achart_abi::shell::WindowView {
+        let window = self.windows.window(key).unwrap();
+        window_view(
+            window,
+            &mut self.host,
+            (key, SIZE),
+            self.windows.time_zone(),
+        )
+    }
+
     fn draw(&mut self, key: WindowKey) -> Vec<Command> {
         self.windows
             .draw_window(&mut self.host, key, SIZE, &self.theme)
@@ -611,10 +622,10 @@ fn keys_and_text_go_to_the_shell_while_it_has_the_keyboard() {
         None,
         "the shell kept the keys"
     );
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.keyboard, KeyboardTarget::Shell);
     let _pressed = app.input(key, &press(400.0, 200.0));
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(
         view.keyboard,
         KeyboardTarget::Chart(chart),
@@ -738,7 +749,7 @@ fn the_keyboard_target_is_checked_and_moves_between_panels_charts_and_the_shell(
     assert_eq!(app.windows.window(key).unwrap().panel_focus(), None);
     assert!(target(&mut app, KeyboardTarget::Chart(right)));
     assert_eq!(app.focus(key), Some(right));
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.keyboard, KeyboardTarget::Chart(right));
     assert!(!target(&mut app, KeyboardTarget::Chart(right)));
     assert!(target(&mut app, KeyboardTarget::Chart(left)));
@@ -814,7 +825,7 @@ fn the_title_bar_moves_the_window_where_the_shell_claims_no_region() {
         "only the primary button"
     );
     assert!(!app.windows.take_title_bar_press(WindowKey(99)));
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!((view.content, view.title_bar), (content, Some(title_bar)));
 }
 
@@ -944,7 +955,7 @@ fn a_view_lists_the_windows_frame_charts_panels_and_keyboard() {
     let (key, left, right) = app.two_charts();
     let node = app.panel(key);
     app.draw(key);
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.window, WindowId(key.0));
     assert_eq!((view.width, view.height), (800.0, 400.0));
     assert_eq!(view.content, rect(0.0, 0.0, 800.0, 400.0));
@@ -967,13 +978,13 @@ fn a_view_lists_the_windows_frame_charts_panels_and_keyboard() {
     app.windows
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
         .unwrap();
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.keyboard, KeyboardTarget::Shell);
     let number = u64::try_from(node.index()).unwrap();
     app.windows
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Panel(number))
         .unwrap();
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.keyboard, KeyboardTarget::Panel(number));
 }
 
@@ -996,7 +1007,7 @@ fn a_window_of_panels_alone_gives_the_shell_its_keyboard() {
         3,
         "the bar, the empty charts' area and the panel: {commands:#?}"
     );
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert!(view.charts.is_empty());
     assert_eq!(view.keyboard, KeyboardTarget::Shell);
     let escape = key_press(Key::Named(NamedKey::Escape));
@@ -1046,7 +1057,7 @@ fn a_shell_that_fails_leaves_each_window_to_its_placement() {
     assert!(labels.contains(&"Restart".to_owned()), "{labels:?}");
     assert!(labels.contains(&"Reset layout".to_owned()), "{labels:?}");
     assert_eq!(app.windows.text_area(&app.host, key), None);
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_ne!(
         view.keyboard,
         KeyboardTarget::Shell,
@@ -1409,7 +1420,7 @@ fn a_new_shell_replaces_the_items_and_input_of_the_one_before() {
         !app.windows.take_title_bar_press(key),
         "the old shell's title-bar press ended with it"
     );
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(
         view.title_bar,
         Some(title_bar),
@@ -1482,7 +1493,7 @@ fn a_shell_that_fails_in_one_window_fails_in_every_window() {
         Some(right),
         "the charts below the host bar take the press after the shell failed"
     );
-    let view = window_view(app.windows.window(key).unwrap(), &mut app.host, key, SIZE);
+    let view = app.view(key);
     assert_eq!(view.keyboard, KeyboardTarget::Chart(right));
     assert_eq!(app.windows.context_press(key), None);
     assert!(

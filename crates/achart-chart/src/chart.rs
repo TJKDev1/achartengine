@@ -13,8 +13,9 @@ use achart_series::rows::time_key;
 use achart_series::{Bound, Drawn, LegendValue};
 use achart_view::{
     Area, AxisId, AxisScale, AxisSide, Chart, Crosshair, Frame, Hit, HitShape, LinearScale, Locale,
-    LogScale, NumberFormat, Pane, PaneId, ScaleError, SeriesFit, Session, SessionError, Sessions,
-    Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange, YScale, ZoneOffsets, hit_test,
+    LogScale, NumberFormat, Pane, PaneId, Readout, ScaleError, SeriesFit, Session, SessionError,
+    Sessions, Snap, Span, Target, Tick, Viewport, XScale, YAxis, YRange, YScale, ZoneOffsets,
+    hit_test,
 };
 use alloc::string::String;
 use alloc::vec;
@@ -1291,11 +1292,15 @@ impl ChartView {
         }))
     }
 
-    /// The number a shell's corner readout shows for `chart`, the graph's chart's id with its
-    /// state in the layout, drawn in `area` (ADR 0064): the first value the legend of the first
-    /// series of its first pane shows, at the crosshair or at the last row, written as the
-    /// legend writes it, with at least the decimals its axis showed on the last draw. `None` if
-    /// no series of that pane has a legend.
+    /// What a shell's corner readout shows for `chart`: the first series' value and its change
+    /// since the row before.
+    ///
+    /// The value is the first one the legend of the first series of the first pane shows, at
+    /// the crosshair or at the last row, written as the legend writes it, with the column's
+    /// decimals (ADR 0076) and at least the decimals its axis showed on the last draw; the
+    /// change's amount takes the same format. `chart` is the graph's chart's id with its state
+    /// in the layout, drawn in `area` (ADR 0064). `None` if no series of the first pane has a
+    /// legend.
     ///
     /// # Errors
     ///
@@ -1305,7 +1310,7 @@ impl ChartView {
         (graph, series): (&Graph, &SeriesInstances),
         (id, chart): (ChartId, &Chart),
         area: Area,
-    ) -> Result<Option<String>, ChartError> {
+    ) -> Result<Option<Readout>, ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
         let Some(pane) = panes.first() else {
@@ -1325,8 +1330,50 @@ impl ChartView {
             return Ok(None);
         };
         let min_decimals = self.axis_decimals(pane.id, on);
-        let text = self.legend_value_text(graph, placed, &value, (crosshair, min_decimals));
-        Ok(Some(text))
+        let readout = placed
+            .inputs
+            .get(value.input)
+            .and_then(|&port| graph.output(port))
+            .map_or_else(
+                || Readout::new(&self.locale, (None, None), &NumberFormat::default()),
+                |dataset| self.readout_of(dataset, &value.column, (crosshair, min_decimals)),
+            );
+        Ok(Some(readout))
+    }
+
+    /// `column` of `dataset` at the crosshair's row, or at the last row without a crosshair,
+    /// with its change since the row before, written as [`value_text`](Self::value_text)
+    /// writes the value.
+    fn readout_of(
+        &self,
+        dataset: &Dataset,
+        column: &str,
+        (crosshair, min_decimals): (Option<Crosshair>, u8),
+    ) -> Readout {
+        let times = time_key(dataset).unwrap_or_default();
+        // The crosshair's row in this dataset, as `Crosshair::values_as_of` finds it.
+        let row = match crosshair {
+            Some(crosshair) => crosshair
+                .row_time
+                .and_then(|time| times.partition_point(|&key| key <= time).checked_sub(1)),
+            None => times.len().checked_sub(1),
+        };
+        let value_at = |row: Option<usize>| {
+            // `values` reads only the row; the line's time doesn't matter here.
+            let at = Crosshair {
+                time: Timestamp(0),
+                row,
+                row_time: row.and_then(|row| times.get(row)).copied(),
+            };
+            at.values(dataset, &[column]).first().copied().flatten()
+        };
+        // The last row keyed before this one's time, so a second row of the same time, as a
+        // revised bar can leave, doesn't count as the row before.
+        let previous = row
+            .and_then(|row| times.get(row))
+            .and_then(|&time| times.partition_point(|&key| key < time).checked_sub(1));
+        let format = value_format(dataset, column, min_decimals);
+        Readout::new(&self.locale, (value_at(row), value_at(previous)), &format)
     }
 
     /// Follows the crosshair of a linked chart at `time`, or stops following with `None`, and
@@ -1587,13 +1634,7 @@ impl ChartView {
             Some(crosshair) => crosshair.values_as_of(dataset, &columns),
             None => last_row(dataset).values(dataset, &columns),
         };
-        let format = dataset
-            .column(column)
-            .map_or_else(NumberFormat::default, |found| NumberFormat::of(&found.meta));
-        let format = NumberFormat {
-            min_decimals,
-            ..format
-        };
+        let format = value_format(dataset, column, min_decimals);
         self.locale
             .number(values.first().copied().flatten(), &format)
     }
@@ -2073,6 +2114,18 @@ fn scale_of(scales: &[(AxisId, YScale)], axis: AxisId) -> Option<YScale> {
 fn main_times<'g>(graph: &'g Graph, series: &Series) -> Option<&'g [Timestamp]> {
     let dataset = graph.output(*series.inputs.first()?)?;
     time_key(dataset).ok()
+}
+
+/// How a legend writes `column` of `dataset`: as its metadata says, with at least
+/// `min_decimals` decimals.
+fn value_format(dataset: &Dataset, column: &str, min_decimals: u8) -> NumberFormat {
+    let format = dataset
+        .column(column)
+        .map_or_else(NumberFormat::default, |found| NumberFormat::of(&found.meta));
+    NumberFormat {
+        min_decimals,
+        ..format
+    }
 }
 
 /// A crosshair on the last row of `dataset`, for a legend without a pointer.

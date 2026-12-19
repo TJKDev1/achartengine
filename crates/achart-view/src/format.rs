@@ -180,6 +180,26 @@ impl Locale {
         time::write(self, days, time_of_day, parts)
     }
 
+    /// A UTC offset of `offset_seconds` as a status bar names a time zone by it: `UTC+02:00`,
+    /// `UTC+05:45`, with the locale's [`minus_sign`](Self::minus_sign) west of UTC, and `UTC`
+    /// alone for an offset of 0.
+    ///
+    /// ```
+    /// use achart_view::Locale;
+    ///
+    /// let locale = Locale::default();
+    /// assert_eq!(locale.utc_offset(7200), "UTC+02:00");
+    /// assert_eq!(locale.utc_offset(-16_200), "UTC-04:30");
+    /// assert_eq!(locale.utc_offset(0), "UTC");
+    /// ```
+    #[must_use]
+    pub fn utc_offset(&self, offset_seconds: i32) -> String {
+        match offset_seconds {
+            0 => String::from("UTC"),
+            _ => alloc::format!("UTC{}", time::offset_text(self, offset_seconds)),
+        }
+    }
+
     /// Like [`time`](Self::time), plus the UTC offset when `zone` shows this time of day twice.
     ///
     /// The offset tells apart two instants that the crosshair and tooltips would otherwise
