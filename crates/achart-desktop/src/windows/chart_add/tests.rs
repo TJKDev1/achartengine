@@ -598,3 +598,46 @@ fn an_error_that_wraps_another_says_what_it_says() {
         ),
     ]);
 }
+
+#[test]
+fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
+    let mut app = App::new("chart-add-reads-on-lower-pane");
+    let oscillator = app.add_sma(&period(14), PaneChoice::New).unwrap();
+    let source_line = app.host.graph().series_in_order().next().unwrap().0;
+    app.host.graph_mut().remove_series(source_line).unwrap();
+    // Another chart shows the same source first in the graph's order, on its own top pane.
+    let other = NewChart {
+        view: ChartView::new(),
+        chart: Chart {
+            viewport: None,
+            panes: PaneLayout::default(),
+            link: None,
+        },
+        symbol: String::new(),
+        timeframe: String::new(),
+    };
+    let (_, other) = app.windows.open(&mut app.host, other).unwrap();
+    let graph = app.host.graph_mut();
+    graph
+        .add_series(testing::line(app.source, "close", other))
+        .unwrap();
+    // This chart shows the source on the oscillator's pane, below the top one.
+    let lower = achart_core::Series {
+        placements: vec![oscillator.placement],
+        ..testing::line(app.source, "close", app.chart)
+    };
+    graph.add_series(lower).unwrap();
+    let overlay = app.add_sma(&period(3), PaneChoice::Price).unwrap();
+    assert_eq!(
+        app.host.graph().connections(overlay.node),
+        [Connection::forward(
+            app.source.output(0),
+            overlay.node.input(0)
+        )],
+        "the overlay reads the source"
+    );
+    assert_eq!(
+        overlay.placement, oscillator.placement,
+        "the pane where this chart shows the source, not the top pane or the other chart's"
+    );
+}
