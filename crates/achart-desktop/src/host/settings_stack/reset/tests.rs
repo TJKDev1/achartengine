@@ -181,9 +181,15 @@ fn a_reset_removes_the_values_that_apply_to_the_chart_and_keeps_the_rest() {
     let window = target(TargetScope::Window(WindowId(1)), Variant::All);
     set_period(host, &window, 50);
     let mut preferences = Preferences::open(&charts.path).unwrap();
+    let preview = host.chart_reset(charts.reset).unwrap();
+    assert!(
+        !preview.is_empty(),
+        "a chart with values has something to reset"
+    );
 
     let reset = host.reset_chart(&mut preferences, charts.reset).unwrap();
 
+    assert_eq!(reset, preview, "the reset removes what the preview lists");
     assert_eq!(
         reset.layers,
         sorted(rules.removed.clone()),
@@ -261,17 +267,22 @@ fn a_reset_removes_values_a_description_gives_and_resets_the_charts_series() {
     // The layer gone without a replace, as in a workspace saved before version 6: the node's
     // description holds 30 and no layer gives it.
     drop(host.graph_mut().remove_layer(&chart_layer.key()));
-    let series = host
-        .add_resolved_series(Series {
+    let mut add_series = |owner: ChartId| {
+        host.add_resolved_series(Series {
             kind: SMA.into(),
             settings: Vec::new(),
             inputs: Vec::new(),
-            owner: Some(Owner::Chart(charts.reset)),
+            owner: Some(Owner::Chart(owner)),
             placements: Vec::new(),
         })
-        .unwrap();
+        .unwrap()
+    };
+    let series = add_series(charts.reset);
+    let other_series = add_series(charts.same_symbol);
     let series_layer = target(TargetScope::Series(series), Variant::All);
+    let other_series_layer = target(TargetScope::Series(other_series), Variant::All);
     set_period(host, &series_layer, 40);
+    set_period(host, &other_series_layer, 45);
     let mut preferences = Preferences::open(&charts.path).unwrap();
 
     let reset = host.reset_chart(&mut preferences, charts.reset).unwrap();
@@ -282,6 +293,11 @@ fn a_reset_removes_values_a_description_gives_and_resets_the_charts_series() {
     let default = default_period(host);
     assert_eq!(period_of(host, charts.node), default);
     assert_eq!(series_period(host, series), default);
+    assert!(
+        host.graph().layer(&other_series_layer.key()).is_some(),
+        "a series on another chart keeps its own layer"
+    );
+    assert_eq!(series_period(host, other_series), Setting::Int(45));
 }
 
 #[test]
