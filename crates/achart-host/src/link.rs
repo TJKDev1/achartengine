@@ -14,7 +14,7 @@ use core::mem;
 
 use crate::recording::{RecordConfig, RecordError, RecorderSlot, Recording};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, MAX_UNREAD_SOCKET_EVENTS, StreamEnded};
-use crate::{MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
+use crate::{InvokedBy, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, Meter};
 
 /// The connection between a plugin's [`HostServices`](crate::HostServices) and its
 /// [`PluginNode`](crate::PluginNode). Get it with
@@ -123,18 +123,22 @@ pub(crate) enum ShellMessage {
         acts: bool,
     },
     /// One of the shell's own commands.
-    Command,
+    Command {
+        /// Who started it. The shell's own calls are denied during a command a developer tool
+        /// started.
+        by: InvokedBy,
+    },
     /// A request for its state.
     Save,
 }
 
 impl ShellMessage {
     /// Whether the shell may make its calls while it answers the message: during an Input that
-    /// acts, or a Command.
+    /// acts, or a Command that a developer tool didn't start.
     pub(crate) const fn acts(self) -> bool {
         match self {
             Self::Input { acts } => acts,
-            Self::Command => true,
+            Self::Command { by } => by.lets_shell_act(),
             Self::Theme | Self::Start | Self::Installed | Self::View | Self::Save => false,
         }
     }

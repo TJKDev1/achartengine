@@ -19,6 +19,32 @@ pub struct PluginCommands {
     pub commands: Commands,
 }
 
+/// Who started an invocation of a command (ADR 0052, ADR 0074). The host keeps it while the
+/// command runs, and plugins never see it.
+///
+/// While the shell runs one of its commands that a developer tool started, every shell host
+/// call is Denied, so a developer tool can't open windows, set a chart's symbol or install a
+/// plugin through a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvokedBy {
+    /// The user, with a keybinding, a menu entry, the palette or a shell's Run command.
+    User,
+    /// The app, on its own.
+    App,
+    /// A developer tool on the developer control channel (ADR 0074).
+    DeveloperTool,
+}
+
+impl InvokedBy {
+    /// Whether the shell may make its host calls while it runs a command started this way.
+    pub(crate) const fn lets_shell_act(self) -> bool {
+        match self {
+            Self::User | Self::App => true,
+            Self::DeveloperTool => false,
+        }
+    }
+}
+
 /// Why the bus refused to queue an invocation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum InvokeError {

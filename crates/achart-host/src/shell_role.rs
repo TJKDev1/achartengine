@@ -18,7 +18,7 @@ use core::fmt;
 
 use crate::link::ShellMessage;
 use crate::node::call_export;
-use crate::{NodeLink, Plugin, PluginError};
+use crate::{InvokedBy, NodeLink, Plugin, PluginError};
 
 /// What carries out the shell's calls for the app: opening and closing windows and panels,
 /// changing charts, running commands and opening the host's screens (ADR 0064).
@@ -298,15 +298,16 @@ impl<P: Plugin> PluginShell<P> {
         Ok(handled)
     }
 
-    /// Runs one of the shell's own commands.
+    /// Runs one of the shell's own commands, which `by` started. While the shell runs one a
+    /// developer tool started, its own calls are refused as Denied (ADR 0074).
     ///
     /// # Errors
     ///
     /// [`ShellCallError::Plugin`] if the shell answered with an error, which fails only this
     /// message, and [`ShellCallError::Failed`] if the shell has failed.
-    pub fn command(&mut self, command: ShellCommand) -> Result<(), ShellCallError> {
+    pub fn command(&mut self, command: ShellCommand, by: InvokedBy) -> Result<(), ShellCallError> {
         let answer = self.ask(
-            ShellMessage::Command,
+            ShellMessage::Command { by },
             &ShellRequest::Command(command),
             false,
         )?;

@@ -6,7 +6,7 @@ use achart_abi::Settings;
 use achart_core::{ColumnValues, Dataset, NodeDescription, NodeId, Timestamp};
 use achart_draw::Color;
 use achart_host::settings_schema::SettingsSchema;
-use achart_host::{Invocation, LogLevel, Unreached};
+use achart_host::{Invocation, InvokedBy, LogLevel, Unreached};
 use achart_host::{read_manifest, read_settings_schema};
 use achart_host_wasmtime::testing::cached_runtime;
 use achart_host_wasmtime::{WasmtimeRuntime, build_plugin};
@@ -355,10 +355,15 @@ fn the_app_takes_the_commands_the_deliveries_took_to_no_node() {
     let unreached = Unreached {
         plugin: "test.marker".into(),
         invocation: refresh.clone(),
+        by: InvokedBy::App,
     };
-    host.bus().invoke("test.marker", &refresh).unwrap();
+    host.bus()
+        .invoke("test.marker", &refresh, InvokedBy::App)
+        .unwrap();
     host.step(Timestamp(0)).unwrap();
-    host.bus().invoke("test.marker", &refresh).unwrap();
+    host.bus()
+        .invoke("test.marker", &refresh, InvokedBy::App)
+        .unwrap();
     host.deliver();
     assert_eq!(
         host.take_unreached(),
