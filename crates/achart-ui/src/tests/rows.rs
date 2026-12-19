@@ -260,12 +260,12 @@ fn a_switch_at_a_rows_end_draws_as_a_checkbox_switch_and_reads_as_checked() {
         "{commands}"
     );
     let tree = switches().tree();
-    let checked: Vec<bool> = tree
+    let checked: Vec<(bool, &str)> = tree
         .children
         .iter()
         .flat_map(|list| list.children.iter())
         .filter(|node| node.role == Role::Row)
-        .map(|node| node.states.checked)
+        .map(|node| (node.states.checked, node.value.as_str()))
         .collect();
-    assert_eq!(checked, [true, false]);
+    assert_eq!(checked, [(true, "on"), (false, "off")]);
 }

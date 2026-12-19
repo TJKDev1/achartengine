@@ -1982,6 +1982,9 @@ fn workspaces_of_the_same_name_show_their_folders() {
     assert!(
         hints.contains(&(String::from("FX"), String::new())),
         "{hints:?}"
+    );
+}
+
 fn app_setting(name: &str, label: &str, kind: FieldKind, current: Setting) -> PaletteSetting {
     PaletteSetting {
         target: SettingTarget::App,

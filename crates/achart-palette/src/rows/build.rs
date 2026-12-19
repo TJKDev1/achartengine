@@ -390,6 +390,7 @@ fn append_all_sources_row(
         shortcut: None,
         toggled_on: None,
         quote: None,
+        value: None,
         sensitive: false,
         can_be_default: false,
         action: PaletteAction::SearchAllSources,
@@ -590,12 +591,17 @@ fn check_intent_setting(
             && match (&setting.target, node) {
                 (SettingTarget::App, None) => true,
                 (SettingTarget::Node { node: target, .. }, Some(node)) => *target == node,
-                (SettingTarget::App, Some(_)) | (SettingTarget::Node { .. }, None) => false,
+                // An intent sets an app or a node setting, never a series' or your defaults.
+                (SettingTarget::App, Some(_))
+                | (SettingTarget::Node { .. }, None)
+                | (SettingTarget::Series { .. } | SettingTarget::Defaults { .. }, _) => false,
             }
     })?;
     let plugin = match &setting.target {
         SettingTarget::App => None,
-        SettingTarget::Node { plugin_id, .. } => Some(plugin_id.as_str()),
+        SettingTarget::Node { plugin_id, .. }
+        | SettingTarget::Series { plugin_id, .. }
+        | SettingTarget::Defaults { plugin_id, .. } => Some(plugin_id.as_str()),
     };
     setting.field.check_for(Some(&value), plugin).ok()?;
     Some(match node {
@@ -1214,18 +1220,24 @@ fn current_value(field: &Field, current: &Setting) -> Option<RowValue> {
 /// `value` of `field` as a form shows it: a choice's label rather than its value, and a
 /// number with its unit.
 fn value_label(field: &Field, value: &Setting) -> String {
-    match (&field.kind, value) {
-        (FieldKind::Choice { options, .. }, Setting::Str(chosen)) => options
+    let plain = format_setting_value(value);
+    match &field.kind {
+        FieldKind::Choice { options, .. } => options
             .iter()
-            .find(|option| option.value == *chosen)
-            .map_or_else(|| chosen.clone(), |option| option.label.clone()),
-        (
-            FieldKind::Int { unit, .. } | FieldKind::F64 { unit, .. },
-            Setting::Int(_) | Setting::F64(_),
-        ) if !unit.is_empty() => {
-            format!("{} {unit}", format_setting_value(value))
+            .find(|option| option.value == plain)
+            .map_or(plain, |option| option.label.clone()),
+        FieldKind::Int { unit, .. } | FieldKind::F64 { unit, .. } => {
+            if unit.is_empty() {
+                plain
+            } else {
+                format!("{plain} {unit}")
+            }
         }
-        _ => format_setting_value(value),
+        FieldKind::Bool { .. }
+        | FieldKind::Text { .. }
+        | FieldKind::Colour { .. }
+        | FieldKind::LineStyle { .. }
+        | FieldKind::Column { .. } => plain,
     }
 }
 
