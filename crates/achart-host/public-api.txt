@@ -2469,6 +2469,7 @@ pub fn achart_host::PaletteStorage<B>::start(&mut self, &str, achart_host::Stora
 pub fn achart_host::check_description(&achart_core::graph::saved::SavedNode, &achart_abi::settings_schema::SettingsSchema, &[achart_host::Layer<'_>]) -> core::option::Option<achart_host::DescriptionMismatch>
 pub fn achart_host::check_entry(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry) -> core::result::Result<(), achart_host::InvalidEntry>
 pub fn achart_host::check_entry_for(&achart_abi::settings_schema::SettingsSchema, &achart_abi::catalog::Entry, core::option::Option<&str>) -> core::result::Result<(), achart_host::InvalidEntry>
+pub fn achart_host::check_input_values(&achart_abi::settings_schema::SettingsSchema, &achart_core::settings::Settings, core::option::Option<&str>) -> alloc::vec::Vec<achart_host::InvalidValue>
 pub fn achart_host::check_saved_descriptions<'a>(&achart_core::graph::saved::SavedGraph, impl core::ops::function::FnMut(&str) -> core::option::Option<&'a achart_abi::settings_schema::SettingsSchema>) -> alloc::vec::Vec<achart_host::DescriptionMismatch>
 pub fn achart_host::check_settings(&achart_abi::settings_schema::SettingsSchema, &[u8]) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>
 pub fn achart_host::check_settings_for(&achart_abi::settings_schema::SettingsSchema, &[u8], core::option::Option<&str>) -> core::result::Result<achart_core::settings::Settings, achart_core::graph::NodeError>

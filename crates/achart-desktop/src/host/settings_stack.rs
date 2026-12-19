@@ -1458,11 +1458,15 @@ fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
     Ok(Some(bytes))
 }
 
+mod chart_add;
 mod defaults;
 mod entry;
+mod without_node;
 
+pub use chart_add::{AddToChart, AddToChartError, AddedToChart, PaneChoice};
 pub use defaults::{DefaultsError, PreferencesUndoError};
 pub use entry::{EntryError, OpenEntry, OpenedEntry, YourDefaults};
+pub use without_node::{FormWithoutNode, Narrower, PluginForm};
 
 #[cfg(test)]
 mod tests;

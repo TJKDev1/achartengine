@@ -36,7 +36,8 @@ use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
 pub use settings_stack::{
-    DefaultsError, EntryError, LayerTarget, OpenEntry, OpenedEntry, PreferencesUndoError,
+    AddToChart, AddToChartError, AddedToChart, DefaultsError, EntryError, FormWithoutNode,
+    LayerTarget, Narrower, OpenEntry, OpenedEntry, PaneChoice, PluginForm, PreferencesUndoError,
     StackError, Subject, TargetScope, Variant, YourDefaults,
 };
 
