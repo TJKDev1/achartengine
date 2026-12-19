@@ -1,12 +1,14 @@
 //! The graph, the plugins it runs on wasmtime, and the I/O behind their host calls.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::SeriesInstances;
-use achart_core::{Graph, Journal, NodeDescription, NodeId, Owner, Rng, Timestamp, WindowId};
+use achart_core::{
+    ChartId, Graph, Journal, NodeDescription, NodeId, Owner, Rng, Timestamp, WindowId,
+};
 use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
@@ -18,6 +20,7 @@ use achart_host_wasmtime::{ModuleCompiler, WasmtimeRuntime};
 
 pub use approval::{CatalogRestart, NotRestarted, Regranted};
 pub use catalog::CatalogFailed;
+pub use chart_type::{CHART_TYPE_COMMAND, ChartTypeError};
 pub(crate) use loading::Loads;
 pub use loading::PluginLoaded;
 pub use palette::{PaletteProvider, PaletteProviderFailed};
@@ -104,6 +107,10 @@ pub struct Host {
     unreached: Vec<Unreached>,
     /// The kinds of series the host runs, native or plugin, by kind.
     series_kinds: BTreeMap<String, SeriesKind>,
+    /// The kinds of `series_kinds` that can draw a chart's prices, its chart types (#688).
+    chart_types: BTreeSet<String>,
+    /// The chart whose type the chart-type commands mark as on, if the app named one.
+    chart_type_shown: Option<ChartId>,
     /// An instance of each of the graph's series.
     series: SeriesInstances,
     /// Measures panels' text with the renderer's shaper, or `None` if its font didn't load,
@@ -251,6 +258,8 @@ impl Host {
             left_out: LeftOut::default(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
+            chart_types: BTreeSet::new(),
+            chart_type_shown: None,
             series: SeriesInstances::new(),
             // The font is built into the renderer, so it doesn't fail to load in practice.
             measurer: TextMeasurer::new().ok().map(Rc::new),
@@ -600,6 +609,8 @@ impl Host {
             left_out: LeftOut::default(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
+            chart_types: BTreeSet::new(),
+            chart_type_shown: None,
             series: SeriesInstances::new(),
             measurer: None,
             view_watch: None,
@@ -729,6 +740,7 @@ fn default_clipboard() -> Rc<RefCell<dyn Clipboard>> {
 
 mod approval;
 mod catalog;
+mod chart_type;
 mod dev_channel;
 pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;

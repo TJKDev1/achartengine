@@ -25,7 +25,7 @@ use achart_host::{
 use achart_host_wasmtime::WasmtimePlugin;
 
 use super::panel::{PanelTheme, ViewWatch};
-use super::{FUEL_PER_REQUEST, Host, MEMORY_BYTES};
+use super::{CHART_TYPE_COMMAND, FUEL_PER_REQUEST, Host, MEMORY_BYTES};
 use crate::DesktopError;
 use crate::keymap::{CommandRef, Keymap, Owner};
 use crate::shell::{ShellChoice, ShellContext};
@@ -759,16 +759,19 @@ impl Host {
 
     /// Whether the toggle command `command` of `plugin`, or of the app with `None`, is on, or
     /// `None` if its state is unknown or, for a plugin's command, it isn't a toggle (ADR 0078).
-    /// An app command's state is whatever the app set. A plugin's state is its
-    /// latest report while the instance that made it runs, from
-    /// [`Bus::command_state`](achart_host::Bus::command_state), and the app's what it set with
-    /// [`set_app_command_state`](Self::set_app_command_state). The palette's command rows take
-    /// their marks from it.
+    /// A plugin's state is its latest report while the instance that made it runs, from
+    /// [`Bus::command_state`](achart_host::Bus::command_state). An app command's is what the
+    /// app set with [`set_app_command_state`](Self::set_app_command_state), except a chart
+    /// type's, which the host keeps: see [`chart_type_commands`](Self::chart_type_commands).
+    /// The palette's command rows take their marks from it.
     #[must_use]
     pub fn command_state(&self, plugin: Option<&str>, command: &str) -> Option<bool> {
         match plugin {
             Some(plugin) => self.bus.command_state(plugin, command),
-            None => self.app_command_states.get(command).copied(),
+            None => match command.strip_prefix(CHART_TYPE_COMMAND) {
+                Some(kind) => self.chart_type_state(kind),
+                None => self.app_command_states.get(command).copied(),
+            },
         }
     }
 

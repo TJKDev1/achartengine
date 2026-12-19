@@ -151,7 +151,8 @@ fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Optio
         | ShellCall::OpenSettings { .. }
         | ShellCall::PluginManager
         | ShellCall::Install
-        | ShellCall::OpenPalette { .. } => None,
+        | ShellCall::OpenPalette { .. }
+        | ShellCall::SetChartType { .. } => None,
     }
 }
 

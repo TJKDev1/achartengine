@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start) and [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start) [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on) and [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -222,6 +222,7 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Plugin manager | 31 | opens the plugin manager |
 | Install | 32 | opens the install flow, and takes no arguments |
 | Open palette | 33 | opens the host's command palette ([ADR 0075](0075-command-palette.md)) |
+| Set chart type | 36 | draws a chart's prices with another kind of series ([ADR 0065](0065-series-plugins.md)'s amendment for #688) |
 
 What a call changes goes in the undo history by
 [ADR 0065's rule](0065-series-plugins.md#what-the-history-holds): typed graph host edits for what

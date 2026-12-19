@@ -448,6 +448,34 @@ impl Host {
         self.graph.add_series(series).map_err(StackError::Series)
     }
 
+    /// The settings series `id`, which is `series`, gets as a series of `kind`: what `kind`'s
+    /// stack resolves to for its owner, under the values of its own layer for every symbol and
+    /// timeframe. Of those, the ones `kind`'s schema has a field for, and that fit it, move;
+    /// the rest go. A kind with no settings schema gets none.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Unencodable`] if the settings don't encode.
+    pub(in crate::host) fn settings_as_kind(
+        &self,
+        id: SeriesId,
+        series: &Series,
+        kind: &str,
+    ) -> Result<Vec<u8>, StackError> {
+        let Ok(schema) = self.schema_of(kind) else {
+            return encoded(&Settings::new());
+        };
+        let subject = Some(Subject::Series(id));
+        let own = match self.own_layer(&series.kind, series.owner, subject, &series.settings)? {
+            Own::Values { values, .. } => Settings::decode(&values).unwrap_or_default(),
+            Own::Empty | Own::Nothing => Settings::new(),
+        };
+        let pending = Pending::default();
+        let stack = self.stack_of(kind, series.owner, None, &pending);
+        let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&own)?)?;
+        encoded(&resolved.settings)
+    }
+
     /// Sets `target`'s values, or removes the layer if `values` is empty, and replaces every
     /// node and sets every series whose settings that changes, in one undo group. A value
     /// that doesn't fit its field stays in the layer and is skipped.

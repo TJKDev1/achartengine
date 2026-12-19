@@ -1,4 +1,4 @@
-//! Answering the shell's host calls, 17 to 33 (ADR 0064, ADR 0075).
+//! Answering the shell's host calls, 17 to 33 and 36 (ADR 0064, ADR 0075).
 //!
 //! Each call runs synchronously while the shell handles an acting Input or one of its commands.
 //! Calls that change windows, panels, charts or settings go through [`Windows`] and [`Host`]
@@ -26,7 +26,9 @@ use crate::keymap::ReservedAction;
 use crate::shell::ShellChoice;
 use crate::windows::panels::pixels;
 use crate::windows::{NewChart, SymbolChanged, WindowError, WindowKey, Windows};
-use crate::{DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant};
+use crate::{
+    ChartTypeError, DesktopError, Host, LayerTarget, StackError, Subject, TargetScope, Variant,
+};
 
 /// Something the app should act on — recorded by a shell's host calls, by the plain window's
 /// `Shells` menu ([`ShellEffect::ShellChanged`]), or by a host-reserved chord
@@ -197,6 +199,7 @@ pub(crate) fn act_shell_call(
             scope,
             anchor,
         } => open_palette_call(windows, window, scope, anchor),
+        ShellCall::SetChartType { chart, kind } => set_chart_type_call(windows, host, chart, kind),
     }
 }
 
@@ -434,6 +437,21 @@ fn set_timeframe_call(
             old,
         });
     }
+    Ok(ShellCallAnswer::Done)
+}
+
+/// Sets a chart's type, and makes the chart-type commands mark it: the shell acted on this
+/// chart, so it is the one the user works in.
+fn set_chart_type_call(
+    windows: &Windows,
+    host: &mut Host,
+    chart: ChartId,
+    kind: &str,
+) -> Result<ShellCallAnswer, HostError> {
+    existing_chart_window(windows, chart)?;
+    host.show_chart_type(Some(chart));
+    host.set_chart_type(chart, kind)
+        .map_err(|error| chart_type_error(&error))?;
     Ok(ShellCallAnswer::Done)
 }
 
@@ -770,6 +788,17 @@ fn window_error(error: &WindowError) -> HostError {
         WindowError::Saved(_) | WindowError::Edit(_) | WindowError::Unwritable(_) => {
             failed(error.to_string())
         }
+    }
+}
+
+fn chart_type_error(error: &ChartTypeError) -> HostError {
+    match error {
+        ChartTypeError::NoSuchChart(_)
+        | ChartTypeError::NoPriceSeries(_)
+        | ChartTypeError::UnknownKind(_)
+        | ChartTypeError::NotAChartType(_)
+        | ChartTypeError::Unfit { .. } => malformed(error.to_string()),
+        ChartTypeError::Stack(error) => stack_error(error),
     }
 }
 

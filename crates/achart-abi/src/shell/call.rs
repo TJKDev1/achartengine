@@ -1,4 +1,5 @@
-//! The host calls only the shell makes, 17 to 33 (ADR 0064, ADR 0075).
+//! The host calls only the shell makes, 17 to 33 and 36 (ADR 0064, ADR 0075, ADR 0065's
+//! amendment for #688).
 
 use achart_core::{ChartId, WindowId};
 use achart_draw::Rect;
@@ -32,8 +33,11 @@ const OPEN_SETTINGS: u64 = 30;
 const PLUGIN_MANAGER: u64 = 31;
 const INSTALL: u64 = 32;
 pub(crate) const OPEN_PALETTE: u64 = 33;
+// 34 and 35, the command state and the clipboard write, any plugin of their roles may make
+// (ADR 0078, ADR 0009), so the shell's calls resume after them.
+pub(crate) const SET_CHART_TYPE: u64 = 36;
 
-const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33";
+const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33 or 36";
 
 /// The most bytes a symbol in [`ShellCall::SetSymbol`] may take; a longer one doesn't decode.
 ///
@@ -48,7 +52,7 @@ pub const MAX_SYMBOL_BYTES: usize = 64;
 pub const MAX_TIMEFRAME_BYTES: usize = 16;
 
 /// A call the shell makes to change the app for the user, which crosses as one of
-/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 33.
+/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 33 and 36.
 ///
 /// The host allows the calls only while the shell handles an Input that
 /// [`acts`](super::ShellInput::acts) or one of its commands, and answers each at once with
@@ -165,6 +169,15 @@ pub enum ShellCall<'a> {
         /// box opens below, or `None` for the top centre.
         anchor: Option<Rect>,
     },
+    /// Draws a chart's main series with another kind of series, such as `chart.line` in place
+    /// of `chart.candles`, keeping what it reads (ADR 0065's amendment for #688).
+    SetChartType {
+        /// The chart.
+        chart: ChartId,
+        /// The kind of series, a plugin id such as `chart.line`, which must be one of the
+        /// app's chart types.
+        kind: &'a str,
+    },
 }
 
 /// A command, by who offers it and its id.
@@ -253,7 +266,8 @@ impl ShellCall<'_> {
             | Self::OpenSettings { .. }
             | Self::PluginManager
             | Self::Install
-            | Self::OpenPalette { .. } => ShellCallAnswer::Done,
+            | Self::OpenPalette { .. }
+            | Self::SetChartType { .. } => ShellCallAnswer::Done,
         }
     }
 
@@ -350,10 +364,11 @@ impl ShellCall<'_> {
                 scope,
                 anchor,
             } => write_open_palette(writer, window, scope, anchor),
+            Self::SetChartType { chart, kind } => chart_str(writer, SET_CHART_TYPE, chart, kind),
         }
     }
 
-    /// Reads the call with tag `tag`, 17 to 33, and `fields` fields, after its tag.
+    /// Reads the call with tag `tag`, 17 to 33 or 36, and `fields` fields, after its tag.
     #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     pub(crate) fn read<'a>(
         reader: &mut Reader<'a>,
@@ -364,7 +379,7 @@ impl ShellCall<'_> {
             OPEN_WINDOW | PLUGIN_MANAGER | INSTALL => 1,
             CLOSE_WINDOW | CLOSE_PANEL | REMOVE_CHART => 2,
             KEYBOARD_TARGET | OPEN_PANEL | MOVE_PANEL | MOVE_CHART | SET_SYMBOL | SET_TIMEFRAME
-            | SET_LINK_GROUP => 3,
+            | SET_LINK_GROUP | SET_CHART_TYPE => 3,
             SPLIT_CHART | RUN_COMMAND | OPEN_PALETTE => 4,
             OPEN_SETTINGS => 5,
             _ => return Err(malformed(EXPECTED_TAG, 0)),
@@ -428,6 +443,10 @@ impl ShellCall<'_> {
             PLUGIN_MANAGER => ShellCall::PluginManager,
             INSTALL => ShellCall::Install,
             OPEN_PALETTE => read_open_palette(reader)?,
+            SET_CHART_TYPE => ShellCall::SetChartType {
+                chart: read_chart(reader)?,
+                kind: read_plugin_id(reader)?,
+            },
             _ => return Err(malformed(EXPECTED_TAG, 0)),
         })
     }
@@ -435,7 +454,7 @@ impl ShellCall<'_> {
 
 /// Whether `tag` is one of the shell's calls.
 pub(crate) const fn is_shell_call(tag: u64) -> bool {
-    OPEN_WINDOW <= tag && tag <= OPEN_PALETTE
+    (OPEN_WINDOW <= tag && tag <= OPEN_PALETTE) || tag == SET_CHART_TYPE
 }
 
 fn bare(writer: &mut Writer, tag: u64) {

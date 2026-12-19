@@ -2405,6 +2405,9 @@ pub achart_abi::shell::ShellCall::RunCommand
 pub achart_abi::shell::ShellCall::RunCommand::command: achart_abi::shell::CommandName<'a>
 pub achart_abi::shell::ShellCall::RunCommand::node: core::option::Option<u64>
 pub achart_abi::shell::ShellCall::RunCommand::window: achart_core::chart::WindowId
+pub achart_abi::shell::ShellCall::SetChartType
+pub achart_abi::shell::ShellCall::SetChartType::chart: achart_core::chart::ChartId
+pub achart_abi::shell::ShellCall::SetChartType::kind: &'a str
 pub achart_abi::shell::ShellCall::SetLinkGroup
 pub achart_abi::shell::ShellCall::SetLinkGroup::chart: achart_core::chart::ChartId
 pub achart_abi::shell::ShellCall::SetLinkGroup::group: core::option::Option<achart_view::layout::LinkGroup>
