@@ -1,0 +1,145 @@
+//! The client's pipe and user check on Windows: a named pipe, its server's process id, and that
+//! process's user.
+
+use std::fs::{File, OpenOptions};
+use std::io;
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Security::{
+    GetLengthSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+};
+use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+
+use super::ClientError;
+use crate::discovery::Discovery;
+
+pub(super) type Stream = File;
+
+/// A user's security identifier, as its bytes.
+pub(super) type User = Vec<u8>;
+
+/// Opens the pipe at `address`, which must be a pipe on this computer (`\\.\pipe\...`).
+///
+/// The client allows only identification, so a server can learn who the client is but can't
+/// act as the client's user (impersonation).
+pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
+    if !address.starts_with(r"\\.\pipe\") {
+        return Err(ClientError::BadAddress(address.to_owned()));
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(address)
+        .map_err(ClientError::Unreachable)
+}
+
+/// The user the pipe's server runs as, once the server is known to be the process
+/// `channel.json` names.
+pub(super) fn server_user(stream: &Stream, discovery: &Discovery) -> Result<User, ClientError> {
+    let pid = server_process_id(stream.as_raw_handle()).map_err(ClientError::PeerCheck)?;
+    if pid != discovery.pid {
+        return Err(ClientError::WrongProcess {
+            expected: discovery.pid,
+            actual: pid,
+        });
+    }
+    process_user(pid).map_err(ClientError::PeerCheck)
+}
+
+/// The user this process runs as.
+pub(super) fn current_user() -> Result<User, ClientError> {
+    process_user(std::process::id()).map_err(ClientError::PeerCheck)
+}
+
+fn process_user(pid: u32) -> io::Result<User> {
+    let process = open_process(pid)?;
+    let token = open_process_token(&process)?;
+    token_user(&token)
+}
+
+#[expect(
+    unsafe_code,
+    reason = "a Win32 call; ADR 0074 requires the client to check the pipe server's process"
+)]
+fn server_process_id(pipe: RawHandle) -> io::Result<u32> {
+    let mut pid = 0;
+    // SAFETY: `pipe` is the open pipe handle the caller borrows, and `pid` is a live local.
+    let ok = unsafe { GetNamedPipeServerProcessId(pipe, &raw mut pid) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(pid)
+}
+
+#[expect(
+    unsafe_code,
+    reason = "a Win32 call and taking ownership of the handle it returns (ADR 0074)"
+)]
+fn open_process(pid: u32) -> io::Result<OwnedHandle> {
+    // SAFETY: OpenProcess takes plain values and returns a new handle or null.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `handle` is a valid process handle that nothing else owns or closes.
+    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+#[expect(
+    unsafe_code,
+    reason = "a Win32 call and taking ownership of the handle it returns (ADR 0074)"
+)]
+fn open_process_token(process: &OwnedHandle) -> io::Result<OwnedHandle> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    // SAFETY: `process` is a live process handle, and `token` is a live local that receives the
+    // new handle.
+    let ok = unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &raw mut token) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `token` is a valid token handle that nothing else owns or closes.
+    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
+}
+
+/// The bytes of the user's security identifier in an access token.
+#[expect(
+    unsafe_code,
+    reason = "Win32 calls and reading the identifier they return; ADR 0074 compares users"
+)]
+fn token_user(token: &OwnedHandle) -> io::Result<User> {
+    // A TOKEN_USER holds a pointer to the identifier, which follows it in the same buffer. 32
+    // u64s (256 bytes) is room for the largest identifier, 68 bytes, after the 16-byte header,
+    // and u64 keeps the header's pointer aligned.
+    let mut buffer = [0_u64; 32];
+    let mut length = 0;
+    // SAFETY: `token` is a live token handle with query access, and `buffer` is a live local
+    // whose size in bytes is the length given.
+    let ok = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            u32::try_from(size_of_val(&buffer)).unwrap_or(u32::MAX),
+            &raw mut length,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: GetTokenInformation succeeded, so `buffer` starts with an aligned TOKEN_USER.
+    let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    // SAFETY: `sid` points at a valid identifier inside `buffer`, which is still live.
+    let sid_length = unsafe { GetLengthSid(sid) };
+    let sid_length = usize::try_from(sid_length).unwrap_or(usize::MAX);
+    // SAFETY: GetLengthSid gives the length of the valid identifier at `sid`, which
+    // GetTokenInformation wrote into `buffer`, still live.
+    let bytes = unsafe { std::slice::from_raw_parts(sid.cast::<u8>(), sid_length) };
+    Ok(bytes.to_vec())
+}
