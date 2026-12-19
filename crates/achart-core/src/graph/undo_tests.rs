@@ -1089,3 +1089,141 @@ fn abandon_errors_read_as_sentences() {
         "the undo limit is 0, so the group's edits can't be taken back"
     );
 }
+
+/// [`chain`] with its last connect undone, and the shape a redo puts back.
+fn chain_with_a_step_to_redo() -> (Graph, [NodeId; 4], Vec<NodeShape>) {
+    let (mut graph, ids) = chain();
+    let redone = shape(&graph);
+    assert!(graph.undo(&mut broken).unwrap().is_step());
+    (graph, ids, redone)
+}
+
+/// Redoes the latest undone step of `graph`, and returns its shape then.
+fn redone(graph: &mut Graph) -> Vec<NodeShape> {
+    assert!(graph.redo(&mut broken).unwrap().is_step(), "a step to redo");
+    shape(graph)
+}
+
+#[test]
+fn an_abandon_puts_back_the_steps_to_redo_its_edits_cleared() {
+    let (mut graph, [walk, _, _, spare], before) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(!graph.can_redo(), "the edit clears the redo");
+    graph.disconnect(spare.input(0));
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert!(graph.can_redo(), "the abandon puts it back");
+    graph.step(Timestamp(10)).unwrap();
+    let (mut replayed, results) = replay_all(&graph, RandomWalk::new(100.0));
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    assert_eq!(
+        replayed.save().history,
+        graph.save().history,
+        "a replay puts it back too"
+    );
+    assert_eq!(redone(&mut graph), before, "the redo makes the undone step");
+    assert_eq!(redone(&mut replayed), before, "and so does the replay's");
+}
+
+#[test]
+fn an_ended_group_with_edits_keeps_nothing_to_redo() {
+    let (mut graph, [walk, _, _, spare], _) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    graph.end_group();
+    graph.end_group();
+    assert!(
+        !graph.can_redo(),
+        "the group is a step, which clears the redo"
+    );
+    graph.begin_group();
+    assert_eq!(graph.abandon_group(&mut broken), Ok(Walked::Nothing));
+    assert!(!graph.can_redo(), "a later abandon doesn't bring it back");
+}
+
+#[test]
+fn an_outer_abandon_puts_back_what_an_inner_groups_edit_cleared() {
+    let (mut graph, [walk, _, _, spare], before) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    graph.end_group();
+    assert!(!graph.can_redo(), "the outer group is still open");
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert_eq!(redone(&mut graph), before);
+}
+
+#[test]
+fn an_inner_abandon_puts_back_the_steps_to_redo() {
+    let (mut graph, [walk, _, _, spare], before) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    graph.end_group();
+    assert!(graph.can_redo(), "the outer group has no edits");
+    assert_eq!(redone(&mut graph), before);
+}
+
+#[test]
+fn an_inner_abandon_after_an_outer_edit_keeps_nothing_to_redo() {
+    let (mut graph, [walk, _, _, spare], _) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    graph.begin_group();
+    graph.disconnect(spare.input(0));
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert!(!graph.can_redo(), "the outer group's edit cleared the redo");
+    graph.begin_group();
+    graph.end_group();
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert!(graph.can_redo(), "until the outer group is abandoned too");
+}
+
+#[test]
+fn a_failed_inner_abandon_leaves_the_steps_to_redo_to_the_outer_group() {
+    let (mut graph, [_, _, _, spare], before) = chain_with_a_step_to_redo();
+    let mut nodes = factory(RandomWalk::new(100.0));
+    graph.begin_group();
+    graph.begin_group();
+    assert!(graph.remove(spare));
+    assert!(matches!(
+        graph.abandon_group(&mut broken),
+        Err(super::AbandonError::Undo(UndoError::Build { .. }))
+    ));
+    assert!(!graph.can_redo(), "the remove stays made");
+    assert!(graph.abandon_group(&mut nodes).unwrap().is_step());
+    assert_eq!(redone(&mut graph), before);
+}
+
+#[test]
+fn an_abandon_after_an_undo_in_the_group_goes_back_to_the_undo() {
+    let (mut graph, [walk, _, _, spare], _) = chain_with_a_step_to_redo();
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(graph.undo(&mut broken).unwrap().is_step());
+    let after_undo = graph.save().history;
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert_eq!(
+        graph.save().history,
+        after_undo,
+        "the steps to redo are the undo's, not the ones before the group"
+    );
+}
+
+#[test]
+fn the_steps_an_abandon_puts_back_keep_to_the_limit() {
+    let (mut graph, [walk, _, _, spare], _) = chain_with_a_step_to_redo();
+    assert!(graph.undo(&mut broken).unwrap().is_step());
+    graph.begin_group();
+    graph.connect(walk.output(0), spare.input(0)).unwrap();
+    graph.set_undo_limit(1);
+    assert!(graph.abandon_group(&mut broken).unwrap().is_step());
+    assert_eq!(
+        graph.save().history.redo.len(),
+        1,
+        "one of the two undone steps"
+    );
+}

@@ -105,8 +105,10 @@ above the highest saved node are reserved, as the ids of removed nodes are.
   replays into, as the edits continue its graph.
 - Every `begin_group` and `end_group` is journaled, including groups with no edits.
 - `Graph::abandon_group` ends a group a host gives up on partway, taking back only that
-  group's edits and keeping nothing of them to redo (#321). The journal records it as an
-  `AbandonGroup` mark with the edits it made, in place of `EndGroup`, and a replay takes the
+  group's edits and keeping nothing of them to redo (#321). It puts back the steps to redo
+  that an edit in the group cleared, as they were when the group started (#636). The journal
+  records the abandon as an `AbandonGroup` mark with the edits it made, in place of
+  `EndGroup`, and a replay takes the
   same group back the same way, so the replayed history matches the live one. A group starts
   with nothing to fold its first replace into, so an abandon never leaves one of its edits
   made.
