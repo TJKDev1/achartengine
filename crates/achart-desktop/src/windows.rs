@@ -1629,7 +1629,22 @@ impl Windows {
     /// A message that doesn't decode is skipped: a plugin with the `bus` permission can publish
     /// anything on the topics. So is a symbol the host refuses to set. A window's own symbol
     /// changes were set in every window when it published them.
-    pub fn receive(&mut self, host: &mut Host) -> (bool, Vec<SymbolChanged>) {
+    ///
+    /// `before_edit` runs once, just before the first symbol that would change a chart. It doesn't
+    /// run when no symbol does, or for crosshairs, which aren't edits.
+    ///
+    /// A symbol is an edit that doesn't come from the palette. An app with a
+    /// [`PaletteLayer`](crate::PaletteLayer) calls
+    /// [`before_outside_edit`](crate::PaletteLayer::before_outside_edit) in the hook, so an open
+    /// preview is taken back before the symbol joins its undo group (ADR 0075).
+    ///
+    /// The returned `bool` leaves out what the hook changed, which the app knows from the hook.
+    pub fn receive(
+        &mut self,
+        host: &mut Host,
+        before_edit: &mut dyn FnMut(&mut Self, &mut Host),
+    ) -> (bool, Vec<SymbolChanged>) {
+        let mut hook = Some(before_edit);
         let mut changed = false;
         for delivered in self.crosshairs.take() {
             if let Ok(crosshair) = Crosshair::decode(&delivered.message) {
@@ -1647,7 +1662,15 @@ impl Windows {
             if change.source.starts_with(PUBLISHER_PREFIX) {
                 continue;
             }
-            let charts = self.charts_in(group);
+            let mut charts = self.charts_in(group);
+            if !any_shows_another(host, &charts, &change.symbol) {
+                continue;
+            }
+            if let Some(hook) = hook.take() {
+                hook(self, host);
+                // The hook may have changed the layouts.
+                charts = self.charts_in(group);
+            }
             if let Ok(set) = set_symbols(host, &charts, &change.symbol) {
                 symbols.extend(set);
             }
@@ -1810,6 +1833,15 @@ impl Windows {
 pub fn layout_edit_windows(app_edit: &[u8]) -> Option<Vec<WindowKey>> {
     let layouts = edit::decode(app_edit)?;
     Some(layouts.into_iter().map(|(key, _)| key).collect())
+}
+
+/// Whether any of `charts` shows a symbol other than `symbol`.
+fn any_shows_another(host: &Host, charts: &[(WindowKey, ChartId)], symbol: &str) -> bool {
+    charts.iter().any(|&(_, chart)| {
+        host.graph()
+            .chart(chart)
+            .is_some_and(|state| state.symbol != symbol)
+    })
 }
 
 /// Shows `symbol` on each of `charts` whose symbol differs, through the host, in one undo group,

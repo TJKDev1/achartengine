@@ -1,6 +1,6 @@
 # 0075: The host draws the command palette, and plugins feed it through contracts
 
-- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512)
+- Status: accepted, amended by [ADR 0078](0078-toggle-command-state.md) (a plugin's toggle reports its state, and the palette marks it) and below (a plugin's toggle as a plan step, #512; the app hears of a linked symbol before it applies, #670)
 - Date: 2026-12-14
 - Issue: #492
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may carry aliases, keywords,
@@ -628,3 +628,31 @@ plan and the undo; a user who runs the toggle by its chord in between, outside t
 undo flipping it from where they left it, as for any toggle. A node rebuilt in between, by a
 settings change, keeps the toggle only if the plugin keeps it in its store. Option 4 can follow
 when a plugin needs a step that isn't a toggle.
+
+## Amendment: the app hears of a linked symbol before it applies (#670)
+
+An edit that doesn't come from the palette abandons the preview first (Preview, above), and the
+app does that with `PaletteLayer::before_outside_edit`. A symbol a plugin
+publishes on `symbol.1` for a link group is such an edit, but `Windows::receive` applied it with
+no way for the app to learn first that one was waiting. achart-app kept a listener of its own on
+`symbol.1` to find out, which covered one topic and held a second copy of what the bus delivered.
+
+**Options.**
+
+1. **A peek,** `Windows::pending_links()`, which the app checks before `receive`. It answers
+   whether a message waits, not whether it would change a chart, so the app would abandon a
+   preview for a symbol the charts already show, and a new topic needs the app to peek at it too.
+2. **`receive` takes the palette layer** and calls `before_outside_edit` itself. `Windows` would
+   then know the palette, which sits above it.
+3. **A hook `receive` calls** once, before the first symbol that changes a chart.
+
+**Decision.** Option 3: `Windows::receive(host, before_edit)`, where `before_edit` is
+`&mut dyn FnMut(&mut Windows, &mut Host)`. `receive` calls it at most once per call, when it reaches
+the first message that sets a symbol a chart doesn't show yet, and before it sets that one. It doesn't call it for crosshairs, which aren't edits, or when no symbol changes a chart. The
+app passes a closure that calls `before_outside_edit`; an app without a palette passes `&mut |_, _|
+{}`. It takes `Windows` and `Host` because `before_outside_edit` takes them both.
+
+The hook is a parameter of `receive`, not a second method beside it. If `receive` kept its old
+signature, apps would compile unchanged and never learn that they have a preview to abandon. A
+parameter makes every caller say what runs before the edit. Any edit `receive` applies
+later, from a new topic, goes through the same hook.

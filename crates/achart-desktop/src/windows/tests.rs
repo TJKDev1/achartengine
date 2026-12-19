@@ -122,7 +122,7 @@ impl App {
     /// Delivers the bus and applies what it held to the windows.
     fn receive(&mut self) -> (bool, Vec<SymbolChanged>) {
         deliver_all(&self.bus);
-        self.windows.receive(&mut self.host)
+        self.windows.receive(&mut self.host, &mut |_, _| {})
     }
 
     /// The draw list for the window `key` of `size`, with the series of the charts it shows
@@ -915,7 +915,7 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
     let c = app.open(Some(2));
     app.input(a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE);
     assert_eq!(
-        app.windows.receive(&mut app.host),
+        app.windows.receive(&mut app.host, &mut |_, _| {}),
         (false, Vec::new()),
         "nothing delivered yet"
     );
@@ -1197,6 +1197,70 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
         [String::new(), String::new()],
         "one undo step"
     );
+}
+
+/// Publishes `symbol` for the link group `group` as a plugin would.
+fn publish_symbol(bus: &Bus, group: Option<u64>, symbol: &str) {
+    let change = SymbolChange {
+        source: "example.watchlist".into(),
+        group,
+        symbol: symbol.into(),
+    };
+    bus.publish(SymbolChange::TOPIC, change.encode().unwrap())
+        .unwrap();
+}
+
+/// Delivers the bus and receives with a hook that records, at each call, the symbols of
+/// `charts`. Returns what `receive` returned and those records.
+fn receive_with_hook(
+    app: &mut App,
+    charts: [ChartId; 2],
+) -> ((bool, Vec<SymbolChanged>), Vec<[String; 2]>) {
+    deliver_all(&app.bus);
+    let mut calls = Vec::new();
+    let received = app.windows.receive(&mut app.host, &mut |_, host| {
+        calls.push(charts.map(|chart| host.graph().chart(chart).unwrap().symbol.clone()));
+    });
+    (received, calls)
+}
+
+#[test]
+fn before_edit_doesnt_run_when_no_symbol_changes_a_chart() {
+    let mut app = App::new("windows-before-edit-none", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(5));
+    let charts = [app.first(a), app.first(b)];
+    // Bytes that don't decode.
+    app.bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
+    publish_symbol(&app.bus, None, "SOL");
+    publish_symbol(&app.bus, Some(6), "SOL"); // a group no chart is in
+    publish_symbol(&app.bus, Some(4), ""); // the symbol a's chart shows
+    let crosshair = Crosshair {
+        source: "example.panel".into(),
+        group: Some(4),
+        at: None,
+    };
+    app.bus
+        .publish(Crosshair::TOPIC, crosshair.encode().unwrap())
+        .unwrap();
+    let (_, calls) = receive_with_hook(&mut app, charts);
+    assert!(calls.is_empty(), "{calls:?}");
+}
+
+#[test]
+fn before_edit_runs_once_before_the_first_symbol_that_changes_a_chart() {
+    let mut app = App::new("windows-before-edit-once", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(5));
+    let charts = [app.first(a), app.first(b)];
+    publish_symbol(&app.bus, Some(4), "SOL");
+    publish_symbol(&app.bus, Some(5), "ETH");
+    publish_symbol(&app.bus, Some(4), "BTC");
+    let ((_, changed), calls) = receive_with_hook(&mut app, charts);
+    let unset = [String::new(), String::new()];
+    assert_eq!(calls, [unset], "once, before the first");
+    assert_eq!(changed.len(), 3);
+    assert_eq!(charts.map(|chart| app.symbol(chart)), ["BTC", "ETH"]);
 }
 
 #[test]

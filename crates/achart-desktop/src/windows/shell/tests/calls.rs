@@ -1566,14 +1566,17 @@ fn move_panel_focus_loss_and_set_link_group_crosshair_clear() {
     app.input(w1, &moved(200.0, 150.0));
     app.host.deliver();
     assert!(
-        app.windows.receive(&mut app.host).0,
+        app.windows.receive(&mut app.host, &mut |_, _| {}).0,
         "w2 followed crosshair"
     );
     app.windows
         .set_link_group(&mut app.host, w1, c1, None)
         .unwrap();
     app.host.deliver();
-    assert!(app.windows.receive(&mut app.host).0, "w2 crosshair cleared");
+    assert!(
+        app.windows.receive(&mut app.host, &mut |_, _| {}).0,
+        "w2 crosshair cleared"
+    );
 }
 
 #[test]
