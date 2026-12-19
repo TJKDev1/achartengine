@@ -111,3 +111,6 @@ fn switch(_settings: &Settings) -> Result<Switch, String> {
 }
 
 achart_sdk::compute_plugin!(switch, id = "test.switch", commands = COMMANDS);
+
+#[cfg(test)]
+mod tests;
