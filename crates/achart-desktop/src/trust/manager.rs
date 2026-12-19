@@ -12,7 +12,7 @@ use achart_host::manifest::{Orders, Permission};
 use achart_ui::{Response, Ui, Widget};
 use achart_view::ControlId;
 
-use bundled::{CANCEL, CONFIRM, Confirming, FieldMessage, RESTORE_DEFAULTS, UNDO};
+use bundled::{CANCEL, CONFIRM, Confirming, FieldMessage, INSTALL, RESTORE_DEFAULTS, UNDO};
 
 use super::describe::{PermissionText, describe};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
@@ -55,6 +55,9 @@ pub struct PluginManager {
     /// The id of the bundled plugin the user removed last, whose row shows Undo while it stays
     /// removed.
     toast: Option<String>,
+    /// The id of the bundled plugin whose permissions show under its row, after a click on its
+    /// name.
+    expanded: Option<String>,
 }
 
 /// A plugin the app bundles, as the manager lists it.
@@ -68,9 +71,9 @@ pub struct BundledRow {
     pub kind: String,
     /// Its version.
     pub version: String,
-    /// What the app grants it, each permission in words from [`describe`](crate::describe). The
-    /// row doesn't show it; the app's own screens may.
-    pub granted: Vec<PermissionText>,
+    /// What the app grants it. The row tags it Network if it may reach the network, and a
+    /// click on its name lists every grant in words from [`describe`](crate::describe) under it.
+    pub granted: Vec<Permission>,
     /// Whether the app marks it required, which the row says.
     pub required: bool,
     /// Whether it is loaded or the user removed it.
@@ -171,6 +174,8 @@ pub enum ManagerRequest {
     RestoreBundled(String),
     /// Load every removed bundled plugin again.
     RestoreDefaults,
+    /// Start installing a plugin, from the heading's Install…
+    Install,
     /// Close the manager.
     Close,
 }
@@ -203,6 +208,7 @@ impl PluginManager {
             trust_mark: None,
             confirming: None,
             toast: None,
+            expanded: None,
         }
     }
 
@@ -227,6 +233,11 @@ impl PluginManager {
             && state_of(id) != Some(BundledState::Removed)
         {
             self.toast = None;
+        }
+        if let Some(id) = &self.expanded
+            && state_of(id).is_none()
+        {
+            self.expanded = None;
         }
         self.bundled = bundled;
     }
@@ -352,6 +363,14 @@ impl PluginManager {
             return ManagerResponse::default();
         }
         let Some((id, level)) = self.confirming_row() else {
+            // With nothing open, Escape closes the manager, as its × does; the app stops drawing
+            // it, so nothing needs drawing again.
+            if pressed(NamedKey::Escape) {
+                return ManagerResponse {
+                    redraw: false,
+                    request: Some(ManagerRequest::Close),
+                };
+            }
             return ManagerResponse::default();
         };
         if pressed(NamedKey::Escape) {
@@ -466,18 +485,25 @@ impl PluginManager {
 
     fn draw_list(&self, theme: &Theme, size: LogicalSize<u32>, measure: &dyn Measure) -> Screen {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
-        panel.heading("Plugins");
+        panel.heading_with_buttons(
+            "Plugins",
+            &[
+                (INSTALL, "Install…", ButtonKind::Quiet),
+                (CLOSE, "×", ButtonKind::Quiet),
+            ],
+        );
         if !self.bundled.is_empty() {
-            bundled::draw_rows(
-                &mut panel,
-                &self.bundled,
-                self.confirming.as_ref(),
-                self.toast.as_deref(),
-            );
+            let shown = bundled::Shown {
+                confirming: self.confirming.as_ref(),
+                toast: self.toast.as_deref(),
+                expanded: self.expanded.as_deref(),
+            };
+            bundled::draw_rows(&mut panel, &self.bundled, shown);
             panel.gap();
-            panel.heading("Installed");
+            bundled::section(&mut panel, "Installed", Some(self.rows.len()));
         }
-        if self.rows.is_empty() {
+        // With bundled rows above, the Installed section's count says there are none.
+        if self.rows.is_empty() && self.bundled.is_empty() {
             panel.text("No plugins are installed.", Tone::Muted);
         }
         for (index, row) in self.rows.iter().enumerate() {
@@ -495,12 +521,10 @@ impl PluginManager {
             }
         }
         if self.bundled.is_empty() {
-            panel.finish(&[(CLOSE, "Close", ButtonKind::Primary)])
+            panel.finish(&[])
         } else {
-            panel.finish(&[
-                (RESTORE_DEFAULTS, "Restore defaults", ButtonKind::Secondary),
-                (CLOSE, "Close", ButtonKind::Primary),
-            ])
+            panel.footer_label(&format!("{} built in", self.bundled.len()));
+            panel.finish(&[(RESTORE_DEFAULTS, "Restore defaults", ButtonKind::Link)])
         }
     }
 
@@ -563,6 +587,7 @@ impl PluginManager {
             })
         };
         match control {
+            INSTALL => return asked(ManagerRequest::Install),
             RESTORE_DEFAULTS => return asked(ManagerRequest::RestoreDefaults),
             UNDO => {
                 let id = self.toast.take()?;
@@ -581,10 +606,24 @@ impl PluginManager {
             }
             _ => {}
         }
+        if let Some(row) = bundled::details_of(control).and_then(|index| self.bundled.get(index)) {
+            let id = row.id.clone();
+            self.expanded = (self.expanded.as_ref() != Some(&id)).then_some(id);
+            return Some(ManagerResponse {
+                redraw: true,
+                request: None,
+            });
+        }
         let row = self.bundled.get(bundled::row_of(control)?)?;
         let id = row.id.clone();
         match (row.state, row.confirm) {
-            (BundledState::Removed, _) => asked(ManagerRequest::RestoreBundled(id)),
+            (BundledState::Removed, _) => {
+                // The row's Undo and Restore both load it again; either ends the toast.
+                if self.toast.as_ref() == Some(&id) {
+                    self.toast = None;
+                }
+                asked(ManagerRequest::RestoreBundled(id))
+            }
             (BundledState::Loaded, ConfirmLevel::None) => Some(self.remove_bundled(id)),
             (BundledState::Loaded, ConfirmLevel::Ask | ConfirmLevel::TypeName) => {
                 self.confirming = Some(Confirming::new(&id));

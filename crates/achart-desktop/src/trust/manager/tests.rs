@@ -234,7 +234,7 @@ fn a_manager_with_no_plugins_says_so() {
     let shown = texts(&drawn);
     assert_eq!(
         shown,
-        ["Plugins", "No plugins are installed.", "Close"],
+        ["Plugins", "Install…", "×", "No plugins are installed."],
         "the screen"
     );
 }
@@ -245,7 +245,7 @@ pub(super) fn bundled(id: &str, granted: &[Permission], required: bool) -> Bundl
         name: id.trim_start_matches("app.").into(),
         kind: "Series".into(),
         version: "0.1.0".into(),
-        granted: granted.iter().map(describe).collect(),
+        granted: granted.to_vec(),
         required,
         state: BundledState::Loaded,
         usage: String::new(),
@@ -266,6 +266,8 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
         texts(&screen),
         [
             "Plugins",
+            "Install…",
+            "×",
             "Built in",
             "candles",
             "Series",
@@ -275,12 +277,13 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
             "Series",
             "Remove",
             "Installed",
+            "1",
             "test.plain 1.0.0",
             "May do nothing beyond computing on its inputs.",
             "Review permissions",
             "Remove",
+            "2 built in",
             "Restore defaults",
-            "Close",
         ],
         "the screen"
     );
@@ -300,15 +303,17 @@ fn installed_group_says_none_when_only_bundled() {
         texts(&drawn),
         [
             "Plugins",
+            "Install…",
+            "×",
             "Built in",
             "candles",
             "Series",
             "Required",
             "Remove",
             "Installed",
-            "No plugins are installed.",
+            "0",
+            "1 built in",
             "Restore defaults",
-            "Close",
         ],
         "the screen"
     );
@@ -411,7 +416,7 @@ fn removing_a_needed_plugin_asks_first() {
 }
 
 #[test]
-fn escape_goes_back_only_from_asking() {
+fn escape_closes_the_list_and_goes_back_from_asking() {
     let theme = Theme::default();
     let escape = Input::Key(KeyEvent {
         key: Key::Named(NamedKey::Escape),
@@ -422,8 +427,8 @@ fn escape_goes_back_only_from_asking() {
     let mut manager = PluginManager::new(&[]);
     assert_eq!(
         manager.input(&escape, &theme, window(), measure()),
-        ManagerResponse::default(),
-        "the list"
+        request(ManagerRequest::Close),
+        "the list closes, as its × does"
     );
     manager.confirm_removal("test.plain", &[]);
     assert_eq!(

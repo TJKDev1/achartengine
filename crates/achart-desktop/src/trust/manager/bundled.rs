@@ -7,7 +7,8 @@
 //! under the row with every effect line and a text field: Remove takes a click only once the
 //! field holds the plugin's name exactly.
 
-use achart_draw::theme::Lengths;
+use achart_draw::theme::{ColorToken, Lengths};
+use achart_host::manifest::Permission;
 use achart_ui::{
     Axis, Button, ButtonKind, FieldLook, Gap, Handler, Response, Stack, TextField, TextStyle, Ui,
     Widget,
@@ -21,15 +22,21 @@ pub(super) const RESTORE_DEFAULTS: ControlId = ControlId(3);
 pub(super) const UNDO: ControlId = ControlId(4);
 pub(super) const CANCEL: ControlId = ControlId(5);
 pub(super) const CONFIRM: ControlId = ControlId(6);
+pub(super) const INSTALL: ControlId = ControlId(8);
 /// The typed confirmation's field. It is no button, so a click never reports it; it only keeps
 /// the confirmation row's keys in step with its ids.
 const FIELD: ControlId = ControlId(7);
 /// The key of the typed confirmation's field among its line's widgets, which has the keyboard
 /// from the start.
 const FIELD_KEY: u64 = 1;
-/// The id of the first bundled row's Remove or Restore button; the others follow one by one,
-/// after the installed rows' ids.
+/// The id of the first bundled row's Remove, Restore or Undo button; the others follow one by
+/// one, after the installed rows' ids.
 const FIRST_BUNDLED: u64 = 1 << 32;
+/// The tags a row may have: the app marks the plugin required, and it may reach the network.
+const REQUIRED: &str = "Required";
+const NETWORK: &str = "Network";
+/// The id of the first bundled row's name, which shows or hides what the plugin may do.
+const FIRST_DETAILS: u64 = 1 << 33;
 
 /// A bundled row the user is confirming the removal of.
 #[derive(Clone, Debug, PartialEq)]
@@ -74,54 +81,117 @@ pub(super) fn row_control(index: usize) -> ControlId {
     ControlId(FIRST_BUNDLED.saturating_add(offset))
 }
 
-/// The bundled row whose Remove or Restore button `control` is, if it is one.
+/// The bundled row whose Remove, Restore or Undo button `control` is, if it is one.
 pub(super) fn row_of(control: ControlId) -> Option<usize> {
     let ControlId(id) = control;
+    if id >= FIRST_DETAILS {
+        return None;
+    }
     usize::try_from(id.checked_sub(FIRST_BUNDLED)?).ok()
 }
 
-/// Draws the "Built in" rows, the confirmation of the one in `confirming`, and the toast for the
-/// row `toast` names.
-pub(super) fn draw_rows(
-    panel: &mut Panel<'_>,
-    rows: &[BundledRow],
-    confirming: Option<&Confirming>,
-    toast: Option<&str>,
-) {
-    panel.heading("Built in");
+/// The control of bundled row `index`'s name.
+pub(super) fn details_control(index: usize) -> ControlId {
+    let offset = u64::try_from(index).unwrap_or(u64::MAX);
+    ControlId(FIRST_DETAILS.saturating_add(offset))
+}
+
+/// The bundled row whose name `control` is, if it is one.
+pub(super) fn details_of(control: ControlId) -> Option<usize> {
+    let ControlId(id) = control;
+    usize::try_from(id.checked_sub(FIRST_DETAILS)?).ok()
+}
+
+/// What the "Built in" rows show besides the rows themselves.
+#[derive(Clone, Copy)]
+pub(super) struct Shown<'a> {
+    /// The row whose removal the user is confirming.
+    pub(super) confirming: Option<&'a Confirming>,
+    /// The plugin the user removed last, while Undo can still bring it back.
+    pub(super) toast: Option<&'a str>,
+    /// The row whose permissions are listed under it.
+    pub(super) expanded: Option<&'a str>,
+}
+
+/// Draws the "Built in" rows as `shown` says: the confirmation of one, the permissions of one,
+/// and the toast for the plugin removed last.
+pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown<'_>) {
+    section(panel, "Built in", None);
     for (index, row) in rows.iter().enumerate() {
         panel.gap();
-        let this = confirming.filter(|confirming| confirming.id == row.id);
-        match (this, row.confirm) {
+        let confirming = shown
+            .confirming
+            .filter(|confirming| confirming.id == row.id);
+        match (confirming, row.confirm) {
             (Some(_), ConfirmLevel::Ask) => {
+                let start = panel.row_count();
                 let (tree, ids) = ask_tree(row);
                 panel.custom_row(&tree, &ids);
+                highlight(panel, start);
             }
             (Some(confirming), ConfirmLevel::TypeName) => {
-                let (tree, ids) = row_tree(row, None);
+                let start = panel.row_count();
+                let (tree, ids) = row_tree(row, index, None);
                 panel.custom_row(&tree, &ids);
+                panel.align_first_label();
+                panel.tag_texts(&tag_words(row));
+                highlight(panel, start);
                 draw_typed(panel, row, confirming);
             }
             // Not confirming, or confirming a row that removes at once.
             (Some(_) | None, _) => {
-                let (tree, ids) = row_tree(row, Some(row_control(index)));
+                let undo =
+                    shown.toast == Some(row.id.as_str()) && row.state == BundledState::Removed;
+                let (tree, ids) = row_tree(row, index, Some(undo));
                 panel.custom_row(&tree, &ids);
+                panel.align_first_label();
+                panel.tag_texts(&tag_words(row));
             }
         }
+        if shown.expanded == Some(row.id.as_str()) {
+            let granted: Vec<_> = row.granted.iter().map(super::describe).collect();
+            super::draw_granted(panel, &granted);
+        }
     }
-    // The toast waits for the app to have removed the plugin, so a refused removal shows none.
+    draw_toast(panel, rows, shown.toast);
+}
+
+/// Draws the "Removed X · Undo" toast for `toast`, the plugin removed last, once the app has
+/// removed it, so a refused removal shows none.
+fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
     let toasted = toast.and_then(|id| {
         rows.iter()
             .find(|row| row.id == id && row.state == BundledState::Removed)
     });
-    if let Some(row) = toasted {
-        panel.gap();
-        let tree = line(vec![
-            Widget::text(format!("Removed {}", row.name)),
-            button(1, UNDO, "Undo", ButtonKind::Secondary),
-        ]);
-        panel.custom_row(&tree, &[UNDO]);
+    let Some(row) = toasted else {
+        return;
+    };
+    panel.gap();
+    let start = panel.row_count();
+    let tree = line(vec![
+        Widget::text(format!("Removed {}", row.name)),
+        button(1, UNDO, "Undo", ButtonKind::Quiet),
+    ]);
+    panel.custom_row(&tree, &[UNDO]);
+    panel.strong_text("Undo");
+    panel.ink_texts(ColorToken::Background);
+    panel.toast_band(start, ColorToken::Text);
+}
+
+/// Draws the rows added since the column had `start` of them as the row being confirmed.
+fn highlight(panel: &mut Panel<'_>, start: usize) {
+    panel.band(start, Some(ColorToken::Hover), ColorToken::Accent);
+}
+
+/// A section's title in bold, and `count` at the right if given, as "Installed  1".
+pub(super) fn section(panel: &mut Panel<'_>, title: &str, count: Option<usize>) {
+    let mut children = vec![Widget::text(title.to_owned())];
+    if let Some(count) = count {
+        children.push(Widget::Fill);
+        children.push(Widget::styled(count.to_string(), TextStyle::Muted));
     }
+    panel.custom_row(&line(children), &[]);
+    panel.strong_text(title);
 }
 
 /// Feeds one event to `row`'s typed confirmation through `dispatch`, laying the field out as
@@ -151,35 +221,56 @@ pub(super) fn names(row: &BundledRow, typed: &str) -> bool {
     typed == row.name
 }
 
-/// A loaded or removed row: its name, its kind and use, whether the app needs it, and its
-/// Remove or Restore button as `button`, or none while its typed confirmation is open.
-fn row_tree(row: &BundledRow, button_id: Option<ControlId>) -> (Tree, Vec<ControlId>) {
-    let mut children = Vec::new();
-    let mut ids = Vec::new();
-    match row.state {
-        BundledState::Loaded => {
-            children.push(Widget::text(row.name.clone()));
-            children.push(Widget::styled(subtitle(row), TextStyle::Muted));
-            children.push(Widget::Fill);
-            if row.required {
-                children.push(Widget::styled("Required", TextStyle::Muted));
-            }
-            if let Some(control) = button_id {
-                children.push(button(1, control, "Remove", ButtonKind::Secondary));
-                ids.push(control);
-            }
-        }
-        BundledState::Removed => {
-            children.push(Widget::styled(row.name.clone(), TextStyle::Muted));
-            children.push(Widget::styled("Removed", TextStyle::Muted));
-            children.push(Widget::Fill);
-            if let Some(control) = button_id {
-                children.push(button(1, control, "Restore", ButtonKind::Secondary));
-                ids.push(control);
-            }
-        }
+/// A loaded or removed row: its name, which shows what it may do, its kind and use, its tags,
+/// and its button. `undo` is `None` while its typed confirmation is open, which leaves the
+/// button out; otherwise a removed row offers Undo while `undo` holds and Restore after.
+fn row_tree(row: &BundledRow, index: usize, undo: Option<bool>) -> (Tree, Vec<ControlId>) {
+    let name = details_control(index);
+    let (subtitle, label) = match (row.state, undo) {
+        (BundledState::Loaded, _) => (subtitle(row), "Remove"),
+        (BundledState::Removed, Some(true)) => (removed_subtitle(row), "Undo"),
+        (BundledState::Removed, Some(false) | None) => (removed_subtitle(row), "Restore"),
+    };
+    let mut children = vec![
+        button(1, name, &row.name, ButtonKind::Quiet),
+        Widget::styled(subtitle, TextStyle::Muted),
+        Widget::Fill,
+    ];
+    children.extend(tags(row));
+    let mut ids = vec![name];
+    if undo.is_some() {
+        let control = row_control(index);
+        children.push(button(2, control, label, ButtonKind::Secondary));
+        ids.push(control);
     }
     (line(children), ids)
+}
+
+/// The words of the row's tags: Required if the app marks it so, and Network if it may reach
+/// the network. A removed row has none.
+fn tag_words(row: &BundledRow) -> Vec<&'static str> {
+    if row.state == BundledState::Removed {
+        return Vec::new();
+    }
+    let network = row
+        .granted
+        .iter()
+        .any(|permission| matches!(permission, Permission::Net(_) | Permission::UserHosts));
+    [(row.required, REQUIRED), (network, NETWORK)]
+        .into_iter()
+        .filter_map(|(has, word)| has.then_some(word))
+        .collect()
+}
+
+/// The row's tags as widgets, with an empty group between two tags and after the last, which
+/// keeps their outlines apart.
+fn tags(row: &BundledRow) -> Vec<Tree> {
+    let mut tags = Vec::new();
+    for word in tag_words(row) {
+        tags.push(Widget::styled(word, TextStyle::Muted));
+        tags.push(line(Vec::new()));
+    }
+    tags
 }
 
 /// A row asking in one line: its name, its first effect line, Cancel and Remove.
@@ -197,11 +288,15 @@ fn ask_tree(row: &BundledRow) -> (Tree, Vec<ControlId>) {
     (line(children), vec![CANCEL, CONFIRM])
 }
 
-/// The warning under a row whose removal needs its name typed, and the field.
+/// The warning under a row whose removal needs its name typed: its question, its effects as a
+/// list, and the field, on a band with a bar in `color.danger`.
 fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) {
-    panel.text(&format!("Remove {}?", row.name), super::Tone::Normal);
+    let start = panel.row_count();
+    let question = format!("Remove {}?", row.name);
+    panel.text(&question, super::Tone::Normal);
+    panel.strong_text(&question);
     for effect in &row.effects {
-        panel.text(effect, super::Tone::Warning);
+        panel.bullet(effect, ColorToken::Danger);
     }
     let messages = FieldMessages {
         edit: Box::new(|_| FIELD),
@@ -210,6 +305,9 @@ fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) 
     };
     let tree = typed_tree(row, &confirming.typed, messages);
     panel.focused_row(confirming.field.clone(), &tree, &[FIELD, CANCEL, CONFIRM]);
+    panel.strong_text(&row.name);
+    panel.fill_button(CONFIRM, ColorToken::Danger, ColorToken::OnAccent);
+    panel.band(start, None, ColorToken::Danger);
 }
 
 /// The typed confirmation's line: "Type X", the field, Cancel and Remove, sending `messages`'
@@ -227,7 +325,8 @@ fn typed_tree<M: Clone + 'static>(
     } = messages;
     let named = names(row, typed);
     line(vec![
-        Widget::styled(format!("Type {}", row.name), TextStyle::Muted),
+        Widget::styled("Type", TextStyle::Muted),
+        Widget::text(row.name.clone()),
         Widget::TextField(TextField {
             key: key_of(FIELD_KEY),
             text: typed.to_owned().into(),
@@ -246,7 +345,7 @@ fn typed_tree<M: Clone + 'static>(
         Widget::Button(Button {
             key: key_of(3),
             label: "Remove".into(),
-            kind: ButtonKind::Primary,
+            kind: ButtonKind::Destructive,
             on_press: named.then_some(submit),
         }),
     ])
@@ -259,6 +358,16 @@ struct FieldMessages<M> {
     edit: Box<dyn Fn(String) -> M>,
     submit: M,
     cancel: M,
+}
+
+/// What a removed row says after its name: "Removed", and the app's usage line if it gave one,
+/// such as "Removed · was not used".
+fn removed_subtitle(row: &BundledRow) -> String {
+    if row.usage.is_empty() {
+        "Removed".to_owned()
+    } else {
+        format!("Removed · {}", row.usage)
+    }
 }
 
 /// The row's kind and, when the app gave one, how much it is used: "Series · 4 charts".

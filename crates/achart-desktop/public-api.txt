@@ -740,6 +740,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Keep
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Keep
 pub enum achart_desktop::ManagerRequest
 pub achart_desktop::ManagerRequest::Close
+pub achart_desktop::ManagerRequest::Install
 pub achart_desktop::ManagerRequest::Remove(alloc::string::String)
 pub achart_desktop::ManagerRequest::RemoveAnyway(alloc::string::String)
 pub achart_desktop::ManagerRequest::RemoveBundled(alloc::string::String)
@@ -2074,7 +2075,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Binding
 pub struct achart_desktop::BundledRow
 pub achart_desktop::BundledRow::confirm: achart_desktop::ConfirmLevel
 pub achart_desktop::BundledRow::effects: alloc::vec::Vec<alloc::string::String>
-pub achart_desktop::BundledRow::granted: alloc::vec::Vec<achart_desktop::PermissionText>
+pub achart_desktop::BundledRow::granted: alloc::vec::Vec<achart_abi::manifest::Permission>
 pub achart_desktop::BundledRow::id: alloc::string::String
 pub achart_desktop::BundledRow::kind: alloc::string::String
 pub achart_desktop::BundledRow::name: alloc::string::String
