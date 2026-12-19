@@ -618,6 +618,17 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
     };
     let (_, other) = app.windows.open(&mut app.host, other).unwrap();
     let graph = app.host.graph_mut();
+    // This chart names the source on a pane its layout no longer has: the right chart, no axis.
+    let stale = achart_core::Series {
+        placements: vec![Placement {
+            chart: app.chart,
+            pane: achart_core::PaneId(90),
+            axis: achart_core::AxisId(91),
+        }],
+        ..testing::line(app.source, "close", app.chart)
+    };
+    graph.add_series(stale).unwrap();
+    // The other chart's axis 1 is also an axis of this chart: an axis, the wrong chart.
     graph
         .add_series(testing::line(app.source, "close", other))
         .unwrap();
@@ -638,6 +649,7 @@ fn an_overlay_goes_where_this_chart_shows_the_data_it_reads() {
     );
     assert_eq!(
         overlay.placement, oscillator.placement,
-        "the pane where this chart shows the source, not the top pane or the other chart's"
+        "the pane where this chart shows the source, not the top pane, a pane it lost, or the \
+         other chart's"
     );
 }
