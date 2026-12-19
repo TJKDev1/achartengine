@@ -188,11 +188,16 @@ pub fn parse_setting_value_for(
     Some(value)
 }
 
-/// Parses `arg_tokens` (both `name=value` and positional values) against `schema`'s fields.
+/// Parses `arg_tokens` (both `name=value` and bare values) against `schema`'s fields.
+///
+/// Each bare value goes to the first field not yet set whose kind takes it, trying fields that
+/// check the value's form (numbers, switches, choices, colours and line styles) before those
+/// that take any text (text and columns). So `sma 7` sets the period, though the column comes
+/// first, and `sma close 7` names the column and sets the period.
 ///
 /// When `scope` is [`FieldScope::InputsOnly`], only fields in [`GroupRole::Inputs`] groups are
 /// accepted and filled with defaults. Returns `None` if any token fails validation, sets a field
-/// twice, or exceeds the number of eligible fields. Calls [`parse_schema_inputs_for`] with
+/// twice, or is a bare value no field left takes. Calls [`parse_schema_inputs_for`] with
 /// `plugin = None`.
 #[must_use]
 pub fn parse_schema_inputs(
@@ -228,16 +233,14 @@ pub fn parse_schema_inputs_for(
             positional.push(token.as_str());
         }
     }
-    let remaining: Vec<&Field> = fields
+    let mut remaining: Vec<&Field> = fields
         .iter()
         .copied()
         .filter(|field| !assigned.contains(field.name.as_str()))
         .collect();
-    if positional.len() > remaining.len() {
-        return None;
-    }
-    for (raw, field) in positional.into_iter().zip(remaining) {
-        let parsed = parse_setting_value_for(field, raw, None, plugin)?;
+    for raw in positional {
+        let (field, parsed) = fit_bare_value(&remaining, raw, plugin)?;
+        remaining.retain(|other| other.name != field.name);
         values = values.with(field.name.as_str(), parsed);
     }
     for field in &fields {
@@ -407,6 +410,38 @@ pub fn format_setting_value(value: &Setting) -> String {
         Setting::Int(n) => n.to_string(),
         Setting::F64(x) => format!("{x}"),
         Setting::Str(text) => text.clone(),
+    }
+}
+
+/// The first of `fields` that takes the bare value `raw`, with the value, as
+/// [`parse_schema_inputs`] says: fields that check the value's form come before those that take
+/// any text.
+fn fit_bare_value<'f>(
+    fields: &[&'f Field],
+    raw: &str,
+    plugin: Option<&str>,
+) -> Option<(&'f Field, Setting)> {
+    let fit = |free: bool| {
+        fields
+            .iter()
+            .filter(|field| takes_free_text(&field.kind) == free)
+            .find_map(|field| {
+                parse_setting_value_for(field, raw, None, plugin).map(|value| (*field, value))
+            })
+    };
+    fit(false).or_else(|| fit(true))
+}
+
+/// Whether `kind` takes any text, so a bare value should try it last.
+fn takes_free_text(kind: &FieldKind) -> bool {
+    match kind {
+        FieldKind::Text { .. } | FieldKind::Column { .. } => true,
+        FieldKind::Int { .. }
+        | FieldKind::F64 { .. }
+        | FieldKind::Bool { .. }
+        | FieldKind::Choice { .. }
+        | FieldKind::Colour { .. }
+        | FieldKind::LineStyle { .. } => false,
     }
 }
 

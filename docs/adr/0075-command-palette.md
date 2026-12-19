@@ -189,7 +189,10 @@ every app on it declares the same ones: `palette` opens with no scope picked and
 moves it to that command's scope, or closes it when it's on that scope already.
 
 **What the app adds.** The engine's palette parses what its contracts define: a command, or a
-plugin to add, followed by values for its parameters or inputs (`rsi 21`, `ema 50 200`); a symbol
+plugin to add, followed by values for its parameters or inputs (`rsi 21`, `ema 50 200`), where a
+value without a `name=` goes to the first field not yet set that takes it, trying fields that
+check its form (numbers, switches, choices, colours, line styles) before text and columns, so
+`sma 7` sets the period and `sma close 7` the column too (#641); a symbol
 and a timeframe from a catalog's entry, where the timeframes are those the entry lists (ADR 0067);
 and a setting followed by a value. The app passes the palette an `Intents` value, its own Rust
 code, which parses the rest, such as an alert at a price, a ratio of two symbols or a definition,
