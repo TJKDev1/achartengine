@@ -324,7 +324,9 @@ impl Ui {
     /// a strip one control tall, such as a shell's top bar, gives the window below it here and
     /// its menus open there rather than over their own buttons. [`Popover::rect`] may then
     /// reach outside the area, and the host draws it on top. Bounds that aren't finite or have
-    /// no size count as `None`.
+    /// no size count as `None`. The bounds stay until set again, so set them on every View
+    /// that has a new window size. A dropdown's options flip above or below and keep the
+    /// field's left edge; a menu also moves left to stay inside.
     pub fn set_popover_bounds(&mut self, bounds: Option<Rect>) {
         self.popover_bounds = bounds;
     }

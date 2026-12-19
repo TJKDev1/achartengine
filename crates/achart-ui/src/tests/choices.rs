@@ -489,3 +489,12 @@ fn the_arrows_on_a_segmented_control_with_none_chosen_start_at_its_ends() {
         "Left starts at the last"
     );
 }
+
+#[test]
+fn the_arrows_on_a_segmented_control_without_options_send_nothing() {
+    let mut panel = fixed(|| Widget::segmented(TIMEFRAME, "Side", Vec::new(), 0, Message::Chose));
+    panel.view();
+    panel.ui.set_focus(Some(TIMEFRAME));
+    let sent = panel.inputs(&[key(NamedKey::ArrowRight), key(NamedKey::ArrowLeft)]);
+    assert!(sent.is_empty(), "no option to choose: {sent:?}");
+}

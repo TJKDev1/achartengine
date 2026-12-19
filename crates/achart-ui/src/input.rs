@@ -977,7 +977,9 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     fn segmented_key(&mut self, choices: &Choices<'_, M>, named: NamedKey) {
-        let last = choices.options.len().saturating_sub(1);
+        let Some(last) = choices.options.len().checked_sub(1) else {
+            return;
+        };
         let to = match named {
             // With none chosen, the selection is one past the end: Right starts at the first
             // option and Left at the last.

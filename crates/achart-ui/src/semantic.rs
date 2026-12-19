@@ -27,7 +27,8 @@ use crate::widget::{RowEnd, RowParts};
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
 
-/// The tree for `laid`: a group the size of the panel holding the widgets' nodes.
+/// The tree for `laid`: a group the size of the panel holding the widgets' nodes. An open
+/// popover's menu may lie outside the group, where popover bounds let it open.
 pub(crate) fn semantic<M>(
     ctx: Ctx<'_>,
     look: &Look,
@@ -50,7 +51,8 @@ pub(crate) fn semantic<M>(
 struct Walk<'a, 'c> {
     ctx: Ctx<'c>,
     look: &'a Look,
-    /// Where a popover may open, as [`Ui::popover_room`](crate::Ui) gives it.
+    /// Where a popover may open: the `Ui`'s area, or the bounds
+    /// [`Ui::set_popover_bounds`](crate::Ui::set_popover_bounds) gave.
     bounds: Rect,
 }
 
