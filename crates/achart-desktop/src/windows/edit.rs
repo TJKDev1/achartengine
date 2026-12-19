@@ -71,7 +71,7 @@ pub(super) fn decode(bytes: &[u8]) -> Option<Vec<(WindowKey, Option<ChartLayout>
 }
 
 /// Appends `bytes` to `out` as a netstring.
-fn netstring(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn netstring(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes.len().to_string().as_bytes());
     out.push(b':');
     out.extend_from_slice(bytes);
@@ -80,7 +80,7 @@ fn netstring(out: &mut Vec<u8>, bytes: &[u8]) {
 
 /// The netstring at the start of `rest`, which then starts after it, or `None` if there isn't
 /// one.
-fn next<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+pub(crate) fn next<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
     let colon = rest.iter().position(|&byte| byte == b':')?;
     let length: usize = std::str::from_utf8(rest.get(..colon)?).ok()?.parse().ok()?;
     let start = colon.checked_add(1)?;

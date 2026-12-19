@@ -306,6 +306,68 @@ impl Preferences {
         })
     }
 
+    /// Sets each of `fields` in `plugin`'s section, or takes it out with `None`, in one save,
+    /// and returns what changed: each field whose value differs, with its value before. Fields
+    /// left out stay as they are. Nothing is written if nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// As [`set_plugin`](Self::set_plugin), checking each value against its field of `schema`.
+    pub(crate) fn set_plugin_fields(
+        &mut self,
+        plugin: &str,
+        schema: &SettingsSchema,
+        fields: &[(&str, Option<Setting>)],
+    ) -> Result<Vec<FieldChange>, PreferencesError> {
+        check_plugin_fields(plugin, schema, fields)?;
+        let mut changes = Vec::new();
+        self.update(|values| {
+            let section = values.plugins.entry(plugin.into()).or_default();
+            for (field, after) in fields {
+                let before = section.get(field).cloned();
+                if before == *after {
+                    continue;
+                }
+                *section = with_field(section, field, after.clone());
+                changes.push(FieldChange {
+                    plugin: plugin.into(),
+                    field: (*field).into(),
+                    before,
+                    after: after.clone(),
+                });
+            }
+            if section.is_empty() {
+                values.plugins.remove(plugin);
+            }
+            !changes.is_empty()
+        })?;
+        Ok(changes)
+    }
+
+    /// Makes each of `changes` whose field still holds its value before, in one save. A field
+    /// that holds something else, such as a value set in another window since, is left as it
+    /// is. An undo passes each change's [`inverse`](FieldChange::inverse).
+    ///
+    /// # Errors
+    ///
+    /// As [`set_plugin`](Self::set_plugin) for the file. Nothing changes then.
+    pub(crate) fn make_changes(&mut self, changes: &[FieldChange]) -> Result<(), PreferencesError> {
+        self.update(|values| {
+            let mut write = false;
+            for change in changes {
+                let section = values.plugins.entry(change.plugin.clone()).or_default();
+                if section.get(&change.field) == change.before.as_ref() {
+                    *section = with_field(section, &change.field, change.after.clone());
+                    write |= change.before != change.after;
+                }
+                if section.is_empty() {
+                    values.plugins.remove(&change.plugin);
+                }
+            }
+            write
+        })
+    }
+
     /// The user's changes to the keybindings, for [`Keymap::new`](crate::Keymap::new).
     #[must_use]
     pub fn keys(&self) -> &KeyOverrides {
@@ -419,6 +481,64 @@ impl Preferences {
         self.on_disk = Some(bytes);
         self.damaged.clear();
         Ok(())
+    }
+}
+
+/// One field of a plugin's section of the preferences file, before and after an edit. `None`
+/// is a field the section doesn't hold, so new nodes take the plugin's default.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FieldChange {
+    /// The plugin whose section it is.
+    pub plugin: String,
+    /// The field.
+    pub field: String,
+    /// Its value before the edit.
+    pub before: Option<Setting>,
+    /// Its value after the edit.
+    pub after: Option<Setting>,
+}
+
+impl FieldChange {
+    /// The change that takes this one back.
+    pub(crate) fn inverse(&self) -> Self {
+        Self {
+            before: self.after.clone(),
+            after: self.before.clone(),
+            ..self.clone()
+        }
+    }
+}
+
+/// Checks that `plugin` is an id and that each value of `fields` fits its field of `schema`.
+pub(crate) fn check_plugin_fields(
+    plugin: &str,
+    schema: &SettingsSchema,
+    fields: &[(&str, Option<Setting>)],
+) -> Result<(), PreferencesError> {
+    check_id(plugin)?;
+    for (name, value) in fields {
+        let Some(value) = value else {
+            continue;
+        };
+        schema
+            .field(name)
+            .ok_or(Problem::Unknown)
+            .and_then(|field| field.check_for(Some(value), Some(plugin)))
+            .map_err(|problem| invalid(name, problem))?;
+    }
+    Ok(())
+}
+
+/// `settings` with `field` set to `value`, or without it for `None`.
+pub(crate) fn with_field(settings: &Settings, field: &str, value: Option<Setting>) -> Settings {
+    match value {
+        Some(value) => settings.clone().with(field, value),
+        None => settings
+            .iter()
+            .filter(|&(name, _)| name != field)
+            .fold(Settings::new(), |kept, (name, value)| {
+                kept.with(name, value.clone())
+            }),
     }
 }
 
