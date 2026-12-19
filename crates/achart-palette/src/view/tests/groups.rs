@@ -242,6 +242,7 @@ fn a_scoped_query_keeps_its_rows_in_one_group() {
 fn the_footer_names_what_enter_does_for_each_kind() {
     use crate::rows::{PaletteAction, PaletteRow, RowIcon, RowKind, RowOrigin};
     let row = |kind, action| PaletteRow {
+        why: None,
         id: RowId::app_command("x"),
         kind,
         icon: RowIcon::Command,

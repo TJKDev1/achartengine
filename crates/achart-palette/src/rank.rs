@@ -168,6 +168,53 @@ pub struct MatchCandidate<'a> {
     pub sensitive: bool,
 }
 
+/// The alias of `candidate` that matched `query` better than its title, id and keywords did, if
+/// one did:
+/// what the row's why badge names, since the row's text doesn't say why it's listed (#682).
+/// An alias demoted to the keyword tier still counts, as it still found the row.
+#[must_use]
+pub fn matched_alias<'a>(
+    query: &str,
+    candidate: &MatchCandidate<'a>,
+    aliases: &AliasContext,
+) -> Option<&'a str> {
+    let query_lower = query.trim().to_lowercase();
+    if query_lower.is_empty() {
+        return None;
+    }
+    let name: fn(&str, &str) -> Option<MatchScore> = if candidate.sensitive {
+        prefix_or_exact
+    } else {
+        match_lower
+    };
+    let mut own = better_score(
+        name(&query_lower, &candidate.title.to_lowercase()),
+        name(&query_lower, &candidate.id.to_lowercase()),
+    );
+    for keyword in candidate.keywords {
+        own = better_score(
+            own,
+            match_keyword_lower(&query_lower, &keyword.to_lowercase()),
+        );
+    }
+    let mut best: Option<(MatchScore, &'a str)> = None;
+    for alias in candidate.aliases {
+        let demoted = aliases.is_demoted(alias, candidate.is_app, candidate.title, candidate.id);
+        let score = match (demoted, candidate.sensitive) {
+            (true, true) => None,
+            (true, false) => match_keyword_lower(&query_lower, &alias.to_lowercase()),
+            (false, _) => name(&query_lower, &alias.to_lowercase()),
+        };
+        if let Some(score) = score
+            && best.is_none_or(|(kept, _)| score < kept)
+        {
+            best = Some((score, alias.as_str()));
+        }
+    }
+    let (score, alias) = best?;
+    own.is_none_or(|own| score < own).then_some(alias)
+}
+
 /// Matches `query` against `candidate` using ADR 0075's alias-demotion and sensitivity rules.
 #[must_use]
 pub fn match_candidate(
@@ -364,6 +411,12 @@ fn match_keyword_lower(query_lower: &str, keyword_lower: &str) -> Option<MatchSc
         tier: MatchTier::Keyword,
         sub_rank,
     })
+}
+
+/// Whether `text_lower` has a word that starts with `query_lower`, as the word-start tier
+/// counts words: so `ma` is in "moving average" as a word, but not in "remap".
+pub(crate) fn has_word_starting(text_lower: &str, query_lower: &str) -> bool {
+    !query_lower.is_empty() && word_start_index(query_lower, text_lower).is_some()
 }
 
 fn word_start_index(query_lower: &str, text_lower: &str) -> Option<usize> {

@@ -121,6 +121,7 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
     RowParts {
         icon: Some(row_icon(row.icon)),
         hint: Cow::Owned(row.hint.clone()),
+        why: row.why.clone().map(Cow::Owned).unwrap_or_default(),
         end,
         chevron: opens_a_level(&row.action) || drill_label(&row.action).is_some(),
     }

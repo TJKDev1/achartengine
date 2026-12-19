@@ -32,6 +32,7 @@ fn file_names(folder: &Path) -> Vec<String> {
 
 fn sample_row(id: RowId, kind: RowKind, sensitive: bool) -> PaletteRow {
     PaletteRow {
+        why: None,
         id,
         kind,
         icon: RowIcon::Command,

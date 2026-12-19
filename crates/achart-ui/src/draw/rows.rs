@@ -8,10 +8,10 @@ use core::ops::Range;
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 use achart_draw::{Command, Point, Rect};
 
-use super::{Painter, RowLook, stroke};
+use super::{Painter, RowLook, outline, stroke};
 use crate::icon::CIRCLE;
 use crate::layout::float;
-use crate::widget::{Gap, List, RowEnd, RowParts};
+use crate::widget::{Gap, List, MAX_WHY_WIDTH, RowEnd, RowParts};
 
 /// The parts of the rows a list shows, read once, and the columns they need.
 pub(super) struct RowGrid<'l> {
@@ -144,7 +144,61 @@ impl Painter<'_, '_> {
             self.row_end(parts, rect, start, look);
             right = (start - gap).max(left);
         }
+        // The badge yields to the text: it takes at most a third of what is left, and none
+        // when that is narrower than a line is high.
+        let room = (right - left) / 3.0;
+        if !parts.why.is_empty() && room >= self.ctx.line_height() {
+            let width = self.why_width(&parts.why).min(room);
+            let start = (right - width).max(left);
+            let side = self.ctx.line_height();
+            let badge = Rect {
+                x: start,
+                y: rect.y + (rect.height - side) / 2.0,
+                width: (right - start).min(width),
+                height: side,
+            };
+            self.why_badge(&parts.why, badge, look.muted);
+            right = (start - gap).max(left);
+        }
         (left, right)
+    }
+
+    /// How wide a why badge is: its text in `size.text-xs` with a small space each side, at most
+    /// [`MAX_WHY_WIDTH`].
+    fn why_width(&self, why: &str) -> f32 {
+        let text = self.key_label_advance(why) + 2.0 * self.ctx.space(Gap::Small);
+        text.min(MAX_WHY_WIDTH)
+    }
+
+    /// A why badge in `badge`: an outline in `color.divider` round its text in `muted`, which is
+    /// cut at the badge's edge.
+    fn why_badge(&mut self, why: &str, badge: Rect, muted: ColorToken) {
+        if badge.width <= 0.0 {
+            return;
+        }
+        self.push(outline(
+            ColorToken::Divider,
+            LengthToken::ThinLineWidth,
+            badge,
+        ));
+        let mut label = Vec::new();
+        let mut painter = Painter {
+            ctx: self.ctx,
+            look: self.look,
+            out: &mut label,
+        };
+        let start = badge.x + self.ctx.space(Gap::Small);
+        painter.sized_label(
+            why,
+            badge,
+            start,
+            (LengthToken::TextXs, (muted, WeightToken::Text)),
+        );
+        self.push(Command::Clip {
+            offset: Point::new(0.0, 0.0),
+            rect: badge,
+            commands: label,
+        });
     }
 
     /// How wide a row's end is: its parts and the gaps between them.

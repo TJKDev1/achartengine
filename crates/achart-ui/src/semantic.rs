@@ -265,13 +265,16 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
     node
 }
 
-/// What a screen reader reads after a row's name: its hint and the text at its end, keys
-/// joined with `+`, as the row shows them.
+/// What a screen reader reads after a row's name: its hint, the alias that found it, and the
+/// text at its end, keys joined with `+`, as the row shows them.
 #[cfg(feature = "row-parts")]
 fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
     let mut said: Vec<String> = Vec::new();
     if !parts.hint.is_empty() {
         said.push(parts.hint.as_ref().into());
+    }
+    if !parts.why.is_empty() {
+        said.push(format!("alias {}", parts.why));
     }
     for part in &parts.end {
         match part {
