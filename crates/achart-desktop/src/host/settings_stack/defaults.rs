@@ -11,6 +11,7 @@ use std::fmt;
 use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{AbandonError, AppEdit, Graph, SettingsLayer, UndoError, Walked};
 use achart_host::LayerValues;
+use achart_host::settings_schema::SettingsSchema;
 
 use super::{LayerTarget, Pending, Plan, StackError, TargetScope, Variant, encoded, layer_bytes};
 use crate::host::Host;
@@ -158,7 +159,8 @@ impl Host {
             Ok(Walked::Step { app_edits, label }) => {
                 let (mut changes, others) = split_preference_edits(app_edits);
                 changes.retain(|change| self.fits_your_defaults(change));
-                if let Err(error) = make_changes(preferences, &changes) {
+                let schema_of = |plugin: &str| self.schema_of(plugin).ok();
+                if let Err(error) = make_changes(preferences, &changes, schema_of) {
                     let put_back = back(self).err().map(Box::new);
                     return Err(PreferencesUndoError::Preferences {
                         error: Box::new(error),
@@ -179,7 +181,8 @@ impl Host {
                     edit,
                     app_edits: others,
                 };
-                match make_changes(preferences, &changes) {
+                let schema_of = |plugin: &str| self.schema_of(plugin).ok();
+                match make_changes(preferences, &changes, schema_of) {
                     Ok(()) => Err(PreferencesUndoError::Walk(diverged)),
                     Err(error) => Err(PreferencesUndoError::Preferences {
                         error: Box::new(error),
@@ -336,14 +339,15 @@ const TAG_PREFIX: &[u8] = b"achart-desktop.preferences.";
 
 /// Makes `changes` in the file, which isn't read when there are none, so a step that didn't
 /// edit your defaults walks whatever the file holds.
-fn make_changes(
+fn make_changes<'s>(
     preferences: &mut Preferences,
     changes: &[FieldChange],
+    schema_of: impl Fn(&str) -> Option<&'s SettingsSchema>,
 ) -> Result<(), PreferencesError> {
     if changes.is_empty() {
         return Ok(());
     }
-    preferences.make_changes(changes)
+    preferences.make_changes(changes, schema_of)
 }
 
 /// The preferences file's changes among `app_edits`, in order, and the other app edits.

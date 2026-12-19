@@ -106,7 +106,7 @@ pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,
     PaletteHistoryFile, palette_history_enabled, palette_history_field,
 };
-pub use settings::{DamagedLine, Preferences, PreferencesError, SettingsPage};
+pub use settings::{DamagedLine, Preferences, PreferencesError, SavedDefaults, SettingsPage};
 pub use share::{
     DEFAULTS_FOLDER, IgnoredLocal, ImportLine, ImportOutcome, ImportPreview, ImportTarget, Keep,
     LineNeed, MAX_SETUP_BYTES, MAX_SETUP_FILES, MAX_SHARE_FILE_BYTES, MigrationNote, NamedShare,

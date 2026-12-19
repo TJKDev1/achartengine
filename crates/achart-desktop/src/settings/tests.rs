@@ -344,7 +344,7 @@ fn another_version_or_a_huge_file_is_refused_and_left_alone() {
     let folder = empty_folder("prefs-refused");
     let path = folder.join("preferences.toml");
     fs::create_dir_all(&folder).unwrap();
-    fs::write(&path, "version = 2\n").unwrap();
+    fs::write(&path, "version = 3\n").unwrap();
     let error = Preferences::open(&path).unwrap_err();
     assert!(
         matches!(error, PreferencesError::Version { line: 1, .. }),
@@ -353,12 +353,12 @@ fn another_version_or_a_huge_file_is_refused_and_left_alone() {
     assert_eq!(
         error.to_string(),
         format!(
-            "{} line 1: expected `version = 1`, so another version of the app wrote it",
+            "{} line 1: expected `version = 1` or `version = 2`, so another version of the app wrote it",
             path.display()
         )
     );
     assert!(std::error::Error::source(&error).is_none());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "version = 2\n");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
 
     let limit = usize::try_from(Preferences::MAX_BYTES).unwrap();
     let mut text = String::from("version = 1\n");
@@ -702,7 +702,7 @@ fn hand_edit_to_damaged_version_or_oversized_file_is_refused_and_kept() {
         assert_unchanged(&preferences, &snapshot, text, label);
     }
 
-    let newer = "version = 2\n[app]\nmode = \"light\"\n";
+    let newer = "version = 3\n[app]\nmode = \"light\"\n";
     fs::write(&path, newer).unwrap();
     let error = preferences
         .set_app_value(&pins, "picker.pinned", "src.kraken")
@@ -732,7 +732,7 @@ fn empty_handle_refuses_to_overwrite_unreadable_newer_file() {
     let folder = empty_folder("prefs-empty-newer");
     let path = folder.join("preferences.toml");
     fs::create_dir_all(&folder).unwrap();
-    let newer = "version = 2\n[app]\nmode = \"light\"\n";
+    let newer = "version = 3\n[app]\nmode = \"light\"\n";
     fs::write(&path, newer).unwrap();
     let pins = PINS.to_schema();
     let mut from_empty = Preferences::empty(&path);
@@ -1108,6 +1108,299 @@ fn equality_and_debug_ignore_raw_disk_bytes() {
         damaged,
         Preferences::empty(&path),
         "different damaged lines"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+/// [`SMA`] after a step that renames `period` to `length`.
+const SMA_2: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("length", "Length", 20, 1..=500, 1)],
+)])
+.with_version(2)
+.with_steps(&[
+    achart_abi::settings_schema::StaticStep::to(2).with_renames(&[
+        achart_abi::settings_schema::StaticRename::new("period", "length"),
+    ]),
+]);
+
+const VERSION_1: &str = "version = 1\n[app]\nmode = \"dark\"\n\
+     [plugin.\"achart.sma\"]\nperiod = 20\n[plugin.\"other.sma\"]\nperiod = 9\n";
+
+#[test]
+fn a_version_1_section_reads_as_your_defaults_without_the_plugins_defaults() {
+    let folder = empty_folder("prefs-v1-read");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VERSION_1).unwrap();
+    let sma = SMA.to_schema();
+    let preferences = Preferences::open(&path).unwrap();
+    assert_eq!(
+        preferences.your_defaults("achart.sma", &sma),
+        SavedDefaults {
+            version: 1,
+            ..SavedDefaults::default()
+        }
+    );
+    assert_eq!(
+        preferences.your_defaults("other.sma", &sma),
+        SavedDefaults {
+            version: 1,
+            values: Settings::new().with("period", 9_i64),
+            variants: Vec::new(),
+        }
+    );
+    assert_eq!(preferences.plugin("other.sma", &sma).int("period"), Ok(9));
+    assert_eq!(
+        preferences.your_defaults("missing", &SMA_2.to_schema()),
+        SavedDefaults {
+            version: 2,
+            ..SavedDefaults::default()
+        },
+        "a plugin with no section has none, for its own version"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), VERSION_1);
+    assert_eq!(
+        file_names(&folder),
+        ["preferences.toml"],
+        "reading writes nothing"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_first_save_over_version_1_keeps_it_beside_and_writes_version_2() {
+    let folder = empty_folder("prefs-v1-backup");
+    let path = folder.join("preferences.toml");
+    let backup = folder.join("preferences.v1.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VERSION_1).unwrap();
+    let (app, sma) = (APP.to_schema(), SMA.to_schema());
+    let mut preferences = Preferences::open(&path).unwrap();
+    preferences.set_app_value(&app, "grid", false).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), VERSION_1);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "version = 2\n\n[app]\ngrid = false\nmode = \"dark\"\n\n[keys]\n\n\
+         [settings-versions]\n\n[plugin.\"achart.sma\"]\nperiod = 20\n\n\
+         [plugin.\"other.sma\"]\nperiod = 9\n",
+        "a section nothing edited keeps reading as version 1's"
+    );
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(
+        reopened.your_defaults("achart.sma", &sma),
+        preferences.your_defaults("achart.sma", &sma)
+    );
+
+    fs::write(&backup, "kept\n").unwrap();
+    preferences.set_app_value(&app, "grid", true).unwrap();
+    assert_eq!(
+        fs::read_to_string(&backup).unwrap(),
+        "kept\n",
+        "a save over version 2 keeps no copy"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_version_1_file_written_since_opening_is_kept_too() {
+    let folder = empty_folder("prefs-v1-changed");
+    let path = folder.join("prefs");
+    let mut preferences = Preferences::open(&path).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VERSION_1).unwrap();
+    preferences.set_keys(KeyOverrides::new()).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("prefs.v1")).unwrap(),
+        VERSION_1
+    );
+    assert_eq!(preferences.app(&APP.to_schema()).str("mode"), Ok("dark"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_edit_of_a_version_1_section_drops_its_defaults_and_records_the_version() {
+    let folder = empty_folder("prefs-v1-edit");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        &path,
+        "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\nold = 1\n",
+    )
+    .unwrap();
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let changes = preferences
+        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(30)))])
+        .unwrap();
+    assert_eq!(
+        changes,
+        [FieldChange {
+            plugin: "achart.sma".into(),
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(30)),
+        }],
+        "the default the version 1 section held isn't a value the user set"
+    );
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.ends_with(
+            "[settings-versions]\n\"achart.sma\" = 1\n\n\
+             [plugin.\"achart.sma\"]\nold = 1\nperiod = 30\n"
+        ),
+        "a setting the schema doesn't have stays, as in any layer: {text}"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+const VARIANTS: &str = "version = 2\n\n[app]\n\n[keys]\n\n\
+     [settings-versions]\n\"achart.sma\" = 1\n\n\
+     [plugin.\"achart.sma\"]\nperiod = 30\n\n\
+     [plugin.\"achart.sma\".timeframe.\"1h\"]\nperiod = 50\n\n\
+     [plugin.\"achart.sma\".symbol.\"BTC/USD\"]\nperiod = 7\n\n\
+     [plugin.\"achart.sma\".symbol.\"BTC/USD\".timeframe.\"1h\"]\nperiod = 9\n";
+
+#[test]
+fn variants_read_in_the_stacks_order_and_write_back_as_they_were() {
+    let folder = empty_folder("prefs-variants");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VARIANTS).unwrap();
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let period = |value: i64| Settings::new().with("period", value);
+    let saved = SavedDefaults {
+        version: 1,
+        values: period(30),
+        variants: vec![
+            (Variant::Timeframe("1h".into()), period(50)),
+            (Variant::Symbol("BTC/USD".into()), period(7)),
+            (
+                Variant::Both {
+                    symbol: "BTC/USD".into(),
+                    timeframe: "1h".into(),
+                },
+                period(9),
+            ),
+        ],
+    };
+    assert_eq!(preferences.your_defaults("achart.sma", &sma), saved);
+    let yours = saved.as_your_defaults();
+    assert_eq!(
+        (yours.version, yours.values, yours.variants),
+        (1, &saved.values, saved.variants.as_slice())
+    );
+    assert_eq!(preferences.plugin("achart.sma", &sma), period(30));
+
+    preferences
+        .set_app_value(&APP.to_schema(), "grid", false)
+        .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text, VARIANTS.replace("[app]\n", "[app]\ngrid = false\n"));
+    assert_eq!(file_names(&folder), ["preferences.toml"]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_edit_of_an_older_section_migrates_it_with_its_variants() {
+    let folder = empty_folder("prefs-migrate");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VARIANTS).unwrap();
+    let sma = SMA_2.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("length"), Ok(30));
+    assert_eq!(
+        preferences.your_defaults("achart.sma", &sma).version,
+        1,
+        "a copy keeps the version, so the resolver migrates it"
+    );
+    preferences
+        .set_plugin_fields("achart.sma", &sma, &[("length", Some(Setting::Int(40)))])
+        .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(
+        text.ends_with(
+            "[settings-versions]\n\"achart.sma\" = 2\n\n\
+             [plugin.\"achart.sma\"]\nlength = 40\n\n\
+             [plugin.\"achart.sma\".timeframe.\"1h\"]\nlength = 50\n\n\
+             [plugin.\"achart.sma\".symbol.\"BTC/USD\"]\nlength = 7\n\n\
+             [plugin.\"achart.sma\".symbol.\"BTC/USD\".timeframe.\"1h\"]\nlength = 9\n"
+        ),
+        "{text}"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_section_for_a_newer_settings_version_is_kept_and_not_applied() {
+    let folder = empty_folder("prefs-newer-section");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let newer = VARIANTS.replace("\"achart.sma\" = 1", "\"achart.sma\" = 3");
+    fs::write(&path, &newer).unwrap();
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert_eq!(preferences.plugin("achart.sma", &sma), sma.defaults());
+    assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
+
+    let error = preferences
+        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(40)))])
+        .unwrap_err();
+    assert!(
+        matches!(&error, PreferencesError::NewerSettings { plugin, version: 3 } if plugin == "achart.sma"),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.to_string(),
+        "your defaults for `achart.sma` are for its settings version 3, newer than the installed \
+         plugin's"
+    );
+    assert!(matches!(
+        preferences.set_plugin("achart.sma", &sma, sma.defaults()),
+        Err(PreferencesError::NewerSettings { .. })
+    ));
+    let undo = FieldChange {
+        plugin: "achart.sma".into(),
+        field: "period".into(),
+        before: Some(Setting::Int(30)),
+        after: None,
+    };
+    preferences.make_changes(&[undo], |_| Some(&sma)).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+
+    preferences
+        .set_app_value(&APP.to_schema(), "grid", false)
+        .unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    assert_eq!(text, newer.replace("[app]\n", "[app]\ngrid = false\n"));
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_undo_skips_a_plugin_with_no_schema() {
+    let folder = empty_folder("prefs-undo-unloaded");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, VARIANTS).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let undo = FieldChange {
+        plugin: "achart.sma".into(),
+        field: "period".into(),
+        before: Some(Setting::Int(30)),
+        after: None,
+    };
+    preferences
+        .make_changes(std::slice::from_ref(&undo), |_| None)
+        .unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), VARIANTS);
+    let sma = SMA.to_schema();
+    preferences.make_changes(&[undo], |_| Some(&sma)).unwrap();
+    assert!(
+        !fs::read_to_string(&path)
+            .unwrap()
+            .contains("[plugin.\"achart.sma\"]\nperiod = 30\n")
     );
     fs::remove_dir_all(folder).unwrap();
 }
