@@ -15,8 +15,9 @@ use super::super::{
 use super::{APP, Open, TEST_HELLO_WITHIN, connect, host, open, scratch, with_loop};
 
 /// How long a raw client waits for a line. A host that never answers, or a broken encoding,
-/// fails the test after this instead of hanging it.
-const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// fails the test after this instead of hanging it. Other tests build plugins with cargo at
+/// the same time, which can hold the host's threads back for a second or two.
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A connection with no hello said, which times out its reads.
 fn raw(discovery: &Discovery) -> UnixStream {
@@ -354,7 +355,7 @@ fn a_long_folder_puts_the_socket_in_the_socket_folder() {
     let answer = with_loop(&mut host, &rings, move || {
         connect(&reach).unwrap().request("app.info", None).unwrap()
     });
-    assert!(answer.is_err(), "reached through the socket folder");
+    assert!(answer.is_ok(), "reached through the socket folder");
     channel.close();
     assert!(!socket.exists(), "the socket is removed on close");
 

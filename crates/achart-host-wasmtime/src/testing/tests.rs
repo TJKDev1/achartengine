@@ -588,6 +588,7 @@ fn a_wasm_error_or_trap_in_update_keeps_its_step_time_and_clears_it_after() {
         level: LogLevel::Warn,
         message: "hi".into(),
         step,
+        source: None,
     };
     assert_eq!(
         logs.take(),

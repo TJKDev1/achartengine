@@ -194,7 +194,7 @@ impl Host {
             measurer: self.measurer.as_ref(),
             built: Vec::new(),
         };
-        factory.start(description)
+        factory.start(description, None)
     }
 }
 
@@ -212,6 +212,8 @@ pub(super) struct Linked {
     /// The panel's side of a panel's node, on the instance the node runs. A node the graph
     /// builds again, in a restart, a replace or a reload, gets a new one with it (ADR 0063).
     pub(super) panel: Option<HostedPanel>,
+    /// The log its plugin writes to, which names the node once the host knows its id.
+    logs: Logs,
     /// Alive while the node is. The graph drops a node when it's removed, replaced or
     /// restarted, and an edit drops one it built but couldn't put in place, so the host can
     /// tell a link it still needs from one it doesn't without knowing what each edit did.
@@ -229,10 +231,20 @@ impl Linked {
 pub(super) fn keep_links(links: &mut BTreeMap<NodeId, Linked>, built: Vec<(NodeId, Linked)>) {
     for (node, linked) in built {
         if linked.is_alive() {
+            linked.logs.name_node(node);
             links.insert(node, linked);
         }
     }
     links.retain(|_, linked| linked.is_alive());
+}
+
+/// The log a node of `plugin` writes to, which names `node` if the graph gave its id already.
+fn node_logs(logs: &Logs, plugin: &str, node: Option<NodeId>) -> Logs {
+    let logs = logs.written_by(plugin);
+    if let Some(node) = node {
+        logs.name_node(node);
+    }
+    logs
 }
 
 /// The node error inside `error`, or one with its message, for an edit that builds a node.
@@ -298,7 +310,7 @@ impl NodeFactory for Factory<'_> {
         node: NodeId,
         description: &NodeDescription,
     ) -> Result<Box<dyn Node>, NodeError> {
-        let (built, linked) = self.start(description).map_err(node_error)?;
+        let (built, linked) = self.start(description, Some(node)).map_err(node_error)?;
         self.built.push((node, linked));
         Ok(built)
     }
@@ -311,10 +323,12 @@ impl NodeFactory for Factory<'_> {
 
 impl Factory<'_> {
     /// Starts a node from `description`, whose kind names a loaded plugin, and returns it with
-    /// its link.
+    /// its link. Its log lines name `node` from Init on if the graph gave the id already, and
+    /// from when the host keeps its link otherwise.
     fn start(
         &self,
         description: &NodeDescription,
+        node: Option<NodeId>,
     ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
         let loaded = self
             .plugins
@@ -339,8 +353,9 @@ impl Factory<'_> {
         let storage: Rc<RefCell<dyn StorageBackend>> =
             Rc::<RefCell<FileStorage>>::clone(self.storage);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(self.network);
+        let logs = node_logs(self.logs, id, node);
         let services = HostServices::new(
-            self.logs.clone(),
+            logs.clone(),
             Grants::new(&loaded.manifest, &loaded.approved),
         )
         .with_storage(id, storage)
@@ -369,6 +384,7 @@ impl Factory<'_> {
         let linked = Linked {
             link,
             panel,
+            logs,
             alive: Rc::downgrade(&alive),
         };
         let tracked = Tracked {

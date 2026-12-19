@@ -7,7 +7,7 @@ use achart_abi::{
     Commands, ErrorKind, HostError, HostRequest, HostResponse, HttpMethod, LogLevel, SecretUse,
     Services, SocketMessage,
 };
-use achart_core::{Licence, LicenceRule, Timestamp};
+use achart_core::{Licence, LicenceRule, NodeId, Timestamp};
 use achart_draw::text::{Measure, Run};
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::format;
@@ -1591,11 +1591,17 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 ///
 /// Clones share the same lines, so the app keeps one clone and gives another to the node's
 /// [`HostServices`]. They share them through an `Rc<RefCell<_>>`, so a node and its log stay
-/// on one thread.
+/// on one thread. A clone made with [`written_by`](Self::written_by) names its plugin, and
+/// the node once [`name_node`](Self::name_node) gives it, in every line it writes, so one log
+/// can hold the lines of many nodes.
 ///
 /// The log keeps its newest lines, at most [`MAX_LOG_LINES`] of them and [`MAX_LOG_BYTES`] of
 /// messages, and counts the ones it dropped. A line longer than [`MAX_LOG_BYTES`] on its own is
 /// dropped whole, since keeping it would push out every other line.
+///
+/// A second reader that mustn't take the app's lines, such as the developer channel (ADR
+/// 0074), asks the log to [`keep_history`](Self::keep_history): a numbered copy of each line
+/// under the same limits, which [`history_after`](Self::history_after) reads without taking.
 ///
 /// The app may print a message to a terminal or show it in a window, so the log replaces with
 /// U+FFFD each control character, such as escape, carriage return or NUL, and each bidi
@@ -1605,6 +1611,9 @@ fn refuse(kind: ErrorKind, message: String) -> HostResponse {
 #[derive(Clone, Debug, Default)]
 pub struct Logs {
     book: Rc<RefCell<LogBook>>,
+    /// Who writes through this clone, which each line it writes names. Shared with the clones
+    /// of this clone, so naming the node reaches the instance's services.
+    source: Option<Rc<RefCell<LogSource>>>,
 }
 
 /// A line of a node's log.
@@ -1619,6 +1628,41 @@ pub struct LogLine {
     ///
     /// [`Context::now`]: achart_core::Context::now
     pub step: Option<Timestamp>,
+    /// The plugin and node that wrote the line, or `None` if it was written through a log made
+    /// without [`Logs::written_by`].
+    pub source: Option<LogSource>,
+}
+
+/// The plugin, and the node if the instance is one, that wrote a [`LogLine`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogSource {
+    /// The plugin's id.
+    pub plugin: String,
+    /// The node, or `None` for an instance outside the graph, such as a catalog or the shell.
+    pub node: Option<NodeId>,
+}
+
+/// A line of a log's history, with its number: 1 for the first line written after
+/// [`Logs::keep_history`], one more for each line after it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberedLine {
+    /// The line's number.
+    pub number: u64,
+    /// The line.
+    pub line: LogLine,
+}
+
+/// The lines of a log's history after a number, from [`Logs::history_after`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryPage {
+    /// The lines the history still holds after the number, oldest first.
+    pub lines: Vec<NumberedLine>,
+    /// How many lines after the number the history dropped to stay within its limits before
+    /// they were read.
+    pub dropped: u64,
+    /// The number of the newest line written, or 0 before the first. A reader whose number is
+    /// above it holds a number from another history.
+    pub newest: u64,
 }
 
 #[derive(Debug, Default)]
@@ -1627,6 +1671,17 @@ struct LogBook {
     /// The bytes of the messages in `lines`, at most [`MAX_LOG_BYTES`].
     bytes: usize,
     dropped: u64,
+    /// The numbered copy, while a reader asked for one.
+    history: Option<History>,
+}
+
+#[derive(Debug)]
+struct History {
+    lines: VecDeque<NumberedLine>,
+    /// The bytes of the messages in `lines`, at most [`MAX_LOG_BYTES`].
+    bytes: usize,
+    /// The number the next line gets.
+    next: u64,
 }
 
 impl Logs {
@@ -1634,6 +1689,28 @@ impl Logs {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A log that writes into this one's lines and names `plugin` in each. Give it to the
+    /// [`HostServices`] of that plugin's instance, and [`name_node`](Self::name_node) it once
+    /// the graph has given the node its id.
+    #[must_use]
+    pub fn written_by(&self, plugin: &str) -> Self {
+        Self {
+            book: Rc::clone(&self.book),
+            source: Some(Rc::new(RefCell::new(LogSource {
+                plugin: plugin.into(),
+                node: None,
+            }))),
+        }
+    }
+
+    /// Names `node` in the lines written from now on through this log and its clones. A log
+    /// not made with [`written_by`](Self::written_by) names no source, and this does nothing.
+    pub fn name_node(&self, node: NodeId) {
+        if let Some(source) = &self.source {
+            source.borrow_mut().node = Some(node);
+        }
     }
 
     /// Removes and returns the lines written since the last `take`, oldest first.
@@ -1651,6 +1728,46 @@ impl Logs {
         self.book.borrow().dropped
     }
 
+    /// Starts keeping a numbered history of the lines written from now on, beside the lines
+    /// [`take`](Self::take) gives, if it isn't kept already. It keeps the newest lines within
+    /// [`MAX_LOG_LINES`] and [`MAX_LOG_BYTES`], as the log does.
+    pub fn keep_history(&self) {
+        let mut book = self.book.borrow_mut();
+        if book.history.is_none() {
+            book.history = Some(History {
+                lines: VecDeque::new(),
+                bytes: 0,
+                next: 1,
+            });
+        }
+    }
+
+    /// Stops keeping the history and frees it.
+    pub fn drop_history(&self) {
+        self.book.borrow_mut().history = None;
+    }
+
+    /// The history's lines numbered above `after`, or `None` if no history is kept.
+    #[must_use]
+    pub fn history_after(&self, after: u64) -> Option<HistoryPage> {
+        let book = self.book.borrow();
+        let history = book.history.as_ref()?;
+        let oldest = history
+            .lines
+            .front()
+            .map_or(history.next, |line| line.number);
+        Some(HistoryPage {
+            lines: history
+                .lines
+                .iter()
+                .filter(|line| line.number > after)
+                .cloned()
+                .collect(),
+            dropped: oldest.saturating_sub(after.saturating_add(1)),
+            newest: history.next - 1,
+        })
+    }
+
     fn push(&self, level: LogLevel, message: &str, step: Option<Timestamp>) {
         let message = replace_unsafe_characters(message);
         let mut book = self.book.borrow_mut();
@@ -1666,11 +1783,34 @@ impl Logs {
             book.dropped += 1;
         }
         book.bytes += message.len();
-        book.lines.push_back(LogLine {
+        let line = LogLine {
             level,
             message,
             step,
+            source: self.source.as_ref().map(|source| source.borrow().clone()),
+        };
+        if let Some(history) = &mut book.history {
+            history.push(line.clone());
+        }
+        book.lines.push_back(line);
+    }
+}
+
+impl History {
+    fn push(&mut self, line: LogLine) {
+        let len = line.message.len();
+        while self.lines.len() == MAX_LOG_LINES || self.bytes + len > MAX_LOG_BYTES {
+            let Some(oldest) = self.lines.pop_front() else {
+                break;
+            };
+            self.bytes -= oldest.line.message.len();
+        }
+        self.bytes += len;
+        self.lines.push_back(NumberedLine {
+            number: self.next,
+            line,
         });
+        self.next += 1;
     }
 }
 

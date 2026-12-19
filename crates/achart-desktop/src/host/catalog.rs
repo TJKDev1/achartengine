@@ -186,7 +186,7 @@ impl Host {
             Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
         let network: Rc<RefCell<dyn NetBackend>> = Rc::<RefCell<Network>>::clone(&self.network);
         let services = HostServices::new(
-            self.logs.clone(),
+            self.logs.written_by(id),
             Grants::new(&loaded.manifest, &loaded.approved),
         )
         .with_storage(id, storage)

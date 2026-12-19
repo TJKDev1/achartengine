@@ -20,7 +20,7 @@ use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttrib
 
 use crate::DesktopError;
 use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
-use crate::host::{Host, PluginLoaded};
+use crate::host::{AppView, Host, PluginLoaded};
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use frame::{Seen, next_frame, still_settling, with_frame};
@@ -218,6 +218,13 @@ pub trait MultiWindowApp {
     /// [`WindowFrame::NONE`], so the system picks.
     fn frame(&self, _window: WindowKey) -> WindowFrame {
         WindowFrame::NONE
+    }
+
+    /// The app's [`Windows`](crate::Windows), if it is built on them, so the developer
+    /// channel's `app.info` lists each window's charts and panels (ADR 0074). The default is
+    /// `None`, and `app.info` then lists the windows by key and title alone.
+    fn chart_windows(&self) -> Option<&crate::Windows> {
+        None
     }
 
     /// Called when the window `window` opens, moves, resizes, or is maximized, restored or made
@@ -659,6 +666,7 @@ pub fn run_windows(
         system_mode: None,
         drops: PendingDrops::default(),
         fonts: None,
+        titled_dev: false,
     };
     // Live use: a panel's or shell's View stops after 16 ms (ADR 0063, ADR 0064).
     runner.host.watch_views();
@@ -679,7 +687,7 @@ pub fn run_windows(
     });
     // A request that came before the wake was set rang nothing, and its pending wake would
     // swallow every later ring, so it's answered now.
-    runner.host.serve_dev_channel();
+    runner.serve_dev_channel();
     runner.host.loads.wake().set(move || {
         let _ended = load_proxy.send_event(Woke::PluginCompiled);
     });
@@ -706,6 +714,16 @@ enum Woke {
 enum WakeSources {
     Yes,
     No,
+}
+
+/// The title a window shows for the app's `title`: with ` · Dev` at the end while the developer
+/// channel is open, so the user knows another process may be steering the app (ADR 0074).
+fn window_title(title: &str, dev_channel_open: bool) -> String {
+    if dev_channel_open {
+        format!("{title} · Dev")
+    } else {
+        title.to_owned()
+    }
 }
 
 /// The time of a step taken when the wall clock reads `wall`, nanoseconds since the Unix epoch,
@@ -1211,6 +1229,9 @@ struct Shown {
     /// Whether it opened maximized or full screen and the system hasn't said it is yet, so the
     /// loop doesn't tell the app ([`still_settling`]).
     settling: bool,
+    /// The title the window shows: the app's, with the `Dev` mark while the developer channel
+    /// is open.
+    title: String,
 }
 
 /// winit's handler: the host, the app, and the windows that are open.
@@ -1247,9 +1268,20 @@ struct Runner<A> {
     /// The fonts and weights of the app's theme and each window's at the last frame, to tell
     /// when they change.
     fonts: Option<Vec<Fonts>>,
+    /// Whether the windows' titles carry the `Dev` mark, as the last sync left them.
+    titled_dev: bool,
 }
 
 impl<A: MultiWindowApp> Runner<A> {
+    /// Answers the developer channel's requests, with the app's windows for `app.info`.
+    fn serve_dev_channel(&mut self) {
+        let view = AppView {
+            windows: self.app.windows(),
+            layout: self.app.chart_windows(),
+        };
+        self.host.serve_dev_channel(&view);
+    }
+
     /// Opens and closes windows to match the app's list, and stops the loop once it's empty.
     fn sync_windows(&mut self, event_loop: &ActiveEventLoop) -> Result<(), DesktopError> {
         if !self.started {
@@ -1264,7 +1296,10 @@ impl<A: MultiWindowApp> Runner<A> {
         for key in close {
             self.shown.remove(&key);
         }
+        let dev = self.host.dev_channel_open();
+        self.titled_dev = dev;
         for (key, title) in wanted {
+            let title = window_title(&title, dev);
             if open.contains(&key) {
                 let frame = self.app.frame(key);
                 match self.open_window(event_loop, title, frame) {
@@ -1274,6 +1309,11 @@ impl<A: MultiWindowApp> Runner<A> {
                     }
                     Err(error) => self.window_failed(key, error)?,
                 }
+            } else if let Some(shown) = self.shown.get_mut(&key)
+                && shown.title != title
+            {
+                shown.window.set_title(&title);
+                shown.title = title;
             }
         }
         if self.shown.is_empty() {
@@ -1289,7 +1329,7 @@ impl<A: MultiWindowApp> Runner<A> {
         title: String,
         frame: WindowFrame,
     ) -> Result<Shown, DesktopError> {
-        let attributes = with_frame(attributes(title, &self.options), frame, event_loop);
+        let attributes = with_frame(attributes(title.clone(), &self.options), frame, event_loop);
         let window = Arc::new(event_loop.create_window(attributes)?);
         let scale_factor = sanitize_scale(window.scale_factor());
         #[cfg(windows)]
@@ -1307,6 +1347,7 @@ impl<A: MultiWindowApp> Runner<A> {
             title_bar_clicks: TitleBarClicks::default(),
             frame,
             settling: frame.maximized || frame.full_screen,
+            title,
         })
     }
 
@@ -1391,6 +1432,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 title_bar_clicks,
                 frame,
                 settling,
+                title,
             }) = self.shown.remove(&key)
             else {
                 continue;
@@ -1414,6 +1456,7 @@ impl<A: MultiWindowApp> Runner<A> {
                             title_bar_clicks,
                             frame,
                             settling,
+                            title,
                         },
                     );
                 }
@@ -1832,7 +1875,15 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Woke) {
         match event {
             Woke::Network => self.network_woke(event_loop),
-            Woke::DevChannel => self.host.serve_dev_channel(),
+            Woke::DevChannel => {
+                self.serve_dev_channel();
+                // Opening or closing the channel changes every window's title.
+                if self.host.dev_channel_open() != self.titled_dev
+                    && let Err(failure) = self.sync_windows(event_loop)
+                {
+                    self.fail(event_loop, failure);
+                }
+            }
             Woke::FileDialog => {
                 let answered = self.file_answers();
                 if let Err(failure) = answered.and_then(|()| self.sync_windows(event_loop)) {

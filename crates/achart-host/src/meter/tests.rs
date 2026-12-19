@@ -104,6 +104,11 @@ fn a_meter_records_the_latest_update_until_taken() {
     meter.set_clock(ticking(5));
     run_metered(&meter, &[1, 2]);
     assert_eq!(
+        meter.latest().map(|usage| usage.now),
+        Some(Timestamp(2)),
+        "readable without taking"
+    );
+    assert_eq!(
         meter.take(),
         Some(Usage {
             now: Timestamp(2),
@@ -113,6 +118,7 @@ fn a_meter_records_the_latest_update_until_taken() {
         "the second update, timed by two reads of the clock"
     );
     assert_eq!(meter.take(), None, "taking empties it");
+    assert_eq!(meter.latest(), None, "and leaves nothing to read");
 }
 
 #[test]
@@ -224,4 +230,11 @@ fn message_usage_adds_up_and_keeps_the_slowest() {
     first_unknown.add(Some(2), Some(6));
     assert_eq!(first_unknown.fuel, None, "unknown from the first");
     assert_eq!(first_unknown.ticks, Some(10));
+}
+
+#[test]
+fn a_clone_shares_the_meter_and_a_new_one_doesnt() {
+    let meter = Meter::new();
+    assert!(meter.shares_with(&meter.clone()), "a clone");
+    assert!(!meter.shares_with(&Meter::new()), "another meter");
 }

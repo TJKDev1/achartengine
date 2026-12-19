@@ -79,6 +79,7 @@ fn a_log_line_reaches_the_nodes_log() {
             level: LogLevel::Warn,
             message: "slow input".into(),
             step: None,
+            source: None,
         }],
         "the line is in the log"
     );
@@ -305,6 +306,7 @@ fn a_line_longer_than_the_byte_cap_is_dropped_whole() {
             level: LogLevel::Info,
             message: "earlier".into(),
             step: None,
+            source: None,
         }],
         "the long line didn't push out the earlier one"
     );
@@ -424,6 +426,7 @@ fn log_lines_carry_the_links_step_time_and_restore_it_on_drop() {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        source: None,
     };
     assert_eq!(
         logs.take(),
@@ -435,5 +438,114 @@ fn log_lines_carry_the_links_step_time_and_restore_it_on_drop() {
             entry("outer-2", Some(Timestamp(10))),
             entry("after", None),
         ]
+    );
+}
+
+#[test]
+fn a_log_from_a_source_names_it_in_each_line() {
+    let logs = Logs::new();
+    let node = achart_core::NodeId::from_index(3);
+    let written = logs.written_by("ind.sma");
+    written.push(LogLevel::Info, "before its id", None);
+    written.clone().name_node(node);
+    written.push(LogLevel::Info, "tagged", None);
+    logs.name_node(node);
+    logs.push(LogLevel::Info, "untagged", None);
+    let sources: Vec<_> = logs.take().into_iter().map(|line| line.source).collect();
+    assert_eq!(
+        sources,
+        [
+            Some(crate::LogSource {
+                plugin: "ind.sma".into(),
+                node: None,
+            }),
+            Some(crate::LogSource {
+                plugin: "ind.sma".into(),
+                node: Some(node),
+            }),
+            None,
+        ],
+        "each line names its plugin, and its node once a clone named it"
+    );
+}
+
+#[test]
+fn the_history_numbers_lines_and_survives_a_take() {
+    let logs = Logs::new();
+    logs.push(LogLevel::Info, "before", None);
+    assert_eq!(logs.history_after(0), None, "no history until asked");
+    logs.keep_history();
+    for message in ["one", "two", "three"] {
+        logs.push(LogLevel::Info, message, None);
+    }
+    let _taken = logs.take();
+    let page = logs.history_after(1).unwrap();
+    let read: Vec<_> = page
+        .lines
+        .iter()
+        .map(|line| (line.number, line.line.message.as_str()))
+        .collect();
+    assert_eq!(read, [(2, "two"), (3, "three")], "the lines after 1");
+    assert_eq!(page.dropped, 0, "nothing dropped");
+    assert_eq!(page.newest, 3, "three lines written");
+    logs.keep_history();
+    assert_eq!(
+        logs.history_after(0).unwrap().lines.len(),
+        3,
+        "asking again keeps the history"
+    );
+    logs.drop_history();
+    assert_eq!(logs.history_after(0), None, "dropped");
+}
+
+#[test]
+fn the_history_keeps_the_newest_lines_and_counts_the_dropped() {
+    let logs = Logs::new();
+    logs.keep_history();
+    for _ in 0..MAX_LOG_LINES + 5 {
+        logs.push(LogLevel::Info, "x", None);
+    }
+    let page = logs.history_after(2).unwrap();
+    assert_eq!(page.lines.len(), MAX_LOG_LINES, "at most MAX_LOG_LINES");
+    assert_eq!(
+        page.lines.first().map(|line| line.number),
+        Some(6),
+        "the oldest kept"
+    );
+    assert_eq!(page.dropped, 3, "lines 3 to 5 went before they were read");
+    assert_eq!(
+        logs.history_after(1_000_000).unwrap(),
+        crate::HistoryPage {
+            newest: MAX_LOG_LINES as u64 + 5,
+            ..crate::HistoryPage::default()
+        },
+        "nothing after the newest"
+    );
+
+    let big = "y".repeat(MAX_LOG_BYTES / 2 + 1);
+    logs.push(LogLevel::Info, &big, None);
+    logs.push(LogLevel::Info, &big, None);
+    let page = logs.history_after(0).unwrap();
+    assert_eq!(page.lines.len(), 1, "two halves don't fit in MAX_LOG_BYTES");
+    assert_eq!(
+        page.lines.first().map(|line| line.number),
+        Some(MAX_LOG_LINES as u64 + 7),
+        "the newest is kept"
+    );
+    // The bytes of the line that went are counted out, so a line that brings the history to
+    // exactly MAX_LOG_BYTES still fits beside the second.
+    let rest = "z".repeat(MAX_LOG_BYTES - big.len());
+    logs.push(LogLevel::Info, &rest, None);
+    let kept: Vec<usize> = logs
+        .history_after(MAX_LOG_LINES as u64 + 6)
+        .unwrap()
+        .lines
+        .iter()
+        .map(|line| line.line.message.len())
+        .collect();
+    assert_eq!(
+        kept,
+        [big.len(), rest.len()],
+        "the second long line and the one that fills the history"
     );
 }

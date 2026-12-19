@@ -1244,6 +1244,29 @@ impl core::marker::Unpin for achart_host::Grants
 impl core::marker::UnsafeUnpin for achart_host::Grants
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::Grants
 impl core::panic::unwind_safe::UnwindSafe for achart_host::Grants
+pub struct achart_host::HistoryPage
+pub achart_host::HistoryPage::dropped: u64
+pub achart_host::HistoryPage::lines: alloc::vec::Vec<achart_host::NumberedLine>
+pub achart_host::HistoryPage::newest: u64
+impl core::clone::Clone for achart_host::HistoryPage
+pub fn achart_host::HistoryPage::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::HistoryPage
+impl core::cmp::PartialEq for achart_host::HistoryPage
+pub fn achart_host::HistoryPage::eq(&self, &Self) -> bool
+impl core::default::Default for achart_host::HistoryPage
+pub fn achart_host::HistoryPage::default() -> Self
+impl core::fmt::Debug for achart_host::HistoryPage
+pub fn achart_host::HistoryPage::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::HistoryPage
+impl core::marker::Forget for achart_host::HistoryPage
+impl core::marker::Freeze for achart_host::HistoryPage
+impl core::marker::Move for achart_host::HistoryPage
+impl core::marker::Send for achart_host::HistoryPage
+impl core::marker::Sync for achart_host::HistoryPage
+impl core::marker::Unpin for achart_host::HistoryPage
+impl core::marker::UnsafeUnpin for achart_host::HistoryPage
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::HistoryPage
+impl core::panic::unwind_safe::UnwindSafe for achart_host::HistoryPage
 pub struct achart_host::HostServices
 impl achart_host::HostServices
 pub fn achart_host::HostServices::for_catalog(self) -> Self
@@ -1423,6 +1446,7 @@ impl !core::panic::unwind_safe::UnwindSafe for achart_host::Listener
 pub struct achart_host::LogLine
 pub achart_host::LogLine::level: achart_abi::host_call::LogLevel
 pub achart_host::LogLine::message: alloc::string::String
+pub achart_host::LogLine::source: core::option::Option<achart_host::LogSource>
 pub achart_host::LogLine::step: core::option::Option<achart_core::column::Timestamp>
 impl core::clone::Clone for achart_host::LogLine
 pub fn achart_host::LogLine::clone(&self) -> Self
@@ -1441,11 +1465,36 @@ impl core::marker::Unpin for achart_host::LogLine
 impl core::marker::UnsafeUnpin for achart_host::LogLine
 impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LogLine
 impl core::panic::unwind_safe::UnwindSafe for achart_host::LogLine
+pub struct achart_host::LogSource
+pub achart_host::LogSource::node: core::option::Option<achart_core::graph::NodeId>
+pub achart_host::LogSource::plugin: alloc::string::String
+impl core::clone::Clone for achart_host::LogSource
+pub fn achart_host::LogSource::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::LogSource
+impl core::cmp::PartialEq for achart_host::LogSource
+pub fn achart_host::LogSource::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::LogSource
+pub fn achart_host::LogSource::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::LogSource
+impl core::marker::Forget for achart_host::LogSource
+impl core::marker::Freeze for achart_host::LogSource
+impl core::marker::Move for achart_host::LogSource
+impl core::marker::Send for achart_host::LogSource
+impl core::marker::Sync for achart_host::LogSource
+impl core::marker::Unpin for achart_host::LogSource
+impl core::marker::UnsafeUnpin for achart_host::LogSource
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::LogSource
+impl core::panic::unwind_safe::UnwindSafe for achart_host::LogSource
 pub struct achart_host::Logs
 impl achart_host::Logs
+pub fn achart_host::Logs::drop_history(&self)
 pub fn achart_host::Logs::dropped(&self) -> u64
+pub fn achart_host::Logs::history_after(&self, u64) -> core::option::Option<achart_host::HistoryPage>
+pub fn achart_host::Logs::keep_history(&self)
+pub fn achart_host::Logs::name_node(&self, achart_core::graph::NodeId)
 pub fn achart_host::Logs::new() -> Self
 pub fn achart_host::Logs::take(&self) -> alloc::vec::Vec<achart_host::LogLine>
+pub fn achart_host::Logs::written_by(&self, &str) -> Self
 impl core::clone::Clone for achart_host::Logs
 pub fn achart_host::Logs::clone(&self) -> Self
 impl core::default::Default for achart_host::Logs
@@ -1510,8 +1559,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::MessageUsage
 impl core::panic::unwind_safe::UnwindSafe for achart_host::MessageUsage
 pub struct achart_host::Meter
 impl achart_host::Meter
+pub fn achart_host::Meter::latest(&self) -> core::option::Option<achart_host::Usage>
 pub fn achart_host::Meter::new() -> Self
 pub fn achart_host::Meter::set_clock(&self, achart_host::Clock)
+pub fn achart_host::Meter::shares_with(&self, &Self) -> bool
 pub fn achart_host::Meter::take(&self) -> core::option::Option<achart_host::Usage>
 pub fn achart_host::Meter::take_panel(&self) -> core::option::Option<achart_host::PanelUsage>
 pub fn achart_host::Meter::updates(&self) -> u64
@@ -1630,6 +1681,26 @@ impl core::marker::Unpin for achart_host::NodeLink
 impl core::marker::UnsafeUnpin for achart_host::NodeLink
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_host::NodeLink
 impl !core::panic::unwind_safe::UnwindSafe for achart_host::NodeLink
+pub struct achart_host::NumberedLine
+pub achart_host::NumberedLine::line: achart_host::LogLine
+pub achart_host::NumberedLine::number: u64
+impl core::clone::Clone for achart_host::NumberedLine
+pub fn achart_host::NumberedLine::clone(&self) -> Self
+impl core::cmp::Eq for achart_host::NumberedLine
+impl core::cmp::PartialEq for achart_host::NumberedLine
+pub fn achart_host::NumberedLine::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_host::NumberedLine
+pub fn achart_host::NumberedLine::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_host::NumberedLine
+impl core::marker::Forget for achart_host::NumberedLine
+impl core::marker::Freeze for achart_host::NumberedLine
+impl core::marker::Move for achart_host::NumberedLine
+impl core::marker::Send for achart_host::NumberedLine
+impl core::marker::Sync for achart_host::NumberedLine
+impl core::marker::Unpin for achart_host::NumberedLine
+impl core::marker::UnsafeUnpin for achart_host::NumberedLine
+impl core::panic::unwind_safe::RefUnwindSafe for achart_host::NumberedLine
+impl core::panic::unwind_safe::UnwindSafe for achart_host::NumberedLine
 pub struct achart_host::PaletteStorage<B>
 impl<B: achart_host::StorageBackend> achart_host::PaletteStorage<B>
 pub fn achart_host::PaletteStorage<B>::bind_module(&mut self, &str, achart_host::ModuleDigest) -> core::result::Result<bool, achart_abi::host_call::HostError>

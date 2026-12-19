@@ -314,6 +314,7 @@ fn tool_calls_log_without_a_step() {
             level: LogLevel::Info,
             message: message.into(),
             step: None,
+            source: None,
         })
         .collect();
     assert_eq!(logs.take(), expected);

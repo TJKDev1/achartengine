@@ -2153,3 +2153,9 @@ fn ime_update_resends_cursor_area_when_scale_factor_changes() {
         "clearing caret turns IME off"
     );
 }
+
+#[test]
+fn the_title_carries_the_dev_mark_while_the_channel_is_open() {
+    assert_eq!(super::window_title("AChart", true), "AChart · Dev", "open");
+    assert_eq!(super::window_title("AChart", false), "AChart", "closed");
+}

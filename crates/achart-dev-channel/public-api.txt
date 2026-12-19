@@ -71,8 +71,9 @@ pub achart_dev_channel::ErrorKind::NotFound
 pub achart_dev_channel::ErrorKind::Other(alloc::string::String)
 pub achart_dev_channel::ErrorKind::Refused
 pub achart_dev_channel::ErrorKind::UnknownOp
+pub achart_dev_channel::ErrorKind::Unsupported
 impl achart_dev_channel::ErrorKind
-pub const achart_dev_channel::ErrorKind::ALL: [Self; 7]
+pub const achart_dev_channel::ErrorKind::ALL: [Self; 8]
 pub fn achart_dev_channel::ErrorKind::from_name(&str) -> Self
 pub fn achart_dev_channel::ErrorKind::name(&self) -> &str
 impl core::clone::Clone for achart_dev_channel::ErrorKind

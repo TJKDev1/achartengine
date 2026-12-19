@@ -46,10 +46,18 @@ pub const OUT_FOLDER: &str = "out";
 
 /// The operations the host answers, in the order the hello lists them. The event loop answers
 /// each in `host/dev_channel.rs`.
-pub(crate) const OPERATIONS: &[&str] = &[];
+pub(crate) const OPERATIONS: &[&str] = &[
+    "app.info",
+    "commands.list",
+    "graph.hash",
+    "graph.nodes",
+    "logs.read",
+    "plugins.list",
+    "usage.read",
+];
 
 /// The engine's version, as the hello and `channel.json` give it.
-const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The lock file the open channel holds, in the dev folder.
 const LOCK_FILE: &str = "channel.lock";
@@ -403,7 +411,7 @@ fn write_discovery(folder: &Path, discovery: &Discovery) -> io::Result<()> {
 }
 
 /// `len` bytes from the operating system's random source, as `2 * len` lowercase hex digits.
-fn random_hex(len: usize) -> Result<String, DevChannelError> {
+pub(crate) fn random_hex(len: usize) -> Result<String, DevChannelError> {
     let mut bytes = vec![0_u8; len];
     getrandom::fill(&mut bytes).map_err(|error| DevChannelError::Random(error.to_string()))?;
     Ok(hex(&bytes))

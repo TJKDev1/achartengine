@@ -173,8 +173,8 @@ pub use series::{
 };
 pub use service_registry::{Dependent, NeedProblem, Provider, UnmetNeed};
 pub use services::{
-    HostServices, LogLine, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES, MAX_LOG_LINES,
-    MAX_MEASURED_BYTES, MAX_SUBSCRIPTIONS_PER_NODE,
+    HistoryPage, HostServices, LogLine, LogSource, Logs, MAX_HOST_CALL_BYTES, MAX_LOG_BYTES,
+    MAX_LOG_LINES, MAX_MEASURED_BYTES, MAX_SUBSCRIPTIONS_PER_NODE, NumberedLine,
 };
 pub use settings_form::{
     FormEntry, FormSection, SettingsForm, TargetState, View, check_settings, check_settings_for,

@@ -506,3 +506,16 @@ fn inputs_lists_the_schemas_a_node_declared() {
     graph.remove(jitter);
     assert_eq!(graph.inputs(jitter), None, "a removed node has none");
 }
+
+#[test]
+fn outputs_lists_the_schemas_of_a_nodes_ports() {
+    let (mut graph, walk, jitter) = walk_into_jitter();
+    assert_eq!(graph.outputs(walk).map(<[_]>::len), Some(1), "the walk's");
+    assert_eq!(
+        graph.outputs(jitter).map(<[_]>::len),
+        Some(1),
+        "the jitter's"
+    );
+    graph.remove(jitter);
+    assert_eq!(graph.outputs(jitter), None, "a removed node has none");
+}

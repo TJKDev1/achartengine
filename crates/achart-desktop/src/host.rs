@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use achart_abi::{Settings, SettingsCodec};
 use achart_chart::SeriesInstances;
@@ -30,7 +29,6 @@ pub use unload::{UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
 use crate::DesktopError;
-use crate::dev_channel::Inbox;
 use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
@@ -134,9 +132,9 @@ pub struct Host {
     last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
     /// Whether each of the app's toggle commands is on, as the app set it (ADR 0078).
     app_command_states: BTreeMap<String, bool>,
-    /// The developer channel's requests while it is open (ADR 0074), and `None` while it is
-    /// closed.
-    dev_inbox: Option<Arc<Inbox>>,
+    /// The developer channel's requests and histories while it is open (ADR 0074), and `None`
+    /// while it is closed.
+    dev: Option<dev_channel::DevState>,
     /// What the channel's connections ring for the event loop to answer their requests.
     dev_wake: Wake,
     /// The plugins [`begin_load`](Self::begin_load) is compiling on worker threads (#519).
@@ -261,7 +259,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
-            dev_inbox: None,
+            dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
         }
@@ -422,6 +420,7 @@ impl Host {
             linked.is_alive() && (!linked.link.has_results() || graph.wake(node))
         });
         let stepped = graph.step(now);
+        self.record_dev_usage(now);
         self.deliver();
         self.refresh_command_states();
         stepped.map_err(DesktopError::Step)
@@ -579,7 +578,7 @@ impl Host {
             last_shell_installed: None,
             last_shell_actions: None,
             app_command_states: BTreeMap::new(),
-            dev_inbox: None,
+            dev: None,
             dev_wake: Wake::default(),
             loads: Loads::default(),
         }
@@ -642,6 +641,7 @@ impl std::fmt::Debug for Host {
 mod approval;
 mod catalog;
 mod dev_channel;
+pub(crate) use dev_channel::AppView;
 pub(crate) mod factory;
 pub(crate) mod loading;
 mod palette;

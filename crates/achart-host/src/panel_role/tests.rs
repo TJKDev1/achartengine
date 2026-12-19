@@ -800,6 +800,7 @@ fn info_line(message: &str, step: Option<Timestamp>) -> LogLine {
         level: LogLevel::Info,
         message: message.into(),
         step,
+        source: None,
     }
 }
 
