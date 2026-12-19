@@ -11,6 +11,7 @@ use achart_abi::{Settings, SettingsCodec};
 
 use super::super::tests::{host, wake_and_step, wasm};
 use super::AppView;
+use crate::YourDefaults;
 use crate::dev_channel::{DevChannel, Options};
 use crate::host::Host;
 use crate::tests::empty_folder;
@@ -114,7 +115,7 @@ fn logger(test: &str) -> (Host, DevChannel, NodeId) {
         .with("volatility", 0.1)
         .encode()
         .unwrap();
-    let node = host.add_node(&id, settings).unwrap();
+    let node = host.add_node(&id, settings, YourDefaults::none()).unwrap();
     (host, channel, node)
 }
 
