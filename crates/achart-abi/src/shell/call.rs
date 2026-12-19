@@ -33,8 +33,8 @@ const OPEN_SETTINGS: u64 = 30;
 const PLUGIN_MANAGER: u64 = 31;
 const INSTALL: u64 = 32;
 pub(crate) const OPEN_PALETTE: u64 = 33;
-// 34 and 35, the command state and the clipboard write, any plugin of their roles may make
-// (ADR 0078, ADR 0009), so the shell's calls resume after them.
+// 34 and 35 are the command state and the clipboard write (ADR 0078, ADR 0009), which other
+// roles make, so the shell's numbering skips them.
 pub(crate) const SET_CHART_TYPE: u64 = 36;
 
 const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33 or 36";

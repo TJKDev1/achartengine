@@ -448,10 +448,10 @@ impl Host {
         self.graph.add_series(series).map_err(StackError::Series)
     }
 
-    /// The settings series `id`, which is `series`, gets as a series of `kind`: what `kind`'s
-    /// stack resolves to for its owner, under the values of its own layer for every symbol and
-    /// timeframe. Of those, the ones `kind`'s schema has a field for, and that fit it, move;
-    /// the rest go. A kind with no settings schema gets none.
+    /// The settings `series`, whose id is `id`, would have as a series of `kind`: what `kind`'s
+    /// stack resolves to for its owner, plus the values of its own layer for every symbol and
+    /// timeframe that `kind`'s schema has a field for and that fit it. Its other values are
+    /// dropped. A kind with no settings schema gets no settings.
     ///
     /// # Errors
     ///

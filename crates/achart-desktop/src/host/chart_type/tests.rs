@@ -239,27 +239,34 @@ fn an_unknown_or_unsuitable_kind_is_refused_with_no_edit() {
     let (mut host, chart, _id) = charted("chart-type-refused");
     let before = snapshot(&host);
     let revision = host.graph().revision();
-    let refused = [
-        ("test.missing", "UnknownKind"),
-        (VOLUME, "NotAChartType"),
-        (OHLC, "Unfit"),
-    ];
-    for (kind, expected) in refused {
-        let error = host.set_chart_type(chart, kind).unwrap_err();
-        let name = match error {
-            ChartTypeError::UnknownKind(_) => "UnknownKind",
-            ChartTypeError::NotAChartType(_) => "NotAChartType",
-            ChartTypeError::Unfit { .. } => "Unfit",
-            ChartTypeError::NoSuchChart(_)
-            | ChartTypeError::NoPriceSeries(_)
-            | ChartTypeError::Stack(_) => "other",
-        };
-        assert_eq!(name, expected, "{kind}: {error}");
-    }
-    assert!(matches!(
-        host.set_chart_type(ChartId(99), AREA),
-        Err(ChartTypeError::NoSuchChart(ChartId(99)))
-    ));
+    assert!(
+        matches!(
+            host.set_chart_type(chart, "test.missing"),
+            Err(ChartTypeError::UnknownKind(_))
+        ),
+        "a kind that isn't loaded"
+    );
+    assert!(
+        matches!(
+            host.set_chart_type(chart, VOLUME),
+            Err(ChartTypeError::NotAChartType(_))
+        ),
+        "volume isn't a chart type"
+    );
+    assert!(
+        matches!(
+            host.set_chart_type(chart, OHLC),
+            Err(ChartTypeError::Unfit { .. })
+        ),
+        "four prices don't fit a source of closes"
+    );
+    assert!(
+        matches!(
+            host.set_chart_type(ChartId(99), AREA),
+            Err(ChartTypeError::NoSuchChart(ChartId(99)))
+        ),
+        "a chart that doesn't exist"
+    );
     assert_eq!(snapshot(&host), before, "nothing changed");
     assert_eq!(host.graph().revision(), revision, "nothing was recorded");
 }

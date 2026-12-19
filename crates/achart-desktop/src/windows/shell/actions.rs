@@ -440,8 +440,8 @@ fn set_timeframe_call(
     Ok(ShellCallAnswer::Done)
 }
 
-/// Sets a chart's type, and makes the chart-type commands mark it: the shell acted on this
-/// chart, so it is the one the user works in.
+/// Sets a chart's type, and then makes the chart-type commands mark it: the shell acted on this
+/// chart, so it is the one the user works in. A refused call changes neither.
 fn set_chart_type_call(
     windows: &Windows,
     host: &mut Host,
@@ -449,9 +449,9 @@ fn set_chart_type_call(
     kind: &str,
 ) -> Result<ShellCallAnswer, HostError> {
     existing_chart_window(windows, chart)?;
-    host.show_chart_type(Some(chart));
     host.set_chart_type(chart, kind)
         .map_err(|error| chart_type_error(&error))?;
+    host.show_chart_type(Some(chart));
     Ok(ShellCallAnswer::Done)
 }
 

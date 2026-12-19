@@ -405,11 +405,14 @@ indicator moved under the candles would, which the order makes the user's choice
 **The edit.** `Host::set_chart_type(chart, kind)` gives the price series the new kind with
 `set_series`, in one undo group with the removal of the series' own settings layers, so one
 undo puts back the kind, the settings and the layers exactly. The series keeps its id, its place
-in the order, its inputs, its owner and its placements. Its settings become what the new kind's
+in the order, its inputs, its owner and its placements.
+
+Its settings become what the new kind's
 stack resolves to for its owner, with the values of its own layer for every symbol and timeframe
 on top; of those, the ones the new kind's schema has a field for, and that fit it, move, such as
 the colour a line and an area share, and the rest go, with its own layers for a symbol or a
 timeframe. Your defaults reach it through the workspace's copy, as for a series the app adds.
+
 The host refuses, making no edit, a kind it hasn't loaded, a kind that isn't a chart type, and a
 kind whose Bind with those settings doesn't fit the outputs the series is bound to, such as
 candles on a dataset of closes.
@@ -417,8 +420,8 @@ candles on a dataset of closes.
 **The shell's call (amends [ADR 0064](0064-shell-role.md)).** Set chart type, host call 36,
 `[36, chart, kind: str]`, with the kind a plugin id, makes the edit. Calls 34 and 35 are the
 command state and the clipboard write that other roles make, so the shell's calls continue
-after them. The app refuses each of the host's refusals above as Malformed, as it refuses a chart
-that doesn't exist, and so does a chart with no price series. It is in `ABI_VERSION` 11, which still
+after them. The app answers Malformed when the chart doesn't exist, when it has no price series,
+and for each refusal of the host's above. It is in `ABI_VERSION` 11, which still
 gathers layout changes before the ABI is published (DESIGN §6.5).
 
 **The command (follows [ADR 0078](0078-toggle-command-state.md)).** `Host::chart_type_commands`

@@ -1,11 +1,11 @@
 //! A chart's type: the kind of series that draws its prices, such as candles or a line, and the
-//! one undoable edit that changes it (ADR 0065's amendment for #688).
+//! one undoable edit that changes it (ADR 0065, "Amendment: a chart's type").
 //!
-//! A chart type is a loaded kind of series that, bound with its schema's defaults, reads one
-//! time-keyed input and only price columns of it: `open`, `high`, `low` and `close`. The host
-//! binds each kind once when it is added or loaded, so a series plugin declares it by what its
-//! Bind answers, and no manifest field says it. A chart's price series is its first series, in
-//! the graph's order, whose kind is a chart type.
+//! A loaded kind is a chart type if, bound with its schema's defaults, it reads one time-keyed
+//! input and only the columns `open`, `high`, `low` and `close`. The host binds each kind once
+//! when it is added or loaded, so a series plugin declares it through its Bind and needs no
+//! manifest field. A chart's price series is its first series, in the graph's order, whose kind
+//! is a chart type.
 
 use std::fmt;
 
@@ -20,7 +20,7 @@ use achart_series::Bound;
 use super::series::{HostKinds, SeriesKind};
 use super::{Host, StackError};
 
-/// The prefix of the app command that makes a chart a chart type, followed by the kind, such as
+/// The prefix of every chart-type command's id, which the kind follows, as in
 /// `chart.type.chart.line`. [`Host::chart_type_commands`] lists one for each chart type.
 pub const CHART_TYPE_COMMAND: &str = "chart.type.";
 
@@ -74,7 +74,7 @@ impl From<StackError> for ChartTypeError {
 }
 
 impl Host {
-    /// The loaded kinds of series that can draw a chart's prices, in order of kind.
+    /// The loaded kinds of series that can draw a chart's prices, sorted by kind.
     #[must_use]
     pub fn chart_types(&self) -> Vec<&str> {
         self.chart_types.iter().map(String::as_str).collect()
@@ -94,10 +94,9 @@ impl Host {
     /// `chart.candles`, and returns whether that changed anything.
     ///
     /// The price series keeps its id, its place in the order, its inputs, owner and
-    /// placements. Its settings become what `kind`'s stack resolves to, with the values of its
-    /// own layer that `kind`'s schema takes on top, such as a colour a line and an area share.
-    /// Its own layers go, and the edit is one undo step, which puts back the kind, the settings
-    /// and the layers.
+    /// placements. Its settings become what `kind`'s stack resolves to, plus the values of its
+    /// own layer that `kind` also has a field for, such as the colour a line and an area share.
+    /// Its own layers are removed. The whole edit is one undo step.
     ///
     /// # Errors
     ///
@@ -132,9 +131,7 @@ impl Host {
             ..series
         };
         self.graph.begin_group();
-        // The series keeps its owner and placements, which the graph checked when they were
-        // set, so this isn't refused; the layers go after it, so a refusal would leave none
-        // removed.
+        // Remove the layers only once the series is set, so a refusal leaves both as they were.
         let set = self.graph.set_series(id, switched);
         if set.is_ok() {
             for key in self.graph.layers_scoped(LayerScope::Series(id)) {
@@ -147,11 +144,12 @@ impl Host {
         Ok(true)
     }
 
-    /// An app command for each chart type, which the app adds to its own: id
-    /// [`CHART_TYPE_COMMAND`] and the kind, titled with the kind's display name, undoable and a
-    /// toggle. The host keeps their states: the one of the [shown](Self::show_chart_type)
-    /// chart's type is on and the others off. A kind whose command id would be longer than an
-    /// id may be is left out.
+    /// One undoable toggle app command per chart type, for the app to add to its own commands.
+    ///
+    /// The id is [`CHART_TYPE_COMMAND`] followed by the kind, and the title is the kind's
+    /// display name. The host keeps their states: the [shown](Self::show_chart_type) chart's
+    /// type is on and the others are off. A kind whose command id would be longer than an id
+    /// may be is left out.
     #[must_use]
     pub fn chart_type_commands(&self) -> Vec<Command> {
         let flags = CommandFlags {
@@ -180,7 +178,7 @@ impl Host {
     /// Runs the app command `command` on `chart` if it is a chart type's, from
     /// [`chart_type_commands`](Self::chart_type_commands): shows `chart`'s type and sets it
     /// with [`set_chart_type`](Self::set_chart_type). `None` for any other command, which the
-    /// app runs itself.
+    /// app runs itself; `Some` holds what `set_chart_type` returned.
     pub fn run_chart_type_command(
         &mut self,
         chart: ChartId,
@@ -210,8 +208,9 @@ impl Host {
             .map(|(_, series)| series.kind == kind)
     }
 
-    /// Binds the loaded kind `kind` with its schema's defaults and keeps whether it is a chart
-    /// type. The host calls it each time it adds, loads or reloads a kind.
+    /// Binds the loaded kind `kind` with its schema's defaults, keeps whether it is a chart
+    /// type, and refreshes the chart-type marks. The host calls it each time it adds, loads or
+    /// reloads a kind.
     pub(super) fn note_chart_type(&mut self, kind: &str) {
         let defaults = self
             .series_kinds
@@ -228,6 +227,7 @@ impl Host {
         } else {
             self.chart_types.remove(kind);
         }
+        self.refresh_command_states();
     }
 
     /// Whether a series of `kind` with `settings` reads only prices, from what `series` is

@@ -2046,9 +2046,10 @@ fn add_walk(app: &mut App, owner: GraphOwner) -> NodeId {
         .unwrap()
 }
 
-#[test]
-fn set_chart_type_switches_the_price_series_and_marks_it() {
-    let mut app = App::new("shell-chart-type", false);
+/// An app with a chart, native line, area and volume kinds, and a line of a source's closes
+/// that draws the chart's prices.
+fn charted_line(test: &str) -> (App, ChartId, achart_core::SeriesId) {
+    let mut app = App::new(test, false);
     let (_key, chart) = app.chart_window();
     app.host
         .add_native_series("test.line", || Box::new(Line))
@@ -2074,6 +2075,12 @@ fn set_chart_type_switches_the_price_series_and_marks_it() {
             }],
         })
         .unwrap();
+    (app, chart, series)
+}
+
+#[test]
+fn set_chart_type_switches_the_price_series_and_marks_it() {
+    let (mut app, chart, series) = charted_line("shell-chart-type");
     let kind = |app: &App| app.host.graph().series(series).unwrap().kind.clone();
 
     act_done(
@@ -2089,6 +2096,7 @@ fn set_chart_type_switches_the_price_series_and_marks_it() {
         Some(true),
         "the call shows the chart's type"
     );
+    app.host.show_chart_type(None);
     for refused in ["test.volume", "test.missing"] {
         let call = ShellCall::SetChartType {
             chart,
@@ -2106,6 +2114,11 @@ fn set_chart_type_switches_the_price_series_and_marks_it() {
         "no chart 99"
     );
     assert_eq!(kind(&app), "test.area", "a refused call changes nothing");
+    assert_eq!(
+        app.host.command_state(None, "chart.type.test.area"),
+        None,
+        "a refused call shows no chart"
+    );
     let _undone = app.host.undo().unwrap();
     assert_eq!(kind(&app), "test.line", "undo takes the switch back");
 }
