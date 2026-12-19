@@ -21,8 +21,9 @@ use crate::{Host, Preferences, Subject, TargetScope, Variant};
 /// The kind the native line runs as.
 const NATIVE_LINE: &str = "native.line";
 
-/// A host with the native line as `native.line`, a `BTCUSDT` `1h` chart in window 1, a ten-row
-/// source, and a line of the chart's own drawing its `close` column, resolved from its stack.
+/// A host with the native line as `native.line`, a `BTCUSDT` `1h` chart in window 1 and a
+/// ten-row source. The chart owns a line of the source's `close` column, added with the
+/// settings its stack resolves to.
 fn native_line(name: &str) -> (Host, ChartId, SeriesId, OutputPort) {
     let mut host = new_host(&empty_folder(name));
     host.add_native_series(NATIVE_LINE, || Box::new(Line))
@@ -99,10 +100,12 @@ fn a_native_series_redraws_through_its_layers_undo_and_reset() {
         "the line redraws with the chart layer's colour"
     );
     let resolved = host.resolve_settings(Subject::Series(id)).unwrap();
+    // A chart-owned series' stack has four layers (every symbol and timeframe, then the
+    // variants) for each of defaults, workspace and window below the chart's.
     assert_eq!(
         resolved.source("color"),
         Source::Layer(12),
-        "the chart's layer set the colour"
+        "the chart layer supplies the colour"
     );
 
     let _undone = host.undo().unwrap();
@@ -152,7 +155,7 @@ fn your_defaults_for_a_native_kind_draw_its_series() {
             .unwrap()
             .source("color"),
         Source::Layer(0),
-        "the workspace's copy of your defaults set it"
+        "the series takes its colour from your defaults, the bottom layer"
     );
 
     let added = host

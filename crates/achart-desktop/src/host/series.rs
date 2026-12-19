@@ -109,7 +109,8 @@ impl Host {
     /// Runs the graph's series of kind `kind` as the native series `start` makes, with their
     /// settings decoded as a workspace saves them.
     ///
-    /// The kind's settings schema is the one [`Series::settings`] declares. Like a series
+    /// The kind's settings schema is the one [`Series::settings`] declares, read once from a
+    /// series `start` makes, so every series of the kind must declare the same. Like a series
     /// plugin's, it is listed by [`settings_schemas`](Self::settings_schemas) and gives series of
     /// the kind a settings stack (ADR 0062), so their settings have layers, your defaults and a
     /// form.

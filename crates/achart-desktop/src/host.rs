@@ -589,8 +589,9 @@ impl Host {
         }
     }
 
-    /// The settings schema of each loaded plugin that declares one, node or series, by id in byte
-    /// order, for [`Preferences::pages`](crate::Preferences::pages).
+    /// The settings schema of each loaded plugin that declares one, node or series, and of each
+    /// native series kind, by id in byte order, for
+    /// [`Preferences::pages`](crate::Preferences::pages).
     pub fn settings_schemas(&self) -> impl Iterator<Item = (&str, &SettingsSchema)> {
         let mut schemas: BTreeMap<&str, &SettingsSchema> = self
             .plugins
