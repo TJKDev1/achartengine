@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme.workspace = true
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 authors.workspace = true
@@ -18,7 +18,26 @@ workspace = true
 name = "achart"
 crate-type = ["cdylib", "rlib"]
 
+# What it may depend on is in scripts/check-layering.sh: the bindings sit on top, as a host does.
 [dependencies]
+# The settings codec, so series settings reach the graph as a workspace saves them (ADR 0040).
+achart-abi = { path = "../achart-abi", version = "0.0.0" }
+achart-chart = { path = "../achart-chart", version = "0.0.0" }
+achart-core = { path = "../achart-core", version = "0.0.0" }
+achart-draw = { path = "../achart-draw", version = "0.0.0" }
+# The SMA node.
+achart-indicators = { path = "../../plugins/indicators", version = "0.0.0" }
+# The candles.
+achart-market-series = { path = "../../plugins/market-series", version = "0.0.0" }
 achart-render-cpu = { path = "../achart-render-cpu", version = "0.0.0" }
+# The line.
+achart-series = { path = "../achart-series", version = "0.0.0" }
+# The CSV reader.
+achart-sources = { path = "../../plugins/sources", version = "0.0.0" }
+achart-view = { path = "../achart-view", version = "0.0.0" }
 # The Python bindings (DESIGN D11).
 pyo3 = { version = "0.30.1", features = ["abi3-py310"] }
+
+[dev-dependencies]
+# The tests run Python in the test process and import the module from there.
+pyo3 = { version = "0.30.1", features = ["abi3-py310", "auto-initialize"] }

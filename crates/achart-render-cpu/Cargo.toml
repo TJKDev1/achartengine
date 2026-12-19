@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme.workspace = true
+readme = "README.md"
 keywords.workspace = true
 categories.workspace = true
 authors.workspace = true
@@ -16,9 +16,14 @@ workspace = true
 
 [dependencies]
 achart-draw = { path = "../achart-draw", version = "0.0.0" }
-# Shapes text runs into glyphs, as the wgpu frontend does.
-harfrust = "0.16.2"
-# Reads glyph outlines from the font, as the wgpu frontend does.
-skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
+# Maps each command to Canvas2D calls, which this crate answers with tiny-skia, so an image is
+# snapped, dashed and clipped as the browser host draws it.
+achart-frontend-canvas = { path = "../achart-frontend-canvas", version = "0.0.0" }
+# Places and draws glyphs as the wgpu frontend does.
+achart-text = { path = "../achart-text", version = "0.0.0" }
 # Fills and strokes paths into a pixmap, and encodes it as a PNG (DESIGN §11).
-tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = [
+  "std",
+  "simd",
+  "png-format",
+] }

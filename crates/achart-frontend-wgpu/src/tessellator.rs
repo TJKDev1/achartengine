@@ -23,7 +23,7 @@ pub struct Tessellator {
     scale_factor: f64,
 }
 
-// The atlas holds skrifa's `Font`, which has no `Debug`.
+// The glyph atlas's million bytes wouldn't help anyone reading it.
 impl core::fmt::Debug for Tessellator {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Tessellator").finish_non_exhaustive()

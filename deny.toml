@@ -21,7 +21,7 @@ allow = [
   "Zlib",
   "Unicode-3.0",
   "CC0-1.0",
-  # The Inter font built into achart-frontend-wgpu (ADR 0007).
+  # The Inter font built into achart-text (ADR 0007).
   "OFL-1.1",
 ]
 # Mozilla's root certificates, which rustls-platform-verifier carries for systems whose own store

@@ -142,15 +142,13 @@ dependencies = [
  "achart-market-series",
  "achart-series",
  "achart-sources",
+ "achart-text",
  "achart-tools",
  "achart-transforms",
  "achart-view",
- "harfrust",
  "pollster",
- "skrifa",
  "wgpu",
  "winit",
- "zeno",
 ]
 
 [[package]]
@@ -275,7 +273,16 @@ dependencies = [
 name = "achart-py"
 version = "0.0.0"
 dependencies = [
+ "achart-abi",
+ "achart-chart",
+ "achart-core",
+ "achart-draw",
+ "achart-indicators",
+ "achart-market-series",
  "achart-render-cpu",
+ "achart-series",
+ "achart-sources",
+ "achart-view",
  "pyo3",
 ]
 
@@ -284,8 +291,8 @@ name = "achart-render-cpu"
 version = "0.0.0"
 dependencies = [
  "achart-draw",
- "harfrust",
- "skrifa",
+ "achart-frontend-canvas",
+ "achart-text",
  "tiny-skia 0.12.0",
 ]
 
@@ -486,6 +493,16 @@ dependencies = [
  "achart-host-wasmtime",
  "achart-sdk",
  "achart-ui",
+]
+
+[[package]]
+name = "achart-text"
+version = "0.0.0"
+dependencies = [
+ "achart-draw",
+ "harfrust",
+ "skrifa",
+ "zeno",
 ]
 
 [[package]]

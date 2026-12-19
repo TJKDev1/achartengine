@@ -1,0 +1,92 @@
+pub mod achart_text
+pub struct achart_text::GlyphKey
+pub achart_text::GlyphKey::glyph: u32
+pub achart_text::GlyphKey::size: u32
+pub achart_text::GlyphKey::step: u8
+impl core::clone::Clone for achart_text::GlyphKey
+pub fn achart_text::GlyphKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_text::GlyphKey
+impl core::cmp::Ord for achart_text::GlyphKey
+pub fn achart_text::GlyphKey::cmp(&self, &Self) -> core::cmp::Ordering
+impl core::cmp::PartialEq for achart_text::GlyphKey
+pub fn achart_text::GlyphKey::eq(&self, &Self) -> bool
+impl core::cmp::PartialOrd for achart_text::GlyphKey
+pub fn achart_text::GlyphKey::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::fmt::Debug for achart_text::GlyphKey
+pub fn achart_text::GlyphKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_text::GlyphKey
+impl core::marker::StructuralPartialEq for achart_text::GlyphKey
+impl core::marker::Forget for achart_text::GlyphKey
+impl core::marker::Freeze for achart_text::GlyphKey
+impl core::marker::Move for achart_text::GlyphKey
+impl core::marker::Send for achart_text::GlyphKey
+impl core::marker::Sync for achart_text::GlyphKey
+impl core::marker::Unpin for achart_text::GlyphKey
+impl core::marker::UnsafeUnpin for achart_text::GlyphKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::GlyphKey
+impl core::panic::unwind_safe::UnwindSafe for achart_text::GlyphKey
+pub struct achart_text::GlyphMask
+pub achart_text::GlyphMask::coverage: alloc::vec::Vec<u8>
+pub achart_text::GlyphMask::height: u32
+pub achart_text::GlyphMask::left: i32
+pub achart_text::GlyphMask::top: i32
+pub achart_text::GlyphMask::width: u32
+impl core::clone::Clone for achart_text::GlyphMask
+pub fn achart_text::GlyphMask::clone(&self) -> Self
+impl core::cmp::Eq for achart_text::GlyphMask
+impl core::cmp::PartialEq for achart_text::GlyphMask
+pub fn achart_text::GlyphMask::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_text::GlyphMask
+pub fn achart_text::GlyphMask::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_text::GlyphMask
+impl core::marker::Forget for achart_text::GlyphMask
+impl core::marker::Freeze for achart_text::GlyphMask
+impl core::marker::Move for achart_text::GlyphMask
+impl core::marker::Send for achart_text::GlyphMask
+impl core::marker::Sync for achart_text::GlyphMask
+impl core::marker::Unpin for achart_text::GlyphMask
+impl core::marker::UnsafeUnpin for achart_text::GlyphMask
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::GlyphMask
+impl core::panic::unwind_safe::UnwindSafe for achart_text::GlyphMask
+pub struct achart_text::Inter
+impl achart_text::Inter
+pub fn achart_text::Inter::draw(&self, achart_text::GlyphKey) -> core::option::Option<achart_text::GlyphMask>
+pub fn achart_text::Inter::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
+pub fn achart_text::Inter::new() -> core::option::Option<Self>
+pub fn achart_text::Inter::place(&self, achart_draw::Point, &str, f32) -> alloc::vec::Vec<achart_text::PlacedGlyph>
+impl core::clone::Clone for achart_text::Inter
+pub fn achart_text::Inter::clone(&self) -> Self
+impl core::fmt::Debug for achart_text::Inter
+pub fn achart_text::Inter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::Inter
+impl core::marker::Freeze for achart_text::Inter
+impl core::marker::Move for achart_text::Inter
+impl core::marker::Send for achart_text::Inter
+impl core::marker::Sync for achart_text::Inter
+impl core::marker::Unpin for achart_text::Inter
+impl core::marker::UnsafeUnpin for achart_text::Inter
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_text::Inter
+impl !core::panic::unwind_safe::UnwindSafe for achart_text::Inter
+pub struct achart_text::PlacedGlyph
+pub achart_text::PlacedGlyph::key: achart_text::GlyphKey
+pub achart_text::PlacedGlyph::x: f32
+pub achart_text::PlacedGlyph::y: f32
+impl core::clone::Clone for achart_text::PlacedGlyph
+pub fn achart_text::PlacedGlyph::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_text::PlacedGlyph
+pub fn achart_text::PlacedGlyph::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_text::PlacedGlyph
+pub fn achart_text::PlacedGlyph::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_text::PlacedGlyph
+impl core::marker::StructuralPartialEq for achart_text::PlacedGlyph
+impl core::marker::Forget for achart_text::PlacedGlyph
+impl core::marker::Freeze for achart_text::PlacedGlyph
+impl core::marker::Move for achart_text::PlacedGlyph
+impl core::marker::Send for achart_text::PlacedGlyph
+impl core::marker::Sync for achart_text::PlacedGlyph
+impl core::marker::Unpin for achart_text::PlacedGlyph
+impl core::marker::UnsafeUnpin for achart_text::PlacedGlyph
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::PlacedGlyph
+impl core::panic::unwind_safe::UnwindSafe for achart_text::PlacedGlyph
+pub const achart_text::MAX_SIZE: f32
+pub const achart_text::SUBPIXEL_STEPS: u8
