@@ -144,25 +144,32 @@ fn unloading_a_compiling_plugin_drops_its_module() {
 }
 
 #[test]
-fn a_cancelled_load_s_module_doesn_t_finish_a_later_load() {
+fn a_cancelled_loads_module_does_not_finish_a_later_load() {
     let folder = empty_folder("load-cancel-again");
     let mut host = host(&folder);
-    let wasm = wasm("achart-test-plugin-counter");
-    let id = host.begin_load(wasm.clone(), Vec::new()).unwrap();
+    let good = wasm("achart-test-plugin-counter");
+    // The cancelled load's module doesn't compile, so if it finished the later load, the
+    // result would be an error.
+    let id = host.begin_load(broken_code(&good), Vec::new()).unwrap();
     assert!(host.cancel_load(&id));
     assert!(!host.cancel_load(&id), "nothing is left to cancel");
-    let manifest = read_manifest(&wasm).unwrap();
+    // Its module arrives first, while the later load compiles.
+    wait_for_modules(&host, 1);
+    let manifest = read_manifest(&good).unwrap();
 
-    host.begin_load(wasm, manifest.permissions.clone()).unwrap();
+    host.begin_load(good, manifest.permissions.clone()).unwrap();
     wait_for_modules(&host, 2);
     let finished = host.finish_loads();
 
     assert_eq!(
         finished.len(),
         1,
-        "only the second load finished: {finished:?}"
+        "only the later load finished: {finished:?}"
     );
-    assert!(finished.iter().all(|loaded| loaded.result.is_ok()));
+    assert!(
+        finished.iter().all(|loaded| loaded.result.is_ok()),
+        "{finished:?}"
+    );
     assert_eq!(
         host.grants(&id).unwrap().permissions(),
         manifest.permissions
@@ -171,7 +178,30 @@ fn a_cancelled_load_s_module_doesn_t_finish_a_later_load() {
 }
 
 #[test]
-fn a_module_that_doesn_t_compile_is_reported_and_leaves_nothing_loaded() {
+fn a_module_that_arrived_before_the_loop_set_its_wake_doesnt_stop_later_wakes() {
+    let folder = empty_folder("load-early");
+    let mut host = host(&folder);
+    let wasm = wasm("achart-test-plugin-counter");
+    // No wake is set yet, as before the event loop starts: the ring is left pending.
+    let id = host.begin_load(wasm.clone(), Vec::new()).unwrap();
+    wait_for_modules(&host, 1);
+    let rings = rings(&host);
+
+    assert_eq!(
+        host.finish_loads().len(),
+        1,
+        "the loop finishes it when it starts"
+    );
+    host.unload_plugin(&id).unwrap();
+    host.begin_load(wasm, Vec::new()).unwrap();
+
+    wait_for_wake(&rings);
+    assert_eq!(host.finish_loads().len(), 1);
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_module_that_does_not_compile_is_reported_and_leaves_nothing_loaded() {
     let folder = empty_folder("load-invalid");
     let mut host = host(&folder);
     let rings = rings(&host);

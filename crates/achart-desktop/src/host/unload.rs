@@ -87,7 +87,9 @@ impl Host {
     /// - [`UnloadError::InRepair`] if a [repair](achart_core::Graph::begin_repair) is open on
     ///   the graph.
     pub fn unload_plugin(&mut self, id: &str) -> Result<Unloaded, UnloadError> {
-        if self.cancel_load(id) {
+        // A plugin with node and series roles may be a loaded series plugin while its node
+        // load compiles; the series plugin then unloads below.
+        if self.cancel_load(id) && !self.series_kinds.contains_key(id) {
             return Ok(Unloaded::default());
         }
         let (has_plugin, has_series_plugin, rerouted) = self.check_unloadable(id)?;

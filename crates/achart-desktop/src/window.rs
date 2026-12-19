@@ -145,9 +145,9 @@ pub trait App {
         Ok(false)
     }
 
-    /// A load that the app began with [`Host::begin_load`] ended, as `loaded` says: the plugin
-    /// is loaded and the app may add its nodes, or its module didn't compile and the app tells
-    /// the user why. Returns whether the window should draw again. The default ignores it and
+    /// A load the app began with [`Host::begin_load`] ended. On success the plugin is loaded and
+    /// the app can add its nodes. On failure `loaded.result` holds why, such as the compile
+    /// error, for the app to tell the user. Returns whether the window should draw again. The default ignores it and
     /// returns `false`.
     ///
     /// # Errors
@@ -1801,7 +1801,7 @@ impl<A: MultiWindowApp> Runner<A> {
         Ok(())
     }
 
-    fn plugin_loads(&mut self) -> Result<(), DesktopError> {
+    fn finish_plugin_loads(&mut self) -> Result<(), DesktopError> {
         if deliver_plugin_loads(&mut self.app, &mut self.host)? {
             self.redraw_all();
         }
@@ -1840,7 +1840,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
                 }
             }
             Woke::PluginCompiled => {
-                let loaded = self.plugin_loads();
+                let loaded = self.finish_plugin_loads();
                 if let Err(failure) = loaded.and_then(|()| self.sync_windows(event_loop)) {
                     self.fail(event_loop, failure);
                 }
@@ -1850,7 +1850,10 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         self.started = true;
-        if let Err(failure) = self.sync_windows(event_loop) {
+        // A module that arrived before the loop set its wake rang nothing, and its wake stays
+        // pending until a finish clears it, so the loop finishes such loads here.
+        let loaded = self.finish_plugin_loads();
+        if let Err(failure) = loaded.and_then(|()| self.sync_windows(event_loop)) {
             self.fail(event_loop, failure);
         }
     }

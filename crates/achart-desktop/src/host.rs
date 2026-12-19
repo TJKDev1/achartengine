@@ -289,8 +289,8 @@ impl Host {
     /// [`begin_load`](Self::begin_load) is compiling one with its id. A plugin that is only a
     /// shell has no nodes: the app starts it with [`start_shell`](Self::start_shell).
     ///
-    /// Compiling takes a few hundred milliseconds for a large plugin the module cache doesn't
-    /// hold, which stalls every window while the event loop waits. An app that loads a plugin
+    /// Compiling a plugin the module cache doesn't hold stalls every window while the event loop
+    /// waits: 404 ms for the SMA plugin (ADR 0071). An app that loads a plugin
     /// while its windows are open, such as after an install, calls
     /// [`begin_load`](Self::begin_load) instead.
     pub fn load_plugin(
@@ -299,13 +299,13 @@ impl Host {
         approved: &[Permission],
     ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(wasm)?;
-        self.check_free(&read.manifest.id)?;
+        self.refuse_taken_id(&read.manifest.id)?;
         let module = self.runtime.load(wasm)?;
         Ok(self.install_plugin(read, module, approved.to_vec()))
     }
 
     /// Refuses a load of plugin `id` while one is loaded or compiling under that id.
-    fn check_free(&self, id: &str) -> Result<(), DesktopError> {
+    fn refuse_taken_id(&self, id: &str) -> Result<(), DesktopError> {
         if self.plugins.contains_key(id) {
             return Err(DesktopError::AlreadyLoaded(id.to_owned()));
         }

@@ -533,23 +533,23 @@ sends into nothing. The module cache keeps what a cancelled load compiled, so lo
 again doesn't compile it again.
 
 **Errors.** A module that doesn't compile comes back as `DesktopError::Plugin` in
-`PluginLoaded::result`, and the host is as it was before the load began, so whatever ran under
-the id runs on. If the plugin was loaded by another way while it compiled, such as a series
-plugin of the same id, the result is `AlreadyLoaded` and the module is dropped.
+`PluginLoaded::result`, and the host is as it was before the load began. No other load can take the id while the module compiles, since both calls refuse
+it with `Compiling`.
 
-**Order and determinism.** A load is not a graph edit and the journal doesn't record it; what it
-changes, the plugins a node can be built from, is the same whether the module compiled on the
-loop or on a worker. Modules arrive in the order the workers finish, and `finish_loads` loads them
-between two steps, never during one, so a step sees a plugin either loaded or not.
+**Order and determinism.** The journal doesn't record a load, because a load isn't a graph edit.
+Modules arrive in the order the workers finish, and `finish_loads` installs them between steps,
+so a step sees a plugin either loaded or not.
 
 **The synchronous call stays.** `load_plugin` keeps compiling on the caller's thread: a launch
 loads its plugins before the first frame, from the cache after the first launch (ADR 0071), and
 the tests and simple apps load before any window opens. The two share their code, and refuse each
 other's id while a load compiles.
 
-**Reloads.** A reload compiles the new module the same way before it replaces anything, so the old
-module runs until the new one is ready, and a module that doesn't compile leaves it running. #261
-builds `plugins.reload` on these loads, swapping the nodes (ADR 0034) when the new module arrives.
+**Reloads.** `begin_load` refuses an id that is loaded, so it starts no reload itself. #261 adds
+the reload on the same machinery: it begins a compile of the new module for a loaded id, keeps
+the old module running while the worker compiles, and swaps the nodes (ADR 0034) when the new
+module arrives. A module that doesn't compile then leaves the old one running, and its error
+reaches the app as a load's does.
 
 [vision]: https://github.com/TJKDev1/achart-app/blob/main/docs/VISION.md
 [neutrality]: https://github.com/TJKDev1/achart-app/blob/main/docs/NEUTRALITY.md

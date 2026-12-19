@@ -27,10 +27,8 @@ use crate::net::Wake;
 pub struct PluginLoaded {
     /// The plugin's id, as `begin_load` returned it.
     pub plugin: String,
-    /// `Ok` once the plugin is loaded. [`DesktopError::Plugin`] if wasmtime couldn't compile
-    /// its module, and [`DesktopError::AlreadyLoaded`] if a plugin with its id was loaded by
-    /// another way while it compiled, such as a series plugin. Either way the host is as it was
-    /// before the load began, and whatever ran under the id runs on.
+    /// `Ok` once the plugin is loaded, or [`DesktopError::Plugin`] if its module didn't compile,
+    /// with the host unchanged.
     pub result: Result<(), DesktopError>,
 }
 
@@ -76,7 +74,7 @@ impl Default for Loads {
 }
 
 impl Loads {
-    /// What rings when a module arrives. The event loop sets it to wake itself.
+    /// The wake the event loop sets.
     pub(crate) fn wake(&self) -> &Wake {
         &self.wake
     }
@@ -96,31 +94,41 @@ impl Loads {
             let compiler = compiler.clone();
             move || {
                 let module = compiler.load(&wasm);
-                // The receiver lives as long as the host; once it's gone no one wants the module.
-                let _host_gone = sender.send(Compiled {
-                    ticket,
-                    plugin,
-                    module,
-                });
-                wake.ring();
+                send_module(
+                    &sender,
+                    &wake,
+                    Compiled {
+                        ticket,
+                        plugin,
+                        module,
+                    },
+                );
             }
         };
         let started = thread::Builder::new()
             .name("achart-plugin-compile".into())
             .spawn(job);
         if started.is_err() {
-            // The system has no thread to give. A load that stalls the windows beats none, and
-            // the module still arrives through the channel, so the loop finishes it as any
-            // other.
+            // No thread available: compile here, stalling the loop, rather than fail the load.
             let module = compiler.load(wasm);
-            let _same_host = self.sender.send(Compiled {
-                ticket,
-                plugin,
-                module,
-            });
-            self.wake.ring();
+            send_module(
+                &self.sender,
+                &self.wake,
+                Compiled {
+                    ticket,
+                    plugin,
+                    module,
+                },
+            );
         }
     }
+}
+
+/// Sends `compiled` to the loop and wakes it.
+fn send_module(sender: &Sender<Compiled>, wake: &Wake, compiled: Compiled) {
+    // The receiver lives as long as the host; once it's gone no one wants the module.
+    let _host_gone = sender.send(compiled);
+    wake.ring();
 }
 
 impl fmt::Debug for Loads {
@@ -147,12 +155,10 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// The errors of [`load_plugin`](Self::load_plugin) that its sections show at once, with
-    /// the host unchanged: [`DesktopError::Plugin`] if the manifest, settings schema, services
-    /// or commands don't read, [`DesktopError::NotANode`] if the plugin has no node role,
-    /// [`DesktopError::AlreadyLoaded`] if a plugin with its id is loaded, and
-    /// [`DesktopError::Compiling`] if a load of a plugin with its id is compiling. A module that
-    /// doesn't compile is reported by `finish_loads`.
+    /// As [`load_plugin`](Self::load_plugin) before it compiles, with the host unchanged:
+    /// [`DesktopError::Plugin`] if a section doesn't read, [`DesktopError::NotANode`],
+    /// [`DesktopError::AlreadyLoaded`] and [`DesktopError::Compiling`]. A module that doesn't
+    /// compile is reported by `finish_loads`.
     pub fn begin_load(
         &mut self,
         wasm: Vec<u8>,
@@ -160,7 +166,7 @@ impl Host {
     ) -> Result<String, DesktopError> {
         let read = ReadPlugin::from_wasm(&wasm)?;
         let id = read.manifest.id.clone();
-        self.check_free(&id)?;
+        self.refuse_taken_id(&id)?;
         let ticket = self.loads.next_ticket;
         self.loads.next_ticket += 1;
         self.loads
@@ -189,26 +195,27 @@ impl Host {
             module,
         } in arrived
         {
-            // A module for a cancelled load, or for an earlier load of a plugin the app
-            // began loading again, while the newer load waits on.
-            if self
+            // Stale: cancelled, or replaced by a newer load of the same id.
+            let current = self
                 .loads
                 .compiling
                 .get(&plugin)
-                .is_none_or(|compiling| compiling.ticket != ticket)
-            {
-                continue;
-            }
-            let Some(compiling) = self.loads.compiling.remove(&plugin) else {
+                .is_some_and(|compiling| compiling.ticket == ticket);
+            let Some(compiling) = current
+                .then(|| self.loads.compiling.remove(&plugin))
+                .flatten()
+            else {
                 continue;
             };
-            let result = module.map_err(DesktopError::Plugin).and_then(|module| {
-                if self.plugins.contains_key(&plugin) {
-                    return Err(DesktopError::AlreadyLoaded(plugin.clone()));
+            // No other load can take the id while this one compiles: `load_plugin` and
+            // `begin_load` refuse it with `Compiling`.
+            let result = match module {
+                Err(error) => Err(DesktopError::Plugin(error)),
+                Ok(module) => {
+                    self.install_plugin(compiling.read, module, compiling.approved);
+                    Ok(())
                 }
-                self.install_plugin(compiling.read, module, compiling.approved);
-                Ok(())
-            });
+            };
             finished.push(PluginLoaded { plugin, result });
         }
         finished
