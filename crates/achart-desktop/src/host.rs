@@ -36,8 +36,9 @@ use panel::ViewWatch;
 pub(crate) use panel::{PanelFrame, PanelTheme};
 use series::SeriesKind;
 pub use settings_stack::{
-    DefaultsError, EntryError, FormWithoutNode, LayerTarget, Narrower, OpenEntry, OpenedEntry,
-    PluginForm, PreferencesUndoError, StackError, Subject, TargetScope, Variant, YourDefaults,
+    AddToChart, AddToChartError, AddedToChart, DefaultsError, EntryError, FormWithoutNode,
+    LayerTarget, Narrower, OpenEntry, OpenedEntry, PaneChoice, PluginForm, PreferencesUndoError,
+    StackError, Subject, TargetScope, Variant, YourDefaults,
 };
 
 /// The fuel each request to a plugin gets: its budget of WebAssembly instructions. It is ten

@@ -4,6 +4,7 @@
 //! closing them are edits the history takes back (ADR 0062, #357). The windows save into a
 //! workspace and open from one (ADR 0066).
 
+mod chart_add;
 pub(crate) mod edit;
 mod panels;
 mod shell;

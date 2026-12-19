@@ -153,6 +153,7 @@ pub use node::PluginNode;
 pub use panel_role::{PanelCallError, PluginPanel, SharedPlugin};
 pub use plugin_catalog::{
     InvalidEntry, InvalidValue, PluginCatalog, ValueProblem, check_entry, check_entry_for,
+    check_input_values,
 };
 pub use plugin_palette::PluginPalette;
 pub use recording::{

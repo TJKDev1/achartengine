@@ -229,7 +229,7 @@ pub struct InvalidEntry {
     pub invalid: Vec<InvalidValue>,
 }
 
-/// A value of an entry that doesn't fit the plugin's settings schema.
+/// A value of an entry, or an input value, that doesn't fit the plugin's settings schema.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InvalidValue {
     /// The setting's name.
@@ -238,13 +238,13 @@ pub struct InvalidValue {
     pub problem: ValueProblem,
 }
 
-/// What is wrong with a value of an entry.
+/// What is wrong with a value of an entry or an input value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ValueProblem {
     /// It doesn't fit its field, or the schema has no field of its name.
     Invalid(Problem),
-    /// Its field only changes how the node looks, which the theme decides, so a catalog may
-    /// not set it (ADR 0062).
+    /// Its field only changes how the node looks, which the theme decides, so a catalog or the
+    /// palette may not set it (ADR 0062, ADR 0075).
     NotAnInput,
 }
 
@@ -283,6 +283,19 @@ pub fn check_entry_for(
     } else {
         Err(InvalidEntry { invalid })
     }
+}
+
+/// Checks a node's input values against `schema` as [`check_entry_for`] checks an entry's: each
+/// names a field the schema has, in a group of inputs, and fits it. The palette's Add gives such
+/// values (ADR 0075). Returns every value that doesn't fit, so an empty list means all of them
+/// do.
+#[must_use]
+pub fn check_input_values(
+    schema: &SettingsSchema,
+    values: &Settings,
+    plugin: Option<&str>,
+) -> Vec<InvalidValue> {
+    check_values(schema, values, plugin)
 }
 
 fn check_values(
