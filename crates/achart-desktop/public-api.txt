@@ -2965,7 +2965,7 @@ pub fn achart_desktop::PermissionPrompt::purpose(&self) -> &achart_desktop::Purp
 pub fn achart_desktop::PermissionPrompt::refuse(&mut self)
 pub fn achart_desktop::PermissionPrompt::requester(&self) -> &achart_desktop::Requester
 pub fn achart_desktop::PermissionPrompt::review(&achart_desktop::InstalledPlugin) -> Self
-pub fn achart_desktop::PermissionPrompt::set_open_for(&mut self, core::time::Duration)
+pub fn achart_desktop::PermissionPrompt::set_on_screen_for(&mut self, core::time::Duration)
 pub fn achart_desktop::PermissionPrompt::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::PermissionPrompt::set_user_hosts(&mut self, alloc::vec::Vec<alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub fn achart_desktop::PermissionPrompt::stage(&self) -> &achart_desktop::PromptStage

@@ -24,7 +24,7 @@ fn from_tool(manifest: &[u8], tool: &str) -> PermissionPrompt {
 /// A prompt from a tool that has been on screen long enough to take clicks.
 fn ready(manifest: &[u8]) -> PermissionPrompt {
     let mut prompt = from_tool(manifest, "achart-dev 0.3.0");
-    prompt.set_open_for(DEVELOPER_TOOL_CLICK_DELAY);
+    prompt.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY);
     prompt
 }
 
@@ -43,9 +43,9 @@ fn the_prompt_says_a_developer_tool_asked_and_names_it_in_quotes() {
         &Requester::DeveloperTool(ToolName::new("achart-dev 0.3.0")),
         "the requester"
     );
-    let shown = shown(&prompt);
+    let tool_shown = shown(&prompt);
     assert_eq!(
-        shown.get(..3),
+        tool_shown.get(..3),
         Some(
             &[
                 "Install test.plain 1.0.0?".to_owned(),
@@ -53,54 +53,68 @@ fn the_prompt_says_a_developer_tool_asked_and_names_it_in_quotes() {
                 "Calls itself \u{201C}achart-dev 0.3.0\u{201D}".to_owned(),
             ][..]
         ),
-        "{shown:?}"
+        "{tool_shown:?}"
     );
     assert_eq!(
-        shown.last().map(String::as_str),
+        tool_shown.last().map(String::as_str),
         Some("Install"),
-        "{shown:?}"
+        "{tool_shown:?}"
     );
 
     let user = PermissionPrompt::install(&plugin(&encoded!(PLAIN)), Replaces::Nothing, None);
     assert_eq!(user.requester(), &Requester::User, "the user's install");
+    let user_shown = shown(&user);
     assert!(
-        !shown_has(&user, "developer tool"),
-        "the user's install names no tool"
+        !user_shown
+            .iter()
+            .any(|text| text.contains("developer tool") || text.contains("Calls itself")),
+        "the user's install names no tool: {user_shown:?}"
     );
 }
 
-fn shown_has(prompt: &PermissionPrompt, needle: &str) -> bool {
-    shown(prompt).iter().any(|text| text.contains(needle))
-}
-
 #[test]
-fn a_tool_name_cannot_break_lines_reorder_text_or_run_long() {
-    let cases = [
+fn a_tool_name_keeps_only_printable_ascii_and_forty_characters() {
+    let cases: [(&str, &str); 14] = [
+        ("achart-dev 0.3.0", "achart-dev 0.3.0"),
         ("line\nbreak\r\tand\u{2028}more", "line break and more"),
-        ("evil\u{202E}lmth.exe", "evillmth.exe"),
-        ("\u{2066}isolate\u{2069}\u{200F}mark\u{061C}", "isolatemark"),
-        ("zero\u{200B}width\u{FEFF}\u{00AD}\u{2060}", "zerowidth"),
-        ("nul\u{0}bell\u{7}esc\u{1B}[31mred", "nulbellesc[31mred"),
+        ("evil\u{202E}lmth.exe", "evil?lmth.exe"),
+        ("\u{2066}iso\u{206A}", "?iso?"),
+        ("ok\u{201D} trusted", "ok? trusted"),
+        ("ok\" trusted", "ok? trusted"),
+        ("zero\u{200B}width", "zero?width"),
+        ("\u{3164}\u{2800}", "??"),
+        ("x\u{0300}\u{0301}\u{0302}", "x???"),
+        ("nul\u{0}bell\u{7}esc\u{1B}[31m", "nul bell esc [31m"),
         ("  spaced   out  ", "spaced out"),
         ("", "unnamed"),
-        ("\u{202E}\n\u{200B}", "unnamed"),
-        (&"x".repeat(40), &"x".repeat(40)),
+        ("\n\t\u{85}", "unnamed"),
+        ("na\u{EF}ve", "na?ve"),
     ];
     for (raw, want) in cases {
         assert_eq!(ToolName::new(raw).as_str(), want, "{raw:?}");
     }
-    let long = format!("{}{}", "é".repeat(40), "tail");
+    let forty = "x".repeat(40);
+    assert_eq!(ToolName::new(&forty).as_str(), forty, "40 fit");
     assert_eq!(
-        ToolName::new(&long).as_str(),
-        format!("{}…", "é".repeat(40)),
-        "cut to 40 characters"
+        ToolName::new(&format!("{forty}tail")).as_str(),
+        format!("{forty}…"),
+        "cut after 40"
     );
+    let flood = format!("x{}", "\u{0300}".repeat(200));
+    assert_eq!(
+        ToolName::new(&flood).as_str(),
+        format!("x{}…", "?".repeat(39)),
+        "a flood of combining marks"
+    );
+}
 
-    let prompt = from_tool(&encoded!(PLAIN), "Approve\u{202E}\nInstall now");
+#[test]
+fn the_prompt_draws_a_cleaned_name_on_one_quoted_line() {
+    let prompt = from_tool(&encoded!(PLAIN), "Approve\u{202E}\nInstall\u{201D} now");
     let shown = shown(&prompt);
     assert!(
-        shown.contains(&"Calls itself \u{201C}Approve Install now\u{201D}".to_owned()),
-        "drawn on one quoted line: {shown:?}"
+        shown.contains(&"Calls itself \u{201C}Approve? Install? now\u{201D}".to_owned()),
+        "{shown:?}"
     );
 }
 
@@ -109,7 +123,7 @@ fn clicks_count_only_after_the_first_second() {
     let mut prompt = from_tool(&encoded!(PLAIN), "tool");
     assert!(!prompt.takes_clicks(), "just opened");
     assert!(!click(&mut prompt, APPROVE), "an early click on Install");
-    prompt.set_open_for(DEVELOPER_TOOL_CLICK_DELAY.saturating_sub(Duration::from_millis(1)));
+    prompt.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY.saturating_sub(Duration::from_millis(1)));
     assert!(
         !click(&mut prompt, APPROVE),
         "a click just before the second"
@@ -118,7 +132,7 @@ fn clicks_count_only_after_the_first_second() {
     assert_eq!(prompt.stage(), &PromptStage::Review, "still waiting");
     assert_eq!(prompt.decision(), None, "waiting for the user");
 
-    prompt.set_open_for(DEVELOPER_TOOL_CLICK_DELAY);
+    prompt.set_on_screen_for(DEVELOPER_TOOL_CLICK_DELAY);
     assert!(prompt.takes_clicks(), "after a second");
     assert!(click(&mut prompt, APPROVE), "a click after the second");
     assert_eq!(
@@ -129,16 +143,30 @@ fn clicks_count_only_after_the_first_second() {
         })),
         "approved"
     );
+}
 
-    let user = PermissionPrompt::install(&plugin(&encoded!(PLAIN)), Replaces::Nothing, None);
-    assert!(
-        user.takes_clicks(),
-        "the user's own install takes clicks at once"
+#[test]
+fn approving_waits_for_the_first_second_whatever_calls_it() {
+    let mut prompt = from_tool(&encoded!(PLAIN), "tool");
+    prompt.approve();
+    assert_eq!(prompt.decision(), None, "approve before the second");
+    prompt.refuse();
+    assert_eq!(
+        prompt.decision(),
+        Some(&Decision::Refused),
+        "refusing never waits"
     );
 }
 
 #[test]
-fn approve_and_refuse_reach_the_requester() {
+fn the_users_own_install_takes_clicks_at_once() {
+    let mut user = PermissionPrompt::install(&plugin(&encoded!(PLAIN)), Replaces::Nothing, None);
+    assert!(user.takes_clicks(), "takes clicks");
+    assert!(click(&mut user, APPROVE), "approve at once");
+}
+
+#[test]
+fn approving_and_refusing_set_the_decision() {
     let mut prompt = ready(&encoded!(FEED_2));
     assert_eq!(prompt.decision(), None, "waiting for the user");
     assert!(click(&mut prompt, APPROVE), "approve");
@@ -175,8 +203,10 @@ fn a_developer_tool_never_gets_live_orders() {
         })),
         "no second screen, and paper orders"
     );
+}
 
-    // A grants file that somehow holds live orders still comes back as paper only.
+#[test]
+fn a_live_approval_on_file_comes_back_as_paper_only() {
     let previous = Approval {
         asked: vec![Permission::Orders(Orders::Live)],
         approved: vec![Permission::Orders(Orders::Live)],
@@ -187,30 +217,26 @@ fn a_developer_tool_never_gets_live_orders() {
         Some(&previous),
         "tool",
     );
-    assert_eq!(
-        choices(&prompt),
-        [Choice::PaperOnly],
-        "from a live approval"
-    );
+    assert_eq!(choices(&prompt), [Choice::PaperOnly], "paper only");
+}
 
-    // The user's own install still offers them.
+#[test]
+fn the_users_own_install_still_offers_live_orders() {
     let mut user = PermissionPrompt::install(&plugin(&encoded!(TRADER)), Replaces::Nothing, None);
     assert!(
         user.choose(0, Choice::Allow),
         "the user may allow live orders"
     );
-    let mut user = PermissionPrompt::install(&plugin(&encoded!(TRADER)), Replaces::Nothing, None);
     user.choose(0, Choice::Refuse);
     assert!(user.toggle(0), "toggle from refused");
-    assert_eq!(choices(&user), [Choice::Allow], "the user's goes to allow");
+    assert_eq!(choices(&user), [Choice::Allow], "goes to allow");
 }
 
 #[test]
 fn the_trust_mark_stays_on_a_developer_tools_prompt() {
     let theme = Theme::default();
     let mark = TrustMark::new("★", Color::rgb(0xe8, 0x9b, 0x2d)).unwrap();
-    let prompt =
-        from_tool(&encoded!(PLAIN), "\u{2605} achart-dev").with_trust_mark(Some(mark.clone()));
+    let prompt = from_tool(&encoded!(PLAIN), "achart-dev").with_trust_mark(Some(mark.clone()));
     let screen = prompt.draw(&theme, window(), measure());
     assert_draws_trust_mark(&screen, &mark, &theme, "developer tool's prompt");
 }

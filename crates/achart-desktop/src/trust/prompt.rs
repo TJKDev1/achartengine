@@ -36,9 +36,10 @@ pub use requester::{DEVELOPER_TOOL_CLICK_DELAY, Requester, ToolName};
 /// on what it drew.
 ///
 /// A prompt a developer tool opened ([`for_developer_tool`](Self::for_developer_tool)) says so
-/// under its heading, with the name the tool gave. It never offers live orders, and its controls
-/// ignore clicks until the app reports with [`set_open_for`](Self::set_open_for) that it has been
-/// on screen for [`DEVELOPER_TOOL_CLICK_DELAY`] (ADR 0074).
+/// under its heading, with the name the tool gave. It never offers live orders. Its controls
+/// ignore clicks, and it can't be approved, until the app has told it with
+/// [`set_on_screen_for`](Self::set_on_screen_for) that it has been on screen for
+/// [`DEVELOPER_TOOL_CLICK_DELAY`] (ADR 0074).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PermissionPrompt {
     plugin: String,
@@ -46,7 +47,7 @@ pub struct PermissionPrompt {
     purpose: Purpose,
     requester: Requester,
     /// How long the prompt has been on screen, as the app last reported.
-    open_for: Duration,
+    on_screen_for: Duration,
     items: Vec<PromptItem>,
     user_hosts: Vec<String>,
     stage: PromptStage,
@@ -134,12 +135,11 @@ impl PermissionPrompt {
         Self::new(file, Purpose::Install(replaces), previous, Requester::User)
     }
 
-    /// A prompt for installing `file` in place of what `replaces` says, which a developer tool
-    /// asked for through the control channel and which names the tool as `tool` (from its
-    /// hello).
+    /// A prompt for an install a developer tool asked for over the control channel, of `file` in
+    /// place of what `replaces` says. `tool` is the name from the tool's hello.
     ///
     /// It starts as [`install`](Self::install) does, but live orders can only be paper only or
-    /// refused, since a plugin the channel links may be granted at most `orders: paper`.
+    /// refused: a linked plugin may be granted at most `orders: paper` (ADR 0074).
     #[must_use]
     pub fn for_developer_tool(
         file: &PluginFile,
@@ -169,7 +169,6 @@ impl PermissionPrompt {
         previous: Option<&Approval>,
         requester: Requester,
     ) -> Self {
-        let live_allowed = requester == Requester::User;
         let manifest = file.manifest();
         let items = manifest
             .permissions
@@ -181,7 +180,12 @@ impl PermissionPrompt {
                     Some(previous) if !new => previous_choice(permission, &previous.approved),
                     Some(_) | None => first_choice(permission),
                 };
-                let choice = if choice == Choice::Allow && is_live(permission) && !live_allowed {
+                // An earlier approval may hold live orders, which a developer tool's prompt
+                // starts as paper only.
+                let choice = if choice == Choice::Allow
+                    && is_live(permission)
+                    && !requester.may_allow_live()
+                {
                     Choice::PaperOnly
                 } else {
                     choice
@@ -199,7 +203,7 @@ impl PermissionPrompt {
             version: manifest.version.clone(),
             purpose,
             requester,
-            open_for: Duration::ZERO,
+            on_screen_for: Duration::ZERO,
             items,
             user_hosts: previous.map(previous_user_hosts).unwrap_or_default(),
             stage: PromptStage::Review,
@@ -253,16 +257,16 @@ impl PermissionPrompt {
 
     /// Tells the prompt how long it has been on screen. A prompt a developer tool opened
     /// ignores clicks until this reaches [`DEVELOPER_TOOL_CLICK_DELAY`].
-    pub fn set_open_for(&mut self, open_for: Duration) {
-        self.open_for = open_for;
+    pub fn set_on_screen_for(&mut self, on_screen_for: Duration) {
+        self.on_screen_for = on_screen_for;
     }
 
-    /// Whether a click on the prompt's controls counts yet.
+    /// Whether a click on the prompt's controls counts yet, and the prompt can be approved.
     #[must_use]
     pub fn takes_clicks(&self) -> bool {
         match self.requester {
             Requester::User => true,
-            Requester::DeveloperTool(_) => self.open_for >= DEVELOPER_TOOL_CLICK_DELAY,
+            Requester::DeveloperTool(_) => self.on_screen_for >= DEVELOPER_TOOL_CLICK_DELAY,
         }
     }
 
@@ -294,8 +298,8 @@ impl PermissionPrompt {
     }
 
     /// Sets the choice for item `index`, and says whether it changed. Paper only is a choice
-    /// only for live orders, a prompt a developer tool opened never allows live orders, and
-    /// nothing changes once the user approved.
+    /// only for live orders. A prompt a developer tool opened never allows live orders. Nothing
+    /// changes once the user approved.
     pub fn choose(&mut self, index: usize, choice: Choice) -> bool {
         if self.stage != PromptStage::Review {
             return false;
@@ -304,10 +308,9 @@ impl PermissionPrompt {
             return false;
         };
         let live = is_live(&item.permission);
-        let live_allowed = self.requester == Requester::User;
         if item.choice == choice
             || (choice == Choice::PaperOnly && !live)
-            || (choice == Choice::Allow && live && !live_allowed)
+            || (choice == Choice::Allow && live && !self.requester.may_allow_live())
         {
             return false;
         }
@@ -323,11 +326,11 @@ impl PermissionPrompt {
             return false;
         };
         let live = is_live(&item.permission);
-        let next = match (item.choice, live) {
-            (Choice::Allow, true) => Choice::PaperOnly,
-            (Choice::Allow, false) | (Choice::PaperOnly, true | false) => Choice::Refuse,
-            (Choice::Refuse, true) if self.requester != Requester::User => Choice::PaperOnly,
-            (Choice::Refuse, true | false) => Choice::Allow,
+        let next = match item.choice {
+            Choice::Allow if live => Choice::PaperOnly,
+            Choice::Allow | Choice::PaperOnly => Choice::Refuse,
+            Choice::Refuse if live && !self.requester.may_allow_live() => Choice::PaperOnly,
+            Choice::Refuse => Choice::Allow,
         };
         self.choose(index, next)
     }
@@ -353,9 +356,10 @@ impl PermissionPrompt {
     }
 
     /// Approves the plugin with the current choices. With live orders allowed, the prompt asks
-    /// the user to confirm them first.
+    /// the user to confirm them first. Nothing happens while
+    /// [`takes_clicks`](Self::takes_clicks) is false.
     pub fn approve(&mut self) {
-        if self.stage != PromptStage::Review {
+        if self.stage != PromptStage::Review || !self.takes_clicks() {
             return;
         }
         let live = self

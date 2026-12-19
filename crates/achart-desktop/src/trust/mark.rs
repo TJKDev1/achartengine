@@ -189,7 +189,7 @@ fn check_symbol(symbol: &str) -> Result<(), TrustMarkError> {
 
 /// Control characters, bidi controls, and invisible format characters that could reorder or hide
 /// text on a trust screen.
-pub(super) fn is_disallowed_control(c: char) -> bool {
+fn is_disallowed_control(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
