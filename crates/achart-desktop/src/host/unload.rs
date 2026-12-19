@@ -381,6 +381,8 @@ impl Host {
         if has_series_plugin {
             self.series.drop_kind(id);
             self.series_kinds.remove(id);
+            self.chart_types.remove(id);
+            self.refresh_installed_states();
         }
     }
 
