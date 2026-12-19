@@ -243,6 +243,7 @@ fn window(panels: usize) -> WindowView {
             value: value.into(),
             change: None,
         }),
+        source: None,
     };
     WindowView {
         window: WINDOW,
@@ -1326,6 +1327,10 @@ fn report_logs_the_last_views_zone_and_readouts() {
             direction: achart_sdk::view::ChangeDirection::Down,
         }),
     });
+    view.charts[0].source = Some(achart_sdk::shell::ChartSource {
+        name: "Kraken".into(),
+        connection: Some(achart_sdk::host::source::ConnectionState::Reconnecting),
+    });
     let _viewed = shells.both(&ShellRequest::View(view));
     let _cleared = shells.host.logs.take();
     assert_eq!(shells.command("report"), ShellResponse::Done);
@@ -1340,7 +1345,7 @@ fn report_logs_the_last_views_zone_and_readouts() {
         logged,
         [
             "tools: ; active: -; shortcuts: ; zone: Europe/Berlin UTC+01:00; readouts: \
-          BTCUSDT=64,000.5 -12.5 - Down, ETHUSDT=-"
+          BTCUSDT=64,000.5 -12.5 - Down from Kraken Reconnecting, ETHUSDT=- from -"
         ]
     );
 }

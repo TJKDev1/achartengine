@@ -999,3 +999,34 @@ fn a_command_availability_sends_its_command_and_takes_the_hosts_answer() {
         "natively there's no host"
     );
 }
+
+#[test]
+fn a_connection_state_report_sends_its_state_and_takes_the_hosts_answer() {
+    use crate::host::source::{ConnectionState, set_connection_state};
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&sent);
+    let answer = with_native_host(
+        move |raw| {
+            seen.borrow_mut().extend_from_slice(raw);
+            Ok(HostResponse::Done.encode().unwrap())
+        },
+        || set_connection_state(ConnectionState::Reconnecting),
+    );
+    assert_eq!(answer, Ok(()));
+    assert_eq!(
+        HostRequest::decode(&sent.borrow()),
+        Ok(HostRequest::ConnectionState(ConnectionState::Reconnecting))
+    );
+    let denied = HostError {
+        kind: ErrorKind::Denied,
+        message: "a catalog".into(),
+    };
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(denied.clone()).encode().unwrap(),
+            || { set_connection_state(ConnectionState::Offline) }
+        ),
+        Err(denied)
+    );
+}

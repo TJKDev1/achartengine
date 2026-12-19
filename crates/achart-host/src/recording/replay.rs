@@ -1123,6 +1123,7 @@ fn apply_replay_store_effect(
         | HostRequest::Shell(_)
         | HostRequest::CommandState { .. }
         | HostRequest::CommandAvailability { .. }
+        | HostRequest::ConnectionState(_)
         | HostRequest::WriteClipboard { .. } => {}
     }
 }

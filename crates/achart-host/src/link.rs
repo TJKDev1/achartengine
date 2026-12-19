@@ -2,7 +2,9 @@
 
 use achart_abi::manifest::{Orders, Permission};
 use achart_abi::shell::Installed;
-use achart_abi::{CallResult, CallValue, ErrorKind, HostError, ServiceRequest, SocketEvent};
+use achart_abi::{
+    CallResult, CallValue, ConnectionState, ErrorKind, HostError, ServiceRequest, SocketEvent,
+};
 use achart_core::{Licence, Timestamp};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::format;
@@ -244,6 +246,14 @@ impl NodeLink {
     #[must_use]
     pub fn has_results(&self) -> bool {
         !self.results.0.borrow().arrived.is_empty()
+    }
+
+    /// How the node's connection to where its data comes from stands, as it last reported it
+    /// with [`HostRequest::ConnectionState`](achart_abi::HostRequest::ConnectionState), or
+    /// `None` if this instance hasn't reported (ADR 0064).
+    #[must_use]
+    pub fn connection(&self) -> Option<ConnectionState> {
+        self.results.connection()
     }
 
     pub(crate) fn read_licence(&self) -> &ReadLicence {
@@ -510,6 +520,11 @@ struct Results {
     /// its latest failure no longer holds (ADR 0078). A count, since the graph runs a node
     /// again after a failed update, and its reports after that hold.
     failures: u64,
+    /// How the node's connection stands, as it last reported it (ADR 0064). Unlike a toggle's
+    /// state, a failed update doesn't clear it: a source reports only when its connection
+    /// changes, and one update that runs out of fuel leaves the socket as it was. A rebuilt
+    /// node has a new inbox, so a restart, a replace or a reload clears it.
+    connection: Option<ConnectionState>,
 }
 
 /// The most permissions a catalog's record of refusals holds, so a catalog that calls many
@@ -993,6 +1008,16 @@ impl Inbox {
     /// How many times the instance failed, as [`mark_failed`](Self::mark_failed) counted.
     pub(crate) fn failures(&self) -> u64 {
         self.0.borrow().failures
+    }
+
+    /// Keeps `state` as how the node's connection stands, until it reports again.
+    pub(crate) fn report_connection(&self, state: ConnectionState) {
+        self.0.borrow_mut().connection = Some(state);
+    }
+
+    /// How the node's connection stands, as it last reported it.
+    pub(crate) fn connection(&self) -> Option<ConnectionState> {
+        self.0.borrow().connection
     }
 
     /// Whether connection `id` may take a send now.

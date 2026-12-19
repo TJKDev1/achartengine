@@ -159,6 +159,7 @@ fn window_view() -> WindowView {
                 value: "1".into(),
                 change: None,
             }),
+            source: None,
         }],
         panels: vec![WindowPanel {
             node: 3,

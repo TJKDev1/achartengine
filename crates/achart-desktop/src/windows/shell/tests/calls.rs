@@ -126,13 +126,19 @@ fn load_random_walk_on_chart(app: &mut App, chart: ChartId) -> NodeId {
 }
 
 pub(super) fn attach_price_series(app: &mut App, chart: ChartId) -> NodeId {
-    app.host
-        .add_native_series("test.line", || Box::new(Line))
-        .unwrap();
     let walk = load_random_walk_on_chart(app, chart);
     for step in 1..=5 {
         wake_and_step(&mut app.host, walk, step * 60_000);
     }
+    show_close(app, chart, walk);
+    walk
+}
+
+/// Shows the `close` column of `source`'s first output on `chart`, as a line in its first
+/// pane.
+pub(super) fn show_close(app: &mut App, chart: ChartId, source: NodeId) {
+    // A second chart in the same test has the kind already.
+    let _added = app.host.add_native_series("test.line", || Box::new(Line));
     let settings = Line::SETTINGS
         .defaults()
         .with("column", "close")
@@ -143,7 +149,7 @@ pub(super) fn attach_price_series(app: &mut App, chart: ChartId) -> NodeId {
         .add_series(Series {
             kind: "test.line".into(),
             settings,
-            inputs: vec![walk.output(0)],
+            inputs: vec![source.output(0)],
             owner: Some(GraphOwner::Chart(chart)),
             placements: vec![SeriesPlacement {
                 chart,
@@ -152,7 +158,6 @@ pub(super) fn attach_price_series(app: &mut App, chart: ChartId) -> NodeId {
             }],
         })
         .unwrap();
-    walk
 }
 
 #[test]
