@@ -82,11 +82,13 @@ dependencies = [
  "achart-view",
  "achart-workspace",
  "getrandom 0.4.3",
+ "libc",
  "rfd",
  "rustls",
  "rustls-platform-verifier",
  "tungstenite",
  "ureq",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

@@ -69,6 +69,22 @@ ureq = { version = "3.6", default-features = false, features = [
   "platform-verifier",
 ] }
 
+# The developer control channel's server checks who owns its folders and who connects (ADR 0074).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# The developer control channel's named pipe, its access list and each client's user (ADR 0074).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # The window tests build their graph and input with the chart's fixtures.
 achart-chart = { path = "../achart-chart", version = "0.0.0", features = [
