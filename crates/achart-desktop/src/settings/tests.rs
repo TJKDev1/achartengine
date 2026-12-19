@@ -1192,12 +1192,22 @@ fn the_first_save_over_version_1_keeps_it_beside_and_writes_version_2() {
         preferences.your_defaults("achart.sma", &sma)
     );
 
-    fs::write(&backup, "kept\n").unwrap();
+    fs::remove_file(&backup).unwrap();
     preferences.set_app_value(&app, "grid", true).unwrap();
+    assert!(!backup.exists(), "a save over version 2 keeps no copy");
+
+    fs::write(&backup, "the first copy\n").unwrap();
+    fs::write(&path, VERSION_1).unwrap();
+    preferences.set_app_value(&app, "grid", false).unwrap();
     assert_eq!(
         fs::read_to_string(&backup).unwrap(),
-        "kept\n",
-        "a save over version 2 keeps no copy"
+        "the first copy\n",
+        "a copy that's there stays"
+    );
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .starts_with("version = 2\n")
     );
     fs::remove_dir_all(folder).unwrap();
 }
@@ -1401,6 +1411,75 @@ fn an_undo_skips_a_plugin_with_no_schema() {
         !fs::read_to_string(&path)
             .unwrap()
             .contains("[plugin.\"achart.sma\"]\nperiod = 30\n")
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_refused_edit_still_reads_the_file_that_changed_on_disk() {
+    let folder = empty_folder("prefs-refused-reads");
+    let path = folder.join("preferences.toml");
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let newer = VARIANTS.replace("\"achart.sma\" = 1", "\"achart.sma\" = 3");
+    fs::write(&path, &newer).unwrap();
+    assert!(matches!(
+        preferences.set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(5)))]),
+        Err(PreferencesError::NewerSettings { .. })
+    ));
+    assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
+    assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_edit_that_changes_nothing_keeps_what_the_file_holds() {
+    let folder = empty_folder("prefs-no-change");
+    let path = folder.join("preferences.toml");
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\n").unwrap();
+    preferences
+        .set_plugin_fields("achart.sma", &sma, &[("other", None)])
+        .unwrap();
+    assert_eq!(
+        preferences,
+        Preferences::open(&path).unwrap(),
+        "the migration that found nothing to change isn't kept"
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_step_recorded_over_a_version_1_default_still_walks() {
+    let folder = empty_folder("prefs-v1-walk");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\n").unwrap();
+    let sma = SMA.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let redo = FieldChange {
+        plugin: "achart.sma".into(),
+        field: "period".into(),
+        before: Some(Setting::Int(20)),
+        after: Some(Setting::Int(30)),
+    };
+    preferences.make_changes(&[redo], |_| Some(&sma)).unwrap();
+    assert_eq!(preferences.plugin("achart.sma", &sma).int("period"), Ok(30));
+
+    let stale = FieldChange {
+        plugin: "achart.sma".into(),
+        field: "period".into(),
+        before: Some(Setting::Int(20)),
+        after: Some(Setting::Int(40)),
+    };
+    preferences.make_changes(&[stale], |_| Some(&sma)).unwrap();
+    assert_eq!(
+        preferences.plugin("achart.sma", &sma).int("period"),
+        Ok(30),
+        "once the section is version 2, a field holding another value is left alone"
     );
     fs::remove_dir_all(folder).unwrap();
 }

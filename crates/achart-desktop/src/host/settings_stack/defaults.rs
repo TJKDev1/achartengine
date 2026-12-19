@@ -74,8 +74,8 @@ impl Host {
     /// in the group. The step holds the file's change as an app edit, which
     /// [`undo_with_preferences`](Self::undo_with_preferences) and
     /// [`redo_with_preferences`](Self::redo_with_preferences) make in the file; a plain
-    /// [`undo`](Self::undo) leaves it to the app. The edit is the same for every symbol and
-    /// timeframe, since the preferences file's version 1 holds no variants (#329).
+    /// [`undo`](Self::undo) leaves it to the app. The edit is of your defaults for every symbol
+    /// and timeframe.
     ///
     /// # Errors
     ///

@@ -7,9 +7,10 @@
 //! such as a list of plugin ids, goes in a schema of its own: the app reads and writes it with
 //! [`app`](Preferences::app) and [`set_app_value`](Preferences::set_app_value) and never passes
 //! that schema to `pages`, so a screen can't show the raw ids. A plugin's preferences are your
-//! defaults for it, a layer of its settings stack (ADR 0062): the values the user set, for every
-//! symbol and timeframe and for some, with the settings version they were written for. A node
-//! keeps its own settings in its description, which a workspace saves.
+//! defaults for it, a layer of its settings stack (ADR 0062): the values the user set for every
+//! symbol and timeframe, those for particular symbols or timeframes, and the settings version
+//! they were written for. A node keeps its own settings in its description, which a workspace
+//! saves.
 
 mod file;
 
@@ -31,10 +32,11 @@ use crate::keymap::{KeyOverrides, Owner, chord_from_text, chord_text};
 
 /// The user's preferences, read from a file and written back to it on each change.
 ///
-/// The file is in version 2 of its layout, and a version 1 file reads too. Before the first
-/// save over a version 1 file, which writes version 2, the file is kept beside it with `.v1`
-/// before its extension, `preferences.v1.toml` for `preferences.toml`: an older app refuses
-/// version 2, and the copy is what the user can go back to (ADR 0062).
+/// The file is in version 2 of its layout, and a version 1 file reads too. Opening one writes
+/// nothing; the first save over it writes version 2 and keeps the version 1 file beside it with
+/// `.v1` before its extension, `preferences.v1.toml` for `preferences.toml`, unless a copy is
+/// there already. An older app refuses version 2, and the copy is what the user can go back to
+/// (ADR 0062).
 ///
 /// A write goes to a unique file beside it (`<name>.<pid>.<n>.partial`), which is flushed to
 /// disk and renamed over the old one, so a crash leaves the old preferences or the new ones
@@ -226,25 +228,25 @@ impl Preferences {
         resolve(schema, &self.values.app, None)
     }
 
-    /// Your defaults for `plugin` for every symbol and timeframe over the plugin's defaults in
-    /// its `schema`, as [`app`](Self::app) gives the app's: the settings a new node with no
-    /// owner starts with in a workspace that hasn't copied them yet. Values written for an
-    /// older settings version are migrated first, and those for a newer one aren't applied.
+    /// The settings a new node of `plugin` with no owner starts with in a workspace that hasn't
+    /// copied your defaults: the plugin's defaults in `schema` with your defaults for every
+    /// symbol and timeframe on top, as [`app`](Self::app) gives the app's. Values written for
+    /// an older settings version are migrated, and those for a newer one are ignored.
     #[must_use]
     pub fn plugin(&self, plugin: &str, schema: &SettingsSchema) -> Settings {
         let current = self
             .values
             .plugins
             .get(plugin)
-            .and_then(|section| section.current(plugin, schema).ok())
+            .and_then(|section| section.migrated(plugin, schema).ok())
             .unwrap_or_default();
         resolve(schema, &current.values, Some(plugin))
     }
 
     /// Your defaults for `plugin` as the file holds them, the values the user set, for a
-    /// workspace's copy (ADR 0062). A section of a version 1 file held every setting a new node
-    /// started with, so its values equal to the defaults in `schema` are left out, and it reads
-    /// as settings version 1.
+    /// workspace's copy (ADR 0062). A version 1 section held every setting a new node started
+    /// with, so values equal to the defaults in `schema` are left out and the section counts as
+    /// settings version 1.
     #[must_use]
     pub fn your_defaults(&self, plugin: &str, schema: &SettingsSchema) -> SavedDefaults {
         self.values
@@ -349,8 +351,10 @@ impl Preferences {
     }
 
     /// Saves `settings` as your defaults for `plugin` for every symbol and timeframe, for the
-    /// settings version of its `schema`. The values for some symbols or timeframes stay, migrated
-    /// to that version.
+    /// settings version of its `schema`. Each value counts as one the user set, a default too,
+    /// so a settings screen that saves each change on its own edits your defaults through the
+    /// host instead ([`Host::set_your_defaults`](crate::Host::set_your_defaults)). The values
+    /// for some symbols or timeframes stay, migrated to that version.
     ///
     /// # Errors
     ///
@@ -368,7 +372,7 @@ impl Preferences {
             .check_for(&settings, Some(plugin))
             .map_err(PreferencesError::Invalid)?;
         self.update(|values| {
-            current_section(values, plugin, schema)?.values = settings;
+            migrate_section(values, plugin, schema)?.values = settings;
             Ok(true)
         })
     }
@@ -389,7 +393,7 @@ impl Preferences {
         check_plugin_fields(plugin, schema, fields)?;
         let mut changes = Vec::new();
         self.update(|values| {
-            let section = &mut current_section(values, plugin, schema)?.values;
+            let section = &mut migrate_section(values, plugin, schema)?.values;
             for (field, after) in fields {
                 let before = section.get(field).cloned();
                 if before == *after {
@@ -409,15 +413,16 @@ impl Preferences {
         Ok(changes)
     }
 
-    /// Makes each of `changes` whose field still holds its value before, in one save, reading
+    /// Makes each of `changes` whose field still holds its value before, in one save, migrating
     /// each plugin's section for its schema from `schema_of`. A field that holds something
-    /// else, such as a value set in another window since, is left as it is, and so is a change
-    /// of a plugin `schema_of` has no schema for or whose section was written for a newer
-    /// settings version. An undo passes each change's [`inverse`](FieldChange::inverse).
+    /// else, such as a value set in another window since, is left alone. So is a change for a
+    /// plugin `schema_of` has no schema for, or whose section is for a newer settings version.
+    /// An undo passes each change's [`inverse`](FieldChange::inverse).
     ///
     /// # Errors
     ///
-    /// As [`set_plugin`](Self::set_plugin) for the file. Nothing changes then.
+    /// The file's errors of [`set_app`](Self::set_app): [`PreferencesError::Io`],
+    /// [`PreferencesError::Version`] and [`PreferencesError::TooLarge`]. Nothing changes then.
     pub(crate) fn make_changes<'s>(
         &mut self,
         changes: &[FieldChange],
@@ -425,15 +430,22 @@ impl Preferences {
     ) -> Result<(), PreferencesError> {
         self.update(|values| {
             let mut write = false;
+            // A step recorded over a version 1 section matches what the file held, though the
+            // migration below drops the values equal to the defaults.
+            let read = values.plugins.clone();
             for change in changes {
                 let Some(schema) = schema_of(&change.plugin) else {
                     continue;
                 };
-                let Ok(section) = current_section(values, &change.plugin, schema) else {
+                let held_before = read.get(&change.plugin).is_some_and(|section| {
+                    section.version.is_none()
+                        && section.values.get(&change.field) == change.before.as_ref()
+                });
+                let Ok(section) = migrate_section(values, &change.plugin, schema) else {
                     continue;
                 };
                 let section = &mut section.values;
-                if section.get(&change.field) == change.before.as_ref() {
+                if held_before || section.get(&change.field) == change.before.as_ref() {
                     *section = with_field(section, &change.field, change.after.clone());
                     write |= change.before != change.after;
                 }
@@ -499,32 +511,28 @@ impl Preferences {
     }
 
     /// Checks whether the file on disk changed since the last read or save, applies `edit` to
-    /// the current values, and writes the result when `edit` returns `Ok(true)`. Nothing
-    /// changes if `edit` fails.
+    /// the current values, and writes the result when `edit` returns `Ok(true)`. The edited
+    /// values are kept only if they were written; a file that changed on disk is read in either
+    /// way.
     fn update(
         &mut self,
         edit: impl FnOnce(&mut Values) -> Result<bool, PreferencesError>,
     ) -> Result<(), PreferencesError> {
-        match self.check_disk()? {
-            DiskState::Unchanged => {
-                let mut values = self.values.clone();
-                if edit(&mut values)? {
-                    let version_1 = self.on_disk.as_ref().filter(|old| file::is_version_1(old));
-                    self.write_values(values, version_1.cloned())?;
-                }
-                Ok(())
-            }
-            DiskState::Changed { mut values, bytes } => {
-                if edit(&mut values)? {
-                    let version_1 = bytes.filter(|new| file::is_version_1(new));
-                    return self.write_values(values, version_1);
-                }
-                self.values = values;
-                self.on_disk = bytes;
-                self.damaged.clear();
-                Ok(())
-            }
+        if let DiskState::Changed { values, bytes } = self.check_disk()? {
+            self.values = values;
+            self.on_disk = bytes;
+            self.damaged.clear();
         }
+        let mut values = self.values.clone();
+        if edit(&mut values)? {
+            let old_version_1 = self
+                .on_disk
+                .as_ref()
+                .filter(|old| file::is_version_1(old))
+                .cloned();
+            self.write_values(values, old_version_1)?;
+        }
+        Ok(())
     }
 
     /// Re-reads the file if its bytes differ from `self.on_disk`. A file that changed into one
@@ -552,17 +560,25 @@ impl Preferences {
     }
 
     /// Writes `values` to the file and keeps them, or keeps the old ones if the write fails.
-    /// `version_1` is the file's bytes if it's a version 1 file, which are kept beside it first.
+    /// `old_version_1` holds the file's bytes if it's a version 1 file, which are kept beside it
+    /// first unless an earlier save kept a copy there already.
     fn write_values(
         &mut self,
         values: Values,
-        version_1: Option<Vec<u8>>,
+        old_version_1: Option<Vec<u8>>,
     ) -> Result<(), PreferencesError> {
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(|error| io_error(folder, error))?;
         }
-        if let Some(old) = version_1 {
-            replace_file(&version_1_path(&self.path), &old)?;
+        if let Some(old) = old_version_1 {
+            let copy = version_1_path(&self.path);
+            match fs::symlink_metadata(&copy) {
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    replace_file(&copy, &old)?;
+                }
+                Err(error) => return Err(io_error(&copy, error)),
+            }
         }
         let bytes = file::write(&values).into_bytes();
         replace_file(&self.path, &bytes)?;
@@ -654,12 +670,19 @@ struct PluginSection {
 }
 
 impl PluginSection {
-    /// The section as [`Preferences::your_defaults`] gives it, for `schema`.
-    fn saved(&self, schema: &SettingsSchema) -> SavedDefaults {
-        let (version, values) = match self.version {
+    /// The settings version the values were written for, and the values for every symbol and
+    /// timeframe the user set: a version 1 section's without those equal to the defaults in
+    /// `schema`, since it held every setting a new node started with.
+    fn version_and_values(&self, schema: &SettingsSchema) -> (u32, Settings) {
+        match self.version {
             Some(version) => (version, self.values.clone()),
             None => (1, without_defaults(&self.values, schema)),
-        };
+        }
+    }
+
+    /// The section as [`Preferences::your_defaults`] gives it, for `schema`.
+    fn saved(&self, schema: &SettingsSchema) -> SavedDefaults {
+        let (version, values) = self.version_and_values(schema);
         let variants = self
             .variants
             .iter()
@@ -672,42 +695,38 @@ impl PluginSection {
         }
     }
 
-    /// The section for `schema`'s settings version: a version 1 section without the values
-    /// equal to `plugin`'s defaults, migrated as each layer is, with every variant. `Err` with
-    /// the section's version if it's newer than `schema`'s.
-    fn current(&self, plugin: &str, schema: &SettingsSchema) -> Result<Self, u32> {
-        let saved = self.saved(schema);
-        let migrate = |values: &Settings| match migrate_for(
-            schema,
-            saved.version,
-            values.clone(),
-            Some(plugin),
-        ) {
+    /// The section migrated to `schema`'s settings version, variants and all, as a layer is,
+    /// from [`version_and_values`](Self::version_and_values). `Err` holds the section's
+    /// version if it's newer than `schema`'s.
+    fn migrated(&self, plugin: &str, schema: &SettingsSchema) -> Result<Self, u32> {
+        let (version, values) = self.version_and_values(schema);
+        let migrate = |values: Settings| match migrate_for(schema, version, values, Some(plugin)) {
             Migration::Current { values, .. } => Ok(values),
-            Migration::Newer => Err(saved.version),
+            Migration::Newer => Err(version),
         };
         let mut variants = BTreeMap::new();
         for (variant, values) in &self.variants {
-            let values = migrate(values)?;
+            let values = migrate(values.clone())?;
             if !values.is_empty() {
                 variants.insert(variant.clone(), values);
             }
         }
         Ok(Self {
             version: Some(schema.version),
-            values: migrate(&saved.values)?,
+            values: migrate(values)?,
             variants,
         })
     }
 
+    /// Whether the section holds no values, so the file needn't list it.
     fn is_empty(&self) -> bool {
         self.values.is_empty() && self.variants.values().all(Settings::is_empty)
     }
 }
 
-/// `plugin`'s section of `values` for `schema`'s settings version, made so in `values`, as
-/// [`PluginSection::current`] gives it.
-fn current_section<'v>(
+/// Migrates `plugin`'s section of `values` in place, as [`PluginSection::migrated`] does, and
+/// returns it.
+fn migrate_section<'v>(
     values: &'v mut Values,
     plugin: &str,
     schema: &SettingsSchema,
@@ -715,7 +734,7 @@ fn current_section<'v>(
     let section = values.plugins.entry(plugin.into()).or_default();
     *section =
         section
-            .current(plugin, schema)
+            .migrated(plugin, schema)
             .map_err(|version| PreferencesError::NewerSettings {
                 plugin: plugin.into(),
                 version,

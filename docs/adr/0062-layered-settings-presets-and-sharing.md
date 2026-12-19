@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps) #615 (an undo of an edit of your defaults restores the preferences file) and #329 (the layout of the preferences file's version 2)
+- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file) and #329 (the layout of the preferences file's version 2)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -260,14 +260,14 @@ go back to.
 `[plugin."<id>".timeframe."<timeframe>"]`, `[plugin."<id>".symbol."<symbol>"]` and
 `[plugin."<id>".symbol."<symbol>".timeframe."<timeframe>"]`, and lists each plugin's settings
 version in one `[settings-versions]` section, `"<id>" = <version>`, since a version line in the
-plugin's own section could clash with a setting named `version`. A plugin that section doesn't
-list reads as a version 1 section, at settings version 1 without the values equal to the
-plugin's defaults. The reader has no schemas, so it can't drop those values itself; a section
-read from version 1 that no edit touched is written back without a settings version and keeps
-that meaning, and the first edit of it drops them and records the version. Opening a version 1
-file writes nothing: the file becomes version 2, and the copy is kept, only when a change is
-saved, of the app's settings and keys as well as of your defaults. A file of a newer version is
-refused whole and never overwritten, as ADR 0056 refuses one now.
+plugin's own section could clash with a setting named `version`. A plugin the section doesn't
+list reads as a version 1 section does. The reader has no schemas, so it can't drop the values
+equal to the defaults itself: a version 1 section that no edit touched is written back without
+a settings version and keeps that meaning, and the first edit of it drops them and records the
+version. Opening a version 1 file writes nothing. The first save of any change, to the app's
+settings or keys as well as to your defaults, writes version 2 and keeps the copy, unless one is
+there already. A file of a newer version is refused whole and never overwritten, as ADR 0056
+refuses one now.
 
 An edit of a plugin's section migrates the whole section, variants too, to the loaded plugin's
 settings version first. A section written for a newer settings version is kept as it is and

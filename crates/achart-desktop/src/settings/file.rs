@@ -31,8 +31,9 @@
 //! `[plugin."<id>"]` for each plugin, holding your defaults for every symbol and timeframe. A
 //! plugin's values for one symbol, one timeframe or both go in `[plugin."<id>".symbol."<symbol>"]`,
 //! `[plugin."<id>".timeframe."<timeframe>"]` and `[plugin."<id>".symbol."<symbol>".timeframe."<timeframe>"]`,
-//! as a share file of your defaults nests them. A plugin `[settings-versions]` doesn't list reads
-//! as a version 1 file's section does.
+//! as a share file of your defaults nests them. A plugin that `[settings-versions]` doesn't
+//! list, as in every section of a version 1 file, holds the settings a new node started with,
+//! defaults included, and reads as settings version 1.
 //!
 //! A line holds one `name = value`, where the name is bare (letters, digits, `-` and `_`) or a
 //! quoted string. A setting's value is `true`, `false`, an integer, a float (with a `.` or an
@@ -42,9 +43,7 @@
 //! chord with `primary` keeps it, so the file binds Command on macOS and Control elsewhere
 //! wherever it is copied.
 //!
-//! Version 1 has no `[settings-versions]` and no variants, and each plugin's section holds the
-//! settings a new node starts with, the plugin's defaults among them. It reads as version 2 with
-//! no plugin listed in `[settings-versions]`.
+//! Version 1 has no `[settings-versions]` and no variants.
 //!
 //! The user edits the file by hand, so a line that doesn't read costs that line only: the reader
 //! keeps the rest and lists the line, and a header that doesn't read costs its section. Writing
@@ -102,7 +101,9 @@ enum Section {
     /// `[plugin."<id>"]`, your defaults for the plugin, or with a variant those for one symbol,
     /// timeframe or both.
     Plugin {
+        /// The plugin's id.
         plugin: String,
+        /// The symbol, timeframe or both, or `None` for every symbol and timeframe.
         variant: Option<DefaultsVariant>,
     },
 }
@@ -111,9 +112,9 @@ enum Section {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layout {
     /// Version 1, with no settings versions and no variants.
-    One,
+    Version1,
     /// Version 2.
-    Two,
+    Version2,
 }
 
 /// What the first line that isn't blank or a comment is.
@@ -171,7 +172,7 @@ pub(super) fn is_version_1(bytes: &[u8]) -> bool {
     parse_bytes(bytes)
         .map(|(_, event)| event)
         .find(|event| !matches!(event, LineEvent::Blank))
-        .is_some_and(|event| matches!(version_line(&event), VersionLine::Known(Layout::One)))
+        .is_some_and(|event| matches!(version_line(&event), VersionLine::Known(Layout::Version1)))
 }
 
 /// The values in `bytes`, leaving out each line that doesn't read. `Err` only if the version
@@ -180,7 +181,7 @@ pub(super) fn is_version_1(bytes: &[u8]) -> bool {
 pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
     let mut reader = Reader {
         values: Values::default(),
-        layout: Layout::Two,
+        layout: Layout::Version2,
         section: Some(Section::Top),
         seen: BTreeSet::new(),
         keys: Vec::new(),
@@ -221,7 +222,8 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Parsed, DamagedLine> {
     }
     let mut values = reader.values;
     values.keys = KeyOverrides::from_unique(reader.keys);
-    // A settings version for a plugin with no section has no values to go with.
+    // A `[settings-versions]` line for a plugin with no section is ignored: there are no
+    // values for it to apply to.
     for (plugin, version) in reader.versions {
         if let Some(section) = values.plugins.get_mut(&plugin) {
             section.version = Some(version);
@@ -234,8 +236,8 @@ fn version_line(event: &LineEvent) -> VersionLine {
     match event {
         LineEvent::Line(TomlLine::Entry { key, value }) if matches!(key.as_slice(), [segment] if segment.text == "version") => {
             match value {
-                TomlValue::Int(1) => VersionLine::Known(Layout::One),
-                TomlValue::Int(2) => VersionLine::Known(Layout::Two),
+                TomlValue::Int(1) => VersionLine::Known(Layout::Version1),
+                TomlValue::Int(2) => VersionLine::Known(Layout::Version2),
                 TomlValue::Int(_) => VersionLine::Other,
                 TomlValue::Bool(_)
                 | TomlValue::F64(_)
@@ -432,12 +434,14 @@ fn parse_section(segments: &[KeySegment], layout: Layout) -> Option<Section> {
     match (first.text.as_str(), rest) {
         ("app", []) => Some(Section::App),
         ("keys", []) => Some(Section::Keys),
-        ("settings-versions", []) if layout == Layout::Two => Some(Section::SettingsVersions),
+        ("settings-versions", []) if layout == Layout::Version2 => Some(Section::SettingsVersions),
         ("plugin", [plugin, variant @ ..]) if plugin.quoted && valid_id(&plugin.text) => {
-            let variant = match (layout, variant) {
-                (_, []) => None,
-                (Layout::One, _) => return None,
-                (Layout::Two, variant) => Some(parse_variant(variant)?),
+            let variant = if variant.is_empty() {
+                None
+            } else if layout == Layout::Version1 {
+                return None;
+            } else {
+                Some(parse_variant(variant)?)
             };
             Some(Section::Plugin {
                 plugin: plugin.text.clone(),
