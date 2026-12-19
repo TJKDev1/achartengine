@@ -1,6 +1,6 @@
 # 0074: A local control channel for developer tools
 
-- Status: accepted, amended by #609 (the client gives up on a host that doesn't answer)
+- Status: accepted
 - Date: 2026-12-14
 - Issue: #260
 - Work:
