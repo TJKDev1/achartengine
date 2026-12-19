@@ -158,8 +158,9 @@ fn in_clip<'a>(
     point: Point,
     probe: &Probe<'_>,
 ) -> Option<&'a Command> {
+    // An offset that isn't finite makes `inner` infinite or NaN, which no finite rectangle holds.
     let inner = Point::new(point.x - offset.x, point.y - offset.y);
-    if !finite_point(offset) || !in_rect(rect, inner, 0.0) {
+    if !in_rect(rect, inner, 0.0) {
         return None;
     }
     commands
@@ -270,7 +271,15 @@ fn in_triangle([a, b, c]: [Point; 3], point: Point) -> bool {
         return false;
     }
     let sides = [cross(a, b, point), cross(b, c, point), cross(c, a, point)];
-    let on_inner_side = |side: &f32| side * area >= 0.0;
+    // Signs are compared instead of multiplied, since the product of two tiny values can
+    // underflow to zero and put an outside point inside.
+    let on_inner_side = |side: &f32| {
+        if area.is_sign_positive() {
+            *side >= 0.0
+        } else {
+            *side <= 0.0
+        }
+    };
     sides.iter().all(on_inner_side)
 }
 
@@ -281,10 +290,10 @@ fn cross(a: Point, b: Point, p: Point) -> f32 {
 }
 
 /// Whether `point` is within `reach` of the segment from `a` to `b`.
+///
+/// An end that isn't finite makes the squared length infinite or NaN, so `along` or the nearest
+/// point is NaN and the final comparison is false: such a segment covers nothing.
 fn near_segment(a: Point, b: Point, point: Point, reach: f32) -> bool {
-    if !finite_point(a) || !finite_point(b) {
-        return false;
-    }
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let length_squared = dx * dx + dy * dy;
     let along = if length_squared > 0.0 {
@@ -295,11 +304,6 @@ fn near_segment(a: Point, b: Point, point: Point, reach: f32) -> bool {
     let (nearest_x, nearest_y) = (a.x + along * dx, a.y + along * dy);
     let (off_x, off_y) = (point.x - nearest_x, point.y - nearest_y);
     off_x * off_x + off_y * off_y <= reach * reach
-}
-
-/// Whether both coordinates of `point` are finite.
-fn finite_point(point: Point) -> bool {
-    point.x.is_finite() && point.y.is_finite()
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -538,4 +539,135 @@ fn tokens_list_colour_first_then_width_dash_and_text_tokens() {
         commands: vec![fill(ColorToken::Up, Vec::new())],
     };
     assert!(tokens(&clip).is_empty(), "a clip carries none");
+}
+
+#[test]
+fn rectangles_hold_their_edges_exactly() {
+    let shapes = [
+        (rect(10.0, 10.0, 20.0, 20.0), "positive size"),
+        (rect(30.0, 30.0, -20.0, -20.0), "negative size"),
+    ];
+    let cases = [
+        (10.0, 20.0, true, "on the left edge"),
+        (30.0, 20.0, true, "on the right edge"),
+        (20.0, 10.0, true, "on the top edge"),
+        (20.0, 30.0, true, "on the bottom edge"),
+        (9.99, 20.0, false, "just left"),
+        (30.01, 20.0, false, "just right"),
+        (20.0, 9.99, false, "just above"),
+        (20.0, 30.01, false, "just below"),
+        (-100.0, 20.0, false, "far left"),
+        (20.0, -100.0, false, "far above"),
+    ];
+    for (shape, shape_case) in shapes {
+        let commands = [fill(ColorToken::Up, vec![shape])];
+        for (x, y, expected, case) in cases {
+            let hit = found(&commands, x, y).is_some();
+            assert_eq!(hit, expected, "{shape_case}: {case}");
+        }
+    }
+}
+
+#[test]
+fn outlines_hold_the_inner_side_of_each_band_and_the_tolerance_on_each_side() {
+    // A 20 by 20 rectangle from (10, 10), outlined 2 wide: the bands end at 12 and 28.
+    let commands = [Command::StrokeRects {
+        stroke: stroke(2.0),
+        rects: vec![rect(10.0, 10.0, 20.0, 20.0)],
+    }];
+    let cases = [
+        (28.0, 20.0, 0.0, true, "the right band's inner side"),
+        (20.0, 12.0, 0.0, true, "the top band's inner side"),
+        (20.0, 28.0, 0.0, true, "the bottom band's inner side"),
+        (27.99, 20.0, 0.0, false, "just inside the right band"),
+        (20.0, 12.01, 0.0, false, "just inside the top band"),
+        (20.0, 27.99, 0.0, false, "just inside the bottom band"),
+        (20.0, 9.5, 1.0, true, "above the edge, within the tolerance"),
+        (20.0, 8.5, 1.0, false, "above the tolerance"),
+        (8.5, 20.0, 1.0, false, "left of the tolerance"),
+        (20.0, 31.5, 1.0, false, "below the tolerance"),
+    ];
+    for (x, y, tolerance, expected, case) in cases {
+        let hit = found_within(&commands, x, y, tolerance).is_some();
+        assert_eq!(hit, expected, "{case}");
+    }
+}
+
+#[test]
+fn triangles_hold_their_edges_whatever_their_size() {
+    for scale in [1.0e-20_f32, 1.0, 3.0, 1.0e6] {
+        let corner = |x: f32, y: f32| Point::new(x * scale, y * scale);
+        let corners = [corner(0.0, 0.0), corner(4.0, 0.0), corner(0.0, 4.0)];
+        let cases = [
+            (2.0, 2.0, true, "on the long edge"),
+            (2.0, 0.0, true, "on the bottom edge"),
+            (1.0, 1.0, true, "inside"),
+            (2.5, 2.5, false, "beyond the long edge"),
+            (2.0, -0.5, false, "below the bottom edge"),
+            (-0.5, 1.0, false, "left of the left edge"),
+        ];
+        for winding in [corners, [corners[0], corners[2], corners[1]]] {
+            let commands = [Command::FillTriangles {
+                color: Paint::Token(ColorToken::Up),
+                triangles: vec![winding],
+            }];
+            for (x, y, expected, case) in cases {
+                let hit = found(&commands, x * scale, y * scale).is_some();
+                assert_eq!(hit, expected, "scale {scale}: {case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn segments_with_an_end_that_is_not_finite_cover_nothing() {
+    let ends = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    let points = [(10.0, 10.0), (30.0, 10.0), (20.0, 10.0), (20.0, 15.0)];
+    for bad in ends {
+        let cases = [
+            [Point::new(bad, 10.0), Point::new(30.0, 10.0)],
+            [Point::new(10.0, bad), Point::new(30.0, 10.0)],
+            [Point::new(10.0, 10.0), Point::new(bad, 10.0)],
+            [Point::new(10.0, 10.0), Point::new(30.0, bad)],
+            [Point::new(bad, bad), Point::new(bad, bad)],
+        ];
+        for segment in cases {
+            let commands = [Command::Segments {
+                stroke: stroke(4.0),
+                segments: vec![segment],
+            }];
+            for (x, y) in points {
+                let hit = found(&commands, x, y);
+                assert_eq!(hit, None, "{segment:?} at ({x}, {y})");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_clip_whose_offset_is_not_finite_hides_what_it_holds() {
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for offset in [Point::new(bad, 0.0), Point::new(0.0, bad)] {
+            let commands = [Command::Clip {
+                offset,
+                rect: rect(-1.0e30, -1.0e30, 2.0e30, 2.0e30),
+                commands: vec![fill(
+                    ColorToken::Up,
+                    vec![rect(-1.0e30, -1.0e30, 2.0e30, 2.0e30)],
+                )],
+            }];
+            assert_eq!(found(&commands, 5.0, 5.0), None, "{offset:?}");
+        }
+    }
+}
+
+#[test]
+fn a_probe_shows_its_tolerance() {
+    let theme = Theme::new(Mode::Dark);
+    let probe = Probe {
+        theme: &theme,
+        measure: &HalfEm,
+        tolerance: 2.5,
+    };
+    assert_eq!(format!("{probe:?}"), "Probe { tolerance: 2.5, .. }");
 }
