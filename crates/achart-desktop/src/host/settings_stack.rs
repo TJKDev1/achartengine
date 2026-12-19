@@ -89,6 +89,22 @@ pub enum Variant {
     },
 }
 
+impl Variant {
+    /// The variant as the preferences file and a share file name it, or `None` for every
+    /// symbol and timeframe.
+    pub(crate) fn file_variant(&self) -> Option<DefaultsVariant> {
+        match self {
+            Self::All => None,
+            Self::Timeframe(timeframe) => Some(DefaultsVariant::Timeframe(timeframe.clone())),
+            Self::Symbol(symbol) => Some(DefaultsVariant::Symbol(symbol.clone())),
+            Self::Both { symbol, timeframe } => Some(DefaultsVariant::Both {
+                symbol: symbol.clone(),
+                timeframe: timeframe.clone(),
+            }),
+        }
+    }
+}
+
 impl From<&DefaultsVariant> for Variant {
     /// The variant a share file or the preferences file names (ADR 0062).
     fn from(variant: &DefaultsVariant) -> Self {

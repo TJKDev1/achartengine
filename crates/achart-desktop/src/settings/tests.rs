@@ -1241,12 +1241,18 @@ fn an_edit_of_a_version_1_section_drops_its_defaults_and_records_the_version() {
     let sma = SMA.to_schema();
     let mut preferences = Preferences::open(&path).unwrap();
     let changes = preferences
-        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(30)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(30)))],
+        )
         .unwrap();
     assert_eq!(
         changes,
         [FieldChange {
             plugin: "achart.sma".into(),
+            variant: None,
             field: "period".into(),
             before: None,
             after: Some(Setting::Int(30)),
@@ -1327,7 +1333,12 @@ fn an_edit_of_an_older_section_migrates_it_with_its_variants() {
         "a copy keeps the version, so the resolver migrates it"
     );
     preferences
-        .set_plugin_fields("achart.sma", &sma, &[("length", Some(Setting::Int(40)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("length", Some(Setting::Int(40)))],
+        )
         .unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(
@@ -1356,7 +1367,12 @@ fn a_section_for_a_newer_settings_version_is_kept_and_not_applied() {
     assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
 
     let error = preferences
-        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(40)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(40)))],
+        )
         .unwrap_err();
     assert!(
         matches!(&error, PreferencesError::NewerSettings { plugin, version: 3 } if plugin == "achart.sma"),
@@ -1373,6 +1389,7 @@ fn a_section_for_a_newer_settings_version_is_kept_and_not_applied() {
     ));
     let undo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(30)),
         after: None,
@@ -1397,6 +1414,7 @@ fn an_undo_skips_a_plugin_with_no_schema() {
     let mut preferences = Preferences::open(&path).unwrap();
     let undo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(30)),
         after: None,
@@ -1425,7 +1443,12 @@ fn a_refused_edit_still_reads_the_file_that_changed_on_disk() {
     let newer = VARIANTS.replace("\"achart.sma\" = 1", "\"achart.sma\" = 3");
     fs::write(&path, &newer).unwrap();
     assert!(matches!(
-        preferences.set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(5)))]),
+        preferences.set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(5)))]
+        ),
         Err(PreferencesError::NewerSettings { .. })
     ));
     assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
@@ -1442,7 +1465,7 @@ fn an_edit_that_changes_nothing_keeps_what_the_file_holds() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(&path, "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\n").unwrap();
     preferences
-        .set_plugin_fields("achart.sma", &sma, &[("other", None)])
+        .set_plugin_fields("achart.sma", None, &sma, &[("other", None)])
         .unwrap();
     assert_eq!(
         preferences,
@@ -1462,6 +1485,7 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
     let mut preferences = Preferences::open(&path).unwrap();
     let redo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(30)),
@@ -1471,6 +1495,7 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
 
     let stale = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(40)),

@@ -12,6 +12,7 @@ use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{AbandonError, AppEdit, Graph, SettingsLayer, UndoError, Walked};
 use achart_host::LayerValues;
 use achart_host::settings_schema::SettingsSchema;
+use achart_workspace::share::DefaultsVariant;
 
 use super::{LayerTarget, Pending, Plan, StackError, TargetScope, Variant, encoded, layer_bytes};
 use crate::host::Host;
@@ -39,8 +40,8 @@ pub enum DefaultsError {
     },
 }
 
-/// An edit of the workspace's copy of your defaults for every symbol and timeframe: the layer
-/// to set under `key`, or `None` to remove it.
+/// An edit of one layer of the workspace's copy of your defaults: the layer to set under `key`,
+/// or `None` to remove it.
 struct CopyEdit {
     key: Vec<u8>,
     layer: Option<SettingsLayer>,
@@ -66,7 +67,8 @@ pub enum PreferencesUndoError {
 }
 
 impl Host {
-    /// Sets each of `fields` in your defaults for `plugin`, or takes it out with `None`, in the
+    /// Sets each of `fields` in your defaults for `plugin` for `variant`, every symbol and
+    /// timeframe or a rule such as "on 1h charts", or takes it out with `None`, in the
     /// preferences file and the workspace's copy, as one undo step (ADR 0062).
     ///
     /// The copy changes only if the workspace has taken one: it has a copy, or a node or series
@@ -74,8 +76,7 @@ impl Host {
     /// in the group. The step holds the file's change as an app edit, which
     /// [`undo_with_preferences`](Self::undo_with_preferences) and
     /// [`redo_with_preferences`](Self::redo_with_preferences) make in the file; a plain
-    /// [`undo`](Self::undo) leaves it to the app. The edit is of your defaults for every symbol
-    /// and timeframe.
+    /// [`undo`](Self::undo) leaves it to the app.
     ///
     /// # Errors
     ///
@@ -87,6 +88,7 @@ impl Host {
         &mut self,
         preferences: &mut Preferences,
         plugin: &str,
+        variant: &Variant,
         fields: &[(&str, Option<Setting>)],
     ) -> Result<(), DefaultsError> {
         let schema = self.schema_of(plugin).map_err(DefaultsError::Stack)?;
@@ -100,11 +102,11 @@ impl Host {
                 set.with(field, value)
             });
         encoded(&set).map_err(DefaultsError::Stack)?;
-        let (plan, copy) = self.plan_copy(plugin, fields)?;
+        let (plan, copy) = self.plan_copy(plugin, variant, fields)?;
         self.graph.begin_group();
         let made = self
             .edit_copy(plan, copy)
-            .and_then(|()| self.write_your_defaults(preferences, plugin, fields))
+            .and_then(|()| self.write_your_defaults(preferences, plugin, variant, fields))
             .map_err(|error| self.abandon_defaults(error));
         self.graph.end_group();
         made
@@ -220,6 +222,7 @@ impl Host {
     fn plan_copy(
         &self,
         plugin: &str,
+        variant: &Variant,
         fields: &[(&str, Option<Setting>)],
     ) -> Result<(Plan, Option<CopyEdit>), DefaultsError> {
         if !self.took_defaults_copy(plugin) {
@@ -228,7 +231,7 @@ impl Host {
         let target = LayerTarget {
             plugin: plugin.to_owned(),
             scope: TargetScope::Defaults,
-            variant: Variant::All,
+            variant: variant.clone(),
         };
         let copy = CopyEdit {
             key: target.key(),
@@ -258,34 +261,46 @@ impl Host {
         .map_err(DefaultsError::Stack)
     }
 
-    /// Writes `fields` to `plugin`'s section of the file, and records what changed in the
-    /// graph's open group.
+    /// Writes `fields` to `plugin`'s section of the file for `variant`, and records what
+    /// changed in the graph's open group.
     fn write_your_defaults(
         &mut self,
         preferences: &mut Preferences,
         plugin: &str,
+        variant: &Variant,
         fields: &[(&str, Option<Setting>)],
     ) -> Result<(), DefaultsError> {
         let schema = self.schema_of(plugin).map_err(DefaultsError::Stack)?;
         let changes = preferences
-            .set_plugin_fields(plugin, schema, fields)
+            .set_plugin_fields(plugin, variant.file_variant().as_ref(), schema, fields)
             .map_err(DefaultsError::Preferences)?;
         record(&mut self.graph, &changes);
         Ok(())
     }
 
     /// Whether `change`, read from a step's app edit, is one `set_your_defaults` could have
-    /// made: its plugin is loaded with a settings schema and its value fits the field. A saved
-    /// history comes from a file, perhaps one someone sent, so a walk checks what it writes.
+    /// made: its plugin is loaded with a settings schema, its variant names a symbol or a
+    /// timeframe the file can hold, and its value fits the field. A saved history comes from a
+    /// file, perhaps one someone sent, so a walk checks what it writes.
     fn fits_your_defaults(&self, change: &FieldChange) -> bool {
-        self.schema_of(&change.plugin).is_ok_and(|schema| {
-            let field = [(change.field.as_str(), change.after.clone())];
-            check_plugin_fields(&change.plugin, schema, &field).is_ok()
-        })
+        let named = match &change.variant {
+            None => true,
+            Some(DefaultsVariant::Timeframe(text) | DefaultsVariant::Symbol(text)) => {
+                !text.is_empty()
+            }
+            Some(DefaultsVariant::Both { symbol, timeframe }) => {
+                !symbol.is_empty() && !timeframe.is_empty()
+            }
+        };
+        named
+            && self.schema_of(&change.plugin).is_ok_and(|schema| {
+                let field = [(change.field.as_str(), change.after.clone())];
+                check_plugin_fields(&change.plugin, schema, &field).is_ok()
+            })
     }
 
-    /// The workspace's copy for every symbol and timeframe, `target`, with `fields` set, or
-    /// `None` if that leaves it empty.
+    /// The workspace's copy's layer `target` with `fields` set, or `None` if that leaves it
+    /// empty.
     fn copy_after(
         &self,
         target: &LayerTarget,
@@ -330,9 +345,15 @@ impl Host {
 
 /// What the app edits of the preferences file start with: whose bytes they are, and their
 /// version. The bytes are netstrings, as the windows' app edits are (ADR 0066): the tag, then
-/// for each field the plugin, the field, and its value before and after, each a [`Settings`]
-/// holding only that field as [`Settings::encode`] writes it, or empty for none.
-const TAG: &[u8] = b"achart-desktop.preferences.1";
+/// for each field the plugin, the variant, the field, and its value before and after, each a
+/// [`Settings`] holding only that field as [`Settings::encode`] writes it, or empty for none.
+/// The variant is its kind, `all`, `timeframe`, `symbol` or `both`, then its symbol, its
+/// timeframe, or the symbol and then the timeframe, as in a settings layer's key (ADR 0062).
+const TAG: &[u8] = b"achart-desktop.preferences.2";
+
+/// The tag of the app edits before variants, whose changes are all of your defaults for every
+/// symbol and timeframe and hold no variant. A saved history may hold them.
+const TAG_1: &[u8] = b"achart-desktop.preferences.1";
 
 /// What the tag of an app edit of the preferences file starts with, in any version.
 const TAG_PREFIX: &[u8] = b"achart-desktop.preferences.";
@@ -381,6 +402,22 @@ fn encode(changes: &[FieldChange]) -> Vec<u8> {
     netstring(&mut bytes, TAG);
     for change in changes {
         netstring(&mut bytes, change.plugin.as_bytes());
+        match &change.variant {
+            None => netstring(&mut bytes, b"all"),
+            Some(DefaultsVariant::Timeframe(timeframe)) => {
+                netstring(&mut bytes, b"timeframe");
+                netstring(&mut bytes, timeframe.as_bytes());
+            }
+            Some(DefaultsVariant::Symbol(symbol)) => {
+                netstring(&mut bytes, b"symbol");
+                netstring(&mut bytes, symbol.as_bytes());
+            }
+            Some(DefaultsVariant::Both { symbol, timeframe }) => {
+                netstring(&mut bytes, b"both");
+                netstring(&mut bytes, symbol.as_bytes());
+                netstring(&mut bytes, timeframe.as_bytes());
+            }
+        }
         netstring(&mut bytes, change.field.as_bytes());
         for value in [&change.before, &change.after] {
             netstring(&mut bytes, &value_bytes(&change.field, value.as_ref()));
@@ -404,27 +441,57 @@ fn is_preferences(bytes: &[u8]) -> bool {
     next(&mut rest).is_some_and(|tag| tag.starts_with(TAG_PREFIX))
 }
 
-/// The changes of an app edit [`encode`] wrote, or `None` if `bytes` aren't one, such as one of
-/// a later version, which an undo then skips.
+/// The changes of an app edit [`encode`] wrote, or one of [`TAG_1`], or `None` if `bytes` aren't
+/// one, such as one of a later version, which an undo then skips.
 fn decode(bytes: &[u8]) -> Option<Vec<FieldChange>> {
     let mut rest = bytes;
-    if next(&mut rest)? != TAG {
-        return None;
-    }
+    let tag = next(&mut rest)?;
+    let with_variants = match tag {
+        TAG => true,
+        TAG_1 => false,
+        _ => return None,
+    };
     let mut changes = Vec::new();
     while !rest.is_empty() {
-        let plugin = std::str::from_utf8(next(&mut rest)?).ok()?.to_owned();
-        let field = std::str::from_utf8(next(&mut rest)?).ok()?.to_owned();
+        let plugin = text(&mut rest)?;
+        let variant = if with_variants {
+            decode_variant(&mut rest)?
+        } else {
+            None
+        };
+        let field = text(&mut rest)?;
         let before = decode_value(&field, next(&mut rest)?).ok()?;
         let after = decode_value(&field, next(&mut rest)?).ok()?;
         changes.push(FieldChange {
             plugin,
+            variant,
             field,
             before,
             after,
         });
     }
     Some(changes)
+}
+
+/// The next netstring of `rest` as text.
+fn text(rest: &mut &[u8]) -> Option<String> {
+    std::str::from_utf8(next(rest)?).ok().map(str::to_owned)
+}
+
+/// The variant [`encode`] wrote next in `rest`: `Some(None)` for every symbol and timeframe,
+/// and `None` if the bytes don't read.
+fn decode_variant(rest: &mut &[u8]) -> Option<Option<DefaultsVariant>> {
+    let variant = match next(rest)? {
+        b"all" => None,
+        b"timeframe" => Some(DefaultsVariant::Timeframe(text(rest)?)),
+        b"symbol" => Some(DefaultsVariant::Symbol(text(rest)?)),
+        b"both" => Some(DefaultsVariant::Both {
+            symbol: text(rest)?,
+            timeframe: text(rest)?,
+        }),
+        _ => return None,
+    };
+    Some(variant)
 }
 
 /// The value [`value_bytes`] wrote for `field`, `None` for none, or `Err` if the bytes don't
