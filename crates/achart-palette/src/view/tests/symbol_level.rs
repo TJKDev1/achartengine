@@ -468,7 +468,7 @@ fn the_level_heads_its_timeframes_and_actions() {
 }
 
 #[test]
-fn going_back_up_from_a_form_puts_the_caret_at_the_querys_end() {
+fn going_back_up_from_a_form_puts_the_caret_at_the_end_of_the_query() {
     let adds = vec![crate::test_support::add_plugin(
         "achart.rsi",
         "RSI",
