@@ -417,6 +417,9 @@ pub struct PaletteRow {
     /// What the row shows last at its end: muted text, such as a workspace's "Current" or a
     /// setting's value, or a switch for a setting that is on or off.
     pub value: Option<RowValue>,
+    /// The alias that found the row, when its title and hint don't say it, which the row
+    /// shows as a badge (#682). `None` for a row its own words matched.
+    pub why: Option<String>,
     /// Action performed when the user activates this row.
     pub action: PaletteAction,
 }

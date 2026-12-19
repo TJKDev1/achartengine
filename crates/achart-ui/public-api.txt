@@ -707,6 +707,7 @@ pub achart_ui::RowParts::chevron: bool
 pub achart_ui::RowParts::end: alloc::vec::Vec<achart_ui::RowEnd<'a>>
 pub achart_ui::RowParts::hint: alloc::borrow::Cow<'a, str>
 pub achart_ui::RowParts::icon: core::option::Option<achart_ui::Icon>
+pub achart_ui::RowParts::why: alloc::borrow::Cow<'a, str>
 impl<'a> core::clone::Clone for achart_ui::RowParts<'a>
 pub fn achart_ui::RowParts<'a>::clone(&self) -> Self
 impl<'a> core::cmp::PartialEq for achart_ui::RowParts<'a>
@@ -888,6 +889,7 @@ impl core::marker::Unpin for achart_ui::Ui
 impl core::marker::UnsafeUnpin for achart_ui::Ui
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_ui::Ui
 impl !core::panic::unwind_safe::UnwindSafe for achart_ui::Ui
+pub const achart_ui::MAX_WHY_WIDTH: f32
 pub trait achart_ui::Rows
 pub fn achart_ui::Rows::is_empty(&self) -> bool
 pub fn achart_ui::Rows::key(&self, usize) -> core::option::Option<achart_ui::Key>

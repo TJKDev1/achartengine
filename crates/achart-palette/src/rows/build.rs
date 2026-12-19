@@ -20,7 +20,7 @@ use crate::query::{
 };
 use crate::rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, better_score,
-    match_candidate, match_name_before_value, match_text,
+    has_word_starting, match_candidate, match_name_before_value, match_text, matched_alias,
 };
 use crate::routing::shows_sent_to_banner;
 use crate::scope::scope_label;
@@ -106,6 +106,7 @@ fn help_rows() -> Vec<PaletteRow> {
                 Scope::Ask => (RowIcon::Ask, "Ask a question"),
             };
             PaletteRow {
+                why: None,
                 id: RowId::scope(scope),
                 kind: RowKind::Scope,
                 icon,
@@ -427,6 +428,7 @@ fn append_all_sources_row(
         return;
     }
     out.push(PaletteRow {
+        why: None,
         id: RowId::all_sources(),
         kind: RowKind::AllSources,
         icon: RowIcon::Search,
@@ -549,6 +551,7 @@ fn validate_intent(
     };
     Some(PaletteRow {
         value: None,
+        why: None,
         id: RowId::intent(&intent.id),
         kind: RowKind::Intent,
         icon: RowIcon::Intent,
@@ -762,7 +765,8 @@ fn match_commands(
             cmd.command.parameters.as_ref(),
             aliases,
         ) {
-            let row = app_command_row(cmd, args);
+            let mut row = app_command_row(cmd, args);
+            row.why = why_for(body, &candidate, aliases, &row);
             let frecency = frecency_for(&row, ctx.history, ctx.now);
             out.push((rank_key(score, frecency, InstallOrder::App, &row.id), row));
         }
@@ -784,12 +788,37 @@ fn match_commands(
             cmd.command.parameters.as_ref(),
             aliases,
         ) {
-            let row = plugin_command_row(cmd, args);
+            let mut row = plugin_command_row(cmd, args);
+            row.why = why_for(body, &candidate, aliases, &row);
             let frecency = frecency_for(&row, ctx.history, ctx.now);
             let order = plugin_order(cmd.installed_at, &cmd.plugin_id);
             out.push((rank_key(score, frecency, order, &row.id), row));
         }
     }
+}
+
+/// The alias that found `row`, for its why badge, unless the row's title or hint already says
+/// why: has a word starting with the alias, as the palette mock's SPEC §1 has it, or with
+/// what was typed. A query with values after the name, such as `ma 20`, finds the alias in
+/// its leading words.
+fn why_for(
+    body: &str,
+    candidate: &MatchCandidate<'_>,
+    aliases: &AliasContext,
+    row: &PaletteRow,
+) -> Option<String> {
+    let words = split_words(body);
+    let (name, alias) = core::iter::once(String::from(body.trim()))
+        .chain(
+            (1..words.len())
+                .rev()
+                .filter_map(|split| words.get(..split).map(|head| head.join(" "))),
+        )
+        .find_map(|name| matched_alias(&name, candidate, aliases).map(|alias| (name, alias)))?;
+    let (title, hint) = (row.title.to_lowercase(), row.hint.to_lowercase());
+    let says = |text: &str| has_word_starting(&title, text) || has_word_starting(&hint, text);
+    let shown = !says(&alias.to_lowercase()) && !says(&name.to_lowercase());
+    shown.then(|| String::from(alias))
 }
 
 fn match_command_or_args(
@@ -926,7 +955,8 @@ fn match_add_plugins(
         let bare = match_candidate(body, &candidate, aliases);
         let parsed = match_add_with_args(&words, plugin, &candidate, aliases);
         if let Some((score, parsed)) = pick_better_match(bare, parsed) {
-            let row = add_plugin_row(plugin, parsed);
+            let mut row = add_plugin_row(plugin, parsed);
+            row.why = why_for(body, &candidate, aliases, &row);
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             let order = plugin_order(plugin.installed_at, &plugin.plugin_id);
             out.push((rank_key(score, frecency, order, &row.id), row));
@@ -993,7 +1023,8 @@ fn match_settings(
         );
         if let Some((score, value)) = pick_better_match(bare, parsed) {
             let (origin, order) = setting_origin_and_order(setting, ctx.sources);
-            let row = setting_row(setting, value, origin);
+            let mut row = setting_row(setting, value, origin);
+            row.why = why_for(body, &candidate, aliases, &row);
             let frecency = ctx.history.frecency(&row.id, ctx.now);
             out.push((rank_key(score, frecency, order, &row.id), row));
         }
@@ -1028,6 +1059,7 @@ fn app_command_row(entry: &AppCommand, arguments: Option<Settings>) -> PaletteRo
     };
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::app_command(&entry.command.id),
         kind: RowKind::Command,
         icon: RowIcon::Command,
@@ -1062,6 +1094,7 @@ fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> Pal
     };
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::plugin_command(&entry.plugin_id, &entry.command.id),
         kind: RowKind::Command,
         icon: RowIcon::Command,
@@ -1104,6 +1137,7 @@ pub(super) fn catalog_entry_row(
     let hint = entry.entry.detail.clone();
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::catalog_entry(&entry.plugin_id, &entry.entry.id),
         kind: RowKind::Symbol,
         icon,
@@ -1136,6 +1170,7 @@ fn add_plugin_row(plugin: &AddPlugin, parsed: Option<ParsedAdd>) -> PaletteRow {
     let (hint, action) = add_hint_and_action(plugin, parsed);
     PaletteRow {
         value: None,
+        why: None,
         id: RowId::add_plugin(&plugin.plugin_id),
         kind: RowKind::Add,
         icon: RowIcon::Add,
@@ -1244,6 +1279,7 @@ fn setting_row(setting: &PaletteSetting, parsed: Option<Setting>, origin: RowOri
     };
     PaletteRow {
         value: current_value(&setting.field, &setting.current),
+        why: None,
         id,
         kind: RowKind::Setting,
         icon: RowIcon::Setting,
@@ -1374,6 +1410,7 @@ fn workspace_row(ws: &Workspace, all: &[Workspace]) -> PaletteRow {
         String::new()
     };
     PaletteRow {
+        why: None,
         id: RowId::workspace(&ws.folder),
         kind: RowKind::Workspace,
         icon: RowIcon::Workspace,

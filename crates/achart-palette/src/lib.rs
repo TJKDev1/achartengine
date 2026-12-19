@@ -57,7 +57,7 @@ pub use query::{
 };
 pub use rank::{
     AliasContext, InstallOrder, MatchCandidate, MatchScore, MatchTier, RankKey, is_sensitive_match,
-    match_candidate, match_text,
+    match_candidate, match_text, matched_alias,
 };
 pub use routing::{
     ASK_BUDGET_NANOS, AskDisclosure, AskSharing, BuiltAskRequest, CATALOG_WAIT_TIMEOUT_NANOS,
