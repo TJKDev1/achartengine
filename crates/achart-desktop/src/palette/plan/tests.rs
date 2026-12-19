@@ -109,10 +109,7 @@ impl App {
         let app_commands = plan_commands();
         let mut run = run_app_command;
         let mut plan = PalettePlan {
-            add: PaletteAdd {
-                series: LINE,
-                preferences: &self.preferences,
-            },
+            add: PaletteAdd { series: LINE },
             app: &app_commands,
             run_app_command: &mut run,
         };
@@ -350,14 +347,10 @@ fn each_error_says_what_failed() {
 
 #[test]
 fn a_plan_shows_what_it_adds_with_and_the_apps_commands() {
-    let app = App::new("plan-debug");
     let app_commands = plan_commands();
     let mut run = run_app_command;
     let plan = PalettePlan {
-        add: PaletteAdd {
-            series: LINE,
-            preferences: &app.preferences,
-        },
+        add: PaletteAdd { series: LINE },
         app: &app_commands,
         run_app_command: &mut run,
     };

@@ -1229,7 +1229,7 @@ fn a_panel_a_shell_opens_takes_the_workspaces_copy_of_your_defaults() {
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
     let preferences = preferences_with_buttons(&app, "shell-panel-defaults-file", &rich, 7);
-    app.host.set_preferences(&preferences);
+    let _none = app.host.set_preferences(preferences);
 
     let first = open_panel(&mut app, key, &rich);
     assert_eq!(buttons(&app, first), Some(Setting::Int(7)));
@@ -1237,7 +1237,7 @@ fn a_panel_a_shell_opens_takes_the_workspaces_copy_of_your_defaults() {
 
     // The file changes, but the workspace keeps the copy it took.
     let changed = preferences_with_buttons(&app, "shell-panel-defaults-changed", &rich, 9);
-    app.host.set_preferences(&changed);
+    let _held = app.host.set_preferences(changed);
     let second = open_panel(&mut app, key, &rich);
     assert_eq!(buttons(&app, second), Some(Setting::Int(7)));
 
@@ -1254,15 +1254,11 @@ fn a_panel_a_shell_opens_reads_your_defaults_the_host_just_set() {
     let mut app = App::new("shell-panel-set-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
-    let mut preferences =
-        Preferences::empty(empty_folder("shell-panel-set-defaults-file").join("preferences.toml"));
+    let _held = app.host.set_preferences(Preferences::empty(
+        empty_folder("shell-panel-set-defaults-file").join("preferences.toml"),
+    ));
     app.host
-        .set_your_defaults(
-            &mut preferences,
-            &rich,
-            &Variant::All,
-            &[("buttons", Some(Setting::Int(4)))],
-        )
+        .set_your_defaults(&rich, &Variant::All, &[("buttons", Some(Setting::Int(4)))])
         .unwrap();
     let panel = open_panel(&mut app, key, &rich);
     assert_eq!(buttons(&app, panel), Some(Setting::Int(4)));
@@ -1273,19 +1269,19 @@ fn a_panel_a_shell_opens_reads_your_defaults_after_undo_and_redo() {
     let mut app = App::new("shell-panel-walked-defaults", false);
     let rich = load_schema_cmd_panel(&mut app);
     let (key, _) = app.chart_window();
-    let mut preferences = Preferences::empty(
+    let _held = app.host.set_preferences(Preferences::empty(
         empty_folder("shell-panel-walked-defaults-file").join("preferences.toml"),
-    );
+    ));
     let set = [("buttons", Some(Setting::Int(4)))];
     app.host
-        .set_your_defaults(&mut preferences, &rich, &Variant::All, &set)
+        .set_your_defaults(&rich, &Variant::All, &set)
         .unwrap();
-    let walked = app.host.undo_with_preferences(&mut preferences).unwrap();
+    let walked = app.host.undo_with_preferences().unwrap();
     assert!(
         matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
         "the undo edits only the file: {walked:?}"
     );
-    let walked = app.host.redo_with_preferences(&mut preferences).unwrap();
+    let walked = app.host.redo_with_preferences().unwrap();
     assert!(
         matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
         "the redo edits only the file: {walked:?}"
@@ -1294,7 +1290,7 @@ fn a_panel_a_shell_opens_reads_your_defaults_after_undo_and_redo() {
     assert_eq!(buttons(&app, redone), Some(Setting::Int(4)), "after redo");
 
     undo(&mut app);
-    let walked = app.host.undo_with_preferences(&mut preferences).unwrap();
+    let walked = app.host.undo_with_preferences().unwrap();
     assert!(
         matches!(&walked, Walked::Step { app_edits, .. } if app_edits.is_empty()),
         "the undo edits only the file: {walked:?}"

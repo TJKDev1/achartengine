@@ -948,6 +948,7 @@ pub achart_desktop::PreferencesError::Io::path: std::path::PathBuf
 pub achart_desktop::PreferencesError::NewerSettings
 pub achart_desktop::PreferencesError::NewerSettings::plugin: alloc::string::String
 pub achart_desktop::PreferencesError::NewerSettings::version: u32
+pub achart_desktop::PreferencesError::NotHeld
 pub achart_desktop::PreferencesError::TooLarge
 pub achart_desktop::PreferencesError::TooLarge::path: std::path::PathBuf
 pub achart_desktop::PreferencesError::Version
@@ -2548,7 +2549,9 @@ pub fn achart_desktop::Host::logs(&self) -> &achart_host::services::Logs
 pub fn achart_desktop::Host::manifest(&self, &str) -> core::option::Option<&achart_abi::manifest::Manifest>
 pub fn achart_desktop::Host::module_compiler(&self) -> achart_host_wasmtime::compiler::ModuleCompiler
 pub fn achart_desktop::Host::new(u64, achart_desktop::FileStorage, achart_desktop::FileStorage) -> core::result::Result<Self, achart_desktop::DesktopError>
-pub fn achart_desktop::Host::set_preferences(&mut self, &achart_desktop::Preferences)
+pub fn achart_desktop::Host::preferences(&self) -> core::option::Option<&achart_desktop::Preferences>
+pub fn achart_desktop::Host::preferences_mut(&mut self) -> core::option::Option<&mut achart_desktop::Preferences>
+pub fn achart_desktop::Host::set_preferences(&mut self, achart_desktop::Preferences) -> core::option::Option<achart_desktop::Preferences>
 pub fn achart_desktop::Host::set_trust_mark(&mut self, core::option::Option<achart_desktop::TrustMark>)
 pub fn achart_desktop::Host::settings_schemas(&self) -> impl core::iter::traits::iterator::Iterator<Item = (&str, &achart_abi::settings_schema::SettingsSchema)>
 pub fn achart_desktop::Host::step(&mut self, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
@@ -2604,7 +2607,7 @@ pub fn achart_desktop::Host::restart_catalog(&mut self, &str) -> core::result::R
 pub fn achart_desktop::Host::step_catalogs(&mut self, achart_core::column::Timestamp) -> alloc::vec::Vec<achart_desktop::CatalogFailed>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::chart_reset(&self, achart_core::chart::ChartId) -> core::result::Result<achart_desktop::ChartReset, achart_desktop::StackError>
-pub fn achart_desktop::Host::reset_chart(&mut self, &mut achart_desktop::Preferences, achart_core::chart::ChartId) -> core::result::Result<achart_desktop::ChartReset, achart_desktop::DefaultsError>
+pub fn achart_desktop::Host::reset_chart(&mut self, achart_core::chart::ChartId) -> core::result::Result<achart_desktop::ChartReset, achart_desktop::DefaultsError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::close_palette_providers(&mut self)
 pub fn achart_desktop::Host::open_palette_provider(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
@@ -2656,7 +2659,7 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
 impl achart_desktop::Host
-pub fn achart_desktop::Host::outdated_defaults_copies(&self, &achart_desktop::Preferences) -> alloc::vec::Vec<alloc::string::String>
+pub fn achart_desktop::Host::outdated_defaults_copies(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_desktop::Host::update_defaults_copy(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::StackError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
@@ -2669,9 +2672,9 @@ pub fn achart_desktop::Host::restart(&mut self, achart_core::graph::NodeId) -> c
 pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_core::graph::error::UndoError>
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
 impl achart_desktop::Host
-pub fn achart_desktop::Host::redo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
-pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &achart_desktop::Variant, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
-pub fn achart_desktop::Host::undo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
+pub fn achart_desktop::Host::redo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
+pub fn achart_desktop::Host::set_your_defaults(&mut self, &str, &achart_desktop::Variant, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
+pub fn achart_desktop::Host::undo_with_preferences(&mut self) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
 impl achart_desktop::Host
@@ -3182,7 +3185,6 @@ impl core::marker::UnsafeUnpin for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenedEntry
 pub struct achart_desktop::PaletteAdd<'a>
-pub achart_desktop::PaletteAdd::preferences: &'a achart_desktop::Preferences
 pub achart_desktop::PaletteAdd::series: &'a str
 impl<'a> core::clone::Clone for achart_desktop::PaletteAdd<'a>
 pub fn achart_desktop::PaletteAdd<'a>::clone(&self) -> Self
@@ -3422,10 +3424,10 @@ pub fn achart_desktop::PaletteProviders::ask_providers_mut(&mut self) -> &mut [a
 pub fn achart_desktop::PaletteProviders::asking(&self) -> core::option::Option<&str>
 pub fn achart_desktop::PaletteProviders::close(&mut self, &mut achart_desktop::Host)
 pub fn achart_desktop::PaletteProviders::new() -> Self
-pub fn achart_desktop::PaletteProviders::open(&mut self, &mut achart_desktop::Host, &achart_desktop::Preferences) -> alloc::vec::Vec<(alloc::string::String, achart_desktop::DesktopError)>
+pub fn achart_desktop::PaletteProviders::open(&mut self, &mut achart_desktop::Host) -> alloc::vec::Vec<(alloc::string::String, achart_desktop::DesktopError)>
 pub fn achart_desktop::PaletteProviders::search_providers_mut(&mut self) -> &mut [achart_palette::rows::SearchProvider]
-pub fn achart_desktop::PaletteProviders::set_ask_sharing(&mut self, &mut achart_desktop::Preferences, &str, achart_palette::routing::AskSharing) -> core::result::Result<(), achart_desktop::PreferencesError>
-pub fn achart_desktop::PaletteProviders::set_search_as_you_type(&mut self, &mut achart_desktop::Preferences, &str, bool) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::PaletteProviders::set_ask_sharing(&mut self, &mut achart_desktop::Host, &str, achart_palette::routing::AskSharing) -> core::result::Result<(), achart_desktop::PreferencesError>
+pub fn achart_desktop::PaletteProviders::set_search_as_you_type(&mut self, &mut achart_desktop::Host, &str, bool) -> core::result::Result<(), achart_desktop::PreferencesError>
 pub fn achart_desktop::PaletteProviders::sources<'a>(&'a self, achart_palette::rows::Sources<'a>) -> achart_palette::rows::Sources<'a>
 pub fn achart_desktop::PaletteProviders::tick(&mut self, &mut achart_desktop::Host, &mut achart_palette::view::Palette, &achart_desktop::PlanSources, achart_core::column::Timestamp) -> achart_desktop::ProvidersTick
 impl core::default::Default for achart_desktop::PaletteProviders
@@ -3880,7 +3882,6 @@ pub struct achart_desktop::ProvidersContext<'a>
 pub achart_desktop::ProvidersContext::chart: core::option::Option<&'a achart_palette::routing::ChartSnapshot>
 pub achart_desktop::ProvidersContext::host: &'a mut achart_desktop::Host
 pub achart_desktop::ProvidersContext::now: achart_core::column::Timestamp
-pub achart_desktop::ProvidersContext::preferences: &'a mut achart_desktop::Preferences
 impl<'a> core::fmt::Debug for achart_desktop::ProvidersContext<'a>
 pub fn achart_desktop::ProvidersContext<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl<'a> core::marker::Forget for achart_desktop::ProvidersContext<'a>

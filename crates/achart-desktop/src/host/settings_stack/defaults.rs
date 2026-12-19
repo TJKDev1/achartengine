@@ -82,12 +82,25 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`DefaultsError::Preferences`] if a value doesn't fit the plugin's schema, `variant`
-    /// names an empty symbol or timeframe ([`PreferencesError::EmptyRule`]) or the file can't be
+    /// [`DefaultsError::Preferences`] if the host holds no preferences
+    /// ([`PreferencesError::NotHeld`]), a value doesn't fit the plugin's schema, `variant` names
+    /// an empty symbol or timeframe ([`PreferencesError::EmptyRule`]) or the file can't be
     /// written, and [`DefaultsError::Stack`] as for
     /// [`set_settings_layer`](Self::set_settings_layer). The host then makes no edit, except with
     /// [`DefaultsError::NotTakenBack`].
     pub fn set_your_defaults(
+        &mut self,
+        plugin: &str,
+        variant: &Variant,
+        fields: &[(&str, Option<Setting>)],
+    ) -> Result<(), DefaultsError> {
+        self.with_preferences(DefaultsError::Preferences, |host, preferences| {
+            host.set_your_defaults_in(preferences, plugin, variant, fields)
+        })
+    }
+
+    /// [`set_your_defaults`](Self::set_your_defaults) in `preferences`.
+    fn set_your_defaults_in(
         &mut self,
         preferences: &mut Preferences,
         plugin: &str,
@@ -115,7 +128,6 @@ impl Host {
             .and_then(|()| self.write_your_defaults(preferences, plugin, variant, fields))
             .map_err(|error| self.abandon_defaults(error));
         self.graph.end_group();
-        self.set_preferences(preferences);
         made
     }
 
@@ -130,15 +142,12 @@ impl Host {
     ///
     /// [`PreferencesUndoError::Walk`] as for [`undo`](Self::undo), and
     /// [`PreferencesUndoError::Preferences`] if the file can't be written, after the graph made
-    /// the step again.
-    pub fn undo_with_preferences(
-        &mut self,
-        preferences: &mut Preferences,
-    ) -> Result<Walked, PreferencesUndoError> {
-        let walked = self.undo();
-        let made = self.walk_preferences(preferences, walked, Self::redo);
-        self.set_preferences(preferences);
-        made
+    /// the step again, or if the host holds no preferences, before it walks.
+    pub fn undo_with_preferences(&mut self) -> Result<Walked, PreferencesUndoError> {
+        self.with_preferences(not_held, |host, preferences| {
+            let walked = host.undo();
+            host.walk_preferences(preferences, walked, Self::redo)
+        })
     }
 
     /// Makes the latest undone step again, as [`redo`](Self::redo) does, and its changes in the
@@ -149,14 +158,11 @@ impl Host {
     ///
     /// As [`undo_with_preferences`](Self::undo_with_preferences), after the graph took the step
     /// back again.
-    pub fn redo_with_preferences(
-        &mut self,
-        preferences: &mut Preferences,
-    ) -> Result<Walked, PreferencesUndoError> {
-        let walked = self.redo();
-        let made = self.walk_preferences(preferences, walked, Self::undo);
-        self.set_preferences(preferences);
-        made
+    pub fn redo_with_preferences(&mut self) -> Result<Walked, PreferencesUndoError> {
+        self.with_preferences(not_held, |host, preferences| {
+            let walked = host.redo();
+            host.walk_preferences(preferences, walked, Self::undo)
+        })
     }
 
     /// Makes the preferences file's changes among `walked`'s app edits, and returns the rest.
@@ -352,6 +358,14 @@ impl Host {
 /// The variant is its kind, `all`, `timeframe`, `symbol` or `both`, then its symbol, its
 /// timeframe, or the symbol and then the timeframe, as in a settings layer's key (ADR 0062).
 const TAG: &[u8] = b"achart-desktop.preferences.2";
+
+/// The error of a walk with the preferences file when the host holds none, before it walks.
+fn not_held(error: PreferencesError) -> PreferencesUndoError {
+    PreferencesUndoError::Preferences {
+        error: Box::new(error),
+        put_back: None,
+    }
+}
 
 /// The tag of the app edits before variants, whose changes are all of your defaults for every
 /// symbol and timeframe and hold no variant. A saved history may hold them.

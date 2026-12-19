@@ -83,16 +83,15 @@ impl Host {
     /// # Errors
     ///
     /// [`DefaultsError::Stack`] if there is no such chart or a node doesn't build with its new
-    /// settings, and [`DefaultsError::Preferences`] if the preferences file can't be written. The
-    /// host then makes no edit, except with [`DefaultsError::NotTakenBack`].
-    pub fn reset_chart(
-        &mut self,
-        preferences: &mut Preferences,
-        chart: ChartId,
-    ) -> Result<ChartReset, DefaultsError> {
+    /// settings, and [`DefaultsError::Preferences`] if the host holds no preferences or the file
+    /// can't be written. The host then makes no edit, except with
+    /// [`DefaultsError::NotTakenBack`].
+    pub fn reset_chart(&mut self, chart: ChartId) -> Result<ChartReset, DefaultsError> {
         let reset = self.chart_reset(chart).map_err(DefaultsError::Stack)?;
         let state = self.chart_state(chart).map_err(DefaultsError::Stack)?;
-        self.make_reset(preferences, &reset, rules_for_chart(&state))?;
+        self.with_preferences(DefaultsError::Preferences, |host, preferences| {
+            host.make_reset(preferences, &reset, rules_for_chart(&state))
+        })?;
         Ok(reset)
     }
 
@@ -126,7 +125,6 @@ impl Host {
             .and_then(|()| self.remove_from_your_defaults(preferences, file))
             .map_err(|error| self.abandon_defaults(error));
         self.graph.end_group();
-        self.set_preferences(preferences);
         made
     }
 

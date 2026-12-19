@@ -15,10 +15,7 @@ use achart_core::{AbandonError, ChartId, Settings};
 use achart_palette::{PaletteAction, PaletteEffect, is_contained};
 
 use super::PaletteLayer;
-use crate::{
-    AddToChart, AddToChartError, AddedToChart, Host, PaneChoice, Preferences, SavedDefaults,
-    Windows,
-};
+use crate::{AddToChart, AddToChartError, AddedToChart, Host, PaneChoice, SavedDefaults, Windows};
 
 /// What the app gives the layer to add a plugin's node from the palette.
 #[derive(Clone, Copy, Debug)]
@@ -26,9 +23,6 @@ pub struct PaletteAdd<'a> {
     /// The kind of series that draws each `f64` column of the node's outputs, such as
     /// `chart.line`, as [`AddToChart::series`] takes it.
     pub series: &'a str,
-    /// The preferences, whose defaults of yours a workspace copies when the add makes its first
-    /// node of the plugin.
-    pub preferences: &'a Preferences,
 }
 
 /// What [`PaletteLayer::apply_add`] did.
@@ -183,7 +177,7 @@ impl PaletteLayer {
             return Err(PaletteAddError::NotContained(plugin.to_owned()));
         }
         let chart = self.chart(windows)?;
-        let defaults = your_defaults(host, add.preferences, plugin);
+        let defaults = your_defaults(host, plugin);
         let to_chart = to_chart(add, chart, (plugin, inputs, place), &defaults);
         let added = windows
             .begin_add(host, &to_chart)
@@ -213,7 +207,7 @@ impl PaletteLayer {
         }
         self.abandon(windows, host)?;
         let chart = self.chart(windows)?;
-        let defaults = your_defaults(host, add.preferences, plugin);
+        let defaults = your_defaults(host, plugin);
         let to_chart = to_chart(add, chart, (plugin, inputs, place), &defaults);
         windows
             .add_to_chart(host, &to_chart)
@@ -244,12 +238,13 @@ impl PaletteLayer {
     }
 }
 
-/// Your defaults for `plugin` from `preferences`, for the schema the host loaded it with.
-pub(super) fn your_defaults(host: &Host, preferences: &Preferences, plugin: &str) -> SavedDefaults {
-    host.schema_of(plugin).map_or_else(
-        |_no_schema| SavedDefaults::default(),
-        |schema| preferences.your_defaults(plugin, schema),
-    )
+/// Your defaults for `plugin` from the host's preferences, for the schema the host loaded it
+/// with, or none if the host holds no preferences or the plugin has no schema.
+pub(super) fn your_defaults(host: &Host, plugin: &str) -> SavedDefaults {
+    match (host.preferences(), host.schema_of(plugin)) {
+        (Some(preferences), Ok(schema)) => preferences.your_defaults(plugin, schema),
+        (None, _) | (_, Err(_)) => SavedDefaults::default(),
+    }
 }
 
 /// The add of `plugin` with `inputs` at `place` on `chart`.

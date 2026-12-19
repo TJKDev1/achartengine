@@ -29,7 +29,6 @@ const PALETTE: &str = "test.palette";
 /// preferences beside its stores.
 struct Fixture {
     host: Host,
-    preferences: Preferences,
     providers: PaletteProviders,
 }
 
@@ -42,9 +41,9 @@ impl Fixture {
         );
         host.load_plugin(&wasm("achart-test-plugin-palette"), &[])
             .unwrap();
+        let _none = host.set_preferences(Preferences::empty(folder.join("preferences.toml")));
         Self {
             host,
-            preferences: Preferences::empty(folder.join("preferences.toml")),
             providers: PaletteProviders::new(),
         }
     }
@@ -57,20 +56,17 @@ impl Fixture {
             .find(|(id, _)| *id == PALETTE)
             .map(|(_, schema)| schema.clone())
             .unwrap();
-        self.preferences
+        self.host
+            .preferences_mut()
+            .unwrap()
             .set_plugin(PALETTE, &schema, schema.defaults().with("mode", mode))
             .unwrap();
-        assert!(
-            self.providers
-                .open(&mut self.host, &self.preferences)
-                .is_empty()
-        );
+        assert!(self.providers.open(&mut self.host).is_empty());
     }
 
     fn apply(&mut self, effect: &PaletteEffect, chart: Option<&ChartSnapshot>, now: i64) -> bool {
         let context = ProvidersContext {
             host: &mut self.host,
-            preferences: &mut self.preferences,
             chart,
             now: Timestamp(now),
         };
@@ -97,7 +93,9 @@ impl Fixture {
     }
 
     fn search_as_you_type_saved(&self) -> String {
-        self.preferences
+        self.host
+            .preferences()
+            .unwrap()
             .app(&PALETTE_PROVIDERS.to_schema())
             .str(SEARCH_AS_YOU_TYPE_SETTING)
             .unwrap()
@@ -236,7 +234,7 @@ fn search_as_you_type_sends_once_the_query_settles_and_its_marker_turns_it_off()
     fixture.open("local");
     fixture
         .providers
-        .set_search_as_you_type(&mut fixture.preferences, PALETTE, true)
+        .set_search_as_you_type(&mut fixture.host, PALETTE, true)
         .unwrap();
     assert_eq!(fixture.search_as_you_type_saved(), PALETTE, "saved");
     let mut palette = Palette::new();
@@ -254,7 +252,7 @@ fn search_as_you_type_sends_once_the_query_settles_and_its_marker_turns_it_off()
     assert!(matches!(fixture.status(), ProviderStatus::Ready(_)));
     fixture
         .providers
-        .set_search_as_you_type(&mut fixture.preferences, PALETTE, true)
+        .set_search_as_you_type(&mut fixture.host, PALETTE, true)
         .unwrap();
     assert!(
         matches!(fixture.status(), ProviderStatus::Ready(_)),
@@ -405,7 +403,7 @@ fn ask_sends_what_the_user_shares() {
     );
     fixture
         .providers
-        .set_ask_sharing(&mut fixture.preferences, PALETTE, AskSharing::QuestionOnly)
+        .set_ask_sharing(&mut fixture.host, PALETTE, AskSharing::QuestionOnly)
         .unwrap();
     assert!(
         answer(&mut fixture).contains("context=none"),
@@ -420,11 +418,7 @@ fn ask_sends_what_the_user_shares() {
     );
     fixture
         .providers
-        .set_ask_sharing(
-            &mut fixture.preferences,
-            PALETTE,
-            AskSharing::ChartAndPrices,
-        )
+        .set_ask_sharing(&mut fixture.host, PALETTE, AskSharing::ChartAndPrices)
         .unwrap();
     fixture.providers.close(&mut fixture.host);
     fixture.open("local");
@@ -567,7 +561,7 @@ fn each_tick_reports_what_changed() {
     fixture.open("local");
     fixture
         .providers
-        .set_search_as_you_type(&mut fixture.preferences, PALETTE, true)
+        .set_search_as_you_type(&mut fixture.host, PALETTE, true)
         .unwrap();
     let mut palette = Palette::new();
     let tick = |fixture: &mut Fixture, palette: &mut Palette, now: i64| {

@@ -105,9 +105,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let data = PathBuf::from(args.next().unwrap_or_else(|| "target/demo-data".into()));
     let cache = PathBuf::from(args.next().unwrap_or_else(|| "target/demo-cache".into()));
 
-    let preferences = open_preferences(&data.join("preferences.toml"));
     let mut host = open_host(&data, &cache)?;
-    let opened = open_graph(&mut host, &preferences, &plugins, &data)?;
+    let opened = open_graph(&mut host, &plugins, &data)?;
 
     let mut windows = Windows::new(host.bus());
     let charts = Charts::new(&mut host, opened.walk, opened.sma)?;
@@ -119,12 +118,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let install = install_path
         .map(|path| Install::start(&installs, &path))
         .transpose()?;
-    let (settings, appearance, theme_files, theme) = open_theme(&preferences, &data, &mut windows);
     let commands = app_commands()?;
     // The shell's commands go on the bus as it loads, so the keymap binds their chords too.
     let shell = shell_path
         .map(|path| load_shell(&mut host, &path))
         .transpose()?;
+    let preferences = held_preferences(&host)?;
+    let (settings, appearance, theme_files, theme) = open_theme(preferences, &data, &mut windows);
     let keymap = Keymap::new(&commands, &host.bus().commands(), preferences.keys());
     if let Some(id) = shell {
         start_shell(&mut host, &id, &theme, (&commands, &keymap))?;
@@ -146,7 +146,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         charts,
         data,
         keymap,
-        preferences,
         settings,
         appearance,
         theme_files,
@@ -161,8 +160,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 /// A host keeping the plugins' stores in `data`, their catalogs' stores beside them, and their
-/// compiled modules in `cache`. If the cache can't be set up, the demo says so and compiles its
-/// plugins on every start.
+/// compiled modules in `cache`. The host owns the preferences in `data`. If the cache can't be
+/// set up, the demo says so and compiles its plugins on every start.
 fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
     let storage = FileStorage::new(data.join(PLUGINS_FOLDER), STORE_QUOTA);
     let catalog_storage = FileStorage::new(data.join(CATALOGS_FOLDER), STORE_QUOTA);
@@ -178,7 +177,11 @@ fn open_host(data: &Path, cache: &Path) -> Result<Host, DesktopError> {
             WasmtimeRuntime::new()?
         }
     };
-    Ok(Host::with_runtime(SEED, storage, catalog_storage, runtime))
+    let mut host = Host::with_runtime(SEED, storage, catalog_storage, runtime);
+    // The host owns the preferences, so every add, a panel a shell opens included, reads your
+    // defaults from the one file.
+    let _none = host.set_preferences(open_preferences(&data.join("preferences.toml")));
+    Ok(host)
 }
 
 /// The key that signs the demo's compiled modules, from a `.key` file beside the cache folder,
@@ -243,19 +246,14 @@ struct OpenedGraph {
 
 /// Loads the plugins in `plugins` and opens the workspace in `data`, or builds the walk and its
 /// average with the settings the preferences give them if none was saved.
-fn open_graph(
-    host: &mut Host,
-    preferences: &Preferences,
-    plugins: &Path,
-    data: &Path,
-) -> Result<OpenedGraph, Box<dyn Error>> {
+fn open_graph(host: &mut Host, plugins: &Path, data: &Path) -> Result<OpenedGraph, Box<dyn Error>> {
     let walk_plugin = load(host, &plugins.join("achart_test_plugin_random_walk.wasm"))?;
     let sma_plugin = load(host, &plugins.join("achart_plugin_sma.wasm"))?;
     if data.join(WORKSPACE_FILE).is_file() {
         let opened = host.open_workspace(data)?;
         // An app offers to update a copy of your defaults the file has moved on from; the demo
         // names them.
-        for plugin in host.outdated_defaults_copies(preferences) {
+        for plugin in host.outdated_defaults_copies() {
             report(&format!(
                 "your defaults for {plugin} changed since the workspace took them"
             ));
@@ -270,8 +268,8 @@ fn open_graph(
             saved: opened.windows,
         });
     }
-    let walk = add_node(host, preferences, &walk_plugin)?;
-    let sma = add_node(host, preferences, &sma_plugin)?;
+    let walk = add_node(host, &walk_plugin)?;
+    let sma = add_node(host, &sma_plugin)?;
     host.graph_mut().connect(walk.output(0), sma.input(0))?;
     Ok(OpenedGraph {
         walk_plugin: walk_plugin.id,
@@ -425,11 +423,8 @@ fn load(host: &mut Host, path: &Path) -> Result<Loaded, Box<dyn Error>> {
 
 /// Adds a node of `plugin` with the settings the preferences give it, and the workspace's copy
 /// of your defaults for it.
-fn add_node(
-    host: &mut Host,
-    preferences: &Preferences,
-    plugin: &Loaded,
-) -> Result<NodeId, Box<dyn Error>> {
+fn add_node(host: &mut Host, plugin: &Loaded) -> Result<NodeId, Box<dyn Error>> {
+    let preferences = held_preferences(host)?;
     let settings = preferences.plugin(&plugin.id, &plugin.schema);
     let your_defaults = preferences.your_defaults(&plugin.id, &plugin.schema);
     Ok(host.add_node(
@@ -437,6 +432,12 @@ fn add_node(
         settings.encode()?,
         your_defaults.as_your_defaults(),
     )?)
+}
+
+/// The preferences the host owns, which `main` hands it before anything reads them.
+fn held_preferences(host: &Host) -> Result<&Preferences, Box<dyn Error>> {
+    host.preferences()
+        .ok_or_else(|| "the host holds no preferences".into())
 }
 
 /// The first node of `plugin` in the graph the host opened.
@@ -607,7 +608,6 @@ struct Demo {
     /// The workspace's folder.
     data: PathBuf,
     keymap: Keymap,
-    preferences: Preferences,
     /// The demo's settings schema.
     settings: SettingsSchema,
     /// The theme, overlays and mode the user picked, which `theme` is built from.
@@ -713,15 +713,19 @@ impl Install {
 impl Demo {
     /// Switches between light and dark mode, and saves the choice. A save that fails still
     /// switches the mode for this run.
-    fn toggle_theme(&mut self) {
+    fn toggle_theme(&mut self, host: &mut Host) {
         // The user's mode, not the theme's: a theme fixed to one mode would swallow the toggle.
         self.appearance.mode = match self.appearance.mode.mode(self.system_mode) {
             Mode::Light => ModeSetting::Dark,
             Mode::Dark => ModeSetting::Light,
         };
         self.rebuild_theme();
-        let settings = self.appearance.write(self.preferences.app(&self.settings));
-        if let Err(error) = self.preferences.set_app(&self.settings, settings) {
+        let Some(preferences) = host.preferences_mut() else {
+            report("couldn't save the theme: the host holds no preferences");
+            return;
+        };
+        let settings = self.appearance.write(preferences.app(&self.settings));
+        if let Err(error) = preferences.set_app(&self.settings, settings) {
             report(&format!("couldn't save the theme: {error}"));
         }
     }
@@ -737,7 +741,7 @@ impl Demo {
     /// should draw again.
     fn run_command(&mut self, host: &mut Host, window: WindowKey, command: &str) -> bool {
         match command {
-            TOGGLE_THEME => self.toggle_theme(),
+            TOGGLE_THEME => self.toggle_theme(host),
             SAVE => {
                 self.save(host);
                 return false;
@@ -885,7 +889,7 @@ impl Demo {
             return closed_form;
         }
         self.windows = windows;
-        self.switch_data(folder);
+        self.switch_data(host, folder);
         report(&format!("opened the workspace in {}", self.data.display()));
         true
     }
@@ -895,7 +899,7 @@ impl Demo {
     fn save_chosen(&mut self, host: &mut Host, folder: PathBuf) -> bool {
         match host.save_workspace(&folder, &self.windows.saved()) {
             Ok(()) => {
-                self.switch_data(folder);
+                self.switch_data(host, folder);
                 report(&format!("saved the workspace in {}", self.data.display()));
                 true
             }
@@ -907,9 +911,13 @@ impl Demo {
     }
 
     /// Moves the workspace's theme files to `folder` and rebuilds the theme stack.
-    fn switch_data(&mut self, folder: PathBuf) {
+    fn switch_data(&mut self, host: &Host, folder: PathBuf) {
+        let Some(preferences) = host.preferences() else {
+            report("couldn't find the theme files: the host holds no preferences");
+            return;
+        };
         self.data = folder;
-        self.theme_files = ThemeFiles::beside(self.preferences.path(), Some(&self.data));
+        self.theme_files = ThemeFiles::beside(preferences.path(), Some(&self.data));
         self.rebuild_theme();
     }
 

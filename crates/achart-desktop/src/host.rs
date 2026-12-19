@@ -33,7 +33,7 @@ use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
 use crate::workspace::LeftOut;
-use crate::{DesktopError, Preferences};
+use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
 #[cfg(test)]
 pub(crate) use panel::Estimate;
@@ -116,8 +116,8 @@ pub struct Host {
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
     trust_mark: Option<TrustMark>,
-    /// The preferences file as the app last handed it over, which a panel a shell opens takes
-    /// your defaults from (#633). A shell's call reaches the host without the app's.
+    /// The preferences file, which the host owns once the app hands it over (ADR 0062), so a
+    /// panel a shell opens reads your defaults from the one copy there is (#633).
     preferences: Option<Preferences>,
     /// Each shell's saved state in this session, by plugin id (ADR 0064, #309).
     shell_states: BTreeMap<String, Vec<u8>>,
@@ -531,7 +531,7 @@ impl Host {
 
     /// Opens a panel of `plugin` in `window`, resolving its initial settings from its settings
     /// stack if it declares a schema, or using empty settings if it declares none. Its first
-    /// node in the workspace copies your defaults from the preferences the host holds, as
+    /// node in the workspace copies your defaults from the preferences the host owns, as
     /// [`add_resolved`](Self::add_resolved) does (ADR 0062).
     pub(crate) fn open_panel_resolved(
         &mut self,
@@ -629,14 +629,45 @@ impl Host {
         self.trust_mark = mark;
     }
 
-    /// Hands the host the preferences file as the app read or wrote it, so a panel a shell
-    /// opens takes your defaults from it (ADR 0062, ADR 0064). A shell's `OpenPanel` call
-    /// reaches the host without the app, so the host reads the copy it holds. The host refreshes
-    /// it in each of its own edits of the file, such as
-    /// [`set_your_defaults`](Self::set_your_defaults); the app calls this when it opens the file
-    /// and after it changes or reads the file again some other way.
-    pub fn set_preferences(&mut self, preferences: &Preferences) {
-        self.preferences = Some(preferences.clone());
+    /// Hands the host the preferences file, which it owns from then on (ADR 0062). The app
+    /// opens the file at startup and hands it over before it adds nodes or starts a shell, then
+    /// reads and changes it through [`preferences`](Self::preferences) and
+    /// [`preferences_mut`](Self::preferences_mut), so every add, including a panel a shell
+    /// opens, reads your defaults from the same file. Returns the preferences it held before.
+    pub fn set_preferences(&mut self, preferences: Preferences) -> Option<Preferences> {
+        self.preferences.replace(preferences)
+    }
+
+    /// The preferences file, or `None` before the app hands it over with
+    /// [`set_preferences`](Self::set_preferences).
+    #[must_use]
+    pub fn preferences(&self) -> Option<&Preferences> {
+        self.preferences.as_ref()
+    }
+
+    /// The preferences file, to change, or `None` before the app hands it over with
+    /// [`set_preferences`](Self::set_preferences). Change your defaults with
+    /// [`set_your_defaults`](Self::set_your_defaults) instead, which records the change in the
+    /// workspace's history.
+    pub fn preferences_mut(&mut self) -> Option<&mut Preferences> {
+        self.preferences.as_mut()
+    }
+
+    /// Runs `edit` with the host and the preferences it holds, or returns
+    /// [`PreferencesError::NotHeld`] as `not_held` makes it. The preferences are out of the host
+    /// while `edit` runs, so it can borrow both: `edit` reads and writes them through its
+    /// argument, since [`preferences`](Self::preferences) gives `None` until it returns.
+    pub(crate) fn with_preferences<T, E>(
+        &mut self,
+        not_held: impl FnOnce(PreferencesError) -> E,
+        edit: impl FnOnce(&mut Self, &mut Preferences) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let Some(mut preferences) = self.preferences.take() else {
+            return Err(not_held(PreferencesError::NotHeld));
+        };
+        let made = edit(self, &mut preferences);
+        self.preferences = Some(preferences);
+        made
     }
 
     /// The user's [`TrustMark`], if set.

@@ -130,6 +130,9 @@ pub enum PreferencesError {
         /// The settings version the file holds its values for.
         version: u32,
     },
+    /// The host holds no preferences yet, since the app hasn't handed them over with
+    /// [`Host::set_preferences`](crate::Host::set_preferences). Nothing was saved.
+    NotHeld,
 }
 
 /// Your defaults for a plugin as the preferences file holds them, from
@@ -1077,6 +1080,7 @@ impl fmt::Display for PreferencesError {
                 "your defaults for `{plugin}` are for its settings version {version}, newer than \
                  the installed plugin's"
             ),
+            Self::NotHeld => write!(f, "the host holds no preferences"),
         }
     }
 }
@@ -1087,6 +1091,7 @@ impl std::error::Error for PreferencesError {
             Self::Io { error, .. } => Some(error),
             Self::Invalid(invalid) => Some(invalid),
             Self::Version { .. }
+            | Self::NotHeld
             | Self::TooLarge { .. }
             | Self::InvalidChord(_)
             | Self::InvalidId(_)
