@@ -171,10 +171,27 @@ pub struct TextField<'a, M> {
     pub text: Cow<'a, str>,
     /// What a screen reader calls the field.
     pub label: Cow<'a, str>,
+    /// A word or two the empty field shows in `color.text-muted`, such as `Search`, or empty for
+    /// none. It goes once the user types or composes text.
+    pub placeholder: Cow<'a, str>,
+    /// A box, or a search field.
+    pub look: FieldLook,
     /// Makes the message for an edit from the new text, or `None` to disable the field.
     pub on_change: Option<Handler<'a, String, M>>,
     /// The message Enter sends, if any.
     pub on_submit: Option<M>,
+}
+
+/// How a [`TextField`] looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FieldLook {
+    /// Outlined with `color.border`, with the focus ring while it has focus.
+    #[default]
+    Box,
+    /// A magnifier before the text and no outline: the head of a search box, which draws its
+    /// own divider under it. It holds focus while its box is open, so the caret shows the focus
+    /// and no ring is drawn.
+    Search,
 }
 
 /// A number field: a text field for the number, a button on each side to step it, and its
@@ -699,13 +716,14 @@ impl<M> Menu<'_, M> {
     }
 }
 
-/// An area of a fixed height whose content scrolls with the wheel or a touch drag, and scrolls
-/// on its own to show the widget that gets focus.
+/// An area at most a given height whose content scrolls with the wheel or a touch drag, and
+/// scrolls on its own to show the widget that gets focus. Content shorter than that height gets
+/// an area only as tall as it is.
 #[derive(Debug)]
 pub struct Scroll<'a, M> {
     /// The area's key.
     pub key: Key,
-    /// Its height, in pixels.
+    /// Its greatest height, in pixels.
     pub height: f32,
     /// What it holds.
     pub child: Box<Widget<'a, M>>,
@@ -825,6 +843,8 @@ impl<'a, M> Widget<'a, M> {
             key,
             text: text.into(),
             label: label.into(),
+            placeholder: Cow::Borrowed(""),
+            look: FieldLook::Box,
             on_change: Some(Handler::new(on_change)),
             on_submit: None,
         })

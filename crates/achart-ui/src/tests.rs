@@ -23,6 +23,7 @@ mod looks;
 mod measuring;
 mod menu;
 mod roles;
+mod search;
 mod table;
 mod touch;
 mod undo;

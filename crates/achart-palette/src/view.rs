@@ -36,8 +36,9 @@ pub(crate) const FOLLOWUP_FIELD: Key = Key::named("palette.ask.followup");
 ///
 /// Defaults name the engine's palette tokens (`color.palette-surface`,
 /// `color.palette-selected-row`, `color.palette-text`, `radius.palette`, `width.palette`, and
-/// `height.palette-row`), each defaulting in the base theme to the corresponding trust screen role
-/// so a theme can restyle the palette alone or let it inherit trust-screen styling.
+/// `height.palette-row`), each defaulting in the base theme to the corresponding trust screen
+/// role so a theme can restyle the palette alone or let it inherit trust-screen styling. The box's
+/// outline is `color.divider`, the weight of the flat UI's other lines.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaletteStyle {
     /// Fill colour token of the palette box.
@@ -54,7 +55,8 @@ pub struct PaletteStyle {
     pub width: LengthToken,
     /// Result row height length token.
     pub row_height: LengthToken,
-    /// Maximum box height, in pixels.
+    /// Greatest box height, in pixels. The box fits its rows up to this height, and its list
+    /// scrolls past it.
     pub max_height: f32,
     /// Maximum number of visible rows per single-group list.
     pub max_group_rows: usize,
@@ -66,11 +68,11 @@ impl Default for PaletteStyle {
             surface: ColorToken::PaletteSurface,
             selected_row: ColorToken::PaletteSelectedRow,
             text: ColorToken::PaletteText,
-            border: ColorToken::Border,
+            border: ColorToken::Divider,
             radius: LengthToken::PaletteRadius,
             width: LengthToken::PaletteWidth,
             row_height: LengthToken::PaletteRowHeight,
-            max_height: 440.0,
+            max_height: 540.0,
             max_group_rows: 8,
         }
     }
@@ -282,6 +284,10 @@ pub(crate) struct PaletteState {
     pub(crate) wait: CatalogWait,
     pub(crate) rect: Rect,
     pub(crate) inner: Rect,
+    /// The height of the tallest box's inside. The tree is laid out in it on every pass,
+    /// drawing and input alike, so input hits the layout that was drawn; `inner` is only as
+    /// tall as the content, and laying out in it would give other scroll heights.
+    pub(crate) room: f32,
     pub(crate) press: PressState,
     pub(crate) active_touch: Option<u64>,
     pub(crate) ime: ImeState,
@@ -340,6 +346,7 @@ impl Palette {
                 wait: CatalogWait::new(),
                 rect: empty_rect(),
                 inner: empty_rect(),
+                room: 0.0,
                 press: PressState::Idle,
                 active_touch: None,
                 ime: ImeState::Idle,
@@ -582,17 +589,22 @@ impl Palette {
         let padding = draw.theme.length(LengthToken::MediumSpace);
         let width = draw.theme.length(self.state.style.width);
         let radius = draw.theme.length(self.state.style.radius);
-        let rect = palette_rect(placement, width, self.state.style.max_height, margin);
-        let inner = inset_rect(rect, padding);
-        self.state.rect = rect;
-        self.state.inner = inner;
+        let tallest_box = palette_rect(placement, width, self.state.style.max_height, margin);
+        let room = inset_rect(tallest_box, padding);
         let area = Area {
-            width: inner.width,
-            height: inner.height,
+            width: room.width,
+            height: room.height,
             focused: true,
         };
-        let widget_tree = tree::build_tree(&self.state, inner.height);
-        let frame = self.ui.view(&widget_tree, area, &lengths, draw.measure);
+        let frame = {
+            // The tree borrows the state, which is written below.
+            let widget_tree = tree::build_tree(&self.state, room.height);
+            self.ui.view(&widget_tree, area, &lengths, draw.measure)
+        };
+        let (rect, inner) = fit_box(tallest_box, room, frame.height, padding);
+        self.state.rect = rect;
+        self.state.inner = inner;
+        self.state.room = room.height;
         assemble_frame(self.state.style, rect, inner, radius, frame)
     }
 
@@ -810,6 +822,21 @@ fn offset_semantic(node: &mut SemanticNode, dx: f32, dy: f32) {
     for child in &mut node.children {
         offset_semantic(child, dx, dy);
     }
+}
+
+/// The box and its inside cut to `content` high, from the top, never past the tallest box the
+/// window allows. The scroll areas inside keep longer content within that.
+fn fit_box(tallest_box: Rect, room: Rect, content: f32, padding: f32) -> (Rect, Rect) {
+    let content = content.clamp(0.0, room.height);
+    let rect = Rect {
+        height: (content + 2.0 * padding).min(tallest_box.height),
+        ..tallest_box
+    };
+    let inner = Rect {
+        height: content,
+        ..room
+    };
+    (rect, inner)
 }
 
 fn inset_rect(rect: Rect, padding: f32) -> Rect {

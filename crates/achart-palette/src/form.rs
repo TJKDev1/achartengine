@@ -21,8 +21,8 @@ use achart_core::{Setting, Settings};
 use achart_draw::Paint;
 use achart_draw::theme::ColorToken;
 use achart_ui::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, Grid, Handler, Key, NumberField,
-    Scroll, Stack, Swatch, TextField, TextStyle, Widget,
+    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, Handler, Key,
+    NumberField, Scroll, Stack, Swatch, TextField, TextStyle, Widget,
 };
 
 use crate::query::FieldScope;
@@ -615,6 +615,8 @@ fn text_widget<'a, M: 'static>(
         key,
         text: shown,
         label: Cow::Borrowed(field.label.as_str()),
+        placeholder: Cow::Borrowed(""),
+        look: FieldLook::Box,
         on_change: Some(Handler::new(move |text| {
             wrap(FormMessage::Draft(name_change.clone(), text))
         })),

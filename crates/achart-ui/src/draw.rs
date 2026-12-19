@@ -20,9 +20,43 @@ use crate::layout::{
 };
 use crate::ui::{Area, Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
-    Button, ButtonKind, CheckLook, Checkbox, Choices, Gap, List, Menu, MenuAction, MenuItem,
-    MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
+    Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu, MenuAction,
+    MenuItem, MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
 };
+
+/// The cosine and sine of 45 degrees.
+const COS_45: f32 = core::f32::consts::FRAC_1_SQRT_2;
+
+/// A unit circle as `(cos, sin)` in 16 steps of 22.5 degrees, back to where it starts. The
+/// values are written out because the crate has no float maths library and std's sine and
+/// cosine aren't deterministic across platforms.
+const CIRCLE: [(f32, f32); 17] = [
+    (1.0, 0.0),
+    (0.923_880, 0.382_683),
+    (COS_45, COS_45),
+    (0.382_683, 0.923_880),
+    (0.0, 1.0),
+    (-0.382_683, 0.923_880),
+    (-COS_45, COS_45),
+    (-0.923_880, 0.382_683),
+    (-1.0, 0.0),
+    (-0.923_880, -0.382_683),
+    (-COS_45, -COS_45),
+    (-0.382_683, -0.923_880),
+    (0.0, -1.0),
+    (0.382_683, -0.923_880),
+    (COS_45, -COS_45),
+    (0.923_880, -0.382_683),
+    (1.0, 0.0),
+];
+
+/// The magnifier's ring radius, as a fraction of the square it fills.
+const MAGNIFIER_RING_RADIUS: f32 = 0.3;
+/// How far the ring's centre is from the square's top left, across and down, as a fraction.
+const MAGNIFIER_RING_CENTRE: f32 = 0.42;
+/// Where the handle ends, across and down, as a fraction: short of the corner, so the stroke
+/// stays inside the square.
+const MAGNIFIER_HANDLE_END: f32 = 0.9;
 
 /// What drawing needs of `Ui`'s state: what has focus while the panel has it, what the pointer
 /// is over, the open popover and any active column resize drag.
@@ -660,8 +694,62 @@ impl Painter<'_, '_> {
 
     fn text_field<M>(&mut self, field: &TextField<'_, M>, rect: Rect, part: &FieldPart) {
         let enabled = field.on_change.is_some();
-        self.field_text(field.key, rect, part, enabled);
-        self.ring(field.key, rect);
+        match field.look {
+            FieldLook::Box => {
+                self.field_text(field.key, rect, part, enabled);
+                self.ring(field.key, rect);
+            }
+            FieldLook::Search => {
+                self.magnifier(rect);
+                self.field_inside_clipped(field.key, rect, part, enabled);
+            }
+        }
+        if part.shown.is_empty() && !field.placeholder.is_empty() {
+            let color = if enabled {
+                ColorToken::TextMuted
+            } else {
+                ColorToken::TextFaint
+            };
+            let clip = (rect.width - part.lead - self.ctx.pad_x()).max(0.0);
+            self.clipped_label(
+                &field.placeholder,
+                rect,
+                (part.lead, clip),
+                (color, WeightToken::Text),
+            );
+        }
+    }
+
+    /// A magnifier in `color.text-muted` filling a square one line high after the field's left
+    /// padding: a ring, and a handle from it to the square's lower right.
+    fn magnifier(&mut self, rect: Rect) {
+        let side = self.ctx.line_height();
+        let left = rect.x + self.ctx.pad_x();
+        let top = rect.y + (rect.height - side) / 2.0;
+        let radius = side * MAGNIFIER_RING_RADIUS;
+        let center = Point::new(
+            left + side * MAGNIFIER_RING_CENTRE,
+            top + side * MAGNIFIER_RING_CENTRE,
+        );
+        let ring = CIRCLE
+            .iter()
+            .map(|(cos, sin)| Point::new(center.x + radius * cos, center.y + radius * sin))
+            .collect();
+        let ink = stroke(ColorToken::TextMuted, LengthToken::ThinLineWidth);
+        self.push(Command::Polyline {
+            stroke: ink,
+            points: ring,
+        });
+        // The handle leaves the ring at 45 degrees, down and to the right.
+        let edge = radius * COS_45;
+        let reach = side * MAGNIFIER_HANDLE_END;
+        self.push(Command::Segments {
+            stroke: ink,
+            segments: vec![[
+                Point::new(center.x + edge, center.y + edge),
+                Point::new(left + reach, top + reach),
+            ]],
+        });
     }
 
     fn number_field<M>(&mut self, field: &NumberField<'_, M>, rect: Rect, part: &FieldPart) {
@@ -722,13 +810,19 @@ impl Painter<'_, '_> {
         };
         self.hover_fill(enabled && self.look.hovered(key) == Some(Spot::Text), rect);
         self.push(outline(edge, LengthToken::ThinLineWidth, rect));
+        self.field_inside_clipped(key, rect, part, enabled);
+    }
+
+    /// A field's text, clipped to the field less half its padding on each side.
+    fn field_inside_clipped(&mut self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) {
         let pad = self.ctx.pad_x();
         let inside = self.field_inside(key, rect, part, enabled);
+        let start = part.lead - pad / 2.0;
         self.push(Command::Clip {
             offset: Point::new(0.0, 0.0),
             rect: Rect {
-                x: rect.x + pad / 2.0,
-                width: (rect.width - pad).max(0.0),
+                x: rect.x + start,
+                width: (rect.width - start - pad / 2.0).max(0.0),
                 ..rect
             },
             commands: inside,
@@ -739,7 +833,7 @@ impl Painter<'_, '_> {
     /// caret.
     fn field_inside(&self, key: Key, rect: Rect, part: &FieldPart, enabled: bool) -> Vec<Command> {
         let line = self.ctx.line_height();
-        let left = rect.x + self.ctx.pad_x() - part.scroll;
+        let left = rect.x + part.lead - part.scroll;
         let top = rect.y + (rect.height - line) / 2.0;
         let x = |offset: usize| left + x_at(&part.metrics, offset);
         let mut inside = Vec::new();

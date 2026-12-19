@@ -104,6 +104,10 @@ pub struct Frame {
     pub text_area: Option<TextArea>,
     /// The open dropdown's or menu's list, drawn above everything on surface step 2.
     pub popover: Option<Popover>,
+    /// The laid-out tree's height in pixels, with the focus ring's room above and below. A box
+    /// around the panel can fit its content with it: it is less than the area's height when the
+    /// content is short, and more when the content overflows.
+    pub height: f32,
     /// What the widgets are, for screen readers (#132): a group the size of the panel, holding
     /// a node for each widget. `None` unless [`Ui::set_semantic_tree`] asked for it, since
     /// nothing reads it before #132.
@@ -356,6 +360,7 @@ impl Ui {
             commands: draw(ctx, &look, &laid),
             text_area: self.text_area(ctx, &laid),
             popover,
+            height: laid.rect.height + 2.0 * ctx.ring(),
             semantic: self.semantic.then(|| semantic(ctx, &look, &laid, area)),
         };
         measures.end_view();
@@ -481,7 +486,7 @@ impl Ui {
         };
         let text_box = field_box(focused.rect, field);
         let x =
-            text_box.x + ctx.pad_x() - field.scroll + x_at(&field.metrics, field.caret_in_shown());
+            text_box.x + field.lead - field.scroll + x_at(&field.metrics, field.caret_in_shown());
         let line = ctx.line_height();
         Some(TextArea {
             field: text_box,

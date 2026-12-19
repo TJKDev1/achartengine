@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 
 use achart_abi::palette::PlanStep;
 use achart_ui::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, Gap, Handler, Key, List, Rows, Scroll, Stack,
-    TextField, TextStyle, Widget,
+    Axis, Button, ButtonKind, CheckLook, Checkbox, FieldLook, Gap, Handler, Key, List, Rows,
+    Scroll, Stack, TextField, TextStyle, Widget,
 };
 
 use crate::form::{FormMessage, form_tree};
@@ -25,6 +25,8 @@ const RESULTS_SCROLL: Key = Key::named("palette.results.scroll");
 const ASK_SCROLL: Key = Key::named("palette.ask.scroll");
 const ASK_BACK: Key = Key::named("palette.ask.back");
 const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
+/// The Ask follow-up field's placeholder and name.
+const FOLLOW_UP: &str = "Follow-up";
 
 /// Contiguous rows sharing one [`RowGroup`], pre-formatted for `achart-ui`'s [`List`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,7 +114,7 @@ fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     append_sent_to_bars(palette, &mut column);
     column.push(Widget::Divider);
     let list_height = (height - 96.0).max(80.0);
-    column.push(results_area(palette, list_height));
+    column.extend(results_area(palette, list_height));
     if let Some(footer) = search_footer(palette) {
         column.push(Widget::Divider);
         column.push(footer);
@@ -136,11 +138,16 @@ fn search_header(palette: &PaletteState) -> Widget<'_, UiMessage> {
             on_press: Some(UiMessage::ClearScope),
         }));
     }
-    let label = scope_placeholder(palette.scope);
+    let placeholder = scope_placeholder(palette.scope);
+    // The scope badge isn't part of the field's accessible name, so a scoped field is named by
+    // its scope (`Add`) rather than by the placeholder (`Search`).
+    let label = palette.scope.map_or(placeholder, scope_label);
     row.push(Widget::TextField(TextField {
         key: QUERY_FIELD,
         text: Cow::Borrowed(palette.query.as_str()),
         label: Cow::Borrowed(label),
+        placeholder: Cow::Borrowed(placeholder),
+        look: FieldLook::Search,
         on_change: Some(Handler::new(UiMessage::QueryEdited)),
         on_submit: Some(UiMessage::QuerySubmitted),
     }));
@@ -192,21 +199,23 @@ fn format_row_line(row: &PaletteRow) -> String {
     line
 }
 
-fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
+/// The rows under the head, or `None` when there are none to show: an unscoped empty query
+/// with no rows leaves the head alone, and the field's placeholder says what to type.
+fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMessage>> {
     if palette.rows.rows.is_empty() {
         let message = if palette.wait.is_waiting() {
             "Waiting for sources..."
-        } else if palette.query.trim().is_empty() {
-            scope_placeholder(palette.scope)
+        } else if palette.scope.is_none() && palette.query.trim().is_empty() {
+            return None;
         } else {
             "No matches"
         };
-        return Widget::styled(message, TextStyle::Muted);
+        return Some(Widget::styled(message, TextStyle::Muted));
     }
     let selected = palette.selected_index();
     if let [single] = palette.groups.as_slice() {
         let heading = single.group.heading(palette.show_plugin_ids);
-        return Widget::Stack(Stack {
+        return Some(Widget::Stack(Stack {
             axis: Axis::Column,
             gap: Gap::Small,
             padding: Gap::None,
@@ -216,14 +225,18 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
                     key: PALETTE_LIST,
                     rows: single,
                     selected,
-                    shown: palette.style.max_group_rows.max(1),
+                    // At least one row, even with a limit of 0, and no blank rows past the last.
+                    shown: single
+                        .items
+                        .len()
+                        .clamp(1, palette.style.max_group_rows.max(1)),
                     label: Cow::Borrowed("Palette results"),
                     on_select: Some(Handler::new(UiMessage::ListRowSelected)),
                 }),
             ],
-        });
+        }));
     }
-    grouped_scroll_area(palette, selected, height)
+    Some(grouped_scroll_area(palette, selected, height))
 }
 
 fn grouped_scroll_area(
@@ -325,7 +338,9 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
     let follow_up = Widget::TextField(TextField {
         key: FOLLOWUP_FIELD,
         text: Cow::Borrowed(session.follow_up.as_str()),
-        label: Cow::Borrowed("Ask a follow-up..."),
+        label: Cow::Borrowed(FOLLOW_UP),
+        placeholder: Cow::Borrowed(FOLLOW_UP),
+        look: FieldLook::Box,
         on_change: Some(Handler::new(UiMessage::AskFollowUpEdited)),
         on_submit: Some(UiMessage::AskFollowUpSubmitted),
     });

@@ -26,7 +26,7 @@ use achart_sdk::host::{Token, storage};
 use achart_sdk::panel::{self, Cursor, Handled, Popover, TextArea, View, Viewed};
 use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 use achart_sdk::{Panel, Permission, Settings};
-use achart_ui::{Area, Handler, Key, Response, Table, TableRows, TextField, Ui, Widget};
+use achart_ui::{Area, FieldLook, Handler, Key, Response, Table, TableRows, TextField, Ui, Widget};
 
 /// The plugin's id, which is also the source it names on `symbol.1`.
 const ID: &str = "test.watchlist";
@@ -127,6 +127,8 @@ fn tree<'a>(rows: &'a Rows, selected: Option<usize>, draft: &'a str) -> Widget<'
         key: Key(2),
         text: Cow::Borrowed(draft),
         label: "Symbol to add".into(),
+        placeholder: Cow::Borrowed(""),
+        look: FieldLook::Box,
         on_change: Some(Handler::new(Message::Draft)),
         on_submit: Some(Message::Add),
     });

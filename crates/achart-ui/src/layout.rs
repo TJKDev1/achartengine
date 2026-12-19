@@ -21,8 +21,8 @@ use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
 use crate::widget::{
-    Axis, CheckLook, Checkbox, Choices, Gap, Grid, List, Menu, MenuTrigger, NumberField, Scroll,
-    Stack, Table, Text, TextField, TextStyle, Widget,
+    Axis, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger, NumberField,
+    Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
@@ -108,6 +108,9 @@ pub(crate) struct FieldPart {
     pub(crate) stepper: bool,
     /// The width of a number field's unit and the gap before it, or 0.
     pub(crate) unit: f32,
+    /// How far the text starts from the field's left edge: the padding, and a search field's
+    /// magnifier.
+    pub(crate) lead: f32,
 }
 
 /// Where the text being composed is in a field's `shown` text, and the input method's cursor
@@ -232,6 +235,15 @@ impl<'a> Ctx<'a> {
     /// The width of a dropdown's arrow.
     pub(crate) fn chevron(&self) -> f32 {
         self.length(LengthToken::MediumSpace)
+    }
+}
+
+/// How far a text field's text starts from its left edge: the padding, then for a search
+/// field a magnifier a line high and a small gap.
+pub(crate) fn field_lead(ctx: Ctx<'_>, look: FieldLook) -> f32 {
+    match look {
+        FieldLook::Box => ctx.pad_x(),
+        FieldLook::Search => ctx.pad_x() + ctx.line_height() + ctx.space(Gap::Medium),
     }
 }
 
@@ -599,8 +611,11 @@ impl Placer<'_, '_> {
 
     fn text_field<M>(&self, field: &TextField<'_, M>, width: f32) -> FieldPart {
         let state = self.state.field(field.key);
-        let inner = width - 2.0 * self.ctx.pad_x();
-        self.field_part(String::from(field.text.as_ref()), state, inner, None)
+        let lead = field_lead(self.ctx, field.look);
+        let inner = width - lead - self.ctx.pad_x();
+        let mut part = self.field_part(String::from(field.text.as_ref()), state, inner, None);
+        part.lead = lead;
+        part
     }
 
     fn number_field<M>(&self, field: &NumberField<'_, M>, width: f32) -> FieldPart {
@@ -650,6 +665,7 @@ impl Placer<'_, '_> {
             scroll: state.map_or(0.0, |field| field.scroll),
             stepper: unit.is_some(),
             unit: unit.unwrap_or(0.0),
+            lead: self.ctx.pad_x(),
         };
         part.scroll = scroll_to_caret(&part, inner);
         part
@@ -756,13 +772,14 @@ impl Placer<'_, '_> {
         };
         let mut child = self.place(&scroll.child, child_wants, slot.inside(ring));
         let content = child.rect.height + 2.0 * ring;
+        let height = content.min(scroll.height.max(0.0));
         let offset = self
             .state
             .scroll(scroll.key)
-            .clamp(0.0, (content - scroll.height).max(0.0));
+            .clamp(0.0, (content - height).max(0.0));
         child.shift(-offset);
         let part = Part::Scroll { offset, content };
-        let mut laid = laid(widget, slot.rect(scroll.height), part);
+        let mut laid = laid(widget, slot.rect(height), part);
         laid.children.push(child);
         laid
     }

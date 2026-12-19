@@ -89,6 +89,29 @@ impl core::marker::Unpin for achart_ui::Cursor
 impl core::marker::UnsafeUnpin for achart_ui::Cursor
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Cursor
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Cursor
+pub enum achart_ui::FieldLook
+pub achart_ui::FieldLook::Box
+pub achart_ui::FieldLook::Search
+impl core::clone::Clone for achart_ui::FieldLook
+pub fn achart_ui::FieldLook::clone(&self) -> Self
+impl core::cmp::Eq for achart_ui::FieldLook
+impl core::cmp::PartialEq for achart_ui::FieldLook
+pub fn achart_ui::FieldLook::eq(&self, &Self) -> bool
+impl core::default::Default for achart_ui::FieldLook
+pub fn achart_ui::FieldLook::default() -> Self
+impl core::fmt::Debug for achart_ui::FieldLook
+pub fn achart_ui::FieldLook::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_ui::FieldLook
+impl core::marker::StructuralPartialEq for achart_ui::FieldLook
+impl core::marker::Forget for achart_ui::FieldLook
+impl core::marker::Freeze for achart_ui::FieldLook
+impl core::marker::Move for achart_ui::FieldLook
+impl core::marker::Send for achart_ui::FieldLook
+impl core::marker::Sync for achart_ui::FieldLook
+impl core::marker::Unpin for achart_ui::FieldLook
+impl core::marker::UnsafeUnpin for achart_ui::FieldLook
+impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::FieldLook
+impl core::panic::unwind_safe::UnwindSafe for achart_ui::FieldLook
 pub enum achart_ui::Gap
 pub achart_ui::Gap::Large
 pub achart_ui::Gap::Medium
@@ -317,6 +340,7 @@ impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_ui::Column<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for achart_ui::Column<'a>
 pub struct achart_ui::Frame
 pub achart_ui::Frame::commands: alloc::vec::Vec<achart_draw::Command>
+pub achart_ui::Frame::height: f32
 pub achart_ui::Frame::popover: core::option::Option<achart_ui::Popover>
 pub achart_ui::Frame::semantic: core::option::Option<achart_draw::semantic::Node>
 pub achart_ui::Frame::text_area: core::option::Option<achart_ui::TextArea>
@@ -645,8 +669,10 @@ impl core::panic::unwind_safe::UnwindSafe for achart_ui::TextArea
 pub struct achart_ui::TextField<'a, M>
 pub achart_ui::TextField::key: achart_ui::Key
 pub achart_ui::TextField::label: alloc::borrow::Cow<'a, str>
+pub achart_ui::TextField::look: achart_ui::FieldLook
 pub achart_ui::TextField::on_change: core::option::Option<achart_ui::Handler<'a, alloc::string::String, M>>
 pub achart_ui::TextField::on_submit: core::option::Option<M>
+pub achart_ui::TextField::placeholder: alloc::borrow::Cow<'a, str>
 pub achart_ui::TextField::text: alloc::borrow::Cow<'a, str>
 impl<'a, M: core::fmt::Debug> core::fmt::Debug for achart_ui::TextField<'a, M>
 pub fn achart_ui::TextField<'a, M>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

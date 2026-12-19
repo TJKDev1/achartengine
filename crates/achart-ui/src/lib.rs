@@ -69,7 +69,7 @@ mod widget;
 pub use key::Key;
 pub use ui::{Area, Cursor, Frame, Popover, Response, Roles, TextArea, Ui};
 pub use widget::{
-    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Column, Gap, Grid, Handler, List, Menu,
-    MenuAction, MenuItem, MenuTrigger, NumberField, Rows, Scroll, Stack, Swatch, Table, TableRows,
-    Text, TextField, TextStyle, Widget,
+    Axis, Button, ButtonKind, CheckLook, Checkbox, Choices, Column, FieldLook, Gap, Grid, Handler,
+    List, Menu, MenuAction, MenuItem, MenuTrigger, NumberField, Rows, Scroll, Stack, Swatch, Table,
+    TableRows, Text, TextField, TextStyle, Widget,
 };

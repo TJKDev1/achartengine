@@ -447,7 +447,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             && let Some(field) = self.laid.find(key)
             && let Part::Field(part) = &field.part
         {
-            let offset = self.offset_at(field.rect, part, point);
+            let offset = Self::offset_at(field.rect, part, point);
             let anchor = self
                 .ui
                 .state
@@ -700,7 +700,7 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
         };
         match (laid.widget, spot, &laid.part) {
             (Widget::TextField(_) | Widget::NumberField(_), Spot::Text, Part::Field(part)) => {
-                let offset = self.offset_at(laid.rect, part, point);
+                let offset = Self::offset_at(laid.rect, part, point);
                 self.set_caret(key, part.caret_moved(offset, shift));
                 self.ui.state.break_run(key);
                 self.ui.pressed = Some(key);
@@ -1711,9 +1711,9 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
     }
 
     /// The offset in a field's text nearest to `point`.
-    fn offset_at(&self, rect: Rect, part: &FieldPart, point: Point) -> usize {
+    fn offset_at(rect: Rect, part: &FieldPart, point: Point) -> usize {
         let text_box = field_box(rect, part);
-        let left = text_box.x + self.ctx.pad_x() - part.scroll;
+        let left = text_box.x + part.lead - part.scroll;
         part.metrics
             .boundary_nearest(point.x - left)
             .map_or(0, |boundary| boundary.offset)
