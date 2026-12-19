@@ -25,8 +25,9 @@ use achart_view::{
 
 use crate::read::placement::{UNPLACED, place_drawings};
 use crate::{
-    MAX_THEME_LAYER_BYTES, ReadError, ReadWarning, ReadWorkspace, SavedTheme, SavedWindow,
-    ThemeScope, ViewportProblem, Workspace, check_windows, check_workspace,
+    FramePosition, FrameSize, MAX_THEME_LAYER_BYTES, ReadError, ReadWarning, ReadWorkspace,
+    SavedTheme, SavedWindow, ThemeScope, ViewportProblem, WindowFrame, Workspace, check_windows,
+    check_workspace,
 };
 
 mod placement;
@@ -67,6 +68,11 @@ fn version_7(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
                     let chart = bad.chart;
                     bad.into_warning(window, chart)
                 }),
+        );
+        warnings.extend(
+            core::mem::take(&mut read.bad_frame)
+                .into_iter()
+                .map(|path| ReadWarning::Frame { window, path }),
         );
         windows.push(read.into_graph(&mut graph, &root.path("layouts"))?);
     }
@@ -150,6 +156,10 @@ struct ReadWindow {
     chart_themes: BTreeMap<ChartId, SavedTheme>,
     /// Viewports of this window's layout that didn't fit, in reading order.
     bad_viewports: Vec<BadViewport>,
+    /// The paths of the frame members that didn't fit, in reading order. Kept here, as
+    /// `bad_viewports` are, because the warning names the window, which the read only has
+    /// once it is done with it.
+    bad_frame: Vec<String>,
 }
 
 impl ReadWindow {
@@ -161,6 +171,7 @@ impl ReadWindow {
             theme: SavedTheme::new(),
             chart_themes: BTreeMap::new(),
             bad_viewports: Vec::new(),
+            bad_frame: Vec::new(),
         }
     }
 
@@ -689,8 +700,14 @@ fn saved_window(
         (Format::BeforeSix | Format::Six | Format::Seven, None)
         | (Format::Six | Format::Seven, Some(_)) => Vec::new(),
     };
-    let mut read = ReadWindow::new(SavedWindow::new(key, layout, panels));
+    let mut bad_frame = Vec::new();
+    let mut saved = SavedWindow::new(key, layout, panels);
+    if matches!(format, Format::Seven) {
+        saved.frame = window_frame(&window, &mut bad_frame);
+    }
+    let mut read = ReadWindow::new(saved);
     read.bad_viewports = bad_viewports;
+    read.bad_frame = bad_frame;
     if let Some(json) = window.get("theme") {
         read.theme = saved_theme(json, window.path("theme"))?;
     }
@@ -698,6 +715,56 @@ fn saved_window(
         chart_members(json, window.path("layout"), layouts, &mut read)?;
     }
     Ok(read)
+}
+
+/// The frame members of `window` (#334), which only version 7 has. A member that doesn't fit
+/// reads as unknown, or `false`, and its path goes in `bad`: a window opening where the system
+/// puts it is no reason to refuse the workspace.
+fn window_frame(window: &Object<'_>, bad: &mut Vec<String>) -> WindowFrame {
+    WindowFrame {
+        size: lenient(window, "size", frame_size, bad),
+        position: lenient(window, "position", frame_position, bad),
+        maximized: lenient(window, "maximized", as_bool, bad).unwrap_or(false),
+        full_screen: lenient(window, "full_screen", as_bool, bad).unwrap_or(false),
+    }
+}
+
+/// The member `name` of `object` converted by `convert`. `None` if it is missing, `null` or
+/// doesn't convert; in the last case its path also goes in `bad`.
+fn lenient<T>(
+    object: &Object<'_>,
+    name: &str,
+    convert: impl FnOnce(&Json) -> Option<T>,
+    bad: &mut Vec<String>,
+) -> Option<T> {
+    let json = object
+        .get(name)
+        .filter(|json| !matches!(json, Json::Null))?;
+    let read = convert(json);
+    if read.is_none() {
+        bad.push(object.path(name));
+    }
+    read
+}
+
+/// `{"width": w, "height": h}`, each from 1 to 2^32 - 1.
+fn frame_size(json: &Json) -> Option<FrameSize> {
+    let sides = Object::new(json, String::new()).ok()?;
+    let side = |name| sides.get(name).and_then(as_u32).filter(|&side| side > 0);
+    Some(FrameSize {
+        width: side("width")?,
+        height: side("height")?,
+    })
+}
+
+/// `{"x": x, "y": y}`, each an `i32`.
+fn frame_position(json: &Json) -> Option<FramePosition> {
+    let position = Object::new(json, String::new()).ok()?;
+    let coordinate = |name| position.get(name).and_then(as_i32);
+    Some(FramePosition {
+        x: coordinate("x")?,
+        y: coordinate("y")?,
+    })
 }
 
 /// Reads the `theme` of each chart in the layout node `json`, which [`layout_node`] has read,
@@ -1599,6 +1666,17 @@ fn as_u64(json: &Json) -> Option<u64> {
 
 fn as_u32(json: &Json) -> Option<u32> {
     number(json)?.parse().ok()
+}
+
+fn as_i32(json: &Json) -> Option<i32> {
+    number(json)?.parse().ok()
+}
+
+fn as_bool(json: &Json) -> Option<bool> {
+    match json {
+        Json::Bool(value) => Some(*value),
+        Json::Null | Json::Number(_) | Json::Str(_) | Json::Array(_) | Json::Object(_) => None,
+    }
 }
 
 fn as_usize(json: &Json) -> Option<usize> {

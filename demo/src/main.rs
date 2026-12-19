@@ -52,7 +52,7 @@ use achart_desktop::{
     FormEdit, Host, Keymap, LayerTarget, LogicalSize, ModeSetting, MultiWindowApp, NewChart,
     PLUGINS_FOLDER, PermissionPrompt, PluginFile, PluginFolder, Preferences, SavedWindow,
     SettingsScreen, ShellEffect, Subject, TargetScope, TextArea, ThemeFiles, ThemeOptions,
-    ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowKey, WindowOptions, Windows,
+    ThemeStack, WORKSPACE_FILE, WasmtimeRuntime, WindowFrame, WindowKey, WindowOptions, Windows,
     chord_from_text, monotonic_clock, run_windows, target_label,
 };
 use achart_draw::input::{Input, TextEvent};
@@ -973,6 +973,14 @@ impl MultiWindowApp for Demo {
                 (key, title)
             })
             .collect()
+    }
+
+    fn frame(&self, window: WindowKey) -> WindowFrame {
+        self.windows.frame(window)
+    }
+
+    fn frame_changed(&mut self, window: WindowKey, frame: WindowFrame) {
+        self.windows.set_frame(window, frame);
     }
 
     fn input(

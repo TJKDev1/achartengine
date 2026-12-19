@@ -17,7 +17,8 @@ use crate::host::tests::cached_host;
 use crate::storage::FileStorage;
 use crate::tests::{deliver_all, empty_folder};
 use crate::{
-    Host, MAX_WINDOW_KEY, SavedTheme, SavedWindow, StackError, WindowsError, check_windows,
+    FramePosition, FrameSize, Host, MAX_WINDOW_KEY, SavedTheme, SavedWindow, StackError,
+    WindowFrame, WindowsError, check_windows,
 };
 use achart_view::Beside;
 
@@ -1313,15 +1314,50 @@ fn the_windows_save_and_open_again_with_their_keys_and_charts() {
 }
 
 #[test]
+fn a_windows_frame_saves_and_restores() {
+    let mut app = App::new("windows-frame", false);
+    let open = app.open(None);
+    assert_eq!(
+        app.windows.frame(open),
+        WindowFrame::NONE,
+        "nothing said yet"
+    );
+    let frame = WindowFrame {
+        size: Some(FrameSize {
+            width: 640,
+            height: 480,
+        }),
+        position: Some(FramePosition { x: 20, y: -30 }),
+        maximized: false,
+        full_screen: true,
+    };
+    app.windows.set_frame(open, frame);
+    assert_eq!(app.windows.frame(open), frame, "the frame it was given");
+    let saved = app.windows.saved();
+    assert_eq!(saved[0].frame, frame, "saved with the window");
+
+    let closed = WindowKey(open.0 + 1);
+    app.windows.set_frame(closed, frame);
+    assert_eq!(
+        app.windows.frame(closed),
+        WindowFrame::NONE,
+        "no such window"
+    );
+
+    app.windows.set_frame(open, WindowFrame::NONE);
+    let graph = app.host.graph();
+    app.windows
+        .restore(graph, &saved, |_, _, _| ChartView::new())
+        .unwrap();
+    assert_eq!(app.windows.frame(open), frame, "restored with the window");
+}
+
+#[test]
 fn a_refused_restore_leaves_the_windows_as_they_were() {
     let mut app = App::new("windows-refused-restore", false);
     let open = app.open(None);
     let layout = app.windows.window(open).unwrap().layout().cloned();
-    let saved = |key| SavedWindow {
-        key,
-        layout: layout.clone(),
-        panels: Vec::new(),
-    };
+    let saved = |key| SavedWindow::new(key, layout.clone(), Vec::new());
     let graph = app.host.graph();
     let mut restore = |windows: &[SavedWindow]| {
         app.windows
