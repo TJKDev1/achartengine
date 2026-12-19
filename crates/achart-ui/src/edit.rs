@@ -155,16 +155,24 @@ fn another_character(text: &str, unmodified: &Key) -> bool {
     !text.chars().map(lower_case).eq(own.chars().map(lower_case))
 }
 
-/// `letter` in lower case, for the letters of ASCII, Latin-1, Greek and basic Cyrillic, which
-/// is what keyboard layouts put on their keys; other characters are returned as they are.
+/// `letter` in lower case, for the letters keyboard layouts put on their keys: ASCII, Latin-1,
+/// Latin Extended-A, Greek, basic Cyrillic and Ukrainian `Ґ`. Other characters are returned as
+/// they are.
 ///
-/// In those blocks each capital is a fixed distance below its small letter. Unicode's full case
-/// tables, through `str::to_lowercase`, would add about 9 KB to every plugin's gzipped `.wasm`
-/// (#732).
+/// In those blocks each capital is a fixed distance below its small letter, or, in Latin
+/// Extended-A, right before it. Unicode's full case tables, through `str::to_lowercase`, would
+/// add about 9 KB to every plugin's gzipped `.wasm` (#732).
 fn lower_case(letter: char) -> char {
+    let even = u32::from(letter).is_multiple_of(2);
     let distance = match letter {
         'A'..='Z' | 'À'..='Ö' | 'Ø'..='Þ' | 'Α'..='Ρ' | 'Σ'..='Ω' | 'А'..='Я' => 0x20,
         'Ѐ'..='Џ' => 0x50,
+        // Pairs whose capital has an even code point; İ and ı, between them, have no pair.
+        'Ā'..='į' | 'Ĳ'..='ķ' | 'Ŋ'..='ŷ' | 'Ґ' if even => 1,
+        // Pairs whose capital has an odd one.
+        'Ĺ'..='ň' | 'Ź'..='ž' if !even => 1,
+        // The final sigma reads as the sigma Σ gives.
+        'ς' => 1,
         _ => return letter,
     };
     char::from_u32(u32::from(letter) + distance).unwrap_or(letter)

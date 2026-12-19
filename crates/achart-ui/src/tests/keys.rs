@@ -93,8 +93,13 @@ fn character_keys() -> [(Input, bool, &'static str); 10] {
 
 /// Character keys on layouts whose own letters aren't ASCII, compared without Unicode's case
 /// tables (#732).
-fn non_ascii_keys() -> [(Input, bool, &'static str); 6] {
+fn non_ascii_keys() -> [(Input, bool, &'static str); 7] {
     [
+        (
+            typed("Č", "č", SHIFT_ALT),
+            false,
+            "Alt+Shift with its own letter on a Croatian layout",
+        ),
         (
             character("ф", Modifiers::ALT),
             false,
