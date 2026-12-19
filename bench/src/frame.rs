@@ -13,13 +13,14 @@
 //!
 //! A crosshair move calls no series (ADR 0065): every series draws from its last list.
 
-use achart_chart::{ChartView, Size};
+use achart_chart::{ChartView, Inspected, Size};
 use achart_core::ChartId;
 use achart_draw::Command;
 use achart_draw::Point;
 use achart_draw::input::{
     Button, Input, Modifiers, PointerAction, PointerEvent, WheelDelta, WheelEvent,
 };
+use achart_draw::text::Measure;
 use achart_draw::theme::{Mode, Theme};
 use achart_frontend_wgpu::{Tessellator, TextureRenderer};
 use achart_view::{Area, Chart, Span};
@@ -184,8 +185,50 @@ impl Shown {
             .map_err(|error| Error::context("drawing the chart", error))
     }
 
+    /// What drew `point` of the view's chart, drawn with `theme` and `measure`
+    /// ([`ChartView::inspect`]).
+    ///
+    /// # Errors
+    ///
+    /// If the chart can't be drawn.
+    pub fn inspect(
+        &mut self,
+        standard: &mut StandardChart,
+        point: Point,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) -> Result<Option<Inspected>, Error> {
+        self.view
+            .inspect(
+                (&standard.graph.graph, &mut standard.series),
+                (self.id, &self.chart),
+                (self.area, point),
+                (theme, measure),
+            )
+            .map_err(|error| Error::context("inspecting the chart", error))
+    }
+
+    /// The view's draw list, its labels measured with `measure` in `theme`.
+    ///
+    /// # Errors
+    ///
+    /// If the chart can't be drawn.
+    pub fn draw_measured(
+        &mut self,
+        standard: &mut StandardChart,
+        (theme, measure): (&Theme, &dyn Measure),
+    ) -> Result<Vec<Command>, Error> {
+        self.view
+            .draw_in_measured(
+                (&standard.graph.graph, &mut standard.series),
+                (self.id, &self.chart),
+                self.area,
+                (theme, measure),
+            )
+            .map_err(|error| Error::context("drawing the chart", error))
+    }
+
     /// The middle of the view's area.
-    fn middle(&self) -> Point {
+    pub(crate) fn middle(&self) -> Point {
         Point::new(
             to_f32(f64::midpoint(self.area.x.min(), self.area.x.max())),
             to_f32(f64::midpoint(self.area.y.min(), self.area.y.max())),

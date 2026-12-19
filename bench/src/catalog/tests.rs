@@ -13,6 +13,7 @@ use crate::calls::{Compile, Instantiate, PluginCall};
 use crate::data::{DatasetEdit, GraphStep};
 use crate::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
 use crate::frontends::{CanvasPaint, WgpuMesh};
+use crate::inspect::InspectQuery;
 use crate::panels::PanelCall;
 use crate::series::SeriesScenario;
 use crate::series_plugin::{SeriesAbi, SeriesCall};
@@ -91,6 +92,11 @@ fn check_one(scenario: Scenario) {
                 let commands = moves.draw()?;
                 Ok((digest(&commands), moves.hand_over(&commands)?))
             });
+        }
+        Scenario::Inspect { rows } => {
+            let mut query =
+                InspectQuery::new(rows).unwrap_or_else(|error| panic!("{id}: setting up: {error}"));
+            repeats(scenario, || query.run());
         }
         Scenario::WorkspaceOpen => {
             let json = LargeWorkspace::new()
@@ -214,6 +220,11 @@ fn crosshair_moves_repeat() {
             Scenario::Crosshair { .. } | Scenario::LinkedCrosshair { .. }
         )
     });
+}
+
+#[test]
+fn inspect_queries_repeat() {
+    check(|scenario| matches!(scenario, Scenario::Inspect { .. }));
 }
 
 #[test]

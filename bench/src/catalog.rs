@@ -46,6 +46,11 @@ pub enum Scenario {
         /// Where the frame stops.
         output: Output,
     },
+    /// An Inspect query on the standard chart: the inspect draw and its hit test.
+    Inspect {
+        /// The rows in view.
+        rows: usize,
+    },
     /// Opening the large workspace.
     WorkspaceOpen,
     /// Saving the large workspace.
@@ -127,6 +132,7 @@ impl Scenario {
             Self::LinkedCrosshair { rows, output } => {
                 format!("{}/linked_2x2/{rows}", frame_group("crosshair", output))
             }
+            Self::Inspect { rows } => format!("inspect/{rows}"),
             Self::WorkspaceOpen => "workspace/open".into(),
             Self::WorkspaceSave => "workspace/save".into(),
             Self::GraphStep { kind, rows } => format!("graph_step/{}/{rows}", kind.name()),
@@ -187,6 +193,7 @@ impl Scenario {
                 rows,
                 output: Output::Cpu,
             } => ("linked_crosshair_cpu", format!("rows_{rows}")),
+            Self::Inspect { rows } => ("inspect", format!("rows_{rows}")),
             Self::WorkspaceOpen => ("workspace_open", "large".into()),
             Self::WorkspaceSave => ("workspace_save", "large".into()),
             Self::GraphStep { kind, rows } => ("graph_step", format!("{}_{rows}", kind.name())),
@@ -242,6 +249,7 @@ impl Scenario {
                 rows: rows(all),
                 output: Output::Cpu,
             },
+            Self::Inspect { rows: all } => Self::Inspect { rows: rows(all) },
             Self::GraphStep { kind, rows: all } => Self::GraphStep {
                 kind,
                 rows: rows(all),
@@ -325,6 +333,7 @@ fn frames() -> Vec<Scenario> {
             output,
         });
     }
+    frames.extend([THOUSAND, HUNDRED_THOUSAND].map(|rows| Scenario::Inspect { rows }));
     frames
 }
 

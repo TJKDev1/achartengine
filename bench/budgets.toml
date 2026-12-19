@@ -55,6 +55,12 @@ checked_by = "benchmark"
 benchmarks = ["crosshair/linked_2x2/1000"]
 
 [[budget]]
+what = "An Inspect query on the standard chart, at 1,000 and 100,000 rows"
+milliseconds = 4.0
+checked_by = "benchmark"
+benchmarks = ["inspect/1000", "inspect/100000"]
+
+[[budget]]
 what = "Desktop start to the first chart, launched again"
 milliseconds = 500.0
 checked_by = "profiled"

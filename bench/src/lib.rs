@@ -25,6 +25,7 @@ pub mod chart;
 pub mod data;
 pub mod frame;
 pub mod frontends;
+pub mod inspect;
 pub mod memory;
 pub mod panels;
 pub mod plugins;
