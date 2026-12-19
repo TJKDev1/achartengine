@@ -13,8 +13,8 @@ use crate::zone::{ZoneOffsets, local_day_and_time};
 mod number;
 mod time;
 
-pub(crate) use number::TickLabels;
 pub use number::{Notation, NumberFormat};
+pub(crate) use number::{TickLabels, tick_decimals};
 pub use time::{ClockPrecision, TimeParts};
 
 /// How the user's locale writes numbers, dates and times.

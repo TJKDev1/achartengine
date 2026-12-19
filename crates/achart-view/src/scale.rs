@@ -16,6 +16,7 @@ mod session;
 mod time;
 
 pub use band::BandScale;
+pub(crate) use decimal::leading_exponent;
 pub use linear::LinearScale;
 pub use log::LogScale;
 pub use session::SessionScale;

@@ -492,11 +492,12 @@ struct GraphChart<'a> {
     chart: ChartId,
 }
 
-/// What [`ChartView::legend`] needs for each pane: the crosshair row to read, and the label
-/// measurer when placing each legend value in its own paint.
+/// What [`ChartView::legend`] needs for each pane: the crosshair row to read, the viewport the
+/// axes show, and the label measurer when placing each legend value in its own paint.
 #[derive(Clone, Copy)]
 struct LegendDraw<'a> {
     crosshair: Option<Crosshair>,
+    viewport: Option<&'a Viewport>,
     labels: Option<LabelMeasure<'a>>,
 }
 
@@ -860,7 +861,11 @@ impl ChartView {
         if !self.show_legend {
             return Ok(commands);
         }
-        let legend = LegendDraw { crosshair, labels };
+        let legend = LegendDraw {
+            crosshair,
+            viewport: plot.as_ref().map(|plot| &plot.viewport),
+            labels,
+        };
         let reading = Reading {
             graph,
             series,
@@ -869,23 +874,28 @@ impl ChartView {
         let spans = chart.panes.pane_spans(pixels.1);
         for (index, (pane, span)) in panes.iter().zip(spans).enumerate() {
             let corner = point(pixels.0.start, span.min());
-            let first = match self.legend_origin {
-                None => Point::new(corner.x + LEGEND_INSET, corner.y),
-                // Only the top pane's legend moves down: what a shell draws over the corner
-                // sits in the top pane.
-                Some(origin) => {
-                    let area_corner = point(area.x.min(), area.y.min());
-                    let top = if index == 0 {
-                        area_corner.y + origin.y
-                    } else {
-                        corner.y
-                    };
-                    Point::new(area_corner.x + origin.x, top)
-                }
-            };
-            commands.extend(self.legend(reading, pane.id, first, legend));
+            let first = self.legend_start(area, corner, index);
+            commands.extend(self.legend(reading, (pane, span), first, legend));
         }
         Ok(commands)
+    }
+
+    /// Where the legend of the pane at `index`, whose plot starts at `corner`, starts in `area`.
+    fn legend_start(&self, area: Area, corner: Point, index: usize) -> Point {
+        match self.legend_origin {
+            None => Point::new(corner.x + LEGEND_INSET, corner.y),
+            // Only the top pane's legend moves down: what a shell draws over the corner sits in
+            // the top pane.
+            Some(origin) => {
+                let area_corner = point(area.x.min(), area.y.min());
+                let top = if index == 0 {
+                    area_corner.y + origin.y
+                } else {
+                    corner.y
+                };
+                Point::new(area_corner.x + origin.x, top)
+            }
+        }
     }
 
     /// Computes pane y-scales and measures y-axis tick labels before `plot.x` is laid out,
@@ -1099,6 +1109,32 @@ impl ChartView {
         scale_for_span(axis.scale, values, pixels)
     }
 
+    /// The decimals of the tick labels of `axis` in `pane`, across vertical pixel span `span`,
+    /// or 0 if the axis is hidden or fits nothing: the fewest decimals a value the legend or
+    /// the readout shows from a series on that axis takes, so it never shows fewer than the
+    /// axis beside it (#597).
+    fn axis_decimals(
+        &self,
+        reading: Reading<'_>,
+        (pane, span): (&Pane, Span),
+        axis: AxisId,
+        viewport: &Viewport,
+    ) -> u8 {
+        let Some(found) = pane
+            .axes
+            .iter()
+            .find(|found| found.id == axis && found.side != AxisSide::Hidden)
+        else {
+            return 0;
+        };
+        let pixels = Span::new(span.end, span.start);
+        self.axis_y_scale(reading, (pane.id, found), (pixels, viewport))
+            .map_or(0, |scale| {
+                let format = Self::axis_format(reading, pane.id, axis);
+                scale.tick_decimals(value_tick_target(span), &format)
+            })
+    }
+
     /// Formatted value-axis ticks for each visible axis of `pane`, measured when `labels` is
     /// given.
     fn pane_axis_ticks(
@@ -1108,7 +1144,7 @@ impl ChartView {
         scales: &[(AxisId, YScale)],
         labels: Option<LabelMeasure<'_>>,
     ) -> Vec<AxisTicks> {
-        let target = ticks_for(span.max() - span.min(), VALUE_TICK_SPACING);
+        let target = value_tick_target(span);
         let mut out = Vec::new();
         for axis in &pane.axes {
             if axis.side == AxisSide::Hidden {
@@ -1262,20 +1298,32 @@ impl ChartView {
         let Some(pane) = panes.first() else {
             return Ok(None);
         };
-        let plot = self.plot(graph_chart, chart.viewport, self.plot_pixels(area, panes))?;
+        let plot_pixels = self.plot_pixels(area, panes);
+        let plot = self.plot(graph_chart, chart.viewport, plot_pixels)?;
         let crosshair = plot
             .as_ref()
             .and_then(|plot| self.crosshair(graph_chart, chart, plot));
         let first = graph
             .series_in_pane(id, pane.id)
-            .find_map(|(series_id, _, placed)| {
+            .find_map(|(series_id, on, placed)| {
                 let value = series.bound(series_id)?.legend.first()?.clone();
-                Some((value, placed))
+                Some((value, on, placed))
             });
-        let Some((value, placed)) = first else {
+        let Some((value, on, placed)) = first else {
             return Ok(None);
         };
-        let text = self.legend_value_text(graph, placed, &value, crosshair);
+        let min_decimals = match (&plot, chart.panes.pane_spans(plot_pixels.1).first()) {
+            (Some(plot), Some(&span)) => {
+                let reading = Reading {
+                    graph,
+                    series,
+                    chart: id,
+                };
+                self.axis_decimals(reading, (pane, span), on, &plot.viewport)
+            }
+            (None, _) | (_, None) => 0,
+        };
+        let text = self.legend_value_text(graph, placed, &value, (crosshair, min_decimals));
         Ok(Some(text))
     }
 
@@ -1452,7 +1500,7 @@ impl ChartView {
     fn legend(
         &self,
         reading: Reading<'_>,
-        pane: PaneId,
+        (pane, span): (&Pane, Span),
         first: Point,
         draw: LegendDraw<'_>,
     ) -> Vec<Command> {
@@ -1464,13 +1512,18 @@ impl ChartView {
         let mut lines = Vec::new();
         let mut shown: Vec<SeriesId> = Vec::new();
         let mut origin = Point::new(first.x, first.y + LEGEND_BASELINE);
-        for (id, _, placed) in graph.series_in_pane(chart, pane) {
-            // A series placed on two axes of the pane gets one line.
+        for (id, on, placed) in graph.series_in_pane(chart, pane.id) {
+            // A series placed on two axes of the pane gets one line, with the decimals of the
+            // first.
             let Some(bound) = series.bound(id).filter(|_| !shown.contains(&id)) else {
                 continue;
             };
             shown.push(id);
-            let pieces = self.legend_pieces(graph, placed, &bound.legend, draw.crosshair);
+            let min_decimals = draw.viewport.map_or(0, |viewport| {
+                self.axis_decimals(reading, (pane, span), on, viewport)
+            });
+            let pieces =
+                self.legend_pieces(graph, placed, &bound.legend, (draw.crosshair, min_decimals));
             if pieces.is_empty() {
                 continue;
             }
@@ -1487,11 +1540,11 @@ impl ChartView {
         graph: &Graph,
         placed: &Series,
         legend: &[LegendValue],
-        crosshair: Option<Crosshair>,
+        at: (Option<Crosshair>, u8),
     ) -> Vec<(String, Paint)> {
         let mut pieces = Vec::with_capacity(legend.len());
         for value in legend {
-            let formatted = self.legend_value_text(graph, placed, value, crosshair);
+            let formatted = self.legend_value_text(graph, placed, value, at);
             let content = format_legend_piece(&value.label, &formatted);
             if !content.is_empty() {
                 pieces.push((content, value.paint));
@@ -1500,14 +1553,15 @@ impl ChartView {
         pieces
     }
 
-    /// Formats `value`'s column of `placed` at `crosshair` (or at the last row without one), or
-    /// the locale's missing-value text when the input has no dataset yet.
+    /// Formats `value`'s column of `placed` at the crosshair (or at the last row without one)
+    /// with at least `min_decimals` decimals, or the locale's missing-value text when the input
+    /// has no dataset yet.
     fn legend_value_text(
         &self,
         graph: &Graph,
         placed: &Series,
         value: &LegendValue,
-        crosshair: Option<Crosshair>,
+        (crosshair, min_decimals): (Option<Crosshair>, u8),
     ) -> String {
         placed
             .inputs
@@ -1515,20 +1569,34 @@ impl ChartView {
             .and_then(|&port| graph.output(port))
             .map_or_else(
                 || self.locale.number(None, &NumberFormat::default()),
-                |dataset| self.value_text(dataset, &value.column, crosshair),
+                |dataset| self.value_text(dataset, &value.column, (crosshair, min_decimals)),
             )
     }
 
-    /// `column` of `dataset` as of the crosshair's row, written in the locale: the input it
-    /// snapped to has that row, and every other dataset its last row at or before it. Without a
-    /// crosshair it is the last row's value.
-    fn value_text(&self, dataset: &Dataset, column: &str, crosshair: Option<Crosshair>) -> String {
+    /// `column` of `dataset` as of the crosshair's row, written in the locale as the column's
+    /// metadata says, with at least `min_decimals` decimals: the input it snapped to has that
+    /// row, and every other dataset its last row at or before it. Without a crosshair it is the
+    /// last row's value.
+    fn value_text(
+        &self,
+        dataset: &Dataset,
+        column: &str,
+        (crosshair, min_decimals): (Option<Crosshair>, u8),
+    ) -> String {
         let columns = [column];
-        let labels = match crosshair {
-            Some(crosshair) => crosshair.labels_as_of(dataset, &columns, &self.locale),
-            None => last_row(dataset).labels(dataset, &columns, &self.locale),
+        let values = match crosshair {
+            Some(crosshair) => crosshair.values_as_of(dataset, &columns),
+            None => last_row(dataset).values(dataset, &columns),
         };
-        labels.into_iter().next().unwrap_or_default()
+        let format = dataset
+            .column(column)
+            .map_or_else(NumberFormat::default, |found| NumberFormat::of(&found.meta));
+        let format = NumberFormat {
+            min_decimals,
+            ..format
+        };
+        self.locale
+            .number(values.first().copied().flatten(), &format)
     }
 
     fn pointer_event(
@@ -2018,6 +2086,11 @@ fn last_row(dataset: &Dataset) -> Crosshair {
         row,
         row_time,
     }
+}
+
+/// About how many value-axis ticks fit a pane across vertical pixel span `span`.
+fn value_tick_target(span: Span) -> usize {
+    ticks_for(span.max() - span.min(), VALUE_TICK_SPACING)
 }
 
 /// About how many ticks fit `pixels` with ticks `spacing` apart, at least 2.

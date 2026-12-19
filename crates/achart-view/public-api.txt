@@ -514,6 +514,7 @@ impl achart_view::YScale
 pub const fn achart_view::YScale::domain(&self) -> achart_view::Span
 pub fn achart_view::YScale::pixel_of(&self, f64) -> f64
 pub const fn achart_view::YScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::YScale::tick_decimals(&self, usize, &achart_view::NumberFormat) -> u8
 pub fn achart_view::YScale::ticks(&self, usize, &achart_view::Locale, &achart_view::NumberFormat) -> alloc::vec::Vec<achart_view::Tick<f64>>
 pub fn achart_view::YScale::value_at(&self, f64) -> f64
 impl core::clone::Clone for achart_view::YScale
@@ -914,6 +915,7 @@ pub const fn achart_view::LinearScale::domain(&self) -> achart_view::Span
 pub fn achart_view::LinearScale::new(achart_view::Span, achart_view::Span) -> core::result::Result<Self, achart_view::ScaleError>
 pub fn achart_view::LinearScale::pixel_of(&self, f64) -> f64
 pub const fn achart_view::LinearScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::LinearScale::tick_decimals(&self, usize, &achart_view::NumberFormat) -> u8
 pub fn achart_view::LinearScale::ticks(&self, usize, &achart_view::Locale, &achart_view::NumberFormat) -> alloc::vec::Vec<achart_view::Tick<f64>>
 pub fn achart_view::LinearScale::value_at(&self, f64) -> f64
 impl core::clone::Clone for achart_view::LinearScale
@@ -1003,6 +1005,7 @@ pub const fn achart_view::LogScale::domain(&self) -> achart_view::Span
 pub fn achart_view::LogScale::new(achart_view::Span, achart_view::Span) -> core::result::Result<Self, achart_view::ScaleError>
 pub fn achart_view::LogScale::pixel_of(&self, f64) -> f64
 pub const fn achart_view::LogScale::pixels(&self) -> achart_view::Span
+pub fn achart_view::LogScale::tick_decimals(&self, usize, &achart_view::NumberFormat) -> u8
 pub fn achart_view::LogScale::ticks(&self, usize, &achart_view::Locale, &achart_view::NumberFormat) -> alloc::vec::Vec<achart_view::Tick<f64>>
 pub fn achart_view::LogScale::value_at(&self, f64) -> f64
 impl core::clone::Clone for achart_view::LogScale
@@ -1025,6 +1028,7 @@ impl core::marker::UnsafeUnpin for achart_view::LogScale
 impl core::panic::unwind_safe::RefUnwindSafe for achart_view::LogScale
 impl core::panic::unwind_safe::UnwindSafe for achart_view::LogScale
 pub struct achart_view::NumberFormat
+pub achart_view::NumberFormat::min_decimals: u8
 pub achart_view::NumberFormat::notation: achart_view::Notation
 pub achart_view::NumberFormat::precision: achart_core::meta::Precision
 pub achart_view::NumberFormat::unit: achart_core::meta::Unit

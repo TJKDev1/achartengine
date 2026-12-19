@@ -25,13 +25,14 @@ impl ColumnMeta {
     /// The metadata for values worked out from this column's values and in the same unit, such
     /// as a moving average of a price.
     ///
-    /// The unit, the decimals and the licence stay. A step becomes [`Precision::Auto`],
-    /// because an average of prices on a tick size falls between ticks.
+    /// The unit, the decimals and the licence stay. A step becomes [`Precision::Decimals`]
+    /// with the step's decimals, so an average of prices on a tick size of 0.25 shows two
+    /// decimals like the prices, though it falls between ticks.
     #[must_use]
     pub fn derived(&self) -> Self {
-        let precision = match self.precision {
-            Precision::Auto | Precision::Step(_) => Precision::Auto,
-            Precision::Decimals(decimals) => Precision::Decimals(decimals),
+        let precision = match self.precision.fixed_decimals() {
+            None => Precision::Auto,
+            Some(decimals) => Precision::Decimals(decimals),
         };
         Self {
             precision,
@@ -55,6 +56,43 @@ pub enum Precision {
     /// [`Dataset::new`](crate::Dataset::new) refuses a step that isn't finite and above 0, and
     /// on an `i64` column one that isn't a whole number.
     Step(f64),
+}
+
+/// The most decimals a [`Precision::Step`] gives.
+const MAX_STEP_DECIMALS: u8 = 9;
+
+impl Precision {
+    /// The decimals every value shows: `None` for [`Auto`](Self::Auto), whose values show as
+    /// many as each needs, and for a step the fewest, up to 9, that write it.
+    ///
+    /// A step that comes from arithmetic is a hair off its decimal: 0.1 × 3 is
+    /// 0.30000000000000004, whose shortest form has 17 decimals. So `step × 10^d` counts as a
+    /// whole number when it is within a few rounding errors of one, and that step has one
+    /// decimal.
+    #[must_use]
+    pub fn fixed_decimals(self) -> Option<u8> {
+        match self {
+            Self::Auto => None,
+            Self::Decimals(decimals) => Some(decimals),
+            Self::Step(step) => Some(step_decimals(step)),
+        }
+    }
+}
+
+/// The fewest decimals, up to [`MAX_STEP_DECIMALS`], that write `step`, as described on
+/// [`Precision::fixed_decimals`].
+fn step_decimals(step: f64) -> u8 {
+    // `Dataset::new` refuses a negative step, but one built by hand still has decimals.
+    let mut scaled = step.abs();
+    for decimals in 0..MAX_STEP_DECIMALS {
+        // The distance to the nearest whole number, without `round`, which `core` lacks.
+        let fraction = scaled % 1.0;
+        if fraction.min(1.0 - fraction) <= scaled * 16.0 * f64::EPSILON {
+            return decimals;
+        }
+        scaled *= 10.0;
+    }
+    MAX_STEP_DECIMALS
 }
 
 /// What a column's values measure.
@@ -137,7 +175,26 @@ mod tests {
     };
 
     #[test]
-    fn derived_values_keep_all_but_a_step() {
+    fn fixed_decimals_come_from_the_precision() {
+        let cases = [
+            (Precision::Auto, None),
+            (Precision::Decimals(3), Some(3)),
+            (Precision::Step(5.0), Some(0)),
+            (Precision::Step(0.25), Some(2)),
+            (Precision::Step(0.1 * 3.0), Some(1)),
+            // 0.29 × 100 is a hair below 29.
+            (Precision::Step(0.29), Some(2)),
+            (Precision::Step(-0.25), Some(2)),
+            (Precision::Step(0.000_001), Some(6)),
+            (Precision::Step(1e-12), Some(9)),
+        ];
+        for (precision, expected) in cases {
+            assert_eq!(precision.fixed_decimals(), expected, "{precision:?}");
+        }
+    }
+
+    #[test]
+    fn derived_values_keep_a_step_as_its_decimals() {
         let usd = Unit::Label(String::from("USD"));
         let cases = [
             (Precision::Auto, Precision::Auto, NO_EXPORT),
@@ -146,7 +203,12 @@ mod tests {
                 Precision::Decimals(2),
                 NO_REDISTRIBUTION,
             ),
-            (Precision::Step(0.25), Precision::Auto, NO_EXPORT),
+            (Precision::Step(0.25), Precision::Decimals(2), NO_EXPORT),
+            (
+                Precision::Step(5.0),
+                Precision::Decimals(0),
+                NO_REDISTRIBUTION,
+            ),
         ];
         for (precision, expected, licence) in cases {
             let meta = ColumnMeta {

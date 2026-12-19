@@ -179,16 +179,29 @@ fn a_step_gives_its_decimals() {
 }
 
 #[test]
-fn auto_shows_up_to_nine_decimals() {
+fn auto_shows_seven_significant_digits_and_up_to_nine_decimals() {
     let (us, de) = (&Locale::default(), &german());
     check(&[
+        // A computed float, as in a sample source (achart-app#70).
+        (us, 119.591_203_469, Precision::Auto, "119.5912"),
         (us, 0.1 + 0.2, Precision::Auto, "0.3"),
-        (us, 1.0 / 3.0, Precision::Auto, "0.333333333"),
-        (us, 2.0 / 3.0, Precision::Auto, "0.666666667"),
-        (us, -1.0 / 3.0, Precision::Auto, "-0.333333333"),
+        (us, 1.0 / 3.0, Precision::Auto, "0.3333333"),
+        (us, 2.0 / 3.0, Precision::Auto, "0.6666667"),
+        (us, -1.0 / 3.0, Precision::Auto, "-0.3333333"),
+        (us, 43_251.37, Precision::Auto, "43,251.37"),
+        (us, 1.086_25, Precision::Auto, "1.08625"),
+        (us, 123_456.789, Precision::Auto, "123,456.8"),
+        // The whole part keeps every digit.
+        (us, 12_345_678.9, Precision::Auto, "12,345,679"),
+        // Rounding up carries into a new digit, and the zeros after it go.
+        (us, 9.999_999_96, Precision::Auto, "10"),
+        // Nine decimals cut small values before seven digits.
+        (us, 0.000_123_456_789, Precision::Auto, "0.000123457"),
+        (us, 0.012_345_678_9, Precision::Auto, "0.01234568"),
         (us, 0.000_000_001, Precision::Auto, "0.000000001"),
         (us, 0.000_000_000_4, Precision::Auto, "4e-10"),
         (de, 1.5e-12, Precision::Auto, "1,5e-12"),
+        (us, 0.0, Precision::Auto, "0"),
         (
             us,
             999_999_999_999_999.0,
@@ -198,6 +211,41 @@ fn auto_shows_up_to_nine_decimals() {
         (us, 1.5e15, Precision::Auto, "1.5e15"),
         (us, 1e15, Precision::Decimals(2), "1e15"),
     ]);
+}
+
+#[test]
+fn min_decimals_raise_every_precision() {
+    let us = &Locale::default();
+    let cases = [
+        (Precision::Auto, 2, 1.5, "1.50"),
+        (Precision::Auto, 2, 1.25, "1.25"),
+        (Precision::Auto, 2, 100.0, "100.00"),
+        (Precision::Auto, 2, 0.0, "0.00"),
+        (Precision::Auto, 2, 119.591_203_469, "119.5912"),
+        (Precision::Auto, 1, 12_345_678.94, "12,345,678.9"),
+        (Precision::Auto, 2, -1e-12, "-1e-12"),
+        (Precision::Decimals(1), 3, 1.234_56, "1.235"),
+        (Precision::Decimals(3), 1, 1.234_56, "1.235"),
+        (Precision::Step(0.25), 3, 101.5, "101.500"),
+    ];
+    for (precision, min_decimals, value, expected) in cases {
+        let format = NumberFormat {
+            precision,
+            min_decimals,
+            ..NumberFormat::default()
+        };
+        assert_eq!(
+            us.number(Some(value), &format),
+            expected,
+            "{value} with {precision:?} and at least {min_decimals}"
+        );
+    }
+    let compact = NumberFormat {
+        min_decimals: 2,
+        ..compact(Precision::Auto)
+    };
+    assert_eq!(us.number(Some(5.0), &compact), "5.00", "small compact");
+    assert_eq!(us.number(Some(1.5e6), &compact), "1.5M", "large compact");
 }
 
 #[test]
@@ -297,6 +345,7 @@ fn units_follow_the_number() {
         precision: Precision::Decimals(2),
         unit: Unit::Label(String::from("USD")),
         notation: Notation::Standard,
+        min_decimals: 0,
     };
     let btc = NumberFormat {
         unit: Unit::Label(String::from("BTC")),
@@ -353,6 +402,7 @@ fn a_columns_format_takes_its_precision_and_unit() {
             precision: Precision::Step(0.25),
             unit: Unit::Label(String::from("USD")),
             notation: Notation::Standard,
+            min_decimals: 0,
         },
     );
 }

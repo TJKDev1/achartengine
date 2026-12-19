@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::decimal::round_ticks;
+use super::decimal::{round_tick_decimals, round_ticks};
 use super::{ScaleError, Span, Tick, check_domain};
 use crate::format::{Locale, NumberFormat};
 
@@ -62,6 +62,17 @@ impl LinearScale {
     #[must_use]
     pub fn ticks(&self, target: usize, locale: &Locale, format: &NumberFormat) -> Vec<Tick<f64>> {
         round_ticks(self.domain.min(), self.domain.max(), target, locale, format)
+    }
+
+    /// The decimals of the labels [`ticks`](Self::ticks) gives for the same `target` and
+    /// `format`: 2 for an axis in steps of 0.25. A value read out next to the axis should show
+    /// at least as many, with [`NumberFormat::min_decimals`].
+    ///
+    /// It is 0 when there are no ticks, and for labels in compact notation or written as
+    /// `1e-12`, whose decimals aren't the value's.
+    #[must_use]
+    pub fn tick_decimals(&self, target: usize, format: &NumberFormat) -> u8 {
+        round_tick_decimals(self.domain.min(), self.domain.max(), target, format)
     }
 }
 
@@ -150,6 +161,55 @@ mod tests {
                 .map(|tick| tick.label)
                 .collect();
             assert_eq!(labels.join(" "), expected, "{start}..{end}");
+        }
+    }
+
+    #[test]
+    fn tick_decimals_are_the_labels_decimals() {
+        let standard = NumberFormat::default();
+        let compact = NumberFormat {
+            notation: Notation::Compact,
+            ..NumberFormat::default()
+        };
+        let two = NumberFormat {
+            precision: achart_core::Precision::Decimals(2),
+            ..NumberFormat::default()
+        };
+        // (domain, target, format, decimals, labels)
+        let cases = [
+            ((0.0, 10.0), 5, &standard, 0, "0 2 4 6 8 10"),
+            (
+                (100.0, 101.0),
+                5,
+                &standard,
+                1,
+                "100.0 100.2 100.4 100.6 100.8 101.0",
+            ),
+            ((0.0, 0.1), 5, &standard, 2, "0.00 0.02 0.04 0.06 0.08 0.10"),
+            ((0.0, 1.0), 2, &two, 2, "0.00 0.50 1.00"),
+            (
+                (0.0, 2_500_000.0),
+                5,
+                &compact,
+                0,
+                "0.0M 0.5M 1.0M 1.5M 2.0M 2.5M",
+            ),
+            ((0.0, 4e-12), 2, &standard, 0, "0 2e-12 4e-12"),
+            ((0.0, 1.0), 0, &standard, 0, ""),
+        ];
+        for ((start, end), target, format, decimals, labels) in cases {
+            let scale = LinearScale::new(Span::new(start, end), Span::new(0.0, 100.0)).unwrap();
+            let written: Vec<String> = scale
+                .ticks(target, &Locale::default(), format)
+                .into_iter()
+                .map(|tick| tick.label)
+                .collect();
+            assert_eq!(written.join(" "), labels, "{start}..{end} labels");
+            assert_eq!(
+                scale.tick_decimals(target, format),
+                decimals,
+                "{start}..{end} decimals"
+            );
         }
     }
 

@@ -1007,7 +1007,39 @@ fn one_row_gets_a_nanosecond_of_room() {
         "the row's time and a nanosecond after"
     );
     let commands = chart.draw(&mut graph, SIZE).unwrap();
-    assert_eq!(legend(&commands), ["close 1"], "the row's value");
+    // The axis around the one value is in hundredths, so the legend shows them too.
+    assert_eq!(legend(&commands), ["close 1.00"], "the row's value");
+}
+
+#[test]
+fn the_legend_and_readout_show_at_least_the_axis_decimals() {
+    let (mut graph, mut chart, _) = shown(1, &["close"]);
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(labels(&commands).first(), Some(&"1.00"), "the axis");
+    assert_eq!(legend(&commands), ["close 1.00"], "the legend");
+    assert_eq!(
+        chart.readout(&graph, SIZE).as_deref(),
+        Some("1.00"),
+        "the readout"
+    );
+
+    // Without the axis there are no decimals to match.
+    let axis = chart.chart.panes.panes()[0].axes[0];
+    chart
+        .chart
+        .panes
+        .set_axis(YAxis {
+            side: AxisSide::Hidden,
+            ..axis
+        })
+        .unwrap();
+    let commands = chart.draw(&mut graph, SIZE).unwrap();
+    assert_eq!(legend(&commands), ["close 1"], "the legend, axis hidden");
+    assert_eq!(
+        chart.readout(&graph, SIZE).as_deref(),
+        Some("1"),
+        "the readout, axis hidden"
+    );
 }
 
 #[test]
