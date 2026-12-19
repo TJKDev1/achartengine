@@ -158,14 +158,13 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
         }
         Widget::Button(button) => {
             let mut node = new(Role::Button, &button.label);
-            // A toggle that is on reads as pressed, as a checked button.
-            node.states.checked = button.kind == ButtonKind::On;
+            node.states.checked = pressed(button.kind);
             node
         }
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
         Widget::Checkbox(checkbox) => {
             let mut node = new(Role::Checkbox, &checkbox.label);
-            node.states.checked = checkbox.checked;
+            node.states.checked = Some(checkbox.checked);
             node
         }
         Widget::TextField(field) => {
@@ -204,6 +203,19 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     };
     node.states.disabled = takes_input(laid.widget) && !can_interact(laid.widget);
     Some(node)
+}
+
+/// A button's checked state: `Some(true)` for a toggle that is pressed, `Some(false)` for one
+/// that isn't, and `None` for a button that isn't a toggle.
+const fn pressed(kind: ButtonKind) -> Option<bool> {
+    match kind {
+        ButtonKind::On => Some(true),
+        ButtonKind::Off => Some(false),
+        ButtonKind::Primary
+        | ButtonKind::Secondary
+        | ButtonKind::Quiet
+        | ButtonKind::Destructive => None,
+    }
 }
 
 /// Whether `widget` can receive user interaction: keyboard focus or table column resizing.
@@ -266,11 +278,13 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
         {
             let parts = list.rows.parts(i);
             row_node.value = row_value(&parts, list.selected == Some(i));
-            // An on-dot or a switch that is on: the row is checked.
-            row_node.states.checked = parts
-                .end
-                .iter()
-                .any(|part| matches!(part, RowEnd::Dot | RowEnd::Switch(true)));
+            // A row ending in a dot or a switch is a toggle, on or off as the first of them is.
+            row_node.states.checked = parts.end.iter().find_map(|part| match part {
+                RowEnd::Dot(on) | RowEnd::Switch(on) => Some(*on),
+                RowEnd::Text(_) | RowEnd::Selected(_) | RowEnd::Keys(_) | RowEnd::Change { .. } => {
+                    None
+                }
+            });
         }
         row_node.states.selected = list.selected == Some(i);
         row_node.states.disabled = list.on_select.is_none();
@@ -304,7 +318,7 @@ fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
             }
             // Read out too, since not every screen reader says a row is checked.
             RowEnd::Switch(on) => said.push(String::from(if *on { "on" } else { "off" })),
-            RowEnd::Dot => {}
+            RowEnd::Dot(_) => {}
         }
     }
     said.join(", ")

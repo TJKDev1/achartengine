@@ -506,8 +506,10 @@ impl Painter<'_, '_> {
                 self.label(&button.label, rect, after, (text, WeightToken::Text));
             }
             ButtonIcon::Only(icon) => {
-                // A toolbar's quiet icons stay muted until the pointer is over one.
-                let color = if button.kind == ButtonKind::Quiet && enabled && !hovered {
+                // A toolbar's quiet icons, and toggles that are off, stay muted until the pointer
+                // is over one.
+                let quiet = matches!(button.kind, ButtonKind::Quiet | ButtonKind::Off);
+                let color = if quiet && enabled && !hovered {
                     ColorToken::TextMuted
                 } else {
                     text
@@ -528,7 +530,9 @@ impl Painter<'_, '_> {
         let text = match (kind, enabled) {
             (_, false) => ColorToken::TextFaint,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
-            (ButtonKind::Secondary | ButtonKind::Quiet, true) => self.look.roles.text,
+            (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Off, true) => {
+                self.look.roles.text
+            }
             (ButtonKind::Destructive, true) => ColorToken::DownText,
             (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
@@ -567,7 +571,9 @@ impl Painter<'_, '_> {
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
             }
             (ButtonKind::On, true) => self.selected_chrome(rect),
-            (ButtonKind::Quiet, enabled) => self.hover_fill(hovered && enabled, rect),
+            (ButtonKind::Quiet | ButtonKind::Off, enabled) => {
+                self.hover_fill(hovered && enabled, rect);
+            }
         }
         text
     }
@@ -1278,9 +1284,13 @@ impl Painter<'_, '_> {
         let chevron_color = match (*kind, enabled) {
             (_, false) => ColorToken::TextFaint,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
-            (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Destructive, true) => {
-                ColorToken::TextMuted
-            }
+            (
+                ButtonKind::Secondary
+                | ButtonKind::Quiet
+                | ButtonKind::Destructive
+                | ButtonKind::Off,
+                true,
+            ) => ColorToken::TextMuted,
             (ButtonKind::On, true) => ColorToken::SelectedOptionText,
         };
         self.push(Command::Polyline {

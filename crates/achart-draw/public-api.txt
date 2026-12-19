@@ -480,7 +480,7 @@ impl core::marker::UnsafeUnpin for achart_draw::semantic::Node
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::semantic::Node
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::semantic::Node
 #[non_exhaustive] pub struct achart_draw::semantic::States
-pub achart_draw::semantic::States::checked: bool
+pub achart_draw::semantic::States::checked: core::option::Option<bool>
 pub achart_draw::semantic::States::disabled: bool
 pub achart_draw::semantic::States::expanded: bool
 pub achart_draw::semantic::States::focused: bool

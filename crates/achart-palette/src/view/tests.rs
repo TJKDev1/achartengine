@@ -1137,7 +1137,9 @@ fn multi_group_lists_headings_selection_and_secondary_click() {
     let toggle = find_label(sem, "Grid Toggle").expect("the toggle's row");
     let add = find_label(sem, "Grid Ind").expect("the add row");
     assert!(
-        toggle.states.checked && toggle.value == "G" && add.value == "Configure inputs",
+        toggle.states.checked == Some(true)
+            && toggle.value == "G"
+            && add.value == "Configure inputs",
         "an on toggle is checked with its key, and a hint is the row's value"
     );
     let counts = (count_label(sem, "Commands"), count_label(sem, "Add"));
@@ -3438,9 +3440,12 @@ fn plugin_toggle(on: Option<bool>) -> PluginCommand {
 }
 
 /// Opens `palette` on "show", or refreshes it if it's open, with the plugin's toggle `on` and
-/// the app's toggle off. Returns the plugin row's state and whether the plugin's and the app's
-/// rows are checked.
-fn toggle_marks(palette: &mut Palette, on: Option<bool>) -> (Option<bool>, bool, bool) {
+/// the app's toggle off. Returns the plugin row's state and how a screen reader hears the
+/// plugin's and the app's rows: checked, unchecked, or not a toggle.
+fn toggle_marks(
+    palette: &mut Palette,
+    on: Option<bool>,
+) -> (Option<bool>, Option<bool>, Option<bool>) {
     let app_cmds = vec![AppCommand {
         toggled_on: Some(false),
         ..app_cmd("crosshair", "Show crosshair")
@@ -3478,8 +3483,8 @@ fn toggle_marks(palette: &mut Palette, on: Option<bool>) -> (Option<bool>, bool,
     let sem = frame.semantic.as_ref().expect("semantic tree present");
     (
         plugin_row,
-        find_label(sem, "Show marks").is_some_and(|node| node.states.checked),
-        find_label(sem, "Show crosshair").is_some_and(|node| node.states.checked),
+        find_label(sem, "Show marks").and_then(|node| node.states.checked),
+        find_label(sem, "Show crosshair").and_then(|node| node.states.checked),
     )
 }
 
@@ -3488,22 +3493,22 @@ fn an_open_palette_marks_a_plugins_toggle_and_follows_its_state() {
     let mut palette = Palette::new();
     assert_eq!(
         toggle_marks(&mut palette, Some(true)),
-        (Some(true), true, false),
-        "on: marked, the app's off toggle not"
+        (Some(true), Some(true), Some(false)),
+        "on: marked, and the app's toggle reads as off"
     );
     assert_eq!(
         toggle_marks(&mut palette, Some(false)),
-        (Some(false), false, false),
-        "turned off while open: the mark goes"
+        (Some(false), Some(false), Some(false)),
+        "turned off while open: the mark goes, and the row reads as off"
     );
     assert_eq!(
         toggle_marks(&mut palette, None),
-        (None, false, false),
-        "unknown after the plugin failed: no mark"
+        (None, None, Some(false)),
+        "unknown after the plugin failed: no mark, and no toggle to hear"
     );
     assert_eq!(
         toggle_marks(&mut palette, Some(true)),
-        (Some(true), true, false),
+        (Some(true), Some(true), Some(false)),
         "reported on again"
     );
 }

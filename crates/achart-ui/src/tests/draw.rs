@@ -135,7 +135,10 @@ fn each_widget_describes_itself_in_the_semantic_tree_by_its_key() {
     assert_eq!(node(SOURCE), Some((Role::Button, "Source", "close")));
     assert_eq!(node(APPLY), Some((Role::Button, "Apply", "")));
     let states = |key| find(&tree, key).map(|node| node.states);
-    assert!(states(BANDS).is_some_and(|states| states.checked), "ticked");
+    assert!(
+        states(BANDS).is_some_and(|states| states.checked == Some(true)),
+        "ticked"
+    );
     let source = states(SOURCE).unwrap_or_default();
     assert!(source.focused && source.expanded, "focused and open");
     let options = find(&tree, TIMEFRAME)
@@ -259,7 +262,7 @@ fn a_list_of_plain_rows_draws_and_describes_only_their_text() {
         "8 in from the left; a row is 20 tall, its line 12 with a baseline 9 down, 4 below its top"
     );
     let tree = panel.tree();
-    let rows: Vec<(String, String, bool)> = tree
+    let rows: Vec<(String, String, Option<bool>)> = tree
         .children
         .iter()
         .flat_map(|list| &list.children)
@@ -269,8 +272,8 @@ fn a_list_of_plain_rows_draws_and_describes_only_their_text() {
     assert_eq!(
         rows,
         [
-            ("Sym0".into(), String::new(), false),
-            ("Sym1".into(), String::new(), false),
+            ("Sym0".into(), String::new(), None),
+            ("Sym1".into(), String::new(), None),
         ]
     );
 }

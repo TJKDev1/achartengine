@@ -85,7 +85,8 @@ pub enum Role {
     ScrollArea,
 }
 
-/// The states a [`Node`] can be in. Each is off by default.
+/// The states a [`Node`] can be in. Each is off by default, and [`checked`](Self::checked) is
+/// `None`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[expect(
@@ -97,8 +98,11 @@ pub struct States {
     pub focused: bool,
     /// It is selected, such as a row in a list or a chosen option.
     pub selected: bool,
-    /// It is ticked or on, for a checkbox, a toggle button or a row with an on-dot or switch.
-    pub checked: bool,
+    /// Whether it is ticked or on: `Some` for a checkbox, a toggle button, or a row that ends in
+    /// a toggle's dot or a switch, and `None` for anything else. A screen reader hears
+    /// `Some(false)` as a toggle the user can turn on, and `None` as a plain control, as ARIA
+    /// does with `aria-checked` or `aria-pressed` set to false or left out.
+    pub checked: Option<bool>,
     /// It is open, such as a dropdown showing its choices.
     pub expanded: bool,
     /// It can't be used now.
@@ -143,11 +147,11 @@ mod tests {
         let set = [
             states.focused,
             states.selected,
-            states.checked,
             states.expanded,
             states.disabled,
         ];
-        assert_eq!(set, [false; 5], "no states");
+        assert_eq!(set, [false; 4], "no states");
+        assert_eq!(states.checked, None, "nothing to tick");
         assert_eq!(states.sort, Sort::None, "unsorted");
         assert_eq!(states, States::default());
     }

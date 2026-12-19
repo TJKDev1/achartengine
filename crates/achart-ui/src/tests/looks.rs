@@ -307,7 +307,7 @@ fn a_button_that_is_on_looks_like_a_selected_option() {
 }
 
 #[test]
-fn a_screen_reader_hears_only_a_button_that_is_on_as_checked() {
+fn a_screen_reader_hears_a_toggle_on_or_off_and_a_plain_button_as_neither() {
     let mut panel = crate::testing::Panel::new(
         (),
         |()| {
@@ -315,6 +315,7 @@ fn a_screen_reader_hears_only_a_button_that_is_on_as_checked() {
                 button(1, ButtonKind::On, true),
                 button(2, ButtonKind::Quiet, true),
                 button(3, ButtonKind::Secondary, true),
+                button(4, ButtonKind::Off, true),
             ])
         },
         |(), _| {},
@@ -329,7 +330,10 @@ fn a_screen_reader_hears_only_a_button_that_is_on_as_checked() {
         stack.extend(node.children.iter());
     }
     checked.sort_unstable();
-    assert_eq!(checked, [(1, true), (2, false), (3, false)]);
+    assert_eq!(
+        checked,
+        [(1, Some(true)), (2, None), (3, None), (4, Some(false))]
+    );
 }
 
 #[test]
@@ -728,4 +732,36 @@ fn a_scroll_area_clips_its_content_and_draws_a_thumb_for_where_it_is() {
         "#,
     );
     assert_eq!(looks(scroll, &[wheel(5.0, 5.0, -0.5)]), expected);
+}
+
+#[test]
+fn a_toggle_that_is_off_looks_like_a_quiet_button_hovered_or_not() {
+    /// A text button and an icon-only one of `kind`, each enabled, then a disabled text one.
+    fn set(kind: ButtonKind) -> Widget<'static, Message> {
+        let icon_only = Widget::Button(Button {
+            key: Key(3),
+            label: "Pin".into(),
+            icon: crate::ButtonIcon::Only(crate::Icon::PIN),
+            kind,
+            on_press: Some(Message::Pressed(3)),
+        });
+        Widget::column(vec![
+            button(1, kind, true),
+            icon_only,
+            button(2, kind, false),
+        ])
+    }
+    let hover_text = [moved(4.0, 4.0)];
+    let hover_icon = [moved(4.0, 32.0)];
+    for (events, case) in [
+        (&[][..], "not hovered"),
+        (&hover_text[..], "the text button hovered"),
+        (&hover_icon[..], "the icon hovered"),
+    ] {
+        assert_eq!(
+            looks(|| set(ButtonKind::Off), events),
+            looks(|| set(ButtonKind::Quiet), events),
+            "{case}"
+        );
+    }
 }

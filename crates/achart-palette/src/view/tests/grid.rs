@@ -139,7 +139,10 @@ fn an_app_toggle_that_is_on_shows_its_dot_and_an_add_row_its_chevron() {
         .expect("the toggle's row");
     assert_eq!(
         toggle.end,
-        [RowEnd::Dot, RowEnd::Keys(vec!["⌥".into(), "C".into()])],
+        [
+            RowEnd::Dot(true),
+            RowEnd::Keys(vec!["⌥".into(), "C".into()])
+        ],
         "on, then its keys; an app command names no owner"
     );
     let add = all
