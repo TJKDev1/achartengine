@@ -57,6 +57,17 @@ pub(crate) fn no_settings() -> Vec<u8> {
     Settings::new().encode().unwrap()
 }
 
+/// The settings of the form test panel (`achart-test-plugin-form`) with its swatch in the
+/// accent, as its schema's default.
+pub(crate) fn form_settings() -> Vec<u8> {
+    form_swatch("{color.accent}")
+}
+
+/// The settings of the form test panel with its swatch in `swatch`.
+pub(crate) fn form_swatch(swatch: &str) -> Vec<u8> {
+    Settings::new().with("swatch", swatch).encode().unwrap()
+}
+
 fn defaults(schema: &SettingsSchema) -> Vec<u8> {
     schema.defaults().encode().unwrap()
 }

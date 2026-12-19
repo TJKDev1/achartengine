@@ -388,6 +388,7 @@ impl<'a> core::marker::UnsafeUnpin for achart_draw::inspect::Probe<'a>
 impl<'a> !core::panic::unwind_safe::RefUnwindSafe for achart_draw::inspect::Probe<'a>
 impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_draw::inspect::Probe<'a>
 pub fn achart_draw::inspect::tokens(&achart_draw::Command) -> alloc::vec::Vec<achart_draw::theme::Token>
+pub fn achart_draw::inspect::tokens_on(&achart_draw::Command, u8) -> alloc::vec::Vec<achart_draw::theme::Token>
 pub fn achart_draw::inspect::topmost<'a>(&'a [achart_draw::Command], achart_draw::Point, &achart_draw::inspect::Probe<'_>) -> core::option::Option<achart_draw::inspect::Found<'a>>
 pub mod achart_draw::semantic
 pub enum achart_draw::semantic::Role

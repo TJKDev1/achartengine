@@ -4,7 +4,9 @@
 //! The form has a text field, a number field, a checkbox, a segmented control, a dropdown and
 //! a button, so a test that sends it the same requests natively and on wasmtime goes through
 //! layout, focus, the keyboard, the input method's events and the popover. The button wakes the
-//! node, whose next update writes the period on its one output.
+//! node, whose next update writes the period on its one output. In its bottom right corner a
+//! swatch shows the colour of the setting `swatch`, so a host's tests can trace a panel's pixel
+//! to the setting that painted it (ADR 0093).
 
 use std::borrow::Cow;
 
@@ -13,8 +15,10 @@ use achart_sdk::core::{
     Schema,
 };
 use achart_sdk::draw::text::Measure;
-use achart_sdk::draw::theme::Lengths;
+use achart_sdk::draw::theme::{ColorToken, Lengths};
+use achart_sdk::draw::{Command, Paint, Rect};
 use achart_sdk::panel::{self, Cursor, Handled, Popover, TextArea, View, Viewed};
+use achart_sdk::settings_schema::{Field, Group, SettingsSchema};
 use achart_sdk::{Panel, Settings};
 use achart_ui::{Area, Gap, Grid, Handler, Key, NumberField, Response, Ui, Widget};
 
@@ -43,6 +47,8 @@ enum Message {
 #[derive(Debug)]
 struct Form {
     values: Values,
+    /// The colour of the swatch.
+    swatch: Paint,
     ui: Ui,
     applied: bool,
     written: Option<f64>,
@@ -202,8 +208,13 @@ impl Panel for Form {
             focused: view.focused,
         };
         let frame = self.ui.view(&tree(&self.values), area, lengths, measure);
+        let mut commands = frame.commands;
+        commands.push(Command::FillRects {
+            color: self.swatch,
+            rects: vec![swatch(view)],
+        });
         Ok(Viewed {
-            commands: frame.commands,
+            commands,
             title: "Form".into(),
             text_area: frame.text_area.map(|area| TextArea {
                 field: area.field,
@@ -232,13 +243,36 @@ impl Panel for Form {
     }
 }
 
-/// Builds the form with a period of 14 and the rest empty. It takes no settings.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "panel_plugin! takes a function that may refuse its settings"
-)]
-fn form(_settings: &Settings) -> Result<Form, String> {
+/// The side of the swatch, in pixels.
+const SWATCH: f32 = 12.0;
+
+/// Where the swatch is in a panel of `view`'s size: a square in the bottom right corner.
+fn swatch(view: &View) -> Rect {
+    Rect {
+        x: view.width - SWATCH,
+        y: view.height - SWATCH,
+        width: SWATCH,
+        height: SWATCH,
+    }
+}
+
+/// The form's one setting: the swatch's colour. A panel's schema has no style groups, so it is
+/// an input.
+const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
+    "Swatch",
+    &[Field::colour("swatch", "Swatch", "{color.accent}")],
+)]);
+
+/// Builds the form with a period of 14 and the rest empty, and the swatch in the colour of the
+/// setting `swatch`, or the accent without one. A `swatch` that isn't a colour refuses the
+/// settings.
+fn form(settings: &Settings) -> Result<Form, String> {
+    let swatch = match settings.get("swatch") {
+        None => ColorToken::Accent.into(),
+        Some(_) => Paint::from_setting(settings.str("swatch")?).ok_or("swatch isn't a colour")?,
+    };
     Ok(Form {
+        swatch,
         values: Values {
             name: String::new(),
             period: 14.0,
@@ -252,7 +286,7 @@ fn form(_settings: &Settings) -> Result<Form, String> {
     })
 }
 
-achart_sdk::panel_plugin!(form, id = "test.form");
+achart_sdk::panel_plugin!(form, id = "test.form", settings = SETTINGS);
 
 #[cfg(test)]
 mod tests;

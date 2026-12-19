@@ -69,7 +69,7 @@ pub struct Routed {
 }
 
 /// The step a popover is drawn on, above every panel (ADR 0063).
-const POPOVER_STEP: u8 = 2;
+pub(super) const POPOVER_STEP: u8 = 2;
 
 /// A window's panels as it shows them, and who has its pointer and keys.
 #[derive(Clone, Debug, Default)]
@@ -189,8 +189,13 @@ impl Captor {
 impl PanelState {
     /// Whether the panel `node` has the keyboard: it has the window's, and the window has the
     /// system's.
-    fn has_keyboard(&self, node: NodeId) -> bool {
+    pub(super) fn has_keyboard(&self, node: NodeId) -> bool {
         self.focus == Some(node) && !self.inactive
+    }
+
+    /// Whether the window last drew the panel `node` with the mark of a View that failed.
+    pub(super) fn drew_error_mark(&self, node: NodeId) -> bool {
+        self.drawn.get(&node).is_some_and(|drawn| drawn.key.error)
     }
 
     /// Whether the shell `running`, as [`Host::running_shell`] gives it, has the window's
@@ -1161,17 +1166,7 @@ fn drawn(key: DrawKey, viewed: &Viewed, theme: &Theme) -> Drawn {
     let popover = viewed.popover.as_ref().map(|popover| {
         let mut list = popover.commands.clone();
         theme.resolve_tokens(&mut list, POPOVER_STEP);
-        Command::Clip {
-            offset: Point::new(area.x, area.y),
-            // The whole window, in the panel's pixels.
-            rect: Rect {
-                x: -area.x,
-                y: -area.y,
-                width: pixels(key.size.0),
-                height: pixels(key.size.1),
-            },
-            commands: list,
-        }
+        over_window(area, key.size, list)
     });
     Drawn {
         key,
@@ -1292,7 +1287,11 @@ pub(super) fn panel_list(
 /// `theme`'s colours on its step of the ladder of surfaces.
 pub(super) fn on_step(placed: PlacedPanel, mut list: Vec<Command>, theme: &Theme) -> Command {
     theme.resolve_tokens(&mut list, placed.step);
-    let area = placed.area;
+    in_area(placed.area, list)
+}
+
+/// `list`, in the pixels of a panel at `area`, drawn there and clipped to it.
+pub(super) fn in_area(area: Rect, list: Vec<Command>) -> Command {
     Command::Clip {
         offset: Point::new(area.x, area.y),
         rect: Rect {
@@ -1300,6 +1299,22 @@ pub(super) fn on_step(placed: PlacedPanel, mut list: Vec<Command>, theme: &Theme
             y: 0.0,
             width: area.width,
             height: area.height,
+        },
+        commands: list,
+    }
+}
+
+/// `list`, a popover in the pixels of a panel at `area`, drawn there and clipped to the whole
+/// window of `size`, so it can reach past the panel.
+pub(super) fn over_window(area: Rect, (width, height): (u32, u32), list: Vec<Command>) -> Command {
+    Command::Clip {
+        offset: Point::new(area.x, area.y),
+        // The whole window, in the panel's pixels.
+        rect: Rect {
+            x: -area.x,
+            y: -area.y,
+            width: pixels(width),
+            height: pixels(height),
         },
         commands: list,
     }

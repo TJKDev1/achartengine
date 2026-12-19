@@ -1728,6 +1728,7 @@ fn a_panel_and_the_charts_stay_in_the_content_and_title_bar_areas() {
 mod calls;
 mod dividers;
 mod hidden;
+mod inspect;
 mod palette;
 mod plain;
 mod swap;

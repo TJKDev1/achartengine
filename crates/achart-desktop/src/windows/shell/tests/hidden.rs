@@ -14,7 +14,7 @@ use winit::dpi::LogicalSize;
 use super::{App, key_press, moved, press, rect, release, secondary, texts};
 use crate::YourDefaults;
 use crate::host::Estimate;
-use crate::host::tests::{no_settings, wasm};
+use crate::host::tests::{form_settings, no_settings, wasm};
 use crate::windows::Placement;
 use crate::windows::shell::{HiddenMarks, draw_hidden_marks, hidden_marks_input};
 use crate::{HiddenPanel, PlacedPanel, Subject, WindowKey};
@@ -141,7 +141,7 @@ fn hidden_panels_without_approved_permissions_are_not_marked() {
     app.host.load_plugin(&form_wasm, &[]).unwrap();
     let (key, _) = app.chart_window();
     app.windows
-        .open_panel(&mut app.host, key, "test.form", no_settings())
+        .open_panel(&mut app.host, key, "test.form", form_settings())
         .unwrap();
     app.draw(key);
     assert!(

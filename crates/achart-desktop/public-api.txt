@@ -590,6 +590,33 @@ impl core::marker::Unpin for achart_desktop::ImportTarget
 impl core::marker::UnsafeUnpin for achart_desktop::ImportTarget
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ImportTarget
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ImportTarget
+pub enum achart_desktop::InspectedObject
+pub achart_desktop::InspectedObject::Chart
+pub achart_desktop::InspectedObject::Chart::chart: achart_core::chart::ChartId
+pub achart_desktop::InspectedObject::Chart::part: achart_chart::chart::inspect::Part
+pub achart_desktop::InspectedObject::ChartDividers
+pub achart_desktop::InspectedObject::Panel
+pub achart_desktop::InspectedObject::Panel::node: achart_core::graph::NodeId
+pub achart_desktop::InspectedObject::Panel::plugin: alloc::string::String
+pub achart_desktop::InspectedObject::Shell
+pub achart_desktop::InspectedObject::Shell::plugin: alloc::string::String
+impl core::clone::Clone for achart_desktop::InspectedObject
+pub fn achart_desktop::InspectedObject::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::InspectedObject
+impl core::cmp::PartialEq for achart_desktop::InspectedObject
+pub fn achart_desktop::InspectedObject::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::InspectedObject
+pub fn achart_desktop::InspectedObject::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::InspectedObject
+impl core::marker::Forget for achart_desktop::InspectedObject
+impl core::marker::Freeze for achart_desktop::InspectedObject
+impl core::marker::Move for achart_desktop::InspectedObject
+impl core::marker::Send for achart_desktop::InspectedObject
+impl core::marker::Sync for achart_desktop::InspectedObject
+impl core::marker::Unpin for achart_desktop::InspectedObject
+impl core::marker::UnsafeUnpin for achart_desktop::InspectedObject
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::InspectedObject
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::InspectedObject
 pub enum achart_desktop::InstallError
 pub achart_desktop::InstallError::Grants(achart_desktop::DamagedGrants)
 pub achart_desktop::InstallError::Host(alloc::string::String)
@@ -2812,9 +2839,8 @@ impl core::marker::UnsafeUnpin for achart_desktop::InspectedToken
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::InspectedToken
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::InspectedToken
 pub struct achart_desktop::Inspection
-pub achart_desktop::Inspection::chart: achart_core::chart::ChartId
 pub achart_desktop::Inspection::command: achart_draw::Command
-pub achart_desktop::Inspection::part: achart_chart::chart::inspect::Part
+pub achart_desktop::Inspection::object: achart_desktop::InspectedObject
 pub achart_desktop::Inspection::settings: alloc::vec::Vec<achart_desktop::InspectedSetting>
 pub achart_desktop::Inspection::tokens: alloc::vec::Vec<achart_desktop::InspectedToken>
 impl core::clone::Clone for achart_desktop::Inspection

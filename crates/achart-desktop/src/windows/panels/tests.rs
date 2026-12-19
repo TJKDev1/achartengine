@@ -21,7 +21,7 @@ use super::{
     Captor, NoticeButton, PanelState, PlacedPanel, Placement, Routed, has_area, notice, on_step,
     panel_list, pointer_target,
 };
-use crate::host::tests::{host, no_settings, wasm};
+use crate::host::tests::{form_settings, host, no_settings, wasm};
 use crate::tests::empty_folder;
 use crate::{Host, NewChart, WindowError, WindowKey, Windows};
 
@@ -329,7 +329,7 @@ impl App {
     fn panel(&mut self, key: WindowKey, plugin: &str) -> NodeId {
         let node = self
             .windows
-            .open_panel(&mut self.host, key, plugin, no_settings())
+            .open_panel(&mut self.host, key, plugin, panel_settings(plugin))
             .unwrap();
         let placement = Placement {
             charts: Some(rect(0.0, 0.0, 190.0, 148.0)),
@@ -1274,4 +1274,157 @@ fn a_windows_theme_is_made_again_only_when_its_theme_or_measurer_changes() {
     let layered = Theme::new(Mode::Light).with(achart_draw::theme::Layer::new("mine"));
     assert_eq!(version(&mut sent, &layered, 1), 3, "another layer");
     assert_eq!(version(&mut sent, &layered, 1), 3, "kept");
+}
+
+/// The settings `plugin`'s panel opens with: the form's swatch, and none for the click panel.
+fn panel_settings(plugin: &str) -> Vec<u8> {
+    if plugin == "test.form" {
+        form_settings()
+    } else {
+        no_settings()
+    }
+}
+
+impl App {
+    fn inspect(&mut self, key: WindowKey, (x, y): (f32, f32)) -> Option<crate::Inspection> {
+        self.windows
+            .inspect(&mut self.host, (key, SIZE), Point::new(x, y), &self.theme)
+            .unwrap()
+    }
+}
+
+/// The tokens of what Inspect found, without their layers.
+fn inspected_tokens(found: &crate::Inspection) -> Vec<achart_draw::theme::Token> {
+    found.tokens.iter().map(|token| token.token).collect()
+}
+
+#[test]
+fn inspect_finds_a_popover_above_the_panels_only_while_it_shows() {
+    let mut app = App::new("inspect-popover");
+    let key = app.chart_window();
+    let node = app.panel(key, "test.panel");
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    app.draw(key);
+    app.input(key, &character("m"));
+    let drawn = app.draw(key);
+    let Some(Command::Clip { commands, .. }) = drawn.get(1) else {
+        panic!("the popover's clip");
+    };
+    let Some(Command::FillRects { rects, .. }) = commands.first() else {
+        panic!("the popover's fill");
+    };
+    let popover = rects[0];
+    let inside = (AREA.x + popover.x + 1.0, AREA.y + popover.y + 1.0);
+    let found = app.inspect(key, inside).unwrap();
+    let panel = crate::InspectedObject::Panel {
+        node,
+        plugin: "test.panel".into(),
+    };
+    assert_eq!(found.object, panel);
+    assert_eq!(
+        inspected_tokens(&found),
+        [ColorToken::Surface2.into()],
+        "the popover's fill"
+    );
+    app.windows.focus_panel(&mut app.host, key, None).unwrap();
+    app.draw(key);
+    let found = app.inspect(key, inside).unwrap();
+    assert_ne!(
+        inspected_tokens(&found),
+        [ColorToken::Surface2.into()],
+        "no popover without focus"
+    );
+}
+
+#[test]
+fn inspect_names_a_failed_panel_by_its_notice() {
+    let mut app = App::new("inspect-failed");
+    let key = app.chart_window();
+    let settings = Settings::new().with("fail", "trap").encode().unwrap();
+    let node = app
+        .windows
+        .open_panel(&mut app.host, key, "test.panel", settings)
+        .unwrap();
+    let placement = Placement {
+        charts: None,
+        panels: vec![placed(node.index(), AREA)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    app.draw(key);
+    let buttons = app.windows.window(key).unwrap().panel_state.notices[&node];
+    let restart = buttons.restart;
+    let on_restart = (AREA.x + restart.x + 1.0, AREA.y + restart.y + 1.0);
+    let found = app.inspect(key, on_restart).unwrap();
+    assert_eq!(
+        found.object,
+        crate::InspectedObject::Panel {
+            node,
+            plugin: "test.panel".into(),
+        }
+    );
+    assert_eq!(
+        inspected_tokens(&found).first(),
+        Some(&ColorToken::Accent.into()),
+        "the restart button's fill"
+    );
+    assert!(found.settings.is_empty(), "the click panel has no schema");
+}
+
+#[test]
+fn inspect_finds_a_panel_over_the_charts_and_the_charts_beside_it() {
+    let mut app = App::new("inspect-panel-over-charts");
+    let key = app.chart_window();
+    let node = app
+        .windows
+        .open_panel(&mut app.host, key, "test.panel", no_settings())
+        .unwrap();
+    let placement = Placement {
+        charts: Some(rect(0.0, 0.0, 496.0, 148.0)),
+        panels: vec![placed(node.index(), AREA)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    app.draw(key);
+    let over_charts = (AREA.x + AREA.width - 2.0, AREA.y + AREA.height - 2.0);
+    let found = app.inspect(key, over_charts).unwrap();
+    assert_eq!(
+        found.object,
+        crate::InspectedObject::Panel {
+            node,
+            plugin: "test.panel".into(),
+        },
+        "the panel drawn over the charts"
+    );
+    let found = app.inspect(key, (20.0, 140.0)).unwrap();
+    assert!(
+        matches!(found.object, crate::InspectedObject::Chart { .. }),
+        "beside the panel: {:?}",
+        found.object
+    );
+}
+
+#[test]
+fn inspect_finds_the_error_mark_only_on_a_panel_drawn_with_it() {
+    let mut app = App::new("inspect-error-mark");
+    let key = app.chart_window();
+    let node = app.panel(key, "test.panel");
+    app.draw(key);
+    let side = app.theme.length(LengthToken::SmallSpace);
+    let on_mark = (AREA.x + AREA.width - 2.0 * side + 1.0, AREA.y + side + 1.0);
+    let found = app.inspect(key, on_mark).unwrap();
+    assert_eq!(
+        inspected_tokens(&found),
+        [ColorToken::Surface1.into()],
+        "no mark: the panel's surface"
+    );
+    let window = app.windows.open.get_mut(&key).unwrap();
+    let drawn = window.panel_state.drawn.get_mut(&node).unwrap();
+    drawn.key.error = true;
+    let found = app.inspect(key, on_mark).unwrap();
+    assert_eq!(
+        inspected_tokens(&found),
+        [ColorToken::Danger.into()],
+        "the mark of a View that failed"
+    );
 }

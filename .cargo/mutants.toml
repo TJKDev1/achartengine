@@ -104,6 +104,11 @@ exclude_re = [
   # With `||`, `Host::shell_view` sets the shell's View deadline without a View watch as well,
   # where nothing ticks the runtime, so the deadline never passes.
   'achart-desktop/src/host/shell\.rs:\d+:28: replace && with \|\| in Host::shell_view',
+  # The desktop's Inspect stands the charts in for a fill over their areas (`rect_of`), at the
+  # bottom of the window's layers, and a point on it goes on to the chart's own area check. A
+  # width or height that is too large covers only points under the layers above, or outside
+  # every chart, which the chart's check answers with nothing either way.
+  'achart-desktop/src/windows/inspect\.rs:.* replace - with \+ in rect_of$',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have, and so does the texture

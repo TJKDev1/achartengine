@@ -3,6 +3,8 @@
 - Status: accepted
 - Date: 2026-12-19
 - Issue: #618
+- Amended by: #650 (panels, the shell, drawings, the lines between a window's charts and
+  keyboard Inspect)
 - Amends: [ADR 0060](0060-theme-layers-and-knobs.md) (an inspector reads a token's layer from
   the theme a chart drew with), [ADR 0062](0062-layered-settings-presets-and-sharing.md) (an
   inspector finds a setting by its value)
@@ -61,7 +63,8 @@ can then be a gutter step narrower than the one on screen.
 pane (ADR 0065), and the chart emits that clip, so its mark names the series whatever the list
 holds. A series can only draw inside its own clip and its own mark, so it can't be taken for
 another series. Commands of a drawing tool (ADR 0038) and of panels (ADR 0063) are left to later
-work; the chart's own parts and its series are what Inspect needs first.
+work; the chart's own parts and its series are what Inspect needs first. (Amended by #650: see
+the amendment below.)
 
 **Finding the command under a point.** `achart_draw::inspect::topmost` walks a list from its last
 command to its first, so the first command that covers the point is the topmost one drawn, and
@@ -111,4 +114,39 @@ layers. A point on no command of a chart, such as the line between two charts, r
   (ADR 0070) show on this change. The inspect draw itself has a benchmark and a 4 ms budget
   (ADR 0070's amendment, #651).
 - Panels, the shell, drawing tools, the lines between a window's charts and keyboard Inspect
-  (Shift+F10 on a focused object) are follow-up issues.
+  (Shift+F10 on a focused object) are follow-up issues. (Amended by #650.)
+
+## Amendment: panels, the shell and the lines between charts (#650)
+
+A point over a panel gave the chart behind it, and a point on the line between two charts gave
+nothing. `Windows::inspect` now names the object of the window that drew the point: a chart's
+part, as before, the lines between the charts, a panel by its node and plugin, or a drawing of
+the shell by the shell's plugin.
+
+The window isn't drawn again for this, and drawing records nothing. A window composes its list
+from lists it already keeps: each panel's last View (ADR 0063) and the shell's last items
+(ADR 0064). It resolves their tokens to colours before the renderer gets them, so the drawn list
+has no tokens left to name. Inspect reads the same kept lists before they are resolved. It asks
+no panel or shell for a View, since a View is a plugin call that may change what the plugin
+shows next.
+
+Inspect walks those lists in the order `draw_window` composes them, from the top: the focused
+panel's popover, then the shell's items in their order or the panels over the charts, then the
+lines between the charts, then the charts. The first list with a command under the point names
+its object. `topmost` probes each list with the theme it is drawn with: the app's for the shell,
+whose lengths it laid its drawings out with, and the window's layer over the app's for the
+charts and the panels. The charts stand in this walk as a fill over each chart's area, which the
+chart's own background covers, and a point there goes on to the chart's inspect draw as before.
+The plain window's bar and its open dropdown, which the host draws over the content, name
+nothing.
+
+A panel's list is drawn on a step of the ladder of surfaces (ADR 0061), so its `Paint::Surface`
+names the surface that many steps above the panel's: `achart_draw::inspect::tokens_on` takes the
+step, and `tokens` stays the step-0 case the charts use.
+
+A panel's settings are attributed as a series' are: by value, with the node's settings stack
+(`Subject::Node`). A panel's schema has no style groups, since its looks come from its plugin
+tokens, so this finds a setting only where a panel paints with a colour field of its inputs,
+such as a swatch. The shell has no settings stack, and the lines between charts no settings, so
+both name their tokens alone. The host's own controls drawn over the shell's title bar, the
+Shells button and the marks of hidden panels, aren't plugin content and name nothing.

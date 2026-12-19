@@ -10,7 +10,7 @@ mod inspect;
 mod panels;
 mod shell;
 
-pub use inspect::{InspectedSetting, InspectedToken, Inspection};
+pub use inspect::{InspectedObject, InspectedSetting, InspectedToken, Inspection};
 pub use panels::{PlacedPanel, Placement, Routed};
 pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
@@ -396,6 +396,25 @@ impl ChartWindow {
             Some(_) => Vec::new(),
             None => layout.areas(area),
         }
+    }
+
+    /// The line on each divider between the charts in a window of `size`, as one command drawn
+    /// over them, or `None` if no two charts are shown, as when one is shown alone.
+    fn dividers(&self, size: LogicalSize<u32>) -> Option<Command> {
+        // A chart shown alone, the second of `charts_shown`, has no dividers.
+        let (Some(layout), Some((whole, None))) = (self.layout.as_ref(), self.charts_shown(size))
+        else {
+            return None;
+        };
+        let lines: Vec<[Point; 2]> = layout
+            .dividers(whole)
+            .into_iter()
+            .map(|(_, line)| divider_line(line))
+            .collect();
+        (!lines.is_empty()).then_some(Command::Segments {
+            stroke: DIVIDER_STROKE,
+            segments: lines,
+        })
     }
 
     /// The chart's area in a window of `size`, if the chart is shown.
@@ -1713,9 +1732,7 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(Vec::new());
         };
-        let (Some(layout), Some((whole, alone))) =
-            (window.layout.as_ref(), window.charts_shown(size))
-        else {
+        let (Some(layout), Some(_)) = (window.layout.as_ref(), window.charts_shown(size)) else {
             return Ok(Vec::new());
         };
         // Every view gets the origin, so a chart the items hide doesn't keep an old one.
@@ -1742,22 +1759,7 @@ impl Windows {
                 commands.extend(drawn);
             }
         }
-        // A chart shown alone has no dividers.
-        let dividers = if alone.is_none() {
-            layout.dividers(whole)
-        } else {
-            Vec::new()
-        };
-        let lines: Vec<[Point; 2]> = dividers
-            .into_iter()
-            .map(|(_, line)| divider_line(line))
-            .collect();
-        if !lines.is_empty() {
-            commands.push(Command::Segments {
-                stroke: DIVIDER_STROKE,
-                segments: lines,
-            });
-        }
+        commands.extend(window.dividers(size));
         Ok(commands)
     }
 

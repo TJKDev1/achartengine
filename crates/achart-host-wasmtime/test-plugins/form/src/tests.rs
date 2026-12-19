@@ -11,12 +11,13 @@ use achart_sdk::draw::input::{
     TextEvent,
 };
 use achart_sdk::draw::text::Boundary;
+use achart_sdk::draw::theme::ColorToken;
 use achart_sdk::draw::theme::{LengthToken, Lengths};
-use achart_sdk::draw::{Command, Point};
+use achart_sdk::draw::{Color, Command, Paint, Point, Rect};
 use achart_sdk::panel::{Cursor, Event, Handled, ThemeValues, View};
 use achart_sdk::{Panel, Settings, SettingsCodec};
 
-use super::{Form, form};
+use super::{Form, SETTINGS, form};
 
 /// Fuel for each request and message, far more than any of them takes.
 const FUEL: u64 = 1_000_000_000;
@@ -49,7 +50,7 @@ impl Measure for HalfEm {
 /// The wasm panel and its native twin.
 fn panels() -> (TestPanel, Form) {
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
-    let settings = Settings::new();
+    let settings = SETTINGS.defaults().with("swatch", "#102030");
     let encoded = settings.encode().unwrap();
     let plugin =
         plugin_panel_in(&TestHost::default(), &wasm, &encoded, FUEL, Rc::new(HalfEm)).unwrap();
@@ -320,4 +321,40 @@ fn the_node_has_one_output_of_the_period_and_no_inputs() {
     };
     assert_eq!(native.outputs(), [expected]);
     assert!(native.inputs().is_empty());
+}
+
+#[test]
+fn the_swatch_takes_the_colour_of_its_setting_in_the_bottom_right_corner() {
+    let swatch = |settings: &Settings| {
+        let mut native = form(settings).unwrap();
+        let viewed = native.view(&view(true), &Lengths::base(), &HalfEm).unwrap();
+        viewed.commands.last().cloned().unwrap()
+    };
+    let corner = vec![Rect {
+        x: 308.0,
+        y: 228.0,
+        width: 12.0,
+        height: 12.0,
+    }];
+    let cases = [
+        (
+            Settings::new(),
+            Paint::Token(ColorToken::Accent),
+            "no setting",
+        ),
+        (
+            Settings::new().with("swatch", "#102030"),
+            Paint::Color(Color::rgb(0x10, 0x20, 0x30)),
+            "a hex colour",
+        ),
+    ];
+    for (settings, color, case) in cases {
+        let expected = Command::FillRects {
+            color,
+            rects: corner.clone(),
+        };
+        assert_eq!(swatch(&settings), expected, "{case}");
+    }
+    let refused = form(&Settings::new().with("swatch", "teal")).map(|_| ());
+    assert_eq!(refused, Err("swatch isn't a colour".into()));
 }

@@ -21,7 +21,7 @@ use super::swap::{SHELL_B, load_shell_b};
 use super::{
     App, SHELL, SIZE, clip, key_press, labels, moved, press, rect, release, secondary, texts, touch,
 };
-use crate::host::tests::{no_settings, wasm};
+use crate::host::tests::{form_settings, wasm};
 use crate::{
     KeyOverrides, Keymap, PrimaryModifier, ReservedAction, ReservedChords, ShellChoice,
     ShellContext, ShellEffect, default_shell_chord,
@@ -1541,7 +1541,7 @@ fn plain_bar_dropdown_and_focus_block_panel_text_and_text_area() {
     let (key, _) = app.chart_window();
     let form = app
         .windows
-        .open_panel(&mut app.host, key, "test.form", no_settings())
+        .open_panel(&mut app.host, key, "test.form", form_settings())
         .unwrap();
     app.host.stop_shell();
     app.draw(key);
@@ -1836,7 +1836,7 @@ fn hover_leave_redraw_for_shell_and_panel_and_multiwindow_failed_restart_close()
     let (key, _) = app.chart_window();
     let _form = app
         .windows
-        .open_panel(&mut app.host, key, "test.form", no_settings())
+        .open_panel(&mut app.host, key, "test.form", form_settings())
         .unwrap();
     app.windows
         .set_title_bar(key, Some(rect(100.0, 0.0, 400.0, 30.0)))
