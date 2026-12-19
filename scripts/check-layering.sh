@@ -40,6 +40,9 @@ declare -A allowed=(
   [achart-tools]="achart-core achart-draw achart-view"
   # JSON value tree, parser and writer (ADR 0035, ADR 0074).
   [achart-json]=""
+  # The developer control channel's shared types and client (ADR 0074): JSON only, so the app's
+  # command line links it without wasmtime, wgpu or winit.
+  [achart-dev-channel]="achart-json"
   # workspace.json and share files: the saved graph from core, settings from the ABI, themes from
   # achart-draw (ADR 0062), viewport and panes from the view, and JSON from achart-json
   # (ADR 0035, ADR 0074).
@@ -132,6 +135,7 @@ declare -A forbidden=(
   [achart-palette]="$engine_forbidden"
   [achart-view]="$engine_forbidden"
   [achart-json]="$engine_forbidden"
+  [achart-dev-channel]="$engine_forbidden"
   [achart-workspace]="$engine_forbidden"
   [achart-series]="$engine_forbidden"
   [achart-frontend-canvas]="$engine_forbidden"
