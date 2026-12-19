@@ -419,7 +419,10 @@ clipboard or publishes on a topic, or name a plugin's command, an order, a grant
 whatever its text says. A step that fails the checks is shown greyed with
 a reason of one to three words, such as "No orders", and doesn't run. The host writes each step's
 title from the command's title, the plugin's name or the field's label, and the values the step
-gives; no text from the provider names a step. Steps have ids the host gives them.
+gives; no text from the provider names a step. A step whose command, plugin or node the host
+doesn't know is titled "Run a command", "Add a plugin" or "Set an input", and a Set whose field
+the plugin doesn't have names the node and "an input", since those ids are the provider's text.
+Steps have ids the host gives them.
 
 The palette shows a "Run N steps" row when at least one step passes, where N counts the steps
 that pass and the user hasn't switched off. It is never the row Enter runs by default; the user
@@ -430,6 +433,15 @@ every step before it and puts back the steps to redo there were before the plan 
 says which step failed. If the abandon fails too, as when a node can't
 be built again, the group ends with the steps that ran still made, and the palette says the plan
 stopped partway and lists those steps.
+
+**Running a plan (#502).** The host checks the steps again when the user runs the plan, since a
+plugin may have been unloaded or a node removed while the answer showed, and if a step the user
+kept no longer passes, nothing runs and the palette says which step and why. The undo group is
+labelled from the steps' titles, as `Add RSI (Period 21, new pane) + 1 more`. An Add step goes
+through `Windows::add_to_chart`, a Set step sets the field in the node's own layer, and a Command
+step is the app's, which the app runs and which makes its changes as host edits and app edits in
+the group. No step goes on the bus, so a step has no `InvokedBy`; if #512 lets a plugin's command
+be a step, the user ran the plan, so it would be `User`.
 
 **Abandoning returns app edits (amends ADR 0045).** `Graph::abandon_group` takes back a group's
 graph edits but returns none of its app edits, so a plan whose Add made a pane would leave the

@@ -20,12 +20,12 @@ use crate::{
     Preferences, WindowKey, Windows,
 };
 
-const SMA: &str = "achart.sma";
-const LINE: &str = "line";
+pub(in crate::palette) const SMA: &str = "achart.sma";
+pub(in crate::palette) const LINE: &str = "line";
 const SIZE: LogicalSize<u32> = LogicalSize::new(960, 700);
 
 /// The app's commands: undo on `primary+z`, and the palette on its Add scope.
-fn app_commands() -> Commands {
+pub(in crate::palette) fn app_commands() -> Commands {
     let bound = [
         ("undo", "Undo", "primary+z"),
         ("palette.add", "Add", "primary+i"),
@@ -48,32 +48,32 @@ fn app_commands() -> Commands {
 
 /// A host with the SMA loaded, a window with one chart showing a line of a source's `close`,
 /// and the palette.
-struct App {
-    host: Host,
-    windows: Windows,
-    key: WindowKey,
-    chart: ChartId,
-    layer: PaletteLayer,
-    preferences: Preferences,
-    keymap: Keymap,
-    theme: Theme,
-    history: History,
+pub(in crate::palette) struct App {
+    pub(in crate::palette) host: Host,
+    pub(in crate::palette) windows: Windows,
+    pub(in crate::palette) key: WindowKey,
+    pub(in crate::palette) chart: ChartId,
+    pub(in crate::palette) layer: PaletteLayer,
+    pub(in crate::palette) preferences: Preferences,
+    pub(in crate::palette) keymap: Keymap,
+    pub(in crate::palette) theme: Theme,
+    pub(in crate::palette) history: History,
 }
 
 /// What the graph and the window hold, to compare before and after.
 #[derive(Debug, PartialEq)]
-struct State {
-    nodes: Vec<(NodeId, String, Vec<u8>)>,
-    series: Vec<(SeriesId, Series)>,
-    layers: Vec<(Vec<u8>, SettingsLayer)>,
-    layout: Option<ChartLayout>,
-    undo: Option<String>,
-    can_undo: bool,
-    can_redo: bool,
+pub(in crate::palette) struct State {
+    pub(in crate::palette) nodes: Vec<(NodeId, String, Vec<u8>)>,
+    pub(in crate::palette) series: Vec<(SeriesId, Series)>,
+    pub(in crate::palette) layers: Vec<(Vec<u8>, SettingsLayer)>,
+    pub(in crate::palette) layout: Option<ChartLayout>,
+    pub(in crate::palette) undo: Option<String>,
+    pub(in crate::palette) can_undo: bool,
+    pub(in crate::palette) can_redo: bool,
 }
 
 impl App {
-    fn new(test: &str) -> Self {
+    pub(in crate::palette) fn new(test: &str) -> Self {
         let folder = empty_folder(test);
         let mut host = host(&folder);
         host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
@@ -117,7 +117,7 @@ impl App {
         }
     }
 
-    fn state(&self) -> State {
+    pub(in crate::palette) fn state(&self) -> State {
         let graph = self.host.graph();
         State {
             nodes: graph
@@ -142,7 +142,7 @@ impl App {
     }
 
     /// The graph's SMA nodes and their period.
-    fn smas(&self) -> Vec<(NodeId, i64)> {
+    pub(in crate::palette) fn smas(&self) -> Vec<(NodeId, i64)> {
         self.host
             .graph()
             .descriptions()
@@ -154,7 +154,7 @@ impl App {
             .collect()
     }
 
-    fn panes(&self) -> usize {
+    pub(in crate::palette) fn panes(&self) -> usize {
         let window = self.windows.window(self.key).unwrap();
         window
             .layout()
@@ -167,7 +167,10 @@ impl App {
     }
 
     /// Runs `body` with the layer's context, built from the host as an app builds it.
-    fn with_context<R>(&self, body: impl FnOnce(&PaletteContext<'_>) -> R) -> R {
+    pub(in crate::palette) fn with_context<R>(
+        &self,
+        body: impl FnOnce(&PaletteContext<'_>) -> R,
+    ) -> R {
         let built =
             PaletteSources::commands(&self.host, &app_commands(), &self.keymap, Platform::Windows);
         let sources = built.sources();
@@ -186,7 +189,7 @@ impl App {
     }
 
     /// Opens the palette on Add and types `text`.
-    fn open_and_type(&mut self, text: &str) {
+    pub(in crate::palette) fn open_and_type(&mut self, text: &str) {
         let mut layer = core::mem::take(&mut self.layer);
         self.with_context(|context| {
             let opened = layer.open(self.key, Some(Scope::Add), None, &context.rows);

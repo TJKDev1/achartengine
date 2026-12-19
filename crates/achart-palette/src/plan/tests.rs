@@ -616,3 +616,36 @@ fn check_plan_rejects_foreign_plugin_tokens_in_add_and_set_steps() {
         ],
     );
 }
+
+#[test]
+fn a_rejected_steps_title_holds_no_text_from_the_provider() {
+    let (cmds, plugins, nodes) = (sample_commands(), sample_plugins(), sample_nodes());
+    let env = PlanEnvironment {
+        app_commands: &cmds,
+        plugins: &plugins,
+        chart_nodes: &nodes,
+    };
+    let cases = [
+        (cmd_step("click.here.now", None), "Run a command"),
+        (
+            add_step("click.here.now", Settings::new(), PanePlace::New),
+            "Add a plugin",
+        ),
+        (
+            set_step(404, "click.here.now", Setting::Int(1)),
+            "Set an input",
+        ),
+        (
+            set_step(7, "click.here.now", Setting::Int(1)),
+            "RSI (14): an input",
+        ),
+        (
+            set_step(9, "click.here.now", Setting::Int(1)),
+            "Ghost: an input",
+        ),
+    ];
+    for (step, title) in cases {
+        let plan = check_plan(&[step], &env);
+        assert_eq!(plan.steps[0].title, title, "host text only");
+    }
+}

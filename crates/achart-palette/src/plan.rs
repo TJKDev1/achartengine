@@ -288,6 +288,14 @@ pub fn format_partial_stop(
     out
 }
 
+/// The title of a Command step whose command the host doesn't know. The step's id is the
+/// provider's text, so it names no step (ADR 0075).
+const UNKNOWN_COMMAND_TITLE: &str = "Run a command";
+/// The title of an Add step whose plugin isn't installed.
+const UNKNOWN_PLUGIN_TITLE: &str = "Add a plugin";
+/// The title of a Set step whose node isn't on the chart.
+const UNKNOWN_NODE_TITLE: &str = "Set an input";
+
 fn check_step(id: u32, step: &PlanStep, env: &PlanEnvironment<'_>) -> CheckedStep {
     match step {
         PlanStep::Command { command, arguments } => {
@@ -316,7 +324,7 @@ fn check_command_step(
         return rejected(
             id,
             original,
-            format!("Run {command_id}"),
+            String::from(UNKNOWN_COMMAND_TITLE),
             StepRejection::UnknownCommand,
         );
     };
@@ -393,7 +401,7 @@ fn check_add_step(
         return rejected(
             id,
             original,
-            format!("Add {plugin_id}"),
+            String::from(UNKNOWN_PLUGIN_TITLE),
             StepRejection::PluginNotInstalled,
         );
     };
@@ -480,7 +488,7 @@ fn check_set_step(
         return rejected(
             id,
             original,
-            format!("Set {field_name}"),
+            String::from(UNKNOWN_NODE_TITLE),
             StepRejection::NodeNotOnChart,
         );
     };
@@ -503,7 +511,8 @@ fn validate_set_on_node(
     step: &PlanStep,
     env: &PlanEnvironment<'_>,
 ) -> Result<String, (String, StepRejection)> {
-    let fallback = || format!("{}: {field_name}", node.name);
+    // The field may be one the plugin doesn't have, so its name stays out of the title.
+    let fallback = || format!("{}: an input", node.name);
     let plugin = env
         .plugins
         .iter()

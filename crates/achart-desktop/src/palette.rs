@@ -17,8 +17,9 @@
 //! runs a picked command row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
 //! and previews it while its form's values change; the app asks
 //! [`PaletteLayer::before_outside_edit`] before any edit that doesn't come from the palette.
-//! Search providers, Ask and plans (#501, #502) reach the palette through
-//! [`PaletteLayer::palette_mut`].
+//! [`PaletteLayer::apply_plan`] runs an Ask plan as one undo group. Search providers and Ask
+//! (#501) reach the palette through [`PaletteLayer::palette_mut`], with [`PlanSources`] for the
+//! plan's checks.
 
 use achart_abi::palette::PanePlace;
 use achart_abi::palette::Scope;
@@ -41,10 +42,12 @@ use crate::form::panel_cursor;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
+mod plan;
 mod preview;
 #[cfg(test)]
 mod tests;
 
+pub use plan::{PalettePlan, PlanError, PlanRan, PlanSources, RunAppCommand, StepError};
 pub use preview::{PaletteAdd, PaletteAddError, PaletteAdded};
 
 /// One of the app's commands that open the palette, and the scope it opens on.
