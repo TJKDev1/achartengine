@@ -1160,6 +1160,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::Requester
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Requester
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Requester
 pub enum achart_desktop::ReservedAction
+pub achart_desktop::ReservedAction::Inspect
 pub achart_desktop::ReservedAction::Panic
 pub achart_desktop::ReservedAction::Save
 pub achart_desktop::ReservedAction::Settings
@@ -4017,6 +4018,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::Reloaded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Reloaded
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Reloaded
 pub struct achart_desktop::ReservedChords
+pub achart_desktop::ReservedChords::inspect: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::panic: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::save: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::settings: core::option::Option<achart_abi::commands::chord::Chord>
@@ -4650,6 +4652,7 @@ pub fn achart_desktop::Windows::hidden_panels_open(&self, achart_desktop::Window
 pub fn achart_desktop::Windows::hidden_privileged_panels(&self, &achart_desktop::Host, achart_desktop::WindowKey) -> alloc::vec::Vec<achart_desktop::HiddenPanel>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::inspect(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), achart_draw::Point, &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<achart_desktop::Inspection>, achart_desktop::DesktopError>
+pub fn achart_desktop::Windows::inspect_focused(&mut self, &mut achart_desktop::Host, (achart_desktop::WindowKey, dpi::LogicalSize<u32>), &achart_draw::theme::Theme) -> core::result::Result<core::option::Option<(achart_draw::Point, achart_desktop::Inspection)>, achart_desktop::DesktopError>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::open_shells_menu(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::shells_menu_open(&self, achart_desktop::WindowKey) -> bool
@@ -4770,6 +4773,7 @@ pub fn achart_desktop::chord_from_text(&str) -> core::option::Option<achart_abi:
 pub fn achart_desktop::chord_label(&achart_abi::commands::chord::Chord, achart_desktop::Platform) -> alloc::string::String
 pub fn achart_desktop::chord_text(&achart_abi::commands::chord::Chord) -> alloc::string::String
 pub fn achart_desktop::decode_settings(&[u8]) -> core::result::Result<achart_core::settings::Settings, alloc::string::String>
+pub const fn achart_desktop::default_inspect_chord() -> achart_abi::commands::chord::Chord
 pub const fn achart_desktop::default_shell_chord() -> achart_abi::commands::chord::Chord
 pub fn achart_desktop::describe(&achart_abi::manifest::Permission) -> achart_desktop::PermissionText
 pub fn achart_desktop::describe_host(&str) -> alloc::string::String

@@ -149,6 +149,68 @@ impl Windows {
         }))
     }
 
+    /// What has the keyboard in the window `key`, `size` pixels large, inspected as
+    /// [`inspect`](Self::inspect) inspects a point, with the point it was inspected at, where
+    /// the app shows the card. This is keyboard Inspect, which the reserved chord
+    /// [`ReservedAction::Inspect`](crate::ReservedAction::Inspect) asks for (ADR 0093).
+    ///
+    /// A focused text field of a panel or the shell is inspected at its middle, and a focused
+    /// panel one pixel inside its top left corner. A chart with the keyboard is inspected one
+    /// pixel inside its own top left corner, where its background lies, by the chart alone, so
+    /// a line between charts next to the corner can't take it. `None` if the window isn't open,
+    /// nothing has its keyboard, or the shell has it with no text field.
+    ///
+    /// # Errors
+    ///
+    /// As [`inspect`](Self::inspect).
+    pub fn inspect_focused(
+        &mut self,
+        host: &mut Host,
+        (key, size): (WindowKey, LogicalSize<u32>),
+        theme: &Theme,
+    ) -> Result<Option<(Point, Inspection)>, DesktopError> {
+        let found = match self.keyboard_focus(host, key, size) {
+            None => return Ok(None),
+            Some(Focused::Window(point)) => (point, self.inspect(host, (key, size), point, theme)?),
+            Some(Focused::Chart(point)) => {
+                let found = self.inspect_chart(host, (key, size), point, theme)?;
+                (point, found)
+            }
+        };
+        let (point, found) = found;
+        Ok(found.map(|found| (point, found)))
+    }
+
+    /// What has the keyboard of the window `key`, `size` pixels large, and where keyboard
+    /// Inspect looks at it.
+    fn keyboard_focus(
+        &self,
+        host: &Host,
+        key: WindowKey,
+        size: LogicalSize<u32>,
+    ) -> Option<Focused> {
+        if let Some(text) = self.text_area(host, key) {
+            let field = text.field;
+            let middle = Point::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+            return Some(Focused::Window(middle));
+        }
+        let window = self.open.get(&key)?;
+        let state = &window.panel_state;
+        if state.shell_keys(host.running_shell()) {
+            return None;
+        }
+        // One pixel in, as the edge may be shared with a neighbour.
+        let inside = |rect: Rect| Point::new(rect.x + 1.0, rect.y + 1.0);
+        if let Some(node) = state.focus.filter(|node| state.has_keyboard(*node)) {
+            let shown = window.shown_panels();
+            let placed = shown.iter().find(|placed| placed.node == node)?;
+            return Some(Focused::Window(inside(placed.area)));
+        }
+        let chart = window.focus?;
+        let area = window.area(chart, size)?;
+        Some(Focused::Chart(inside(rect_of(area))))
+    }
+
     /// What drew `point` of the chart under it in the window `key`, `size` pixels large, from
     /// the chart's inspect draw.
     fn inspect_chart(
@@ -212,6 +274,15 @@ impl Windows {
             settings,
         }))
     }
+}
+
+/// What has a window's keyboard, and the point keyboard Inspect looks at.
+#[derive(Clone, Copy, Debug)]
+enum Focused {
+    /// A text field or a panel, inspected through the window's layers.
+    Window(Point),
+    /// A chart, inspected by the chart's own inspect draw.
+    Chart(Point),
 }
 
 /// What drew a top-level command of a window's list.

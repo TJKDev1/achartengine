@@ -1451,7 +1451,10 @@ impl Windows {
                     paste: false,
                 })
             }
-            ReservedAction::Save | ReservedAction::Settings | ReservedAction::Panic => {
+            ReservedAction::Save
+            | ReservedAction::Settings
+            | ReservedAction::Panic
+            | ReservedAction::Inspect => {
                 if event.state == KeyState::Pressed {
                     self.effects.push(ShellEffect::Reserved {
                         window: key,

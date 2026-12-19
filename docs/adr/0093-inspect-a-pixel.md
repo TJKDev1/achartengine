@@ -165,3 +165,17 @@ and a colour of its own lives in its state, which only the tool reads (ADR 0038'
 command in a literal colour drew with the one the user picked, which tools use only for that, and
 a command with a token drew in the theme's. A tool that draws a literal colour of its own would
 be named as if the user picked it; option 4's tags would tell the two apart, if a tool needs it.
+
+**Keyboard Inspect.** Shift+F10 inspects what has the window's keyboard (achart-app
+`docs/SETTINGS.md` §7). It is a host-reserved chord (ADR 0064), `ReservedChords::inspect`, so a
+panel or the shell with the keyboard can't take it: a panel takes every key it is sent, used or
+not, and the app's keymap would never see it. The window reports it as a `ShellEffect::Reserved`
+and the app calls `Windows::inspect_focused`, which picks a point on the object with the
+keyboard and inspects it as a right-click would: the middle of a focused text field of a panel or
+the shell, else one pixel inside a focused panel's top left corner. A chart has no keyboard
+cursor to aim with, so the chart with the keyboard is inspected one pixel inside its own top left
+corner, where its background lies, and the card names the chart, its background token and its
+layer. That point goes to the chart's inspect draw alone, since the line between two charts
+lies on their shared edge, within a pixel of it. The shell with the keyboard and no text
+field gives nothing: its drawings have no focus a host can see. The Menu key needs a key name the
+ABI doesn't have yet, and comes with #664.

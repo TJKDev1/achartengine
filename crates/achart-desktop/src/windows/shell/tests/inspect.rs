@@ -1,19 +1,24 @@
 //! Tests of Inspect on what a window draws besides its charts: panels, the shell's drawings
 //! and the lines between the charts (ADR 0093).
 
-use achart_core::NodeId;
+use achart_abi::shell::KeyboardTarget;
+use achart_chart::Part;
+use achart_core::{ChartId, NodeId};
 use achart_draw::Color;
 use achart_draw::Point;
+use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use achart_draw::theme::{ColorToken, Layer, LengthToken, Origin, Token};
 use achart_host::read_manifest;
 
 use super::super::{Arranged, Frame};
 use super::{App, SIZE, rect};
 use crate::host::tests::{form_swatch, wasm};
+use crate::keymap::ReservedAction;
 use crate::tests::empty_folder;
 use crate::{
     Appearance, InspectedObject, InspectedSetting, Inspection, LayerTarget, ModeSetting,
-    PlacedPanel, Subject, TargetScope, ThemeFiles, ThemeOptions, ThemeStack, Variant, WindowKey,
+    PlacedPanel, ShellEffect, Subject, TargetScope, ThemeFiles, ThemeOptions, ThemeStack, Variant,
+    WindowKey,
 };
 use achart_abi::shell::{Item, ShellViewed};
 use achart_draw::Command;
@@ -290,4 +295,143 @@ fn inspecting_leaves_the_windows_next_list_as_it_was() {
         assert!(app.inspect(key, point).is_some(), "{point:?}");
     }
     assert_eq!(app.draw(key), before);
+}
+
+/// Shift+F10 going down.
+fn shift_f10() -> Input {
+    Input::Key(KeyEvent {
+        key: Key::Named(NamedKey::F10),
+        unmodified: Key::Named(NamedKey::F10),
+        state: KeyState::Pressed,
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        },
+    })
+}
+
+#[test]
+fn shift_f10_asks_the_app_to_inspect_and_reaches_no_panel() {
+    let mut app = App::new("inspect-chord", true);
+    let (key, _) = app.chart_window();
+    let node = app.form(key, "{color.accent}");
+    app.draw(key);
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    let _focus_gained = app.host.meter(node).unwrap().take_panel();
+    let routed = app.input(key, &shift_f10());
+    assert!(routed.used);
+    assert_eq!(
+        app.windows.take_shell_effects(),
+        [ShellEffect::Reserved {
+            window: key,
+            action: ReservedAction::Inspect,
+        }]
+    );
+    let usage = app.host.meter(node).unwrap().take_panel();
+    assert_eq!(
+        usage.map_or(0, |usage| usage.inputs.count),
+        0,
+        "the panel never saw it"
+    );
+}
+
+impl App {
+    /// What keyboard Inspect finds in the window `key`, and where.
+    fn inspect_focused(&mut self, key: WindowKey) -> Option<(Point, Inspection)> {
+        let theme = self.theme.clone();
+        self.windows
+            .inspect_focused(&mut self.host, (key, SIZE), &theme)
+            .unwrap()
+    }
+
+    /// One pixel inside the top left corner of the chart `chart` in the window `key`.
+    fn chart_corner(&self, key: WindowKey, chart: ChartId) -> Point {
+        let window = self.windows.window(key).unwrap();
+        let area = window.area(chart, SIZE).unwrap();
+        #[expect(clippy::cast_possible_truncation, reason = "a window's pixels")]
+        Point::new(area.x.min() as f32 + 1.0, area.y.min() as f32 + 1.0)
+    }
+}
+
+#[test]
+fn keyboard_inspect_names_the_chart_with_the_keyboard_beside_a_divider() {
+    let mut app = App::new("inspect-focused-chart", true);
+    let (key, left, right) = app.two_charts();
+    app.draw(key);
+    for chart in [left, right] {
+        app.windows
+            .set_keyboard_target(&mut app.host, key, KeyboardTarget::Chart(chart))
+            .unwrap();
+        assert_eq!(app.focus(key), Some(chart));
+        let (point, found) = app.inspect_focused(key).unwrap();
+        assert_eq!(
+            found.object,
+            InspectedObject::Chart {
+                chart,
+                part: Part::Background,
+            },
+            "{chart:?}, not the divider on its left edge"
+        );
+        assert_eq!(point, app.chart_corner(key, chart));
+    }
+}
+
+#[test]
+fn keyboard_inspect_names_the_panel_with_the_keyboard() {
+    let mut app = App::new("inspect-focused-panel", true);
+    let (key, _) = app.chart_window();
+    let node = app.form(key, "{color.accent}");
+    app.draw(key);
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    app.draw(key);
+    let (point, found) = app.inspect_focused(key).unwrap();
+    assert_eq!(
+        found.object,
+        InspectedObject::Panel {
+            node,
+            plugin: "test.form".into(),
+        }
+    );
+    let area = app.placed(key, node).area;
+    assert_eq!(point, Point::new(area.x + 1.0, area.y + 1.0));
+}
+
+#[test]
+fn keyboard_inspect_looks_at_the_middle_of_a_focused_text_field() {
+    let mut app = App::new("inspect-focused-field", true);
+    let (key, _) = app.chart_window();
+    let node = app.form(key, "{color.accent}");
+    app.draw(key);
+    // A press in the form's Name field gives it the keyboard and a text field.
+    let name = app.label(key, "Name");
+    let in_field = Point::new(name.x + 120.0, name.y);
+    app.input(key, &super::press(in_field.x, in_field.y));
+    app.input(key, &super::release(in_field.x, in_field.y));
+    app.draw(key);
+    let field = app.windows.text_area(&app.host, key).unwrap().field;
+    let (point, found) = app.inspect_focused(key).unwrap();
+    assert_eq!(
+        found.object,
+        InspectedObject::Panel {
+            node,
+            plugin: "test.form".into(),
+        }
+    );
+    let middle = Point::new(field.x + field.width / 2.0, field.y + field.height / 2.0);
+    assert_eq!(point, middle);
+}
+
+#[test]
+fn keyboard_inspect_names_nothing_while_the_shell_has_the_keyboard_without_a_field() {
+    let mut app = App::new("inspect-focused-shell", true);
+    let (key, _) = app.chart_window();
+    app.draw(key);
+    app.windows
+        .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
+        .unwrap();
+    assert_eq!(app.inspect_focused(key), None);
 }
