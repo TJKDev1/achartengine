@@ -11,6 +11,7 @@ use achart_draw::input::{NamedKey, TextEvent};
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Paint, Point};
 
+use super::looks::render;
 use super::{flat, outlined, rect, texts};
 use crate::testing::{Message, Panel, commit, key, press, three_buttons};
 use crate::{FieldLook, Key, Scroll, TextArea, Widget};
@@ -224,4 +225,23 @@ fn a_frame_says_how_tall_its_tree_is() {
         3.0 * 20.0 + 2.0 * 8.0 + 2.0 * 2.0,
         "and the ring's room above and below"
     );
+}
+
+#[test]
+fn an_empty_search_field_draws_its_magnifier_and_placeholder_exactly() {
+    let mut panel = field_panel(FieldLook::Search, "");
+    // The line is 12 high, so the magnifier fills the square from (8, 4) to (20, 16): a ring of
+    // radius 3.6 round (13.04, 9.04), and a handle from its lower right to (18.8, 14.8). The
+    // placeholder starts at 28 and is clipped 8 short of the field's right edge.
+    let expected = "\
+line TextMuted/ThinLineWidth 16.64,9.04 16.37,10.42 15.59,11.59 14.42,12.37 13.04,12.64 \
+11.66,12.37 10.49,11.59 9.71,10.42 9.44,9.04 9.71,7.66 10.49,6.49 11.66,5.71 13.04,5.44 \
+14.42,5.71 15.59,6.49 16.37,7.66 16.64,9.04
+lines TextMuted/ThinLineWidth 15.59,11.59-18.8,14.8
+clip 24,0 272x20 by 0,0
+  text \"\" 28,13 12px Text/Text
+clip 28,0 264x20 by 0,0
+  text \"Search\" 28,13 12px TextMuted/Text
+";
+    assert_eq!(render(&panel.view().commands), expected);
 }
