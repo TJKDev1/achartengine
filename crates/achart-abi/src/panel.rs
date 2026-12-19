@@ -30,7 +30,7 @@ use alloc::vec::Vec;
 use crate::message::ERROR;
 use crate::read::{Reader, malformed};
 use crate::tool::{
-    read_command, read_list, read_point, read_rect, write_command, write_point, write_rect,
+    read_commands, read_list, read_point, read_rect, write_command, write_point, write_rect,
 };
 use crate::write::Writer;
 use crate::{DecodeError, TooLarge};
@@ -481,7 +481,7 @@ fn write_viewed(writer: &mut Writer, viewed: &Viewed) {
 
 /// Reads what [`write_viewed`] wrote.
 fn read_viewed(reader: &mut Reader<'_>) -> Result<Viewed, DecodeError> {
-    let commands = read_list(reader, "draw commands: an array", read_command)?;
+    let commands = read_commands(reader)?;
     let title = reader.str("a panel's title: a str")?.into();
     let text_area = read_text_area(reader)?;
     let popover = if reader.nil() {
@@ -490,7 +490,7 @@ fn read_viewed(reader: &mut Reader<'_>) -> Result<Viewed, DecodeError> {
         reader.fields(2, "a popover: nil or [rect, commands]")?;
         Some(Popover {
             rect: read_rect(reader)?,
-            commands: read_list(reader, "draw commands: an array", read_command)?,
+            commands: read_commands(reader)?,
         })
     };
     Ok(Viewed {

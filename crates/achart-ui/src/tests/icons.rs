@@ -186,6 +186,7 @@ fn the_pin_is_a_closed_head_over_a_needle_down_its_middle() {
             | Command::StrokeRects { .. }
             | Command::Segments { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();

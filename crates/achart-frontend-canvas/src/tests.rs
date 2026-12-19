@@ -766,3 +766,46 @@ fn a_clip_with_no_area_or_no_place_draws_nothing() {
 
 mod dashes;
 mod fonts;
+
+#[test]
+fn a_shadow_fills_its_bands_from_the_outside_in_with_the_themes_values() {
+    let theme = Theme::default();
+    let area = rect(10.0, 10.0, 40.0, 20.0);
+    let command = Command::Shadow {
+        rect: area,
+        radius: LengthToken::SmallRadius.into(),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Pixels(3.0),
+        blur: Length::Pixels(2.0),
+    };
+    let bands = achart_draw::shadow::bands(
+        area,
+        theme.length(LengthToken::SmallRadius),
+        3.0,
+        2.0,
+        theme.color(ColorToken::Shadow),
+    );
+    assert_eq!(bands.len(), 2, "a band for each pixel of blur");
+    let mut expected = Vec::new();
+    for band in &bands {
+        let Color { r, g, b, a } = band.color;
+        expected.push(fill_style(&alloc::format!("#{r:02x}{g:02x}{b:02x}{a:02x}")));
+        expected.push(BeginPath);
+        for [p, q, s] in &band.triangles {
+            expected.push(MoveTo(f64::from(p.x), f64::from(p.y)));
+            expected.push(LineTo(f64::from(q.x), f64::from(q.y)));
+            expected.push(LineTo(f64::from(s.x), f64::from(s.y)));
+            expected.push(ClosePath);
+        }
+        expected.push(Fill);
+    }
+    assert_eq!(shape_calls(slice::from_ref(&command), 1.0), expected);
+    let empty = Command::Shadow {
+        rect: rect(0.0, 0.0, 0.0, 10.0),
+        radius: Length::Pixels(0.0),
+        color: ColorToken::Shadow.into(),
+        offset: Length::Pixels(3.0),
+        blur: Length::Pixels(2.0),
+    };
+    assert!(shape_calls(&[empty], 1.0).is_empty(), "no area, no calls");
+}

@@ -50,6 +50,7 @@ fn the_title_and_button_are_centred_in_the_chart() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();

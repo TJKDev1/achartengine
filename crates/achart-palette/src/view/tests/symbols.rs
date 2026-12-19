@@ -661,6 +661,7 @@ fn lines_in(commands: &[achart_draw::Command], rect: achart_draw::Rect) -> Vec<V
             | achart_draw::Command::FillTriangles { .. }
             | achart_draw::Command::StrokeRects { .. }
             | achart_draw::Command::Segments { .. }
+            | achart_draw::Command::Shadow { .. }
             | achart_draw::Command::Text { .. } => {}
         }
     }

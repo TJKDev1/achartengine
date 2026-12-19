@@ -99,6 +99,7 @@ impl PanelCall {
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
                 | Command::Text { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .ok_or_else(|| Error::new("the panel drew no button"))?;

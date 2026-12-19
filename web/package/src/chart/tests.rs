@@ -126,6 +126,7 @@ fn frame(chart: &mut Chart) -> Vec<Command> {
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Text { .. } => vec![command],
             })
             .collect()

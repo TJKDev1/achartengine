@@ -184,6 +184,7 @@ fn segment_colors(commands: &[Command]) -> Vec<Paint> {
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
             | Command::Text { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect()
@@ -195,7 +196,8 @@ fn paints(commands: &[Command]) -> Vec<Paint> {
         .filter_map(|command| match command {
             Command::FillRects { color, .. }
             | Command::FillTriangles { color, .. }
-            | Command::Text { color, .. } => Some(*color),
+            | Command::Text { color, .. }
+            | Command::Shadow { color, .. } => Some(*color),
             Command::Segments { stroke, .. }
             | Command::Polyline { stroke, .. }
             | Command::StrokeRects { stroke, .. } => Some(stroke.color),
@@ -1197,6 +1199,7 @@ fn table_sort_only_mode_keeps_readable_text_and_arrow_row_cursor() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Clip { .. } => None,
         })
         .collect();

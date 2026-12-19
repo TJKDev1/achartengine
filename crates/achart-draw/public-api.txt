@@ -508,6 +508,30 @@ impl core::marker::Unpin for achart_draw::semantic::States
 impl core::marker::UnsafeUnpin for achart_draw::semantic::States
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::semantic::States
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::semantic::States
+pub mod achart_draw::shadow
+pub struct achart_draw::shadow::Band
+pub achart_draw::shadow::Band::color: achart_draw::Color
+pub achart_draw::shadow::Band::triangles: alloc::vec::Vec<[achart_draw::Point; 3]>
+impl core::clone::Clone for achart_draw::shadow::Band
+pub fn achart_draw::shadow::Band::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_draw::shadow::Band
+pub fn achart_draw::shadow::Band::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_draw::shadow::Band
+pub fn achart_draw::shadow::Band::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_draw::shadow::Band
+impl core::marker::Forget for achart_draw::shadow::Band
+impl core::marker::Freeze for achart_draw::shadow::Band
+impl core::marker::Move for achart_draw::shadow::Band
+impl core::marker::Send for achart_draw::shadow::Band
+impl core::marker::Sync for achart_draw::shadow::Band
+impl core::marker::Unpin for achart_draw::shadow::Band
+impl core::marker::UnsafeUnpin for achart_draw::shadow::Band
+impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::shadow::Band
+impl core::panic::unwind_safe::UnwindSafe for achart_draw::shadow::Band
+pub const achart_draw::shadow::MAX_BANDS: u16
+pub fn achart_draw::shadow::bands(achart_draw::Rect, f32, f32, f32, achart_draw::Color) -> alloc::vec::Vec<achart_draw::shadow::Band>
+pub fn achart_draw::shadow::fan(achart_draw::Point, &[achart_draw::Point]) -> alloc::vec::Vec<[achart_draw::Point; 3]>
+pub fn achart_draw::shadow::rounded_outline(achart_draw::Rect, f32) -> alloc::vec::Vec<achart_draw::Point>
 pub mod achart_draw::text
 pub struct achart_draw::text::Boundary
 pub achart_draw::text::Boundary::offset: usize
@@ -675,6 +699,7 @@ pub achart_draw::theme::ColorToken::Series5
 pub achart_draw::theme::ColorToken::Series6
 pub achart_draw::theme::ColorToken::Series7
 pub achart_draw::theme::ColorToken::Series8
+pub achart_draw::theme::ColorToken::Shadow
 pub achart_draw::theme::ColorToken::Surface1
 pub achart_draw::theme::ColorToken::Surface2
 pub achart_draw::theme::ColorToken::Surface3
@@ -691,7 +716,7 @@ pub achart_draw::theme::ColorToken::VolumeUp
 pub achart_draw::theme::ColorToken::Warning
 pub achart_draw::theme::ColorToken::Watermark
 impl achart_draw::theme::ColorToken
-pub const achart_draw::theme::ColorToken::ALL: [Self; 74]
+pub const achart_draw::theme::ColorToken::ALL: [Self; 75]
 pub const fn achart_draw::theme::ColorToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::ColorToken::is_host_only(self) -> bool
 pub const fn achart_draw::theme::ColorToken::is_surface(self) -> bool
@@ -927,6 +952,8 @@ pub achart_draw::theme::LengthToken::PaletteRowHeight
 pub achart_draw::theme::LengthToken::PaletteWidth
 pub achart_draw::theme::LengthToken::SelectedOptionUnderlineWidth
 pub achart_draw::theme::LengthToken::SelectedRowMarkWidth
+pub achart_draw::theme::LengthToken::ShadowBlur
+pub achart_draw::theme::LengthToken::ShadowOffset
 pub achart_draw::theme::LengthToken::SmallRadius
 pub achart_draw::theme::LengthToken::SmallSpace
 pub achart_draw::theme::LengthToken::TextLg
@@ -936,7 +963,7 @@ pub achart_draw::theme::LengthToken::TextXl
 pub achart_draw::theme::LengthToken::TextXs
 pub achart_draw::theme::LengthToken::ThinLineWidth
 impl achart_draw::theme::LengthToken
-pub const achart_draw::theme::LengthToken::ALL: [Self; 24]
+pub const achart_draw::theme::LengthToken::ALL: [Self; 26]
 pub const fn achart_draw::theme::LengthToken::from_name(&str) -> core::option::Option<Self>
 pub const fn achart_draw::theme::LengthToken::name(self) -> &'static str
 impl core::clone::Clone for achart_draw::theme::LengthToken
@@ -1596,6 +1623,12 @@ pub achart_draw::Command::Polyline::stroke: achart_draw::Stroke
 pub achart_draw::Command::Segments
 pub achart_draw::Command::Segments::segments: alloc::vec::Vec<[achart_draw::Point; 2]>
 pub achart_draw::Command::Segments::stroke: achart_draw::Stroke
+pub achart_draw::Command::Shadow
+pub achart_draw::Command::Shadow::blur: achart_draw::Length
+pub achart_draw::Command::Shadow::color: achart_draw::Paint
+pub achart_draw::Command::Shadow::offset: achart_draw::Length
+pub achart_draw::Command::Shadow::radius: achart_draw::Length
+pub achart_draw::Command::Shadow::rect: achart_draw::Rect
 pub achart_draw::Command::StrokeRects
 pub achart_draw::Command::StrokeRects::rects: alloc::vec::Vec<achart_draw::Rect>
 pub achart_draw::Command::StrokeRects::stroke: achart_draw::Stroke

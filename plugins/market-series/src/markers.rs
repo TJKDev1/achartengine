@@ -591,6 +591,7 @@ mod tests {
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
                 | Command::Text { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .flatten()
@@ -762,6 +763,7 @@ mod tests {
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
                 | Command::Text { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .flatten()
@@ -1054,6 +1056,7 @@ mod tests {
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Clip { .. } => None,
             })
             .collect()

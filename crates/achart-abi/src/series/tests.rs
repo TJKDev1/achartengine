@@ -339,6 +339,13 @@ fn text_and_clip_commands(pt: achart_draw::Point, rect: Rect) -> Vec<Command> {
             font: Font::Token(FontToken::Mono),
             weight: Weight::Token(WeightToken::Text),
         },
+        Command::Shadow {
+            rect,
+            radius: Length::Token(LengthToken::LargeRadius),
+            color: Paint::Token(ColorToken::Shadow),
+            offset: Length::Pixels(12.0),
+            blur: Length::Token(LengthToken::ShadowBlur),
+        },
         Command::Clip {
             offset: pt,
             rect,

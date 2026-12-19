@@ -37,6 +37,18 @@ impl Theme {
                     *color = Paint::Color(self.paint(*color, step));
                     *weight = Weight::Number(self.weight(*weight));
                 }
+                Command::Shadow {
+                    radius,
+                    color,
+                    offset,
+                    blur,
+                    ..
+                } => {
+                    *color = Paint::Color(self.paint(*color, step));
+                    for length in [radius, offset, blur] {
+                        *length = Length::Pixels(self.pixels(*length));
+                    }
+                }
                 Command::Clip { commands, .. } => self.resolve_tokens(commands, step),
             }
         }

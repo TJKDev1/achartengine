@@ -570,3 +570,38 @@ fn the_measurer_measures_as_achart_text_does_at_its_scale() {
         );
     }
 }
+
+#[test]
+fn a_shadow_darkens_under_and_around_a_surface_and_fades_out() {
+    let shadow = Command::Shadow {
+        rect: rect(40.0, 40.0, 80.0, 40.0),
+        radius: Length::Pixels(8.0),
+        color: Paint::Color(Color { a: 200, ..BLACK }),
+        offset: Length::Pixels(10.0),
+        blur: Length::Pixels(16.0),
+    };
+    let image = draw(core::slice::from_ref(&shadow), 160, 160);
+    let grey = |x, y| image.pixel(x, y).map(|pixel| pixel.r);
+    // Inside the moved shape, deeper than the blur: the colour at full strength over white.
+    // 255 * (1 - 200/255) is 55, and the stacked bands round a little.
+    let inside = grey(80, 70).unwrap();
+    assert!(
+        (53..=58).contains(&inside),
+        "full strength inside: {inside}"
+    );
+    // At the moved bottom edge, y = 90: about half.
+    let edge = grey(80, 90).unwrap();
+    assert!((140..=170).contains(&edge), "half at the edge: {edge}");
+    // Past the blur, the white is untouched.
+    assert_eq!(grey(80, 107), Some(255), "nothing past the blur below");
+    assert_eq!(grey(80, 33), Some(255), "nothing past the blur above");
+    // The shadow falls down: more below the surface than above it.
+    assert!(grey(80, 96) < grey(80, 34), "falls down");
+    let column: Vec<u8> = (70..110).map(|y| grey(80, y).unwrap()).collect();
+    assert!(
+        column.windows(2).all(|pair| pair[0] <= pair[1]),
+        "lightens steadily down from the inside: {column:?}"
+    );
+    // Same commands, same pixels.
+    assert!(image == draw(&[shadow], 160, 160), "deterministic");
+}

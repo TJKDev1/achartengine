@@ -183,6 +183,7 @@ impl App {
                 | Command::FillTriangles { .. }
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Text { .. } => false,
             })
         }
@@ -314,7 +315,8 @@ fn labels_at(commands: &[Command], base: Point) -> Vec<(String, Point)> {
             | Command::FillTriangles { .. }
             | Command::Segments { .. }
             | Command::Polyline { .. }
-            | Command::StrokeRects { .. } => Vec::new(),
+            | Command::StrokeRects { .. }
+            | Command::Shadow { .. } => Vec::new(),
         })
         .collect()
 }

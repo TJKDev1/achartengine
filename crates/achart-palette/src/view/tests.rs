@@ -113,6 +113,7 @@ fn count_token_fills(commands: &[Command], token: ColorToken) -> usize {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. } => 0,
         })
         .sum()
@@ -857,6 +858,7 @@ fn frame_geometry_and_clip_inset_match_theme_padding() {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. } => None,
         })
         .expect("Clip");
@@ -2298,6 +2300,7 @@ fn find_filled_rects(commands: &[Command], token: ColorToken) -> Vec<Rect> {
             | Command::Segments { .. }
             | Command::Polyline { .. }
             | Command::StrokeRects { .. }
+            | Command::Shadow { .. }
             | Command::Text { .. } => {}
         }
     }
@@ -2314,7 +2317,8 @@ fn has_text_with_token(commands: &[Command], needle: &str, token: ColorToken) ->
         | Command::FillTriangles { .. }
         | Command::Segments { .. }
         | Command::Polyline { .. }
-        | Command::StrokeRects { .. } => false,
+        | Command::StrokeRects { .. }
+        | Command::Shadow { .. } => false,
     })
 }
 
@@ -2322,6 +2326,31 @@ fn themed_with(text: &str) -> Theme {
     let file = achart_draw::theme::ThemeFile::parse("palette-custom", text)
         .expect("custom palette theme parses");
     Theme::from_layers(achart_draw::theme::Mode::Dark, vec![file.layer])
+}
+
+#[test]
+fn the_box_casts_a_shadow_under_its_surface() {
+    let app_cmds = vec![app_cmd("cmd.grid", "Grid Toggle")];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    let frame = palette.draw(placement(), &draw);
+    assert_eq!(
+        frame.commands.first(),
+        Some(&Command::Shadow {
+            rect: frame.rect,
+            radius: Length::Pixels(theme.length(LengthToken::PaletteRadius)),
+            color: Paint::Token(ColorToken::Shadow),
+            offset: Length::Token(LengthToken::ShadowOffset),
+            blur: Length::Token(LengthToken::ShadowBlur),
+        }),
+        "the shadow comes first, so the surface covers its inside"
+    );
 }
 
 #[test]
@@ -2353,7 +2382,7 @@ fn palette_draws_with_palette_theme_tokens_in_single_and_multi_group() {
         );
         assert!(
             matches!(
-                frame.commands.first(),
+                frame.commands.get(1),
                 Some(Command::FillTriangles { color, triangles })
                     if *color == Paint::Token(ColorToken::PaletteSurface) && triangles.len() == 20
             ),
@@ -2361,7 +2390,7 @@ fn palette_draws_with_palette_theme_tokens_in_single_and_multi_group() {
         );
         assert!(
             matches!(
-                frame.commands.get(1),
+                frame.commands.get(2),
                 Some(Command::Polyline { stroke, points })
                     if stroke.color == Paint::Token(ColorToken::Divider) && points.len() == 21
             ),
@@ -2449,11 +2478,11 @@ fn overriding_palette_length_tokens_updates_width_row_height_and_radius() {
         (selected[0].height - 36.0).abs() < 0.01,
         "custom height.palette-row"
     );
-    let Some(Command::Polyline { points, .. }) = frame.commands.get(1) else {
+    let Some(Command::Polyline { points, .. }) = frame.commands.get(2) else {
         panic!("expected rounded border polyline");
     };
     assert_rounded_outline(frame.rect, points, 16.0);
-    let Some(Command::FillTriangles { triangles, .. }) = frame.commands.first() else {
+    let Some(Command::FillTriangles { triangles, .. }) = frame.commands.get(1) else {
         panic!("expected rounded surface triangles");
     };
     assert_eq!(triangles.len(), 20, "20 fan triangles cover the perimeter");
@@ -2488,7 +2517,7 @@ fn zero_huge_and_empty_box_radius_cases_render_safely() {
     let sharp_frame = palette.draw(placement(), &draw_ctx(&sharp));
     assert!(
         matches!(
-            sharp_frame.commands.first(),
+            sharp_frame.commands.get(1),
             Some(Command::FillRects { color, rects })
                 if *color == Paint::Token(ColorToken::PaletteSurface) && rects == &[sharp_frame.rect]
         ),
@@ -2496,7 +2525,7 @@ fn zero_huge_and_empty_box_radius_cases_render_safely() {
     );
     assert!(
         matches!(
-            sharp_frame.commands.get(1),
+            sharp_frame.commands.get(2),
             Some(Command::StrokeRects { stroke, rects })
                 if stroke.color == Paint::Token(ColorToken::Divider) && rects == &[sharp_frame.rect]
         ),
@@ -2505,7 +2534,7 @@ fn zero_huge_and_empty_box_radius_cases_render_safely() {
 
     let huge = themed_with("radius.palette = 999\n");
     let huge_frame = palette.draw(placement(), &draw_ctx(&huge));
-    let Some(Command::Polyline { points, .. }) = huge_frame.commands.get(1) else {
+    let Some(Command::Polyline { points, .. }) = huge_frame.commands.get(2) else {
         panic!("huge radius clamps to rounded outline");
     };
     let max_r = huge_frame.rect.width.min(huge_frame.rect.height) / 2.0;
@@ -2518,10 +2547,7 @@ fn zero_huge_and_empty_box_radius_cases_render_safely() {
     };
     let empty_frame = palette.draw(zero_area, &draw_ctx(&huge));
     assert!(
-        matches!(
-            empty_frame.commands.first(),
-            Some(Command::FillRects { .. })
-        ),
+        matches!(empty_frame.commands.get(1), Some(Command::FillRects { .. })),
         "zero-area box falls back to FillRects"
     );
 }
@@ -2647,6 +2673,7 @@ fn find_filled_rects_window(commands: &[Command], token: ColorToken) -> Vec<Rect
                 | Command::Segments { .. }
                 | Command::Polyline { .. }
                 | Command::StrokeRects { .. }
+                | Command::Shadow { .. }
                 | Command::Text { .. } => {}
             }
         }
@@ -3473,4 +3500,58 @@ fn an_open_palette_marks_a_plugins_toggle_and_follows_its_state() {
         (Some(true), true, false),
         "reported on again"
     );
+}
+
+#[test]
+fn the_shadow_has_the_corners_of_the_box() {
+    let history = History::new();
+    let sources = Sources::default();
+    let ctx = qctx(&sources, &history, 100);
+    let radius_of = |theme: &Theme, area: Placement| {
+        let mut palette = Palette::new();
+        palette.open(None, &ctx);
+        let frame = palette.draw(area, &draw_ctx(theme));
+        match frame.commands.first() {
+            Some(Command::Shadow { radius, .. }) => *radius,
+            other => panic!("expected the shadow first, got {other:?}"),
+        }
+    };
+    let short = Placement {
+        window_width: 800.0,
+        window_height: 60.0,
+        anchor: None,
+    };
+    let huge = themed_with("radius.palette = 500\n");
+    let Length::Pixels(cut) = radius_of(&huge, short) else {
+        panic!("pixels");
+    };
+    let box_height = {
+        let mut palette = Palette::new();
+        palette.open(None, &ctx);
+        palette.draw(short, &draw_ctx(&huge)).rect.height
+    };
+    assert!((cut - box_height / 2.0).abs() < 0.01, "cut to half the box");
+    let sharp = themed_with("radius.palette = -3\n");
+    assert_eq!(
+        radius_of(&sharp, placement()),
+        Length::Pixels(0.0),
+        "square"
+    );
+    let box_rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        width: 100.0,
+        height: 40.0,
+    };
+    for (radius, corner) in [
+        (f32::INFINITY, 0.0),
+        (f32::NAN, 0.0),
+        (6.0, 6.0),
+        (90.0, 20.0),
+    ] {
+        let Command::Shadow { radius: drawn, .. } = box_shadow(box_rect, radius) else {
+            panic!("a shadow");
+        };
+        assert_eq!(drawn, Length::Pixels(corner), "radius {radius}");
+    }
 }
