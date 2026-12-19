@@ -285,10 +285,11 @@ pub fn check_entry_for(
     }
 }
 
-/// Checks a node's input values against `schema` as [`check_entry_for`] checks an entry's: each
-/// names a field the schema has, in a group of inputs, and fits it. The palette's Add gives such
-/// values (ADR 0075). Returns every value that doesn't fit, so an empty list means all of them
-/// do.
+/// The input values in `values` that don't fit `schema`, such as those of the palette's Add
+/// (ADR 0075).
+///
+/// A value fits if it names a field of an inputs group and fits that field, as
+/// [`check_entry_for`] checks an entry's values. `plugin` allows the plugin's own tokens.
 #[must_use]
 pub fn check_input_values(
     schema: &SettingsSchema,

@@ -45,9 +45,9 @@ pub struct AddToChart<'a> {
 /// its series in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneChoice {
-    /// Over the price: the pane and axis of the chart's first series in the graph's order,
-    /// usually its candles, or the chart's top pane and its first axis if it has no series.
-    /// An overlay such as a moving average goes here.
+    /// Over the price: the pane and axis of the first series on the chart that reads what the
+    /// node's first input reads, usually the candles, or else the chart's top pane and its
+    /// first axis. An overlay such as a moving average goes here.
     Price,
     /// A new pane at the bottom of the chart, a quarter of its height, with an axis of its own.
     /// An oscillator such as RSI goes here.
@@ -65,8 +65,9 @@ pub struct AddedToChart {
     pub placement: Placement,
 }
 
-/// Why [`Windows::add_to_chart`](crate::Windows::add_to_chart) refused an add. It then made no
-/// edit, except with [`AddToChartError::NotTakenBack`].
+/// Why [`Windows::add_to_chart`](crate::Windows::add_to_chart) refused an add. Every error
+/// leaves the graph and the layout as they were, except [`AddToChartError::NotTakenBack`], after
+/// which some edits stay made.
 #[derive(Debug)]
 pub enum AddToChartError {
     /// No compute plugin with this id is loaded.
@@ -77,7 +78,9 @@ pub enum AddToChartError {
     Invalid(Vec<InvalidValue>),
     /// The chart isn't in the graph or in an open window.
     NoSuchChart(ChartId),
-    /// No output of the chart's series fits the node's input at this index.
+    /// No output of the chart's series fits the node's input at this index, counting from 0 in
+    /// the order the plugin declares its inputs. Inputs have no names, so the palette can say
+    /// which only by position.
     NoInputFits(usize),
     /// The node's outputs have no `f64` column for a series to draw.
     NothingToDraw,
@@ -149,6 +152,13 @@ pub(crate) struct StartedAdd {
     wires: Vec<OutputPort>,
     /// The undo step's label, such as `Add SMA`.
     pub(crate) label: String,
+}
+
+impl StartedAdd {
+    /// The output the node's first input will read, or `None` for a node without inputs.
+    pub(crate) fn first_wire(&self) -> Option<OutputPort> {
+        self.wires.first().copied()
+    }
 }
 
 impl Host {

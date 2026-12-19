@@ -453,8 +453,8 @@ series and then each series' inputs, whose schema satisfies the input's. So a mo
 reads `close` takes the source the candles read, and an input that no output fits refuses the
 add. Each `f64` column of the node's outputs gets a series of the kind the caller names, such as
 `chart.line`, with the column in its `column` setting. A manifest has no hint for overlay or
-oscillator, so the step's `place` decides: `0` puts the series on the pane and axis of the
-chart's first series, `1` on a new pane at the bottom, a quarter of the chart's height.
+oscillator, so the step's `place` decides: `0` puts the series on the pane and axis of the first
+series on the chart that reads what the node's first input reads, `1` on a new pane at the bottom, a quarter of the chart's height.
 
 The node, its own layer, its wires, its series and the new pane's layout edit are one group,
 labelled `Add` and the plugin's name, so one undo takes them all back and a redo puts back the

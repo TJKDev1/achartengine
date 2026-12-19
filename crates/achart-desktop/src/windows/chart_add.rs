@@ -1,17 +1,19 @@
 //! Adding a plugin's node to a chart, with its series in the price pane or a new pane, as one
 //! undo group (ADR 0065, ADR 0075).
 
-use achart_core::{ChartId, Graph, Placement};
+use achart_core::{ChartId, Graph, OutputPort, Placement};
 use achart_view::{Chart, PaneLayout};
 
 use super::{Relaid, WindowKey, Windows, record};
 use crate::{AddToChart, AddToChartError, AddedToChart, Host, PaneChoice};
 
 impl Windows {
-    /// Adds a node of the loaded compute plugin `add.plugin` to the chart `add.chart` with the
-    /// input values `add.inputs`, and shows each `f64` column of its outputs as a series of
-    /// `add.series` in the pane `add.pane` names, all in one undo group labelled with the
-    /// plugin's name, such as `Add SMA`. The palette's Add step makes this call (ADR 0075).
+    /// Adds a compute plugin's node and a series for each of its columns to a chart, as one undo
+    /// step.
+    ///
+    /// The palette's Add step makes this call (ADR 0075). The step's label is `Add` and the
+    /// plugin's name, such as `Add SMA`. Each `f64` column of the node's outputs gets a series of
+    /// kind `add.series`, and `add.pane` chooses whether they go over the price or on a new pane.
     ///
     /// - The chart owns the node and its series, so closing the chart removes them.
     /// - The node's settings are what its stack resolves to with the input values as its own
@@ -19,9 +21,9 @@ impl Windows {
     /// - Each of the node's inputs is wired to the first output whose schema satisfies the
     ///   input's, in the order the graph lists the chart's series and then each series' inputs.
     ///   A moving average that reads `close` takes the source the candles read.
-    /// - [`PaneChoice::Price`] places the series on the pane and axis of the chart's first
-    ///   series, and [`PaneChoice::New`] on a new pane at the bottom, which the window's layout
-    ///   gets in the same group.
+    /// - [`PaneChoice::Price`] places the series on the pane and axis of the first series that
+    ///   reads what the node's first input reads, and [`PaneChoice::New`] on a new pane at the
+    ///   bottom, which the window's layout gets in the same group.
     ///
     /// An undo takes back the node, its wires, its series and the new pane together; the app
     /// passes the walked app edits through [`walked`](Self::walked) as for any other undo. A
@@ -57,8 +59,10 @@ impl Windows {
             .and_then(|layout| layout.chart_mut(add.chart))
             .ok_or(AddToChartError::NoSuchChart(add.chart))?;
         let placement = match add.pane {
-            PaneChoice::Price => price_placement(host.graph(), add.chart, &chart.panes)
-                .ok_or(AddToChartError::NoSuchChart(add.chart))?,
+            PaneChoice::Price => {
+                { price_placement(host.graph(), add.chart, started.first_wire(), &chart.panes) }
+                    .ok_or(AddToChartError::NoSuchChart(add.chart))?
+            }
             PaneChoice::New => new_pane(add.chart, chart)?,
         };
         host.graph_mut()
@@ -74,7 +78,9 @@ impl Windows {
             );
         }
         host.graph_mut().end_group();
-        if let Some(window) = self.open.get_mut(&key) {
+        if add.pane == PaneChoice::New
+            && let Some(window) = self.open.get_mut(&key)
+        {
             window.layout = after;
         }
         Ok(added)
@@ -88,14 +94,23 @@ impl Windows {
     }
 }
 
-/// Where a series over the price of `chart` goes: the pane and axis of the chart's first series
-/// in the graph's order whose axis is still in `panes`, or else the top pane and its first axis.
-fn price_placement(graph: &Graph, chart: ChartId, panes: &PaneLayout) -> Option<Placement> {
-    let first = graph
+/// Where a series over the price of `chart` goes: the pane and axis of the chart's first series,
+/// in the graph's order, that reads `feeding`, the output the node's first input reads, if its
+/// axis is still in `panes`; or else the top pane and its first axis. Taking the series that
+/// reads the same data, rather than the chart's first, keeps an overlay off an oscillator's pane
+/// when the user reordered the series.
+fn price_placement(
+    graph: &Graph,
+    chart: ChartId,
+    feeding: Option<OutputPort>,
+    panes: &PaneLayout,
+) -> Option<Placement> {
+    let reading = graph
         .series_in_order()
+        .filter(|(_, series)| feeding.is_some_and(|output| series.inputs.contains(&output)))
         .flat_map(|(_, series)| &series.placements)
         .find(|at| at.chart == chart && panes.axis(at.axis).is_some());
-    if let Some(&placement) = first {
+    if let Some(&placement) = reading {
         return Some(placement);
     }
     let top = panes.panes().first()?;

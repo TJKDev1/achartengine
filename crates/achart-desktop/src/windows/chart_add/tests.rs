@@ -395,3 +395,24 @@ fn a_plugin_that_isnt_compute_is_refused() {
         "a panel isn't added to a chart, got {error:?}"
     );
 }
+
+#[test]
+fn an_overlay_follows_the_series_it_reads_after_a_reorder() {
+    let mut app = App::new("chart-add-reordered");
+    let oscillator = app.add_sma(&period(14), PaneChoice::New).unwrap();
+    // The oscillator's line now draws first, so the chart's first series is on its pane.
+    app.host
+        .graph_mut()
+        .move_series(oscillator.series[0], 0)
+        .unwrap();
+    let overlay = app.add_sma(&period(3), PaneChoice::Price).unwrap();
+    assert_eq!(
+        overlay.placement,
+        Placement {
+            chart: app.chart,
+            pane: PANE,
+            axis: AXIS,
+        },
+        "the pane of the source's line, which reads the overlay's input"
+    );
+}
