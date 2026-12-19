@@ -59,6 +59,7 @@ fn sample_app_commands() -> Vec<AppCommand> {
                 undoable: false,
                 plannable: false,
                 sensitive: true,
+                toggle: false,
             }),
             shortcut: None,
             toggled_on: None,

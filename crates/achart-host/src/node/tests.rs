@@ -1621,3 +1621,136 @@ fn a_trapping_or_failing_update_clears_the_step_time() {
         "the next call outside a step has no step time"
     );
 }
+
+const TOGGLER: &str = "test.toggler";
+
+/// A node of [`TOGGLER`] on `bus`, which declares the toggle `crosshair`, answering with
+/// `responses` and making `host_calls` in each request.
+fn toggling_node(
+    bus: &crate::Bus,
+    responses: &[Response],
+    host_calls: Vec<Vec<Vec<u8>>>,
+) -> PluginNode<TestPlugin<HostServices>> {
+    use achart_abi::commands::{CommandFlags, StaticCommand, StaticCommands};
+    const COMMANDS: StaticCommands = StaticCommands {
+        commands: &[StaticCommand::new("crosshair", "Crosshair").with_flags(CommandFlags::TOGGLE)],
+        keybindings: &[],
+        menu: &[],
+    };
+    let commands = COMMANDS.to_commands().unwrap();
+    bus.install_commands(TOGGLER, commands.clone());
+    let services = HostServices::new(Logs::new(), Grants::default())
+        .with_commands(TOGGLER, commands)
+        .with_bus(bus.clone());
+    let link = services.link();
+    let limits = Limits {
+        fuel: FUEL,
+        memory_bytes: 2 * 64 * 1024,
+        deadline_ticks: None,
+    };
+    let mut plugin = TestRuntime.instantiate(&(), limits, services).unwrap();
+    plugin.responses = responses.iter().map(|r| r.encode().unwrap()).collect();
+    plugin.host_calls = host_calls.into();
+    PluginNode::new(plugin, Role::Compute, b"", FUEL, link).unwrap()
+}
+
+fn crosshair_state(on: bool) -> Vec<u8> {
+    HostRequest::CommandState {
+        command: "crosshair",
+        on,
+    }
+    .encode()
+    .unwrap()
+}
+
+/// A step's answer that changes nothing.
+fn unchanged() -> Response {
+    Response::Changes {
+        outputs: vec![Vec::new()],
+        rng: Rng::new(1),
+        update_again: false,
+    }
+}
+
+/// Updates `node` at `time` with one bar, as a step does.
+fn update_at(
+    node: &mut PluginNode<TestPlugin<HostServices>>,
+    time: i64,
+) -> Result<Vec<Vec<Change>>, NodeError> {
+    let dataset = bars(&[1.0]);
+    let input = [Input {
+        dataset: &dataset,
+        changes: &[],
+    }];
+    let mut rng = Rng::new(1);
+    node.update(&mut Context::new(Timestamp(time), &mut rng, true), &input)
+}
+
+fn toggle_state(bus: &crate::Bus) -> Option<bool> {
+    bus.command_state(TOGGLER, "crosshair")
+}
+
+#[test]
+fn a_trap_forgets_the_toggle_states_the_node_reported() {
+    // Reported on at Init and off in an update, then on in an update that traps, since no
+    // response is left.
+    let bus = crate::Bus::new();
+    let mut trapping = toggling_node(
+        &bus,
+        &[ports(), unchanged()],
+        vec![
+            vec![crosshair_state(true)],
+            vec![crosshair_state(false)],
+            vec![crosshair_state(true)],
+        ],
+    );
+    assert_eq!(toggle_state(&bus), Some(true), "reported at Init");
+    update_at(&mut trapping, 1).unwrap();
+    assert_eq!(toggle_state(&bus), Some(false), "reported in an update");
+    assert!(
+        update_at(&mut trapping, 2).is_err(),
+        "no response left traps"
+    );
+    assert_eq!(toggle_state(&bus), None, "a trap leaves the state unknown");
+}
+
+#[test]
+fn an_error_answer_forgets_the_states_until_the_node_reports_again() {
+    // Reported on in an update that answers with an error, then in one that succeeds.
+    let bus = crate::Bus::new();
+    let mut errored = toggling_node(
+        &bus,
+        &[ports(), Response::Error("boom".into()), unchanged()],
+        vec![
+            Vec::new(),
+            vec![crosshair_state(true)],
+            vec![crosshair_state(true)],
+        ],
+    );
+    assert_eq!(toggle_state(&bus), None, "no report yet");
+    assert!(
+        update_at(&mut errored, 1).is_err(),
+        "an error answer fails the update"
+    );
+    assert_eq!(
+        toggle_state(&bus),
+        None,
+        "an error answer leaves the state unknown"
+    );
+    update_at(&mut errored, 2).unwrap();
+    assert_eq!(
+        toggle_state(&bus),
+        Some(true),
+        "the graph runs the node again, and a report after the failure holds"
+    );
+}
+
+#[test]
+fn a_broken_node_forgets_its_toggle_states() {
+    // Reported on at Init, then OutputsFor traps, since no response is left.
+    let bus = crate::Bus::new();
+    let broken = toggling_node(&bus, &[ports()], vec![vec![crosshair_state(true)]]);
+    assert_eq!(toggle_state(&bus), Some(true), "reported at Init");
+    let _outputs = broken.outputs_for(&[schema("close")]);
+    assert_eq!(toggle_state(&bus), None, "a broken node's state is unknown");
+}

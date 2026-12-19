@@ -480,6 +480,10 @@ fn only_tags_17_to_33_are_shell_calls() {
         let mut reader = Reader::new(&[]);
         assert!(ShellCall::read(&mut reader, tag, 1).is_err(), "{tag}");
     }
-    let unknown = HostRequest::decode(&[0x91, 34]).unwrap_err();
-    assert_eq!(unknown.kind, ErrorKind::UnknownCall);
+    let command_state_call = HostRequest::decode(&[0x91, 34]).unwrap_err();
+    assert_eq!(
+        command_state_call.kind,
+        ErrorKind::Malformed,
+        "34 is the command state call (ADR 0078)"
+    );
 }

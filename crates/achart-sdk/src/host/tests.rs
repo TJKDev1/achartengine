@@ -424,6 +424,7 @@ fn natively_bus_calls_fail() {
         no_host.clone()
     );
     assert_eq!(command::handle().unwrap_err(), no_host);
+    assert_eq!(command::set_state("crosshair", true), Err(no_host));
 }
 
 /// The decoded messages of subscribe call `id`.

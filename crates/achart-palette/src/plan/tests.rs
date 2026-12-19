@@ -17,11 +17,13 @@ fn sample_commands() -> Vec<Command> {
         undoable: true,
         plannable: true,
         sensitive: false,
+        toggle: false,
     };
     let undo_only = CommandFlags {
         undoable: true,
         plannable: false,
         sensitive: false,
+        toggle: false,
     };
     let sens = CommandFlags {
         sensitive: true,
@@ -414,6 +416,7 @@ fn check_plan_enforces_empty_args_64b_set_and_1024b_arg_caps() {
         undoable: true,
         plannable: true,
         sensitive: false,
+        toggle: false,
     };
     let schema = note_schema();
     let cmds = vec![

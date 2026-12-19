@@ -1120,6 +1120,7 @@ fn apply_replay_store_effect(
         | HostRequest::Respond { .. }
         | HostRequest::HandleCommands
         | HostRequest::MeasureText(_)
-        | HostRequest::Shell(_) => {}
+        | HostRequest::Shell(_)
+        | HostRequest::CommandState { .. } => {}
     }
 }

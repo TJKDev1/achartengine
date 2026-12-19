@@ -111,6 +111,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiffKind
 pub enum achart_host::HostCallKind
 pub achart_host::HostCallKind::CallService
+pub achart_host::HostCallKind::CommandState
 pub achart_host::HostCallKind::Connect
 pub achart_host::HostCallKind::EventStream
 pub achart_host::HostCallKind::Forget
@@ -897,6 +898,7 @@ pub struct achart_host::Bus(_)
 impl achart_host::Bus
 pub fn achart_host::Bus::call_catalog(&self, &str, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
 pub fn achart_host::Bus::call_palette(&self, &str, &str, alloc::vec::Vec<u8>, achart_core::meta::Licence) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
+pub fn achart_host::Bus::command_state(&self, &str, &str) -> core::option::Option<bool>
 pub fn achart_host::Bus::commands(&self) -> alloc::vec::Vec<achart_host::PluginCommands>
 pub fn achart_host::Bus::deliver(&self) -> alloc::vec::Vec<achart_host::Unreached>
 pub fn achart_host::Bus::dependents(&self, &str) -> alloc::vec::Vec<achart_host::Dependent>
@@ -1228,9 +1230,11 @@ pub fn achart_host::HostServices::grants(&self) -> &achart_host::Grants
 pub fn achart_host::HostServices::link(&self) -> achart_host::NodeLink
 pub fn achart_host::HostServices::new(achart_host::Logs, achart_host::Grants) -> Self
 pub fn achart_host::HostServices::with_bus(self, achart_host::Bus) -> Self
+pub fn achart_host::HostServices::with_command_states(self, achart_host::Bus) -> Self
 pub fn achart_host::HostServices::with_commands(self, &str, achart_abi::commands::Commands) -> Self
 pub fn achart_host::HostServices::with_measure(self, alloc::rcs::rc::Rc<dyn achart_draw::text::Measure>) -> Self
 pub fn achart_host::HostServices::with_net(self, &str, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::NetBackend>>) -> Self
+pub fn achart_host::HostServices::with_plugin(self, &str) -> Self
 pub fn achart_host::HostServices::with_secrets(self, alloc::rcs::rc::Rc<dyn achart_host::SecretBackend>) -> Self
 pub fn achart_host::HostServices::with_services(self, &str, achart_abi::services::Services) -> Self
 pub fn achart_host::HostServices::with_shell(self, alloc::rcs::rc::Rc<core::cell::RefCell<dyn achart_host::ShellActions>>) -> Self

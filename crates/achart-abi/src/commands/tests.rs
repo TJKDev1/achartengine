@@ -267,18 +267,22 @@ fn command_flags_follow_their_bit_and_combination_rules() {
     );
     assert_eq!(CommandFlags::SENSITIVE.bits(), 4, "sensitive bit");
 
-    // Exhaustively check all 8 3-bit combinations.
-    for bits in 0_u64..8 {
+    assert!(!CommandFlags::TOGGLE.is_empty(), "toggle isn't empty");
+    assert_eq!(CommandFlags::TOGGLE.bits(), 8, "toggle bit");
+
+    // Exhaustively check all 16 4-bit combinations. Toggle (8) combines with every other flag.
+    for bits in 0_u64..16 {
         let flags = CommandFlags {
             undoable: bits & 1 != 0,
             plannable: bits & 2 != 0,
             sensitive: bits & 4 != 0,
+            toggle: bits & 8 != 0,
         };
         assert_eq!(flags.bits(), bits, "bits for {bits}");
         assert_eq!(flags.is_empty(), bits == 0, "is_empty for {bits}");
-        let valid_general = matches!(bits, 0 | 1 | 3 | 4 | 5);
+        let valid_general = matches!(bits & 7, 0 | 1 | 3 | 4 | 5);
         assert_eq!(flags.fits(), valid_general, "fits for {bits}");
-        let valid_plugin = matches!(bits, 0 | 4);
+        let valid_plugin = matches!(bits & 7, 0 | 4);
         assert_eq!(flags.fits_plugin(), valid_plugin, "fits_plugin for {bits}");
         assert_eq!(
             CommandFlags::from_bits(bits),
@@ -286,7 +290,7 @@ fn command_flags_follow_their_bit_and_combination_rules() {
             "from_bits for {bits}"
         );
     }
-    for unknown in [8, 9, 12, 16, 255, u64::MAX] {
+    for unknown in [16, 17, 24, 32, 255, u64::MAX] {
         assert_eq!(
             CommandFlags::from_bits(unknown),
             None,
@@ -514,6 +518,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
                 undoable: false,
                 plannable: true,
                 sensitive: false,
+                toggle: false,
             })],
             keybindings: &[],
             menu: &[],
@@ -534,6 +539,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
                 undoable: true,
                 plannable: false,
                 sensitive: true,
+                toggle: false,
             })],
             keybindings: &[],
             menu: &[],
@@ -546,6 +552,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
                 undoable: false,
                 plannable: true,
                 sensitive: true,
+                toggle: false,
             })],
             keybindings: &[],
             menu: &[],
@@ -558,6 +565,7 @@ const BROKEN: [(StaticCommands, &str); 27] = [
                 undoable: true,
                 plannable: true,
                 sensitive: true,
+                toggle: false,
             })],
             keybindings: &[],
             menu: &[],
@@ -1001,7 +1009,7 @@ fn decode_refuses_malformed_metadata_flags_and_style_groups() {
 
 #[test]
 fn decode_refuses_disallowed_and_unknown_flag_bits() {
-    for bits in [1_u8, 2, 3, 5, 6, 7, 8, 12, 16, 127] {
+    for bits in [1_u8, 2, 3, 5, 6, 7, 9, 10, 16, 127] {
         let bytes = [
             0x93, 0x91, 0x93, 0xa1, b'a', 0xa1, b'A', 0x94, 0x90, 0x90, bits, 0xc0, 0x90, 0x90,
         ];
@@ -1016,8 +1024,49 @@ fn decode_refuses_disallowed_and_unknown_flag_bits() {
     }
 }
 
-const FLAGS_RULE: &str = "a command's flags: 0 or 4 (sensitive); a plugin's command may be \
-                          neither undoable (1) nor plannable (2)";
+const FLAGS_RULE: &str = "a command's flags: a sum of 4 (sensitive) and 8 (toggle); a \
+                          plugin's command may be neither undoable (1) nor plannable (2)";
+
+#[test]
+fn a_toggle_round_trips_alone_and_with_sensitive() {
+    const TOGGLES: StaticCommands = StaticCommands {
+        commands: &[
+            command("crosshair", "Crosshair").with_flags(CommandFlags::TOGGLE),
+            command("live", "Live trading").with_flags(CommandFlags {
+                sensitive: true,
+                toggle: true,
+                ..CommandFlags::NONE
+            }),
+            command("mark", "Mark"),
+        ],
+        keybindings: &[],
+        menu: &[],
+    };
+    let bytes = TOGGLES.encode::<{ TOGGLES.encoded_len() }>().unwrap();
+    assert_eq!(
+        bytes.get(26),
+        Some(&8),
+        "a toggle's flags encode as 8, after [\"crosshair\", \"Crosshair\", [[], [],"
+    );
+    let decoded = Commands::decode(&bytes).unwrap();
+    assert_eq!(
+        Some(&decoded),
+        TOGGLES.to_commands().as_ref(),
+        "toggles round-trip"
+    );
+    assert!(decoded.is_toggle("crosshair"), "a toggle alone");
+    assert!(decoded.is_toggle("live"), "a sensitive toggle");
+    assert!(!decoded.is_toggle("mark"), "a command with no flags");
+    assert!(
+        !decoded.is_toggle("missing"),
+        "a command it doesn't declare"
+    );
+    assert_eq!(
+        decoded.command("live").map(|command| command.flags.bits()),
+        Some(12),
+        "sensitive and toggle sum to 12"
+    );
+}
 
 /// `count` distinct command ids, `c0`, `c1` and so on, leaked so a `StaticCommands` can hold
 /// them.

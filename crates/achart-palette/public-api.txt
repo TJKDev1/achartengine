@@ -1357,6 +1357,7 @@ pub achart_palette::rows::PluginCommand::manifest: achart_abi::manifest::Manifes
 pub achart_palette::rows::PluginCommand::plugin_id: alloc::string::String
 pub achart_palette::rows::PluginCommand::plugin_name: alloc::string::String
 pub achart_palette::rows::PluginCommand::shortcut: core::option::Option<alloc::string::String>
+pub achart_palette::rows::PluginCommand::toggled_on: core::option::Option<bool>
 impl core::clone::Clone for achart_palette::rows::PluginCommand
 pub fn achart_palette::rows::PluginCommand::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PluginCommand
@@ -3538,6 +3539,7 @@ pub achart_palette::PluginCommand::manifest: achart_abi::manifest::Manifest
 pub achart_palette::PluginCommand::plugin_id: alloc::string::String
 pub achart_palette::PluginCommand::plugin_name: alloc::string::String
 pub achart_palette::PluginCommand::shortcut: core::option::Option<alloc::string::String>
+pub achart_palette::PluginCommand::toggled_on: core::option::Option<bool>
 impl core::clone::Clone for achart_palette::rows::PluginCommand
 pub fn achart_palette::rows::PluginCommand::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PluginCommand

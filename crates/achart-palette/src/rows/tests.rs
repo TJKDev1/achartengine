@@ -162,6 +162,7 @@ fn plug_cmd(plugin_id: &str, cmd_id: &str, title: &str, perms: Vec<Permission>) 
         installed_at: Timestamp(1),
         command: command_with(cmd_id, title, CommandFlags::default()),
         shortcut: None,
+        toggled_on: None,
     }
 }
 

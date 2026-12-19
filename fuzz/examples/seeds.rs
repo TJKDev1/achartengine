@@ -224,6 +224,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
                         key: ChordKey::Character("m".into()),
                     }],
                     menus: vec![MenuContext::Chart],
+                    on: Some(true),
                 }],
             })
             .encode()?,
@@ -892,6 +893,13 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             },
         ),
         ("handle_commands", HostRequest::HandleCommands),
+        (
+            "command_state",
+            HostRequest::CommandState {
+                command: "show-marks",
+                on: true,
+            },
+        ),
         (
             "measure_text_mono",
             HostRequest::MeasureText(Run {

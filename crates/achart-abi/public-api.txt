@@ -558,11 +558,13 @@ impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Command
 pub struct achart_abi::commands::CommandFlags
 pub achart_abi::commands::CommandFlags::plannable: bool
 pub achart_abi::commands::CommandFlags::sensitive: bool
+pub achart_abi::commands::CommandFlags::toggle: bool
 pub achart_abi::commands::CommandFlags::undoable: bool
 impl achart_abi::commands::CommandFlags
 pub const achart_abi::commands::CommandFlags::NONE: Self
 pub const achart_abi::commands::CommandFlags::PLANNABLE: Self
 pub const achart_abi::commands::CommandFlags::SENSITIVE: Self
+pub const achart_abi::commands::CommandFlags::TOGGLE: Self
 pub const achart_abi::commands::CommandFlags::UNDOABLE: Self
 pub const fn achart_abi::commands::CommandFlags::bits(self) -> u64
 pub const fn achart_abi::commands::CommandFlags::fits(self) -> bool
@@ -597,6 +599,7 @@ impl achart_abi::commands::Commands
 pub fn achart_abi::commands::Commands::command(&self, &str) -> core::option::Option<&achart_abi::commands::Command>
 pub fn achart_abi::commands::Commands::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::commands::Commands::is_empty(&self) -> bool
+pub fn achart_abi::commands::Commands::is_toggle(&self, &str) -> bool
 impl core::clone::Clone for achart_abi::commands::Commands
 pub fn achart_abi::commands::Commands::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::commands::Commands
@@ -2551,6 +2554,7 @@ pub struct achart_abi::shell::InstalledCommand
 pub achart_abi::shell::InstalledCommand::chords: alloc::vec::Vec<achart_abi::commands::Chord>
 pub achart_abi::shell::InstalledCommand::id: alloc::string::String
 pub achart_abi::shell::InstalledCommand::menus: alloc::vec::Vec<achart_abi::commands::MenuContext>
+pub achart_abi::shell::InstalledCommand::on: core::option::Option<bool>
 pub achart_abi::shell::InstalledCommand::plugin: core::option::Option<alloc::string::String>
 pub achart_abi::shell::InstalledCommand::title: alloc::string::String
 impl core::clone::Clone for achart_abi::shell::InstalledCommand
@@ -2787,6 +2791,9 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::CallService
 pub achart_abi::HostRequest::CallService::request: &'a [u8]
 pub achart_abi::HostRequest::CallService::service: &'a str
+pub achart_abi::HostRequest::CommandState
+pub achart_abi::HostRequest::CommandState::command: &'a str
+pub achart_abi::HostRequest::CommandState::on: bool
 pub achart_abi::HostRequest::Connect
 pub achart_abi::HostRequest::Connect::protocols: alloc::vec::Vec<&'a str>
 pub achart_abi::HostRequest::Connect::secrets: alloc::vec::Vec<achart_abi::SecretUse<'a>>
@@ -3270,6 +3277,7 @@ impl achart_abi::commands::Commands
 pub fn achart_abi::commands::Commands::command(&self, &str) -> core::option::Option<&achart_abi::commands::Command>
 pub fn achart_abi::commands::Commands::decode(&[u8]) -> core::result::Result<Self, achart_abi::DecodeError>
 pub fn achart_abi::commands::Commands::is_empty(&self) -> bool
+pub fn achart_abi::commands::Commands::is_toggle(&self, &str) -> bool
 impl core::clone::Clone for achart_abi::commands::Commands
 pub fn achart_abi::commands::Commands::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_abi::commands::Commands

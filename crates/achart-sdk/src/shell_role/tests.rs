@@ -193,6 +193,7 @@ fn installed(commands: usize) -> ShellRequest {
         title: "Save as".into(),
         chords: Vec::new(),
         menus: Vec::new(),
+        on: None,
     };
     ShellRequest::Installed(Installed {
         panels: vec![PanelPlugin {

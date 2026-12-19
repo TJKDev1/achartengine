@@ -20,7 +20,8 @@ use crate::NodeLink;
 use crate::link::{Answer, Caller, Inbox, InstanceKind, WeakInbox};
 use crate::service_registry::{Dependent, Provider, ServiceRegistry, UnmetNeed};
 
-use commands::{CommandRegistry, Handler};
+pub(crate) use commands::NotAToggle;
+use commands::{CommandRegistry, CommandStates, Handler};
 pub use commands::{InvokeError, PluginCommands};
 
 /// How many messages the bus holds between two deliveries. A publish past it is refused, so a
@@ -100,6 +101,10 @@ pub(crate) const UNKNOWN_LICENCE: Licence = Licence {
 /// [`invoke`](Self::invoke) queues it for every node of the plugin that handles commands, and
 /// [`invoke_node`](Self::invoke_node) for one node. It reaches them at the next delivery, in
 /// the order of the queue, as messages do.
+///
+/// A plugin reports whether each of its toggle commands is on, and
+/// [`command_state`](Self::command_state) reads the latest report while the instance that
+/// made it runs (ADR 0078).
 #[derive(Clone, Debug, Default)]
 pub struct Bus(Rc<RefCell<Topics>>);
 
@@ -117,6 +122,8 @@ struct Topics {
     /// The nodes that handle commands, in the order they started.
     handlers: Vec<Handler>,
     commands: CommandRegistry,
+    /// What the plugins reported of their toggle commands' states (ADR 0078).
+    states: CommandStates,
 }
 
 /// What waits for the next delivery.
@@ -324,14 +331,55 @@ impl Bus {
     /// Records the commands `plugin` offers, with their keybindings and menu entries, in place
     /// of those it had. Call it when the app loads a plugin, with what
     /// [`read_commands`](crate::read_commands) read.
+    ///
+    /// It forgets the states the plugin reported of its toggles, which its new commands may
+    /// not have.
     pub fn install_commands(&self, plugin: &str, commands: Commands) {
-        self.0.borrow_mut().commands.install(plugin, commands);
+        let mut topics = self.0.borrow_mut();
+        topics.commands.install(plugin, commands);
+        topics.states.forget(plugin);
     }
 
-    /// Forgets the commands of `plugin`, when the app removes it. The invocations already
-    /// queued still reach its nodes.
+    /// Forgets the commands of `plugin`, and the states it reported of them, when the app
+    /// removes it. The invocations already queued still reach its nodes.
     pub fn remove_commands(&self, plugin: &str) {
-        self.0.borrow_mut().commands.remove(plugin);
+        let mut topics = self.0.borrow_mut();
+        topics.commands.remove(plugin);
+        topics.states.forget(plugin);
+    }
+
+    /// Whether the toggle command `command` of `plugin` is on, as the plugin last reported
+    /// with [`HostRequest::CommandState`](achart_abi::HostRequest::CommandState) (ADR 0078).
+    /// `None` until a report arrives, and once the node or shell that made the latest report
+    /// is gone or has failed, which a trap, running out of fuel or an error answer does.
+    #[must_use]
+    pub fn command_state(&self, plugin: &str, command: &str) -> Option<bool> {
+        self.0.borrow().states.get(plugin, command)
+    }
+
+    /// Records that the instance with `inbox`, an instance of `plugin`, reported that its
+    /// toggle `command` is `on`.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAToggle`] if `plugin`'s installed commands have no toggle `command`.
+    pub(crate) fn report_state(
+        &self,
+        plugin: &str,
+        command: &str,
+        on: bool,
+        inbox: &Inbox,
+    ) -> Result<(), NotAToggle> {
+        let mut topics = self.0.borrow_mut();
+        let toggle = topics
+            .commands
+            .command(plugin, command)
+            .is_some_and(|declared| declared.flags.toggle);
+        if !toggle {
+            return Err(NotAToggle);
+        }
+        topics.states.report(plugin, command, on, inbox);
+        Ok(())
     }
 
     /// The commands of every installed plugin that offers some, in the byte order of their

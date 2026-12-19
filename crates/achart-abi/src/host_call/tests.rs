@@ -495,7 +495,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 34, 0, 0xa0][..], 34), // tag 34, with a log's fields
+        (&[0x93, 35, 0, 0xa0][..], 35), // tag 35, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -709,6 +709,36 @@ fn the_handle_commands_layout_is_fixed() {
         &[0x92, 15, 0],
         "a handle commands call: an array of 1 at byte 0",
     )]);
+}
+
+#[test]
+fn the_command_state_layout_is_fixed() {
+    let on = HostRequest::CommandState {
+        command: "x",
+        on: true,
+    };
+    assert_eq!(on.encode().unwrap(), [0x93, 34, 0xa1, b'x', 0xc3]);
+    let off = HostRequest::CommandState {
+        command: "x",
+        on: false,
+    };
+    assert_eq!(off.encode().unwrap(), [0x93, 34, 0xa1, b'x', 0xc2]);
+    for request in [on, off] {
+        let bytes = request.encode().unwrap();
+        assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
+        assert_eq!(request.secrets(), None, "it carries no secrets");
+    }
+    assert_malformed(&[
+        (
+            &[0x92, 34, 0xa1, b'x'],
+            "a command state call: an array of 3 at byte 0",
+        ),
+        (&[0x93, 34, 0, 0xc3], "a command's id: a str at byte 2"),
+        (
+            &[0x93, 34, 0xa1, b'x', 1],
+            "whether the command is on: a bool at byte 4",
+        ),
+    ]);
 }
 
 #[test]
