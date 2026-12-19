@@ -1,11 +1,14 @@
 //! A plan step that runs a plugin's toggle (#512).
 
+use achart_abi::commands::Availability;
 use achart_abi::palette::{PanePlace, PlanStep};
 use achart_core::{Settings, Timestamp};
-use achart_host::{InvokedBy, read_manifest};
+use achart_host::{Commands, InvokedBy, read_manifest};
 
 use super::{App, PlanError, StepError, command};
+use crate::PaletteSources;
 use crate::host::tests::wasm;
+use crate::keymap::{KeyOverrides, Keymap, Platform};
 
 const SWITCH: &str = "test.switch";
 
@@ -164,5 +167,45 @@ fn switching_off_the_add_a_toggle_needs_switches_off_the_toggle() {
         ran.steps,
         ["Add achart.sma (Period 5, price pane)"],
         "the rest of the plan runs"
+    );
+}
+
+/// What the shell and the palette show of the switch's `clear`: its availability in Installed,
+/// and whether the palette lists it.
+fn clear_shown(app: &App) -> (Option<Availability>, bool) {
+    let app_commands = Commands::default();
+    let keymap = Keymap::new(
+        &app_commands,
+        &app.host.bus().commands(),
+        &KeyOverrides::default(),
+    );
+    let installed = app.host.installed(&app_commands, &keymap, &[]);
+    let availability = installed
+        .commands
+        .iter()
+        .find(|command| command.plugin.as_deref() == Some(SWITCH) && command.id == "clear")
+        .map(|command| command.availability);
+    let sources = PaletteSources::commands(&app.host, &app_commands, &keymap, Platform::Windows);
+    let listed = sources
+        .plugin_commands
+        .iter()
+        .any(|command| command.plugin_id == SWITCH && command.command.id == "clear");
+    (availability, listed)
+}
+
+#[test]
+fn installed_and_the_palette_follow_what_the_plugin_reports_of_a_command() {
+    let mut app = App::with_switch_on_chart("plan-availability");
+    assert_eq!(
+        clear_shown(&app),
+        (Some(Availability::Disabled), false),
+        "Installed greys it and the palette leaves it out"
+    );
+    app.run(&app.check(&[toggle("labels")])).unwrap();
+    app.settle();
+    assert_eq!(
+        clear_shown(&app),
+        (Some(Availability::Enabled), true),
+        "once there's something to clear, both offer it"
     );
 }

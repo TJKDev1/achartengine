@@ -664,7 +664,8 @@ impl PaletteSources {
 }
 
 /// The commands of the plugins loaded in `host`, each with the chord `shortcut` gives it and
-/// its toggle's state.
+/// its toggle's state. A command its plugin reported disabled or hidden is left out, since the
+/// user can't run it (ADR 0078).
 ///
 /// A plugin whose manifest the host doesn't hold is left out, since the palette can't tell
 /// whether its commands are sensitive. The host doesn't know which plugins are bundled or when
@@ -683,7 +684,11 @@ fn plugin_commands(
             .name
             .clone()
             .unwrap_or_else(|| offered.plugin.clone());
-        for command in &offered.commands.commands {
+        let runnable = offered.commands.commands.iter().filter(|command| {
+            host.command_availability(Some(&offered.plugin), &command.id)
+                .can_run()
+        });
+        for command in runnable {
             commands.push(PluginCommand {
                 plugin_id: offered.plugin.clone(),
                 plugin_name: name.clone(),

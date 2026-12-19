@@ -2687,6 +2687,7 @@ pub fn achart_desktop::Host::palette_refused_permissions(&self, &str) -> alloc::
 pub fn achart_desktop::Host::running_palette_providers(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn achart_desktop::Host::step_palette_providers(&mut self, achart_core::column::Timestamp) -> alloc::vec::Vec<achart_desktop::PaletteProviderFailed>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::command_availability(&self, core::option::Option<&str>, &str) -> achart_abi::commands::Availability
 pub fn achart_desktop::Host::command_state(&self, core::option::Option<&str>, &str) -> core::option::Option<bool>
 pub fn achart_desktop::Host::installed(&self, &achart_abi::commands::Commands, &achart_desktop::Keymap, &[&str]) -> achart_abi::shell::Installed
 pub fn achart_desktop::Host::installed_shells(&self) -> alloc::vec::Vec<alloc::string::String>

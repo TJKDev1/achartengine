@@ -38,7 +38,7 @@ pub use call::{
     ShellCall, ShellCallAnswer,
 };
 
-use crate::commands::{Chord, MenuContext};
+use crate::commands::{Availability, Chord, MenuContext};
 use crate::manifest::valid_id;
 use crate::message::ERROR;
 use crate::panel::{
@@ -385,6 +385,9 @@ pub struct InstalledCommand {
     /// Whether the command, a toggle, is on, or `None` if it isn't a toggle or its state is
     /// unknown (ADR 0078).
     pub on: Option<bool>,
+    /// Whether the user can see and run it now: a menu or the rail shows a disabled command
+    /// greyed and leaves out a hidden one, and the host refuses to run either (ADR 0078).
+    pub availability: Availability,
 }
 
 impl InstalledCommand {
@@ -625,7 +628,7 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
     }
     writer.array(installed.commands.len());
     for command in &installed.commands {
-        writer.array(7);
+        writer.array(8);
         match &command.plugin {
             Some(plugin) => writer.str(plugin),
             None => writer.nil(),
@@ -648,6 +651,7 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
             Some(on) => writer.bool(on),
             None => writer.nil(),
         }
+        writer.uint(command.availability.tag());
     }
     writer.array(installed.tools.len());
     for tool in &installed.tools {
@@ -709,9 +713,9 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
     const EXPECTED_MENU: &str = "a context menu: 0 a chart's plot or 1 a node";
     const EXPECTED_LABELS: &str = "chord labels: an array of one str for each chord";
     reader.fields(
-        7,
+        8,
         "a command: [plugin: str or nil, id: str, title: str, chords, chord labels, menus, \
-         on: bool or nil]",
+         on: bool or nil, availability]",
     )?;
     let plugin = if reader.nil() {
         None
@@ -737,6 +741,7 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
     } else {
         Some(reader.bool("whether a toggle is on: a bool or nil")?)
     };
+    let availability = Availability::read(reader)?;
     Ok(InstalledCommand {
         plugin,
         id,
@@ -745,6 +750,7 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
         chord_labels,
         menus,
         on,
+        availability,
     })
 }
 

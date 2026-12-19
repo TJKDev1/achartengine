@@ -46,8 +46,13 @@
 //! [`set_state`], once after it's built and again each time the state changes, so the app's
 //! menus and command palette can mark it (ADR 0078). Until the first report, and after the
 //! instance that made it fails or goes, the app shows no mark.
+//!
+//! A command that has nothing to act on, such as "Toggle tools" with no tool plugin installed,
+//! can be greyed or taken out of the menus with [`set_availability`], on the same terms: the
+//! report holds while the instance that made it runs, and the command is enabled again after
+//! (ADR 0078). The user can't run a disabled or hidden command.
 
-pub use achart_abi::commands::{ChartPoint, Invocation};
+pub use achart_abi::commands::{Availability, ChartPoint, Invocation};
 use achart_abi::{CallValue, HostRequest};
 
 use super::{HostError, abandon, finish, malformed, results, start_pending};
@@ -77,6 +82,35 @@ pub fn handle() -> Result<Handling, HostError> {
 /// [`ErrorKind::Failed`](super::ErrorKind::Failed) from a host that keeps no command states.
 pub fn set_state(command: &str, on: bool) -> Result<(), HostError> {
     finish(&HostRequest::CommandState { command, on })
+}
+
+/// Tells the host whether the user can see and run `command`, one of the plugin's commands.
+/// Call it each time that changes, as with [`set_state`].
+///
+/// [`Availability::Disabled`] greys the command in the menus and the rail and leaves it out of
+/// the command palette. [`Availability::Hidden`] leaves it out of all three.
+///
+/// ```
+/// use achart_sdk::host::command::{self, Availability};
+///
+/// /// Hides "Toggle tools" while no tool plugin is installed.
+/// fn show_tools_command(tools_installed: bool) {
+///     let availability = if tools_installed { Availability::Enabled } else { Availability::Hidden };
+///     // Natively there's no host, so the call fails and changes nothing.
+///     let _reported = command::set_availability("toggle-tools", availability);
+/// }
+/// # show_tools_command(false);
+/// ```
+///
+/// # Errors
+///
+/// As [`set_state`], with [`ErrorKind::Malformed`](super::ErrorKind::Malformed) if the plugin
+/// declares no command `command`.
+pub fn set_availability(command: &str, availability: Availability) -> Result<(), HostError> {
+    finish(&HostRequest::CommandAvailability {
+        command,
+        availability,
+    })
 }
 
 /// The commands the app runs on the node, from [`handle`].

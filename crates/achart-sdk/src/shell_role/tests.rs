@@ -195,6 +195,7 @@ fn installed(commands: usize) -> ShellRequest {
         chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
+        availability: achart_abi::commands::Availability::Enabled,
     };
     ShellRequest::Installed(Installed {
         panels: vec![PanelPlugin {

@@ -336,6 +336,7 @@ impl NativeHost {
             | HostRequest::MeasureText(_)
             | HostRequest::Shell(_)
             | HostRequest::CommandState { .. }
+            | HostRequest::CommandAvailability { .. }
             | HostRequest::WriteClipboard { .. } => HostResponse::Error(HostError {
                 kind: ErrorKind::Denied,
                 message: "this host call isn't allowed in a palette provider".into(),

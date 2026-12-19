@@ -1,4 +1,6 @@
-use achart_abi::commands::{Command as AppCommand, Keybinding, MenuContext, MenuEntry};
+use achart_abi::commands::{
+    Availability, Command as AppCommand, Keybinding, MenuContext, MenuEntry,
+};
 use achart_abi::panel::{Cursor, Event};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -1622,6 +1624,20 @@ fn run_command_gives_the_shells_own_commands_to_the_shell() {
         app.host.run_command(window, &shell("nothing")),
         Ok(CommandRun::Shell { redraw: false }),
         "an error answer fails only the command"
+    );
+    assert_eq!(
+        app.host.run_command(window, &shell("disable-split")),
+        Ok(CommandRun::Shell { redraw: true })
+    );
+    assert_eq!(
+        app.host.run_command(window, &shell("split")),
+        Err(InvokeError::Unavailable(Availability::Disabled)),
+        "the shell disabled its own command"
+    );
+    assert_eq!(
+        app.windows.run_command(&mut app.host, key, &shell("split")),
+        Err(InvokeError::Unavailable(Availability::Disabled)),
+        "through the windows too"
     );
     let marker = |id: &str| of(Owner::Plugin("test.marker".into()), id);
     assert_eq!(

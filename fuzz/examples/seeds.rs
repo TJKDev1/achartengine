@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use achart_abi::catalog::{CatalogAnswer, Entry, EntryKind, Page, Problem, TimeUnit, Timeframe};
-use achart_abi::commands::{Chord, ChordKey, MenuContext};
+use achart_abi::commands::{Availability, Chord, ChordKey, MenuContext};
 use achart_abi::manifest::{Orders, Role, SECTION, StaticManifest, StaticPermission};
 use achart_abi::palette::{AskAnswer, PanePlace, PlanStep, Row, RowAction, Scope, SearchAnswer};
 use achart_abi::panel::{
@@ -226,6 +226,7 @@ fn requests() -> Result<Seeds, Box<dyn std::error::Error>> {
                     chord_labels: vec!["⇧⌘M".into()],
                     menus: vec![MenuContext::Chart],
                     on: Some(true),
+                    availability: Availability::Disabled,
                 }],
                 tools: vec![ToolPlugin {
                     plugin: "achart.trendline".into(),
@@ -904,6 +905,13 @@ fn bus_service_and_text_host_calls() -> Vec<(&'static str, HostRequest<'static>)
             HostRequest::CommandState {
                 command: "show-marks",
                 on: true,
+            },
+        ),
+        (
+            "command_availability",
+            HostRequest::CommandAvailability {
+                command: "toggle-tools",
+                availability: Availability::Hidden,
             },
         ),
         (

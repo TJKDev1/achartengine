@@ -423,6 +423,37 @@ pub const achart_abi::catalog::SERVICE: &str
 pub const achart_abi::catalog::VERSION: &str
 pub const fn achart_abi::catalog::check_declaration(achart_abi::catalog::Declaration) -> core::result::Result<(), &'static str>
 pub mod achart_abi::commands
+pub enum achart_abi::commands::Availability
+pub achart_abi::commands::Availability::Disabled
+pub achart_abi::commands::Availability::Enabled
+pub achart_abi::commands::Availability::Hidden
+impl achart_abi::commands::Availability
+pub const achart_abi::commands::Availability::ALL: [Self; 3]
+pub const fn achart_abi::commands::Availability::can_run(self) -> bool
+pub const fn achart_abi::commands::Availability::from_tag(u64) -> core::option::Option<Self>
+pub const fn achart_abi::commands::Availability::tag(self) -> u64
+impl core::clone::Clone for achart_abi::commands::Availability
+pub fn achart_abi::commands::Availability::clone(&self) -> Self
+impl core::cmp::Eq for achart_abi::commands::Availability
+impl core::cmp::PartialEq for achart_abi::commands::Availability
+pub fn achart_abi::commands::Availability::eq(&self, &Self) -> bool
+impl core::default::Default for achart_abi::commands::Availability
+pub fn achart_abi::commands::Availability::default() -> Self
+impl core::fmt::Debug for achart_abi::commands::Availability
+pub fn achart_abi::commands::Availability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_abi::commands::Availability
+pub fn achart_abi::commands::Availability::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_abi::commands::Availability
+impl core::marker::StructuralPartialEq for achart_abi::commands::Availability
+impl core::marker::Forget for achart_abi::commands::Availability
+impl core::marker::Freeze for achart_abi::commands::Availability
+impl core::marker::Move for achart_abi::commands::Availability
+impl core::marker::Send for achart_abi::commands::Availability
+impl core::marker::Sync for achart_abi::commands::Availability
+impl core::marker::Unpin for achart_abi::commands::Availability
+impl core::marker::UnsafeUnpin for achart_abi::commands::Availability
+impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::commands::Availability
+impl core::panic::unwind_safe::UnwindSafe for achart_abi::commands::Availability
 pub enum achart_abi::commands::ChordKey
 pub achart_abi::commands::ChordKey::Character(alloc::string::String)
 pub achart_abi::commands::ChordKey::Named(achart_draw::input::NamedKey)
@@ -2563,6 +2594,7 @@ impl core::marker::UnsafeUnpin for achart_abi::shell::Installed
 impl core::panic::unwind_safe::RefUnwindSafe for achart_abi::shell::Installed
 impl core::panic::unwind_safe::UnwindSafe for achart_abi::shell::Installed
 pub struct achart_abi::shell::InstalledCommand
+pub achart_abi::shell::InstalledCommand::availability: achart_abi::commands::Availability
 pub achart_abi::shell::InstalledCommand::chord_labels: alloc::vec::Vec<alloc::string::String>
 pub achart_abi::shell::InstalledCommand::chords: alloc::vec::Vec<achart_abi::commands::Chord>
 pub achart_abi::shell::InstalledCommand::id: alloc::string::String
@@ -2826,6 +2858,9 @@ pub enum achart_abi::HostRequest<'a>
 pub achart_abi::HostRequest::CallService
 pub achart_abi::HostRequest::CallService::request: &'a [u8]
 pub achart_abi::HostRequest::CallService::service: &'a str
+pub achart_abi::HostRequest::CommandAvailability
+pub achart_abi::HostRequest::CommandAvailability::availability: achart_abi::commands::Availability
+pub achart_abi::HostRequest::CommandAvailability::command: &'a str
 pub achart_abi::HostRequest::CommandState
 pub achart_abi::HostRequest::CommandState::command: &'a str
 pub achart_abi::HostRequest::CommandState::on: bool

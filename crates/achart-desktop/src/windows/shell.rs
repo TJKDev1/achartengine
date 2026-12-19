@@ -543,7 +543,8 @@ impl Windows {
     /// # Errors
     ///
     /// The [`InvokeError`] from [`Bus::invoke`](achart_host::Bus::invoke) if the bus refused a
-    /// plugin's command.
+    /// plugin's command, and [`InvokeError::Unavailable`] for a command of the shell's that it
+    /// reported disabled or hidden.
     pub fn run_command(
         &mut self,
         host: &mut Host,
@@ -554,6 +555,7 @@ impl Windows {
             return Ok(CommandRun::App);
         };
         if host.shell() == Some(plugin.as_str()) {
+            host.check_shell_command_runs(&command.command)?;
             let redraw = self.shell_command(host, key, &command.command);
             return Ok(CommandRun::Shell { redraw });
         }

@@ -1,6 +1,7 @@
 //! The host's answers to a plugin's host calls (ADR 0014).
 
 use achart_abi::CallValue;
+use achart_abi::commands::Availability;
 use achart_abi::manifest::{Permission, valid_id};
 use achart_abi::shell::ShellCall;
 use achart_abi::{
@@ -18,7 +19,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::bus::{InvokedBy, NotAToggle, Route, UNKNOWN_LICENCE};
+use crate::bus::{InvokedBy, NoSuchCommand, NotAToggle, Route, UNKNOWN_LICENCE};
 use crate::clipboard::Clipboard;
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
@@ -270,8 +271,9 @@ pub struct HostServices {
     measure: Option<Measurer>,
     /// What carries out the shell's calls, if these are the shell's services.
     shell: Option<Actions>,
-    /// Where the plugin's reports of its toggle commands' states go: the bus its node shares,
-    /// or for the shell, which gets no bus, the app's (ADR 0078).
+    /// Where the plugin's reports of its commands go, their toggles' states and their
+    /// availability: the bus its node shares, or for the shell, which gets no bus, the app's
+    /// (ADR 0078).
     command_states: Option<Bus>,
     /// Where a panel's copies go, if the app gave a clipboard (ADR 0009).
     clipboard: Option<SharedClipboard>,
@@ -710,7 +712,8 @@ impl HostServices {
             | HostRequest::Subscribe { .. }
             | HostRequest::CallService { .. }
             | HostRequest::HandleCommands
-            | HostRequest::CommandState { .. } => Some(refuse(
+            | HostRequest::CommandState { .. }
+            | HostRequest::CommandAvailability { .. } => Some(refuse(
                 ErrorKind::Denied,
                 "a palette instance serves the app and takes no other part in the bus".into(),
             )),
@@ -736,6 +739,7 @@ impl HostServices {
     }
 
     /// The answer to `call`, which decoded.
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     fn answer_call(&mut self, call: &HostRequest<'_>) -> HostResponse {
         let uses = call.secrets().unwrap_or_default();
         match *call {
@@ -795,6 +799,10 @@ impl HostServices {
             HostRequest::CommandState { command, on } => {
                 done_or_refused(self.report_state(command, on))
             }
+            HostRequest::CommandAvailability {
+                command,
+                availability,
+            } => done_or_refused(self.report_availability(command, availability)),
             HostRequest::WriteClipboard { text } => done_or_refused(self.write_clipboard(text)),
         }
     }
@@ -839,21 +847,43 @@ impl HostServices {
     /// Records that the plugin's toggle `command` is `on`, or says why the host refuses to
     /// (ADR 0078).
     fn report_state(&self, command: &str, on: bool) -> Result<(), HostError> {
+        let bus = self.command_bus()?;
+        bus.report_state(&self.plugin, command, on, self.link.inbox())
+            .map_err(|NotAToggle| HostError {
+                kind: ErrorKind::Malformed,
+                message: format!("the plugin declares no toggle command \"{command}\""),
+            })
+    }
+
+    /// Records whether the user can see and run the plugin's `command`, or says why the host
+    /// refuses to, on the rules of [`report_state`](Self::report_state) (ADR 0078's amendment
+    /// for #698).
+    fn report_availability(
+        &self,
+        command: &str,
+        availability: Availability,
+    ) -> Result<(), HostError> {
+        let bus = self.command_bus()?;
+        bus.report_availability(&self.plugin, command, availability, self.link.inbox())
+            .map_err(|NoSuchCommand| HostError {
+                kind: ErrorKind::Malformed,
+                message: format!("the plugin declares no command \"{command}\""),
+            })
+    }
+
+    /// The bus that keeps the plugin's reports of its commands, or why the host refuses one:
+    /// a catalog has no commands, and the app may keep no reports (ADR 0078).
+    fn command_bus(&self) -> Result<&Bus, HostError> {
         if self.link.is_catalog() {
             return Err(HostError {
                 kind: ErrorKind::Denied,
                 message: "a catalog serves the app, and no command reaches it".into(),
             });
         }
-        let bus = self.command_states.as_ref().ok_or_else(|| HostError {
+        self.command_states.as_ref().ok_or_else(|| HostError {
             kind: ErrorKind::Failed,
-            message: "the app keeps no command states".into(),
-        })?;
-        bus.report_state(&self.plugin, command, on, self.link.inbox())
-            .map_err(|NotAToggle| HostError {
-                kind: ErrorKind::Malformed,
-                message: format!("the plugin declares no toggle command \"{command}\""),
-            })
+            message: "the app keeps no command reports".into(),
+        })
     }
 
     /// The answer to `call`, which goes over the bus. `answer_call` sends only those here.
@@ -897,6 +927,7 @@ impl HostServices {
             | HostRequest::MeasureText(_)
             | HostRequest::Shell(_)
             | HostRequest::CommandState { .. }
+            | HostRequest::CommandAvailability { .. }
             | HostRequest::WriteClipboard { .. } => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
@@ -1633,7 +1664,10 @@ fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
 fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Option<HostResponse> {
     if matches!(
         call,
-        HostRequest::Log { .. } | HostRequest::MeasureText(_) | HostRequest::CommandState { .. }
+        HostRequest::Log { .. }
+            | HostRequest::MeasureText(_)
+            | HostRequest::CommandState { .. }
+            | HostRequest::CommandAvailability { .. }
     ) {
         return None;
     }
@@ -1938,6 +1972,8 @@ mod service_tests;
 #[cfg(test)]
 mod command_tests;
 
+#[cfg(test)]
+mod command_availability_tests;
 #[cfg(test)]
 mod command_state_tests;
 

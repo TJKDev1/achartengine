@@ -1,6 +1,7 @@
 # 0078: A toggle command reports its on state to the host
 
-- Status: accepted
+- Status: accepted, amended by #698 (a plugin says whether a command is enabled, disabled or
+  hidden)
 - Date: 2026-12-19
 - Issue: #509
 - Amends: [ADR 0052](0052-commands-and-shared-topics.md) (a command may be a toggle, and a plugin
@@ -133,3 +134,56 @@ stays 11.
   the menus to know which chart they act on, which they don't yet.
 - Implementation: #509, in `achart-abi`, `achart-sdk`, `achart-host`, `achart-desktop` and
   `achart-palette`.
+
+## Amendment: a command that doesn't apply (#698)
+
+A command can have nothing to act on for a while, such as the app shell's "Toggle tools" while
+no tool plugin is installed. The shell's menus and rail, and the palette, still offered it, and
+running it did nothing. Its plugin knows when it applies; the host and the shell don't.
+
+**Reporting.** A plugin reports with host call 37, Command availability, `[37, command: str,
+availability: 0 enabled, 1 disabled or 2 hidden]`, which the SDK's
+`host::command::set_availability` makes. It may name any command in its `achart.commands`
+section, a toggle or not, and the host refuses it as call 34 is refused: Malformed for a command
+the section doesn't have, Denied from a catalog or a palette instance, and Failed when the app
+gave the plugin no place to keep reports. Any instance that may make call 34 may make it, during
+the same messages. Call 35 is the clipboard write and 36 the shell's Set chart type call of
+#688, so this call takes 37.
+
+**What the host keeps.** The latest report of each command, held as a toggle's state is held:
+with a weak link to the instance that made it and its count of failures, forgotten when the
+plugin's commands are installed again or removed. A command with no report that holds is
+enabled. So a plugin that hides a command while it runs shows it again if it fails or goes,
+which keeps a command from staying hidden for no reason anyone can see. The app's own commands
+are always enabled, since the app can leave a command that doesn't apply out of its
+`Commands`.
+
+**Who honours it.**
+
+- The shell: Installed's command gains an eighth field, its availability, after its toggle
+  state, and the host sends Installed again when one changes (amends
+  [ADR 0064](0064-shell-role.md)). Its menus and rail show a disabled command greyed and leave
+  out a hidden one.
+- The palette leaves out every command that isn't enabled (amends
+  [ADR 0075](0075-command-palette.md)).
+- The host refuses to run a disabled or hidden command for the user: `Bus::invoke` with
+  `InvokedBy::User` answers `InvokeError::Unavailable`, a shell's Run command for one gets
+  Denied, and a chord for one of the shell's own commands is refused before the shell sees it.
+
+The host can't draw the shell's menus, so greying and hiding there is the shell's to follow;
+the refusals make sure a shell that doesn't still can't run the command. The palette leaves a
+disabled command out rather than greying it, because it has no row state for a row the user can
+pick that does nothing. The app's own invocations still reach a disabled command, so an undo
+that runs a toggle again (#512) works after the toggle's plugin disabled it.
+
+Disabled and hidden differ only in the menus and the rail. Both are kept, because a menu often
+shows a command it can't run now, so the user learns it exists, while a rail button that does
+nothing takes room.
+
+**ABI.** Call 37 and Installed's eighth field change layouts an older decoder refuses, which
+`ABI_VERSION` 11 gathers (DESIGN §6.5). `ABI_VERSION` stays 11.
+
+- A plugin pays one host call per change, as for a toggle.
+- Availability is one per command of a plugin, as a toggle's state is, so a command that
+  applies on one chart and not on another can't say which.
+- Implementation: #698, in `achart-abi`, `achart-sdk`, `achart-host` and `achart-desktop`.
