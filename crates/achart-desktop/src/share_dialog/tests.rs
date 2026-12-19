@@ -6,10 +6,10 @@ use std::time::Duration;
 use achart_workspace::share::ShareKind;
 use winit::window::Window;
 
-use super::{SharePurpose, ShareRequest, check_save, check_share};
+use super::{SharePurpose, ShareRequest, check_save, check_share, suggested_file_name};
 use crate::folder_dialog::{
-    Answer, DialogBusy, FileDialogs, FilePicker, FolderAnswer, FolderPurpose, FolderRequest,
-    Picked, Request,
+    DialogAnswer, DialogBusy, DialogRequest, FileDialogs, FilePicker, FolderAnswer, FolderPurpose,
+    FolderRequest, Picked,
 };
 use crate::share::{SETUP_MANIFEST, SetupError, ShareFileError};
 use crate::tests::empty_folder;
@@ -122,7 +122,12 @@ fn open_setup_reads_the_setup_folder() {
 fn save_adds_the_extension_and_asks_about_a_file_the_dialog_didnt_check() {
     let folder = folder_with("share-dialog-save", &[("taken.achart", OVERLAY)]);
     let at = |name: &str| folder.join(name);
-    let cases: [(&str, &Path, ShareAnswer); 5] = [
+    let cases: [(&str, &Path, ShareAnswer); 6] = [
+        (
+            "only the extension",
+            &at(".achart"),
+            ShareAnswer::Save(at(".achart")),
+        ),
         (
             "named with the extension",
             &at("mine.achart"),
@@ -159,6 +164,19 @@ fn save_adds_the_extension_and_asks_about_a_file_the_dialog_didnt_check() {
         "a typed name that is taken"
     );
     let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn the_suggested_name_gets_the_extension_once() {
+    for (name, expected) in [
+        ("Swing", "Swing.achart"),
+        ("Swing.achart", "Swing.achart"),
+        ("Swing.ACHART", "Swing.ACHART"),
+        ("Swing achart", "Swing achart.achart"),
+        ("Swing.toml", "Swing.toml.achart"),
+    ] {
+        assert_eq!(suggested_file_name(name), expected, "{name}");
+    }
 }
 
 #[test]
@@ -239,7 +257,7 @@ fn share_calls_leave_a_folder_dialog_alone() {
 struct Picks(Option<PathBuf>);
 
 impl FilePicker for Picks {
-    fn show(&self, _request: &Request, _parent: Option<&Window>) -> Picked {
+    fn show(&self, _request: &DialogRequest, _parent: Option<&Window>) -> Picked {
         Box::pin(std::future::ready(self.0.clone()))
     }
 }
@@ -254,7 +272,10 @@ fn the_worker_reads_what_the_user_opened() {
         let _test_over = rang.send(());
     });
     let id = dialogs
-        .ask(None, Request::Share(share_request(SharePurpose::OpenFile)))
+        .ask(
+            None,
+            DialogRequest::Share(share_request(SharePurpose::OpenFile)),
+        )
         .unwrap();
     let queued = dialogs.take_queued().expect("queued");
     dialogs.show(queued, &Picks(Some(file.clone())), None);
@@ -263,7 +284,7 @@ fn the_worker_reads_what_the_user_opened() {
         .expect("the answer rang");
     let answer = dialogs.take_answer();
     assert!(
-        matches!(&answer, Some((got, Answer::Share(ShareAnswer::File { path, .. })))
+        matches!(&answer, Some((got, DialogAnswer::Share(ShareAnswer::File { path, .. })))
             if *got == id && *path == file),
         "the share file, read on the worker, got {answer:?}"
     );

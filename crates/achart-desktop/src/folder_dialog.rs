@@ -1,4 +1,5 @@
-//! The native folder dialog an app opens to choose a workspace's folder (#478, ADR 0055).
+//! The native folder dialog an app opens to choose a workspace's folder (#478, ADR 0055), and
+//! the queue it shares with the share dialogs.
 //!
 //! The app asks with [`Host::choose_folder`]. The event loop shows the dialog over the window
 //! the app names, a worker thread waits for the user's choice and checks the folder, and the
@@ -6,8 +7,8 @@
 //! (or [`App::folder_chosen`](crate::App::folder_chosen)). The graph steps and the windows draw
 //! while the dialog is open.
 //!
-//! The share dialogs of [`Host::choose_share`] (#599) go through the same queue, so one dialog
-//! of either kind shows at a time.
+//! The share dialogs of [`Host::choose_share`] (#599) go through the same queue and picker, so
+//! one dialog of either kind shows at a time.
 
 use std::future::Future;
 use std::io;
@@ -23,7 +24,9 @@ use rfd::FileHandle;
 use winit::window::Window;
 
 use crate::net::Wake;
-use crate::share_dialog::{SHARE_EXTENSION, ShareAnswer, SharePurpose, ShareRequest, check_share};
+use crate::share_dialog::{
+    SHARE_EXTENSION, ShareAnswer, SharePurpose, ShareRequest, check_share, suggested_file_name,
+};
 use crate::windows::WindowKey;
 use crate::workspace::newer_version;
 use crate::{Host, WORKSPACE_FILE};
@@ -152,7 +155,8 @@ impl Host {
         parent: Option<WindowKey>,
         request: FolderRequest,
     ) -> Result<DialogId, DialogBusy> {
-        self.file_dialogs.ask(parent, Request::Folder(request))
+        self.file_dialogs
+            .ask(parent, DialogRequest::Folder(request))
     }
 
     /// Takes the folder dialog the app asked for that hasn't been shown yet, leaving it open
@@ -162,11 +166,11 @@ impl Host {
     /// [`run`](crate::run) and [`run_windows`](crate::run_windows) take queued dialogs
     /// themselves; this is for driving or testing a host without an event loop.
     pub fn take_folder_dialog(&mut self) -> Option<FolderDialog> {
-        let Queued {
+        let QueuedDialog {
             id,
             parent,
-            request: Request::Folder(request),
-        } = self.file_dialogs.take_queued_if(Kind::Folder)?
+            request: DialogRequest::Folder(request),
+        } = self.file_dialogs.take_queued_if(DialogKind::Folder)?
         else {
             return None;
         };
@@ -188,7 +192,9 @@ impl Host {
         id: DialogId,
         folder: Option<PathBuf>,
     ) -> Option<FolderAnswer> {
-        let Answer::Folder(answer) = self.file_dialogs.answer(id, Kind::Folder, folder)? else {
+        let DialogAnswer::Folder(answer) =
+            self.file_dialogs.answer(id, DialogKind::Folder, folder)?
+        else {
             return None;
         };
         Some(answer)
@@ -198,16 +204,16 @@ impl Host {
 /// What the app asked a dialog for: a folder from [`Host::choose_folder`] or a share file or
 /// setup folder from [`Host::choose_share`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Request {
+pub(crate) enum DialogRequest {
     Folder(FolderRequest),
     Share(ShareRequest),
 }
 
-impl Request {
-    fn kind(&self) -> Kind {
+impl DialogRequest {
+    fn kind(&self) -> DialogKind {
         match self {
-            Self::Folder(_) => Kind::Folder,
-            Self::Share(_) => Kind::Share,
+            Self::Folder(_) => DialogKind::Folder,
+            Self::Share(_) => DialogKind::Share,
         }
     }
 
@@ -228,24 +234,24 @@ impl Request {
 
 /// Which of the app's calls a dialog answers to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub(crate) enum DialogKind {
     Folder,
     Share,
 }
 
 /// A dialog the app asked for that the event loop hasn't shown yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Queued {
+pub(crate) struct QueuedDialog {
     pub(crate) id: DialogId,
     /// The window the dialog belongs to, if any.
     pub(crate) parent: Option<WindowKey>,
-    pub(crate) request: Request,
+    pub(crate) request: DialogRequest,
 }
 
 /// What came of a dialog, for [`MultiWindowApp::folder_chosen`](crate::MultiWindowApp::folder_chosen)
 /// or [`MultiWindowApp::share_chosen`](crate::MultiWindowApp::share_chosen).
 #[derive(Debug)]
-pub(crate) enum Answer {
+pub(crate) enum DialogAnswer {
     Folder(FolderAnswer),
     Share(ShareAnswer),
 }
@@ -258,14 +264,14 @@ pub(crate) trait FilePicker {
     /// Shows `request` over `parent`, and returns a future of the answer, which another thread
     /// waits for. On macOS this has to run on the main thread, and `parent` must stay alive until
     /// the returned future finishes because Wayland and Windows read its raw handle lazily.
-    fn show(&self, request: &Request, parent: Option<&Window>) -> Picked;
+    fn show(&self, request: &DialogRequest, parent: Option<&Window>) -> Picked;
 }
 
 /// The system's file and folder dialogs, through rfd.
 pub(crate) struct NativePicker;
 
 impl FilePicker for NativePicker {
-    fn show(&self, request: &Request, parent: Option<&Window>) -> Picked {
+    fn show(&self, request: &DialogRequest, parent: Option<&Window>) -> Picked {
         let mut dialog = rfd::AsyncFileDialog::new().set_title(request.title());
         if let Some(start) = request.start().and_then(start_directory) {
             dialog = dialog.set_directory(start);
@@ -282,18 +288,18 @@ impl FilePicker for NativePicker {
             dialog.add_filter("AChart share file", &[SHARE_EXTENSION])
         };
         match request {
-            Request::Folder(folder) => picked(
+            DialogRequest::Folder(folder) => picked(
                 dialog
                     .set_can_create_directories(folder.purpose == FolderPurpose::SaveInto)
                     .pick_folder(),
             ),
-            Request::Share(share) => match &share.purpose {
+            DialogRequest::Share(share) => match &share.purpose {
                 SharePurpose::OpenFile => picked(share_files(dialog).pick_file()),
                 SharePurpose::OpenSetup => picked(dialog.pick_folder()),
                 SharePurpose::SaveFile { name } => picked(
                     share_files(dialog)
                         .set_can_create_directories(true)
-                        .set_file_name(format!("{name}.{SHARE_EXTENSION}"))
+                        .set_file_name(suggested_file_name(name))
                         .save_file(),
                 ),
             },
@@ -323,12 +329,12 @@ pub(crate) struct FileDialogs {
     /// The dialog asked for or showing, with its request, until its answer is taken. At most
     /// one at a time: two dialogs for the one workspace, such as an open and a save, would
     /// race.
-    open: Option<(DialogId, Request)>,
+    open: Option<(DialogId, DialogRequest)>,
     /// The request the event loop hasn't shown yet.
-    queued: Option<Queued>,
+    queued: Option<QueuedDialog>,
     /// Where the worker thread sends the answer, and where the loop takes it from.
-    sender: Sender<(DialogId, Answer)>,
-    answers: Receiver<(DialogId, Answer)>,
+    sender: Sender<(DialogId, DialogAnswer)>,
+    answers: Receiver<(DialogId, DialogAnswer)>,
     /// What the worker thread rings once it has sent the answer.
     wake: Wake,
 }
@@ -356,7 +362,7 @@ impl FileDialogs {
     pub(crate) fn ask(
         &mut self,
         parent: Option<WindowKey>,
-        request: Request,
+        request: DialogRequest,
     ) -> Result<DialogId, DialogBusy> {
         if let Some((open, _)) = self.open {
             return Err(DialogBusy { open });
@@ -364,7 +370,7 @@ impl FileDialogs {
         let id = DialogId(self.next);
         self.next += 1;
         self.open = Some((id, request.clone()));
-        self.queued = Some(Queued {
+        self.queued = Some(QueuedDialog {
             id,
             parent,
             request,
@@ -373,12 +379,12 @@ impl FileDialogs {
     }
 
     /// Takes the request to show, if the app asked for one since the last take.
-    pub(crate) fn take_queued(&mut self) -> Option<Queued> {
+    pub(crate) fn take_queued(&mut self) -> Option<QueuedDialog> {
         self.queued.take()
     }
 
     /// Takes the request to show if it is of `kind`.
-    pub(crate) fn take_queued_if(&mut self, kind: Kind) -> Option<Queued> {
+    pub(crate) fn take_queued_if(&mut self, kind: DialogKind) -> Option<QueuedDialog> {
         self.queued.take_if(|queued| queued.request.kind() == kind)
     }
 
@@ -387,9 +393,9 @@ impl FileDialogs {
     pub(crate) fn answer(
         &mut self,
         id: DialogId,
-        kind: Kind,
+        kind: DialogKind,
         path: Option<PathBuf>,
-    ) -> Option<Answer> {
+    ) -> Option<DialogAnswer> {
         let (_, request) = self
             .open
             .take_if(|(open, request)| *open == id && request.kind() == kind)?;
@@ -400,8 +406,13 @@ impl FileDialogs {
     /// Shows `dialog` with `picker` over `parent`, and waits for the answer on a worker thread,
     /// which checks the path, sends the answer and rings. The event loop never blocks on the
     /// dialog, and there is no async runtime: the thread polls the one future itself.
-    pub(crate) fn show(&self, dialog: Queued, picker: &dyn FilePicker, parent: Option<&Window>) {
-        let Queued { id, request, .. } = dialog;
+    pub(crate) fn show(
+        &self,
+        dialog: QueuedDialog,
+        picker: &dyn FilePicker,
+        parent: Option<&Window>,
+    ) {
+        let QueuedDialog { id, request, .. } = dialog;
         let future = picker.show(&request, parent);
         let sender = self.sender.clone();
         let wake = self.wake.clone();
@@ -416,8 +427,8 @@ impl FileDialogs {
             });
         if let Err(error) = started {
             let failed = match kind {
-                Kind::Folder => Answer::Folder(FolderAnswer::Failed(error)),
-                Kind::Share => Answer::Share(ShareAnswer::Failed(error)),
+                DialogKind::Folder => DialogAnswer::Folder(FolderAnswer::Failed(error)),
+                DialogKind::Share => DialogAnswer::Share(ShareAnswer::Failed(error)),
             };
             let _host_gone = self.sender.send((id, failed));
             self.wake.ring();
@@ -427,7 +438,7 @@ impl FileDialogs {
     /// Takes the answer for the open dialog if it has arrived, after which the app may ask for
     /// another dialog. Any answer whose dialog was already answered with
     /// [`Host::answer_folder_dialog`] or [`Host::answer_share_dialog`] is discarded.
-    pub(crate) fn take_answer(&mut self) -> Option<(DialogId, Answer)> {
+    pub(crate) fn take_answer(&mut self) -> Option<(DialogId, DialogAnswer)> {
         self.wake.clear();
         let mut matched = None;
         for (id, answer) in self.answers.try_iter() {
@@ -441,13 +452,13 @@ impl FileDialogs {
 }
 
 /// Checks `path` against what `request` asked for, or answers cancelled for `None`.
-fn answer_for(request: &Request, path: Option<PathBuf>) -> Answer {
+fn answer_for(request: &DialogRequest, path: Option<PathBuf>) -> DialogAnswer {
     match request {
-        Request::Folder(request) => Answer::Folder(match path {
+        DialogRequest::Folder(request) => DialogAnswer::Folder(match path {
             Some(folder) => check_folder(request.purpose, folder),
             None => FolderAnswer::Cancelled,
         }),
-        Request::Share(request) => Answer::Share(match path {
+        DialogRequest::Share(request) => DialogAnswer::Share(match path {
             Some(path) => check_share(&request.purpose, path),
             None => ShareAnswer::Cancelled,
         }),

@@ -26,7 +26,7 @@ use super::{
     logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
     windows_to_change,
 };
-use crate::folder_dialog::{FilePicker, Picked, Request};
+use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
 use crate::{
     App, DesktopError, DialogId, FileDrop, FileStorage, FolderAnswer, FolderPurpose, FolderRequest,
@@ -1256,7 +1256,7 @@ fn one_window_passes_folder_answers_to_its_app() {
 struct ImmediatePicker(Option<PathBuf>);
 
 impl FilePicker for ImmediatePicker {
-    fn show(&self, _request: &Request, _parent: Option<&winit::window::Window>) -> Picked {
+    fn show(&self, _request: &DialogRequest, _parent: Option<&winit::window::Window>) -> Picked {
         Box::pin(std::future::ready(self.0.clone()))
     }
 }

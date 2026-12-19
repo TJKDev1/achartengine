@@ -14,7 +14,9 @@ use std::path::PathBuf;
 use achart_workspace::share::ReadShare;
 
 use crate::Host;
-use crate::folder_dialog::{Answer, DialogBusy, DialogId, Kind, Queued, Request};
+use crate::folder_dialog::{
+    DialogAnswer, DialogBusy, DialogId, DialogKind, DialogRequest, QueuedDialog,
+};
 use crate::share::{ReadSetup, SetupError, ShareFileError, read_setup_folder, read_share_file};
 use crate::windows::WindowKey;
 
@@ -61,8 +63,9 @@ pub struct ShareDialog {
 /// What came of a share dialog: what the user opened, where they chose to save, or that they
 /// cancelled.
 ///
-/// The host reads what the user opens and never writes: the app previews and imports with
-/// [`Host::preview_share`] or [`Host::preview_setup`], and writes the file a save names.
+/// The host reads the file or folder the user opens and writes nothing. The app previews and
+/// imports what it read with [`Host::preview_share`] or [`Host::preview_setup`], and writes an
+/// export to the path a save gives.
 #[derive(Debug)]
 pub enum ShareAnswer {
     /// For [`SharePurpose::OpenFile`]: the user chose the share file `path`, which reads as
@@ -86,7 +89,8 @@ pub enum ShareAnswer {
     Save(PathBuf),
     /// For [`SharePurpose::SaveFile`]: the dialog gave a name without `.achart`, and the name
     /// with it, `path`, is taken. The dialog didn't ask about that file, so the app asks the
-    /// user before it replaces it.
+    /// user before it replaces it. The host checks when the dialog answers; a file made after
+    /// that is the app's write to notice.
     Exists(PathBuf),
     /// For [`SharePurpose::OpenFile`]: the file the user chose doesn't read as a share file.
     BadFile {
@@ -125,18 +129,18 @@ impl Host {
         parent: Option<WindowKey>,
         request: ShareRequest,
     ) -> Result<DialogId, DialogBusy> {
-        self.file_dialogs.ask(parent, Request::Share(request))
+        self.file_dialogs.ask(parent, DialogRequest::Share(request))
     }
 
     /// Takes the share dialog the app asked for that hasn't been shown yet, leaving it open
     /// until it is answered, as [`take_folder_dialog`](Self::take_folder_dialog) does for
     /// folder dialogs.
     pub fn take_share_dialog(&mut self) -> Option<ShareDialog> {
-        let Queued {
+        let QueuedDialog {
             id,
             parent,
-            request: Request::Share(request),
-        } = self.file_dialogs.take_queued_if(Kind::Share)?
+            request: DialogRequest::Share(request),
+        } = self.file_dialogs.take_queued_if(DialogKind::Share)?
         else {
             return None;
         };
@@ -155,7 +159,8 @@ impl Host {
         id: DialogId,
         path: Option<PathBuf>,
     ) -> Option<ShareAnswer> {
-        let Answer::Share(answer) = self.file_dialogs.answer(id, Kind::Share, path)? else {
+        let DialogAnswer::Share(answer) = self.file_dialogs.answer(id, DialogKind::Share, path)?
+        else {
             return None;
         };
         Some(answer)
@@ -190,10 +195,10 @@ pub(crate) fn check_share(purpose: &SharePurpose, path: PathBuf) -> ShareAnswer 
 /// typed, so the host adds `.achart` when it's missing, and checks the new name itself because
 /// the dialog only checked the typed one.
 fn check_save(path: PathBuf) -> ShareAnswer {
-    let has_extension = path
-        .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(SHARE_EXTENSION));
-    if has_extension {
+    if path
+        .file_name()
+        .is_some_and(|name| ends_in_extension(&name.to_string_lossy()))
+    {
         return ShareAnswer::Save(path);
     }
     let mut named = path.into_os_string();
@@ -206,6 +211,24 @@ fn check_save(path: PathBuf) -> ShareAnswer {
     } else {
         ShareAnswer::Save(path)
     }
+}
+
+/// The file name a save dialog suggests for `name`: `name` with `.achart` after it, unless it
+/// ends in `.achart` already.
+pub(crate) fn suggested_file_name(name: &str) -> String {
+    if ends_in_extension(name) {
+        name.to_owned()
+    } else {
+        format!("{name}.{SHARE_EXTENSION}")
+    }
+}
+
+/// Whether the file name `name` ends in `.achart`, in any case. A name that is only `.achart`
+/// counts, which [`Path::extension`](std::path::Path::extension) would call a stem.
+fn ends_in_extension(name: &str) -> bool {
+    name.to_ascii_lowercase()
+        .strip_suffix(SHARE_EXTENSION)
+        .is_some_and(|stem| stem.ends_with('.'))
 }
 
 #[cfg(test)]

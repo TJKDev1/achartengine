@@ -18,7 +18,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
-use crate::folder_dialog::{Answer, DialogId, FolderAnswer, NativePicker};
+use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
 use crate::host::Host;
 use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
@@ -1760,9 +1760,9 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     }
 }
 
-/// Gives `app` the folder or share dialog answer that has arrived on `host`, releases `dialog_parent`
-/// if it was kept for that dialog, lets the bus deliver, and returns whether the windows should
-/// draw again.
+/// Gives `app` the folder or share dialog answer that has arrived on `host`, releases
+/// `dialog_parent` if it was kept for that dialog, lets the bus deliver, and returns whether the
+/// windows should draw again.
 fn deliver_file_answers<A: MultiWindowApp, P>(
     app: &mut A,
     host: &mut Host,
@@ -1775,8 +1775,8 @@ fn deliver_file_answers<A: MultiWindowApp, P>(
         *dialog_parent = None;
     }
     let mut redraw = match answer {
-        Answer::Folder(answer) => app.folder_chosen(host, id, answer)?,
-        Answer::Share(answer) => app.share_chosen(host, id, answer)?,
+        DialogAnswer::Folder(answer) => app.folder_chosen(host, id, answer)?,
+        DialogAnswer::Share(answer) => app.share_chosen(host, id, answer)?,
     };
     host.deliver();
     redraw |= app.delivered(host)?;

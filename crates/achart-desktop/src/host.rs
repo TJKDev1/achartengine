@@ -99,7 +99,7 @@ pub struct Host {
     /// Stops a panel's or the shell's View after 16 ms, once the app asks for it with
     /// [`watch_views`](Self::watch_views).
     view_watch: Option<ViewWatch>,
-    /// The folder dialog the app asked for, until it has the answer (#478).
+    /// The folder or share dialog the app asked for, until it has the answer (#478, #599).
     pub(crate) file_dialogs: FileDialogs,
     /// The user's trust mark, kept outside every plugin-facing API and shown on every trust
     /// screen the app draws (ADR 0064).
