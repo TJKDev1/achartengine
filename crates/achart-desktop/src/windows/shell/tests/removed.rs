@@ -169,3 +169,89 @@ fn the_pointer_leaving_over_the_button_is_no_press() {
         "leaving the window over the button goes on to the chart"
     );
 }
+
+#[test]
+fn a_chart_whose_source_was_removed_draws_no_axis_labels() {
+    let mut app = App::new("removed-source-axes", false);
+    let (key, chart) = app.chart_window();
+    let walk = crate::host::tests::add(&mut app.host, "achart-test-plugin-random-walk");
+    // A time in 2026, so a label formatted from the data would read as a date, not 1970.
+    for now in 1..=5 {
+        assert!(app.host.graph_mut().wake(walk));
+        app.host
+            .step(Timestamp(1_766_000_000_000_000_000 + now * 60_000_000_000))
+            .unwrap();
+    }
+    app.host
+        .add_native_series("native.histogram", || Box::new(Histogram))
+        .unwrap();
+    let settings =
+        achart_abi::SettingsCodec::encode(&Histogram::SETTINGS.defaults().with("column", "close"))
+            .unwrap();
+    app.host
+        .graph_mut()
+        .add_series(Series {
+            kind: "native.histogram".into(),
+            settings,
+            inputs: vec![walk.output(0)],
+            owner: None,
+            placements: vec![Placement {
+                chart,
+                pane: PANE,
+                axis: AXIS,
+            }],
+        })
+        .unwrap();
+    let walk_plugin = app.host.graph().description(walk).unwrap().kind.clone();
+    app.host.unload_plugin_keeping(&walk_plugin).unwrap();
+
+    let drawn = app.draw(key);
+    assert_eq!(
+        texts(&drawn),
+        [
+            "Nothing to draw".to_owned(),
+            format!("{walk_plugin} removed"),
+            "Restore".to_owned(),
+        ],
+        "the empty state alone, with no time or price labels"
+    );
+}
+
+#[test]
+fn a_chart_missing_its_series_kind_keeps_the_data_time_range() {
+    let mut app = App::new("removed-kind-axes", false);
+    let (key, chart) = app.chart_window();
+    let graph = app.host.graph_mut();
+    // Minutes in December 2026.
+    let start = 1_766_000_000_000_000_000;
+    let times = (0..5)
+        .map(|minute| start + minute * 60_000_000_000)
+        .collect();
+    let source = rows(graph, times).unwrap();
+    graph.step(Timestamp(start)).unwrap();
+    let settings =
+        achart_abi::SettingsCodec::encode(&Histogram::SETTINGS.defaults().with("column", "close"))
+            .unwrap();
+    graph
+        .add_series(Series {
+            kind: GONE.into(),
+            settings,
+            inputs: vec![source.output(0)],
+            owner: None,
+            placements: vec![Placement {
+                chart,
+                pane: PANE,
+                axis: AXIS,
+            }],
+        })
+        .unwrap();
+    let shown = texts(&app.draw(key));
+    assert!(
+        shown.iter().any(|text| text == "Restore"),
+        "the empty state shows: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|text| text.contains("1970")),
+        "the time axis comes from the data, not the epoch: {shown:?}"
+    );
+}

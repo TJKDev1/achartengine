@@ -331,3 +331,32 @@ fn a_plugin_stays_removed_until_all_of_it_is_back() {
         "the walk is still removed"
     );
 }
+
+#[test]
+fn a_removed_plugin_keeps_its_display_name_for_the_chart() {
+    let mut host = host(&empty_folder("keep-name"));
+    host.load_series_plugin(&named_histogram_wasm()).unwrap();
+    let source = achart_chart::testing::rows(host.graph_mut(), vec![0, 10]).unwrap();
+    assert!(host.graph_mut().add_window(WindowId(1)));
+    let chart = host
+        .graph_mut()
+        .add_chart(ChartState {
+            symbol: String::new(),
+            timeframe: String::new(),
+            window: WindowId(1),
+        })
+        .unwrap();
+    host.graph_mut()
+        .add_series(histogram_series(HISTOGRAM, source.output(0), chart))
+        .unwrap();
+    host.unload_plugin_keeping(HISTOGRAM).unwrap();
+    assert_eq!(
+        host.missing_plugin(chart),
+        Some(MissingPlugin {
+            plugin: HISTOGRAM.into(),
+            name: "Histogram Series".into(),
+            removed: true,
+        }),
+        "the name from the manifest, which unloading dropped"
+    );
+}
