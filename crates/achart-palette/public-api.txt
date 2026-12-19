@@ -771,6 +771,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::MatchScore
 pub struct achart_palette::rank::RankKey
 pub achart_palette::rank::RankKey::frecency: u64
 pub achart_palette::rank::RankKey::id: achart_palette::history::RowId
+pub achart_palette::rank::RankKey::in_context: bool
 pub achart_palette::rank::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::rank::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
@@ -3894,6 +3895,7 @@ impl<'a> !core::panic::unwind_safe::UnwindSafe for achart_palette::rows::QueryCo
 pub struct achart_palette::RankKey
 pub achart_palette::RankKey::frecency: u64
 pub achart_palette::RankKey::id: achart_palette::history::RowId
+pub achart_palette::RankKey::in_context: bool
 pub achart_palette::RankKey::install_order: achart_palette::rank::InstallOrder
 pub achart_palette::RankKey::match_score: achart_palette::rank::MatchScore
 impl core::clone::Clone for achart_palette::rank::RankKey
