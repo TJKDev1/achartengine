@@ -17,7 +17,7 @@ use achart_workspace::share::DefaultsVariant;
 use super::{LayerTarget, Pending, Plan, StackError, TargetScope, Variant, encoded, layer_bytes};
 use crate::host::Host;
 use crate::settings::{
-    FieldChange, Preferences, PreferencesError, check_plugin_fields, with_field,
+    FieldChange, Preferences, PreferencesError, check_plugin_fields, names_its_rule, with_field,
 };
 use crate::windows::edit::{netstring, next};
 
@@ -68,9 +68,10 @@ pub enum PreferencesUndoError {
 }
 
 impl Host {
-    /// Sets each of `fields` in your defaults for `plugin` for `variant`, every symbol and
-    /// timeframe or a rule such as "on 1h charts", or takes it out with `None`, in the
-    /// preferences file and the workspace's copy, as one undo step (ADR 0062).
+    /// Sets each of `fields` in your defaults for `plugin`, or takes it out with `None`.
+    /// `variant` says which of your defaults: those for every symbol and timeframe, or a rule
+    /// such as "for BTC/USD" or "on 1h charts". The change goes to the preferences file and the
+    /// workspace's copy as one undo step (ADR 0062).
     ///
     /// The copy changes only if the workspace has taken one: it has a copy, or a node or series
     /// of the plugin. Then every node and series whose settings that changes is replaced or set
@@ -81,8 +82,9 @@ impl Host {
     ///
     /// # Errors
     ///
-    /// [`DefaultsError::Preferences`] if a value doesn't fit the plugin's schema or the file
-    /// can't be written, and [`DefaultsError::Stack`] as for
+    /// [`DefaultsError::Preferences`] if a value doesn't fit the plugin's schema, `variant`
+    /// names an empty symbol or timeframe ([`PreferencesError::EmptyRule`]) or the file can't be
+    /// written, and [`DefaultsError::Stack`] as for
     /// [`set_settings_layer`](Self::set_settings_layer). The host then makes no edit, except with
     /// [`DefaultsError::NotTakenBack`].
     pub fn set_your_defaults(
@@ -94,6 +96,9 @@ impl Host {
     ) -> Result<(), DefaultsError> {
         let schema = self.schema_of(plugin).map_err(DefaultsError::Stack)?;
         check_plugin_fields(plugin, schema, fields).map_err(DefaultsError::Preferences)?;
+        if !names_its_rule(variant.file_variant().as_ref()) {
+            return Err(DefaultsError::Preferences(PreferencesError::EmptyRule));
+        }
         // The step's app edit holds each value encoded, so a value that can't be is refused
         // before any edit.
         let set = fields
@@ -280,20 +285,11 @@ impl Host {
     }
 
     /// Whether `change`, read from a step's app edit, is one `set_your_defaults` could have
-    /// made: its plugin is loaded with a settings schema, its variant names a symbol or a
-    /// timeframe the file can hold, and its value fits the field. A saved history comes from a
-    /// file, perhaps one someone sent, so a walk checks what it writes.
+    /// made: its plugin is loaded with a settings schema, its variant's symbol and timeframe
+    /// aren't empty, and its value fits the field. A saved history comes from a file, perhaps
+    /// one someone sent, so a walk checks what it writes.
     fn fits_your_defaults(&self, change: &FieldChange) -> bool {
-        let named = match &change.variant {
-            None => true,
-            Some(DefaultsVariant::Timeframe(text) | DefaultsVariant::Symbol(text)) => {
-                !text.is_empty()
-            }
-            Some(DefaultsVariant::Both { symbol, timeframe }) => {
-                !symbol.is_empty() && !timeframe.is_empty()
-            }
-        };
-        named
+        names_its_rule(change.variant.as_ref())
             && self.schema_of(&change.plugin).is_ok_and(|schema| {
                 let field = [(change.field.as_str(), change.after.clone())];
                 check_plugin_fields(&change.plugin, schema, &field).is_ok()
@@ -483,14 +479,14 @@ fn text(rest: &mut &[u8]) -> Option<String> {
 /// if the bytes don't read.
 fn decode_variant(rest: &mut &[u8]) -> Result<Option<DefaultsVariant>, ()> {
     let kind = next(rest).ok_or(())?;
-    let mut text = || text(rest).ok_or(());
+    let mut next_text = || text(rest).ok_or(());
     let variant = match kind {
         b"all" => None,
-        b"timeframe" => Some(DefaultsVariant::Timeframe(text()?)),
-        b"symbol" => Some(DefaultsVariant::Symbol(text()?)),
+        b"timeframe" => Some(DefaultsVariant::Timeframe(next_text()?)),
+        b"symbol" => Some(DefaultsVariant::Symbol(next_text()?)),
         b"both" => Some(DefaultsVariant::Both {
-            symbol: text()?,
-            timeframe: text()?,
+            symbol: next_text()?,
+            timeframe: next_text()?,
         }),
         _ => return Err(()),
     };

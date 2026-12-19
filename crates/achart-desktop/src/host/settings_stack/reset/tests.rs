@@ -357,7 +357,7 @@ fn a_reset_of_no_such_chart_is_refused() {
 }
 
 /// Your defaults' rules in the file at `path`, each with its period.
-fn file_rules(host: &Host, path: &Path) -> Vec<(Variant, Option<Setting>)> {
+fn rule_periods(host: &Host, path: &Path) -> Vec<(Variant, Option<Setting>)> {
     let schema = host.schema_of(SMA).unwrap();
     let preferences = Preferences::open(path).unwrap();
     preferences
@@ -403,7 +403,10 @@ fn a_reset_takes_the_charts_rules_out_of_the_file_and_an_undo_puts_them_back() {
     let mut preferences = with_file_rule(&mut charts);
     let host = &mut charts.host;
     let hour = (Variant::Timeframe("1h".into()), Some(Setting::Int(9)));
-    assert_eq!(file_rules(host, &charts.path), [other_rule(), hour.clone()]);
+    assert_eq!(
+        rule_periods(host, &charts.path),
+        [other_rule(), hour.clone()]
+    );
     let layers = layer_keys(host);
 
     let reset = host.reset_chart(&mut preferences, charts.reset).unwrap();
@@ -415,7 +418,7 @@ fn a_reset_takes_the_charts_rules_out_of_the_file_and_an_undo_puts_them_back() {
         "the workspace's copy of the rule goes too: {reset:?}"
     );
     assert_eq!(
-        file_rules(host, &charts.path),
+        rule_periods(host, &charts.path),
         [other_rule()],
         "the reset takes the chart's rule out of the file and keeps the other"
     );
@@ -438,7 +441,7 @@ fn a_reset_takes_the_charts_rules_out_of_the_file_and_an_undo_puts_them_back() {
     let undone = host.undo_with_preferences(&mut preferences).unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(
-        file_rules(host, &charts.path),
+        rule_periods(host, &charts.path),
         [other_rule(), hour.clone()],
         "the undo puts the rule back in the file"
     );
@@ -449,7 +452,7 @@ fn a_reset_takes_the_charts_rules_out_of_the_file_and_an_undo_puts_them_back() {
     let redone = host.redo_with_preferences(&mut preferences).unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
     assert_eq!(
-        file_rules(host, &charts.path),
+        rule_periods(host, &charts.path),
         [other_rule()],
         "the redo takes it out again"
     );

@@ -10,7 +10,6 @@
 //! Your defaults' rules for a symbol or a timeframe also live in the preferences file, and the
 //! reset takes them out of it in the same step, as [`Host::set_your_defaults`] edits it: an app
 //! edit in the group holds what changed, so [`Host::undo_with_preferences`] puts it back.
-//! [`file_rules`] picks them.
 
 use std::collections::BTreeSet;
 
@@ -93,7 +92,7 @@ impl Host {
     ) -> Result<ChartReset, DefaultsError> {
         let reset = self.chart_reset(chart).map_err(DefaultsError::Stack)?;
         let state = self.chart_state(chart).map_err(DefaultsError::Stack)?;
-        self.make_reset(preferences, &reset, file_rules(&state))?;
+        self.make_reset(preferences, &reset, rules_for_chart(&state))?;
         Ok(reset)
     }
 
@@ -130,9 +129,9 @@ impl Host {
         made
     }
 
-    /// Takes the rules `file` picks out of your defaults in the preferences file, and records
-    /// what changed in the graph's open group. If the file held none when last read, it is
-    /// left unread, so a reset works while the file can't be read.
+    /// Takes the rules `file` picks out of your defaults in the preferences file, of each loaded
+    /// plugin, and records what changed in the graph's open group. Does nothing if the file
+    /// held no such rule when last read, so a reset works while the file can't be read.
     fn remove_from_your_defaults(
         &mut self,
         preferences: &mut Preferences,
@@ -141,8 +140,9 @@ impl Host {
         if !preferences.has_rules(&file) {
             return Ok(());
         }
+        let host: &Self = self;
         let changes = preferences
-            .remove_rules(file)
+            .remove_rules(file, |plugin| host.schema_of(plugin).ok())
             .map_err(DefaultsError::Preferences)?;
         record(&mut self.graph, &changes);
         Ok(())
@@ -225,10 +225,10 @@ impl Resetting {
     }
 }
 
-/// Which of your defaults' variants in the preferences file a reset of a chart showing
-/// `state` removes: the rules for its symbol, its timeframe or both, of every plugin, which
-/// [`ChartReset::layers`] lists as the workspace's copy of them where it has one.
-fn file_rules(state: &ChartState) -> impl Fn(&DefaultsVariant) -> bool + '_ {
+/// Whether a reset of the chart showing `state` removes a rule of your defaults in the
+/// preferences file: the rules for its symbol, its timeframe or both, in every plugin. The
+/// workspace's copy of the same rules is in [`ChartReset::layers`].
+fn rules_for_chart(state: &ChartState) -> impl Fn(&DefaultsVariant) -> bool + '_ {
     |variant| is_rule_for(&Variant::from(variant), state)
 }
 

@@ -1511,52 +1511,68 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
 }
 
 #[test]
+fn removing_rules_a_file_doesnt_hold_writes_nothing() {
+    let folder = empty_folder("prefs-remove-no-rules");
+    let path = folder.join("preferences.toml");
+    let sma = SMA.to_schema();
+    let mut empty = Preferences::open(&path).unwrap();
+    assert!(!empty.has_rules(|_| true));
+    assert_eq!(empty.remove_rules(|_| true, |_| Some(&sma)).unwrap(), []);
+    assert!(!path.exists(), "removing nothing writes nothing");
+}
+
+/// [`VARIANTS`] without the values for every symbol and timeframe, with a 1h rule of three more
+/// plugins: `b.sma`, `gone.sma`, which a test has no schema for, and `newer.sma`, for a newer
+/// settings version.
+fn rules_file() -> String {
+    format!(
+        "{}\n[plugin.\"b.sma\".timeframe.\"1h\"]\nperiod = 7\nother = 1\n\
+         [plugin.\"gone.sma\".timeframe.\"1h\"]\nperiod = 3\n\
+         [plugin.\"newer.sma\".timeframe.\"1h\"]\nperiod = 4\n",
+        VARIANTS
+            .replace("[plugin.\"achart.sma\"]\nperiod = 30\n", "")
+            .replace(
+                "[settings-versions]\n",
+                "[settings-versions]\n\"newer.sma\" = 9\n"
+            )
+    )
+}
+
+#[test]
 fn removing_rules_writes_once_and_only_the_rules_picked() {
     let folder = empty_folder("prefs-remove-rules");
     let path = folder.join("preferences.toml");
     let hour = DefaultsVariant::Timeframe("1h".into());
     let picks_hour = |variant: &DefaultsVariant| *variant == hour;
-    let mut empty = Preferences::open(&path).unwrap();
-    assert!(!empty.has_rules(picks_hour));
-    assert_eq!(empty.remove_rules(picks_hour).unwrap(), []);
-    assert!(!path.exists(), "removing nothing writes nothing");
-
+    let sma = SMA.to_schema();
+    let loaded = |plugin: &str| (plugin != "gone.sma").then_some(&sma);
     fs::create_dir_all(&folder).unwrap();
-    fs::write(
-        &path,
-        format!(
-            "{}\n[plugin.\"b.sma\".timeframe.\"1h\"]\nperiod = 7\nother = 1\n",
-            VARIANTS.replace("[plugin.\"achart.sma\"]\nperiod = 30\n", "")
-        ),
-    )
-    .unwrap();
+    fs::write(&path, rules_file()).unwrap();
     let mut preferences = Preferences::open(&path).unwrap();
     assert!(preferences.has_rules(picks_hour));
-    let changes = preferences.remove_rules(picks_hour).unwrap();
+    let changes = preferences.remove_rules(picks_hour, loaded).unwrap();
+    assert!(
+        changes
+            .iter()
+            .all(|change| change.variant.as_ref() == Some(&hour) && change.after.is_none())
+    );
     let removed: Vec<_> = changes
         .iter()
         .map(|change| {
             (
                 change.plugin.as_str(),
-                change.variant.as_ref(),
                 change.field.as_str(),
-                change.before.clone(),
-                change.after.clone(),
+                &change.before,
             )
         })
         .collect();
+    let before = |value: i64| Some(Setting::Int(value));
     assert_eq!(
         removed,
         [
-            (
-                "achart.sma",
-                Some(&hour),
-                "period",
-                Some(Setting::Int(50)),
-                None
-            ),
-            ("b.sma", Some(&hour), "other", Some(Setting::Int(1)), None),
-            ("b.sma", Some(&hour), "period", Some(Setting::Int(7)), None),
+            ("achart.sma", "period", &before(50)),
+            ("b.sma", "other", &before(1)),
+            ("b.sma", "period", &before(7)),
         ],
         "each removed field with its value before"
     );
@@ -1569,6 +1585,11 @@ fn removing_rules_writes_once_and_only_the_rules_picked() {
         !text.contains("[plugin.\"achart.sma\".timeframe.\"1h\"]")
             && text.contains("[plugin.\"achart.sma\".symbol.\"BTC/USD\".timeframe.\"1h\"]"),
         "only the rules picked go: {text}"
+    );
+    assert!(
+        text.contains("[plugin.\"gone.sma\".timeframe.\"1h\"]")
+            && text.contains("[plugin.\"newer.sma\".timeframe.\"1h\"]"),
+        "the rules of a plugin with no schema or of a newer settings version stay: {text}"
     );
     fs::remove_dir_all(folder).unwrap();
 }

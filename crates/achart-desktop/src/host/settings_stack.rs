@@ -90,8 +90,8 @@ pub enum Variant {
 }
 
 impl Variant {
-    /// The variant as the preferences file and a share file name it, or `None` for every
-    /// symbol and timeframe.
+    /// This variant as the preferences file and a share file name it, or `None` for every
+    /// symbol and timeframe, which their sections hold without a variant.
     pub(crate) fn file_variant(&self) -> Option<DefaultsVariant> {
         match self {
             Self::All => None,

@@ -828,6 +828,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::PluginIssue
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginIssue
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginIssue
 pub enum achart_desktop::PreferencesError
+pub achart_desktop::PreferencesError::EmptyRule
 pub achart_desktop::PreferencesError::Invalid(achart_abi::settings_schema::InvalidSettings)
 pub achart_desktop::PreferencesError::InvalidChord(achart_abi::commands::chord::Chord)
 pub achart_desktop::PreferencesError::InvalidId(alloc::string::String)

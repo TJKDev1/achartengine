@@ -301,7 +301,8 @@ layout edits start with theirs ([ADR 0066](0066-windows-in-workspace-json.md)), 
 field the edit changed in the file, with its variant and its value before and after. The
 variant is written as in a layer's key, its kind and then its symbol, timeframe or both. A saved
 history may hold edits tagged `achart-desktop.preferences.1`, from before the file had variants,
-whose fields are all of your defaults for every symbol and timeframe; a walk reads them so. The host writes the file
+whose fields are all of your defaults for every symbol and timeframe, and a walk reads them that
+way. The host writes the file
 after the graph's edits of the copy and the replaces they cause, in the same group, and abandons
 the group if the write fails, so either both change or neither does. A workspace that hasn't
 taken a copy of the plugin's defaults gets a step holding only the app edit, so Ctrl+Z takes back
@@ -335,9 +336,10 @@ and the other charts it reaches before the edit, for the app's preview and its t
 Your defaults' variants live in the preferences file too. The reset takes them out of it as an
 edit of your defaults does: an app edit in the group, the file written last and the group
 abandoned if the write fails, so `undo_with_preferences` puts back the file, the layers and the
-nodes together. It removes the variants of every plugin for the chart's symbol, its timeframe
-or both, whole, and leaves your defaults for every symbol and timeframe, which reach every chart
-(#329).
+nodes together. It removes the variants for the chart's symbol, its timeframe or both, whole,
+of every plugin that is loaded and whose section isn't for a newer settings version, since an
+undo can put back only those, and leaves your defaults for every symbol and timeframe, which
+reach every chart (#329).
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
 placements of every other series, in the same group as the edit that removes it; so does a

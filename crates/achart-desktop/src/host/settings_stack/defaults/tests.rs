@@ -599,3 +599,34 @@ fn a_rule_for_another_timeframe_is_kept_and_reaches_no_other_chart() {
         [(four_hours, Some(Setting::Int(9)))]
     );
 }
+
+#[test]
+fn a_rule_with_an_empty_symbol_or_timeframe_makes_no_edit() {
+    let (mut host, path, _) = setup("defaults-empty-rule", true);
+    let mut preferences = Preferences::open(&path).unwrap();
+    for variant in [
+        Variant::Symbol(String::new()),
+        Variant::Timeframe(String::new()),
+        Variant::Both {
+            symbol: "BTCUSDT".into(),
+            timeframe: String::new(),
+        },
+    ] {
+        let error = host
+            .set_your_defaults(&mut preferences, SMA, &variant, &nine())
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                DefaultsError::Preferences(PreferencesError::EmptyRule)
+            ),
+            "{variant:?}: {error:?}"
+        );
+    }
+    assert_eq!(
+        DefaultsError::Preferences(PreferencesError::EmptyRule).to_string(),
+        "a rule of your defaults needs a symbol or timeframe"
+    );
+    assert!(!host.graph().can_undo(), "no step");
+    assert!(!path.exists(), "nothing was written to the file");
+}
