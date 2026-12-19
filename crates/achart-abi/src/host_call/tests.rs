@@ -3,6 +3,7 @@ use super::{
     SocketMessage,
 };
 use crate::DecodeError;
+use crate::commands::Availability;
 use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_draw::{Font, Weight};
@@ -495,7 +496,7 @@ fn a_bus_call_with_the_wrong_fields_is_malformed() {
 #[test]
 fn an_unknown_call_is_refused_as_unknown() {
     for (bytes, tag) in [
-        (&[0x93, 37, 0, 0xa0][..], 37), // tag 37, with a log's fields
+        (&[0x93, 63, 0, 0xa0][..], 63), // tag 63, with a log's fields
         (&[0x91, 0x7f], 127),           // tag 127, alone
     ] {
         assert_eq!(
@@ -742,6 +743,31 @@ fn the_command_state_layout_is_fixed() {
 }
 
 #[test]
+fn the_command_availability_layout_is_fixed() {
+    for (availability, tag) in Availability::ALL.into_iter().zip(0..) {
+        let request = HostRequest::CommandAvailability {
+            command: "x",
+            availability,
+        };
+        let bytes = request.encode().unwrap();
+        assert_eq!(bytes, [0x93, 37, 0xa1, b'x', tag], "{availability:?}");
+        assert_eq!(HostRequest::decode(&bytes), Ok(request.clone()));
+        assert_eq!(request.secrets(), None, "it carries no secrets");
+    }
+    assert_malformed(&[
+        (
+            &[0x92, 37, 0xa1, b'x'],
+            "a command availability call: an array of 3 at byte 0",
+        ),
+        (&[0x93, 37, 0, 0], "a command's id: a str at byte 2"),
+        (
+            &[0x93, 37, 0xa1, b'x', 3],
+            "an availability: 0 enabled, 1 disabled or 2 hidden at byte 4",
+        ),
+    ]);
+}
+
+#[test]
 fn the_write_clipboard_layout_is_fixed() {
     let request = HostRequest::WriteClipboard { text: "ab" };
     let bytes = request.encode().unwrap();
@@ -803,9 +829,10 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         super::COMMAND_STATE,
         super::WRITE_CLIPBOARD,
         crate::shell::call::SET_CHART_TYPE,
+        super::COMMAND_AVAILABILITY,
     ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=36).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=37).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }

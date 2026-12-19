@@ -111,6 +111,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_host::FieldDiffKind
 impl core::panic::unwind_safe::UnwindSafe for achart_host::FieldDiffKind
 pub enum achart_host::HostCallKind
 pub achart_host::HostCallKind::CallService
+pub achart_host::HostCallKind::CommandAvailability
 pub achart_host::HostCallKind::CommandState
 pub achart_host::HostCallKind::Connect
 pub achart_host::HostCallKind::EventStream
@@ -153,6 +154,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_host::HostCallKind
 pub enum achart_host::InvokeError
 pub achart_host::InvokeError::Full
 pub achart_host::InvokeError::InvalidArguments(achart_abi::settings_schema::InvalidSettings)
+pub achart_host::InvokeError::Unavailable(achart_abi::commands::Availability)
 pub achart_host::InvokeError::UnexpectedArguments
 pub achart_host::InvokeError::UnknownCommand
 impl core::clone::Clone for achart_host::InvokeError
@@ -921,6 +923,7 @@ pub struct achart_host::Bus(_)
 impl achart_host::Bus
 pub fn achart_host::Bus::call_catalog(&self, &str, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
 pub fn achart_host::Bus::call_palette(&self, &str, &str, alloc::vec::Vec<u8>, achart_core::meta::Licence) -> core::result::Result<achart_host::Reply, achart_host::BusFull>
+pub fn achart_host::Bus::command_availability(&self, &str, &str) -> achart_abi::commands::Availability
 pub fn achart_host::Bus::command_state(&self, &str, &str) -> core::option::Option<bool>
 pub fn achart_host::Bus::commands(&self) -> alloc::vec::Vec<achart_host::PluginCommands>
 pub fn achart_host::Bus::deliver(&self) -> alloc::vec::Vec<achart_host::Unreached>

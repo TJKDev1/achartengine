@@ -42,6 +42,7 @@ mod declared;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use achart_core::Timestamp;
 
@@ -289,6 +290,70 @@ impl CommandFlags {
             toggle: bits & TOGGLE_BIT != 0,
         };
         if flags.fits() { Some(flags) } else { None }
+    }
+}
+
+/// Whether the user can see and run a command. A plugin reports it for its own commands with
+/// [`HostRequest::CommandAvailability`](crate::HostRequest::CommandAvailability), for example
+/// while a command has nothing to act on (ADR 0078).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Availability {
+    /// Listed and runnable, as every command is until its plugin says otherwise.
+    #[default]
+    Enabled,
+    /// Listed but not runnable: a menu or the rail shows it greyed, and the palette leaves it
+    /// out.
+    Disabled,
+    /// Neither listed nor runnable.
+    Hidden,
+}
+
+impl Availability {
+    /// Every availability, in the order of their tags, for code that covers each one.
+    pub const ALL: [Self; 3] = [Self::Enabled, Self::Disabled, Self::Hidden];
+
+    /// The availability's tag on the wire: `0` enabled, `1` disabled, `2` hidden.
+    #[must_use]
+    pub const fn tag(self) -> u64 {
+        match self {
+            Self::Enabled => 0,
+            Self::Disabled => 1,
+            Self::Hidden => 2,
+        }
+    }
+
+    /// The availability whose tag is `tag`, or `None` past `2`.
+    #[must_use]
+    pub const fn from_tag(tag: u64) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Enabled),
+            1 => Some(Self::Disabled),
+            2 => Some(Self::Hidden),
+            _ => None,
+        }
+    }
+
+    /// Whether the user can run the command: only an enabled one.
+    #[must_use]
+    pub const fn can_run(self) -> bool {
+        matches!(self, Self::Enabled)
+    }
+
+    /// Reads an availability's tag.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
+        const EXPECTED: &str = "an availability: 0 enabled, 1 disabled or 2 hidden";
+        let at = reader.at();
+        Self::from_tag(reader.uint(EXPECTED)?).ok_or(crate::read::malformed(EXPECTED, at))
+    }
+}
+
+impl fmt::Display for Availability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Enabled => "enabled",
+            Self::Disabled => "disabled",
+            Self::Hidden => "hidden",
+        })
     }
 }
 

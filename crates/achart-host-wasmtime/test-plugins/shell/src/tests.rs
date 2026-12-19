@@ -211,6 +211,7 @@ fn installed() -> ShellRequest {
         chord_labels: Vec::new(),
         menus,
         on: None,
+        availability: achart_sdk::host::command::Availability::Enabled,
     };
     ShellRequest::Installed(Installed {
         panels: vec![PanelPlugin {
@@ -680,6 +681,7 @@ fn an_installed_with_the_marker_command_fails_the_shell() {
         chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
+        availability: achart_sdk::host::command::Availability::Enabled,
     });
     assert_eq!(
         shells.both(&ShellRequest::Installed(installed)),
@@ -1089,6 +1091,7 @@ fn self_run_command_act_then_err_and_trap_after_open() {
         chord_labels: Vec::new(),
         menus: Vec::new(),
         on: None,
+        availability: achart_sdk::host::command::Availability::Enabled,
     });
     assert_eq!(
         shells.both(&ShellRequest::Installed(inst)),

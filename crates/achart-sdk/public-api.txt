@@ -90,6 +90,7 @@ pub fn achart_sdk::host::bus::publish_message<M: achart_abi::bus::TopicMessage>(
 pub fn achart_sdk::host::bus::subscribe(&str) -> core::result::Result<achart_sdk::host::bus::Subscription, achart_abi::host_call::HostError>
 pub fn achart_sdk::host::bus::subscribe_to<M: achart_abi::bus::TopicMessage>() -> core::result::Result<achart_sdk::host::bus::Messages<M>, achart_abi::host_call::HostError>
 pub mod achart_sdk::host::command
+pub use achart_sdk::host::command::Availability
 pub use achart_sdk::host::command::ChartPoint
 pub use achart_sdk::host::command::Invocation
 pub struct achart_sdk::host::command::Handling
@@ -110,6 +111,7 @@ impl core::marker::UnsafeUnpin for achart_sdk::host::command::Handling
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::command::Handling
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::command::Handling
 pub fn achart_sdk::host::command::handle() -> core::result::Result<achart_sdk::host::command::Handling, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::command::set_availability(&str, achart_abi::commands::Availability) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub fn achart_sdk::host::command::set_state(&str, bool) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub mod achart_sdk::host::net
 pub struct achart_sdk::host::net::Connection

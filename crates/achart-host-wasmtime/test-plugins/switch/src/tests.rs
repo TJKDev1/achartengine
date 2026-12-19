@@ -7,6 +7,7 @@ use achart_sdk::SettingsCodec;
 use achart_sdk::core::{
     ColumnSpec, ColumnType, ColumnValues, Graph, NodeDescription, NodeId, Schema, Timestamp,
 };
+use achart_sdk::host::command::Availability;
 
 const FUEL: u64 = 10_000_000;
 const ID: &str = "test.switch";
@@ -104,7 +105,8 @@ fn labels_is_a_plannable_toggle_and_flip_a_plain_one() {
         flags,
         [
             ("labels", CommandFlags::PLANNABLE_TOGGLE),
-            ("flip", CommandFlags::TOGGLE)
+            ("flip", CommandFlags::TOGGLE),
+            ("clear", CommandFlags::NONE)
         ]
     );
 }
@@ -164,4 +166,34 @@ fn the_bus_refuses_a_command_the_switch_doesnt_offer() {
         run.host.bus.invoke(ID, &invocation, InvokedBy::User),
         Err(InvokeError::UnknownCommand)
     );
+}
+
+#[test]
+fn clear_is_enabled_only_while_labels_is_on() {
+    let mut run = Run::new();
+    let clear = |run: &Run| run.host.bus.command_availability(ID, "clear");
+    assert_eq!(
+        clear(&run),
+        Availability::Disabled,
+        "nothing to clear when built"
+    );
+    let invocation = Invocation {
+        command: "clear".into(),
+        point: None,
+        arguments: None,
+    };
+    assert_eq!(
+        run.host.bus.invoke(ID, &invocation, InvokedBy::User),
+        Err(InvokeError::Unavailable(Availability::Disabled)),
+        "the user can't run it while it's disabled"
+    );
+    run.run("labels");
+    assert_eq!(
+        clear(&run),
+        Availability::Enabled,
+        "labels on, so something to clear"
+    );
+    run.run("clear");
+    assert_eq!(run.state("labels"), Some(false), "clear turned labels off");
+    assert_eq!(clear(&run), Availability::Disabled, "and disabled itself");
 }

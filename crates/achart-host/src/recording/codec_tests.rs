@@ -109,6 +109,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
         ),
         (HostCallKind::CommandState, HostResponse::Done),
         (HostCallKind::WriteClipboard, HostResponse::Done),
+        (HostCallKind::CommandAvailability, HostResponse::Done),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
@@ -651,4 +652,17 @@ fn a_command_state_call_is_recorded_by_its_kind() {
         on: true,
     });
     assert_eq!(kind, Some(HostCallKind::CommandState));
+}
+
+#[test]
+fn a_command_availability_call_is_recorded_by_its_kind() {
+    assert_eq!(
+        HostCallKind::CommandAvailability.to_string(),
+        "command_availability"
+    );
+    let kind = host_call_kind(&achart_abi::HostRequest::CommandAvailability {
+        command: "tools",
+        availability: achart_abi::commands::Availability::Hidden,
+    });
+    assert_eq!(kind, Some(HostCallKind::CommandAvailability));
 }

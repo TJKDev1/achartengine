@@ -128,6 +128,10 @@ fn refuse_unoffered(installed: Option<&Installed>, call: ShellCall<'_>) -> Optio
                 None => Some(format!(
                     "the app didn't offer the shell {who}'s command {id}"
                 )),
+                Some(listed) if !listed.availability.can_run() => Some(format!(
+                    "{who}'s command {id} is {} now, so it doesn't run",
+                    listed.availability
+                )),
                 Some(listed) if node.is_some() && !listed.menus.contains(&MenuContext::Node) => {
                     Some(format!(
                         "{who}'s command {id} isn't in a node's menu, so it takes no node"

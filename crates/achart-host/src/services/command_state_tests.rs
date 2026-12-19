@@ -168,7 +168,7 @@ fn reporting_needs_a_bus_and_a_node_or_shell() {
     let (mut no_bus, _link) = instance(services().with_commands(TOGGLER, toggler_commands()));
     assert_eq!(
         report(&mut no_bus, "crosshair", true),
-        refused(ErrorKind::Failed, "the app keeps no command states")
+        refused(ErrorKind::Failed, "the app keeps no command reports")
     );
 
     let bus = Bus::new();

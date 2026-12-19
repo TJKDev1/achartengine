@@ -958,3 +958,44 @@ fn send_and_with_native_host_restore_handler_after_panic() {
         "with_native_host cleared the handler on exit"
     );
 }
+
+#[test]
+fn a_command_availability_sends_its_command_and_takes_the_hosts_answer() {
+    use achart_abi::commands::Availability;
+
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let seen = Rc::clone(&sent);
+    let answer = with_native_host(
+        move |raw| {
+            seen.borrow_mut().extend_from_slice(raw);
+            Ok(HostResponse::Done.encode().unwrap())
+        },
+        || command::set_availability("toggle-tools", Availability::Hidden),
+    );
+    assert_eq!(answer, Ok(()));
+    assert_eq!(
+        HostRequest::decode(&sent.borrow()),
+        Ok(HostRequest::CommandAvailability {
+            command: "toggle-tools",
+            availability: Availability::Hidden,
+        }),
+        "call 37 with the command and its availability"
+    );
+    let malformed = HostError {
+        kind: ErrorKind::Malformed,
+        message: "the plugin declares no command \"missing\"".into(),
+    };
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(malformed.clone()).encode().unwrap(),
+            || { command::set_availability("missing", Availability::Disabled) }
+        ),
+        Err(malformed),
+        "the host's refusal comes back as it is"
+    );
+    assert_eq!(
+        command::set_availability("toggle-tools", Availability::Enabled),
+        Err(failed("there's no host when a plugin runs natively")),
+        "natively there's no host"
+    );
+}

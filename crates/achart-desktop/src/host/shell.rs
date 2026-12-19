@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use achart_abi::commands::{Chord, MenuContext};
+use achart_abi::commands::{Availability, Chord, MenuContext};
 #[cfg(test)]
 use achart_abi::panel::Event;
 use achart_abi::panel::{Cursor, Handled};
@@ -726,8 +726,8 @@ impl Host {
             .iter()
             .filter(|command| !reserved.contains(&command.id.as_str()))
             .map(|command| {
-                let on = self.command_state(None, &command.id);
-                listed(keymap, app, None, command, on)
+                let marks = self.command_marks(None, &command.id);
+                listed(keymap, app, None, command, marks)
             });
         let plugin_commands = self.bus.commands().into_iter().flat_map(|offered| {
             let commands = &offered.commands;
@@ -735,8 +735,8 @@ impl Host {
                 .commands
                 .iter()
                 .map(|command| {
-                    let on = self.command_state(Some(&offered.plugin), &command.id);
-                    listed(keymap, commands, Some(&offered.plugin), command, on)
+                    let marks = self.command_marks(Some(&offered.plugin), &command.id);
+                    listed(keymap, commands, Some(&offered.plugin), command, marks)
                 })
                 .collect::<Vec<_>>()
         });
@@ -789,7 +789,7 @@ impl Host {
         if let Some(updated) = self
             .last_shell_installed
             .as_ref()
-            .and_then(|installed| self.with_current_states(installed))
+            .and_then(|installed| self.with_current_marks(installed))
         {
             self.last_shell_installed = Some(updated);
         }
@@ -802,7 +802,7 @@ impl Host {
         let Some(updated) = hosted
             .installed
             .as_ref()
-            .and_then(|installed| self.with_current_states(installed))
+            .and_then(|installed| self.with_current_marks(installed))
         else {
             return;
         };
@@ -811,23 +811,25 @@ impl Host {
         }
     }
 
-    /// `installed` with each command's current state and the current active tool, or `None`
-    /// if neither changed.
-    fn with_current_states(&self, installed: &Installed) -> Option<Installed> {
-        let state =
-            |command: &InstalledCommand| self.command_state(command.plugin.as_deref(), &command.id);
+    /// `installed` with each command's current state and availability and the current active
+    /// tool, or `None` if none changed.
+    fn with_current_marks(&self, installed: &Installed) -> Option<Installed> {
+        let marks =
+            |command: &InstalledCommand| self.command_marks(command.plugin.as_deref(), &command.id);
         let active_tool = self.listed_active_tool(&installed.tools);
         if installed.active_tool == active_tool
             && installed
                 .commands
                 .iter()
-                .all(|command| command.on == state(command))
+                .all(|command| Marks::of(command) == marks(command))
         {
             return None;
         }
         let mut updated = installed.clone();
         for command in &mut updated.commands {
-            command.on = state(command);
+            let Marks { on, availability } = marks(command);
+            command.on = on;
+            command.availability = availability;
         }
         updated.active_tool = active_tool;
         Some(updated)
@@ -840,6 +842,25 @@ impl Host {
             .iter()
             .any(|tool| tool.plugin == active)
             .then(|| active.to_owned())
+    }
+
+    /// Whether the user can see and run `command` of `plugin`, or of the app with `None`, as
+    /// [`Bus::command_availability`](achart_host::Bus::command_availability) says (ADR 0078).
+    /// The app's own commands are always enabled: it leaves out of its `Commands` the ones that
+    /// don't apply.
+    #[must_use]
+    pub fn command_availability(&self, plugin: Option<&str>, command: &str) -> Availability {
+        plugin.map_or(Availability::Enabled, |plugin| {
+            self.bus.command_availability(plugin, command)
+        })
+    }
+
+    /// What Installed shows of `command` of `plugin`, or of the app with `None`, beside its name.
+    fn command_marks(&self, plugin: Option<&str>, command: &str) -> Marks {
+        Marks {
+            on: self.command_state(plugin, command),
+            availability: self.command_availability(plugin, command),
+        }
     }
 
     /// Runs the shell's own command `command`, which the user ran in the window `window`, as
@@ -885,7 +906,8 @@ impl Host {
     /// # Errors
     ///
     /// The [`InvokeError`] from [`Bus::invoke`](achart_host::Bus::invoke) if the bus refused a
-    /// plugin's command.
+    /// plugin's command, and [`InvokeError::Unavailable`] for a command of the shell's that it
+    /// reported disabled or hidden.
     pub fn run_command(
         &mut self,
         window: WindowId,
@@ -895,6 +917,7 @@ impl Host {
             return Ok(CommandRun::App);
         };
         if self.shell() == Some(plugin.as_str()) {
+            self.check_shell_command_runs(&command.command)?;
             let redraw = self.shell_command(window, &command.command);
             return Ok(CommandRun::Shell { redraw });
         }
@@ -905,6 +928,17 @@ impl Host {
         };
         self.bus.invoke(plugin, &invocation, InvokedBy::User)?;
         Ok(CommandRun::Queued)
+    }
+
+    /// Refuses the shell's own `command` if the shell reported it disabled or hidden. Its
+    /// commands don't go through the bus, which refuses the other plugins' (ADR 0078).
+    pub(crate) fn check_shell_command_runs(&self, command: &str) -> Result<(), InvokeError> {
+        let availability = self.command_availability(self.shell(), command);
+        if availability.can_run() {
+            Ok(())
+        } else {
+            Err(InvokeError::Unavailable(availability))
+        }
     }
 
     /// How many Views the shells have answered, for tests that check when a window asks again.
@@ -1152,15 +1186,33 @@ fn send_installed(hosted: &mut HostedShell, installed: Installed) {
     hosted.invalidate();
 }
 
+/// What Installed shows of a command beside its name: whether it is on, for a toggle, and
+/// whether the user can see and run it (ADR 0078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Marks {
+    on: Option<bool>,
+    availability: Availability,
+}
+
+impl Marks {
+    /// The marks `command` carries now.
+    const fn of(command: &InstalledCommand) -> Self {
+        Self {
+            on: command.on,
+            availability: command.availability,
+        }
+    }
+}
+
 /// `command`, offered by `plugin` or the app with `None` in `commands`, as Installed lists
 /// it: with the chords `keymap` binds to it and their labels on this platform, the context
-/// menus `commands` put it in and whether it is `on`.
+/// menus `commands` put it in and its `marks`.
 fn listed(
     keymap: &Keymap,
     commands: &Commands,
     plugin: Option<&String>,
     command: &achart_abi::commands::Command,
-    on: Option<bool>,
+    Marks { on, availability }: Marks,
 ) -> InstalledCommand {
     let owner = plugin.map_or(Owner::App, |plugin| Owner::Plugin(plugin.clone()));
     let name = CommandRef {
@@ -1191,5 +1243,6 @@ fn listed(
         chord_labels,
         menus,
         on,
+        availability,
     }
 }

@@ -30,7 +30,9 @@
 //! [`Invocation`](crate::commands::Invocation) result for each (ADR 0052).
 //!
 //! [`HostRequest::CommandState`] tells the host whether one of the plugin's toggle commands is
-//! on, so the app's menus and command palette can mark it (ADR 0078).
+//! on, so the app's menus and command palette can mark it (ADR 0078), and
+//! [`HostRequest::CommandAvailability`] whether one of its commands is enabled, disabled or
+//! hidden (ADR 0078).
 //!
 //! [`HostRequest::MeasureText`] measures a run of text for a panel, and the host answers it at
 //! once with [`HostResponse::Value`], the one call that gets a value without a later Update
@@ -52,6 +54,7 @@ use core::fmt;
 
 use achart_draw::text::Run;
 
+use crate::commands::Availability;
 use crate::read::Reader;
 use crate::shell::{ShellCall, is_shell_call};
 use crate::tool::{read_font, read_weight, write_font, write_weight};
@@ -101,6 +104,9 @@ const MEASURE_TEXT: u64 = 16;
 const COMMAND_STATE: u64 = 34;
 /// Puts text on the clipboard, for a panel's copy and cut (ADR 0009).
 const WRITE_CLIPBOARD: u64 = 35;
+/// Says whether one of the plugin's commands is enabled, disabled or hidden (ADR 0078). It
+/// follows the shell's Set chart type call, 36.
+const COMMAND_AVAILABILITY: u64 = 37;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -282,6 +288,17 @@ pub enum HostRequest<'a> {
         /// Whether it is on.
         on: bool,
     },
+    /// Says whether `command`, one of the commands in the plugin's `achart.commands` section,
+    /// is enabled, disabled or hidden (ADR 0078). It needs no permission,
+    /// and the host answers [`HostResponse::Done`]. The host keeps the latest report as it
+    /// keeps a [`CommandState`](Self::CommandState), and a command with no report that holds is
+    /// enabled.
+    CommandAvailability {
+        /// The command's id.
+        command: &'a str,
+        /// Whether the user can see and run it.
+        availability: Availability,
+    },
     /// Puts `text` on the system clipboard in place of what it held, for a copy or a cut in a
     /// panel's text field (ADR 0009). The host takes it only while a panel handles an Input,
     /// with the `clipboard` permission, and while what the node read allows export. It answers
@@ -400,6 +417,10 @@ impl<'a> HostRequest<'a> {
             Self::MeasureText(run) => write_measure_text(&mut writer, run),
             Self::Shell(call) => call.write(&mut writer),
             Self::CommandState { command, on } => write_command_state(&mut writer, command, *on),
+            Self::CommandAvailability {
+                command,
+                availability,
+            } => write_command_availability(&mut writer, command, *availability),
             Self::WriteClipboard { text } => {
                 writer.array(2);
                 writer.uint(WRITE_CLIPBOARD);
@@ -436,6 +457,7 @@ impl<'a> HostRequest<'a> {
             | Self::MeasureText(_)
             | Self::Shell(_)
             | Self::CommandState { .. }
+            | Self::CommandAvailability { .. }
             | Self::WriteClipboard { .. } => None,
         }
     }
@@ -527,6 +549,13 @@ impl<'a> HostRequest<'a> {
                 Self::CommandState {
                     command: reader.str("a command's id: a str")?,
                     on: reader.bool("whether the command is on: a bool")?,
+                }
+            }
+            COMMAND_AVAILABILITY => {
+                check_fields(fields, 3, "a command availability call: an array of 3")?;
+                Self::CommandAvailability {
+                    command: reader.str("a command's id: a str")?,
+                    availability: Availability::read(reader)?,
                 }
             }
             WRITE_CLIPBOARD => {
@@ -680,6 +709,13 @@ fn write_command_state(writer: &mut Writer, command: &str, on: bool) {
     writer.uint(COMMAND_STATE);
     writer.str(command);
     writer.bool(on);
+}
+
+fn write_command_availability(writer: &mut Writer, command: &str, availability: Availability) {
+    writer.array(3);
+    writer.uint(COMMAND_AVAILABILITY);
+    writer.str(command);
+    writer.uint(availability.tag());
 }
 
 fn write_subscribe(writer: &mut Writer, topic: &str) {

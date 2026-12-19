@@ -15,7 +15,7 @@ use super::{
     WindowPanel, WindowView,
 };
 use crate::DecodeError;
-use crate::commands::{Chord, ChordKey, MenuContext};
+use crate::commands::{Availability, Chord, ChordKey, MenuContext};
 use crate::panel::tests::{events, fill, pointer, rect, theme_values};
 use crate::panel::{Cursor, Event, Handled, PanelRequest, PanelResponse, TextArea, ThemeValues};
 
@@ -50,6 +50,7 @@ fn installed() -> Installed {
                 chord_labels: vec!["⌘S".into()],
                 menus: Vec::new(),
                 on: None,
+                availability: Availability::Enabled,
             },
             InstalledCommand {
                 plugin: Some("achart.marks".into()),
@@ -70,6 +71,7 @@ fn installed() -> Installed {
                 chord_labels: vec!["⌥↩".into(), "⇧M".into()],
                 menus: vec![MenuContext::Chart, MenuContext::Node],
                 on: Some(true),
+                availability: Availability::Disabled,
             },
         ],
         tools: vec![
@@ -324,6 +326,7 @@ fn the_request_layouts_are_fixed() {
             chord_labels: vec!["K".into()],
             menus: vec![MenuContext::Node],
             on: Some(false),
+            availability: Availability::Hidden,
         }],
         tools: vec![ToolPlugin {
             plugin: "t".into(),
@@ -336,11 +339,12 @@ fn the_request_layouts_are_fixed() {
         [
             0x95, 13, // Installed
             0x91, 0x92, 0xa1, b'p', 0xa1, b'P', // [["p", "P"]]
-            0x91, 0x97, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
+            0x91, 0x98, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
             0x91, 0x92, 17, 0x92, 1, 0xa1, b'k', // [[shift + primary, [1, "k"]]],
             0x91, 0xa1, b'K', // ["K"],
             0x91, 1,    // [node],
-            0xc2, // off]]
+            0xc2, // off,
+            2,    // hidden]]
             0x91, 0x92, 0xa1, b't', 0xa1, b'T', // [["t", "T"]]
             0xa1, b't', // "t"
         ]
@@ -788,7 +792,7 @@ fn values_out_of_range_are_refused_where_they_are() {
     // A command in a context menu 2.
     refused(
         &[
-            0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x91, 2, 0xc0,
+            0x95, 13, 0x90, 0x91, 0x98, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x91, 2, 0xc0, 0,
         ],
         "a context menu: 0 a chart's plot or 1 a node",
         12,
@@ -878,7 +882,7 @@ fn a_shells_state_may_take_64_kib() {
 }
 
 #[test]
-fn an_installed_command_needs_its_toggle_state() {
+fn an_installed_command_needs_its_toggle_state_and_availability() {
     let refused = |bytes: &[u8], expected: &'static str, at: usize| {
         assert_eq!(
             ShellRequest::decode(bytes),
@@ -894,27 +898,44 @@ fn an_installed_command_needs_its_toggle_state() {
         COMMAND_FIELDS,
         4,
     );
+    // A command of the seven fields Installed had before #698.
+    refused(
+        &[
+            0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x90, 0xc0, 0x90, 0xc0,
+        ],
+        COMMAND_FIELDS,
+        4,
+    );
     // A toggle's state of 1, which isn't a bool.
     refused(
         &[
-            0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x90, 1, 0x90, 0xc0,
+            0x95, 13, 0x90, 0x91, 0x98, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x90, 1, 0, 0x90, 0xc0,
         ],
         "whether a toggle is on: a bool or nil",
         12,
+    );
+    // An availability of 3, past hidden.
+    refused(
+        &[
+            0x95, 13, 0x90, 0x91, 0x98, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 0x90, 0xc0, 3, 0x90,
+            0xc0,
+        ],
+        "an availability: 0 enabled, 1 disabled or 2 hidden",
+        13,
     );
 }
 
 /// What a command's fields are, as a decode error names them.
 const COMMAND_FIELDS: &str = "a command: [plugin: str or nil, id: str, title: str, chords, chord \
-                              labels, menus, on: bool or nil]";
+                              labels, menus, on: bool or nil, availability]";
 
 /// The bytes of an Installed with no panels or tools and one app command `m` bound to K, with
 /// the chord labels `labels`, given with their array header.
 fn installed_with_labels(labels: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0x95, 13, 0x90, 0x91, 0x97, 0xc0, 0xa1, b'm', 0xa0];
+    let mut bytes = vec![0x95, 13, 0x90, 0x91, 0x98, 0xc0, 0xa1, b'm', 0xa0];
     bytes.extend([0x91, 0x92, 0, 0x92, 1, 0xa1, b'k']);
     bytes.extend(labels);
-    bytes.extend([0x90, 0xc0, 0x90, 0xc0]);
+    bytes.extend([0x90, 0xc0, 0, 0x90, 0xc0]);
     bytes
 }
 

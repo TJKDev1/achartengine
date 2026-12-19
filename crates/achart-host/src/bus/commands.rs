@@ -1,7 +1,7 @@
 //! The commands the installed plugins offer, and the nodes that take the invocations
 //! (ADR 0052).
 
-use achart_abi::commands::Command;
+use achart_abi::commands::{Availability, Command};
 use achart_abi::{Commands, InvalidSettings};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -56,6 +56,8 @@ pub enum InvokeError {
     InvalidArguments(InvalidSettings),
     /// The bus holds as many messages as it may until the next delivery.
     Full,
+    /// The user started it, but its plugin reported it disabled or hidden (ADR 0078).
+    Unavailable(Availability),
 }
 
 impl fmt::Display for InvokeError {
@@ -67,6 +69,9 @@ impl fmt::Display for InvokeError {
             Self::Full => {
                 f.write_str("the bus holds as many messages as it may until the next delivery")
             }
+            Self::Unavailable(availability) => {
+                write!(f, "the plugin reported the command {availability}")
+            }
         }
     }
 }
@@ -75,7 +80,10 @@ impl core::error::Error for InvokeError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::InvalidArguments(invalid) => Some(invalid),
-            Self::UnknownCommand | Self::UnexpectedArguments | Self::Full => None,
+            Self::UnknownCommand
+            | Self::UnexpectedArguments
+            | Self::Full
+            | Self::Unavailable(_) => None,
         }
     }
 }
@@ -84,27 +92,38 @@ impl core::error::Error for InvokeError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NotAToggle;
 
-/// The latest report of each toggle command's state, by plugin id and then command id
-/// (ADR 0078). Nested, so reading one takes no allocation: the app reads every toggle's state
-/// after each step.
-#[derive(Debug, Default)]
-pub(super) struct CommandStates(BTreeMap<String, BTreeMap<String, Reported>>);
+/// Why the bus refused a plugin's report of a command's availability: the plugin's installed
+/// commands have no command of that id (ADR 0078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NoSuchCommand;
 
-/// A plugin's report that its command is on or off, from the instance with `from`, which had
-/// failed `failures` times when it reported.
+/// The latest report of something about each command, by plugin id and then command id: a
+/// toggle's state, or a command's availability (ADR 0078). Nested, so reading one takes no
+/// allocation: the app reads every command's after each step.
 #[derive(Debug)]
-struct Reported {
-    on: bool,
+pub(super) struct CommandReports<T>(BTreeMap<String, BTreeMap<String, Reported<T>>>);
+
+impl<T> Default for CommandReports<T> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+/// A plugin's report of `value` for one of its commands, from the instance with `from`, which
+/// had failed `failures` times when it reported.
+#[derive(Debug)]
+struct Reported<T> {
+    value: T,
     from: WeakInbox,
     failures: u64,
 }
 
-impl CommandStates {
-    /// Records that `command` of `plugin` is `on`, as the instance with `from` reported, in
+impl<T: Copy> CommandReports<T> {
+    /// Records `value` for `command` of `plugin`, as the instance with `from` reported, in
     /// place of any earlier report from any of the plugin's instances.
-    pub(super) fn report(&mut self, plugin: &str, command: &str, on: bool, from: &Inbox) {
+    pub(super) fn report(&mut self, plugin: &str, command: &str, value: T, from: &Inbox) {
         let reported = Reported {
-            on,
+            value,
             from: from.downgrade(),
             failures: from.failures(),
         };
@@ -114,12 +133,12 @@ impl CommandStates {
             .insert(command.into(), reported);
     }
 
-    /// Whether `command` of `plugin` is on, or `None` if no report holds: none arrived, or the
-    /// instance that made the latest one is gone or has failed since.
-    pub(super) fn get(&self, plugin: &str, command: &str) -> Option<bool> {
+    /// The value reported for `command` of `plugin`, or `None` if no report holds: none
+    /// arrived, or the instance that made the latest one is gone or has failed since.
+    pub(super) fn get(&self, plugin: &str, command: &str) -> Option<T> {
         let reported = self.0.get(plugin)?.get(command)?;
         let from = reported.from.upgrade()?;
-        (from.failures() == reported.failures).then_some(reported.on)
+        (from.failures() == reported.failures).then_some(reported.value)
     }
 
     /// Forgets every report of `plugin`, whose commands the app installed again or removed.

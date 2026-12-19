@@ -62,6 +62,7 @@ use achart_sdk::draw::input::{
 use achart_sdk::draw::text::{Measure, Run};
 use achart_sdk::draw::theme::{ColorToken, FontToken, LengthToken, Lengths, WeightToken};
 use achart_sdk::draw::{Command, Font, Length, Point, Rect, Weight};
+use achart_sdk::host::command::{self, Availability};
 use achart_sdk::host::shell::{call, open_palette};
 use achart_sdk::host::{LogLevel, log};
 use achart_sdk::palette::Scope;
@@ -125,6 +126,7 @@ const COMMANDS: Commands = Commands {
             "Try opening the command palette in View",
         ),
         Declared::new("report", "Log what the shell got"),
+        Declared::new("disable-split", "Report Split chart disabled"),
     ],
     keybindings: &[Keybinding {
         chord: Chord {
@@ -880,6 +882,10 @@ impl Shell for Tabs {
             "open-palette-on-move" => self.open_palette_on_move = true,
             "open-palette-in-view" => self.view_mode = ViewMode::OpenPaletteInView,
             "report" => log(LogLevel::Info, &self.report()),
+            "disable-split" => {
+                command::set_availability("split", Availability::Disabled)
+                    .map_err(|error| error.message)?;
+            }
             other => return Err(format!("the shell has no command {other}")),
         }
         Ok(())

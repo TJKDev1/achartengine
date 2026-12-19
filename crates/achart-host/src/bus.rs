@@ -4,7 +4,7 @@
 
 mod commands;
 
-use achart_abi::commands::Invocation;
+use achart_abi::commands::{Availability, Invocation};
 use achart_abi::services::Needed;
 use achart_abi::{CallValue, Commands, ErrorKind, HostError, Services};
 use achart_core::{Licence, LicenceRule};
@@ -20,9 +20,9 @@ use crate::NodeLink;
 use crate::link::{Answer, Caller, Inbox, InstanceKind, WeakInbox};
 use crate::service_registry::{Dependent, Provider, ServiceRegistry, UnmetNeed};
 
-pub(crate) use commands::NotAToggle;
-use commands::{CommandRegistry, CommandStates, Handler};
+use commands::{CommandRegistry, CommandReports, Handler};
 pub use commands::{InvokeError, InvokedBy, PluginCommands};
+pub(crate) use commands::{NoSuchCommand, NotAToggle};
 
 /// How many messages the bus holds between two deliveries. A publish past it is refused, so a
 /// plugin that publishes in a loop can't fill the host's memory. A [`Listener`] keeps as many.
@@ -123,7 +123,10 @@ struct Topics {
     handlers: Vec<Handler>,
     commands: CommandRegistry,
     /// What the plugins reported of their toggle commands' states (ADR 0078).
-    states: CommandStates,
+    states: CommandReports<bool>,
+    /// What the plugins reported of their commands' availability (ADR 0078's amendment for
+    /// #698).
+    availability: CommandReports<Availability>,
 }
 
 /// What waits for the next delivery.
@@ -340,20 +343,59 @@ impl Bus {
     /// of those it had. Call it when the app loads a plugin, with what
     /// [`read_commands`](crate::read_commands) read.
     ///
-    /// It forgets the states the plugin reported of its toggles, which its new commands may
-    /// not have.
+    /// It forgets the states and availability the plugin reported of its commands, which its
+    /// new commands may not have.
     pub fn install_commands(&self, plugin: &str, commands: Commands) {
         let mut topics = self.0.borrow_mut();
         topics.commands.install(plugin, commands);
         topics.states.forget(plugin);
+        topics.availability.forget(plugin);
     }
 
-    /// Forgets the commands of `plugin`, and the states it reported of them, when the app
-    /// removes it. The invocations already queued still reach its nodes.
+    /// Forgets the commands of `plugin`, and the states and availability it reported of them,
+    /// when the app removes it. The invocations already queued still reach its nodes.
     pub fn remove_commands(&self, plugin: &str) {
         let mut topics = self.0.borrow_mut();
         topics.commands.remove(plugin);
         topics.states.forget(plugin);
+        topics.availability.forget(plugin);
+    }
+
+    /// Whether the user can see and run `command` of `plugin`, as the plugin last reported
+    /// with [`HostRequest::CommandAvailability`](achart_abi::HostRequest::CommandAvailability)
+    /// (ADR 0078). [`Availability::Enabled`] until a report arrives, and
+    /// once the instance that made the latest report is gone or has failed, as for
+    /// [`command_state`](Self::command_state).
+    #[must_use]
+    pub fn command_availability(&self, plugin: &str, command: &str) -> Availability {
+        self.0
+            .borrow()
+            .availability
+            .get(plugin, command)
+            .unwrap_or_default()
+    }
+
+    /// Records that the instance with `inbox`, an instance of `plugin`, reported `command`'s
+    /// availability.
+    ///
+    /// # Errors
+    ///
+    /// [`NoSuchCommand`] if `plugin`'s installed commands have no `command`.
+    pub(crate) fn report_availability(
+        &self,
+        plugin: &str,
+        command: &str,
+        availability: Availability,
+        inbox: &Inbox,
+    ) -> Result<(), NoSuchCommand> {
+        let mut topics = self.0.borrow_mut();
+        if topics.commands.command(plugin, command).is_none() {
+            return Err(NoSuchCommand);
+        }
+        topics
+            .availability
+            .report(plugin, command, availability, inbox);
+        Ok(())
     }
 
     /// Whether the toggle command `command` of `plugin` is on, as the plugin last reported
@@ -412,6 +454,8 @@ impl Bus {
     /// - [`InvokeError::UnexpectedArguments`] if the invocation carries arguments for a command
     ///   that declares no parameters (ADR 0075).
     /// - [`InvokeError::InvalidArguments`] if the arguments don't fit the command's parameters.
+    /// - [`InvokeError::Unavailable`] if `by` is the user and the plugin reported the command
+    ///   disabled or hidden.
     /// - [`InvokeError::Full`] if the bus is full.
     pub fn invoke(
         &self,
@@ -450,6 +494,15 @@ impl Bus {
             .commands
             .command(plugin, &invocation.command)
             .ok_or(InvokeError::UnknownCommand)?;
+        // The app's own invocations, such as an undo that runs a toggle again (#512), still
+        // reach a command its plugin disabled: only the user is held to what the menus show.
+        let availability = topics
+            .availability
+            .get(plugin, &invocation.command)
+            .unwrap_or_default();
+        if by == InvokedBy::User && !availability.can_run() {
+            return Err(InvokeError::Unavailable(availability));
+        }
         if let Some(arguments) = &invocation.arguments {
             let Some(parameters) = &command.parameters else {
                 return Err(InvokeError::UnexpectedArguments);

@@ -1,4 +1,4 @@
-use achart_abi::commands::MenuContext;
+use achart_abi::commands::{Availability, MenuContext};
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
@@ -628,6 +628,7 @@ fn watchlist() -> Installed {
         chord_labels: Vec::new(),
         menus,
         on: None,
+        availability: Availability::Enabled,
     };
     Installed {
         panels: vec![PanelPlugin {
@@ -637,6 +638,14 @@ fn watchlist() -> Installed {
         commands: vec![
             command(None, "zoom-in", Vec::new()),
             command(Some("achart.sma"), "reset", vec![MenuContext::Node]),
+            InstalledCommand {
+                availability: Availability::Disabled,
+                ..command(None, "export", Vec::new())
+            },
+            InstalledCommand {
+                availability: Availability::Hidden,
+                ..command(None, "tools", Vec::new())
+            },
         ],
         ..Installed::default()
     }
@@ -701,6 +710,33 @@ fn the_shell_opens_and_runs_only_what_installed_offers() {
              \"achart.sma\"), id: \"reset\" }, node: Some(3) }",
         ]
     );
+}
+
+#[test]
+fn the_shell_cant_run_a_disabled_or_hidden_command() {
+    let run = |id| {
+        HostRequest::Shell(ShellCall::RunCommand {
+            window: WindowId(1),
+            command: CommandName { plugin: None, id },
+            node: None,
+        })
+    };
+    let mut fixture = Fixture::new(&[ShellResponse::Done, handled()]);
+    fixture.calls(vec![
+        Vec::new(),
+        vec![run("export"), run("tools"), run("zoom-in")],
+    ]);
+    fixture.shell.installed(watchlist()).unwrap();
+    fixture.shell.input(press()).unwrap();
+    assert_eq!(
+        fixture.answers(),
+        [
+            denied("the app's command export is disabled now, so it doesn't run"),
+            denied("the app's command tools is hidden now, so it doesn't run"),
+            HostResponse::Value(().encode().unwrap()),
+        ]
+    );
+    assert_eq!(fixture.acted().len(), 1, "only the enabled command ran");
 }
 
 #[test]

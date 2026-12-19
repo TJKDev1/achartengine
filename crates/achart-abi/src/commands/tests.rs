@@ -1302,3 +1302,27 @@ fn a_malformed_invocation_is_refused() {
         assert_eq!(Invocation::decode(bytes), expected, "{bytes:x?}");
     }
 }
+
+#[test]
+fn only_an_enabled_command_runs_and_each_availability_names_itself() {
+    use alloc::string::ToString as _;
+
+    use super::Availability;
+
+    let cases = [
+        (Availability::Enabled, true, "enabled"),
+        (Availability::Disabled, false, "disabled"),
+        (Availability::Hidden, false, "hidden"),
+    ];
+    for (availability, runs, name) in cases {
+        assert_eq!(availability.can_run(), runs, "{name}");
+        assert_eq!(availability.to_string(), name, "{availability:?}");
+        assert_eq!(
+            Availability::from_tag(availability.tag()),
+            Some(availability),
+            "{name}'s tag"
+        );
+    }
+    assert_eq!(Availability::default(), Availability::Enabled);
+    assert_eq!(Availability::from_tag(3), None, "past hidden");
+}

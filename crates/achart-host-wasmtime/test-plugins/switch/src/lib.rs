@@ -6,6 +6,9 @@
 //! node is built and each time the command runs (ADR 0078), and outputs `labels` as one row,
 //! `on` at the update's time, `1.0` or `0.0`. It has no settings and no inputs, so it updates
 //! only when it's woken, as the app does when a command arrives.
+//!
+//! A third command, `clear`, turns `labels` off. It has nothing to clear while `labels` is off,
+//! so the plugin reports it disabled then and enabled while `labels` is on (ADR 0078).
 
 use achart_sdk::Settings;
 use achart_sdk::commands::{Command, CommandFlags, Commands};
@@ -14,12 +17,13 @@ use achart_sdk::core::{
     Schema,
 };
 use achart_sdk::host::HostError;
-use achart_sdk::host::command::{self, Handling};
+use achart_sdk::host::command::{self, Availability, Handling};
 
 const COMMANDS: Commands = Commands {
     commands: &[
         Command::new("labels", "Labels").with_flags(CommandFlags::PLANNABLE_TOGGLE),
         Command::new("flip", "Flip").with_flags(CommandFlags::TOGGLE),
+        Command::new("clear", "Clear labels"),
     ],
     keybindings: &[],
     menu: &[],
@@ -34,8 +38,13 @@ struct Switch {
 }
 
 impl Switch {
-    /// Flips the toggle `command` names and reports its state.
+    /// Runs `command`: flips the toggle it names, or clears `labels`, and reports what changed.
     fn run(&mut self, command: &str) -> Result<(), NodeError> {
+        if command == "clear" {
+            self.labels = false;
+            command::set_state("labels", false).map_err(node_error)?;
+            return self.report_clear().map_err(node_error);
+        }
         let state = match command {
             "labels" => &mut self.labels,
             "flip" => &mut self.flip,
@@ -46,7 +55,18 @@ impl Switch {
             }
         };
         *state = !*state;
-        command::set_state(command, *state).map_err(node_error)
+        command::set_state(command, *state).map_err(node_error)?;
+        self.report_clear().map_err(node_error)
+    }
+
+    /// Reports `clear` enabled while `labels` is on, and disabled while there's nothing to clear.
+    fn report_clear(&self) -> Result<(), HostError> {
+        let availability = if self.labels {
+            Availability::Enabled
+        } else {
+            Availability::Disabled
+        };
+        command::set_availability("clear", availability)
     }
 }
 
@@ -107,6 +127,7 @@ fn switch(_settings: &Settings) -> Result<Switch, String> {
     // A host that keeps no states refuses the reports, and the switch runs without them.
     let _reported = command::set_state("labels", switch.labels);
     let _reported = command::set_state("flip", switch.flip);
+    let _reported = switch.report_clear();
     Ok(switch)
 }
 
