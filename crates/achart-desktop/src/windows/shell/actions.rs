@@ -106,8 +106,9 @@ pub enum ShellEffect {
     /// The user changed the shell setting from the plain window's `Shells` menu (ADR 0064).
     /// The host already swapped to this choice; the app saves it into [`Preferences`](crate::Preferences).
     ShellChanged(ShellChoice),
-    /// A host-reserved chord (`Save`, `Settings` or `Panic`) was pressed and intercepted before
-    /// any shell saw it (ADR 0064).
+    /// A host-reserved chord (`Save`, `Settings`, `Panic` or `Inspect`) was pressed and
+    /// intercepted before any shell saw it (ADR 0064). For `Inspect` the app calls
+    /// [`Windows::inspect_focused`](crate::Windows::inspect_focused) and shows its card.
     Reserved {
         /// The window that received the key press.
         window: WindowKey,

@@ -748,6 +748,7 @@ fn host_reserved_chords_intercept_before_shell_and_emit_effect_on_press_only() {
         settings: Some(primary_chord(",", Modifiers::NONE)),
         panic: Some(primary_chord("x", Modifiers::SHIFT)),
         shells: default_shell_chord(),
+        inspect: None,
     });
     let ctrl_shift = Modifiers {
         shift: true,

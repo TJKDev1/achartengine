@@ -391,6 +391,8 @@ pub enum ReservedAction {
     Panic,
     /// Open the plain window with its Shells menu open.
     Shells,
+    /// Inspect what has the window's keyboard (ADR 0093), as a right-click inspects a point.
+    Inspect,
 }
 
 /// The default host-reserved chord that opens the plain window with its Shells menu open:
@@ -409,10 +411,27 @@ pub const fn default_shell_chord() -> Chord {
     }
 }
 
+/// The default host-reserved chord that inspects what has the keyboard: `Shift+F10`, as a
+/// right-click inspects a point (achart-app `docs/SETTINGS.md` §7, ADR 0093).
+#[must_use]
+pub const fn default_inspect_chord() -> Chord {
+    Chord {
+        modifiers: Modifiers {
+            shift: true,
+            control: false,
+            alt: false,
+            meta: false,
+        },
+        primary: false,
+        key: ChordKey::Named(NamedKey::F10),
+    }
+}
+
 /// The chords the host keeps to itself before any shell receives key input (ADR 0064).
 ///
-/// [`shells`](Self::shells) defaults to `Ctrl+Shift+F12` ([`default_shell_chord`]); the app
-/// may pick another chord for it and configure its save, settings-screen and panic-key chords.
+/// [`shells`](Self::shells) defaults to `Ctrl+Shift+F12` ([`default_shell_chord`]) and
+/// [`inspect`](Self::inspect) to `Shift+F10` ([`default_inspect_chord`]); the app may pick other
+/// chords for them and configure its save, settings-screen and panic-key chords.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReservedChords {
     /// The save chord, if reserved here.
@@ -423,6 +442,8 @@ pub struct ReservedChords {
     pub panic: Option<Chord>,
     /// The chord that opens the plain window with its Shells menu open.
     pub shells: Chord,
+    /// The chord that inspects what has the keyboard, if reserved here.
+    pub inspect: Option<Chord>,
 }
 
 impl Default for ReservedChords {
@@ -432,6 +453,7 @@ impl Default for ReservedChords {
             settings: None,
             panic: None,
             shells: default_shell_chord(),
+            inspect: Some(default_inspect_chord()),
         }
     }
 }
@@ -447,6 +469,7 @@ impl ReservedChords {
             (self.settings.as_ref(), ReservedAction::Settings),
             (self.panic.as_ref(), ReservedAction::Panic),
             (Some(&self.shells), ReservedAction::Shells),
+            (self.inspect.as_ref(), ReservedAction::Inspect),
         ];
         pairs.into_iter().find_map(|(chord, action)| {
             let chord = chord?;

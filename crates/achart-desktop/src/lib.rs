@@ -115,7 +115,7 @@ pub use install::{
 pub use keymap::{
     Binding, BoundBy, CommandRef, KeyOverride, KeyOverrides, Keymap, Owner, Platform,
     PrimaryModifier, ReservedAction, ReservedChords, chord_from_text, chord_label, chord_text,
-    default_shell_chord,
+    default_inspect_chord, default_shell_chord,
 };
 pub use palette::{
     ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_COMMANDS, PALETTE_PROVIDERS,
