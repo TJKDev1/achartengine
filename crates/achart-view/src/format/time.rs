@@ -20,6 +20,12 @@ pub enum TimeParts {
     /// [`date_order`](Locale::date_order) puts the year first gets the year and the month's
     /// number instead, in its date separator and padding: `2026-03` in ISO 8601.
     Month,
+    /// `Mar`, from the locale's [`month_names`](Locale::month_names), in every date order.
+    MonthName,
+    /// `Mar 15`, or `15 Mar` in a locale whose [`date_order`](Locale::date_order) puts the day
+    /// first. A locale that puts the year first gets the month's and day's numbers instead, in
+    /// its date separator and padding: `03-15` in ISO 8601.
+    MonthAndDay,
     /// `3/15/2026`
     Date,
     /// The time of day: `2:30 PM`.
@@ -32,7 +38,7 @@ impl TimeParts {
     /// Whether the label shows a time of day.
     pub(super) const fn shows_clock(self) -> bool {
         match self {
-            Self::Year | Self::Month | Self::Date => false,
+            Self::Year | Self::Month | Self::MonthName | Self::MonthAndDay | Self::Date => false,
             Self::Clock(_) | Self::DateAndClock(_) => true,
         }
     }
@@ -63,6 +69,8 @@ pub(super) fn write(locale: &Locale, days: i64, time_of_day: i64, parts: TimePar
     match parts {
         TimeParts::Year => format!("{:04}", date.year),
         TimeParts::Month => month_text(locale, date),
+        TimeParts::MonthName => month_name(locale, date).into(),
+        TimeParts::MonthAndDay => month_and_day_text(locale, date),
         TimeParts::Date => date_text(locale, date),
         TimeParts::Clock(precision) => clock_text(locale, time_of_day, precision),
         TimeParts::DateAndClock(precision) => format!(
@@ -107,11 +115,40 @@ fn month_text(locale: &Locale, date: Date) -> String {
             format!("{:04}{}{month}", date.year, locale.date_separator)
         }
         DateOrder::MonthDayYear | DateOrder::DayMonthYear => {
-            let index = usize::try_from(date.month - 1).unwrap_or(0);
-            let name = locale.month_names.get(index).map_or("", String::as_str);
-            format!("{name} {:04}", date.year)
+            format!("{} {:04}", month_name(locale, date), date.year)
         }
     }
+}
+
+/// The month and day of `date`: numbers in a locale that writes the year first, and otherwise
+/// the month's name and the day in the locale's order.
+fn month_and_day_text(locale: &Locale, date: Date) -> String {
+    let mut out = String::with_capacity(8);
+    match locale.date_order {
+        DateOrder::YearMonthDay => {
+            let width = if locale.pad_day_and_month { 2 } else { 1 };
+            push_int(&mut out, date.month, width);
+            out.push(locale.date_separator);
+            push_int(&mut out, date.day, width);
+        }
+        DateOrder::MonthDayYear => {
+            out.push_str(month_name(locale, date));
+            out.push(' ');
+            push_int(&mut out, date.day, 1);
+        }
+        DateOrder::DayMonthYear => {
+            push_int(&mut out, date.day, 1);
+            out.push(' ');
+            out.push_str(month_name(locale, date));
+        }
+    }
+    out
+}
+
+/// The locale's short name for `date`'s month.
+fn month_name(locale: &Locale, date: Date) -> &str {
+    let index = usize::try_from(date.month - 1).unwrap_or(0);
+    locale.month_names.get(index).map_or("", String::as_str)
 }
 
 /// `date` in the locale's order, separator and padding.

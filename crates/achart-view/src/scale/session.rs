@@ -2,12 +2,15 @@
 
 use alloc::vec::Vec;
 
-use super::time::{TimeStep, local_day, nanos_as_f64};
+use super::time::{
+    TimeStep, day_mark_parts, local_date, local_day, nanos_as_f64, starts_local_day,
+};
 use super::{ScaleError, Span, Tick};
-use crate::format::{Locale, TimeParts};
+use crate::format::Locale;
 use crate::session::{Sessions, to_timestamp};
 use crate::zone::ZoneOffsets;
 use achart_core::Timestamp;
+use achart_core::calendar::Date;
 
 /// Maps timestamps to pixels in proportion to the open time between them, so the closed
 /// periods between [`Sessions`] take no room, as on a stock chart without its nights and
@@ -138,8 +141,8 @@ impl SessionScale {
     /// domain's open time long and gives at most `target + 1` ticks. Ticks fall on the step's
     /// round local times in open periods. A round time in a closed period moves to the next
     /// open, so a weekend's day ticks become one tick on Monday's open. Steps under a day also
-    /// put a tick on every session open, labelled with its date, because the clock time alone
-    /// wouldn't show that a day was skipped.
+    /// put a tick on every session open. The first open of a day shows its date, because the
+    /// clock time alone wouldn't show that a day was skipped.
     ///
     /// Ticks closer together than half the step's share of open time crowd each other, and the
     /// later one is dropped. A session open instead replaces a tick before it that isn't one.
@@ -317,8 +320,12 @@ impl TickPlan<'_> {
         }
     }
 
-    /// The ticks at `candidates`, with labels for `step`. Opens on steps under a day show
-    /// their date.
+    /// The ticks at `candidates`, with labels for `step`.
+    ///
+    /// A tick marks a new day if it starts a local day, or if it is a session open on a later
+    /// day than the tick before. It shows the calendar unit that changed, as on a
+    /// [`TimeScale`](super::TimeScale), and other ticks show the time of day. An afternoon
+    /// session after a lunch break opens on the same day, so its open shows the time.
     fn label(
         &self,
         step: TimeStep,
@@ -326,12 +333,16 @@ impl TickPlan<'_> {
         locale: &Locale,
     ) -> Vec<Tick<Timestamp>> {
         let mut ticks = Vec::with_capacity(candidates.len());
+        let mut previous: Option<Date> = None;
         for tick in candidates {
-            let parts = if tick.opening && matches!(step, TimeStep::Clock { .. }) {
-                TimeParts::Date
+            let date = local_date(tick.time, self.zone);
+            let new_day = tick.opening && previous != Some(date);
+            let parts = if new_day || starts_local_day(tick.time, self.zone) {
+                day_mark_parts(step, date, previous)
             } else {
-                step.label()
+                step.clock_parts()
             };
+            previous = Some(date);
             ticks.push(Tick {
                 value: tick.time,
                 label: locale.time(tick.time, self.zone, parts),

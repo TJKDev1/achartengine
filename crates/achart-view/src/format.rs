@@ -51,8 +51,8 @@ pub struct Locale {
     pub time_separator: char,
     /// A 12- or 24-hour clock.
     pub clock: Clock,
-    /// Short month names from January to December, which month ticks show unless the
-    /// [`date_order`](Self::date_order) puts the year first: `Mar 2026`.
+    /// Short month names from January to December: `Mar` in `Mar 2026` and `Mar 15`. Time
+    /// ticks on the first of a month show the name alone.
     pub month_names: [String; 12],
 }
 

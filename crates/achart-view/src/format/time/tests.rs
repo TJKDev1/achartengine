@@ -140,6 +140,47 @@ fn years_and_months() {
 }
 
 #[test]
+fn month_names_and_days() {
+    let british = Locale {
+        date_order: DateOrder::DayMonthYear,
+        ..Locale::default()
+    };
+    let cases = [
+        (Locale::default(), TimeParts::MonthName, "Mar"),
+        (iso(), TimeParts::MonthName, "Mar"),
+        (german(), TimeParts::MonthName, "März"),
+        (Locale::default(), TimeParts::MonthAndDay, "Mar 5"),
+        (british, TimeParts::MonthAndDay, "5 Mar"),
+        (german(), TimeParts::MonthAndDay, "5 März"),
+        (iso(), TimeParts::MonthAndDay, "03-05"),
+        (
+            Locale {
+                date_separator: '/',
+                pad_day_and_month: false,
+                ..iso()
+            },
+            TimeParts::MonthAndDay,
+            "3/5",
+        ),
+    ];
+    for (locale, parts, expected) in cases {
+        let time = at(2026, 3, 5, (12, 0), 0);
+        assert_eq!(
+            locale.time(time, &ZoneOffsets::UTC, parts),
+            expected,
+            "{parts:?} in {:?}",
+            locale.date_order
+        );
+    }
+    let december = at(2026, 12, 18, (0, 0), 0);
+    assert_eq!(
+        Locale::default().time(december, &ZoneOffsets::UTC, TimeParts::MonthAndDay),
+        "Dec 18",
+        "two-digit day"
+    );
+}
+
+#[test]
 fn dates_and_clocks_together() {
     let time = at(2026, 3, 15, (14, 30), 0);
     let parts = TimeParts::DateAndClock(ClockPrecision::Minute);
@@ -275,6 +316,8 @@ fn only_labels_with_a_time_of_day_carry_the_offset() {
     let cases = [
         (TimeParts::Year, "2026"),
         (TimeParts::Month, "2026-10"),
+        (TimeParts::MonthName, "Oct"),
+        (TimeParts::MonthAndDay, "10-25"),
         (TimeParts::Date, "2026-10-25"),
         (TimeParts::Clock(ClockPrecision::Second), "02:30:00 +02:00"),
         (

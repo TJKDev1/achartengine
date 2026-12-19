@@ -828,10 +828,11 @@ fn values_too_far_apart_to_scale_draw_the_legend_alone() {
     let commands = chart.draw(&mut graph, SIZE).unwrap();
     assert!(lines(&commands).is_empty(), "no line: {commands:?}");
     assert_eq!(chart.draws(), 0, "the series wasn't asked to draw");
+    // Only time labels: the epoch's year, then times of day.
     assert!(
         labels(&commands)
             .iter()
-            .all(|label| label.contains(':') || label.contains('/')),
+            .all(|label| *label == "1970" || label.contains(':')),
         "no value labels: {commands:?}"
     );
 }

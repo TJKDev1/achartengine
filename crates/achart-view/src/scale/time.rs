@@ -83,6 +83,13 @@ impl TimeScale {
     /// [`ZoneOffsets::UTC`] for UTC. A tick on `start` or `end` counts. There are never more
     /// than `target + 1`.
     ///
+    /// A tick on the first instant of a local day shows the largest calendar unit that changed
+    /// since the tick before: the year (`2026`), the month's name (`Mar`), or the month and day
+    /// (`Mar 15`). The first tick has none before it, so it shows the year on January 1, the
+    /// month on the first of a month and the month and day otherwise. Every tick of a step of a
+    /// day or longer starts a day, and the others show the time of day, as precise as the step.
+    /// A 12 hour step over three days reads `12:00 PM`, `Dec 18`, `12:00 PM`, `Dec 19`.
+    ///
     /// The step is the shortest one at least `1 / target` of the domain long. Below a second
     /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to 12 hours, one and two
     /// days, weeks starting on Mondays, months starting on the first, and round years. Days
@@ -116,9 +123,16 @@ impl TimeScale {
         let step = TimeStep::at_least(min_step);
         let limit = target.saturating_add(1);
         let times = step.times(min, max, zone, limit);
-        let parts = step.label();
         let mut ticks = Vec::with_capacity(times.len());
+        let mut previous = None;
         for time in times {
+            let date = local_date(time, zone);
+            let parts = if starts_local_day(time, zone) {
+                day_mark_parts(step, date, previous)
+            } else {
+                step.clock_parts()
+            };
+            previous = Some(date);
             ticks.push(Tick {
                 value: time,
                 label: locale.time(time, zone, parts),
@@ -197,7 +211,6 @@ pub(super) enum TimeStep {
     Months {
         /// How many months apart the ticks are.
         every: i64,
-        label: TimeParts,
     },
 }
 
@@ -247,20 +260,14 @@ impl TimeStep {
     fn months_or_years(min_step: i128) -> Self {
         for every in MONTH_STEPS {
             if i128::from(every) * AVERAGE_MONTH >= min_step {
-                return Self::Months {
-                    every,
-                    label: TimeParts::Month,
-                };
+                return Self::Months { every };
             }
         }
         let years = YEAR_STEPS
             .into_iter()
             .find(|&years| i128::from(years) * AVERAGE_YEAR >= min_step)
             .unwrap_or(LONGEST_YEAR_STEP);
-        Self::Months {
-            every: 12 * years,
-            label: TimeParts::Year,
-        }
+        Self::Months { every: 12 * years }
     }
 
     /// The step's length in nanoseconds, with months and years at their average length.
@@ -268,7 +275,7 @@ impl TimeStep {
         match self {
             Self::Clock { nanos, .. } => i128::from(nanos),
             Self::Days(days) => i128::from(days.every) * i128::from(NANOS_PER_DAY),
-            Self::Months { every, .. } => i128::from(every) * AVERAGE_MONTH,
+            Self::Months { every } => i128::from(every) * AVERAGE_MONTH,
         }
     }
 
@@ -284,19 +291,56 @@ impl TimeStep {
         match self {
             Self::Clock { nanos, .. } => clock_ticks(min, max, nanos, zone, limit),
             Self::Days(days) => day_ticks(min, max, zone, days, limit),
-            Self::Months { every, .. } => month_ticks(min, max, zone, every, limit),
+            Self::Months { every } => month_ticks(min, max, zone, every, limit),
         }
     }
 
-    /// The parts of a time its ticks' labels show: down to the finest unit the step changes.
-    /// Steps under a day show only the time of day, so a tick after midnight looks like one at
-    /// the same time the day before.
-    pub(super) const fn label(self) -> TimeParts {
+    /// The parts a tick that doesn't start a day shows: the time of day, down to the finest
+    /// unit a clock step changes. Every tick of a longer step starts a day and takes its parts
+    /// from [`day_mark_parts`], so for those steps this is only a fallback: the full date.
+    pub(super) const fn clock_parts(self) -> TimeParts {
         match self {
-            Self::Clock { label, .. } | Self::Months { label, .. } => label,
-            Self::Days(_) => TimeParts::Date,
+            Self::Clock { label, .. } => label,
+            Self::Days(_) | Self::Months { .. } => TimeParts::Date,
         }
     }
+}
+
+/// The parts of the label of a tick on `step` that marks a new day, on local `date`: the
+/// largest calendar unit that changed since the tick before, on `previous`.
+///
+/// Without a tick before, the year shows on January 1, the month on the first of a month and
+/// the month and day otherwise. A month step's first tick always shows at least the month,
+/// because on a [`SessionScale`](super::SessionScale) a month's tick can move to a later open.
+pub(super) fn day_mark_parts(step: TimeStep, date: Date, previous: Option<Date>) -> TimeParts {
+    let (new_year, new_month) = match (previous, step) {
+        (Some(before), _) => (
+            before.year != date.year,
+            (before.year, before.month) != (date.year, date.month),
+        ),
+        (None, TimeStep::Months { .. }) => (date.month == 1, true),
+        (None, TimeStep::Clock { .. } | TimeStep::Days(_)) => {
+            (date.month == 1 && date.day == 1, date.day == 1)
+        }
+    };
+    if new_year {
+        TimeParts::Year
+    } else if new_month {
+        TimeParts::MonthName
+    } else {
+        TimeParts::MonthAndDay
+    }
+}
+
+/// Whether `time` is the first instant of its local day in `zone`.
+pub(super) fn starts_local_day(time: Timestamp, zone: &ZoneOffsets) -> bool {
+    let day = local_day(time, zone);
+    zone.first_reaching(i128::from(day) * i128::from(NANOS_PER_DAY)) == i128::from(time.0)
+}
+
+/// The local date of `time` in `zone`.
+pub(super) fn local_date(time: Timestamp, zone: &ZoneOffsets) -> Date {
+    date_from_days(local_day(time, zone))
 }
 
 /// The parts of a time the label of a tick `step` nanoseconds apart shows, for a step under a
