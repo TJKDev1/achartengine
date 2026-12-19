@@ -35,12 +35,12 @@ fn open_in(host: &mut Host, folder: &Path) -> DevChannel {
     .unwrap()
 }
 
-fn ask(host: &Host, op: &str, args: Option<Json>) -> Result<Json, ErrorAnswer> {
+fn ask(host: &mut Host, op: &str, args: Option<Json>) -> Result<Json, ErrorAnswer> {
     ask_with(host, op, args, &AppView::default())
 }
 
 fn ask_with(
-    host: &Host,
+    host: &mut Host,
     op: &str,
     args: Option<Json>,
     app: &AppView<'_>,
@@ -50,7 +50,7 @@ fn ask_with(
         op: op.to_owned(),
         args,
     };
-    host.answer_dev_request(&request, app)
+    host.answer_dev_request(&request, "test-tool 1.0", app)
 }
 
 /// `text`, a JSON value, as request arguments.
@@ -121,8 +121,8 @@ fn logger(test: &str) -> (Host, DevChannel, NodeId) {
 
 #[test]
 fn graph_nodes_lists_each_node_with_its_settings_and_step() {
-    let (host, _channel, node) = stepped_logger("dev-graph-nodes");
-    let answer = ask(&host, "graph.nodes", None).unwrap();
+    let (mut host, _channel, node) = stepped_logger("dev-graph-nodes");
+    let answer = ask(&mut host, "graph.nodes", None).unwrap();
     assert_eq!(number(get(&answer, "step")), 20, "the latest step");
     let nodes = items(get(&answer, "nodes"));
     assert_eq!(nodes.len(), 1, "one node");
@@ -149,24 +149,24 @@ fn a_sensitive_plugins_logs_are_refused_and_it_is_listed_as_sensitive() {
     host.load_plugin(&wasm, &manifest.permissions).unwrap();
 
     let refused = ask(
-        &host,
+        &mut host,
         "logs.read",
         Some(args(r#"{"plugin":"test.fetcher"}"#)),
     )
     .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Refused, "{refused}");
 
-    let plugins = ask(&host, "plugins.list", None).unwrap();
+    let plugins = ask(&mut host, "plugins.list", None).unwrap();
     let listed = &items(get(&plugins, "plugins"))[0];
     assert_eq!(get(listed, "sensitive"), &Json::Bool(true), "{listed:?}");
 }
 
 #[test]
 fn graph_hash_gives_each_nodes_output_hash() {
-    let (host, _channel, node) = stepped_logger("dev-graph-hash");
-    let all = ask(&host, "graph.hash", None).unwrap();
+    let (mut host, _channel, node) = stepped_logger("dev-graph-hash");
+    let all = ask(&mut host, "graph.hash", None).unwrap();
     let named = ask(
-        &host,
+        &mut host,
         "graph.hash",
         Some(args(&format!(r#"{{"nodes":[{}]}}"#, node.index()))),
     )
@@ -179,17 +179,17 @@ fn graph_hash_gives_each_nodes_output_hash() {
         format!("{:016x}", achart_host::outputs_hash(&[output])),
         "the DESIGN §7 hash of its outputs"
     );
-    let missing = ask(&host, "graph.hash", Some(args(r#"{"nodes":[99]}"#))).unwrap_err();
+    let missing = ask(&mut host, "graph.hash", Some(args(r#"{"nodes":[99]}"#))).unwrap_err();
     assert_eq!(missing.kind, ErrorKind::NotFound, "{missing}");
-    let bad = ask(&host, "graph.hash", Some(args(r#"{"nodes":"all"}"#))).unwrap_err();
+    let bad = ask(&mut host, "graph.hash", Some(args(r#"{"nodes":"all"}"#))).unwrap_err();
     assert_eq!(bad.kind, ErrorKind::BadRequest, "{bad}");
 }
 
 #[test]
 fn logs_read_pages_through_the_lines_with_their_source() {
-    let (host, _channel, node) = stepped_logger("dev-logs");
+    let (mut host, _channel, node) = stepped_logger("dev-logs");
     let _taken = host.logs().take();
-    let first = ask(&host, "logs.read", Some(args(r#"{"limit":1}"#))).unwrap();
+    let first = ask(&mut host, "logs.read", Some(args(r#"{"limit":1}"#))).unwrap();
     let lines = items(get(&first, "lines"));
     assert_eq!(lines.len(), 1, "the limit");
     assert_eq!(text(get(&lines[0], "plugin")), "test.logger", "its plugin");
@@ -206,7 +206,7 @@ fn logs_read_pages_through_the_lines_with_their_source() {
     );
 
     let rest = ask(
-        &host,
+        &mut host,
         "logs.read",
         Some(args(&format!(r#"{{"after":{next}}}"#))),
     )
@@ -225,9 +225,9 @@ fn logs_read_pages_through_the_lines_with_their_source() {
         .find(|line| get(line, "step") == &Json::Number("20".to_owned()))
         .expect("a line names the step that wrote it");
     assert_eq!(number(get(stepped, "node")), index(node), "and its node");
-    let unknown = ask(&host, "logs.read", Some(args(r#"{"plugin":"nope"}"#))).unwrap_err();
+    let unknown = ask(&mut host, "logs.read", Some(args(r#"{"plugin":"nope"}"#))).unwrap_err();
     assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
-    let other_node = ask(&host, "logs.read", Some(args(r#"{"node":99}"#))).unwrap();
+    let other_node = ask(&mut host, "logs.read", Some(args(r#"{"node":99}"#))).unwrap();
     assert!(
         items(get(&other_node, "lines")).is_empty(),
         "another node's"
@@ -236,9 +236,9 @@ fn logs_read_pages_through_the_lines_with_their_source() {
 
 #[test]
 fn usage_read_gives_each_update_and_each_nodes_newest() {
-    let (host, _channel, node) = stepped_logger("dev-usage");
+    let (mut host, _channel, node) = stepped_logger("dev-usage");
     let read = ask(
-        &host,
+        &mut host,
         "usage.read",
         Some(args(&format!(r#"{{"node":{}}}"#, node.index()))),
     )
@@ -256,11 +256,11 @@ fn usage_read_gives_each_update_and_each_nodes_newest() {
     );
     assert_eq!(number(get(&read, "next")), 2, "next is the last entry");
 
-    let newest = ask(&host, "usage.read", None).unwrap();
+    let newest = ask(&mut host, "usage.read", None).unwrap();
     let nodes = items(get(&newest, "nodes"));
     assert_eq!(nodes.len(), 1, "one metered node");
     assert_eq!(number(get(get(&nodes[0], "newest"), "n")), 2, "its newest");
-    let missing = ask(&host, "usage.read", Some(args(r#"{"node":99}"#))).unwrap_err();
+    let missing = ask(&mut host, "usage.read", Some(args(r#"{"node":99}"#))).unwrap_err();
     assert_eq!(missing.kind, ErrorKind::NotFound, "{missing}");
 }
 
@@ -270,7 +270,7 @@ fn plugins_list_and_commands_list_show_what_is_loaded() {
     let wasm = wasm("achart-test-plugin-marker");
     let manifest = read_manifest(&wasm).unwrap();
     host.load_plugin(&wasm, &manifest.permissions).unwrap();
-    let plugins = ask(&host, "plugins.list", None).unwrap();
+    let plugins = ask(&mut host, "plugins.list", None).unwrap();
     let marker = &items(get(&plugins, "plugins"))[0];
     assert_eq!(text(get(marker, "id")), manifest.id, "its id");
     assert_eq!(get(marker, "linked"), &Json::Bool(false), "not linked");
@@ -280,7 +280,7 @@ fn plugins_list_and_commands_list_show_what_is_loaded() {
         "not sensitive"
     );
 
-    let commands = ask(&host, "commands.list", None).unwrap();
+    let commands = ask(&mut host, "commands.list", None).unwrap();
     let ids: Vec<&str> = items(get(&commands, "commands"))
         .iter()
         .map(|command| text(get(command, "id")))
@@ -294,12 +294,12 @@ fn plugins_list_and_commands_list_show_what_is_loaded() {
 
 #[test]
 fn app_info_lists_the_windows_and_versions() {
-    let (host, _channel) = opened("dev-app-info");
+    let (mut host, _channel) = opened("dev-app-info");
     let app = AppView {
         windows: vec![(WindowKey(4), "Main".to_owned())],
         layout: None,
     };
-    let info = ask_with(&host, "app.info", None, &app).unwrap();
+    let info = ask_with(&mut host, "app.info", None, &app).unwrap();
     assert_eq!(text(get(&info, "app")), "Test 1.0", "the app");
     assert_eq!(get(&info, "step"), &Json::Null, "no step yet");
     let window = &items(get(&info, "windows"))[0];
@@ -309,15 +309,15 @@ fn app_info_lists_the_windows_and_versions() {
 
 #[test]
 fn later_operations_are_unsupported_and_others_unknown() {
-    let (host, _channel) = opened("dev-later");
-    for (op, issue) in [("plugins.load", "#519"), ("commands.run", "#520")] {
-        let error = ask(&host, op, None).unwrap_err();
+    let (mut host, _channel) = opened("dev-later");
+    for (op, issue) in [("record.start", "#262"), ("render.chart", "#264")] {
+        let error = ask(&mut host, op, None).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Unsupported, "{op}: {error}");
         assert!(error.message.contains(issue), "{op} names {issue}: {error}");
     }
-    let unknown = ask(&host, "graph.edit", None).unwrap_err();
+    let unknown = ask(&mut host, "graph.edit", None).unwrap_err();
     assert_eq!(unknown.kind, ErrorKind::UnknownOp, "{unknown}");
-    let bad = ask(&host, "graph.nodes", Some(args("[1]"))).unwrap_err();
+    let bad = ask(&mut host, "graph.nodes", Some(args("[1]"))).unwrap_err();
     assert_eq!(
         bad.kind,
         ErrorKind::BadRequest,
@@ -340,7 +340,7 @@ fn closing_frees_the_histories_and_reopening_starts_afresh() {
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.join("dev");
     let _channel = open_in(&mut host, &folder);
-    let read = ask(&host, "usage.read", None).unwrap();
+    let read = ask(&mut host, "usage.read", None).unwrap();
     assert!(
         items(get(&read, "nodes")).is_empty(),
         "no usage from before"
@@ -353,7 +353,7 @@ fn a_node_the_graph_builds_names_itself_from_init_on() {
     let (mut host, _channel, node) = stepped_logger("dev-restart");
     host.restart(node).unwrap();
     let read = ask(
-        &host,
+        &mut host,
         "logs.read",
         Some(args(&format!(r#"{{"node":{}}}"#, node.index()))),
     )
@@ -377,7 +377,7 @@ fn a_restarted_node_whose_new_meter_reaches_the_old_count_keeps_each_update() {
     // The new meter has counted one update, as the old one had when the history last read it.
     wake_and_step(&mut host, node, 20);
     let read = ask(
-        &host,
+        &mut host,
         "usage.read",
         Some(args(&format!(r#"{{"node":{}}}"#, node.index()))),
     )
@@ -405,7 +405,7 @@ fn reopen(host: &mut Host, channel: DevChannel, test: &str) -> DevChannel {
 #[test]
 fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     let (mut host, channel, node) = stepped_logger("dev-stale");
-    let first = ask(&host, "logs.read", None).unwrap();
+    let first = ask(&mut host, "logs.read", None).unwrap();
     let session = text(get(&first, "session")).to_owned();
     let next = number(get(&first, "next"));
     assert!(next > 1, "a few lines read: {first:?}");
@@ -419,7 +419,7 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     }
 
     let stale = format!(r#"{{"after":{next},"session":"{session}"}}"#);
-    let read = ask(&host, "logs.read", Some(args(&stale))).unwrap();
+    let read = ask(&mut host, "logs.read", Some(args(&stale))).unwrap();
     assert_ne!(text(get(&read, "session")), session, "a new session");
     assert_eq!(
         get(&read, "reset"),
@@ -433,10 +433,10 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
     );
 
     let current = text(get(&read, "session")).to_owned();
-    let newest = ask(&host, "logs.read", Some(args(r#"{"limit":1000}"#))).unwrap();
+    let newest = ask(&mut host, "logs.read", Some(args(r#"{"limit":1000}"#))).unwrap();
     let newest = number(get(&newest, "next"));
     let caught_up = ask(
-        &host,
+        &mut host,
         "logs.read",
         Some(args(&format!(
             r#"{{"after":{newest},"session":"{current}"}}"#
@@ -449,18 +449,18 @@ fn a_cursor_from_an_earlier_opening_starts_again_with_reset() {
         "a cursor at the newest line"
     );
     assert!(items(get(&caught_up, "lines")).is_empty(), "nothing new");
-    let past = ask(&host, "logs.read", Some(args(r#"{"after":1000000}"#))).unwrap();
+    let past = ask(&mut host, "logs.read", Some(args(r#"{"after":1000000}"#))).unwrap();
     assert_eq!(
         get(&past, "reset"),
         &Json::Bool(true),
         "a cursor past the newest line"
     );
-    assert_usage_resets(&host, node, &session, next);
+    assert_usage_resets(&mut host, node, &session, next);
 }
 
 /// Checks that `usage.read` with an earlier `session`'s cursor starts again from the oldest
 /// entry: the `updates` since the channel opened.
-fn assert_usage_resets(host: &Host, node: NodeId, session: &str, updates: i128) {
+fn assert_usage_resets(host: &mut Host, node: NodeId, session: &str, updates: i128) {
     let usage = ask(
         host,
         "usage.read",
@@ -483,7 +483,7 @@ fn commands_list_leaves_out_a_shells_commands() {
     let (mut host, _channel) = opened("dev-shell-cmds");
     let wasm = wasm("achart-test-plugin-shell");
     host.load_plugin(&wasm, &[]).unwrap();
-    let commands = ask(&host, "commands.list", None).unwrap();
+    let commands = ask(&mut host, "commands.list", None).unwrap();
     assert!(
         items(get(&commands, "commands")).is_empty(),
         "the shell's commands are the user's: {commands:?}"
@@ -492,9 +492,9 @@ fn commands_list_leaves_out_a_shells_commands() {
 
 #[test]
 fn logs_read_by_plugin_keeps_that_plugins_lines_and_refuses_a_large_limit() {
-    let (host, _channel, _node) = stepped_logger("dev-logs-plugin");
+    let (mut host, _channel, _node) = stepped_logger("dev-logs-plugin");
     let read = ask(
-        &host,
+        &mut host,
         "logs.read",
         Some(args(r#"{"plugin":"test.logger"}"#)),
     )
@@ -512,7 +512,7 @@ fn logs_read_by_plugin_keeps_that_plugins_lines_and_refuses_a_large_limit() {
         levels.contains(&"debug") && levels.contains(&"info"),
         "levels by name: {levels:?}"
     );
-    let too_many = ask(&host, "logs.read", Some(args(r#"{"limit":1001}"#))).unwrap_err();
+    let too_many = ask(&mut host, "logs.read", Some(args(r#"{"limit":1001}"#))).unwrap_err();
     assert_eq!(too_many.kind, ErrorKind::BadRequest, "{too_many}");
 }
 
@@ -534,7 +534,7 @@ fn graph_nodes_lists_the_wires_into_each_node_and_shows_its_columns() {
         .connect(walk.output(0), sma.input(0))
         .unwrap();
 
-    let answer = ask(&host, "graph.nodes", None).unwrap();
+    let answer = ask(&mut host, "graph.nodes", None).unwrap();
     let nodes = items(get(&answer, "nodes"));
     let node_of = |id: NodeId| {
         nodes
@@ -560,3 +560,5 @@ fn graph_nodes_lists_the_wires_into_each_node_and_shows_its_columns() {
         "a column setting shows as it is: {settings:?}"
     );
 }
+
+mod plugins;

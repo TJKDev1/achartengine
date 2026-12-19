@@ -679,12 +679,20 @@ cursor never reads as a new node's.
 it answers: the titles the app lists, and the charts and panels of an app built on `Windows`,
 which it returns from `MultiWindowApp::chart_windows`.
 
-**Not yet offered.** `plugins.load` and `plugins.reload` wait for #519 and #521, `plugins.unload`
-for #518, `commands.run` for #520, the recordings for #262 and `render.chart` for #264. A request
-for one gets the error kind `unsupported`, added to the table: the operation is in the protocol,
-but this host doesn't offer it yet, and the message names the issue. The hello's `ops` lists only
+**Not yet offered.** The recordings wait for #262 and `render.chart` for #264. A request for
+one gets the error kind `unsupported`, added to the table: the operation is in the protocol, but
+this host doesn't offer it yet, and the message names the issue. The hello's `ops` lists only
 what the host answers. A new error kind keeps the protocol version, since a client shows a kind it
 doesn't know by its message.
+
+**The prompt for a channel install.** The event loop hands the permission prompt that
+`plugins.load` or `plugins.reload` opens to the app, since the host draws no screens: it gives
+it to `MultiWindowApp::developer_tool_prompt` after it answers the channel's requests, and the
+app shows it and passes the user's decision to `Host::answer_dev_prompt`. By default the app
+refuses the plugin, since an app that shows no prompt can't ask the user. The prompt is labelled with the client's name
+from its hello. `plugins.reload` builds on #261's `Host::begin_reload`, so the old module keeps
+running until the new one has compiled, and a reload that asks for more than the plugin's
+approval waits for the prompt instead.
 
 **The `Dev` mark.** The live and paper marks the title bar would show it beside don't exist yet,
 so while the channel is open every window's system title ends in ` · Dev`, and

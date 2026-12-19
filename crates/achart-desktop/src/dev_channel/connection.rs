@@ -29,19 +29,19 @@ pub(super) struct HelloCheck {
 /// before the next line is read, so answers come in the order of the requests.
 pub(super) fn serve(stream: &platform::Stream, hello: &HelloCheck, inbox: &Inbox) {
     let mut reader = BufReader::new(stream);
-    if check_hello_before_deadline(&mut reader, stream, hello) {
-        answer_requests(&mut reader, stream, inbox);
+    if let Some(client) = check_hello_before_deadline(&mut reader, stream, hello) {
+        answer_requests(&mut reader, stream, inbox, &client);
     }
     platform::shut_down(stream);
 }
 
 /// [`check_hello`], with a watchdog thread that ends the read if no line arrives within
-/// [`HelloCheck::within`]. Returns whether the hello was right.
+/// [`HelloCheck::within`]. Returns the client's name if the hello was right.
 fn check_hello_before_deadline(
     reader: &mut BufReader<&platform::Stream>,
     stream: &platform::Stream,
     hello: &HelloCheck,
-) -> bool {
+) -> Option<String> {
     let (hello_done, deadline) = mpsc::channel::<()>();
     // The watchdog ends as soon as `hello_done` drops, or interrupts the stream when the time
     // is up, which ends the blocked read below.
@@ -58,30 +58,42 @@ fn check_hello_before_deadline(
 }
 
 /// Reads the first line, which must be a hello with the token and the host's protocol, and
-/// answers it. Returns whether the hello was right.
+/// answers it. Returns the client's name, such as `achart-dev 0.3.0`, if the hello was right.
 fn check_hello(
     reader: &mut BufReader<&platform::Stream>,
     mut writer: &platform::Stream,
     check: &HelloCheck,
-) -> bool {
+) -> Option<String> {
     let Ok(Some(line)) = read_line(reader, MAX_REQUEST_LINE) else {
-        return false;
+        return None;
     };
-    let answer = match Hello::from_line(&line) {
-        Err(_) => Answer {
-            id: UNKNOWN_ID,
-            result: Err(error(
-                ErrorKind::BadRequest,
-                "the first message must be a hello",
-            )),
-        },
-        Ok(hello) => Answer {
-            id: hello.id,
-            result: hello_result(&hello, check),
-        },
+    let (answer, client) = match Hello::from_line(&line) {
+        Err(_) => (
+            Answer {
+                id: UNKNOWN_ID,
+                result: Err(error(
+                    ErrorKind::BadRequest,
+                    "the first message must be a hello",
+                )),
+            },
+            None,
+        ),
+        Ok(hello) => {
+            let result = hello_result(&hello, check);
+            let client = result.is_ok().then(|| hello.client.clone());
+            (
+                Answer {
+                    id: hello.id,
+                    result,
+                },
+                client,
+            )
+        }
     };
-    let accepted = answer.result.is_ok();
-    writer.write_all(answer.to_line().as_bytes()).is_ok() && accepted
+    writer
+        .write_all(answer.to_line().as_bytes())
+        .ok()
+        .and(client)
 }
 
 /// The answer to a well-formed hello: the host's versions and operations, or why it's refused.
@@ -116,6 +128,7 @@ fn answer_requests(
     reader: &mut BufReader<&platform::Stream>,
     mut writer: &platform::Stream,
     inbox: &Inbox,
+    client: &str,
 ) {
     // A line over the cap, cut off or not UTF-8 leaves the stream somewhere in a line, so the
     // connection closes.
@@ -132,7 +145,7 @@ fn answer_requests(
                     "the connection said hello already",
                 )),
             },
-            Ok(request) => match inbox.ask(request) {
+            Ok(request) => match inbox.ask(request, client) {
                 Some(answer) => answer,
                 None => return,
             },

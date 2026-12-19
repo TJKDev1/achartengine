@@ -32,16 +32,20 @@ impl Inbox {
         }
     }
 
-    /// Hands `request` to the event loop and waits for its answer. `None` if the channel closed
-    /// before the loop answered.
-    pub(crate) fn ask(&self, request: Request) -> Option<Answer> {
+    /// Hands `request`, from the client that said hello as `client`, to the event loop and waits
+    /// for its answer. `None` if the channel closed before the loop answered.
+    pub(crate) fn ask(&self, request: Request, client: &str) -> Option<Answer> {
         let (reply, answer) = mpsc::channel();
         {
             let mut queue = self.lock();
             if queue.closed {
                 return None;
             }
-            queue.requests.push(Pending { request, reply });
+            queue.requests.push(Pending {
+                request,
+                client: client.to_owned(),
+                reply,
+            });
         }
         self.wake.ring();
         answer.recv().ok()
@@ -81,6 +85,8 @@ impl Inbox {
 #[derive(Debug)]
 pub(crate) struct Pending {
     pub(crate) request: Request,
+    /// The name the client said hello with, which a permission prompt it opens shows.
+    pub(crate) client: String,
     reply: Sender<Answer>,
 }
 

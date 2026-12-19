@@ -37,7 +37,7 @@ impl Host {
         ids.sort_unstable();
         let nodes = ids
             .into_iter()
-            .filter_map(|id| self.node_json(id))
+            .filter_map(|id| self.node_json(dev, id))
             .collect();
         object([("step", step_json(dev)), ("nodes", Json::Array(nodes))])
     }
@@ -74,29 +74,79 @@ impl Host {
 
     /// `plugins.list`: each loaded plugin's id, version, roles, whether the channel linked it,
     /// its state, and what it asked for and was granted.
-    pub(super) fn plugins_list(&self) -> Json {
-        let plugins = self
+    pub(super) fn plugins_list(&self, dev: &DevState) -> Json {
+        let mut plugins: Vec<(&str, Json)> = self
             .plugins
             .values()
             .map(|loaded| {
                 let manifest = &loaded.manifest;
-                object([
-                    ("id", text(&manifest.id)),
+                let id = manifest.id.as_str();
+                let entry = object([
+                    ("id", text(id)),
                     ("version", text(&manifest.version)),
                     (
                         "roles",
                         text_list(manifest.roles.iter().map(|&role| role_name(role))),
                     ),
-                    ("linked", Json::Bool(false)),
-                    ("path", Json::Null),
-                    ("state", text("loaded")),
+                    ("linked", Json::Bool(dev.linked.has(id))),
+                    (
+                        "path",
+                        optional(
+                            dev.linked
+                                .path(id)
+                                .map(|path| text(&path.display().to_string())),
+                        ),
+                    ),
+                    ("state", self.plugin_state(dev, id)),
+                    ("last_error", optional(dev.linked.failure(id).map(text))),
                     ("sensitive", Json::Bool(is_sensitive(manifest))),
                     ("asked", permissions_json(&manifest.permissions)),
                     ("granted", permissions_json(&loaded.approved)),
-                ])
+                ]);
+                (id, entry)
             })
             .collect();
-        object([("plugins", Json::Array(plugins))])
+        // A linked plugin that isn't loaded yet, or failed to, and one whose prompt waits, has
+        // no module to read: it shows its id, path and state alone.
+        let linked = dev
+            .linked
+            .ids()
+            .filter_map(|id| Some((id, dev.linked.path(id)?)))
+            .chain(dev.linked.waiting());
+        for (id, path) in linked {
+            if !plugins.iter().any(|&(listed, _)| listed == id) {
+                plugins.push((
+                    id,
+                    object([
+                        ("id", text(id)),
+                        ("linked", Json::Bool(true)),
+                        ("path", text(&path.display().to_string())),
+                        ("state", self.plugin_state(dev, id)),
+                    ]),
+                ));
+            }
+        }
+        plugins.sort_by_key(|&(id, _)| id);
+        object([(
+            "plugins",
+            Json::Array(plugins.into_iter().map(|(_, entry)| entry).collect()),
+        )])
+    }
+
+    /// A plugin's state: `compiling`, `waiting-for-user`, `loaded`, `unloaded`, or `failed` with
+    /// why. A loaded plugin whose reload failed stays `loaded`, since its old module runs.
+    fn plugin_state(&self, dev: &DevState, plugin: &str) -> Json {
+        if self.is_compiling(plugin) {
+            text("compiling")
+        } else if dev.linked.is_waiting(plugin) {
+            text("waiting-for-user")
+        } else if self.plugins.contains_key(plugin) {
+            text("loaded")
+        } else if let Some(reason) = dev.linked.failure(plugin) {
+            object([("failed", text(reason))])
+        } else {
+            text("unloaded")
+        }
     }
 
     /// `commands.list`: the commands of the plugins that aren't sensitive, leaving out each
@@ -136,7 +186,9 @@ impl Host {
         let only_node = args.node_id("node")?;
         let after = args.count("after", 0, u64::MAX)?;
         let limit = args.count("limit", DEFAULT_LOG_PAGE, MAX_LOG_PAGE)?;
-        if let Some(plugin) = plugin {
+        if let Some(plugin) = plugin
+            && !dev.linked.has(plugin)
+        {
             self.refuse_sensitive_logs(plugin)?;
         }
         // A cursor from another session, or past the newest line, isn't one of this history's
@@ -162,10 +214,11 @@ impl Host {
             let Some(source) = &numbered.line.source else {
                 continue;
             };
-            let readable = self
-                .plugins
-                .get(&source.plugin)
-                .is_some_and(|loaded| !is_sensitive(&loaded.manifest));
+            let readable = dev.linked.has(&source.plugin)
+                || self
+                    .plugins
+                    .get(&source.plugin)
+                    .is_some_and(|loaded| !is_sensitive(&loaded.manifest));
             let wanted = plugin.is_none_or(|plugin| plugin == source.plugin)
                 && only_node.is_none_or(|only| source.node == Some(only));
             if readable && wanted {
@@ -199,12 +252,18 @@ impl Host {
     }
 
     /// A node as `graph.nodes` lists it, or `None` if the graph doesn't have it.
-    fn node_json(&self, id: NodeId) -> Option<Json> {
+    fn node_json(&self, dev: &DevState, id: NodeId) -> Option<Json> {
         let description = self.graph.description(id)?;
         let loaded = self.plugin_of_kind(&description.kind);
+        let text_settings = if loaded.is_some_and(|loaded| dev.linked.has(&loaded.manifest.id)) {
+            TextSettings::Shown
+        } else {
+            TextSettings::AsLength
+        };
         let settings = node_settings(
             &description.settings,
             loaded.map(|loaded| (&loaded.manifest, loaded.schema.as_ref())),
+            text_settings,
         );
         let plugin = loaded.map(|loaded| text(&loaded.manifest.id));
         Some(object([
@@ -346,7 +405,7 @@ pub(super) fn usage_read(dev: &DevState, args: &Args<'_>) -> Result<Json, ErrorA
 
 /// Whether a plugin is sensitive (ADR 0075): its manifest asks for orders, paper or live, or
 /// secrets, whatever the user granted.
-fn is_sensitive(manifest: &Manifest) -> bool {
+pub(super) fn is_sensitive(manifest: &Manifest) -> bool {
     manifest
         .permissions
         .iter()
@@ -354,24 +413,37 @@ fn is_sensitive(manifest: &Manifest) -> bool {
 }
 
 /// Whether the plugin is a shell, whose commands are the user's own (ADR 0064).
-fn is_shell(manifest: &Manifest) -> bool {
+pub(super) fn is_shell(manifest: &Manifest) -> bool {
     manifest.roles.contains(&Role::Shell)
 }
 
 /// A node's settings as `graph.nodes` shows them: none for a sensitive plugin's node, and the
 /// rest [`redacted`].
-fn node_settings(bytes: &[u8], plugin: Option<(&Manifest, Option<&SettingsSchema>)>) -> Json {
+fn node_settings(
+    bytes: &[u8],
+    plugin: Option<(&Manifest, Option<&SettingsSchema>)>,
+    text_settings: TextSettings,
+) -> Json {
     match plugin {
         Some((manifest, _)) if is_sensitive(manifest) => Json::Null,
-        Some((_, schema)) => redacted(bytes, schema),
-        None => redacted(bytes, None),
+        Some((_, schema)) => redacted(bytes, schema, text_settings),
+        None => redacted(bytes, None, text_settings),
     }
+}
+
+/// How `graph.nodes` shows a text setting: as it is for a plugin the channel linked, whose
+/// code and settings came from the developer, and as its length otherwise, since a user may
+/// have pasted a token into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextSettings {
+    Shown,
+    AsLength,
 }
 
 /// A node's settings with each text setting replaced by its length. Choices, colours, line
 /// styles and columns show as they are; a text field the schema doesn't describe counts as
 /// text.
-fn redacted(bytes: &[u8], schema: Option<&SettingsSchema>) -> Json {
+fn redacted(bytes: &[u8], schema: Option<&SettingsSchema>, text_settings: TextSettings) -> Json {
     let Ok(settings) = Settings::decode(bytes) else {
         return object([("undecodable", Json::Bool(true))]);
     };
@@ -382,7 +454,12 @@ fn redacted(bytes: &[u8], schema: Option<&SettingsSchema>) -> Json {
                 Setting::Bool(value) => Json::Bool(*value),
                 Setting::Int(value) => number(*value),
                 Setting::F64(value) => float(*value),
-                Setting::Str(value) if shows_as_is(field_kind(schema, name)) => text(value),
+                Setting::Str(value)
+                    if text_settings == TextSettings::Shown
+                        || shows_as_is(field_kind(schema, name)) =>
+                {
+                    text(value)
+                }
                 Setting::Str(value) => object([("length", number(value.len() as u64))]),
             };
             (name.to_owned(), value)
@@ -543,7 +620,7 @@ mod tests {
             .encode()
             .unwrap();
         assert_eq!(
-            redacted(&settings, None),
+            redacted(&settings, None, TextSettings::AsLength),
             object([
                 ("factor", float(1.5)),
                 ("on", Json::Bool(true)),
@@ -553,7 +630,7 @@ mod tests {
             "numbers and booleans as they are, text as its length"
         );
         assert_eq!(
-            redacted(b"not msgpack", None),
+            redacted(b"not msgpack", None, TextSettings::AsLength),
             object([("undecodable", Json::Bool(true))]),
             "settings that don't decode"
         );
@@ -579,11 +656,15 @@ mod tests {
             (vec![Permission::Storage], false, "storage"),
         ];
         for (permissions, hidden, case) in cases {
-            let shown = node_settings(&settings, Some((&manifest(permissions), None)));
+            let shown = node_settings(
+                &settings,
+                Some((&manifest(permissions), None)),
+                TextSettings::Shown,
+            );
             assert_eq!(shown == Json::Null, hidden, "{case}");
         }
         assert_eq!(
-            node_settings(&settings, None),
+            node_settings(&settings, None, TextSettings::AsLength),
             object([("period", number(14))]),
             "a built-in node's"
         );

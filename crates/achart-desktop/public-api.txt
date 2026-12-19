@@ -2583,6 +2583,9 @@ pub fn achart_desktop::Host::settings_form<'a>(&'a self, achart_desktop::Subject
 pub fn achart_desktop::Host::settings_layer(&self, &achart_desktop::LayerTarget) -> core::result::Result<core::option::Option<achart_host::settings_stack::LayerValues>, achart_desktop::StackError>
 pub fn achart_desktop::Host::settings_stack(&self, achart_desktop::Subject) -> core::result::Result<alloc::vec::Vec<achart_desktop::LayerTarget>, achart_desktop::StackError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::answer_dev_prompt(&mut self, &str, &achart_desktop::Decision)
+pub fn achart_desktop::Host::take_dev_prompt(&mut self) -> core::option::Option<achart_desktop::PermissionPrompt>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::answer_folder_dialog(&mut self, achart_desktop::DialogId, core::option::Option<std::path::PathBuf>) -> core::option::Option<achart_desktop::FolderAnswer>
 pub fn achart_desktop::Host::choose_folder(&mut self, core::option::Option<achart_desktop::WindowKey>, achart_desktop::FolderRequest) -> core::result::Result<achart_desktop::DialogId, achart_desktop::DialogBusy>
 pub fn achart_desktop::Host::take_folder_dialog(&mut self) -> core::option::Option<achart_desktop::FolderDialog>
@@ -4696,6 +4699,7 @@ pub const achart_desktop::WORKSPACE_FILE: &str
 pub trait achart_desktop::App
 pub fn achart_desktop::App::before_step(&mut self, &mut achart_desktop::Host, achart_core::column::Timestamp) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::close_requested(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::App::developer_tool_prompt(&mut self, &mut achart_desktop::Host, achart_desktop::PermissionPrompt) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::App::draw(&mut self, &mut achart_desktop::Host, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::App::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::App::file_drop(&mut self, &mut achart_desktop::Host, &achart_desktop::FileDrop) -> core::result::Result<bool, achart_desktop::DesktopError>
@@ -4713,6 +4717,7 @@ pub fn achart_desktop::MultiWindowApp::chart_windows(&self) -> core::option::Opt
 pub fn achart_desktop::MultiWindowApp::close_requested(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor
 pub fn achart_desktop::MultiWindowApp::delivered(&mut self, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::DesktopError>
+pub fn achart_desktop::MultiWindowApp::developer_tool_prompt(&mut self, &mut achart_desktop::Host, achart_desktop::PermissionPrompt) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::double_click(&self) -> core::time::Duration
 pub fn achart_desktop::MultiWindowApp::draw(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
 pub fn achart_desktop::MultiWindowApp::exiting(&mut self, &mut achart_desktop::Host, core::option::Option<&achart_desktop::DesktopError>) -> core::result::Result<(), achart_desktop::DesktopError>
