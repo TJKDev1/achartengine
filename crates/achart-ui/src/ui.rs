@@ -306,6 +306,14 @@ impl Ui {
         (!caret.has_selection()).then_some(caret.caret)
     }
 
+    /// Puts the caret of the text field with `key` at byte `offset` of its text, with nothing
+    /// selected. A panel does this when the field comes back into its tree after a view without
+    /// it, such as a palette level, dropped what it held. An offset past the text, or inside a
+    /// character, takes the caret back to the end of the text or the start of that character.
+    pub fn set_caret(&mut self, key: Key, offset: usize) {
+        self.state.field_mut(key).caret = Caret::at(offset);
+    }
+
     /// Gives keyboard focus to the widget with `key`, or to none. A panel does this to put the
     /// caret in a field when it opens.
     ///

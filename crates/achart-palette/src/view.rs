@@ -288,6 +288,12 @@ pub enum PaletteLevel {
     },
     /// Ask answer card and plan preview level.
     Ask(Box<AskSession>),
+    /// A symbol's level: its timeframes, then the app's commands that act on it. Its rows are
+    /// the palette's [`rows`](Palette::rows) while it is open; the query waits underneath.
+    Symbol {
+        /// The symbol's title, shown in the head.
+        title: String,
+    },
 }
 
 /// Post-open pointer/touch press tracking for ADR 0075's click guard.
@@ -325,6 +331,9 @@ pub(crate) struct PaletteState {
     pub(crate) scope: Option<Scope>,
     /// Which sources the `@` scope's search reaches.
     pub(crate) symbols: SymbolSearch,
+    /// While a symbol's level is open, the selection it replaced and whether the user had
+    /// moved it, put back on leaving.
+    pub(crate) level_return: Option<(Option<RowId>, bool)>,
     /// The `@` scope's source tabs after the Pinned one: the pinned sources, then the others,
     /// each in the order the host listed them. Empty outside `@`.
     pub(crate) tabs: Vec<SymbolSource>,
@@ -406,6 +415,7 @@ impl Palette {
                 style,
                 scope: None,
                 symbols: SymbolSearch::CurrentAndPinned,
+                level_return: None,
                 tabs: Vec::new(),
                 query: String::new(),
                 level: PaletteLevel::Search,
@@ -438,6 +448,7 @@ impl Palette {
         self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
+        self.state.level_return = None;
         self.state.selected_id = None;
         self.state.user_moved_selection = false;
         self.state.wait.reset();
@@ -460,6 +471,7 @@ impl Palette {
         self.state.symbols = SymbolSearch::CurrentAndPinned;
         self.state.query.clear();
         self.state.level = PaletteLevel::Search;
+        self.state.level_return = None;
         self.state.rows = BuiltRows::default();
         self.state.groups.clear();
         self.state.selected_id = None;
@@ -563,6 +575,10 @@ impl Palette {
 
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
+        // A symbol's level holds the rows it opened with; the query's rows come back on leaving.
+        if matches!(self.state.level, PaletteLevel::Symbol { .. }) {
+            return;
+        }
         self.state.tabs = if self.state.scope == Some(Scope::Symbols) {
             let listed = ctx.sources.symbol_tabs.iter();
             let (pinned, others): (Vec<_>, Vec<_>) = listed.cloned().partition(|tab| tab.pinned);

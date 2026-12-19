@@ -138,6 +138,18 @@ impl RowId {
         Self(String::from("all-sources"))
     }
 
+    /// Row id for one row of a symbol's level, such as its `4h` timeframe or an app command
+    /// that acts on it (never stored in history).
+    #[must_use]
+    pub fn symbol_level(part: &str) -> Self {
+        Self(format!("symbol-level:{part}"))
+    }
+
+    /// Whether this is one of a symbol's level's rows, which open no level of their own.
+    pub(crate) fn is_symbol_level(&self) -> bool {
+        self.0.starts_with("symbol-level:")
+    }
+
     /// Row id for an app intent row (never stored in history).
     #[must_use]
     pub fn intent(id: &str) -> Self {

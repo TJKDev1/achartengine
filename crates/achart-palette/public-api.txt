@@ -238,6 +238,7 @@ pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
 pub fn achart_palette::history::RowId::scope(achart_abi::palette::Scope) -> Self
 pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
+pub fn achart_palette::history::RowId::symbol_level(&str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
 impl core::clone::Clone for achart_palette::history::RowId
@@ -1567,6 +1568,7 @@ pub achart_palette::rows::Sources::plugin_commands: &'a [achart_palette::rows::P
 pub achart_palette::rows::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::rows::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
 pub achart_palette::rows::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
+pub achart_palette::rows::Sources::symbol_commands: &'a [alloc::string::String]
 pub achart_palette::rows::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]
 pub achart_palette::rows::Sources::trust_notices: &'a [achart_palette::rows::TrustNotice]
 pub achart_palette::rows::Sources::workspaces: &'a [achart_palette::rows::Workspace]
@@ -1676,8 +1678,11 @@ impl core::marker::Unpin for achart_palette::rows::Workspace
 impl core::marker::UnsafeUnpin for achart_palette::rows::Workspace
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::rows::Workspace
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::rows::Workspace
+pub const achart_palette::rows::SOURCE_ARGUMENT: &str
+pub const achart_palette::rows::SYMBOL_ARGUMENT: &str
 pub fn achart_palette::rows::build_rows(core::option::Option<achart_abi::palette::Scope>, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
 pub fn achart_palette::rows::build_rows_with(core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::SymbolSearch, &str, &achart_palette::rows::QueryContext<'_>) -> achart_palette::rows::BuiltRows
+pub fn achart_palette::rows::symbol_level_rows(&achart_palette::rows::CatalogEntry, &achart_palette::rows::Sources<'_>) -> (alloc::vec::Vec<achart_palette::rows::PaletteRow>, core::option::Option<usize>)
 pub mod achart_palette::scope
 pub use achart_palette::scope::Scope
 pub struct achart_palette::scope::ParsedQuery<'a>
@@ -1753,6 +1758,8 @@ pub achart_palette::view::PaletteLevel::Form
 pub achart_palette::view::PaletteLevel::Form::return_to_ask: core::option::Option<alloc::boxed::Box<achart_palette::view::AskSession>>
 pub achart_palette::view::PaletteLevel::Form::state: alloc::boxed::Box<achart_palette::form::FormState>
 pub achart_palette::view::PaletteLevel::Search
+pub achart_palette::view::PaletteLevel::Symbol
+pub achart_palette::view::PaletteLevel::Symbol::title: alloc::string::String
 impl core::clone::Clone for achart_palette::view::PaletteLevel
 pub fn achart_palette::view::PaletteLevel::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::view::PaletteLevel
@@ -2527,6 +2534,8 @@ pub achart_palette::PaletteLevel::Form
 pub achart_palette::PaletteLevel::Form::return_to_ask: core::option::Option<alloc::boxed::Box<achart_palette::view::AskSession>>
 pub achart_palette::PaletteLevel::Form::state: alloc::boxed::Box<achart_palette::form::FormState>
 pub achart_palette::PaletteLevel::Search
+pub achart_palette::PaletteLevel::Symbol
+pub achart_palette::PaletteLevel::Symbol::title: alloc::string::String
 impl core::clone::Clone for achart_palette::view::PaletteLevel
 pub fn achart_palette::view::PaletteLevel::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::view::PaletteLevel
@@ -4008,6 +4017,7 @@ pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
 pub fn achart_palette::history::RowId::scope(achart_abi::palette::Scope) -> Self
 pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
+pub fn achart_palette::history::RowId::symbol_level(&str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
 impl core::clone::Clone for achart_palette::history::RowId
@@ -4073,6 +4083,7 @@ pub achart_palette::Sources::plugin_commands: &'a [achart_palette::rows::PluginC
 pub achart_palette::Sources::quotes: &'a [achart_palette::rows::SymbolQuote]
 pub achart_palette::Sources::search_providers: &'a [achart_palette::rows::SearchProvider]
 pub achart_palette::Sources::settings: &'a [achart_palette::rows::PaletteSetting]
+pub achart_palette::Sources::symbol_commands: &'a [alloc::string::String]
 pub achart_palette::Sources::symbol_tabs: &'a [achart_palette::rows::SymbolSource]
 pub achart_palette::Sources::trust_notices: &'a [achart_palette::rows::TrustNotice]
 pub achart_palette::Sources::workspaces: &'a [achart_palette::rows::Workspace]
@@ -4188,6 +4199,8 @@ pub const achart_palette::HISTORY_FORMAT_VERSION: u32
 pub const achart_palette::MAX_HISTORY_ENTRIES: usize
 pub const achart_palette::MAX_LOCAL_SYMBOL_WORD_BYTES: usize
 pub const achart_palette::SEARCH_BUDGET_NANOS: i64
+pub const achart_palette::SOURCE_ARGUMENT: &str
+pub const achart_palette::SYMBOL_ARGUMENT: &str
 pub trait achart_palette::Intents: core::fmt::Debug
 pub fn achart_palette::Intents::parse(&self, achart_palette::query::IntentContext<'_>) -> alloc::vec::Vec<achart_palette::query::IntentRow>
 impl achart_palette::query::Intents for achart_palette::query::NoIntents
@@ -4233,4 +4246,5 @@ pub const fn achart_palette::scope_placeholder(core::option::Option<achart_abi::
 pub fn achart_palette::shows_sent_to_banner(&achart_abi::manifest::Manifest, core::option::Option<achart_abi::palette::Scope>, bool) -> bool
 pub fn achart_palette::split_words(&str) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_palette::strip_scope_prefix(&str) -> (core::option::Option<achart_abi::palette::Scope>, &str)
+pub fn achart_palette::symbol_level_rows(&achart_palette::rows::CatalogEntry, &achart_palette::rows::Sources<'_>) -> (alloc::vec::Vec<achart_palette::rows::PaletteRow>, core::option::Option<usize>)
 pub fn achart_palette::truncate_utf8(&str, usize) -> &str

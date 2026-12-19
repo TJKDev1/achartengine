@@ -28,6 +28,7 @@ const ASK_SCROLL: Key = Key::named("palette.ask.scroll");
 const ASK_BACK: Key = Key::named("palette.ask.back");
 const ASK_RUN_PLAN: Key = Key::named("palette.ask.run_plan");
 pub(crate) const SYMBOL_TABS: Key = Key::named("palette.symbols.tabs");
+pub(crate) const SYMBOL_BACK: Key = Key::named("palette.symbol.back");
 pub(crate) const PIN_SOURCE: Key = Key::named("palette.symbols.pin");
 /// The Ask follow-up field's placeholder and name.
 const FOLLOW_UP: &str = "Follow-up";
@@ -143,7 +144,10 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
         hint: Cow::Owned(row.hint.clone()),
         why: row.why.clone().map(Cow::Owned).unwrap_or_default(),
         end,
-        chevron: opens_a_level(&row.action) || drill_label(&row.action).is_some(),
+        // Nothing opens below a symbol's level, so its rows (told apart by their ids) get no
+        // chevron, though a timeframe row's `OpenCatalogEntry` would draw one elsewhere.
+        chevron: !row.id.is_symbol_level()
+            && (opens_a_level(&row.action) || drill_label(&row.action).is_some()),
     }
 }
 
@@ -216,9 +220,9 @@ pub(crate) const fn drill_label(action: &PaletteAction) -> Option<&'static str> 
         PaletteAction::OpenCommandForm { .. }
         | PaletteAction::OpenAddForm { .. }
         | PaletteAction::AddPlugin { .. } => Some("Inputs"),
+        PaletteAction::OpenCatalogEntry { .. } => Some("Timeframes"),
         PaletteAction::RunAppCommand { .. }
         | PaletteAction::RunPluginCommand { .. }
-        | PaletteAction::OpenCatalogEntry { .. }
         | PaletteAction::OpenSymbol { .. }
         | PaletteAction::SetAppSetting { .. }
         | PaletteAction::SetNodeSetting { .. }
@@ -361,6 +365,7 @@ pub(crate) enum UiMessage {
     EditPlanAddStep(u32),
     RunPlan,
     SymbolTab(usize),
+    SymbolBack,
     TogglePin,
 }
 
@@ -383,6 +388,7 @@ pub(crate) fn build_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMe
         PaletteLevel::Search => search_tree(palette, height),
         PaletteLevel::Form { state, .. } => form_tree(state, list_room(height), UiMessage::Form),
         PaletteLevel::Ask(session) => ask_tree(session, height),
+        PaletteLevel::Symbol { title } => symbol_tree(palette, title, height),
     }
 }
 
@@ -553,18 +559,22 @@ fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
             ],
         });
     }
-    grouped_scroll_area(palette, selected, height)
+    grouped_scroll_area(palette, selected, height, &|group| {
+        group.heading(palette.show_plugin_ids)
+    })
 }
 
-fn grouped_scroll_area(
-    palette: &PaletteState,
+/// The groups of rows in a scroll area, each under the heading `heading` gives its group.
+fn grouped_scroll_area<'a>(
+    palette: &'a PaletteState,
     selected: Option<usize>,
     height: f32,
-) -> Widget<'_, UiMessage> {
+    heading: &dyn Fn(&RowGroup) -> String,
+) -> Widget<'a, UiMessage> {
     let mut items = Vec::new();
     for (group_index, group) in palette.groups.iter().enumerate() {
         let start = group.start;
-        let heading = group.group.heading(palette.show_plugin_ids);
+        let heading = heading(&group.group);
         let list_label = format!("{heading} results");
         let local_selected = group.local_selected(selected);
         // A line sets the fixed tail (providers, Ask, trust) apart from the main groups.
@@ -657,6 +667,28 @@ fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     }
     let escape = escape_step(&palette.query, palette.scope);
     keys.push(Widget::key_hint(["Esc"], escape.label()));
+    footer_row(keys)
+}
+
+/// A symbol's level heads its timeframes "Timeframes" and the app's commands "Actions".
+fn level_heading(group: &RowGroup) -> String {
+    String::from(match group {
+        RowGroup::Symbols => "Timeframes",
+        RowGroup::Commands => "Actions",
+        RowGroup::BestMatch
+        | RowGroup::Recent
+        | RowGroup::Add
+        | RowGroup::Settings
+        | RowGroup::Workspaces
+        | RowGroup::Provider { .. }
+        | RowGroup::Ask
+        | RowGroup::Trust
+        | RowGroup::Scopes => "",
+    })
+}
+
+/// A footer's key hints in a row.
+fn footer_row(keys: Vec<Widget<'_, UiMessage>>) -> Widget<'_, UiMessage> {
     Widget::Stack(Stack {
         axis: Axis::Row,
         gap: Gap::Large,
@@ -743,6 +775,54 @@ fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {
                 })),
             }),
             follow_up,
+        ],
+    })
+}
+
+/// A symbol's level: the head, its rows, and a footer of the selected row's Enter and Esc
+/// Back. The head has Back before the title, where SPEC §1 of the palette mock puts a level's
+/// Back. The level opens only with rows, so its list is never empty.
+fn symbol_tree<'a>(
+    palette: &'a PaletteState,
+    title: &'a str,
+    height: f32,
+) -> Widget<'a, UiMessage> {
+    let head = Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: vec![
+            Widget::Button(Button {
+                key: SYMBOL_BACK,
+                label: Cow::Borrowed("Back"),
+                icon: ButtonIcon::None,
+                kind: ButtonKind::Quiet,
+                on_press: Some(UiMessage::SymbolBack),
+            }),
+            Widget::styled(title, TextStyle::Heading),
+        ],
+    });
+    let mut keys = Vec::new();
+    if let Some(verb) = palette.selected_row().and_then(enter_verb) {
+        keys.push(Widget::key_hint(["↵"], verb));
+    }
+    keys.push(Widget::Fill);
+    keys.push(Widget::key_hint(["Esc"], "Back"));
+    Widget::Stack(Stack {
+        axis: Axis::Column,
+        gap: Gap::Small,
+        padding: Gap::None,
+        children: vec![
+            head,
+            Widget::Divider,
+            grouped_scroll_area(
+                palette,
+                palette.selected_index(),
+                list_room(height),
+                &level_heading,
+            ),
+            Widget::Divider,
+            footer_row(keys),
         ],
     })
 }

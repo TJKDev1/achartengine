@@ -864,6 +864,7 @@ pub fn achart_ui::Ui::focus(&self) -> core::option::Option<achart_ui::Key>
 pub fn achart_ui::Ui::forget_measures(&mut self)
 pub fn achart_ui::Ui::new() -> Self
 pub const fn achart_ui::Ui::roles(&self) -> achart_ui::Roles
+pub fn achart_ui::Ui::set_caret(&mut self, achart_ui::Key, usize)
 pub fn achart_ui::Ui::set_focus(&mut self, core::option::Option<achart_ui::Key>)
 pub fn achart_ui::Ui::set_popover_bounds(&mut self, core::option::Option<achart_draw::Rect>)
 pub fn achart_ui::Ui::set_roles(&mut self, achart_ui::Roles)
