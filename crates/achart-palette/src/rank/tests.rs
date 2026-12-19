@@ -307,3 +307,98 @@ fn rank_key_breaks_ties_by_origin_install_time_and_row_id() {
         "older installed plugin beats newer plugin"
     );
 }
+
+fn aliased<'a>(
+    title: &'a str,
+    aliases: &'a [String],
+    keywords: &'a [String],
+) -> MatchCandidate<'a> {
+    MatchCandidate {
+        title,
+        id: "layout.two",
+        aliases,
+        keywords,
+        is_app: true,
+        sensitive: false,
+    }
+}
+
+#[test]
+fn the_matched_alias_is_one_that_beat_the_title_and_id() {
+    let aliases = [String::from("split"), String::from("two up")];
+    let keywords = [String::from("panes")];
+    let candidate = aliased("Layout: two charts", &aliases, &keywords);
+    let context = AliasContext::new();
+    assert_eq!(matched_alias("split", &candidate, &context), Some("split"));
+    assert_eq!(
+        matched_alias("spl", &candidate, &context),
+        Some("split"),
+        "a prefix"
+    );
+    assert_eq!(
+        matched_alias("two", &candidate, &context),
+        Some("two up"),
+        "the alias's prefix beats the title's word start"
+    );
+    assert_eq!(
+        matched_alias("layout", &candidate, &context),
+        None,
+        "the title"
+    );
+    assert_eq!(
+        matched_alias("panes", &candidate, &context),
+        None,
+        "a keyword"
+    );
+    assert_eq!(matched_alias("nothing", &candidate, &context), None);
+    assert_eq!(matched_alias("  ", &candidate, &context), None);
+}
+
+#[test]
+fn a_demoted_alias_still_says_why_and_a_sensitive_one_only_by_prefix() {
+    let aliases = [String::from("grid")];
+    let candidate = aliased("Layout: two charts", &aliases, &[]);
+    let mut context = AliasContext::new();
+    context.register_entry_name("grid");
+    assert_eq!(matched_alias("grid", &candidate, &context), Some("grid"));
+    let keywords = [String::from("grid")];
+    let with_keyword = aliased("Layout: two charts", &aliases, &keywords);
+    assert_eq!(
+        matched_alias("grid", &with_keyword, &context),
+        None,
+        "a keyword as good as the demoted alias found the row as well"
+    );
+    let sensitive = MatchCandidate {
+        sensitive: true,
+        ..aliased("Send order", &aliases, &[])
+    };
+    assert_eq!(
+        matched_alias("gri", &sensitive, &AliasContext::new()),
+        Some("grid")
+    );
+    assert_eq!(matched_alias("rid", &sensitive, &AliasContext::new()), None);
+    assert_eq!(
+        matched_alias("grid", &sensitive, &context),
+        None,
+        "demoted and sensitive"
+    );
+}
+
+#[test]
+fn the_best_alias_is_named_and_the_first_of_equals() {
+    let context = AliasContext::new();
+    let closer = [String::from("splitter"), String::from("split")];
+    let candidate = aliased("Layout: two charts", &closer, &[]);
+    assert_eq!(
+        matched_alias("split", &candidate, &context),
+        Some("split"),
+        "the exact alias over the prefix"
+    );
+    let equal = [String::from("split up"), String::from("split it")];
+    let candidate = aliased("Layout: two charts", &equal, &[]);
+    assert_eq!(
+        matched_alias("split", &candidate, &context),
+        Some("split up"),
+        "two prefixes: the first"
+    );
+}

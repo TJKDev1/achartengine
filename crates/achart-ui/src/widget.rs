@@ -357,7 +357,7 @@ pub trait Rows {
 }
 
 /// What a [`List`] row shows around its text, from [`Rows::parts`]: one grid for every row,
-/// `icon · text + hint · end · chevron`. Only with the `row-parts` feature.
+/// `icon · text + hint · why · end · chevron`.
 #[cfg(feature = "row-parts")]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RowParts<'a> {
@@ -366,11 +366,20 @@ pub struct RowParts<'a> {
     /// Secondary text right after the row's text, smaller and in `color.text-muted`, such as
     /// a command's inputs. Empty for none.
     pub hint: Cow<'a, str>,
+    /// Why the row is listed when its text doesn't say, such as the alias `split` that found
+    /// "Layout: two charts": a small badge outlined in `color.divider`, before the end, at most
+    /// [`MAX_WHY_WIDTH`] wide and a third of the room the text has, left out when that is
+    /// narrower than a line. A screen reader hears it as `alias split`. Empty for none.
+    pub why: Cow<'a, str>,
     /// What the row shows at its right end, left to right.
     pub end: Vec<RowEnd<'a>>,
     /// Whether a chevron at the far right says the row opens a level of its own.
     pub chevron: bool,
 }
+
+/// The widest a row's why badge gets, in pixels; longer text is cut at its edge.
+#[cfg(feature = "row-parts")]
+pub const MAX_WHY_WIDTH: f32 = 120.0;
 
 /// One part at the right end of a [`List`] row.
 #[cfg(feature = "row-parts")]

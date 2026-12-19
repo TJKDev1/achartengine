@@ -795,6 +795,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_palette::rank::RankKey
 pub fn achart_palette::rank::is_sensitive_match(&str, &str, &[alloc::string::String], &str) -> bool
 pub fn achart_palette::rank::match_candidate(&str, &achart_palette::rank::MatchCandidate<'_>, &achart_palette::rank::AliasContext) -> core::option::Option<achart_palette::rank::MatchScore>
 pub fn achart_palette::rank::match_text(&str, &str) -> core::option::Option<achart_palette::rank::MatchScore>
+pub fn achart_palette::rank::matched_alias<'a>(&str, &achart_palette::rank::MatchCandidate<'a>, &achart_palette::rank::AliasContext) -> core::option::Option<&'a str>
 pub mod achart_palette::routing
 pub enum achart_palette::routing::AskSharing
 pub achart_palette::routing::AskSharing::Chart
@@ -1354,6 +1355,7 @@ pub achart_palette::rows::PaletteRow::sensitive: bool
 pub achart_palette::rows::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::rows::PaletteRow::title: alloc::string::String
 pub achart_palette::rows::PaletteRow::toggled_on: core::option::Option<bool>
+pub achart_palette::rows::PaletteRow::why: core::option::Option<alloc::string::String>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -3480,6 +3482,7 @@ pub achart_palette::PaletteRow::sensitive: bool
 pub achart_palette::PaletteRow::shortcut: core::option::Option<alloc::string::String>
 pub achart_palette::PaletteRow::title: alloc::string::String
 pub achart_palette::PaletteRow::toggled_on: core::option::Option<bool>
+pub achart_palette::PaletteRow::why: core::option::Option<alloc::string::String>
 impl core::clone::Clone for achart_palette::rows::PaletteRow
 pub fn achart_palette::rows::PaletteRow::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteRow
@@ -3914,6 +3917,7 @@ pub fn achart_palette::is_sensitive_match(&str, &str, &[alloc::string::String], 
 pub fn achart_palette::is_sensitive_plugin(&achart_abi::manifest::Manifest) -> bool
 pub fn achart_palette::match_candidate(&str, &achart_palette::rank::MatchCandidate<'_>, &achart_palette::rank::AliasContext) -> core::option::Option<achart_palette::rank::MatchScore>
 pub fn achart_palette::match_text(&str, &str) -> core::option::Option<achart_palette::rank::MatchScore>
+pub fn achart_palette::matched_alias<'a>(&str, &achart_palette::rank::MatchCandidate<'a>, &achart_palette::rank::AliasContext) -> core::option::Option<&'a str>
 pub fn achart_palette::palette_rect(achart_palette::view::Placement, f32, f32, f32) -> achart_draw::Rect
 pub fn achart_palette::parse_add_inputs(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace) -> core::option::Option<achart_palette::query::ParsedAdd>
 pub fn achart_palette::parse_add_inputs_for(&achart_abi::settings_schema::SettingsSchema, &[alloc::string::String], achart_abi::palette::ask::PanePlace, core::option::Option<&str>) -> core::option::Option<achart_palette::query::ParsedAdd>

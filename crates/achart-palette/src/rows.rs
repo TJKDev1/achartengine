@@ -359,6 +359,9 @@ pub struct PaletteRow {
     pub sensitive: bool,
     /// Whether this row may become the default Enter target when a query is typed.
     pub can_be_default: bool,
+    /// The alias that found the row, when its title and hint don't say it, which the row
+    /// shows as a badge (#682). `None` for a row its own words matched.
+    pub why: Option<String>,
     /// Action performed when the user activates this row.
     pub action: PaletteAction,
 }

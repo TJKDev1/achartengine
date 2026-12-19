@@ -81,4 +81,4 @@ pub use widget::{
     Swatch, Table, TableRows, Text, TextField, TextStyle, Widget,
 };
 #[cfg(feature = "row-parts")]
-pub use widget::{RowEnd, RowParts};
+pub use widget::{MAX_WHY_WIDTH, RowEnd, RowParts};

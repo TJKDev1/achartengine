@@ -222,3 +222,40 @@ fn built_rows_read_as_list_rows_with_their_parts() {
     );
     assert_eq!(built.row(9), "", "a row past the end has no text");
 }
+
+#[test]
+fn a_row_an_alias_found_draws_the_alias_as_its_why_badge() {
+    let commands = vec![AppCommand {
+        command: command_with("layout.two", "Layout: two charts", CommandFlags::default())
+            .with_aliases(["split"]),
+        shortcut: Some(String::from("⌥2")),
+        toggled_on: None,
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(None, &ctx);
+    drop(commit(&mut palette, "split", &ctx, &draw));
+    let groups = build_groups(palette.rows());
+    let parts = groups
+        .first()
+        .map(|group| group.parts(0))
+        .unwrap_or_default();
+    assert_eq!(parts.why, "split", "the badge names the alias");
+    let said = texts(&palette.draw(placement(), &draw).commands);
+    assert!(said.contains(&String::from("split")), "{said:?}");
+
+    drop(commit(&mut palette, "x", &ctx, &draw));
+    let typo = palette
+        .rows()
+        .iter()
+        .find(|row| row.title.starts_with("Layout"));
+    assert!(
+        typo.is_none_or(|row| row.why.is_none()),
+        "no alias, no badge"
+    );
+}
