@@ -28,7 +28,7 @@ use crate::widget::{RowEnd, RowParts};
 const ROOT: u64 = 0;
 
 /// The tree for `laid`: a group the size of the panel holding the widgets' nodes. An open
-/// popover's menu may lie outside the group, where popover bounds let it open.
+/// popover can lie outside this group when popover bounds allow it.
 pub(crate) fn semantic<M>(
     ctx: Ctx<'_>,
     look: &Look,

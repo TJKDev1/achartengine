@@ -1096,8 +1096,8 @@ fn a_menu_in_a_strip_opens_below_its_button_into_the_bounds_it_is_given() {
         popover.x + popover.width <= 300.0,
         "inside the bounds: {popover:?}"
     );
-    // Two entries 20 tall: "Grid" is from 40 to 60, outside the strip's 20.
-    let grid = popover.y + 30.0;
+    // Two entries 20 tall from the strip's bottom at 20: "Grid", the second, is from 40 to 60.
+    let grid = popover.y + 1.5 * 20.0;
     assert_eq!(
         panel.inputs(&[press(popover.x + 5.0, grid), release(popover.x + 5.0, grid)]),
         [Message::Pressed(2)],
@@ -1147,7 +1147,7 @@ fn without_bounds_a_menu_stays_inside_the_area() {
         );
         assert_eq!(
             popover.y, 0.0,
-            "{bounds:?}: as far down as it fits, from the top"
+            "{bounds:?}: the 40-tall menu is taller than the 20-tall area, so it sits at the top"
         );
     }
 }

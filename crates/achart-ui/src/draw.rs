@@ -288,8 +288,10 @@ fn menu_popover_origin(
     }
 }
 
-/// Where something `size` long starts between `start` and `end`: at `primary` if it ends
-/// before `end`, else at `fallback` if that starts after `start`, else as far along as it fits.
+/// Where something `size` long starts between `start` and `end`. `primary` is the start it
+/// prefers, such as below a button, and `fallback` the start on the other side, above it: it
+/// takes `primary` when it ends by `end`, else `fallback` when that starts at or after `start`,
+/// else as far along as it fits.
 fn place_axis((primary, fallback): (f32, f32), size: f32, (start, end): (f32, f32)) -> f32 {
     let max = (end - size).max(start);
     let raw = if primary + size <= end {

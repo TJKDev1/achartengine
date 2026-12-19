@@ -48,7 +48,8 @@ pub struct Ui {
     pub(crate) resize: Option<Resize>,
     pub(crate) touch: Option<Touch>,
     pub(crate) area: Area,
-    /// Where a popover may open, if past the area: see [`Ui::set_popover_bounds`].
+    /// Where popovers may open instead of the area; `None` means the area. See
+    /// [`Ui::set_popover_bounds`].
     popover_bounds: Option<Rect>,
     pub(crate) cursor: Cursor,
 }
@@ -316,17 +317,16 @@ impl Ui {
         self.focus = key;
     }
 
-    /// Lets an open dropdown's or menu's popover fill `bounds`, in this `Ui`'s pixels, instead
-    /// of staying inside the area it views, or keeps it inside that area again with `None`, the
-    /// default.
+    /// Lets an open dropdown's or menu's popover open anywhere in `bounds`, in this `Ui`'s
+    /// pixels. `None`, the default, keeps popovers inside the area the `Ui` views.
     ///
-    /// A popover opens below its button and flips above it only when it doesn't fit below, so
-    /// a strip one control tall, such as a shell's top bar, gives the window below it here and
-    /// its menus open there rather than over their own buttons. [`Popover::rect`] may then
-    /// reach outside the area, and the host draws it on top. Bounds that aren't finite or have
-    /// no size count as `None`. The bounds stay until set again, so set them on every View
-    /// that has a new window size. A dropdown's options flip above or below and keep the
-    /// field's left edge; a menu also moves left to stay inside.
+    /// A popover opens below its button and flips above only when it doesn't fit below. A
+    /// strip one control tall, such as a shell's top bar, passes the window below it, so its
+    /// menus open there instead of over their buttons. [`Popover::rect`] may then lie outside
+    /// the area, and the host draws it on top. Bounds that aren't finite or have no size count
+    /// as `None`. Set them again whenever the window resizes.
+    ///
+    /// A dropdown keeps its field's left edge; a menu also moves left to stay inside.
     pub fn set_popover_bounds(&mut self, bounds: Option<Rect>) {
         self.popover_bounds = bounds;
     }
