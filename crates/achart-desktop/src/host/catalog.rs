@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use achart_core::{NodeError, Timestamp};
 use achart_host::catalog::SERVICE;
+use achart_host::manifest::Permission;
 use achart_host::{
     Grants, HostServices, Limits, NetBackend, PluginCatalog, Runtime, StorageBackend,
 };
@@ -114,6 +115,21 @@ impl Host {
     /// The plugins whose catalogs are open, in id order.
     pub fn open_catalogs(&self) -> impl Iterator<Item = &str> {
         self.catalogs.keys().map(String::as_str)
+    }
+
+    /// The permissions whose absence made the host refuse a call of `plugin`'s catalog since the
+    /// app's latest request reached it, each once. Empty if the catalog isn't open.
+    ///
+    /// The app offers to review the plugin's grants only when a `Denied` answer comes with a
+    /// permission here, and names it (ADR 0067). [`PluginCatalog::refused_permissions`] says
+    /// what counts. Reloading the plugin with new grants closes its catalog, so the catalog the
+    /// app opens next has none.
+    #[must_use]
+    pub fn catalog_refused_permissions(&self, plugin: &str) -> Vec<Permission> {
+        self.catalogs
+            .get(plugin)
+            .map(PluginCatalog::refused_permissions)
+            .unwrap_or_default()
     }
 
     /// Passes on what the network received, delivers the bus, runs each open catalog that a

@@ -368,6 +368,79 @@ fn a_catalog_without_a_grant_for_the_server_answers_denied() {
 }
 
 #[test]
+fn a_refused_call_is_reported_until_the_catalogs_next_request() {
+    let folder = empty_folder("catalog-net-refused");
+    let mut host = host_approving(&folder, &approving("127.0.0.1:1"));
+    host.open_catalog(CATALOG, yours(&online("http://127.0.0.1:2/list")))
+        .unwrap();
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
+    let reply = ask(&host, "");
+    assert!(matches!(
+        answer(&mut host, &reply),
+        CatalogAnswer::Problem {
+            problem: Problem::Denied,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.catalog_refused_permissions(CATALOG),
+        [Permission::Net(vec!["127.0.0.1:2".into()])],
+        "the one host the fetch needed"
+    );
+    let reply = ask(&host, "deny");
+    assert!(matches!(
+        answer(&mut host, &reply),
+        CatalogAnswer::Problem {
+            problem: Problem::Denied,
+            ..
+        }
+    ));
+    assert_eq!(
+        host.catalog_refused_permissions(CATALOG),
+        [],
+        "the next request clears the refusal, and the plugin's own Denied adds none"
+    );
+    assert!(host.close_catalog(CATALOG));
+    assert_eq!(
+        host.catalog_refused_permissions(CATALOG),
+        [],
+        "a closed catalog has none"
+    );
+}
+
+#[test]
+fn a_catalog_that_claims_denied_without_a_refused_call_reports_none() {
+    let folder = empty_folder("catalog-claims-denied");
+    let mut host = host(&folder);
+    host.open_catalog(CATALOG, yours(&defaults("symbols")))
+        .unwrap();
+    let reply = ask(&host, "deny");
+    assert_eq!(host.step_catalogs(Timestamp(5)), []);
+    let answer = CatalogAnswer::decode(&reply.take().expect("an answer").unwrap().message);
+    assert!(matches!(
+        answer.unwrap(),
+        CatalogAnswer::Problem {
+            problem: Problem::Denied,
+            ..
+        }
+    ));
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
+}
+
+#[test]
+fn a_catalog_whose_fetch_is_granted_reports_no_refusal() {
+    let (port, _requests) = http_server(vec![reply("200 OK", &[], b"AAA\n")]);
+    let server = format!("127.0.0.1:{port}");
+    let folder = empty_folder("catalog-net-granted");
+    let mut host = host_approving(&folder, &approving(&server));
+    host.open_catalog(CATALOG, yours(&online(&format!("http://{server}/list"))))
+        .unwrap();
+    let reply = ask(&host, "");
+    assert!(matches!(answer(&mut host, &reply), CatalogAnswer::Page(_)));
+    assert_eq!(host.catalog_refused_permissions(CATALOG), []);
+}
+
+#[test]
 fn closing_a_catalog_closes_its_event_streams() {
     let (port, accepted) = silent_server();
     let server = format!("127.0.0.1:{port}");

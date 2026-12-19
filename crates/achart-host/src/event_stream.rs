@@ -8,10 +8,11 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem;
 
+use crate::HttpRequest;
+use crate::grants::GrantCheck;
 use crate::link::Inbox;
 use crate::net::{check_request, malformed};
 use crate::socket::{MAX_UNREAD_SOCKET_BYTES, SocketEvents, StreamEnded};
-use crate::{Grants, HttpRequest};
 
 /// The content type of an event stream, which the backend asks for in the `accept` header and
 /// the response must have.
@@ -151,7 +152,7 @@ impl ServerEvents {
 /// The checked `GET` for an event stream call, or why the host refuses it. The read licence is
 /// left to [`HostServices`](crate::HostServices), which holds it.
 pub(crate) fn check_event_stream(
-    grants: &Grants,
+    grants: GrantCheck<'_>,
     url: &str,
     headers: &[(&str, &str)],
 ) -> Result<HttpRequest, HostError> {

@@ -14,8 +14,9 @@ use core::fmt;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Sha256, Sha512};
 
+use crate::Url;
+use crate::grants::GrantCheck;
 use crate::net::{check_header, malformed};
-use crate::{Grants, Url};
 
 mod encoding;
 
@@ -102,7 +103,7 @@ pub(crate) struct Target<'r> {
 
 /// The secrets a plugin may use: its grants, and the app's backend.
 pub(crate) struct Keyring<'k> {
-    pub(crate) grants: &'k Grants,
+    pub(crate) grants: GrantCheck<'k>,
     pub(crate) backend: Option<&'k dyn SecretBackend>,
 }
 

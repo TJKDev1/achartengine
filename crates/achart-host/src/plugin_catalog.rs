@@ -1,6 +1,7 @@
 //! Runs a source's catalog outside the graph, and checks the entries it lists (ADR 0067).
 
 use achart_abi::catalog::Entry;
+use achart_abi::manifest::Permission;
 use achart_abi::settings_schema::{GroupRole, Problem};
 use achart_abi::{
     Response, Settings, SettingsSchema, encode_init, encode_init_catalog, encode_update,
@@ -157,6 +158,21 @@ impl<P: Plugin> PluginCatalog<P> {
             self.failed = Some(error.clone());
         }
         outcome
+    }
+
+    /// The permissions whose absence made the host refuse a call of the catalog since the app's
+    /// latest request reached it, each once, in the order of first refusal (ADR 0067). Each is
+    /// as narrow as the call needed, such as `net` with the one host it tried to reach.
+    ///
+    /// A [`Problem::Denied`](achart_abi::catalog::Problem::Denied) answer is only the plugin's
+    /// claim, so the app offers to review the plugin's grants only when this list isn't empty,
+    /// and names the permissions in it. Calls refused for other reasons, such as a bus call no
+    /// catalog may make, aren't listed, since no grant would allow them. Refusals during
+    /// `InitCatalog` stay listed until the first request arrives and clears them. The list holds
+    /// at most 16.
+    #[must_use]
+    pub fn refused_permissions(&self) -> Vec<Permission> {
+        self.link.inbox().refused_permissions()
     }
 
     /// The link of the catalog's services.
