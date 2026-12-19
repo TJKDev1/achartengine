@@ -317,3 +317,180 @@ fn reopening_before_the_loop_saw_the_close_still_unloads_the_linked_plugins() {
         "the old channel's plugin is unloaded"
     );
 }
+
+/// An app that leaves `developer_tool_prompt` at its default, as `App` and as
+/// `MultiWindowApp`.
+struct NoPrompts;
+
+impl crate::App for NoPrompts {
+    fn before_step(
+        &mut self,
+        _: &mut Host,
+        _: achart_core::Timestamp,
+    ) -> Result<(), crate::DesktopError> {
+        Ok(())
+    }
+
+    fn input(
+        &mut self,
+        _: &mut Host,
+        _: &achart_draw::input::Input,
+        _: crate::LogicalSize<u32>,
+    ) -> Result<bool, crate::DesktopError> {
+        Ok(false)
+    }
+
+    fn draw(
+        &mut self,
+        _: &mut Host,
+        _: crate::LogicalSize<u32>,
+    ) -> Result<Vec<achart_draw::Command>, crate::DesktopError> {
+        Ok(Vec::new())
+    }
+}
+
+impl crate::MultiWindowApp for NoPrompts {
+    fn before_step(
+        &mut self,
+        _: &mut Host,
+        _: achart_core::Timestamp,
+    ) -> Result<(), crate::DesktopError> {
+        Ok(())
+    }
+
+    fn windows(&self) -> Vec<(crate::WindowKey, String)> {
+        Vec::new()
+    }
+
+    fn input(
+        &mut self,
+        _: &mut Host,
+        _: crate::WindowKey,
+        _: &achart_draw::input::Input,
+        _: crate::LogicalSize<u32>,
+    ) -> Result<bool, crate::DesktopError> {
+        Ok(false)
+    }
+
+    fn delivered(&mut self, _: &mut Host) -> Result<bool, crate::DesktopError> {
+        Ok(false)
+    }
+
+    fn draw(
+        &mut self,
+        _: &mut Host,
+        _: crate::WindowKey,
+        _: crate::LogicalSize<u32>,
+    ) -> Result<Vec<achart_draw::Command>, crate::DesktopError> {
+        Ok(Vec::new())
+    }
+
+    fn close_requested(
+        &mut self,
+        _: &mut Host,
+        _: crate::WindowKey,
+    ) -> Result<(), crate::DesktopError> {
+        Ok(())
+    }
+
+    fn focused(&mut self, _: &mut Host, _: crate::WindowKey, _: bool) -> bool {
+        false
+    }
+}
+
+#[test]
+fn an_app_that_shows_no_prompt_refuses_the_plugin() {
+    for multi_window in [false, true] {
+        let (mut host, _channel) = opened(if multi_window { "dev-np-m" } else { "dev-np" });
+        let marker = built(
+            if multi_window { "dev-np-m" } else { "dev-np" },
+            "achart-test-plugin-marker",
+        );
+        load(&mut host, &marker).unwrap();
+        let prompt = host.take_dev_prompt().unwrap();
+        let redraw = if multi_window {
+            crate::MultiWindowApp::developer_tool_prompt(&mut NoPrompts, &mut host, prompt)
+        } else {
+            crate::App::developer_tool_prompt(&mut NoPrompts, &mut host, prompt)
+        };
+        assert!(!redraw.unwrap(), "nothing to draw again");
+        let state = state_of(&mut host, "test.marker");
+        assert!(
+            text(get(&state, "failed")).contains("refused"),
+            "refused by default, multi_window {multi_window}: {state:?}"
+        );
+    }
+}
+
+#[test]
+fn plugins_list_shows_a_waiting_plugin_beside_the_loaded_ones_once() {
+    let (mut host, _channel) = opened("dev-both");
+    host.load_plugin(&wasm("achart-test-plugin-logger"), &[])
+        .unwrap();
+    let marker = built("dev-both", "achart-test-plugin-marker");
+    load(&mut host, &marker).unwrap();
+    let list = ask(&mut host, "plugins.list", None).unwrap();
+    let ids: Vec<&str> = items(get(&list, "plugins"))
+        .iter()
+        .map(|entry| text(get(entry, "id")))
+        .collect();
+    assert_eq!(ids, ["test.logger", "test.marker"], "each once, by id");
+}
+
+#[test]
+fn a_failed_load_of_a_linked_plugin_is_listed_with_why() {
+    let (mut host, _channel) = opened("dev-failed");
+    let marker = built("dev-failed", "achart-test-plugin-marker");
+    load(&mut host, &marker).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+    host.answer_dev_prompt("test.marker", &Decision::Approved(prompt.approval()));
+    let _cancelled = host.cancel_load("test.marker");
+    host.note_dev_loads(&[crate::PluginLoaded {
+        plugin: "test.marker".to_owned(),
+        result: Err(crate::DesktopError::UnknownPlugin("module".to_owned())),
+    }]);
+    let state = state_of(&mut host, "test.marker");
+    assert!(
+        text(get(&state, "failed")).contains("module"),
+        "why it failed: {state:?}"
+    );
+    host.note_dev_loads(&[crate::PluginLoaded {
+        plugin: "test.marker".to_owned(),
+        result: Ok(None),
+    }]);
+    assert_eq!(
+        state_of(&mut host, "test.marker"),
+        Json::Str("unloaded".to_owned()),
+        "a later success clears it"
+    );
+}
+
+#[test]
+fn a_command_runs_with_its_arguments() {
+    let (mut host, _channel) = opened("dev-args");
+    let palette = wasm("achart-test-plugin-palette");
+    let manifest = achart_host::read_manifest(&palette).unwrap();
+    host.load_plugin(&palette, &manifest.permissions).unwrap();
+    ask(
+        &mut host,
+        "commands.run",
+        Some(args(
+            r#"{"plugin":"test.palette","command":"jump","arguments":{"symbol":"AAPL","bars":30}}"#,
+        )),
+    )
+    .unwrap();
+    host.deliver();
+    let unreached = host.take_unreached();
+    let arguments = unreached[0].invocation.arguments.as_ref().unwrap();
+    assert_eq!(arguments.str("symbol"), Ok("AAPL"), "text");
+    assert_eq!(arguments.int("bars"), Ok(30), "a whole number");
+    let bad = ask(
+        &mut host,
+        "commands.run",
+        Some(args(
+            r#"{"plugin":"test.palette","command":"jump","arguments":{"symbol":[1]}}"#,
+        )),
+    )
+    .unwrap_err();
+    assert_eq!(bad.kind, ErrorKind::BadRequest, "{bad}");
+}
