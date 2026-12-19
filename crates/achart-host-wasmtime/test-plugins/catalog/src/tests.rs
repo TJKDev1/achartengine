@@ -186,6 +186,32 @@ fn a_catalog_without_its_net_grant_answers_denied() {
 }
 
 #[test]
+fn the_query_deny_gets_denied_without_a_host_call_in_both_catalogs() {
+    for mode in ["symbols", "online"] {
+        let mut run = Run::new(TestHost::default(), mode);
+        let request = CatalogRequest {
+            query: "deny".into(),
+            after: None,
+            limit: 20,
+        };
+        let answer = run.ask(&request);
+        assert_eq!(
+            answer,
+            CatalogAnswer::Problem {
+                problem: Problem::Denied,
+                message: "the plugin says so".into(),
+            },
+            "{mode}"
+        );
+        assert_eq!(
+            run.catalog.refused_permissions(),
+            [],
+            "{mode}: the host refused nothing"
+        );
+    }
+}
+
+#[test]
 fn an_online_catalog_answers_a_page_of_the_symbols_its_server_lists() {
     let host = TestHost::default();
     let url = "https://symbols.example.com/list";
