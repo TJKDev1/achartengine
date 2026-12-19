@@ -391,6 +391,7 @@ fn append_all_sources_row(
         quote: None,
         sensitive: false,
         can_be_default: false,
+        value: None,
         action: PaletteAction::SearchAllSources,
     });
 }
