@@ -125,7 +125,7 @@
 //! | View request | `[10, size: [width: f32, height: f32], step: 0 to 3, focused: bool]` |
 //! | Input request | `[11, window: nil, event]` to a panel, `[11, window, event, chart or nil]` to the shell, the chart only for a secondary-button press on one |
 //! | Start request | `[12, state: bin or nil]` |
-//! | Installed request | `[13, panels: [[plugin: str, name: str], ...], commands: [[plugin: str or nil, id: str, title: str, chords: [chord, ...], menus: [context, ...]], ...]]`, chord and context as in the `achart.commands` section |
+//! | Installed request | `[13, panels: [[plugin: str, name: str], ...], commands: [[plugin: str or nil, id: str, title: str, chords: [chord, ...], menus: [context, ...], on: bool or nil], ...]]`, chord and context as in the `achart.commands` section, `on` whether a toggle is on, nil for a command that isn't one or whose state is unknown |
 //! | Shell's view request | `[14, window, size: [width: f32, height: f32], content: rect, title bar: rect or nil, charts: [[chart, symbol: str, timeframe: str, link group or nil, readout: str or nil], ...], panels: [[node, plugin: str, title: str], ...], keyboard target]` |
 //! | Command request | `[15, command: str, window]` |
 //! | Save request | `[16]` |
@@ -211,6 +211,7 @@
 //! | Handle commands host call | `[15]` |
 //! | Measure text host call | `[16, content: str, size: f32, font, weight]` |
 //! | Shell host calls | `[17]` open window, `[18, window]` close window, `[19, window, keyboard target]`, `[20, window, plugin: str]` open panel, `[21, node]` close panel, `[22, node, window]` move panel, `[23, chart, direction, place]` split chart, `[24, chart]` remove chart, `[25, chart, window]` move chart, `[26, chart, symbol: str]` of 1 to 64 bytes, `[27, chart, timeframe: str]` of 1 to 16, `[28, chart, link group or nil]`, `[29, window, [plugin: str or nil, command: str], node or nil]` run command, `[30, node, target, variant, view]` open settings, `[31]` plugin manager, `[32]` install, `[33, window, scope: uint or nil, anchor: rect or nil]` open palette; direction `0` side by side, `1` one above the other; place `0` before, `1` after; target `0` node to `5` preset, variant `0` all to `3` symbol and timeframe, view `0` primary, `1` full; scope `0` commands to `5` ask |
+//! | Command state host call | `[34, command: str, on: bool]`, whether one of the plugin's toggle commands is on (ADR 0078) |
 //! | Secret uses | `[use, ...]`; use `[0, secret: str, place]` or `[1, key: str, key form, algorithm, message: [part, ...], encoding, place]` (ADR 0026) |
 //! | Secret place | `[0, header: str]`, `[1, query parameter: str]` or `[2, marker: str]` |
 //! | Message part | `[0, bytes: bin]` or `[1, token: str]` |

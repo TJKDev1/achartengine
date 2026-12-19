@@ -348,6 +348,9 @@ pub struct InstalledCommand {
     pub chords: Vec<Chord>,
     /// The context menus it is in (ADR 0052).
     pub menus: Vec<MenuContext>,
+    /// Whether the command, a toggle, is on, or `None` if it isn't a toggle or its state is
+    /// unknown (ADR 0078).
+    pub on: Option<bool>,
 }
 
 /// One window, as a View request gives it to the shell to arrange.
@@ -579,7 +582,7 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
     }
     writer.array(installed.commands.len());
     for command in &installed.commands {
-        writer.array(5);
+        writer.array(6);
         match &command.plugin {
             Some(plugin) => writer.str(plugin),
             None => writer.nil(),
@@ -593,6 +596,10 @@ fn write_installed(writer: &mut Writer, installed: &Installed) {
         writer.array(command.menus.len());
         for menu in &command.menus {
             writer.uint(menu.tag());
+        }
+        match command.on {
+            Some(on) => writer.bool(on),
+            None => writer.nil(),
         }
     }
 }
@@ -613,8 +620,8 @@ fn read_installed(reader: &mut Reader<'_>) -> Result<Installed, DecodeError> {
 fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, DecodeError> {
     const EXPECTED_MENU: &str = "a context menu: 0 a chart's plot or 1 a node";
     reader.fields(
-        5,
-        "a command: [plugin: str or nil, id: str, title: str, chords, menus]",
+        6,
+        "a command: [plugin: str or nil, id: str, title: str, chords, menus, on: bool or nil]",
     )?;
     let plugin = if reader.nil() {
         None
@@ -628,12 +635,18 @@ fn read_installed_command(reader: &mut Reader<'_>) -> Result<InstalledCommand, D
         let at = reader.at();
         MenuContext::from_tag(reader.uint(EXPECTED_MENU)?).ok_or(malformed(EXPECTED_MENU, at))
     })?;
+    let on = if reader.nil() {
+        None
+    } else {
+        Some(reader.bool("whether a toggle is on: a bool or nil")?)
+    };
     Ok(InstalledCommand {
         plugin,
         id,
         title,
         chords,
         menus,
+        on,
     })
 }
 

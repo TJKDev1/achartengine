@@ -29,6 +29,9 @@
 //! [`HostRequest::HandleCommands`] takes the commands the app runs, whose call gets an
 //! [`Invocation`](crate::commands::Invocation) result for each (ADR 0052).
 //!
+//! [`HostRequest::CommandState`] tells the host whether one of the plugin's toggle commands is
+//! on, so the app's menus and command palette can mark it (ADR 0078).
+//!
 //! [`HostRequest::MeasureText`] measures a run of text for a panel, and the host answers it at
 //! once with [`HostResponse::Value`], the one call that gets a value without a later Update
 //! (ADR 0063).
@@ -91,6 +94,8 @@ const HANDLE_COMMANDS: u64 = 15;
 /// Measures text, for a panel or the shell (ADR 0063).
 const MEASURE_TEXT: u64 = 16;
 // The shell's calls, 17 to 33, are the `shell` module's `ShellCall` (ADR 0064, ADR 0075).
+/// Says whether one of the plugin's toggle commands is on (ADR 0078).
+const COMMAND_STATE: u64 = 34;
 
 // The tags of `HostResponse`'s variants.
 const DONE: u64 = 0;
@@ -262,6 +267,16 @@ pub enum HostRequest<'a> {
     /// [`acts`](crate::shell::ShellInput::acts) or one of its commands, and refuses it as Denied
     /// at any other time and from any other plugin.
     Shell(ShellCall<'a>),
+    /// Says whether `command`, one of the plugin's commands that its `achart.commands` section
+    /// flags as a toggle, is on (ADR 0078). It needs no permission, and the host answers
+    /// [`HostResponse::Done`]. The host keeps the latest report of each command while the
+    /// instance that made it runs, and shows it in the app's menus and command palette.
+    CommandState {
+        /// The command's id.
+        command: &'a str,
+        /// Whether it is on.
+        on: bool,
+    },
 }
 
 /// How much a log line matters, from [`LogLevel::Error`] down to [`LogLevel::Trace`].
@@ -311,6 +326,7 @@ impl<'a> HostRequest<'a> {
     /// # Errors
     ///
     /// [`TooLarge`] if a string is longer than `u32::MAX` bytes.
+    #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     pub fn encode(&self) -> Result<Vec<u8>, TooLarge> {
         let mut writer = Writer::new();
         match self {
@@ -367,6 +383,7 @@ impl<'a> HostRequest<'a> {
             Self::HandleCommands => write_bare(&mut writer, HANDLE_COMMANDS),
             Self::MeasureText(run) => write_measure_text(&mut writer, run),
             Self::Shell(call) => call.write(&mut writer),
+            Self::CommandState { command, on } => write_command_state(&mut writer, command, *on),
         }
         // The network calls each end with their secret uses.
         if let Some(secrets) = self.secrets() {
@@ -396,7 +413,8 @@ impl<'a> HostRequest<'a> {
             | Self::Respond { .. }
             | Self::HandleCommands
             | Self::MeasureText(_)
-            | Self::Shell(_) => None,
+            | Self::Shell(_)
+            | Self::CommandState { .. } => None,
         }
     }
 
@@ -482,6 +500,13 @@ impl<'a> HostRequest<'a> {
             PUBLISH | SUBSCRIBE | HANDLE_COMMANDS => read_bus(reader, tag, fields)?,
             CALL_SERVICE | SERVE | RESPOND => service::read(reader, tag, fields)?,
             MEASURE_TEXT => read_measure_text(reader, fields)?,
+            COMMAND_STATE => {
+                check_fields(fields, 3, "a command state call: an array of 3")?;
+                Self::CommandState {
+                    command: reader.str("a command's id: a str")?,
+                    on: reader.bool("whether the command is on: a bool")?,
+                }
+            }
             tag if is_shell_call(tag) => Self::Shell(ShellCall::read(reader, tag, fields)?),
             tag => return Err(Unread::Unknown(tag)),
         })
@@ -620,6 +645,13 @@ fn write_publish(writer: &mut Writer, topic: &str, message: &[u8]) {
     writer.str(topic);
     writer.bin_len(message.len());
     writer.raw(message);
+}
+
+fn write_command_state(writer: &mut Writer, command: &str, on: bool) {
+    writer.array(3);
+    writer.uint(COMMAND_STATE);
+    writer.str(command);
+    writer.bool(on);
 }
 
 fn write_subscribe(writer: &mut Writer, topic: &str) {

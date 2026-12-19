@@ -118,6 +118,8 @@ pub struct Host {
     last_shell_installed: Option<achart_abi::shell::Installed>,
     /// Custom `ShellActions` of the latest started shell, or `None` for the desktop bridge.
     last_shell_actions: Option<Rc<RefCell<dyn achart_host::ShellActions>>>,
+    /// Whether each of the app's toggle commands is on, as the app set it (ADR 0078).
+    app_command_states: BTreeMap<String, bool>,
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -200,6 +202,7 @@ impl Host {
             last_shell_theme: None,
             last_shell_installed: None,
             last_shell_actions: None,
+            app_command_states: BTreeMap::new(),
         }
     }
 
@@ -319,6 +322,7 @@ impl Host {
         });
         let stepped = graph.step(now);
         self.deliver();
+        self.refresh_command_states();
         stepped.map_err(DesktopError::Step)
     }
 
@@ -469,6 +473,7 @@ impl Host {
             last_shell_theme: None,
             last_shell_installed: None,
             last_shell_actions: None,
+            app_command_states: BTreeMap::new(),
         }
     }
 

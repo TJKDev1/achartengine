@@ -193,6 +193,9 @@ impl<P: Plugin> PluginNode<P> {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
+                // A broken node fails each update from now on, and its toggles' states no
+                // longer hold (ADR 0078).
+                self.link.inbox().mark_failed();
                 *self.broken.try_borrow_mut().ok()? = Some(NodeError {
                     message: format!(
                         "the plugin failed while deriving its output schemas: {}",
@@ -254,6 +257,29 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         context: &mut Context<'_>,
         inputs: &[Input<'_>],
     ) -> Result<Vec<Vec<Change>>, NodeError> {
+        let updated = self.run_update(context, inputs);
+        if updated.is_err() {
+            // The plugin can't be trusted after a failed update, so the states it reported of
+            // its toggles no longer hold (ADR 0078).
+            self.link.inbox().mark_failed();
+        }
+        updated
+    }
+
+    fn journaled(&self) -> bool {
+        // What passes a gate depends on when the user armed it, and what a panel returns on
+        // what the user did in it, neither of which a replay can know.
+        self.panel || self.link.journaled() || self.gates.iter().any(Option::is_some)
+    }
+}
+
+impl<P: Plugin> PluginNode<P> {
+    /// Runs an update, recorded if a recording is active.
+    fn run_update(
+        &mut self,
+        context: &mut Context<'_>,
+        inputs: &[Input<'_>],
+    ) -> Result<Vec<Vec<Change>>, NodeError> {
         if self.link.recorder().is_active() {
             return self.update_recorded(context, inputs);
         }
@@ -283,12 +309,6 @@ impl<P: Plugin + fmt::Debug> Node for PluginNode<P> {
         // Before `response?`, so a failed update is recorded too.
         meter.record(context.now(), started_at_tick, spent);
         decode_update_response(context, response)
-    }
-
-    fn journaled(&self) -> bool {
-        // What passes a gate depends on when the user armed it, and what a panel returns on
-        // what the user did in it, neither of which a replay can know.
-        self.panel || self.link.journaled() || self.gates.iter().any(Option::is_some)
     }
 }
 

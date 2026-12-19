@@ -738,6 +738,7 @@ fn ask_plan_edit_and_run_emits_run_plan() {
         undoable: true,
         plannable: true,
         sensitive: false,
+        toggle: false,
     };
     let app_cmds = vec![AppCommand {
         command: command_with("view.reset", "Reset View", flags),
@@ -1371,6 +1372,7 @@ fn plugin_command_form_matches_owner_and_submits_arguments() {
         command: command_with(cid, title, CommandFlags::default())
             .with_parameters(indicator_schema()),
         shortcut: None,
+        toggled_on: None,
     };
     let plug_cmds = vec![
         mk_plug("p.one", "exec", "Wrong P1", 1),
@@ -3310,4 +3312,89 @@ fn focus_lost_and_touch_cancelled_clear_active_touch_for_next_finger() {
     ));
     let tapped = touch_tap_as(&mut palette, 2, pt2, &ctx, &draw);
     assert!(tapped.effects.contains(&expected2) && !palette.is_open());
+}
+
+/// A plugin's toggle command whose state is `on`.
+fn plugin_toggle(on: Option<bool>) -> PluginCommand {
+    PluginCommand {
+        plugin_id: String::from("p.marker"),
+        plugin_name: String::from("Marker"),
+        manifest: manifest_with("p.marker", vec![]),
+        bundled: false,
+        installed_at: Timestamp(1),
+        command: command_with("show-marks", "Show marks", CommandFlags::TOGGLE),
+        shortcut: None,
+        toggled_on: on,
+    }
+}
+
+/// Opens `palette` on "show", or refreshes it if it's open, with the plugin's toggle `on` and
+/// the app's toggle off. Returns the plugin row's state and whether the plugin's and the app's
+/// rows draw a check mark.
+fn toggle_marks(palette: &mut Palette, on: Option<bool>) -> (Option<bool>, bool, bool) {
+    let app_cmds = vec![AppCommand {
+        toggled_on: Some(false),
+        ..app_cmd("crosshair", "Show crosshair")
+    }];
+    let plugin_cmds = vec![plugin_toggle(on)];
+    let sources = Sources {
+        app_commands: &app_cmds,
+        plugin_commands: &plugin_cmds,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    if palette.query().is_empty() {
+        palette.open(None, &ctx);
+        drop(palette.draw(placement(), &draw));
+        drop(commit(palette, "show", &ctx, &draw));
+    } else {
+        palette.refresh(&ctx);
+    }
+    let row = |id: &RowId| {
+        palette
+            .rows()
+            .iter()
+            .find(|row| &row.id == id)
+            .expect("the query lists the row")
+            .toggled_on
+    };
+    assert_eq!(
+        row(&RowId::app_command("crosshair")),
+        Some(false),
+        "the app's toggle is off"
+    );
+    let plugin_row = row(&RowId::plugin_command("p.marker", "show-marks"));
+    let frame = palette.draw(placement(), &draw);
+    let sem = frame.semantic.as_ref().expect("semantic tree present");
+    (
+        plugin_row,
+        find_label(sem, "✓ Show marks").is_some(),
+        find_label(sem, "✓ Show crosshair").is_some(),
+    )
+}
+
+#[test]
+fn an_open_palette_marks_a_plugins_toggle_and_follows_its_state() {
+    let mut palette = Palette::new();
+    assert_eq!(
+        toggle_marks(&mut palette, Some(true)),
+        (Some(true), true, false),
+        "on: marked, the app's off toggle not"
+    );
+    assert_eq!(
+        toggle_marks(&mut palette, Some(false)),
+        (Some(false), false, false),
+        "turned off while open: the mark goes"
+    );
+    assert_eq!(
+        toggle_marks(&mut palette, None),
+        (None, false, false),
+        "unknown after the plugin failed: no mark"
+    );
+    assert_eq!(
+        toggle_marks(&mut palette, Some(true)),
+        (Some(true), true, false),
+        "reported on again"
+    );
 }

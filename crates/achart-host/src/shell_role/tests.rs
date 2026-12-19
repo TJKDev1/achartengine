@@ -590,6 +590,7 @@ fn watchlist() -> Installed {
         title: id.into(),
         chords: Vec::new(),
         menus,
+        on: None,
     };
     Installed {
         panels: vec![PanelPlugin {
@@ -715,7 +716,7 @@ fn the_shell_changes_nothing_while_it_isnt_acting_for_the_user() {
 }
 
 #[test]
-fn the_shell_makes_only_log_measure_and_its_own_calls() {
+fn the_shell_makes_only_log_measure_command_state_and_its_own_calls() {
     let mut fixture = Fixture::new(&[handled()]);
     let run = Run {
         content: "a",
@@ -736,7 +737,7 @@ fn the_shell_makes_only_log_measure_and_its_own_calls() {
         },
     ]]);
     fixture.shell.input(press()).unwrap();
-    let refused = denied("the shell makes only log, measure and its own calls");
+    let refused = denied("the shell makes only log, measure, command state and its own calls");
     assert_eq!(
         fixture.answers(),
         [
@@ -1053,4 +1054,39 @@ fn only_the_shell_can_open_palette() {
     );
     assert!(actions.borrow().calls.is_empty());
     drop(link);
+}
+
+#[test]
+fn a_failed_shell_leaves_its_toggles_unknown() {
+    use achart_abi::commands::{CommandFlags, StaticCommand, StaticCommands};
+    const COMMANDS: StaticCommands = StaticCommands {
+        commands: &[StaticCommand::new("toolbar", "Toolbar").with_flags(CommandFlags::TOGGLE)],
+        keybindings: &[],
+        menu: &[],
+    };
+    let bus = crate::Bus::new();
+    bus.install_commands("test.shell", COMMANDS.to_commands().unwrap());
+    let actions = Rc::new(RefCell::new(Recorder::default()));
+    let services = HostServices::new(Logs::new(), Grants::default())
+        .with_shell(Rc::<RefCell<Recorder>>::clone(&actions))
+        .with_plugin("test.shell")
+        .with_command_states(bus.clone());
+    // Start answers, and the command after it traps, since no answer is left.
+    let mut fixture = Fixture::with_services(services, &[ShellResponse::Done], actions);
+    fixture.calls(vec![vec![HostRequest::CommandState {
+        command: "toolbar",
+        on: true,
+    }]]);
+    assert_eq!(fixture.shell.start(None), Ok(()));
+    assert_eq!(fixture.answers(), [HostResponse::Done]);
+    assert_eq!(bus.command_state("test.shell", "toolbar"), Some(true));
+    assert!(
+        fixture.shell.command(command()).is_err(),
+        "no answer left traps"
+    );
+    assert_eq!(
+        bus.command_state("test.shell", "toolbar"),
+        None,
+        "the failed shell's report no longer holds"
+    );
 }

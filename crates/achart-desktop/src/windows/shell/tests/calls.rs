@@ -1730,3 +1730,155 @@ fn place_palette_clamps_to_window_and_ignores_invalid_anchors() {
         "negative anchor height falls back to top centre"
     );
 }
+
+/// Whether the command `id` of `plugin`, or of the app with `None`, is on in `installed`,
+/// which lists it.
+fn installed_on(
+    installed: Option<&achart_abi::shell::Installed>,
+    plugin: Option<&str>,
+    id: &str,
+) -> Option<bool> {
+    installed
+        .unwrap()
+        .commands
+        .iter()
+        .find(|command| command.plugin.as_deref() == plugin && command.id == id)
+        .unwrap()
+        .on
+}
+
+/// An app with a shell, a marker node, the app's toggle `crosshair` on and its plain command,
+/// with Installed sent.
+fn app_with_toggles() -> (App, NodeId) {
+    use achart_abi::commands::CommandFlags;
+
+    let mut app = App::new("shell-toggle-state", true);
+    load_plugin(&mut app, "achart-test-plugin-marker");
+    let marker = app.host.add_node("test.marker", no_settings()).unwrap();
+    let app_cmds = Commands {
+        commands: vec![
+            AppCommand::new("crosshair", "Crosshair").with_flags(CommandFlags::TOGGLE),
+            AppCommand::new("plain", "Plain"),
+        ],
+        keybindings: Vec::new(),
+        menu: Vec::new(),
+    };
+    let keymap = Keymap::new(
+        &app_cmds,
+        &app.host.bus().commands(),
+        &KeyOverrides::default(),
+    );
+    app.host.set_app_command_state("crosshair", Some(true));
+    app.host.shell_installed(&app_cmds, &keymap, &[]);
+    (app, marker)
+}
+
+#[test]
+fn installed_carries_each_toggles_state() {
+    let (app, _marker) = app_with_toggles();
+    let sent = app.host.shell_installed_sent();
+    assert_eq!(
+        installed_on(sent, None, "crosshair"),
+        Some(true),
+        "the app's"
+    );
+    assert_eq!(installed_on(sent, None, "plain"), None, "not a toggle");
+    assert_eq!(
+        installed_on(sent, Some("test.marker"), "show-marks"),
+        Some(true),
+        "the marker reported on when its node was built"
+    );
+    assert_eq!(
+        installed_on(sent, Some("test.marker"), "mark"),
+        None,
+        "not a toggle"
+    );
+    assert_eq!(
+        app.host.command_state(Some("test.marker"), "show-marks"),
+        Some(true)
+    );
+}
+
+#[test]
+fn installed_follows_a_toggles_changes() {
+    let (mut app, marker) = app_with_toggles();
+    let (key, _chart) = app.chart_window();
+    app.draw(key);
+    let views = app.host.shell_views();
+    app.host.set_app_command_state("crosshair", Some(false));
+    assert_eq!(
+        installed_on(app.host.shell_installed_sent(), None, "crosshair"),
+        Some(false),
+        "setting the app's state sends Installed again"
+    );
+    app.draw(key);
+    assert_eq!(
+        app.host.shell_views(),
+        views + 1,
+        "and the shell draws again"
+    );
+
+    let show = Invocation {
+        command: "show-marks".into(),
+        point: None,
+        arguments: None,
+    };
+    app.host.bus().invoke("test.marker", &show).unwrap();
+    app.host.deliver();
+    wake_and_step(&mut app.host, marker, 400_000);
+    assert_eq!(
+        installed_on(
+            app.host.shell_installed_sent(),
+            Some("test.marker"),
+            "show-marks"
+        ),
+        Some(false),
+        "the step the marker reported in sends Installed again"
+    );
+
+    app.host.set_app_command_state("crosshair", None);
+    assert_eq!(
+        installed_on(app.host.shell_installed_sent(), None, "crosshair"),
+        None,
+        "an unknown state shows no mark"
+    );
+    app.draw(key);
+    let views = app.host.shell_views();
+    app.host.step(Timestamp(400_001)).unwrap();
+    app.draw(key);
+    assert_eq!(
+        app.host.shell_views(),
+        views,
+        "a step that changes no state sends nothing"
+    );
+}
+
+#[test]
+fn a_failed_shell_gets_no_installed_when_a_state_changes() {
+    let (mut app, _marker) = app_with_toggles();
+    let (key, _chart) = app.chart_window();
+    assert!(app.host.shell_command(WindowId(key.0), "break"));
+    app.draw(key);
+    assert!(app.host.shell_failure().is_some(), "the View failed it");
+    app.host.set_app_command_state("crosshair", Some(false));
+    assert_eq!(
+        installed_on(app.host.shell_installed_sent(), None, "crosshair"),
+        Some(true),
+        "the failed shell keeps the Installed it had"
+    );
+}
+
+#[test]
+fn a_shell_with_no_installed_yet_gets_none_when_a_state_changes() {
+    let mut app = App::new("shell-toggle-uninstalled", false);
+    let theme = app.theme.clone();
+    app.host.start_shell(SHELL, None, &theme, None).unwrap();
+    assert_eq!(app.host.shell_failure(), None);
+    assert!(app.host.shell_installed_sent().is_none(), "none sent yet");
+    app.host.set_app_command_state("crosshair", Some(true));
+    app.host.step(Timestamp(1)).unwrap();
+    assert!(
+        app.host.shell_installed_sent().is_none(),
+        "a state change sends no first Installed"
+    );
+}

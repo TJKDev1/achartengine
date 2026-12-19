@@ -600,8 +600,11 @@ impl Host {
         actions: Option<Rc<RefCell<dyn ShellActions>>>,
     ) -> (HostServices, Option<Rc<RefCell<ShellBridge>>>) {
         // A shell may hold no permission (ADR 0064), so it gets no grants, storage, network or
-        // bus: what it sees of the user's work it can't send anywhere.
-        let services = HostServices::new(self.logs.clone(), Grants::new(&loaded.manifest, &[]));
+        // bus: what it sees of the user's work it can't send anywhere. It only reports its
+        // toggles' states, which the app shows (ADR 0078).
+        let services = HostServices::new(self.logs.clone(), Grants::new(&loaded.manifest, &[]))
+            .with_plugin(&loaded.manifest.id)
+            .with_command_states(self.bus.clone());
         let services = match &self.measurer {
             Some(measurer) => {
                 let measure: Rc<dyn Measure> = Rc::<TextMeasurer>::clone(measurer);
@@ -681,19 +684,102 @@ impl Host {
             .commands
             .iter()
             .filter(|command| !reserved.contains(&command.id.as_str()))
-            .map(|command| listed(keymap, app, None, command));
+            .map(|command| {
+                let on = self.command_state(None, &command.id);
+                listed(keymap, app, None, command, on)
+            });
         let plugin_commands = self.bus.commands().into_iter().flat_map(|offered| {
             let commands = &offered.commands;
             commands
                 .commands
                 .iter()
-                .map(|command| listed(keymap, commands, Some(&offered.plugin), command))
+                .map(|command| {
+                    let on = self.command_state(Some(&offered.plugin), &command.id);
+                    listed(keymap, commands, Some(&offered.plugin), command, on)
+                })
                 .collect::<Vec<_>>()
         });
         Installed {
             panels,
             commands: app_commands.chain(plugin_commands).collect(),
         }
+    }
+
+    /// Sets whether the app's toggle command `id` is on, or `None` for unknown, which shows no
+    /// mark (ADR 0078). The host doesn't check that `id` is a toggle, so set it only for the
+    /// commands the app's `Commands` flag
+    /// [`toggle`](achart_abi::commands::CommandFlags::toggle). It sends the shell Installed
+    /// again if the state changed what the shell has.
+    pub fn set_app_command_state(&mut self, id: &str, on: Option<bool>) {
+        match on {
+            Some(on) => self.app_command_states.insert(id.into(), on),
+            None => self.app_command_states.remove(id),
+        };
+        self.refresh_command_states();
+    }
+
+    /// Whether the toggle command `command` of `plugin`, or of the app with `None`, is on, or
+    /// `None` if its state is unknown or, for a plugin's command, it isn't a toggle (ADR 0078).
+    /// An app command's state is whatever the app set. A plugin's state is its
+    /// latest report while the instance that made it runs, from
+    /// [`Bus::command_state`](achart_host::Bus::command_state), and the app's what it set with
+    /// [`set_app_command_state`](Self::set_app_command_state). The palette's command rows take
+    /// their marks from it.
+    #[must_use]
+    pub fn command_state(&self, plugin: Option<&str>, command: &str) -> Option<bool> {
+        match plugin {
+            Some(plugin) => self.bus.command_state(plugin, command),
+            None => self.app_command_states.get(command).copied(),
+        }
+    }
+
+    /// Sends the shell Installed again if a toggle's state changed since the Installed it last
+    /// got, so an open menu or the toolbar rail shows it on the next View (ADR 0078), and keeps
+    /// the snapshot a restarted shell gets up to date. [`step`](Self::step) calls it after
+    /// delivering the bus, when the plugins have reported. A shell that has failed, or has had
+    /// no Installed yet, gets none.
+    pub(crate) fn refresh_command_states(&mut self) {
+        if let Some(updated) = self
+            .last_shell_installed
+            .as_ref()
+            .and_then(|installed| self.with_command_states(installed))
+        {
+            self.last_shell_installed = Some(updated);
+        }
+        let ShellSlot::Active(hosted) = &self.shell else {
+            return;
+        };
+        if hosted.failed.is_some() || hosted.shell.is_none() {
+            return;
+        }
+        let Some(updated) = hosted
+            .installed
+            .as_ref()
+            .and_then(|installed| self.with_command_states(installed))
+        else {
+            return;
+        };
+        if let ShellSlot::Active(hosted) = &mut self.shell {
+            send_installed(hosted, updated);
+        }
+    }
+
+    /// `installed` with each command's current state, or `None` if none changed.
+    fn with_command_states(&self, installed: &Installed) -> Option<Installed> {
+        let state =
+            |command: &InstalledCommand| self.command_state(command.plugin.as_deref(), &command.id);
+        if installed
+            .commands
+            .iter()
+            .all(|command| command.on == state(command))
+        {
+            return None;
+        }
+        let mut updated = installed.clone();
+        for command in &mut updated.commands {
+            command.on = state(command);
+        }
+        Some(updated)
     }
 
     /// Runs the shell's own command `command`, which the user ran in the window `window`, as
@@ -864,6 +950,15 @@ impl Host {
         self.shell.as_mut()?.pending_command.take()
     }
 
+    /// The Installed the running shell last got, for tests.
+    #[cfg(test)]
+    pub(crate) fn shell_installed_sent(&self) -> Option<&Installed> {
+        match &self.shell {
+            ShellSlot::Active(hosted) => hosted.installed.as_ref(),
+            ShellSlot::Unused | ShellSlot::None => None,
+        }
+    }
+
     /// Notes an input event sent to the shell through [`Windows`], for tests.
     #[cfg(test)]
     pub(crate) fn note_shell_input(&mut self, event: &Event) {
@@ -990,12 +1085,14 @@ fn send_installed(hosted: &mut HostedShell, installed: Installed) {
 }
 
 /// `command`, offered by `plugin` or the app with `None` in `commands`, as Installed lists
-/// it: with the chords `keymap` binds to it and the context menus `commands` put it in.
+/// it: with the chords `keymap` binds to it, the context menus `commands` put it in and
+/// whether it is `on`.
 fn listed(
     keymap: &Keymap,
     commands: &Commands,
     plugin: Option<&String>,
     command: &achart_abi::commands::Command,
+    on: Option<bool>,
 ) -> InstalledCommand {
     let owner = plugin.map_or(Owner::App, |plugin| Owner::Plugin(plugin.clone()));
     let name = CommandRef {
@@ -1020,5 +1117,6 @@ fn listed(
         title: command.title.clone(),
         chords,
         menus,
+        on,
     }
 }

@@ -338,7 +338,9 @@ pub struct PaletteRow {
     pub hint: String,
     /// Formatted keyboard shortcut label, if bound.
     pub shortcut: Option<String>,
-    /// On/off indicator, populated only for app toggle commands (ADR 0075).
+    /// Whether a toggle command is on, for the app's and the plugins' toggles alike, or `None`
+    /// for a row that isn't a toggle or whose state is unknown (ADR 0078). The palette draws `✓`
+    /// before the title of one that is on.
     pub toggled_on: Option<bool>,
     /// Whether the underlying command is sensitive (never Recent, never default Enter).
     pub sensitive: bool,
@@ -355,7 +357,8 @@ pub struct AppCommand {
     pub command: Command,
     /// Formatted shortcut label from the keymap, if bound.
     pub shortcut: Option<String>,
-    /// Current on/off state for toggle commands, or `None` if not a toggle.
+    /// Whether the command, a toggle, is on, or `None` if it isn't a toggle or its state is
+    /// unknown (ADR 0078).
     pub toggled_on: Option<bool>,
 }
 
@@ -376,6 +379,10 @@ pub struct PluginCommand {
     pub command: Command,
     /// Formatted shortcut label from the keymap, if bound.
     pub shortcut: Option<String>,
+    /// Whether the command, a toggle, is on, as the plugin last reported, or `None` if it isn't
+    /// a toggle or its state is unknown (ADR 0078). The host reads it again each time it
+    /// refreshes the rows, so a palette that stays open follows a change.
+    pub toggled_on: Option<bool>,
 }
 
 /// A catalog entry from an active catalog or the local symbol index.

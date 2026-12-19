@@ -54,6 +54,54 @@ impl core::error::Error for InvokeError {
     }
 }
 
+/// Why the bus refused a plugin's report of a command's state (ADR 0078).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NotAToggle;
+
+/// The latest report of each toggle command's state, by plugin id and then command id
+/// (ADR 0078). Nested, so reading one takes no allocation: the app reads every toggle's state
+/// after each step.
+#[derive(Debug, Default)]
+pub(super) struct CommandStates(BTreeMap<String, BTreeMap<String, Reported>>);
+
+/// A plugin's report that its command is on or off, from the instance with `from`, which had
+/// failed `failures` times when it reported.
+#[derive(Debug)]
+struct Reported {
+    on: bool,
+    from: WeakInbox,
+    failures: u64,
+}
+
+impl CommandStates {
+    /// Records that `command` of `plugin` is `on`, as the instance with `from` reported, in
+    /// place of any earlier report from any of the plugin's instances.
+    pub(super) fn report(&mut self, plugin: &str, command: &str, on: bool, from: &Inbox) {
+        let reported = Reported {
+            on,
+            from: from.downgrade(),
+            failures: from.failures(),
+        };
+        self.0
+            .entry(plugin.into())
+            .or_default()
+            .insert(command.into(), reported);
+    }
+
+    /// Whether `command` of `plugin` is on, or `None` if no report holds: none arrived, or the
+    /// instance that made the latest one is gone or has failed since.
+    pub(super) fn get(&self, plugin: &str, command: &str) -> Option<bool> {
+        let reported = self.0.get(plugin)?.get(command)?;
+        let from = reported.from.upgrade()?;
+        (from.failures() == reported.failures).then_some(reported.on)
+    }
+
+    /// Forgets every report of `plugin`, whose commands the app installed again or removed.
+    pub(super) fn forget(&mut self, plugin: &str) {
+        self.0.remove(plugin);
+    }
+}
+
 /// The commands of the installed plugins, by plugin id.
 #[derive(Debug, Default)]
 pub(super) struct CommandRegistry(BTreeMap<String, Commands>);

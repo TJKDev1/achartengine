@@ -315,6 +315,8 @@ pub enum HostCallKind {
     MeasureText,
     /// `HostRequest::Shell`
     Shell,
+    /// `HostRequest::CommandState`
+    CommandState,
     /// A request that couldn't be read or decoded (empty, out of bounds, oversized, malformed or
     /// unknown tag).
     Invalid,
@@ -340,6 +342,7 @@ impl fmt::Display for HostCallKind {
             Self::HandleCommands => "handle_commands",
             Self::MeasureText => "measure_text",
             Self::Shell => "shell",
+            Self::CommandState => "command_state",
             Self::Invalid => "invalid",
         })
     }
@@ -367,6 +370,7 @@ pub(crate) const fn host_call_kind(request: &HostRequest<'_>) -> Option<HostCall
         HostRequest::HandleCommands => Some(HostCallKind::HandleCommands),
         HostRequest::MeasureText(_) => Some(HostCallKind::MeasureText),
         HostRequest::Shell(_) => Some(HostCallKind::Shell),
+        HostRequest::CommandState { .. } => Some(HostCallKind::CommandState),
     }
 }
 

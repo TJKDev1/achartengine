@@ -18,7 +18,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::fmt;
 
-use crate::bus::{Route, UNKNOWN_LICENCE};
+use crate::bus::{NotAToggle, Route, UNKNOWN_LICENCE};
 use crate::event_stream::{check_event_stream, refuse_accept};
 use crate::grants::GrantCheck;
 use crate::link::{Caller, Inbox, PanelMessage, ShellMessage, StreamState};
@@ -216,6 +216,14 @@ pub const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// already handles them. Its results are the invocations the app sends the node, which count
 /// against the node's unread limits as messages do, and forgetting the call ends them.
 ///
+/// A command state call ([`HostRequest::CommandState`]) records on the bus whether one of the
+/// plugin's toggles is on, which [`Bus::command_state`] reads until the instance that made the
+/// latest report is gone or has failed (ADR 0078). It needs no permission, and is refused as
+/// Malformed for a command the plugin's installed commands don't flag toggle, as Denied from
+/// a catalog or a palette instance, and as Failed without a bus or
+/// [`with_command_states`](Self::with_command_states). The shell may make it during any of
+/// its messages.
+///
 /// [`MAX_SOCKETS_PER_NODE`]: crate::MAX_SOCKETS_PER_NODE
 ///
 /// [`RESERVED_HEADERS`]: crate::RESERVED_HEADERS
@@ -253,6 +261,9 @@ pub struct HostServices {
     measure: Option<Measurer>,
     /// What carries out the shell's calls, if these are the shell's services.
     shell: Option<Actions>,
+    /// Where the plugin's reports of its toggle commands' states go: the bus its node shares,
+    /// or for the shell, which gets no bus, the app's (ADR 0078).
+    command_states: Option<Bus>,
 }
 
 /// The app's shell actions, wrapped so that `HostServices` can derive `Debug`.
@@ -363,6 +374,7 @@ impl HostServices {
             next_id: 0,
             measure: None,
             shell: None,
+            command_states: None,
         }
     }
 
@@ -417,7 +429,27 @@ impl HostServices {
     /// (ADR 0029).
     #[must_use]
     pub fn with_bus(mut self, bus: Bus) -> Self {
+        self.command_states = Some(bus.clone());
         self.bus = Some(bus);
+        self
+    }
+
+    /// The same services, reporting the plugin's toggle command states to `bus` and making no
+    /// other use of it, for the shell, which may publish nothing (ADR 0064, ADR 0078).
+    /// [`with_bus`](Self::with_bus) does this too. Give the plugin's id with
+    /// [`with_plugin`](Self::with_plugin) or [`with_commands`](Self::with_commands).
+    #[must_use]
+    pub fn with_command_states(mut self, bus: Bus) -> Self {
+        self.command_states = Some(bus);
+        self
+    }
+
+    /// The same services, for the plugin `plugin`, whose command states it reports with
+    /// [`HostRequest::CommandState`] (ADR 0078). [`with_services`](Self::with_services) and
+    /// [`with_commands`](Self::with_commands) set it too.
+    #[must_use]
+    pub fn with_plugin(mut self, plugin: &str) -> Self {
+        self.plugin = plugin.into();
         self
     }
 
@@ -641,7 +673,8 @@ impl HostServices {
             HostRequest::Publish { .. }
             | HostRequest::Subscribe { .. }
             | HostRequest::CallService { .. }
-            | HostRequest::HandleCommands => Some(refuse(
+            | HostRequest::HandleCommands
+            | HostRequest::CommandState { .. } => Some(refuse(
                 ErrorKind::Denied,
                 "a palette instance serves the app and takes no other part in the bus".into(),
             )),
@@ -719,7 +752,30 @@ impl HostServices {
             | HostRequest::HandleCommands => self.answer_bus_call(call),
             HostRequest::MeasureText(run) => self.measure_text(&run),
             HostRequest::Shell(call) => self.answer_shell_call(call),
+            HostRequest::CommandState { command, on } => {
+                done_or_refused(self.report_state(command, on))
+            }
         }
+    }
+
+    /// Records that the plugin's toggle `command` is `on`, or says why the host refuses to
+    /// (ADR 0078).
+    fn report_state(&self, command: &str, on: bool) -> Result<(), HostError> {
+        if self.link.is_catalog() {
+            return Err(HostError {
+                kind: ErrorKind::Denied,
+                message: "a catalog serves the app, and no command reaches it".into(),
+            });
+        }
+        let bus = self.command_states.as_ref().ok_or_else(|| HostError {
+            kind: ErrorKind::Failed,
+            message: "the app keeps no command states".into(),
+        })?;
+        bus.report_state(&self.plugin, command, on, self.link.inbox())
+            .map_err(|NotAToggle| HostError {
+                kind: ErrorKind::Malformed,
+                message: format!("the plugin declares no toggle command \"{command}\""),
+            })
     }
 
     /// The answer to `call`, which goes over the bus. `answer_call` sends only those here.
@@ -761,7 +817,8 @@ impl HostServices {
             | HostRequest::Send { .. }
             | HostRequest::EventStream { .. }
             | HostRequest::MeasureText(_)
-            | HostRequest::Shell(_) => refuse(
+            | HostRequest::Shell(_)
+            | HostRequest::CommandState { .. } => refuse(
                 ErrorKind::UnknownCall,
                 "the host took the call for one over the bus".into(),
             ),
@@ -1491,16 +1548,19 @@ fn done_or_refused(outcome: Result<(), HostError>) -> HostResponse {
 }
 
 /// The refusal of `call` while the shell answers `message`, or `None` for a call it may make
-/// then: a log or a measure during any message, and its own calls during an Input that acts or a
-/// Command (ADR 0064).
+/// then: a log, a measure or a command state during any message, and its own calls during an
+/// Input that acts or a Command (ADR 0064, ADR 0078).
 fn refuse_for_shell_message(message: ShellMessage, call: &HostRequest<'_>) -> Option<HostResponse> {
-    if matches!(call, HostRequest::Log { .. } | HostRequest::MeasureText(_)) {
+    if matches!(
+        call,
+        HostRequest::Log { .. } | HostRequest::MeasureText(_) | HostRequest::CommandState { .. }
+    ) {
         return None;
     }
     if !matches!(call, HostRequest::Shell(_)) {
         return Some(refuse(
             ErrorKind::Denied,
-            "the shell makes only log, measure and its own calls".into(),
+            "the shell makes only log, measure, command state and its own calls".into(),
         ));
     }
     (!message.acts()).then(|| {
@@ -1649,6 +1709,9 @@ mod service_tests;
 
 #[cfg(test)]
 mod command_tests;
+
+#[cfg(test)]
+mod command_state_tests;
 
 #[cfg(test)]
 mod catalog_tests;

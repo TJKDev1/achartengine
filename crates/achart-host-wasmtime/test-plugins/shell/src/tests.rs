@@ -207,6 +207,7 @@ fn installed() -> ShellRequest {
         title: title.into(),
         chords: Vec::new(),
         menus,
+        on: None,
     };
     ShellRequest::Installed(Installed {
         panels: vec![PanelPlugin {
@@ -670,6 +671,7 @@ fn an_installed_with_the_marker_command_fails_the_shell() {
         title: "Refuse".into(),
         chords: Vec::new(),
         menus: Vec::new(),
+        on: None,
     });
     assert_eq!(
         shells.both(&ShellRequest::Installed(installed)),
@@ -1077,6 +1079,7 @@ fn self_run_command_act_then_err_and_trap_after_open() {
         title: "New window".into(),
         chords: Vec::new(),
         menus: Vec::new(),
+        on: None,
     });
     assert_eq!(
         shells.both(&ShellRequest::Installed(inst)),

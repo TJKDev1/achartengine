@@ -7,14 +7,14 @@ use achart_core::{
     LicenceRule, NodeDescription, Precision, Rng, Schema, StrValues, Timestamp, Unit, Validity,
 };
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
     HostCallKind, MAX_RECORDING_BYTES, PortHash, RECORDING_FORMAT_VERSION, RecordedCallResult,
     RecordedHostCall, RecordedOutputsFor, RecordedStep, Recording, RecordingDecodeError,
-    RecordingEncodeError, StepOutcome, StoreReadMarker, dataset_hash, outputs_hash,
+    RecordingEncodeError, StepOutcome, StoreReadMarker, dataset_hash, host_call_kind, outputs_hash,
 };
 
 fn sample_schema(name: &str, key: Option<ColumnType>, tags: &[&str]) -> Schema {
@@ -107,6 +107,7 @@ fn all_host_call_kinds() -> Vec<RecordedHostCall> {
                 message: "no shell".into(),
             }),
         ),
+        (HostCallKind::CommandState, HostResponse::Done),
         (
             HostCallKind::Invalid,
             HostResponse::Error(HostError {
@@ -639,4 +640,14 @@ fn codec_errors_format_clearly() {
     assert!(
         format!("{}", RecordingDecodeError::InvalidDataset(ds_err)).contains("invalid dataset")
     );
+}
+
+#[test]
+fn a_command_state_call_is_recorded_by_its_kind() {
+    assert_eq!(HostCallKind::CommandState.to_string(), "command_state");
+    let kind = host_call_kind(&achart_abi::HostRequest::CommandState {
+        command: "crosshair",
+        on: true,
+    });
+    assert_eq!(kind, Some(HostCallKind::CommandState));
 }

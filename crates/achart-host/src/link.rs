@@ -501,6 +501,11 @@ struct Results {
     /// The permissions whose absence made the services refuse a catalog's call since the latest
     /// request reached it, each once, at most [`MAX_REFUSED_PERMISSIONS`] (ADR 0067).
     refused_permissions: Vec<Permission>,
+    /// How many times the instance failed: a node's Update or `OutputsFor`, or the shell,
+    /// trapped, ran out of fuel or answered with an error. A command state it reported before
+    /// its latest failure no longer holds (ADR 0078). A count, since the graph runs a node
+    /// again after a failed update, and its reports after that hold.
+    failures: u64,
 }
 
 /// The most permissions a catalog's record of refusals holds, so a catalog that calls many
@@ -972,6 +977,18 @@ impl Inbox {
     /// A handle that doesn't keep the inbox alive, for the bus, which outlives nodes.
     pub(crate) fn downgrade(&self) -> WeakInbox {
         WeakInbox(Rc::downgrade(&self.0))
+    }
+
+    /// Records that the instance failed, so the command states it reported before no longer
+    /// hold (ADR 0078).
+    pub(crate) fn mark_failed(&self) {
+        let mut results = self.0.borrow_mut();
+        results.failures = results.failures.saturating_add(1);
+    }
+
+    /// How many times the instance failed, as [`mark_failed`](Self::mark_failed) counted.
+    pub(crate) fn failures(&self) -> u64 {
+        self.0.borrow().failures
     }
 
     /// Whether connection `id` may take a send now.

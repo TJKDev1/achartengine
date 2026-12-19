@@ -48,6 +48,7 @@ fn installed() -> Installed {
                     key: ChordKey::Character("s".into()),
                 }],
                 menus: Vec::new(),
+                on: None,
             },
             InstalledCommand {
                 plugin: Some("achart.marks".into()),
@@ -66,6 +67,7 @@ fn installed() -> Installed {
                     },
                 ],
                 menus: vec![MenuContext::Chart, MenuContext::Node],
+                on: Some(true),
             },
         ],
     }
@@ -303,6 +305,7 @@ fn the_request_layouts_are_fixed() {
                 key: ChordKey::Character("k".into()),
             }],
             menus: vec![MenuContext::Node],
+            on: Some(false),
         }],
     });
     assert_eq!(
@@ -310,9 +313,10 @@ fn the_request_layouts_are_fixed() {
         [
             0x93, 13, // Installed
             0x91, 0x92, 0xa1, b'p', 0xa1, b'P', // [["p", "P"]]
-            0x91, 0x95, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
+            0x91, 0x96, 0xc0, 0xa1, b'm', 0xa1, b'M', // [[nil, "m", "M",
             0x91, 0x92, 17, 0x92, 1, 0xa1, b'k', // [[shift + primary, [1, "k"]]],
-            0x91, 1, // [node]]]
+            0x91, 1,    // [node],
+            0xc2, // off]]
         ]
     );
 }
@@ -758,7 +762,7 @@ fn values_out_of_range_are_refused_where_they_are() {
     // A command in a context menu 2.
     refused(
         &[
-            0x93, 13, 0x90, 0x91, 0x95, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x91, 2,
+            0x93, 13, 0x90, 0x91, 0x96, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x91, 2, 0xc0,
         ],
         "a context menu: 0 a chart's plot or 1 a node",
         11,
@@ -845,4 +849,31 @@ fn a_shells_state_may_take_64_kib() {
     // ADR 0064 sets the cap, and the host and the SDK both enforce it, so a change to it is a
     // change to the ABI.
     assert_eq!(MAX_SHELL_STATE_BYTES, 65_536);
+}
+
+#[test]
+fn an_installed_command_needs_its_toggle_state() {
+    let refused = |bytes: &[u8], expected: &'static str, at: usize| {
+        assert_eq!(
+            ShellRequest::decode(bytes),
+            Err(DecodeError::Malformed { expected, at }),
+            "{bytes:x?}"
+        );
+    };
+    // A command of the five fields Installed had before ADR 0078.
+    refused(
+        &[
+            0x93, 13, 0x90, 0x91, 0x95, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90,
+        ],
+        "a command: [plugin: str or nil, id: str, title: str, chords, menus, on: bool or nil]",
+        4,
+    );
+    // A toggle's state of 1, which isn't a bool.
+    refused(
+        &[
+            0x93, 13, 0x90, 0x91, 0x96, 0xc0, 0xa1, b'm', 0xa0, 0x90, 0x90, 1,
+        ],
+        "whether a toggle is on: a bool or nil",
+        11,
+    );
 }

@@ -343,6 +343,8 @@ impl<P: Plugin> PluginShell<P> {
 
     /// Records `failure` as the shell's, and returns the error for it.
     fn fail(&mut self, failure: ShellFailure) -> ShellCallError {
+        // The states the shell reported of its toggles no longer hold (ADR 0078).
+        self.link.inbox().mark_failed();
         self.failed = Some(failure.clone());
         ShellCallError::Failed(failure)
     }

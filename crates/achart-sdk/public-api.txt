@@ -110,6 +110,7 @@ impl core::marker::UnsafeUnpin for achart_sdk::host::command::Handling
 impl core::panic::unwind_safe::RefUnwindSafe for achart_sdk::host::command::Handling
 impl core::panic::unwind_safe::UnwindSafe for achart_sdk::host::command::Handling
 pub fn achart_sdk::host::command::handle() -> core::result::Result<achart_sdk::host::command::Handling, achart_abi::host_call::HostError>
+pub fn achart_sdk::host::command::set_state(&str, bool) -> core::result::Result<(), achart_abi::host_call::HostError>
 pub mod achart_sdk::host::net
 pub struct achart_sdk::host::net::Connection
 impl achart_sdk::host::net::Connection

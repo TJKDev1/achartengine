@@ -132,7 +132,11 @@ fn the_app_lists_the_markers_commands() {
     let run = Run::new();
     let wasm = achart_host_wasmtime::build_plugin!().unwrap();
     let commands = read_commands(&wasm).unwrap();
-    assert_eq!(commands.commands.len(), 3, "mark, clear and mark-at");
+    assert_eq!(
+        commands.commands.len(),
+        4,
+        "mark, clear, mark-at and show-marks"
+    );
     assert_eq!(commands.keybindings.len(), 2, "two default bindings");
     assert_eq!(commands.menu.len(), 2, "two context-menu entries");
     let mark = commands.command("mark").unwrap();
@@ -142,6 +146,7 @@ fn the_app_lists_the_markers_commands() {
     assert!(mark.parameters.is_none(), "mark has no parameters");
     let mark_at = commands.command("mark-at").unwrap();
     assert_eq!(mark_at.flags, CommandFlags::SENSITIVE, "mark-at sensitive");
+    assert!(commands.is_toggle("show-marks"), "show-marks is a toggle");
     assert_eq!(
         mark_at.parameters.as_ref().unwrap().fields().count(),
         2,
@@ -154,6 +159,37 @@ fn the_app_lists_the_markers_commands() {
             commands,
         }],
         "installed when the node was built, as an app does at load"
+    );
+}
+
+#[test]
+fn the_marker_reports_its_toggle_when_built_and_when_it_runs() {
+    let mut run = Run::new();
+    let state = |run: &Run| run.host.bus.command_state(ID, "show-marks");
+    assert_eq!(
+        state(&run),
+        Some(true),
+        "reported on when the node was built"
+    );
+    run.host
+        .bus
+        .invoke(ID, &invocation("show-marks", None))
+        .unwrap();
+    run.step();
+    assert_eq!(state(&run), Some(false), "running it turns it off");
+    run.host
+        .bus
+        .invoke(ID, &invocation("show-marks", None))
+        .unwrap();
+    run.step();
+    assert_eq!(state(&run), Some(true), "and on again");
+    assert_eq!(run.marks(), [], "it changes no output");
+    assert!(run.graph.remove(run.node), "the node was there");
+    drop(run.link);
+    assert_eq!(
+        run.host.bus.command_state(ID, "show-marks"),
+        None,
+        "the removed node's report no longer holds"
     );
 }
 

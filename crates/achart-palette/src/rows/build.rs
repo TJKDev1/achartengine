@@ -799,7 +799,7 @@ fn plugin_command_row(entry: &PluginCommand, arguments: Option<Settings>) -> Pal
         title: entry.command.title.clone(),
         hint,
         shortcut: entry.shortcut.clone(),
-        toggled_on: None,
+        toggled_on: entry.toggled_on,
         sensitive,
         can_be_default: !sensitive,
         action,

@@ -40,11 +40,17 @@
 //!
 //! What a node does with an invocation is journaled with its changes, so a replay gives the
 //! same outputs without the app running the command again.
+//!
+//! A command flagged [`CommandFlags::TOGGLE`](achart_abi::commands::CommandFlags::TOGGLE)
+//! turns something on or off. Its plugin tells the host whether it is on with
+//! [`set_state`], once after it's built and again each time the state changes, so the app's
+//! menus and command palette can mark it (ADR 0078). Until the first report, and after the
+//! instance that made it fails or goes, the app shows no mark.
 
 pub use achart_abi::commands::{ChartPoint, Invocation};
 use achart_abi::{CallValue, HostRequest};
 
-use super::{HostError, abandon, malformed, results, start_pending};
+use super::{HostError, abandon, finish, malformed, results, start_pending};
 
 /// Starts taking the commands the app runs. Keep the [`Handling`] in the node and read its
 /// invocations in each update; dropping it stops them.
@@ -57,6 +63,20 @@ use super::{HostError, abandon, malformed, results, start_pending};
 pub fn handle() -> Result<Handling, HostError> {
     let id = start_pending(&HostRequest::HandleCommands, results::Kind::Subscription)?;
     Ok(Handling::waiting_for(id))
+}
+
+/// Tells the host whether `command`, one of the plugin's toggles, is `on` (ADR 0078). Call it
+/// when the state changes, not in every update: each call costs a host call from the node's
+/// fuel.
+///
+/// # Errors
+///
+/// Why the host refused the call: [`ErrorKind::Malformed`](super::ErrorKind::Malformed) if
+/// the plugin declares no toggle command `command`, or
+/// [`ErrorKind::Denied`](super::ErrorKind::Denied) from a catalog or a palette instance, or
+/// [`ErrorKind::Failed`](super::ErrorKind::Failed) from a host that keeps no command states.
+pub fn set_state(command: &str, on: bool) -> Result<(), HostError> {
+    finish(&HostRequest::CommandState { command, on })
 }
 
 /// The commands the app runs on the node, from [`handle`].
