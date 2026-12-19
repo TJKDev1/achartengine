@@ -189,7 +189,6 @@ fn ticks_that_start_a_day_show_the_unit_that_changed() {
             "10:00 AM 12:00 PM 2:00 PM 4:00 PM",
             "within a day",
         ),
-        // Without a tick before, the first tick on a day's start compares with the calendar.
         (
             at(2026, 12, 18, 0, 0),
             at(2026, 12, 18, 12, 0),
@@ -241,11 +240,11 @@ fn day_ticks_show_a_new_month_or_year() {
 }
 
 #[test]
-fn a_week_tick_in_a_new_month_shows_the_month() {
-    // Mondays: the 30th of November, then the 7th of December.
+fn a_week_tick_after_the_first_shows_its_day() {
+    // Mondays. The 7th is the first tick in December, but the month started on the 1st.
     assert_eq!(
         tick_labels(at(2026, 11, 30, 0, 0), at(2026, 12, 21, 0, 0), 3),
-        "11-30 Dec 12-14 12-21",
+        "11-30 12-07 12-14 12-21",
         "labels"
     );
 }

@@ -83,12 +83,12 @@ impl TimeScale {
     /// [`ZoneOffsets::UTC`] for UTC. A tick on `start` or `end` counts. There are never more
     /// than `target + 1`.
     ///
-    /// A tick on the first instant of a local day shows the largest calendar unit that changed
-    /// since the tick before: the year (`2026`), the month's name (`Mar`), or the month and day
-    /// (`Mar 15`). The first tick has none before it, so it shows the year on January 1, the
-    /// month on the first of a month and the month and day otherwise. Every tick of a step of a
-    /// day or longer starts a day, and the others show the time of day, as precise as the step.
-    /// A 12 hour step over three days reads `12:00 PM`, `Dec 18`, `12:00 PM`, `Dec 19`.
+    /// A tick on the first instant of a local day shows the year (`2026`) on January 1, the
+    /// month's name (`Mar`) on the first of a month, and the month and day (`Mar 15`) on other
+    /// days. Every tick of a step of a day or longer starts a day, and the others show the time
+    /// of day, as precise as the step. A 12 hour step over three days reads `12:00 PM`,
+    /// `Dec 18`, `12:00 PM`, `Dec 19`. A day whose midnight clocks skip gets no tick on its
+    /// first instant from a clock step longer than the skip, so it shows no date.
     ///
     /// The step is the shortest one at least `1 / target` of the domain long. Below a second
     /// steps are 1, 2 or 5 × 10ⁿ nanoseconds; then come clock steps up to 12 hours, one and two
@@ -124,15 +124,12 @@ impl TimeScale {
         let limit = target.saturating_add(1);
         let times = step.times(min, max, zone, limit);
         let mut ticks = Vec::with_capacity(times.len());
-        let mut previous = None;
         for time in times {
-            let date = local_date(time, zone);
             let parts = if starts_local_day(time, zone) {
-                day_mark_parts(step, date, previous)
+                day_mark_parts(step, local_date(time, zone))
             } else {
                 step.clock_parts()
             };
-            previous = Some(date);
             ticks.push(Tick {
                 value: time,
                 label: locale.time(time, zone, parts),
@@ -306,29 +303,22 @@ impl TimeStep {
     }
 }
 
-/// The parts of the label of a tick on `step` that marks a new day, on local `date`: the
-/// largest calendar unit that changed since the tick before, on `previous`.
+/// The parts of the label of a tick on `step` that marks a new day, on local `date`: the year
+/// (`2026`) on January 1, the month's name (`Mar`) on the first of a month, and the month and
+/// day (`Mar 15`) otherwise.
 ///
-/// Without a tick before, the year shows on January 1, the month on the first of a month and
-/// the month and day otherwise. A month step's first tick always shows at least the month,
-/// because on a [`SessionScale`](super::SessionScale) a month's tick can move to a later open.
-pub(super) fn day_mark_parts(step: TimeStep, date: Date, previous: Option<Date>) -> TimeParts {
-    let (new_year, new_month) = match (previous, step) {
-        (Some(before), _) => (
-            before.year != date.year,
-            (before.year, before.month) != (date.year, date.month),
-        ),
-        (None, TimeStep::Months { .. }) => (date.month == 1, true),
-        (None, TimeStep::Clock { .. } | TimeStep::Days(_)) => {
-            (date.month == 1 && date.day == 1, date.day == 1)
-        }
+/// Every tick of a month step stands for the first of its month, even where a
+/// [`SessionScale`](super::SessionScale) moved it to a later open, so it shows the year in
+/// January and the month's name in other months.
+pub(super) fn day_mark_parts(step: TimeStep, date: Date) -> TimeParts {
+    let starts_month = match step {
+        TimeStep::Months { .. } => true,
+        TimeStep::Clock { .. } | TimeStep::Days(_) => date.day == 1,
     };
-    if new_year {
-        TimeParts::Year
-    } else if new_month {
-        TimeParts::MonthName
-    } else {
-        TimeParts::MonthAndDay
+    match (starts_month, date.month) {
+        (true, 1) => TimeParts::Year,
+        (true, _) => TimeParts::MonthName,
+        (false, _) => TimeParts::MonthAndDay,
     }
 }
 
