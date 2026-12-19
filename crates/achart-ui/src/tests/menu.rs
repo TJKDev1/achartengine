@@ -1136,8 +1136,10 @@ fn a_menu_in_a_strip_flips_above_only_when_there_is_no_room_below() {
 fn without_bounds_a_menu_stays_inside_the_area() {
     for bounds in [
         None,
-        Some(rect(0.0, 0.0, f32::NAN, 400.0)),
-        Some(rect(0.0, 0.0, 300.0, 0.0)),
+        // Bounds that don't count, 100 down so that using them would move the menu.
+        Some(rect(0.0, 100.0, f32::NAN, 400.0)),
+        Some(rect(0.0, 100.0, 300.0, 0.0)),
+        Some(rect(0.0, 100.0, 0.0, 400.0)),
     ] {
         let mut panel = strip(bounds);
         let (_, popover) = open_strip_menu(&mut panel);

@@ -498,3 +498,21 @@ fn the_arrows_on_a_segmented_control_without_options_send_nothing() {
     let sent = panel.inputs(&[key(NamedKey::ArrowRight), key(NamedKey::ArrowLeft)]);
     assert!(sent.is_empty(), "no option to choose: {sent:?}");
 }
+
+#[test]
+fn right_on_a_segmented_control_with_its_last_option_chosen_stays_there() {
+    // The last option chosen is one short of none chosen, which starts again at the first.
+    let mut panel = fixed(|| {
+        Widget::segmented(
+            TIMEFRAME,
+            "Side",
+            super::strings(&["a", "b", "c"]),
+            2,
+            Message::Chose,
+        )
+    });
+    panel.view();
+    panel.ui.set_focus(Some(TIMEFRAME));
+    let sent = panel.inputs(&[key(NamedKey::ArrowRight)]);
+    assert!(sent.is_empty(), "already the last: {sent:?}");
+}
