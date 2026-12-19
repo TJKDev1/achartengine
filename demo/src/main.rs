@@ -827,6 +827,7 @@ impl Demo {
                 ShellEffect::SymbolChanged(_)
                 | ShellEffect::TimeframeChanged { .. }
                 | ShellEffect::PluginManager
+                | ShellEffect::RestorePlugin { .. }
                 | ShellEffect::Install
                 | ShellEffect::OpenPalette { .. }
                 | ShellEffect::ShellChanged(_)

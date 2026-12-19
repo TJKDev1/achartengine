@@ -20,6 +20,7 @@ use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
 use achart_view::{Area, Span};
 use winit::dpi::LogicalSize;
 
+use super::empty::EmptyStates;
 use super::shell::{
     Arranged, ContextPress, HiddenMarks, PlainState, PlainTab, ShellSend, ShellState, Target,
     is_paste, send_to_shell,
@@ -101,6 +102,8 @@ pub(super) struct PanelState {
     pub(super) hidden_marks: HiddenMarks,
     /// Host-drawn plain window bar, active tab and title-bar `Shells` entry (ADR 0064).
     pub(super) plain: PlainState,
+    /// The Restore buttons of the charts' empty states (#693).
+    pub(super) empty: EmptyStates,
 }
 
 /// The Theme a window sends its panels, and the theme and measurer it was made from.

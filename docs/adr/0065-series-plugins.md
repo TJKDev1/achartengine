@@ -1,9 +1,11 @@
 # 0065: Series live in the graph, and series plugins keep a copy of their rows
 
 - Status: accepted, amended by [ADR 0066](0066-windows-in-workspace-json.md) (a chart-layout app
-  edit carries no viewports), by [ADR 0070](0070-performance-budgets.md) (the frame budget) and by
-  [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`), and by #688
-  (a chart's type: switching the series that draws its prices to another kind)
+  edit carries no viewports), by [ADR 0070](0070-performance-budgets.md) (the frame budget), by
+  [ADR 0073](0073-settings-types-in-core.md) (series take `achart-core`'s `Settings`), by #688
+  (a chart's type: switching the series that draws its prices to another kind) and by its own
+  [amendment](#amendment-a-removed-series-plugin-keeps-its-series-693) (a removed series plugin
+  keeps its series)
 - Date: 2026-12-12
 - Issue: #270
 
@@ -437,3 +439,10 @@ graph each time it lists commands, so the mark follows an undo as well as the sw
 - The toggles mark one chart, as ADR 0078's states are one per command, so the app moves the
   mark when the user moves to another chart.
 - Implementation: #688, in `achart-abi` and `achart-desktop`.
+
+## Amendment: a removed series plugin keeps its series (#693)
+
+`Host::unload_plugin_keeping` unloads a series plugin while its series stay in the graph with
+their kind, settings and placements, undrawn, and a save keeps them. Loading the plugin again
+drops the series instances of that kind, so each starts again on the next frame
+([ADR 0059's amendment](0059-plugin-installs-and-grants.md#amendment-removing-a-bundled-plugin-keeps-the-users-work-693)).

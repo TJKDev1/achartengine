@@ -721,10 +721,11 @@ impl Windows {
         if self.plain_bar_mode(host).is_some() {
             return self.draw_plain_window(host, key, size, theme);
         }
-        let charts = {
+        let mut charts = {
             let (graph, series, measure) = host.measured_draw_parts();
             self.draw_measured((graph, series), key, size, (theme, measure))?
         };
+        charts.extend(self.draw_empty_states(host, key, size, theme));
         let (panels, popover) = self.panel_lists(host, key, size, theme);
         let hidden = self.hidden_privileged_panels(host, key);
         let shell_running = host.running_shell().is_some();
@@ -787,10 +788,11 @@ impl Windows {
             window.panel_state.hidden_marks.clear();
             prepare_plain_layout(window, host, mode, size, theme)
         };
-        let charts = {
+        let mut charts = {
             let (graph, series, measure) = host.measured_draw_parts();
             self.draw_measured((graph, series), key, size, (theme, measure))?
         };
+        charts.extend(self.draw_empty_states(host, key, size, theme));
         let (panels, panel_popover) = self.panel_lists(host, key, size, theme);
         let Some(mode) = self.plain_bar_mode(host) else {
             return Ok(Vec::new());

@@ -28,7 +28,7 @@ pub use reload::{ReloadRefused, Reloaded};
 pub use series::decode_settings;
 pub use shell::CommandRun;
 pub(crate) use shell::{PlainBarMode, ShellBridge, ShellSlot, WasmShell};
-pub use unload::{UnloadError, Unloaded};
+pub use unload::{Kept, MissingPlugin, UnloadError, Unloaded};
 pub use watch::WATCH_INTERVAL;
 
 use crate::clipboard::SystemClipboard;
@@ -103,6 +103,9 @@ pub struct Host {
     links: BTreeMap<NodeId, Linked>,
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
+    /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
+    /// their display names, until each loads again.
+    removed: BTreeMap<String, String>,
     /// The invocations the deliveries took to no node since the app last took them.
     unreached: Vec<Unreached>,
     /// The kinds of series the host runs, native or plugin, by kind.
@@ -262,6 +265,7 @@ impl Host {
             catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
+            removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),
@@ -401,6 +405,8 @@ impl Host {
                 digest,
             },
         );
+        self.build_back_nodes_of(&id);
+        self.forget_removal_if_back(&id);
         id
     }
 
@@ -622,6 +628,7 @@ impl Host {
             catalog_seeds: Rng::new(0),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
+            removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
             chart_types: BTreeSet::new(),

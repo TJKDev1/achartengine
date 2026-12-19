@@ -1746,12 +1746,15 @@ fn bar_clicks_after_dropdown_close_and_no_redraw_keys_behave_cleanly() {
     assert!(app.windows.open_shells_menu(&mut app.host, key));
     app.draw(key);
     let _ = app.input(key, &key_press(Key::Named(NamedKey::Escape)));
+    // From Shells, Tab passes Plugins and wraps to the tabs.
+    let _ = app.input(key, &key_press(Key::Named(NamedKey::Tab)));
     let _ = app.input(key, &key_press(Key::Named(NamedKey::Tab)));
     let left_zero = app.input(key, &key_press(Key::Named(NamedKey::ArrowLeft)));
     assert!(left_zero.used && !left_zero.redraw);
     let shift_tab = key_with(NamedKey::Tab, Modifiers::SHIFT, KeyState::Pressed);
-    let _ = app.input(key, &shift_tab);
-    let _ = app.input(key, &shift_tab);
+    for _ in 0..3 {
+        let _ = app.input(key, &shift_tab);
+    }
     app.inputs(panel);
     let repeat_enter = key_with(NamedKey::Enter, Modifiers::NONE, KeyState::Repeated);
     let rep = app.input(key, &repeat_enter);

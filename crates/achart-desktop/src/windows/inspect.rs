@@ -513,7 +513,7 @@ fn clipped(rect: Rect, commands: Vec<Command>) -> Command {
     clippy::cast_possible_truncation,
     reason = "a window's pixels fit an f32, as the areas were made from them"
 )]
-fn rect_of(area: achart_view::Area) -> Rect {
+pub(super) fn rect_of(area: achart_view::Area) -> Rect {
     Rect {
         x: area.x.start as f32,
         y: area.y.start as f32,
