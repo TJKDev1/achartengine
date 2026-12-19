@@ -463,3 +463,56 @@ fn the_wheel_scrolls_the_innermost_area_that_can_scroll() {
     );
     assert!(!panel.input(&wheel(5.0, 45.0, -1.0)).used, "below the area");
 }
+
+#[test]
+fn the_arrows_on_a_segmented_control_with_none_chosen_start_at_its_ends() {
+    // Three options and `selected` one past the end: none chosen (#694).
+    let mut panel = fixed(|| {
+        Widget::segmented(
+            TIMEFRAME,
+            "Side",
+            super::strings(&["a", "b", "c"]),
+            3,
+            Message::Chose,
+        )
+    });
+    panel.view();
+    panel.ui.set_focus(Some(TIMEFRAME));
+    assert_eq!(
+        panel.inputs(&[key(NamedKey::ArrowRight)]),
+        [Message::Chose(0)],
+        "Right starts at the first"
+    );
+    assert_eq!(
+        panel.inputs(&[key(NamedKey::ArrowLeft)]),
+        [Message::Chose(2)],
+        "Left starts at the last"
+    );
+}
+
+#[test]
+fn the_arrows_on_a_segmented_control_without_options_send_nothing() {
+    let mut panel = fixed(|| Widget::segmented(TIMEFRAME, "Side", Vec::new(), 0, Message::Chose));
+    panel.view();
+    panel.ui.set_focus(Some(TIMEFRAME));
+    let sent = panel.inputs(&[key(NamedKey::ArrowRight), key(NamedKey::ArrowLeft)]);
+    assert!(sent.is_empty(), "no option to choose: {sent:?}");
+}
+
+#[test]
+fn right_on_a_segmented_control_with_its_last_option_chosen_stays_there() {
+    // The last option chosen is one short of none chosen, which starts again at the first.
+    let mut panel = fixed(|| {
+        Widget::segmented(
+            TIMEFRAME,
+            "Side",
+            super::strings(&["a", "b", "c"]),
+            2,
+            Message::Chose,
+        )
+    });
+    panel.view();
+    panel.ui.set_focus(Some(TIMEFRAME));
+    let sent = panel.inputs(&[key(NamedKey::ArrowRight)]);
+    assert!(sent.is_empty(), "already the last: {sent:?}");
+}

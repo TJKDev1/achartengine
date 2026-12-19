@@ -27,8 +27,14 @@ use crate::widget::{RowEnd, RowParts};
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
 
-/// The tree for `laid`: a group the size of the panel holding the widgets' nodes.
-pub(crate) fn semantic<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, area: Area) -> Node {
+/// The tree for `laid`: a group the size of the panel holding the widgets' nodes. An open
+/// popover can lie outside this group when popover bounds allow it.
+pub(crate) fn semantic<M>(
+    ctx: Ctx<'_>,
+    look: &Look,
+    laid: &Laid<'_, M>,
+    (area, bounds): (Area, Rect),
+) -> Node {
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -36,7 +42,7 @@ pub(crate) fn semantic<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, area: A
         height: area.height,
     };
     let mut root = Node::new(ROOT, Role::Group, "", rect);
-    let walk = Walk { ctx, look, area };
+    let walk = Walk { ctx, look, bounds };
     root.children = walk.node(laid, Key(ROOT), 0).into_iter().collect();
     root
 }
@@ -45,7 +51,9 @@ pub(crate) fn semantic<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, area: A
 struct Walk<'a, 'c> {
     ctx: Ctx<'c>,
     look: &'a Look,
-    area: Area,
+    /// Where a popover may open: the `Ui`'s area, or the bounds
+    /// [`Ui::set_popover_bounds`](crate::Ui::set_popover_bounds) gave.
+    bounds: Rect,
 }
 
 impl Walk<'_, '_> {
@@ -80,7 +88,7 @@ impl Walk<'_, '_> {
             return None;
         };
         let count = choices.options.len();
-        let rect = popover_rect(self.ctx, laid.rect, count, self.area.height);
+        let rect = popover_rect(self.ctx, laid.rect, count, self.bounds);
         let menu_id = id.child(u64::MAX);
         let mut menu = Node::new(menu_id.0, Role::Menu, choices.label.as_ref(), rect);
         let row = self.ctx.control_height();
@@ -113,7 +121,7 @@ impl Walk<'_, '_> {
         let Widget::Menu(menu) = laid.widget else {
             return None;
         };
-        let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.area)?;
+        let rect = menu_popover_rect(self.ctx, menu, laid.rect, anchor, self.bounds)?;
         let menu_id = id.child(u64::MAX);
         let mut node = Node::new(menu_id.0, Role::Menu, menu.label.as_ref(), rect);
         let mut y = rect.y;
