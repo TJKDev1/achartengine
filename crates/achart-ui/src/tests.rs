@@ -18,11 +18,13 @@ mod draw;
 mod edges;
 mod fields;
 mod focus;
+mod icons;
 mod keys;
 mod looks;
 mod measuring;
 mod menu;
 mod roles;
+#[cfg(feature = "row-parts")]
 mod rows;
 mod search;
 mod table;

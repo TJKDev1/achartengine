@@ -14,5 +14,9 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The command palette's row grid for a list (`Rows::parts`), which only the host draws.
+row-parts = []
+
 [dependencies]
 achart-draw = { path = "../achart-draw", version = "0.0.0" }

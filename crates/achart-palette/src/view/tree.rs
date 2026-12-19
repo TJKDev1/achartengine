@@ -146,17 +146,17 @@ pub(crate) fn owner_end(kind: RowKind, name: &str) -> Option<RowEnd<'static>> {
 
 const fn row_icon(icon: RowIcon) -> Icon {
     match icon {
-        RowIcon::Intent | RowIcon::Command => Icon::Run,
-        RowIcon::Symbol | RowIcon::Metric => Icon::Symbol,
-        RowIcon::File => Icon::File,
-        RowIcon::Add => Icon::Pane,
-        RowIcon::Setting => Icon::Setting,
-        RowIcon::Workspace => Icon::Layers,
+        RowIcon::Intent | RowIcon::Command => Icon::RUN,
+        RowIcon::Symbol | RowIcon::Metric => Icon::SYMBOL,
+        RowIcon::File => Icon::FILE,
+        RowIcon::Add => Icon::PANE,
+        RowIcon::Setting => Icon::SETTING,
+        RowIcon::Workspace => Icon::LAYERS,
         // A search provider's row, such as "Search News": the magnifier.
-        RowIcon::Plugin => Icon::Search,
-        RowIcon::Ask => Icon::Chat,
-        RowIcon::Trust => Icon::Shield,
-        RowIcon::Warning => Icon::Warning,
+        RowIcon::Plugin => Icon::SEARCH,
+        RowIcon::Ask => Icon::CHAT,
+        RowIcon::Trust => Icon::SHIELD,
+        RowIcon::Warning => Icon::WARNING,
     }
 }
 
