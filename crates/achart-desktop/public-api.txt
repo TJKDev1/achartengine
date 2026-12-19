@@ -70,6 +70,29 @@ impl core::marker::Unpin for achart_desktop::BoundBy
 impl core::marker::UnsafeUnpin for achart_desktop::BoundBy
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::BoundBy
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::BoundBy
+pub enum achart_desktop::CatalogRestart
+pub achart_desktop::CatalogRestart::Failed(achart_core::graph::NodeError)
+pub achart_desktop::CatalogRestart::NotOpen
+pub achart_desktop::CatalogRestart::Restarted
+impl core::clone::Clone for achart_desktop::CatalogRestart
+pub fn achart_desktop::CatalogRestart::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::CatalogRestart
+impl core::cmp::PartialEq for achart_desktop::CatalogRestart
+pub fn achart_desktop::CatalogRestart::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::CatalogRestart
+pub fn achart_desktop::CatalogRestart::default() -> Self
+impl core::fmt::Debug for achart_desktop::CatalogRestart
+pub fn achart_desktop::CatalogRestart::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::CatalogRestart
+impl core::marker::Forget for achart_desktop::CatalogRestart
+impl core::marker::Freeze for achart_desktop::CatalogRestart
+impl core::marker::Move for achart_desktop::CatalogRestart
+impl core::marker::Send for achart_desktop::CatalogRestart
+impl core::marker::Sync for achart_desktop::CatalogRestart
+impl core::marker::Unpin for achart_desktop::CatalogRestart
+impl core::marker::UnsafeUnpin for achart_desktop::CatalogRestart
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::CatalogRestart
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::CatalogRestart
 pub enum achart_desktop::Choice
 pub achart_desktop::Choice::Allow
 pub achart_desktop::Choice::PaperOnly
@@ -2229,6 +2252,7 @@ pub fn achart_desktop::Host::close_catalog(&mut self, &str) -> bool
 pub fn achart_desktop::Host::close_catalogs(&mut self)
 pub fn achart_desktop::Host::open_catalog(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::DesktopError>
 pub fn achart_desktop::Host::open_catalogs(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
+pub fn achart_desktop::Host::restart_catalog(&mut self, &str) -> core::result::Result<bool, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::step_catalogs(&mut self, achart_core::column::Timestamp) -> alloc::vec::Vec<achart_desktop::CatalogFailed>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::command_state(&self, core::option::Option<&str>, &str) -> core::option::Option<bool>
@@ -2278,6 +2302,8 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::redo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
 pub fn achart_desktop::Host::undo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
+impl achart_desktop::Host
+pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::unbuilt_nodes(&self) -> &[achart_core::graph::saved::Unbuilt]
 pub fn achart_desktop::Host::unconnected(&self) -> &[achart_core::graph::saved::Unconnected]
@@ -2620,6 +2646,26 @@ impl core::marker::Unpin for achart_desktop::NewChart
 impl core::marker::UnsafeUnpin for achart_desktop::NewChart
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::NewChart
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::NewChart
+pub struct achart_desktop::NotRestarted
+pub achart_desktop::NotRestarted::error: achart_core::graph::error::RestartError
+pub achart_desktop::NotRestarted::node: achart_core::graph::NodeId
+impl core::clone::Clone for achart_desktop::NotRestarted
+pub fn achart_desktop::NotRestarted::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::NotRestarted
+impl core::cmp::PartialEq for achart_desktop::NotRestarted
+pub fn achart_desktop::NotRestarted::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::NotRestarted
+pub fn achart_desktop::NotRestarted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::NotRestarted
+impl core::marker::Forget for achart_desktop::NotRestarted
+impl core::marker::Freeze for achart_desktop::NotRestarted
+impl core::marker::Move for achart_desktop::NotRestarted
+impl core::marker::Send for achart_desktop::NotRestarted
+impl core::marker::Sync for achart_desktop::NotRestarted
+impl core::marker::Unpin for achart_desktop::NotRestarted
+impl core::marker::UnsafeUnpin for achart_desktop::NotRestarted
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::NotRestarted
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::NotRestarted
 pub struct achart_desktop::OpenEntry<'a>
 pub achart_desktop::OpenEntry::chart: achart_core::chart::ChartId
 pub achart_desktop::OpenEntry::entry: &'a achart_abi::catalog::Entry
@@ -3070,6 +3116,29 @@ impl core::marker::Unpin for achart_desktop::ReadSetup
 impl core::marker::UnsafeUnpin for achart_desktop::ReadSetup
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReadSetup
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReadSetup
+pub struct achart_desktop::Regranted
+pub achart_desktop::Regranted::catalog: achart_desktop::CatalogRestart
+pub achart_desktop::Regranted::removed: alloc::vec::Vec<achart_desktop::NotRestarted>
+pub achart_desktop::Regranted::restarted: alloc::vec::Vec<achart_core::graph::NodeId>
+impl core::clone::Clone for achart_desktop::Regranted
+pub fn achart_desktop::Regranted::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::Regranted
+impl core::cmp::PartialEq for achart_desktop::Regranted
+pub fn achart_desktop::Regranted::eq(&self, &Self) -> bool
+impl core::default::Default for achart_desktop::Regranted
+pub fn achart_desktop::Regranted::default() -> Self
+impl core::fmt::Debug for achart_desktop::Regranted
+pub fn achart_desktop::Regranted::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::Regranted
+impl core::marker::Forget for achart_desktop::Regranted
+impl core::marker::Freeze for achart_desktop::Regranted
+impl core::marker::Move for achart_desktop::Regranted
+impl core::marker::Send for achart_desktop::Regranted
+impl core::marker::Sync for achart_desktop::Regranted
+impl core::marker::Unpin for achart_desktop::Regranted
+impl core::marker::UnsafeUnpin for achart_desktop::Regranted
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Regranted
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Regranted
 pub struct achart_desktop::ReservedChords
 pub achart_desktop::ReservedChords::panic: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::save: core::option::Option<achart_abi::commands::chord::Chord>

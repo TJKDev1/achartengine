@@ -18,7 +18,14 @@ use crate::net::Network;
 use crate::storage::FileStorage;
 
 /// A source's catalog on wasmtime.
-pub(super) type Catalog = PluginCatalog<WasmtimePlugin<HostServices>>;
+type Catalog = PluginCatalog<WasmtimePlugin<HostServices>>;
+
+/// An open catalog and the settings it opened with, which
+/// [`restart_catalog`](Host::restart_catalog) opens it with again.
+pub(super) struct OpenCatalog {
+    pub(super) catalog: Catalog,
+    settings: Vec<u8>,
+}
 
 /// A catalog that failed while the host stepped it, which the host closed. Its pending
 /// requests failed with the error, and the app opens it again the next time its picker opens.
@@ -75,6 +82,105 @@ impl Host {
             }));
         }
         let settings = self.catalog_settings(plugin, your_defaults)?;
+        let catalog = self.start_catalog(plugin, &settings)?;
+        self.catalogs
+            .insert(plugin.to_owned(), OpenCatalog { catalog, settings });
+        Ok(())
+    }
+
+    /// Closes the catalog of `plugin`, failing the requests it hasn't answered and closing its
+    /// connections and event streams. Returns whether it was open.
+    pub fn close_catalog(&mut self, plugin: &str) -> bool {
+        self.catalogs.remove(plugin).is_some()
+    }
+
+    /// Closes the open catalog of `plugin` and opens it again with the settings it opened with
+    /// and the plugin's grants now, as [`set_approval`](Self::set_approval) does when they
+    /// change. The requests the catalog held fail, those it was fetching an answer for once
+    /// the fetch finishes, and the app asks the new one for the query's first page again,
+    /// since a cursor of the old one may not hold for it. Returns whether it was open.
+    ///
+    /// # Errors
+    ///
+    /// What [`open_catalog`](Self::open_catalog) reports when the catalog doesn't start again.
+    /// It is then closed.
+    pub fn restart_catalog(&mut self, plugin: &str) -> Result<bool, DesktopError> {
+        let Some(OpenCatalog { catalog, settings }) = self.catalogs.remove(plugin) else {
+            return Ok(false);
+        };
+        // The old instance goes first, so the requests it held fail before the new one serves.
+        drop(catalog);
+        let catalog = self.start_catalog(plugin, &settings)?;
+        self.catalogs
+            .insert(plugin.to_owned(), OpenCatalog { catalog, settings });
+        Ok(true)
+    }
+
+    /// Closes every catalog, as the app does when its picker closes.
+    pub fn close_catalogs(&mut self) {
+        self.catalogs.clear();
+    }
+
+    /// The plugins whose catalogs are open, in id order.
+    pub fn open_catalogs(&self) -> impl Iterator<Item = &str> {
+        self.catalogs.keys().map(String::as_str)
+    }
+
+    /// The permissions whose absence made the host refuse a call of `plugin`'s catalog since the
+    /// app's latest request reached it, each once. Empty if the catalog isn't open.
+    ///
+    /// The app offers to review the plugin's grants only when a `Denied` answer comes with a
+    /// permission here, and names it (ADR 0067). [`PluginCatalog::refused_permissions`] says
+    /// what counts. A catalog that [`set_approval`](Self::set_approval) or
+    /// [`restart_catalog`](Self::restart_catalog) starts again starts with none, as does one
+    /// the app opens again.
+    #[must_use]
+    pub fn catalog_refused_permissions(&self, plugin: &str) -> Vec<Permission> {
+        self.catalogs
+            .get(plugin)
+            .map(|open| open.catalog.refused_permissions())
+            .unwrap_or_default()
+    }
+
+    /// Passes on what the network received, delivers the bus, runs each open catalog that a
+    /// request or a host call's result waits for at `now`, the step time, and delivers again,
+    /// so the answers they sent reach their replies. The app calls it while its picker is open,
+    /// as often as it steps the graph or more. A response to a catalog wakes the event loop as
+    /// a node's does, and the step it runs passes the response on, so the app also calls this
+    /// from [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered) to answer at once.
+    /// A catalog that fails is closed, and returned.
+    ///
+    /// `now` must not go back, as for [`step`](Self::step).
+    #[must_use = "a catalog that failed is closed, which the picker shows"]
+    pub fn step_catalogs(&mut self, now: Timestamp) -> Vec<CatalogFailed> {
+        self.network.borrow_mut().deliver();
+        self.deliver();
+        let mut failed = Vec::new();
+        self.catalogs.retain(|plugin, open| {
+            if !open.catalog.has_work() {
+                return true;
+            }
+            match open.catalog.update(now) {
+                Ok(()) => true,
+                Err(error) => {
+                    failed.push(CatalogFailed {
+                        plugin: plugin.clone(),
+                        error,
+                    });
+                    false
+                }
+            }
+        });
+        self.deliver();
+        failed
+    }
+
+    /// Starts the catalog of the loaded plugin `plugin` with `settings` and its grants now.
+    fn start_catalog(&mut self, plugin: &str, settings: &[u8]) -> Result<Catalog, DesktopError> {
+        let loaded = self
+            .plugins
+            .get(plugin)
+            .ok_or_else(|| DesktopError::UnknownPlugin(plugin.to_owned()))?;
         let id = &loaded.manifest.id;
         let storage: Rc<RefCell<dyn StorageBackend>> =
             Rc::<RefCell<FileStorage>>::clone(&self.catalog_storage);
@@ -96,73 +202,13 @@ impl Host {
         };
         let instance = self.runtime.instantiate(&loaded.module, limits, services)?;
         let seed = self.catalog_seeds.next_u64();
-        let catalog = PluginCatalog::open(instance, &settings, FUEL_PER_REQUEST, seed, link)?;
-        self.catalogs.insert(plugin.to_owned(), catalog);
-        Ok(())
-    }
-
-    /// Closes the catalog of `plugin`, failing the requests it hasn't answered and closing its
-    /// connections and event streams. Returns whether it was open.
-    pub fn close_catalog(&mut self, plugin: &str) -> bool {
-        self.catalogs.remove(plugin).is_some()
-    }
-
-    /// Closes every catalog, as the app does when its picker closes.
-    pub fn close_catalogs(&mut self) {
-        self.catalogs.clear();
-    }
-
-    /// The plugins whose catalogs are open, in id order.
-    pub fn open_catalogs(&self) -> impl Iterator<Item = &str> {
-        self.catalogs.keys().map(String::as_str)
-    }
-
-    /// The permissions whose absence made the host refuse a call of `plugin`'s catalog since the
-    /// app's latest request reached it, each once. Empty if the catalog isn't open.
-    ///
-    /// The app offers to review the plugin's grants only when a `Denied` answer comes with a
-    /// permission here, and names it (ADR 0067). [`PluginCatalog::refused_permissions`] says
-    /// what counts. Reloading the plugin with new grants closes its catalog, so the catalog the
-    /// app opens next has none.
-    #[must_use]
-    pub fn catalog_refused_permissions(&self, plugin: &str) -> Vec<Permission> {
-        self.catalogs
-            .get(plugin)
-            .map(PluginCatalog::refused_permissions)
-            .unwrap_or_default()
-    }
-
-    /// Passes on what the network received, delivers the bus, runs each open catalog that a
-    /// request or a host call's result waits for at `now`, the step time, and delivers again,
-    /// so the answers they sent reach their replies. The app calls it while its picker is open,
-    /// as often as it steps the graph or more. A response to a catalog wakes the event loop as
-    /// a node's does, and the step it runs passes the response on, so the app also calls this
-    /// from [`MultiWindowApp::delivered`](crate::MultiWindowApp::delivered) to answer at once.
-    /// A catalog that fails is closed, and returned.
-    ///
-    /// `now` must not go back, as for [`step`](Self::step).
-    #[must_use = "a catalog that failed is closed, which the picker shows"]
-    pub fn step_catalogs(&mut self, now: Timestamp) -> Vec<CatalogFailed> {
-        self.network.borrow_mut().deliver();
-        self.deliver();
-        let mut failed = Vec::new();
-        self.catalogs.retain(|plugin, catalog| {
-            if !catalog.has_work() {
-                return true;
-            }
-            match catalog.update(now) {
-                Ok(()) => true,
-                Err(error) => {
-                    failed.push(CatalogFailed {
-                        plugin: plugin.clone(),
-                        error,
-                    });
-                    false
-                }
-            }
-        });
-        self.deliver();
-        failed
+        Ok(PluginCatalog::open(
+            instance,
+            settings,
+            FUEL_PER_REQUEST,
+            seed,
+            link,
+        )?)
     }
 }
 

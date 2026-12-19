@@ -13,6 +13,7 @@
 //!   per line. A request whose query is `stream` opens an event stream to `url`
 //!   instead, which the catalog keeps open, and gets an empty page.
 //! - `filter`: a node with an input, which isn't a source, so the host opens no catalog for it.
+//! - `stored`: a filter like `filter` whose node fails to start if the host refuses its store.
 //!
 //! In `symbols` and `online`, a request whose query is `deny` gets `Denied` at once, without a
 //! host call, like a plugin that claims a refusal the host never made.
@@ -53,6 +54,10 @@ const SETTINGS: SettingsSchema = SettingsSchema::new(&[Group::inputs(
                 Choice {
                     value: "filter",
                     label: "Filter",
+                },
+                Choice {
+                    value: "stored",
+                    label: "Stored",
                 },
             ],
         )
@@ -116,9 +121,13 @@ fn mode(settings: &Settings) -> Result<&str, String> {
 
 fn node(settings: &Settings) -> Result<Bars, String> {
     // Dropping the token forgets the call: what matters is whether the host took it.
-    let _stored = storage::set("node", b"built");
+    let stored = storage::set("node", b"built");
+    let mode = mode(settings)?;
+    if mode == "stored" {
+        let _forgotten = stored.map_err(|refused| refused.message)?;
+    }
     Ok(Bars {
-        filter: mode(settings)? == "filter",
+        filter: mode == "filter" || mode == "stored",
     })
 }
 
