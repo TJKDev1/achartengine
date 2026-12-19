@@ -14,8 +14,8 @@ use super::super::layout::tests::{
 };
 use super::super::mark::TrustMark;
 use super::{
-    BundledRow, CLOSE, KEEP, ManagerRequest, ManagerResponse, ManagerStage, PluginManager,
-    REMOVE_ANYWAY, RowState, row_ids,
+    BundledRow, BundledState, CLOSE, ConfirmLevel, KEEP, ManagerRequest, ManagerResponse,
+    ManagerStage, PluginManager, REMOVE_ANYWAY, RowState, row_ids,
 };
 use crate::LogicalSize;
 use crate::grants_file::Approval;
@@ -239,12 +239,18 @@ fn a_manager_with_no_plugins_says_so() {
     );
 }
 
-fn bundled(id: &str, granted: &[Permission], required: bool) -> BundledRow {
+pub(super) fn bundled(id: &str, granted: &[Permission], required: bool) -> BundledRow {
     BundledRow {
         id: id.into(),
+        name: id.trim_start_matches("app.").into(),
+        kind: "Series".into(),
         version: "0.1.0".into(),
         granted: granted.iter().map(describe).collect(),
         required,
+        state: BundledState::Loaded,
+        usage: String::new(),
+        effects: Vec::new(),
+        confirm: ConfirmLevel::None,
     }
 }
 
@@ -261,15 +267,19 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
         [
             "Plugins",
             "Built in",
-            "app.candles 0.1.0, required",
-            "May do nothing beyond computing on its inputs.",
-            "app.feed 0.1.0",
-            "Keep its own data on this computer",
+            "candles",
+            "Series",
+            "Required",
+            "Remove",
+            "feed",
+            "Series",
+            "Remove",
             "Installed",
             "test.plain 1.0.0",
             "May do nothing beyond computing on its inputs.",
             "Review permissions",
             "Remove",
+            "Restore defaults",
             "Close",
         ],
         "the screen"
@@ -291,10 +301,13 @@ fn installed_group_says_none_when_only_bundled() {
         [
             "Plugins",
             "Built in",
-            "app.candles 0.1.0, required",
-            "May do nothing beyond computing on its inputs.",
+            "candles",
+            "Series",
+            "Required",
+            "Remove",
             "Installed",
             "No plugins are installed.",
+            "Restore defaults",
             "Close",
         ],
         "the screen"

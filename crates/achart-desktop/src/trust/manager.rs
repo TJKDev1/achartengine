@@ -1,13 +1,18 @@
-//! The plugin manager: the bundled and installed plugins, what each may do, and removing the
-//! installed ones (ADR 0059).
+//! The plugin manager: the bundled and installed plugins, what each may do, removing the
+//! installed ones, and removing and restoring the bundled ones (ADR 0059).
 
 use achart_draw::Point;
-use achart_draw::input::{Button, Input, Key, KeyState, NamedKey, PointerAction};
+use achart_draw::input::{
+    Button, Input, Key, KeyEvent, KeyState, NamedKey, PointerAction, TextEvent,
+};
 use achart_draw::text::Measure;
-use achart_draw::theme::Theme;
+use achart_draw::theme::{Lengths, Theme};
 use achart_host::Dependent;
 use achart_host::manifest::{Orders, Permission};
+use achart_ui::{Response, Ui, Widget};
 use achart_view::ControlId;
+
+use bundled::{CANCEL, CONFIRM, Confirming, FieldMessage, RESTORE_DEFAULTS, UNDO};
 
 use super::describe::{PermissionText, describe};
 use super::layout::{ButtonKind, Panel, Screen, Tone, scroll_by};
@@ -20,7 +25,11 @@ use crate::install::Listed;
 ///
 /// An app that bundles plugins lists them too, with [`with_bundled`](Self::with_bundled). They
 /// are drawn under "Built in", above the installed ones under "Installed". The app gives them
-/// their grants, so their rows have no buttons.
+/// their grants, so their rows have no review button. Each has Remove, or Restore once removed,
+/// and the footer has Restore defaults (#693). Remove first asks as the row's [`ConfirmLevel`]
+/// says, then gives the app [`ManagerRequest::RemoveBundled`] and shows "Removed X" with Undo.
+/// After the app acts on a request it hands the manager the new rows with
+/// [`set_bundled`](Self::set_bundled).
 ///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
@@ -41,6 +50,11 @@ pub struct PluginManager {
     scroll: f32,
     /// The user's trust mark, shown on both the list and removal confirmation headings.
     trust_mark: Option<TrustMark>,
+    /// The bundled row whose removal the user is confirming, if any.
+    confirming: Option<Confirming>,
+    /// The id of the bundled plugin the user removed last, whose row shows Undo while it stays
+    /// removed.
+    toast: Option<String>,
 }
 
 /// A plugin the app bundles, as the manager lists it.
@@ -48,12 +62,47 @@ pub struct PluginManager {
 pub struct BundledRow {
     /// The plugin's id.
     pub id: String,
+    /// Its name as the row shows it, such as "Candles".
+    pub name: String,
+    /// What kind of plugin it is in a word, such as "Series" or "Data".
+    pub kind: String,
     /// Its version.
     pub version: String,
-    /// What the app grants it, each permission in words from [`describe`](crate::describe).
+    /// What the app grants it, each permission in words from [`describe`](crate::describe). The
+    /// row doesn't show it; the app's own screens may.
     pub granted: Vec<PermissionText>,
-    /// Whether the app can't run without it.
+    /// Whether the app marks it required, which the row says.
     pub required: bool,
+    /// Whether it is loaded or the user removed it.
+    pub state: BundledState,
+    /// How much the workspace uses it, in a few words such as "4 charts", or empty.
+    pub usage: String,
+    /// What removing it does, one or two short lines such as "Bars leave all 4 charts". A
+    /// one-line confirmation shows the first.
+    pub effects: Vec<String>,
+    /// How the manager confirms its removal.
+    pub confirm: ConfirmLevel,
+}
+
+/// Whether a bundled plugin is loaded or removed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundledState {
+    /// It runs; its row offers Remove.
+    Loaded,
+    /// The user removed it; its row offers Restore.
+    Removed,
+}
+
+/// How the plugin manager confirms removing a bundled plugin, as the app decides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmLevel {
+    /// Remove at once, with Undo after.
+    None,
+    /// Turn the row into a one-line confirmation: the first effect line, Cancel and Remove.
+    Ask,
+    /// Show every effect line and a field, and take Remove only once the user typed the
+    /// plugin's name exactly.
+    TypeName,
 }
 
 /// An installed plugin as the manager lists it.
@@ -102,6 +151,9 @@ pub enum ManagerStage {
     },
 }
 
+/// The theme, size and measurer of the window the manager is drawn in.
+type Window<'a> = (&'a Theme, LogicalSize<u32>, &'a dyn Measure);
+
 /// What the user asked the manager for, which the app carries out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ManagerRequest {
@@ -112,6 +164,13 @@ pub enum ManagerRequest {
     /// Remove this plugin although others need it, with
     /// [`PluginFolder::remove_anyway`](crate::PluginFolder::remove_anyway).
     RemoveAnyway(String),
+    /// Remove this bundled plugin, which the user confirmed as its row asked, keeping their work
+    /// with it ([`Host::unload_plugin_keeping`](crate::Host::unload_plugin_keeping)).
+    RemoveBundled(String),
+    /// Load this removed bundled plugin again, from its Restore or Undo.
+    RestoreBundled(String),
+    /// Load every removed bundled plugin again.
+    RestoreDefaults,
     /// Close the manager.
     Close,
 }
@@ -142,6 +201,8 @@ impl PluginManager {
             stage: ManagerStage::List,
             scroll: 0.0,
             trust_mark: None,
+            confirming: None,
+            toast: None,
         }
     }
 
@@ -150,6 +211,35 @@ impl PluginManager {
     pub fn with_bundled(mut self, bundled: Vec<BundledRow>) -> Self {
         self.bundled = bundled;
         self
+    }
+
+    /// Replaces the bundled rows with `bundled`, after the app acted on a request, keeping where
+    /// the user is: a confirmation stays open while its plugin is still loaded, and the toast
+    /// stays while its plugin is still removed.
+    pub fn set_bundled(&mut self, bundled: Vec<BundledRow>) {
+        let state_of = |id: &str| bundled.iter().find(|row| row.id == id).map(|row| row.state);
+        if let Some(confirming) = &self.confirming
+            && state_of(&confirming.id) != Some(BundledState::Loaded)
+        {
+            self.confirming = None;
+        }
+        if let Some(id) = &self.toast
+            && state_of(id) != Some(BundledState::Removed)
+        {
+            self.toast = None;
+        }
+        self.bundled = bundled;
+    }
+
+    /// Replaces the installed rows with those of `listed`, such as after an install or a
+    /// removal.
+    pub fn set_installed(&mut self, listed: &[Listed]) {
+        self.rows = listed.iter().map(row).collect();
+        if let ManagerStage::ConfirmRemove { id, .. } = &self.stage
+            && !self.rows.iter().any(|row| row.id == *id)
+        {
+            self.cancel();
+        }
     }
 
     /// Sets the user's [`TrustMark`] on this manager, such as from
@@ -192,6 +282,7 @@ impl PluginManager {
     /// Asks the user whether to remove `id` although `dependents` need it, after
     /// [`PluginFolder::remove`](crate::PluginFolder::remove) refused with them.
     pub fn confirm_removal(&mut self, id: &str, dependents: &[Dependent]) {
+        self.confirming = None;
         self.stage = ManagerStage::ConfirmRemove {
             id: id.to_owned(),
             left_without: dependents
@@ -240,19 +331,121 @@ impl PluginManager {
                     request: None,
                 }
             }
-            Input::Key(event) => {
-                let escape =
-                    event.key == Key::Named(NamedKey::Escape) && event.state == KeyState::Pressed;
-                let confirming = matches!(self.stage, ManagerStage::ConfirmRemove { .. });
-                if escape && confirming {
-                    self.cancel();
-                }
-                ManagerResponse {
-                    redraw: escape && confirming,
-                    request: None,
-                }
-            }
+            Input::Key(event) => self.key(event, input, (theme, size, measure)),
             Input::Touch(_) => ManagerResponse::default(),
+        }
+    }
+
+    /// What key `event`, the whole of `input`, does: Escape goes back from a confirmation, Enter
+    /// confirms a one-line one, and a typed confirmation's field takes the rest.
+    fn key(&mut self, event: &KeyEvent, input: &Input, window: Window<'_>) -> ManagerResponse {
+        let pressed = |named| event.key == Key::Named(named) && event.state == KeyState::Pressed;
+        let redrawn = ManagerResponse {
+            redraw: true,
+            request: None,
+        };
+        if let ManagerStage::ConfirmRemove { .. } = self.stage {
+            if pressed(NamedKey::Escape) {
+                self.cancel();
+                return redrawn;
+            }
+            return ManagerResponse::default();
+        }
+        let Some((id, level)) = self.confirming_row() else {
+            return ManagerResponse::default();
+        };
+        if pressed(NamedKey::Escape) {
+            self.confirming = None;
+            return redrawn;
+        }
+        match level {
+            ConfirmLevel::TypeName => self.field_input(window, |ui, tree, lengths| {
+                ui.input(tree, input, lengths, window.2)
+            }),
+            ConfirmLevel::Ask if pressed(NamedKey::Enter) => {
+                self.confirming = None;
+                self.remove_bundled(id)
+            }
+            ConfirmLevel::Ask | ConfirmLevel::None => ManagerResponse::default(),
+        }
+    }
+
+    /// The id and confirm level of the bundled row being confirmed, while the list shows.
+    fn confirming_row(&self) -> Option<(String, ConfirmLevel)> {
+        let confirming = self.confirming.as_ref()?;
+        let row = self.bundled.iter().find(|row| row.id == confirming.id)?;
+        Some((row.id.clone(), row.confirm))
+    }
+
+    /// Applies text the input method composed or committed (ADR 0009) to the field of a typed
+    /// confirmation, if one is open: the app passes the window's text events here while the
+    /// manager is open.
+    pub fn text(
+        &mut self,
+        event: &TextEvent,
+        theme: &Theme,
+        size: LogicalSize<u32>,
+        measure: &dyn Measure,
+    ) -> ManagerResponse {
+        self.field_input((theme, size, measure), |ui, tree, lengths| {
+            ui.text(tree, event, lengths, measure)
+        })
+    }
+
+    /// Feeds the open typed confirmation's field one event through `dispatch`, and acts on what
+    /// it sent: an edit, Enter, which removes once the name matches, or Cancel.
+    fn field_input(
+        &mut self,
+        window: Window<'_>,
+        dispatch: impl FnOnce(
+            &mut Ui,
+            &Widget<'static, FieldMessage>,
+            &Lengths,
+        ) -> Response<FieldMessage>,
+    ) -> ManagerResponse {
+        if self.stage != ManagerStage::List {
+            return ManagerResponse::default();
+        }
+        let Some(confirming) = self.confirming.as_mut() else {
+            return ManagerResponse::default();
+        };
+        let Some(row) = self.bundled.iter().find(|row| row.id == confirming.id) else {
+            return ManagerResponse::default();
+        };
+        if row.confirm != ConfirmLevel::TypeName {
+            return ManagerResponse::default();
+        }
+        let response = bundled::field_input(confirming, row, window, dispatch);
+        let mut redraw = response.redraw;
+        for message in response.messages {
+            redraw = true;
+            match message {
+                FieldMessage::Edit(text) => confirming.typed = text,
+                FieldMessage::Cancel => {
+                    self.confirming = None;
+                    break;
+                }
+                FieldMessage::Submit if bundled::names(row, &confirming.typed) => {
+                    let id = row.id.clone();
+                    self.confirming = None;
+                    return self.remove_bundled(id);
+                }
+                FieldMessage::Submit => {}
+            }
+        }
+        ManagerResponse {
+            redraw,
+            request: None,
+        }
+    }
+
+    /// Asks the app to remove bundled plugin `id`, and keeps its toast for when the app has
+    /// removed it.
+    fn remove_bundled(&mut self, id: String) -> ManagerResponse {
+        self.toast = Some(id.clone());
+        ManagerResponse {
+            redraw: true,
+            request: Some(ManagerRequest::RemoveBundled(id)),
         }
     }
 
@@ -275,11 +468,12 @@ impl PluginManager {
         let mut panel = Panel::new(theme, measure, size, self.scroll, self.trust_mark.as_ref());
         panel.heading("Plugins");
         if !self.bundled.is_empty() {
-            panel.heading("Built in");
-            for bundled in &self.bundled {
-                panel.gap();
-                draw_bundled(&mut panel, bundled);
-            }
+            bundled::draw_rows(
+                &mut panel,
+                &self.bundled,
+                self.confirming.as_ref(),
+                self.toast.as_deref(),
+            );
             panel.gap();
             panel.heading("Installed");
         }
@@ -300,7 +494,14 @@ impl PluginManager {
                 RowState::Unreadable(_) => panel.buttons(&[remove]),
             }
         }
-        panel.finish(&[(CLOSE, "Close", ButtonKind::Primary)])
+        if self.bundled.is_empty() {
+            panel.finish(&[(CLOSE, "Close", ButtonKind::Primary)])
+        } else {
+            panel.finish(&[
+                (RESTORE_DEFAULTS, "Restore defaults", ButtonKind::Secondary),
+                (CLOSE, "Close", ButtonKind::Primary),
+            ])
+        }
     }
 
     fn click(
@@ -328,6 +529,9 @@ impl PluginManager {
                 request: Some(ManagerRequest::Close),
             };
         }
+        if let Some(response) = self.click_bundled(control) {
+            return response;
+        }
         let ControlId(id) = control;
         let Some((index, remove)) = id
             .checked_sub(FIRST_ROW)
@@ -346,6 +550,49 @@ impl PluginManager {
         ManagerResponse {
             redraw: false,
             request: Some(request),
+        }
+    }
+
+    /// What a click on `control` does if it is one of the bundled rows' controls, or the footer's
+    /// Restore defaults.
+    fn click_bundled(&mut self, control: ControlId) -> Option<ManagerResponse> {
+        let asked = |request| {
+            Some(ManagerResponse {
+                redraw: true,
+                request: Some(request),
+            })
+        };
+        match control {
+            RESTORE_DEFAULTS => return asked(ManagerRequest::RestoreDefaults),
+            UNDO => {
+                let id = self.toast.take()?;
+                return asked(ManagerRequest::RestoreBundled(id));
+            }
+            CANCEL => {
+                self.confirming = None;
+                return Some(ManagerResponse {
+                    redraw: true,
+                    request: None,
+                });
+            }
+            CONFIRM => {
+                let id = self.confirming.take()?.id;
+                return Some(self.remove_bundled(id));
+            }
+            _ => {}
+        }
+        let row = self.bundled.get(bundled::row_of(control)?)?;
+        let id = row.id.clone();
+        match (row.state, row.confirm) {
+            (BundledState::Removed, _) => asked(ManagerRequest::RestoreBundled(id)),
+            (BundledState::Loaded, ConfirmLevel::None) => Some(self.remove_bundled(id)),
+            (BundledState::Loaded, ConfirmLevel::Ask | ConfirmLevel::TypeName) => {
+                self.confirming = Some(Confirming::new(&id));
+                Some(ManagerResponse {
+                    redraw: true,
+                    request: None,
+                })
+            }
         }
     }
 }
@@ -373,22 +620,6 @@ fn row(listed: &Listed) -> ManagerRow {
         id: listed.id.clone(),
         state,
     }
-}
-
-fn draw_bundled(panel: &mut Panel<'_>, bundled: &BundledRow) {
-    let BundledRow {
-        id,
-        version,
-        granted,
-        required,
-    } = bundled;
-    let label = if *required {
-        format!("{id} {version}, required")
-    } else {
-        format!("{id} {version}")
-    };
-    panel.text(&label, Tone::Normal);
-    draw_granted(panel, granted);
 }
 
 fn draw_row(panel: &mut Panel<'_>, row: &ManagerRow) {
@@ -460,6 +691,8 @@ fn row_ids(index: usize) -> (ControlId, ControlId) {
         .unwrap_or(u64::MAX - 1);
     (ControlId(first), ControlId(first.saturating_add(1)))
 }
+
+mod bundled;
 
 #[cfg(test)]
 mod tests;
