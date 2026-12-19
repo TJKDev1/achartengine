@@ -385,3 +385,15 @@ fn the_heading_asks_to_install_and_the_cross_closes() {
         Some(ManagerRequest::Close)
     );
 }
+
+#[test]
+fn only_enter_confirms_a_one_line_confirmation() {
+    let mut manager = manager(candles(ConfirmLevel::Ask));
+    let _opened = click(&mut manager, row_control(0));
+    assert_eq!(
+        key(&mut manager, NamedKey::Tab).request,
+        None,
+        "Tab doesn't remove"
+    );
+    assert!(has(&manager, CONFIRM), "the confirmation stays open");
+}

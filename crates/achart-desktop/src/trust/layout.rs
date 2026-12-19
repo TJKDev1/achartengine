@@ -296,15 +296,10 @@ impl<'t> Panel<'t> {
     pub(crate) fn focused_row_area(&self) -> Area {
         let ring = self.lengths.length(LengthToken::FocusWidth);
         Area {
-            width: self.width + 2.0 * ring,
+            width: self.width + ring + ring,
             height: 0.0,
             focused: true,
         }
-    }
-
-    /// The theme's lengths the rows are laid out with.
-    pub(crate) fn lengths(&self) -> &Lengths {
-        &self.lengths
     }
 
     /// A small gap between groups of rows.

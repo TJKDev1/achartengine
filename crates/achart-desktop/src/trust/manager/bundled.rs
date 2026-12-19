@@ -203,7 +203,7 @@ pub(super) fn field_input(
     dispatch: impl FnOnce(&mut Ui, &Widget<'static, FieldMessage>, &Lengths) -> Response<FieldMessage>,
 ) -> Response<FieldMessage> {
     let panel = Panel::new(theme, measure, size, 0.0, None);
-    let lengths = panel.lengths().clone();
+    let lengths = Lengths::from_theme(theme);
     let messages = FieldMessages {
         edit: Box::new(FieldMessage::Edit),
         submit: FieldMessage::Submit,

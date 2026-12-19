@@ -373,3 +373,24 @@ fn a_toast_band_hugs_its_content_without_a_bar() {
         "from just before the column to just after the word"
     );
 }
+
+#[test]
+fn a_focused_row_is_laid_out_across_the_column_and_its_focus_ring() {
+    // A 3 px ring, since with the default 2 px one `ring + ring` equals `ring * ring`.
+    let mut layer = achart_draw::theme::Layer::new("test");
+    let focus = achart_draw::theme::Token::Length(LengthToken::FocusWidth);
+    layer.set(
+        focus,
+        achart_draw::theme::Value::parse_for(focus.kind(), "3").unwrap(),
+    );
+    let theme = Theme::default().with(layer);
+    let panel = panel(&theme);
+    let ring = panel.lengths.length(LengthToken::FocusWidth);
+    let area = panel.focused_row_area();
+    assert_eq!(
+        area.width.to_bits(),
+        (panel.width + 2.0 * ring).to_bits(),
+        "the column, with room for the ring on each side"
+    );
+    assert!(area.focused, "with the keyboard");
+}

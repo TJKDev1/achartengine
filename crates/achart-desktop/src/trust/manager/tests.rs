@@ -652,3 +652,24 @@ fn trust_mark_on_manager_keeps_unscrolled_buttons_clickable_and_handles_tiny_win
     );
     assert!(tiny.controls.is_empty(), "tiny window has no controls");
 }
+
+#[test]
+fn set_installed_replaces_the_installed_rows() {
+    let mut manager = PluginManager::new(&[listed(&encoded!(PLAIN), Some(Vec::new()), None)]);
+    manager.confirm_removal("test.plain", &[]);
+    manager.set_installed(&[listed(&encoded!(TRADER), None, None)]);
+    let ids: Vec<&str> = manager.rows().iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["test.trader"], "the new rows replace the old");
+    assert_eq!(
+        manager.stage(),
+        &ManagerStage::List,
+        "a question about a plugin no longer listed goes"
+    );
+
+    manager.confirm_removal("test.trader", &[]);
+    manager.set_installed(&[listed(&encoded!(TRADER), None, None)]);
+    assert!(
+        matches!(manager.stage(), ManagerStage::ConfirmRemove { .. }),
+        "a question about a plugin still listed stays"
+    );
+}
