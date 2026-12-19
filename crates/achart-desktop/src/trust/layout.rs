@@ -74,13 +74,17 @@ pub(crate) enum ButtonKind {
     Primary,
     /// Outlined.
     Secondary,
+    /// Its label alone, as in a line of text.
+    Quiet,
+    /// Its label underlined, as a link.
+    Link,
 }
 
 /// A button: its control, its label and how it looks.
 pub(crate) type ButtonSpec<'a> = (ControlId, &'a str, ButtonKind);
 
 /// A widget tree of the trust screens, whose controls send the id they stand for.
-type Tree = Widget<'static, ControlId>;
+pub(crate) type Tree = Widget<'static, ControlId>;
 
 /// A row laid out at the column's left edge: what draws it, its controls, and its size.
 #[derive(Debug)]
@@ -158,6 +162,12 @@ pub(crate) struct Panel<'t> {
     next: f32,
     /// Whether toggles and buttons take clicks. Disabled ones are drawn faint and can't be hit.
     enabled: bool,
+    /// Whether the row being laid out has the keyboard, for [`focused_row`](Self::focused_row).
+    focused: bool,
+    /// Groups of rows drawn on a fill with an accent bar, from [`band`](Self::band).
+    bands: Vec<decor::Band>,
+    /// What the footer shows at its left while the column doesn't scroll.
+    footer_label: Option<String>,
 }
 
 impl<'t> Panel<'t> {
@@ -190,6 +200,9 @@ impl<'t> Panel<'t> {
             rows: Vec::new(),
             next: 0.0,
             enabled: true,
+            focused: false,
+            bands: Vec::new(),
+            footer_label: None,
         }
     }
 
@@ -262,6 +275,33 @@ impl<'t> Panel<'t> {
         self.row_with(&tree, 0.0, &ids);
     }
 
+    /// Adds a row of `tree` at the column's left edge. `ids` are its controls in key order
+    /// (`key_of(1)`, `key_of(2)` and on).
+    pub(crate) fn custom_row(&mut self, tree: &Tree, ids: &[ControlId]) {
+        self.row_with(tree, 0.0, ids);
+    }
+
+    /// Adds a row of `tree` as [`custom_row`](Self::custom_row) does, laid out with `ui` and with
+    /// the keyboard, so a text field in it shows its caret and what `ui` keeps of it.
+    pub(crate) fn focused_row(&mut self, ui: Ui, tree: &Tree, ids: &[ControlId]) {
+        let own = std::mem::replace(&mut self.ui, ui);
+        self.focused = true;
+        self.row_with(tree, 0.0, ids);
+        self.focused = false;
+        self.ui = own;
+    }
+
+    /// The area [`focused_row`](Self::focused_row) lays a row out in. Routing input to the row's
+    /// widgets needs the same one.
+    pub(crate) fn focused_row_area(&self) -> Area {
+        let ring = self.lengths.length(LengthToken::FocusWidth);
+        Area {
+            width: self.width + ring + ring,
+            height: 0.0,
+            focused: true,
+        }
+    }
+
     /// A small gap between groups of rows.
     pub(crate) fn gap(&mut self) {
         self.next += self.theme.length(LengthToken::MediumSpace);
@@ -306,11 +346,13 @@ impl<'t> Panel<'t> {
         }
         let max_scroll = (self.next - column).max(0.0);
         let scroll = self.scroll.min(max_scroll);
+        let mut commands = vec![
+            fill(self.frame, ColorToken::Surface1),
+            outline(self.frame, ColorToken::Border),
+        ];
+        commands.extend(self.band_commands(body_top, bottom, scroll));
         let mut drawn = Drawn {
-            commands: vec![
-                fill(self.frame, ColorToken::Surface1),
-                outline(self.frame, ColorToken::Border),
-            ],
+            commands,
             controls: Vec::new(),
         };
         if let Some(header) = &self.header {
@@ -326,6 +368,12 @@ impl<'t> Panel<'t> {
         if scroll < max_scroll {
             let note = self.note();
             drawn.place(&note, Point::new(self.left, footer_top));
+        } else if let Some(label) = self.footer_label.clone() {
+            let label = self.lay(&Widget::styled(label, TextStyle::Muted), self.width, &[]);
+            // Centred on the buttons' row, so its words sit on the same line as theirs.
+            let buttons_top = footer_top + footer.height - footer.buttons.height;
+            let label_top = buttons_top + (footer.buttons.height - label.height) / 2.0;
+            drawn.place(&label, Point::new(self.left, label_top));
         }
         let buttons_top = footer_top + footer.height - footer.buttons.height;
         drawn.place(&footer.buttons, Point::new(self.left, buttons_top));
@@ -417,6 +465,13 @@ impl<'t> Panel<'t> {
     /// A heading with `mark`'s badge at its start, separated by `space.medium`, with the
     /// heading text wrapping inside the remaining column width.
     fn heading_with_mark(&mut self, mark: &TrustMark, text: &str) -> Laid {
+        let heading = Widget::styled(text.to_owned(), TextStyle::Heading);
+        self.tree_with_mark(mark, &heading, &[])
+    }
+
+    /// `tree`, whose controls are `ids`, with `mark`'s badge at its start, separated by
+    /// `space.medium`, and laid out in the remaining column width.
+    fn tree_with_mark(&mut self, mark: &TrustMark, tree: &Tree, ids: &[ControlId]) -> Laid {
         let mut badge = self.mark_badge(mark);
         let gap = self.theme.length(LengthToken::MediumSpace);
         let heading_x = badge.width + gap;
@@ -425,18 +480,26 @@ impl<'t> Panel<'t> {
             badge.laid.overflows = true;
             return badge.laid;
         }
-        let heading = self.lay(
-            &Widget::styled(text.to_owned(), TextStyle::Heading),
-            heading_width,
-            &[],
-        );
+        let heading = self.lay(tree, heading_width, ids);
         // `badge` fits whenever `heading_width > 0`, so only the heading can overflow.
         let overflows = heading.overflows || self.text_overflows(&heading.commands, heading_width);
         let mut commands = badge.laid.commands;
         commands.extend(translated(heading.commands, heading_x, badge.text_top));
+        let controls = heading
+            .controls
+            .into_iter()
+            .map(|(id, rect)| {
+                let rect = Rect {
+                    x: rect.x + heading_x,
+                    y: rect.y + badge.text_top,
+                    ..rect
+                };
+                (id, rect)
+            })
+            .collect();
         Laid {
             commands,
-            controls: Vec::new(),
+            controls,
             height: badge.laid.height.max(badge.text_top + heading.height),
             overflows,
         }
@@ -491,6 +554,12 @@ impl<'t> Panel<'t> {
     fn footer(&mut self, buttons: &[ButtonSpec<'_>]) -> Footer {
         let (tree, ids) = button_row(buttons, self.enabled);
         let mut laid = self.lay(&tree, self.width, &ids);
+        let links: Vec<ControlId> = buttons
+            .iter()
+            .filter(|(_, _, kind)| *kind == ButtonKind::Link)
+            .map(|(id, _, _)| *id)
+            .collect();
+        self.underline(&mut laid, &links);
         let width = laid
             .controls
             .iter()
@@ -544,7 +613,11 @@ impl<'t> Panel<'t> {
     /// Adds `tree`, whose controls are `ids` in the order of their keys, as the next row.
     fn row_with(&mut self, tree: &Tree, indent: f32, ids: &[ControlId]) {
         let laid = self.lay(tree, (self.width - indent).max(0.0), ids);
-        let laid = shifted(laid, indent);
+        self.push_row(shifted(laid, indent));
+    }
+
+    /// Adds `laid` as the next row.
+    fn push_row(&mut self, laid: Laid) {
         let top = self.next;
         self.next += laid.height;
         self.rows.push(Row { laid, top });
@@ -558,7 +631,7 @@ impl<'t> Panel<'t> {
         let area = Area {
             width: width + 2.0 * ring,
             height: 0.0,
-            focused: false,
+            focused: self.focused,
         };
         let frame = self.ui.view(tree, area, &self.lengths, self.measure);
         let root = frame
@@ -652,6 +725,7 @@ fn button_row(buttons: &[ButtonSpec<'_>], enabled: bool) -> (Tree, Vec<ControlId
             kind: match kind {
                 ButtonKind::Primary => achart_ui::ButtonKind::Primary,
                 ButtonKind::Secondary => achart_ui::ButtonKind::Secondary,
+                ButtonKind::Quiet | ButtonKind::Link => achart_ui::ButtonKind::Quiet,
             },
             on_press: enabled.then_some(id),
         }));
@@ -671,7 +745,7 @@ fn row(gap: Gap, children: Vec<Tree>) -> Tree {
 
 /// The key of a row's `n`th control. A row's tree is laid out on its own, so the keys only
 /// tell its own controls apart.
-fn key_of(n: u64) -> Key {
+pub(crate) fn key_of(n: u64) -> Key {
     Key::named("trust").child(n)
 }
 
@@ -813,6 +887,8 @@ fn control(id: ControlId, rect: Rect) -> HitShape {
         shape: Shape::Rect(rect),
     }
 }
+
+mod decor;
 
 #[cfg(test)]
 pub(crate) mod tests;
