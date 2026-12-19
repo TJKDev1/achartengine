@@ -221,3 +221,27 @@ fn built_rows_read_as_list_rows_with_their_parts() {
     );
     assert_eq!(built.row(9), "", "a row past the end has no text");
 }
+
+#[test]
+fn a_rows_value_is_the_last_text_at_its_end() {
+    let workspaces = vec![crate::rows::Workspace {
+        folder: String::from("/desks/swing"),
+        name: String::from("Swing"),
+        current: true,
+        charts: 3,
+    }];
+    let sources = Sources {
+        workspaces: &workspaces,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let rows = crate::rows::build_rows(None, "swing", &ctx).rows;
+    let groups = build_groups(&rows);
+    let parts = groups
+        .first()
+        .map(|group| group.parts(0))
+        .unwrap_or_default();
+    assert_eq!(parts.end, [RowEnd::Text("Current".into())]);
+    assert!(parts.hint.is_empty(), "no path");
+}
