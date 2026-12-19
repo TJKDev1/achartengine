@@ -1858,3 +1858,177 @@ fn promotion_keeps_still_failing_mismatch_wire_in_unconnected() {
     );
     assert!(matches!(wires[0].error, ConnectError::Mismatch { .. }));
 }
+
+fn removed_error() -> NodeError {
+    NodeError {
+        message: String::from("plugin removed"),
+    }
+}
+
+/// `build_chain` with `first` and `second` unbuilt, with what they were unbuilt into.
+struct UnbuiltChain {
+    chain: Chain,
+    unbuilt: Vec<Unbuilt>,
+    unconnected: Vec<Unconnected>,
+}
+
+fn unbuild_chain() -> UnbuiltChain {
+    let mut chain = build_chain();
+    let mut unbuilt = Vec::new();
+    let mut unconnected = Vec::new();
+    for node in [chain.first, chain.second] {
+        assert!(
+            chain
+                .graph
+                .unbuild(node, removed_error(), &mut unbuilt, &mut unconnected),
+            "{node:?} unbuilds"
+        );
+    }
+    UnbuiltChain {
+        chain,
+        unbuilt,
+        unconnected,
+    }
+}
+
+#[test]
+fn unbuild_keeps_nodes_out_of_history_and_in_the_save() {
+    let history_before = build_chain().graph.save().history;
+    let UnbuiltChain {
+        chain:
+            Chain {
+                mut graph,
+                chart,
+                first,
+                saved_before,
+                ..
+            },
+        mut unbuilt,
+        mut unconnected,
+    } = unbuild_chain();
+    assert!(graph.description(first).is_none(), "first not live");
+    assert!(
+        graph.owned_by(Owner::Chart(chart)).is_empty(),
+        "no live owner"
+    );
+    assert!(graph.layer(b"node-1").is_none(), "layer moved out");
+    assert_eq!(unbuilt[0].owner, Some(Owner::Chart(chart)), "owner kept");
+    assert_eq!(unbuilt[0].error, removed_error(), "error kept");
+    assert_eq!(unconnected.len(), 3, "all three wires kept");
+    assert_eq!(graph.save().history, history_before, "history untouched");
+    assert!(
+        !graph.unbuild(first, removed_error(), &mut unbuilt, &mut unconnected),
+        "an unbuilt node doesn't unbuild again"
+    );
+    let mut saved = graph.save();
+    saved.keep_unbuilt(&unbuilt, &unconnected);
+    assert_eq!(saved.nodes, saved_before.nodes, "save keeps the nodes");
+    assert_eq!(saved.connections, saved_before.connections, "and wires");
+    assert_eq!(saved.owners, saved_before.owners, "and owners");
+    assert_eq!(saved.layers, saved_before.layers, "and layers");
+}
+
+#[test]
+fn rebuild_unbuilt_puts_nodes_back_once_their_kind_loads() {
+    let history_before = build_chain().graph.save().history;
+    let UnbuiltChain {
+        chain:
+            Chain {
+                mut graph,
+                chart,
+                walk,
+                first,
+                second,
+                layer,
+                ..
+            },
+        mut unbuilt,
+        mut unconnected,
+    } = unbuild_chain();
+    let mut still_missing = TestFactory::with(&["walk", "pass"]);
+    let rebuilt = graph.rebuild_unbuilt(
+        "plugin_a",
+        &mut still_missing,
+        &mut unbuilt,
+        &mut unconnected,
+    );
+    assert!(
+        rebuilt.is_empty(),
+        "nothing rebuilds while the plugin is missing"
+    );
+    assert_ne!(
+        unbuilt[0].error,
+        removed_error(),
+        "the entry takes the new error"
+    );
+
+    let mut loaded = TestFactory::with(&["walk", "plugin_a", "pass"]);
+    let rebuilt = graph.rebuild_unbuilt("plugin_a", &mut loaded, &mut unbuilt, &mut unconnected);
+    assert_eq!(rebuilt, vec![first, second], "both rebuilt in id order");
+    assert!(
+        unbuilt.is_empty() && unconnected.is_empty(),
+        "nothing left out"
+    );
+    assert_eq!(graph.description(first), Some(&desc("plugin_a", vec![1])));
+    assert_eq!(graph.owner(first), Some(Owner::Chart(chart)), "owner back");
+    assert_eq!(graph.layer(b"node-1"), Some(&layer), "layer back");
+    assert_eq!(
+        graph.connections(first),
+        vec![
+            Connection::forward(walk.output(0), first.input(0)),
+            Connection::forward(first.output(0), second.input(0)),
+        ],
+        "wires back"
+    );
+    assert_eq!(graph.save().history, history_before, "history untouched");
+}
+
+#[test]
+fn rebuild_unbuilt_only_touches_its_kind() {
+    let Chain {
+        mut graph,
+        walk,
+        first,
+        ..
+    } = build_chain();
+    let mut unbuilt = Vec::new();
+    let mut unconnected = Vec::new();
+    assert!(graph.unbuild(walk, removed_error(), &mut unbuilt, &mut unconnected));
+    assert!(graph.unbuild(first, removed_error(), &mut unbuilt, &mut unconnected));
+    let mut loaded = TestFactory::with(&["walk", "plugin_a", "pass"]);
+    let rebuilt = graph.rebuild_unbuilt("walk", &mut loaded, &mut unbuilt, &mut unconnected);
+    assert_eq!(rebuilt, vec![walk], "only the walk rebuilds");
+    assert_eq!(
+        unbuilt
+            .iter()
+            .map(|entry| entry.node.id)
+            .collect::<Vec<_>>(),
+        vec![first],
+        "first stays unbuilt"
+    );
+    assert!(
+        unconnected
+            .iter()
+            .any(|wire| wire.connection == Connection::forward(walk.output(0), first.input(0))),
+        "the wire into first waits for it"
+    );
+}
+
+#[test]
+fn undo_after_unbuild_edits_the_unbuilt_entry() {
+    let Chain {
+        mut graph, first, ..
+    } = build_chain();
+    let mut unbuilt = Vec::new();
+    let mut unconnected = Vec::new();
+    assert!(graph.unbuild(first, removed_error(), &mut unbuilt, &mut unconnected));
+    // The latest step set first's layer, so undoing it removes the layer from the entry.
+    let mut factory = TestFactory::with(&["walk", "pass"]);
+    let _walked = graph
+        .undo_keeping_unbuilt(&mut factory, &mut unbuilt, &mut unconnected)
+        .unwrap();
+    assert!(
+        unbuilt[0].layers.is_empty(),
+        "the undo took the layer off the unbuilt node"
+    );
+}

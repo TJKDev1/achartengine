@@ -104,6 +104,7 @@ impl Host {
         // frame now that the plugin is loaded.
         self.series.drop_kind(&id);
         self.note_chart_type(&id);
+        self.forget_removal_if_back(&id);
         Ok(id)
     }
 

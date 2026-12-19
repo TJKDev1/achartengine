@@ -2149,7 +2149,9 @@ impl achart_core::Graph
 pub fn achart_core::Graph::output_schema(&self, achart_core::OutputPort) -> core::option::Option<&achart_core::Schema>
 pub fn achart_core::Graph::take_dropped(&mut self) -> alloc::vec::Vec<achart_core::Connection>
 impl achart_core::Graph
+pub fn achart_core::Graph::rebuild_unbuilt(&mut self, &str, &mut dyn achart_core::NodeFactory, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> alloc::vec::Vec<achart_core::NodeId>
 pub fn achart_core::Graph::redo_keeping_unbuilt(&mut self, &mut dyn achart_core::NodeFactory, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
+pub fn achart_core::Graph::unbuild(&mut self, achart_core::NodeId, achart_core::NodeError, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> bool
 pub fn achart_core::Graph::undo_keeping_unbuilt(&mut self, &mut dyn achart_core::NodeFactory, &mut alloc::vec::Vec<achart_core::Unbuilt>, &mut alloc::vec::Vec<achart_core::Unconnected>) -> core::result::Result<achart_core::Walked, achart_core::UndoError>
 impl core::default::Default for achart_core::Graph
 pub fn achart_core::Graph::default() -> Self

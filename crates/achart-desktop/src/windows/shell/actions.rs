@@ -90,6 +90,14 @@ pub enum ShellEffect {
     },
     /// The shell asked to open the host's plugin manager (`PluginManager`).
     PluginManager,
+    /// The user pressed Restore on the empty state of a chart that lacks plugin `plugin`
+    /// ([`Host::missing_plugin`]), for the app to load it again (#693).
+    RestorePlugin {
+        /// The window the chart is in.
+        window: WindowKey,
+        /// The plugin's id.
+        plugin: String,
+    },
     /// The shell asked to open the host's install flow (`Install`), with no arguments.
     Install,
     /// The shell asked to open the host's command palette in `window` (`OpenPalette`, ADR 0075).
