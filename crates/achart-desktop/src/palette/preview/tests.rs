@@ -1,4 +1,5 @@
 use achart_abi::SettingsCodec as _;
+use achart_abi::bus::{SymbolChange, TopicMessage as _};
 use achart_abi::palette::{PanePlace, Scope};
 use achart_chart::ChartView;
 use achart_chart::testing;
@@ -8,12 +9,12 @@ use achart_draw::theme::{Mode, Theme};
 use achart_host::{Command as AbiCommand, Commands, Keybinding};
 use achart_palette::{History, NoIntents, PaletteAction, PaletteEffect, QueryContext};
 use achart_series::Line;
-use achart_view::{Chart, ChartLayout, PaneLayout};
+use achart_view::{Chart, ChartLayout, LinkGroup, PaneLayout};
 
 use super::{PaletteAdd, PaletteAddError, PaletteAdded};
 use crate::host::tests::{host, wasm};
 use crate::keymap::{KeyOverrides, Keymap, PrimaryModifier, chord_from_text};
-use crate::tests::empty_folder;
+use crate::tests::{deliver_all, empty_folder};
 use crate::trust::tests::Halves;
 use crate::{
     Host, LogicalSize, NewChart, PaletteContext, PaletteLayer, PaletteSources, Platform,
@@ -71,6 +72,29 @@ pub(in crate::palette) struct State {
     pub(in crate::palette) can_redo: bool,
 }
 
+/// What `host`'s graph and the window `key` hold.
+fn state_of(host: &Host, windows: &Windows, key: WindowKey) -> State {
+    let graph = host.graph();
+    State {
+        nodes: graph
+            .descriptions()
+            .map(|(id, description)| (id, description.kind.clone(), description.settings.clone()))
+            .collect(),
+        series: graph
+            .series_in_order()
+            .map(|(id, series)| (id, series.clone()))
+            .collect(),
+        layers: graph
+            .layers()
+            .map(|(key, layer)| (key.to_vec(), layer.clone()))
+            .collect(),
+        layout: windows.window(key).unwrap().layout().cloned(),
+        undo: graph.undo_label().map(str::to_owned),
+        can_undo: graph.can_undo(),
+        can_redo: graph.can_redo(),
+    }
+}
+
 impl App {
     pub(in crate::palette) fn new(test: &str) -> Self {
         let folder = empty_folder(test);
@@ -117,27 +141,7 @@ impl App {
     }
 
     pub(in crate::palette) fn state(&self) -> State {
-        let graph = self.host.graph();
-        State {
-            nodes: graph
-                .descriptions()
-                .map(|(id, description)| {
-                    (id, description.kind.clone(), description.settings.clone())
-                })
-                .collect(),
-            series: graph
-                .series_in_order()
-                .map(|(id, series)| (id, series.clone()))
-                .collect(),
-            layers: graph
-                .layers()
-                .map(|(key, layer)| (key.to_vec(), layer.clone()))
-                .collect(),
-            layout: self.windows.window(self.key).unwrap().layout().cloned(),
-            undo: graph.undo_label().map(str::to_owned),
-            can_undo: graph.can_undo(),
-            can_redo: graph.can_redo(),
-        }
+        state_of(&self.host, &self.windows, self.key)
     }
 
     /// The graph's SMA nodes and their period.
@@ -494,6 +498,45 @@ fn an_outside_edit_abandons_the_preview_first() {
     assert!(matches!(app.undo(), Walked::Step { .. }));
     assert!(app.smas().is_empty(), "undo takes the add back alone");
     assert_eq!(app.host.graph().chart(app.chart).unwrap().symbol, "ETHUSD");
+}
+
+#[test]
+fn a_linked_symbol_abandons_the_preview_before_it_applies() {
+    let mut app = App::new("palette-add-linked-symbol");
+    let linked = app
+        .windows
+        .set_link_group(&mut app.host, app.key, app.chart, Some(LinkGroup(1)))
+        .unwrap();
+    assert!(linked);
+    let before = previewing_on_a_new_pane(&mut app);
+    let change = SymbolChange {
+        source: "example.watchlist".into(),
+        group: Some(1),
+        symbol: "ETHUSD".into(),
+    };
+    app.host
+        .bus()
+        .publish(SymbolChange::TOPIC, change.encode().unwrap())
+        .unwrap();
+    deliver_all(app.host.bus());
+
+    let (layer, key, mut abandoned) = (&mut app.layer, app.key, None);
+    let (_, changed) = app.windows.receive(&mut app.host, &mut |windows, host| {
+        let had = layer.before_outside_edit(windows, host).unwrap();
+        abandoned = Some((had, state_of(host, windows, key)));
+    });
+    assert_eq!(
+        abandoned,
+        Some((true, before)),
+        "the preview is gone before the symbol"
+    );
+    assert_eq!(changed.len(), 1);
+    assert_eq!(app.host.graph().chart(app.chart).unwrap().symbol, "ETHUSD");
+    assert!(!app.layer.is_previewing());
+
+    assert!(matches!(app.undo(), Walked::Step { .. }));
+    assert_eq!(app.host.graph().chart(app.chart).unwrap().symbol, "");
+    assert_eq!(app.panes(), 1, "undo takes the symbol back alone");
 }
 
 #[test]

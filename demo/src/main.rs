@@ -1084,8 +1084,9 @@ impl MultiWindowApp for Demo {
     }
 
     fn delivered(&mut self, host: &mut Host) -> Result<bool, DesktopError> {
-        // The demo's charts have no symbol, so no sources follow one.
-        let (changed, _symbols) = self.windows.receive(host);
+        // The demo's charts have no symbol, so no sources follow one. It has no palette, so no
+        // preview to abandon before a symbol applies.
+        let (changed, _symbols) = self.windows.receive(host, &mut |_, _| {});
         // A shell that failed while one window drew leaves every window to its placement.
         let followed = self.windows.follow_shell(host);
         Ok(changed || followed)

@@ -122,7 +122,7 @@ impl App {
     /// Delivers the bus and applies what it held to the windows.
     fn receive(&mut self) -> (bool, Vec<SymbolChanged>) {
         deliver_all(&self.bus);
-        self.windows.receive(&mut self.host)
+        self.windows.receive(&mut self.host, &mut |_, _| {})
     }
 
     /// The draw list for the window `key` of `size`, with the series of the charts it shows
@@ -915,7 +915,7 @@ fn linked_charts_in_other_windows_follow_through_the_bus() {
     let c = app.open(Some(2));
     app.input(a, &pointer(PointerAction::Moved, 70.0, 60.0), ONE);
     assert_eq!(
-        app.windows.receive(&mut app.host),
+        app.windows.receive(&mut app.host, &mut |_, _| {}),
         (false, Vec::new()),
         "nothing delivered yet"
     );
@@ -1197,6 +1197,61 @@ fn a_symbol_from_a_plugin_sets_the_group_and_garbage_is_skipped() {
         [String::new(), String::new()],
         "one undo step"
     );
+}
+
+#[test]
+fn before_edit_runs_once_before_the_first_symbol_that_changes_a_chart() {
+    let mut app = App::new("windows-before-edit", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(5));
+    let (in_a, in_b) = (app.first(a), app.first(b));
+    let publish = |app: &App, group: Option<u64>, symbol: &str| {
+        let change = SymbolChange {
+            source: "example.watchlist".into(),
+            group,
+            symbol: symbol.into(),
+        };
+        app.bus
+            .publish(SymbolChange::TOPIC, change.encode().unwrap())
+            .unwrap();
+    };
+    // Each call of the hook, with the symbols of a's and b's charts when it ran.
+    let receive = |app: &mut App| {
+        deliver_all(&app.bus);
+        let mut calls = Vec::new();
+        let received = app.windows.receive(&mut app.host, &mut |_, host| {
+            let symbol = |chart| host.graph().chart(chart).unwrap().symbol.clone();
+            calls.push([symbol(in_a), symbol(in_b)]);
+        });
+        (received, calls)
+    };
+
+    app.bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
+    publish(&app, None, "SOL");
+    publish(&app, Some(6), "SOL");
+    publish(&app, Some(4), "");
+    let crosshair = Crosshair {
+        source: "example.panel".into(),
+        group: Some(4),
+        at: None,
+    };
+    app.bus
+        .publish(Crosshair::TOPIC, crosshair.encode().unwrap())
+        .unwrap();
+    let (_, calls) = receive(&mut app);
+    assert!(calls.is_empty(), "no symbol changes a chart");
+
+    publish(&app, Some(4), "SOL");
+    publish(&app, Some(5), "ETH");
+    publish(&app, Some(4), "BTC");
+    let ((_, changed), calls) = receive(&mut app);
+    assert_eq!(
+        calls,
+        [[String::new(), String::new()]],
+        "once, before the first"
+    );
+    assert_eq!(changed.len(), 3);
+    assert_eq!([app.symbol(in_a), app.symbol(in_b)], ["BTC", "ETH"]);
 }
 
 #[test]
