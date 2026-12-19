@@ -4,8 +4,8 @@
 //! The values a chart reset removes are the chart's own layers, the own layers of each node and
 //! series the chart owns, all with every variant, and the rules for the chart's symbol, its
 //! timeframe or both in the scopes above it: the workspace's copy of your defaults, the
-//! workspace and the chart's window. The last reach every other chart with that symbol or
-//! timeframe too, which [`ChartReset::other_charts`] lists.
+//! workspace and the chart's window. Those rules also reach the other charts with that symbol
+//! or timeframe, which [`ChartReset::other_charts`] lists.
 //!
 //! Your defaults' rules for a symbol or a timeframe also live in the preferences file, and the
 //! reset takes them out of it in the same step, as [`Host::set_your_defaults`] edits it: an app
@@ -64,7 +64,6 @@ impl Host {
             .collect();
         layers.extend(self.unheld_own_layers(&resetting.owned));
         layers.sort_by_key(LayerTarget::key);
-        layers.dedup();
         let other_charts = self.also_reached(&layers, chart);
         Ok(ChartReset {
             layers,
@@ -158,7 +157,8 @@ impl Host {
             .filter_map(|&subject| {
                 let (kind, _) = self.subject_of(subject, &pending).ok()?;
                 let own = own_target(kind, subject);
-                self.seed(&own).map(|_| own)
+                let unheld = self.graph.layer(&own.key()).is_none();
+                (unheld && self.seed(&own).is_some()).then_some(own)
             })
             .collect()
     }

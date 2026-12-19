@@ -300,18 +300,20 @@ defaults could: a plugin that is loaded, and a value that fits its field. Until 
 file reaches version 2 (#329), it holds no variants, and an edit of your defaults is for every
 symbol and timeframe.
 
-**Resetting a chart** (#617) removes every value that applies to it as one step, labelled "Reset
-chart": the chart's layers, the own layers of each node and series it owns, all with every
-variant, and the variants for the chart's symbol, its timeframe or both of your defaults' copy,
-the workspace and the chart's window. A node's own layer that only its description gives is
-removed too, so the node takes what the rest of its stack gives. The variants also reach every
-other chart with that symbol or timeframe, so the host replaces each node and sets each series
-whose settings change, on any chart, in the same group, and `Host::chart_reset` lists the layers
-and those other charts before the edit, for the app's preview and its toast. Your defaults'
-variants live in the preferences file too, and the reset takes them out of it as an edit of your
-defaults does, with an app edit in the group, the file written last and the group abandoned if
-the write fails, so `undo_with_preferences` puts back the file, the layers and the nodes
-together. Version 1 of the file holds no variants, and your defaults for every symbol and
+**Resetting a chart** (#617) removes every value that applies to it: the chart's layers, the own
+layers of each node and series it owns, all with every variant, and the variants for the chart's
+symbol, its timeframe or both of your defaults' copy, the workspace and the chart's window. A
+node's own layer that only its description gives is removed too, so the node takes what the rest
+of its stack gives. The variants also reach every other chart with that symbol or timeframe.
+
+The reset is one undo group, labelled "Reset chart", that replaces each node and sets each series
+whose settings change, on this chart or another. `Host::chart_reset` lists the layers it removes
+and the other charts it reaches before the edit, for the app's preview and its toast.
+
+Your defaults' variants live in the preferences file too. The reset takes them out of it as an
+edit of your defaults does: an app edit in the group, the file written last and the group
+abandoned if the write fails, so `undo_with_preferences` puts back the file, the layers and the
+nodes together. Version 1 of the file holds no variants, and your defaults for every symbol and
 timeframe reach every chart, so until #329 a reset leaves the file as it is.
 
 A chart that closes takes its layers and the nodes and series it owns with it, and leaves the
