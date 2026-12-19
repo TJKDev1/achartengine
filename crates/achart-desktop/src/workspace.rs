@@ -146,7 +146,9 @@ impl Host {
     /// its undo history, so stepping it at the same times as the saved graph gives the same
     /// outputs. Its outputs start empty: its sources bring their data in again. Plugins keep
     /// their stores in the workspace's `plugins` folder from now on, and the workspace's saved
-    /// shell states replace [`Host::shell_states`].
+    /// shell states replace [`Host::shell_states`]. An active shell, running or failed, starts
+    /// again with its state from the workspace, or `None` if the workspace has none for it, so
+    /// the next save doesn't write the previous workspace's state over it (#309).
     ///
     /// The journal starts again with the load, so take the old graph's with
     /// [`take_journal`](Self::take_journal) first if the app keeps it. Edits the app makes to
@@ -206,6 +208,7 @@ impl Host {
             unconnected: unconnected.clone(),
         };
         self.set_shell_states(workspace.shells);
+        let _restarted = self.restart_shell_in_place();
         Ok(Opened {
             windows: workspace.windows,
             unbuilt,
@@ -220,6 +223,9 @@ impl Host {
 
     /// Saves the graph and `windows` as the workspace in `folder`, creating the folder if it's
     /// missing.
+    ///
+    /// First the running shell is asked for Save, as [`Host::save_shell_state`] does: if Save
+    /// fails, the shell's previous state is saved instead (#309).
     ///
     /// `workspace.json` gets the graph's nodes, connections, drawings, windows, charts, owners,
     /// series, settings layers and undo history, with the nodes and connections kept out of the
@@ -252,6 +258,7 @@ impl Host {
         folder: &Path,
         windows: &[SavedWindow],
     ) -> Result<(), WorkspaceError> {
+        let _saved = self.save_shell_state();
         let mut graph = self.graph().save();
         graph.keep_unbuilt(&self.left_out.unbuilt, &self.left_out.unconnected);
         let mut workspace = Workspace {
