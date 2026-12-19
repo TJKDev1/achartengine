@@ -2032,3 +2032,61 @@ fn undo_after_unbuild_edits_the_unbuilt_entry() {
         "the undo took the layer off the unbuilt node"
     );
 }
+
+#[test]
+fn a_failed_rebuild_updates_only_its_own_entry() {
+    let Chain {
+        mut graph,
+        walk,
+        first,
+        ..
+    } = build_chain();
+    let mut unbuilt = Vec::new();
+    let mut unconnected = Vec::new();
+    assert!(graph.unbuild(walk, removed_error(), &mut unbuilt, &mut unconnected));
+    assert!(graph.unbuild(first, removed_error(), &mut unbuilt, &mut unconnected));
+    let mut without_plugin_a = TestFactory::with(&["walk", "pass"]);
+    let rebuilt = graph.rebuild_unbuilt(
+        "plugin_a",
+        &mut without_plugin_a,
+        &mut unbuilt,
+        &mut unconnected,
+    );
+    assert!(rebuilt.is_empty());
+    let error_of = |node| {
+        unbuilt
+            .iter()
+            .find(|entry| entry.node.id == node)
+            .map(|entry| entry.error.clone())
+    };
+    assert_eq!(
+        error_of(walk),
+        Some(removed_error()),
+        "walk's entry is untouched"
+    );
+    assert_ne!(
+        error_of(first),
+        Some(removed_error()),
+        "first's takes the new error"
+    );
+}
+
+#[test]
+fn a_live_node_the_caller_already_lists_doesnt_unbuild() {
+    let Chain {
+        mut graph, first, ..
+    } = build_chain();
+    let mut unbuilt = vec![Unbuilt {
+        node: SavedNode {
+            id: first,
+            description: desc("plugin_a", vec![1]),
+        },
+        owner: None,
+        layers: BTreeMap::new(),
+        error: removed_error(),
+    }];
+    let mut unconnected = Vec::new();
+    assert!(!graph.unbuild(first, removed_error(), &mut unbuilt, &mut unconnected));
+    assert!(graph.description(first).is_some(), "first stays live");
+    assert_eq!(unbuilt.len(), 1, "no second entry");
+}

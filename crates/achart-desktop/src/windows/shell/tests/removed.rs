@@ -151,3 +151,21 @@ fn a_divider_drag_over_the_restore_button_stays_a_drag() {
         "the drag never presses Restore"
     );
 }
+
+#[test]
+fn the_pointer_leaving_over_the_button_is_no_press() {
+    let mut app = App::new("removed-left", false);
+    let (key, chart) = app.chart_window();
+    add_series(&mut app, GONE, chart);
+    let _drawn = app.draw(key);
+    let (button, _) = app.windows.empty_state_buttons(key)[0].clone();
+    let left = achart_chart::testing::pointer(
+        achart_draw::input::PointerAction::Left,
+        button.x + 1.0,
+        button.y + 1.0,
+    );
+    assert!(
+        app.windows.empty_state_input(key, &left).is_none(),
+        "leaving the window over the button goes on to the chart"
+    );
+}
