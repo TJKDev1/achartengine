@@ -48,7 +48,8 @@
 //! A widget tree is a value the panel builds at run time, so a build links the code of every
 //! widget whether the panel uses it or not. What only the host draws stays behind a feature,
 //! off by default, so it adds nothing to a plugin: `row-parts` gives a [`List`]'s rows the
-//! command palette's grid of an icon, a hint, keys and a chevron ([`Rows::parts`]).
+//! command palette's grid of an icon, a hint, keys and a chevron ([`Rows::parts`]), and adds
+//! [`Widget::KeyHint`], the keys in its footer.
 
 #![no_std]
 
@@ -81,4 +82,4 @@ pub use widget::{
     Scroll, Stack, Swatch, Table, TableRows, Text, TextField, TextStyle, Widget,
 };
 #[cfg(feature = "row-parts")]
-pub use widget::{RowEnd, RowParts};
+pub use widget::{KeyHint, RowEnd, RowParts};

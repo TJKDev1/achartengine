@@ -251,6 +251,7 @@ pub achart_ui::Widget::Dropdown(achart_ui::Choices<'a, M>)
 pub achart_ui::Widget::Fill
 pub achart_ui::Widget::Grid(achart_ui::Grid<'a, M>)
 pub achart_ui::Widget::Icon(achart_ui::Picture)
+pub achart_ui::Widget::KeyHint(achart_ui::KeyHint<'a>)
 pub achart_ui::Widget::List(achart_ui::List<'a, M>)
 pub achart_ui::Widget::Menu(achart_ui::Menu<'a, M>)
 pub achart_ui::Widget::NumberField(achart_ui::NumberField<'a, M>)
@@ -271,6 +272,7 @@ pub fn achart_ui::Widget<'a, M>::grid(usize, alloc::vec::Vec<Self>) -> Self
 pub const fn achart_ui::Widget<'a, M>::icon(achart_ui::Icon, achart_ui::TextStyle) -> Self
 pub fn achart_ui::Widget<'a, M>::icon_button(achart_ui::Key, achart_ui::Icon, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, M) -> Self
 pub fn achart_ui::Widget<'a, M>::key(&self) -> core::option::Option<achart_ui::Key>
+pub fn achart_ui::Widget<'a, M>::key_hint<K: core::convert::Into<alloc::borrow::Cow<'a, str>>>(impl core::iter::traits::collect::IntoIterator<Item = K>, impl core::convert::Into<alloc::borrow::Cow<'a, str>>) -> Self
 pub fn achart_ui::Widget<'a, M>::list(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, &'a dyn achart_ui::Rows, core::option::Option<usize>, impl core::ops::function::Fn(usize) -> M + 'a) -> Self
 pub fn achart_ui::Widget<'a, M>::menu_button(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, alloc::vec::Vec<achart_ui::MenuItem<'a, M>>) -> Self
 pub fn achart_ui::Widget<'a, M>::number_field(achart_ui::Key, impl core::convert::Into<alloc::borrow::Cow<'a, str>>, f64, (f64, f64, f64), impl core::ops::function::Fn(f64) -> M + 'a) -> Self
@@ -522,6 +524,26 @@ impl core::marker::Unpin for achart_ui::Key
 impl core::marker::UnsafeUnpin for achart_ui::Key
 impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::Key
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::Key
+pub struct achart_ui::KeyHint<'a>
+pub achart_ui::KeyHint::keys: alloc::vec::Vec<alloc::borrow::Cow<'a, str>>
+pub achart_ui::KeyHint::label: alloc::borrow::Cow<'a, str>
+impl<'a> core::clone::Clone for achart_ui::KeyHint<'a>
+pub fn achart_ui::KeyHint<'a>::clone(&self) -> Self
+impl<'a> core::cmp::Eq for achart_ui::KeyHint<'a>
+impl<'a> core::cmp::PartialEq for achart_ui::KeyHint<'a>
+pub fn achart_ui::KeyHint<'a>::eq(&self, &Self) -> bool
+impl<'a> core::fmt::Debug for achart_ui::KeyHint<'a>
+pub fn achart_ui::KeyHint<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::StructuralPartialEq for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Forget for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Freeze for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Move for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Send for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Sync for achart_ui::KeyHint<'a>
+impl<'a> core::marker::Unpin for achart_ui::KeyHint<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_ui::KeyHint<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_ui::KeyHint<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_ui::KeyHint<'a>
 pub struct achart_ui::List<'a, M>
 pub achart_ui::List::key: achart_ui::Key
 pub achart_ui::List::label: alloc::borrow::Cow<'a, str>
@@ -835,6 +857,7 @@ impl<'a, M> !core::panic::unwind_safe::RefUnwindSafe for achart_ui::TextField<'a
 impl<'a, M> !core::panic::unwind_safe::UnwindSafe for achart_ui::TextField<'a, M>
 pub struct achart_ui::Ui
 impl achart_ui::Ui
+pub fn achart_ui::Ui::caret(&self, achart_ui::Key) -> core::option::Option<usize>
 pub fn achart_ui::Ui::focus(&self) -> core::option::Option<achart_ui::Key>
 pub fn achart_ui::Ui::forget_measures(&mut self)
 pub fn achart_ui::Ui::new() -> Self

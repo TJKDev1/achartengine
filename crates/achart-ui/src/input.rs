@@ -974,6 +974,8 @@ impl<'l, 'w, M: Clone> Dispatch<'_, 'l, 'w, '_, M> {
             | Widget::Grid(_)
             | Widget::Fill
             | Widget::Divider => {}
+            #[cfg(feature = "row-parts")]
+            Widget::KeyHint(_) => {}
         }
     }
 

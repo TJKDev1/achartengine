@@ -1,7 +1,6 @@
 //! The palette's row grid, `icon · text + hint · end · chevron`, which a list draws for the
 //! parts [`Rows::parts`](crate::Rows::parts) gives, behind the `row-parts` feature.
 
-use alloc::borrow::Cow;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -9,7 +8,7 @@ use core::ops::Range;
 use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 use achart_draw::{Command, Point, Rect};
 
-use super::{Painter, RowLook, outline, stroke};
+use super::{Painter, RowLook, stroke};
 use crate::icon::CIRCLE;
 use crate::layout::float;
 use crate::widget::{CheckLook, Gap, List, RowEnd, RowParts};
@@ -167,11 +166,7 @@ impl Painter<'_, '_> {
             RowEnd::Text(text) | RowEnd::Change { text, .. } => Some(self.small_advance(text)),
             RowEnd::Selected(text) => selected.then(|| self.small_advance(text)),
             RowEnd::Keys(keys) if keys.is_empty() => None,
-            RowEnd::Keys(keys) => {
-                let small = self.ctx.space(Gap::Small);
-                let caps: f32 = keys.iter().map(|key| self.key_cap_width(key)).sum();
-                Some(caps + small * float(keys.len().saturating_sub(1)))
-            }
+            RowEnd::Keys(keys) => Some(self.ctx.key_caps_width(keys)),
             RowEnd::Dot => Some(self.ctx.space(Gap::Medium)),
             RowEnd::Switch(_) => Some(self.ctx.mark_width(CheckLook::Switch)),
         }
@@ -181,18 +176,6 @@ impl Painter<'_, '_> {
         self.ctx
             .measure_run(text, LengthToken::TextSm, WeightToken::Text)
             .advance
-    }
-
-    fn key_label_advance(&self, key: &str) -> f32 {
-        self.ctx
-            .measure_run(key, LengthToken::TextXs, WeightToken::Text)
-            .advance
-    }
-
-    /// A key's box: its label in `size.text-xs` with a small space each side, and at least as
-    /// wide as a line is high so a one-letter key is square.
-    fn key_cap_width(&self, key: &str) -> f32 {
-        (self.key_label_advance(key) + 2.0 * self.ctx.space(Gap::Small)).max(self.ctx.line_height())
     }
 
     /// A row's end parts, left to right from `x`.
@@ -239,28 +222,6 @@ impl Painter<'_, '_> {
                 }
             }
             x += width + gap;
-        }
-    }
-
-    /// Each key in a box outlined in `color.divider`, its label centred in `muted`, from `x`.
-    fn key_caps(&mut self, keys: &[Cow<'_, str>], rect: Rect, mut x: f32, muted: ColorToken) {
-        let side = self.ctx.line_height();
-        for key in keys {
-            let cap = Rect {
-                x,
-                y: rect.y + (rect.height - side) / 2.0,
-                width: self.key_cap_width(key),
-                height: side,
-            };
-            self.push(outline(
-                ColorToken::Divider,
-                LengthToken::ThinLineWidth,
-                cap,
-            ));
-            let start = cap.x + (cap.width - self.key_label_advance(key)) / 2.0;
-            let ink = (LengthToken::TextXs, (muted, WeightToken::Text));
-            self.sized_label(key, cap, start, ink);
-            x += cap.width + self.ctx.space(Gap::Small);
         }
     }
 

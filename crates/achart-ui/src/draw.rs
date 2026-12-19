@@ -6,6 +6,8 @@
 //! selected-option tokens for a segmented control. Text sizes are drawn in the pixels they were
 //! measured at, so what was laid out is what is drawn.
 
+#[cfg(feature = "row-parts")]
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -20,6 +22,8 @@ use crate::layout::{
     Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_look, x_at,
 };
 use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
+#[cfg(feature = "row-parts")]
+use crate::widget::KeyHint;
 use crate::widget::{
     Button, ButtonIcon, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu,
     MenuAction, MenuItem, MenuTrigger, NumberField, Picture, Swatch, Table, Text, TextField,
@@ -362,6 +366,8 @@ impl Painter<'_, '_> {
         match laid.widget {
             Widget::Text(text) => self.text_part(text, rect, &laid.part),
             Widget::Icon(picture) => self.picture(*picture, rect),
+            #[cfg(feature = "row-parts")]
+            Widget::KeyHint(hint) => self.key_hint(hint, rect),
             Widget::Button(button) => {
                 if let Part::Label(label) = laid.part {
                     self.button(button, rect, label);
@@ -1397,6 +1403,46 @@ impl Painter<'_, '_> {
             let gap = self.ctx.space(Gap::Medium);
             let ink = (look.muted, WeightToken::Text);
             self.sized_label(hint, rect, left + advance + gap, (LengthToken::TextSm, ink));
+        }
+    }
+
+    #[cfg(feature = "row-parts")]
+    fn key_label_advance(&self, key: &str) -> f32 {
+        self.ctx
+            .measure_run(key, LengthToken::TextXs, WeightToken::Text)
+            .advance
+    }
+
+    #[cfg(feature = "row-parts")]
+    /// A key hint's keys in their boxes, then its label, in `color.text-muted`.
+    fn key_hint(&mut self, hint: &KeyHint<'_>, rect: Rect) {
+        let muted = ColorToken::TextMuted;
+        self.key_caps(&hint.keys, rect, rect.x, muted);
+        let x = rect.x + self.ctx.key_caps_width(&hint.keys) + self.ctx.space(Gap::Small);
+        let ink = (LengthToken::TextSm, (muted, WeightToken::Text));
+        self.sized_label(&hint.label, rect, x, ink);
+    }
+
+    #[cfg(feature = "row-parts")]
+    /// Each key in a box outlined in `color.divider`, its label centred in `muted`, from `x`.
+    fn key_caps(&mut self, keys: &[Cow<'_, str>], rect: Rect, mut x: f32, muted: ColorToken) {
+        let side = self.ctx.line_height();
+        for key in keys {
+            let cap = Rect {
+                x,
+                y: rect.y + (rect.height - side) / 2.0,
+                width: self.ctx.key_cap_width(key),
+                height: side,
+            };
+            self.push(outline(
+                ColorToken::Divider,
+                LengthToken::ThinLineWidth,
+                cap,
+            ));
+            let start = cap.x + (cap.width - self.key_label_advance(key)) / 2.0;
+            let ink = (LengthToken::TextXs, (muted, WeightToken::Text));
+            self.sized_label(key, cap, start, ink);
+            x += cap.width + self.ctx.space(Gap::Small);
         }
     }
 

@@ -124,7 +124,7 @@ fn the_tail_follows_a_line_after_the_main_groups() {
 }
 
 #[test]
-fn the_footer_says_what_enter_does_and_that_esc_closes() {
+fn the_footer_says_what_enter_does_and_what_esc_does_next() {
     let commands = vec![app_cmd("grid", "Grid")];
     let sources = Sources {
         app_commands: &commands,
@@ -136,9 +136,10 @@ fn the_footer_says_what_enter_does_and_that_esc_closes() {
     palette.open(None, &ctx);
     drop(commit(&mut palette, "grid", &ctx, &draw));
     let words = said(&palette.draw(placement(), &draw));
-    assert!(
-        words.contains(&String::from("↵ Run")) && words.contains(&String::from("Esc Close")),
-        "a command runs: {words:?}"
+    assert_eq!(
+        words.get(words.len().saturating_sub(3)..),
+        Some(&["↵ Run", "Ctrl ↵ Keep open", "Esc Clear"].map(String::from)[..]),
+        "a command runs or runs and stays, and Esc clears what was typed: {words:?}"
     );
 }
 
@@ -204,7 +205,7 @@ fn a_long_list_keeps_the_footer_inside_the_box() {
     let footer = frame
         .semantic
         .as_ref()
-        .and_then(|root| super::find_label(root, "Esc Close"))
+        .and_then(|root| super::find_label(root, "Esc Clear"))
         .map(|node| node.rect)
         .expect("the footer");
     let bottom = frame.rect.y + frame.rect.height;

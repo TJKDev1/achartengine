@@ -12,7 +12,7 @@ use achart_draw::{Command, Paint, Point, Rect};
 use achart_host::{Command as AbiCommand, Commands, Keybinding, PluginCommands, SettingsForm};
 use achart_palette::{
     AddPlugin, AppCommand, CATALOG_WAIT_TIMEOUT_NANOS, History, NoIntents, PaletteAction,
-    PaletteEffect, QueryContext, SettingTarget, Sources, SymbolSource,
+    PaletteEffect, PrimaryKey, QueryContext, SettingTarget, Sources, SymbolSource,
 };
 
 use super::{PaletteContext, PaletteLayer, PaletteSources, palette_command};
@@ -354,6 +354,9 @@ fn opens_in_one_window_and_closes_on_escape() {
         KeyState::Pressed,
         Modifiers::NONE,
     );
+    let back = input(&mut layer, &fixture, WINDOW, &escape);
+    assert!(back.used && layer.is_open());
+    assert_eq!(layer.palette().scope(), None, "Esc leaves the scope first");
     let closed = input(&mut layer, &fixture, WINDOW, &escape);
     assert!(closed.used);
     assert_eq!(closed.effects, vec![PaletteEffect::Close]);
@@ -892,4 +895,16 @@ fn each_scope_has_an_open_command() {
     }
     assert_eq!(scope("mark"), None);
     assert_eq!(scope("palette.other"), None);
+}
+
+#[test]
+fn mod_enter_is_the_platforms_primary_modifier() {
+    let fixture = Fixture::new();
+    let layer = opened(&fixture, None);
+    let expected = if cfg!(target_os = "macos") {
+        PrimaryKey::Command
+    } else {
+        PrimaryKey::Control
+    };
+    assert_eq!(layer.palette().primary_key(), expected);
 }

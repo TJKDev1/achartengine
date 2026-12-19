@@ -110,9 +110,9 @@ fn the_placeholder_shows_only_while_the_query_is_empty() {
     let empty = inks(&frame_for(&commands, ""));
     assert_eq!(
         empty,
-        ["Search", "Type to search", "Esc Close"]
+        ["Search", "Type to search", "?", "Help", "Esc", "Close"]
             .map(|text| (String::from(text), Paint::Token(ColorToken::TextMuted))),
-        "the first-run box says only its placeholder, Type to search and Esc Close, muted"
+        "the first-run box says only its placeholder, Type to search, ? Help and Esc Close, muted"
     );
     let typed = inks(&frame_for(&commands, "grid"));
     assert!(

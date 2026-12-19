@@ -236,6 +236,7 @@ pub fn achart_palette::history::RowId::plugin_command(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
+pub fn achart_palette::history::RowId::scope(achart_abi::palette::Scope) -> Self
 pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
@@ -1045,6 +1046,8 @@ pub achart_palette::rows::PaletteAction::SetSeriesSetting::value: achart_core::s
 pub achart_palette::rows::PaletteAction::SubmitAsk
 pub achart_palette::rows::PaletteAction::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::rows::PaletteAction::SubmitAsk::question: alloc::string::String
+pub achart_palette::rows::PaletteAction::UseScope
+pub achart_palette::rows::PaletteAction::UseScope::scope: achart_abi::palette::Scope
 impl core::clone::Clone for achart_palette::rows::PaletteAction
 pub fn achart_palette::rows::PaletteAction::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteAction
@@ -1117,6 +1120,7 @@ pub achart_palette::rows::RowGroup::Provider
 pub achart_palette::rows::RowGroup::Provider::plugin_id: alloc::string::String
 pub achart_palette::rows::RowGroup::Provider::plugin_name: alloc::string::String
 pub achart_palette::rows::RowGroup::Recent
+pub achart_palette::rows::RowGroup::Scopes
 pub achart_palette::rows::RowGroup::Settings
 pub achart_palette::rows::RowGroup::Symbols
 pub achart_palette::rows::RowGroup::Trust
@@ -1182,6 +1186,7 @@ pub achart_palette::rows::RowKind::Intent
 pub achart_palette::rows::RowKind::Provider
 pub achart_palette::rows::RowKind::ProviderProblem
 pub achart_palette::rows::RowKind::ProviderSearch
+pub achart_palette::rows::RowKind::Scope
 pub achart_palette::rows::RowKind::Setting
 pub achart_palette::rows::RowKind::Symbol
 pub achart_palette::rows::RowKind::Trust
@@ -1762,6 +1767,32 @@ impl core::marker::Unpin for achart_palette::view::PaletteLevel
 impl core::marker::UnsafeUnpin for achart_palette::view::PaletteLevel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PaletteLevel
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PaletteLevel
+pub enum achart_palette::view::PrimaryKey
+pub achart_palette::view::PrimaryKey::Command
+pub achart_palette::view::PrimaryKey::Control
+impl achart_palette::view::PrimaryKey
+pub const fn achart_palette::view::PrimaryKey::glyph(self) -> &'static str
+pub const fn achart_palette::view::PrimaryKey::is_held(self, achart_draw::input::Modifiers) -> bool
+impl core::clone::Clone for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::view::PrimaryKey
+impl core::cmp::PartialEq for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::eq(&self, &Self) -> bool
+impl core::default::Default for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::default() -> Self
+impl core::fmt::Debug for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::view::PrimaryKey
+impl core::marker::StructuralPartialEq for achart_palette::view::PrimaryKey
+impl core::marker::Forget for achart_palette::view::PrimaryKey
+impl core::marker::Freeze for achart_palette::view::PrimaryKey
+impl core::marker::Move for achart_palette::view::PrimaryKey
+impl core::marker::Send for achart_palette::view::PrimaryKey
+impl core::marker::Sync for achart_palette::view::PrimaryKey
+impl core::marker::Unpin for achart_palette::view::PrimaryKey
+impl core::marker::UnsafeUnpin for achart_palette::view::PrimaryKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PrimaryKey
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PrimaryKey
 pub struct achart_palette::view::AskSession
 pub achart_palette::view::AskSession::answer_text: core::option::Option<alloc::string::String>
 pub achart_palette::view::AskSession::follow_up: alloc::string::String
@@ -1815,6 +1846,7 @@ pub const fn achart_palette::view::Palette::level(&self) -> &achart_palette::vie
 pub fn achart_palette::view::Palette::new() -> Self
 pub fn achart_palette::view::Palette::open(&mut self, core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::QueryContext<'_>)
 pub fn achart_palette::view::Palette::pin_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
+pub const fn achart_palette::view::Palette::primary_key(&self) -> achart_palette::view::PrimaryKey
 pub fn achart_palette::view::Palette::query(&self) -> &str
 pub fn achart_palette::view::Palette::receive_ask_answer(&mut self, achart_abi::palette::ask::AskAnswer, &achart_palette::plan::PlanEnvironment<'_>)
 pub const fn achart_palette::view::Palette::rect(&self) -> achart_draw::Rect
@@ -1824,6 +1856,7 @@ pub const fn achart_palette::view::Palette::scope(&self) -> core::option::Option
 pub fn achart_palette::view::Palette::selected_index(&self) -> core::option::Option<usize>
 pub fn achart_palette::view::Palette::selected_row(&self) -> core::option::Option<&achart_palette::rows::PaletteRow>
 pub fn achart_palette::view::Palette::set_pending_catalogs(&mut self, impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>)
+pub const fn achart_palette::view::Palette::set_primary_key(&mut self, achart_palette::view::PrimaryKey)
 pub fn achart_palette::view::Palette::set_show_plugin_ids(&mut self, bool)
 pub const fn achart_palette::view::Palette::show_plugin_ids(&self) -> bool
 pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_palette::rows::SymbolSearch
@@ -2429,6 +2462,8 @@ pub achart_palette::PaletteAction::SetSeriesSetting::value: achart_core::setting
 pub achart_palette::PaletteAction::SubmitAsk
 pub achart_palette::PaletteAction::SubmitAsk::plugin: alloc::string::String
 pub achart_palette::PaletteAction::SubmitAsk::question: alloc::string::String
+pub achart_palette::PaletteAction::UseScope
+pub achart_palette::PaletteAction::UseScope::scope: achart_abi::palette::Scope
 impl core::clone::Clone for achart_palette::rows::PaletteAction
 pub fn achart_palette::rows::PaletteAction::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_palette::rows::PaletteAction
@@ -2506,6 +2541,32 @@ impl core::marker::Unpin for achart_palette::view::PaletteLevel
 impl core::marker::UnsafeUnpin for achart_palette::view::PaletteLevel
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PaletteLevel
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PaletteLevel
+pub enum achart_palette::PrimaryKey
+pub achart_palette::PrimaryKey::Command
+pub achart_palette::PrimaryKey::Control
+impl achart_palette::view::PrimaryKey
+pub const fn achart_palette::view::PrimaryKey::glyph(self) -> &'static str
+pub const fn achart_palette::view::PrimaryKey::is_held(self, achart_draw::input::Modifiers) -> bool
+impl core::clone::Clone for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::clone(&self) -> Self
+impl core::cmp::Eq for achart_palette::view::PrimaryKey
+impl core::cmp::PartialEq for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::eq(&self, &Self) -> bool
+impl core::default::Default for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::default() -> Self
+impl core::fmt::Debug for achart_palette::view::PrimaryKey
+pub fn achart_palette::view::PrimaryKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_palette::view::PrimaryKey
+impl core::marker::StructuralPartialEq for achart_palette::view::PrimaryKey
+impl core::marker::Forget for achart_palette::view::PrimaryKey
+impl core::marker::Freeze for achart_palette::view::PrimaryKey
+impl core::marker::Move for achart_palette::view::PrimaryKey
+impl core::marker::Send for achart_palette::view::PrimaryKey
+impl core::marker::Sync for achart_palette::view::PrimaryKey
+impl core::marker::Unpin for achart_palette::view::PrimaryKey
+impl core::marker::UnsafeUnpin for achart_palette::view::PrimaryKey
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PrimaryKey
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PrimaryKey
 pub enum achart_palette::ProviderStatus
 pub achart_palette::ProviderStatus::Idle
 pub achart_palette::ProviderStatus::Loading
@@ -2583,6 +2644,7 @@ pub achart_palette::RowGroup::Provider
 pub achart_palette::RowGroup::Provider::plugin_id: alloc::string::String
 pub achart_palette::RowGroup::Provider::plugin_name: alloc::string::String
 pub achart_palette::RowGroup::Recent
+pub achart_palette::RowGroup::Scopes
 pub achart_palette::RowGroup::Settings
 pub achart_palette::RowGroup::Symbols
 pub achart_palette::RowGroup::Trust
@@ -2648,6 +2710,7 @@ pub achart_palette::RowKind::Intent
 pub achart_palette::RowKind::Provider
 pub achart_palette::RowKind::ProviderProblem
 pub achart_palette::RowKind::ProviderSearch
+pub achart_palette::RowKind::Scope
 pub achart_palette::RowKind::Setting
 pub achart_palette::RowKind::Symbol
 pub achart_palette::RowKind::Trust
@@ -3558,6 +3621,7 @@ pub const fn achart_palette::view::Palette::level(&self) -> &achart_palette::vie
 pub fn achart_palette::view::Palette::new() -> Self
 pub fn achart_palette::view::Palette::open(&mut self, core::option::Option<achart_abi::palette::Scope>, &achart_palette::rows::QueryContext<'_>)
 pub fn achart_palette::view::Palette::pin_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
+pub const fn achart_palette::view::Palette::primary_key(&self) -> achart_palette::view::PrimaryKey
 pub fn achart_palette::view::Palette::query(&self) -> &str
 pub fn achart_palette::view::Palette::receive_ask_answer(&mut self, achart_abi::palette::ask::AskAnswer, &achart_palette::plan::PlanEnvironment<'_>)
 pub const fn achart_palette::view::Palette::rect(&self) -> achart_draw::Rect
@@ -3567,6 +3631,7 @@ pub const fn achart_palette::view::Palette::scope(&self) -> core::option::Option
 pub fn achart_palette::view::Palette::selected_index(&self) -> core::option::Option<usize>
 pub fn achart_palette::view::Palette::selected_row(&self) -> core::option::Option<&achart_palette::rows::PaletteRow>
 pub fn achart_palette::view::Palette::set_pending_catalogs(&mut self, impl core::iter::traits::collect::IntoIterator<Item = alloc::string::String>)
+pub const fn achart_palette::view::Palette::set_primary_key(&mut self, achart_palette::view::PrimaryKey)
 pub fn achart_palette::view::Palette::set_show_plugin_ids(&mut self, bool)
 pub const fn achart_palette::view::Palette::show_plugin_ids(&self) -> bool
 pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_palette::rows::SymbolSearch
@@ -3938,6 +4003,7 @@ pub fn achart_palette::history::RowId::plugin_command(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider(&str, &str) -> Self
 pub fn achart_palette::history::RowId::provider_search(&str) -> Self
 pub fn achart_palette::history::RowId::provider_status(&str) -> Self
+pub fn achart_palette::history::RowId::scope(achart_abi::palette::Scope) -> Self
 pub fn achart_palette::history::RowId::series_setting(achart_core::series::SeriesId, &str) -> Self
 pub fn achart_palette::history::RowId::trust(&str) -> Self
 pub fn achart_palette::history::RowId::workspace(&str) -> Self
