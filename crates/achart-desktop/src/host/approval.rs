@@ -23,6 +23,9 @@ pub struct Regranted {
     pub removed: Vec<NotRestarted>,
     /// What happened to the plugin's catalog.
     pub catalog: CatalogRestart,
+    /// What happened to the plugin's palette instance, which the variants of
+    /// [`CatalogRestart`] say as for its catalog.
+    pub palette: CatalogRestart,
 }
 
 /// A node of the plugin that [`Host::set_approval`] couldn't build again, and removed.
@@ -54,10 +57,10 @@ impl Host {
     /// that widens the grants is one the user has just allowed.
     ///
     /// If the grants change, the host builds the plugin's nodes again from their descriptions
-    /// and restarts its open catalog with the settings it opened with
-    /// ([`restart_catalog`](Self::restart_catalog)). Each instance holds the grants it started
-    /// with, so a narrowed grant holds from the plugin's next host call, and the old instances
-    /// go with their connections and event streams. A response to a request an old instance
+    /// and restarts its open catalog and its running palette instance with the settings they
+    /// started with ([`restart_catalog`](Self::restart_catalog)). Each instance holds the
+    /// grants it started with, so a narrowed grant holds from the plugin's next host call, and
+    /// the old instances go with their connections and event streams. A response to a request an old instance
     /// sent arrives after it is gone and reaches no instance: the call it answers fails, and
     /// so do the service requests the old instance held, once the last of its network
     /// requests has finished. The restarts are one undo step,
@@ -91,10 +94,16 @@ impl Host {
             Ok(false) => CatalogRestart::NotOpen,
             Err(error) => CatalogRestart::Failed(node_error(error)),
         };
+        let palette = match self.restart_palette(plugin) {
+            Ok(true) => CatalogRestart::Restarted,
+            Ok(false) => CatalogRestart::NotOpen,
+            Err(error) => CatalogRestart::Failed(node_error(error)),
+        };
         Ok(Regranted {
             restarted,
             removed,
             catalog,
+            palette,
         })
     }
 

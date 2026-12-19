@@ -62,9 +62,10 @@ impl Host {
     /// Unloads plugin `id` from the running host (ADR 0059, ADR 0074).
     ///
     /// Removes all of the plugin's nodes and series from the graph in one undo step, closes its
-    /// open catalog if it has one, drops its nodes' links and series instances immediately,
-    /// takes its services and commands off the bus, and drops its compiled module. If the plugin
-    /// has neither nodes nor series in the graph, no undo step is pushed.
+    /// open catalog and palette instance if it has them, drops its nodes' links and series
+    /// instances immediately, takes its services and commands off the bus, and drops its
+    /// compiled module. If the plugin has neither nodes nor series in the graph, no undo step
+    /// is pushed.
     ///
     /// Undoing the removal while `id` stays unloaded puts its nodes back into
     /// [`unbuilt_nodes`](Self::unbuilt_nodes) and their wires into
@@ -109,6 +110,7 @@ impl Host {
 
         if has_plugin {
             self.catalogs.remove(id);
+            self.palettes.remove(id);
             self.bus.remove_services(id);
             self.bus.remove_commands(id);
             self.plugins.remove(id);
