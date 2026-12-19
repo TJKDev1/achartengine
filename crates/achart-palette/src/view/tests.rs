@@ -1,4 +1,5 @@
 mod fit;
+mod footer;
 mod grid;
 mod groups;
 
@@ -1145,7 +1146,7 @@ fn multi_group_lists_headings_selection_and_secondary_click() {
         "one PaletteSelectedRow fill"
     );
     let scroll = find_role(sem, Role::ScrollArea).expect("Scroll").rect;
-    let footer = find_label(sem, "Esc Close").expect("the footer").rect;
+    let footer = find_label(sem, "Esc Clear").expect("the footer").rect;
     let padding = theme.length(LengthToken::MediumSpace) + theme.length(LengthToken::FocusWidth);
     let gap = frame.rect.y + frame.rect.height - (footer.y + footer.height + padding);
     assert!(
@@ -3208,7 +3209,12 @@ fn touch_scroll_in_overflowing_palette_keeps_ime_state_in_sync() {
     drop(palette.input(&named_key(NamedKey::Tab), &ctx, &draw));
     assert_ne!(palette.ui.focus(), Some(QUERY_FIELD));
     drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
-    assert!(!palette.is_open());
+    assert!(
+        palette.is_open() && palette.query().is_empty(),
+        "Esc clears the query first"
+    );
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert!(!palette.is_open(), "then closes");
 }
 
 fn touch_tap_as(

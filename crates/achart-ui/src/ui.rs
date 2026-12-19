@@ -10,6 +10,7 @@ use achart_draw::{Command, Point, Rect};
 
 use crate::Key;
 use crate::draw::{Look, draw, popover};
+use crate::edit::Caret;
 use crate::layout::{Ctx, FieldPart, Laid, Part, lay_out, x_at};
 use crate::measures::Measures;
 use crate::semantic::semantic;
@@ -290,6 +291,19 @@ impl Ui {
     #[must_use]
     pub fn focus(&self) -> Option<Key> {
         self.focus
+    }
+
+    /// Where the caret stands in the text field with `key`, as a byte offset into its text, or
+    /// `None` while it selects some text. A field the user hasn't touched has its caret at 0.
+    /// A view reads it to give a key a meaning only at the end of the text, as a command
+    /// palette's → opens the selected row there and moves the caret elsewhere.
+    #[must_use]
+    pub fn caret(&self, key: Key) -> Option<usize> {
+        let caret = self
+            .state
+            .field(key)
+            .map_or(Caret::at(0), |field| field.caret);
+        (!caret.has_selection()).then_some(caret.caret)
     }
 
     /// Gives keyboard focus to the widget with `key`, or to none. A panel does this to put the

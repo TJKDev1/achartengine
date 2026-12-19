@@ -10,6 +10,7 @@ use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 use core::fmt;
 
+use achart_abi::palette::Scope;
 use achart_core::{NodeId, Timestamp};
 
 #[cfg(test)]
@@ -121,6 +122,12 @@ impl RowId {
     #[must_use]
     pub fn intent(id: &str) -> Self {
         Self(format!("intent:{id}"))
+    }
+
+    /// Row id for a scope in the help list (never stored in history).
+    #[must_use]
+    pub fn scope(scope: Scope) -> Self {
+        Self(format!("scope:{}", scope.prefix()))
     }
 
     /// Row id for a checked plan step (never stored in history).

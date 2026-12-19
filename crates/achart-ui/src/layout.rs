@@ -9,6 +9,7 @@
 //! The whole tree sits `width.focus` inside the panel, and a scroll area's content as far inside
 //! the area, so the focus ring around a widget at an edge isn't clipped.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -21,8 +22,8 @@ use crate::edit::{Caret, stops};
 use crate::measures::Measures;
 use crate::state::{Field, State};
 use crate::widget::{
-    Axis, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, List, Menu, MenuTrigger, NumberField,
-    Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
+    Axis, CheckLook, Checkbox, Choices, FieldLook, Gap, Grid, KeyHint, List, Menu, MenuTrigger,
+    NumberField, Scroll, Stack, Table, Text, TextField, TextStyle, Widget,
 };
 
 /// How many text sizes wide a text field asks to be.
@@ -200,6 +201,29 @@ impl<'a> Ctx<'a> {
             .get(self.measure, content, self.length(size), weight)
     }
 
+    /// How wide a key's box is: its label in `size.text-xs` with a small space each side, and
+    /// at least as wide as a line is high so a one-letter key is square.
+    pub(crate) fn key_cap_width(&self, key: &str) -> f32 {
+        let label = self
+            .measure_run(key, LengthToken::TextXs, WeightToken::Text)
+            .advance;
+        (label + 2.0 * self.space(Gap::Small)).max(self.line_height())
+    }
+
+    /// How wide `keys` are, each in its box, a small space apart.
+    pub(crate) fn key_caps_width(&self, keys: &[Cow<'_, str>]) -> f32 {
+        let caps: f32 = keys.iter().map(|key| self.key_cap_width(key)).sum();
+        caps + self.space(Gap::Small) * float(keys.len().saturating_sub(1))
+    }
+
+    /// How wide a [`KeyHint`] is: its keys, a small space, and its label in `size.text-sm`.
+    pub(crate) fn key_hint_width(&self, hint: &KeyHint<'_>) -> f32 {
+        let label = self
+            .measure_run(&hint.label, LengthToken::TextSm, WeightToken::Text)
+            .advance;
+        self.key_caps_width(&hint.keys) + self.space(Gap::Small) + label
+    }
+
     /// The height of a line of control text: the font's ascent and descent.
     pub(crate) fn line_height(&self) -> f32 {
         self.line
@@ -352,6 +376,7 @@ pub(crate) fn wants<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> Wants {
             }
         },
         Widget::Text(_)
+        | Widget::KeyHint(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::TextField(_)
@@ -402,6 +427,7 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     let label = |content: &str| ctx.measure(content, TextStyle::Body).advance;
     match widget {
         Widget::Text(text) => ctx.measure(&text.content, text.style).advance,
+        Widget::KeyHint(hint) => ctx.key_hint_width(hint),
         Widget::Button(button) => label(&button.label) + 2.0 * pad,
         Widget::Checkbox(checkbox) => {
             ctx.mark_width(checkbox.look) + ctx.space(Gap::Small) + label(&checkbox.label)
@@ -542,7 +568,7 @@ impl Placer<'_, '_> {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
             Widget::Checkbox(checkbox) => self.checkbox(widget, checkbox, natural),
-            Widget::Swatch(_) => leaf(ctx.line_height(), Part::None),
+            Widget::Swatch(_) | Widget::KeyHint(_) => leaf(ctx.line_height(), Part::None),
             Widget::Segmented(choices) => leaf(ctx.control_height(), options(ctx, choices)),
             Widget::Dropdown(choices) => {
                 let chosen = choices.options.get(choices.selected);
@@ -959,6 +985,7 @@ fn grows<M>(widget: &Widget<'_, M>) -> bool {
             MenuTrigger::Context(child) => grows(child),
         },
         Widget::Text(_)
+        | Widget::KeyHint(_)
         | Widget::Button(_)
         | Widget::Checkbox(_)
         | Widget::NumberField(_)
@@ -980,7 +1007,8 @@ fn wraps<M>(widget: &Widget<'_, M>) -> bool {
             MenuTrigger::Button { .. } => false,
             MenuTrigger::Context(child) => wraps(child),
         },
-        Widget::Button(_)
+        Widget::KeyHint(_)
+        | Widget::Button(_)
         | Widget::TextField(_)
         | Widget::NumberField(_)
         | Widget::Segmented(_)

@@ -22,6 +22,7 @@ use crate::rank::{
     match_candidate, match_name_before_value, match_text,
 };
 use crate::routing::shows_sent_to_banner;
+use crate::scope::scope_label;
 
 use super::tail::append_tail;
 use super::{
@@ -41,6 +42,14 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
     } else {
         build_alias_context(ctx.sources)
     };
+    if scope.is_none() && body == "?" {
+        // `?` lists the scopes alone, and none is the default: the user picks one.
+        return BuiltRows {
+            rows: help_rows(),
+            default_enter: None,
+            sent_to,
+        };
+    }
     let mut rows = Vec::new();
     let mut default_enter = None;
     if body.is_empty() {
@@ -58,12 +67,48 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
                 }
             });
     }
+    if scope.is_none() && body.eq_ignore_ascii_case("help") {
+        // `help` may also name an entry, such as a Help command, so the scopes follow what
+        // matched, above the tail, and the default stays the best match.
+        rows.extend(help_rows());
+    }
     append_tail(scope, body, ctx.sources, &aliases, &mut rows);
     BuiltRows {
         rows,
         default_enter,
         sent_to,
     }
+}
+
+/// One row for each scope, for `?` or `help` (the palette mock's SPEC §2), in prefix order, its prefix shown as a key at the row's end.
+fn help_rows() -> Vec<PaletteRow> {
+    Scope::ALL
+        .into_iter()
+        .map(|scope| {
+            let (icon, hint) = match scope {
+                Scope::Commands => (RowIcon::Command, "Run a command"),
+                Scope::Symbols => (RowIcon::Symbol, "Open a symbol"),
+                Scope::Add => (RowIcon::Add, "Add to the chart"),
+                Scope::Settings => (RowIcon::Setting, "Change a setting"),
+                Scope::Workspaces => (RowIcon::Workspace, "Open a workspace"),
+                Scope::Ask => (RowIcon::Ask, "Ask a question"),
+            };
+            PaletteRow {
+                id: RowId::scope(scope),
+                kind: RowKind::Scope,
+                icon,
+                origin: RowOrigin::App,
+                group: RowGroup::Scopes,
+                title: String::from(scope_label(scope)),
+                hint: String::from(hint),
+                shortcut: Some(String::from(scope.prefix())),
+                toggled_on: None,
+                sensitive: false,
+                can_be_default: false,
+                action: PaletteAction::UseScope { scope },
+            }
+        })
+        .collect()
 }
 
 /// Moves the default row at `index` to the top under Best match and returns its new index, 0.

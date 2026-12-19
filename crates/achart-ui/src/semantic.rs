@@ -9,7 +9,6 @@
 
 use alloc::format;
 use alloc::string::String;
-#[cfg(feature = "row-parts")]
 use alloc::vec::Vec;
 
 use achart_draw::Rect;
@@ -151,6 +150,10 @@ fn node<M>(ctx: Ctx<'_>, look: &Look, laid: &Laid<'_, M>, id: Key) -> Option<Nod
     let new = |role: Role, name: &str| Node::new(id.0, role, name, rect);
     let mut node = match laid.widget {
         Widget::Text(text) => new(Role::Text, &text.content),
+        Widget::KeyHint(hint) => {
+            let keys: Vec<&str> = hint.keys.iter().map(AsRef::as_ref).collect();
+            new(Role::Text, &format!("{} {}", keys.join(" "), hint.label))
+        }
         Widget::Button(button) => new(Role::Button, &button.label),
         Widget::Swatch(swatch) => new(Role::Button, &swatch.label),
         Widget::Checkbox(checkbox) => {
@@ -215,6 +218,7 @@ fn takes_input<M>(widget: &Widget<'_, M>) -> bool {
         | Widget::Table(_) => true,
         Widget::Menu(menu) => matches!(menu.trigger, MenuTrigger::Button { .. }),
         Widget::Text(_)
+        | Widget::KeyHint(_)
         | Widget::Scroll(_)
         | Widget::Stack(_)
         | Widget::Grid(_)
