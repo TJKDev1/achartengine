@@ -1,0 +1,1 @@
+- **palette:** `PaletteLevel` has `Symbol`, and `Sources` has `symbol_commands` (ADR 0075, #708)

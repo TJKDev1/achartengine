@@ -19,7 +19,9 @@ use crate::form::{FormMessage, FormState, FormTarget};
 use crate::history::RowId;
 use crate::plan::{PlanEnvironment, PlanPlugin};
 use crate::policy::is_contained;
-use crate::rows::{CommandOwner, PaletteAction, QueryContext, SymbolSearch};
+use crate::rows::{
+    BuiltRows, CommandOwner, PaletteAction, QueryContext, SymbolSearch, symbol_level_rows,
+};
 use crate::scope::parse_scope;
 use crate::wait::{EnterDecision, QueryState, SelectionState};
 
@@ -259,6 +261,7 @@ impl Palette {
             PaletteLevel::Form { .. } | PaletteLevel::Ask(_) => {
                 self.handle_sublevel_key(event, ctx, draw)
             }
+            PaletteLevel::Symbol { .. } => self.handle_symbol_key(event, ctx, draw),
         }
     }
 
@@ -393,9 +396,11 @@ impl Palette {
             PaletteAction::OpenAddForm { .. } | PaletteAction::OpenCommandForm { .. } => {
                 self.activate_row_index(index, ctx)
             }
+            PaletteAction::OpenCatalogEntry {
+                plugin, entry_id, ..
+            } => self.enter_symbol_level(&plugin, &entry_id, ctx),
             PaletteAction::RunAppCommand { .. }
             | PaletteAction::RunPluginCommand { .. }
-            | PaletteAction::OpenCatalogEntry { .. }
             | PaletteAction::OpenSymbol { .. }
             | PaletteAction::SetAppSetting { .. }
             | PaletteAction::SetNodeSetting { .. }
@@ -410,6 +415,94 @@ impl Palette {
             | PaletteAction::SetDefaultSetting { .. }
             | PaletteAction::SearchAllSources
             | PaletteAction::NoOp => Vec::new(),
+        }
+    }
+
+    /// Opens the level of the catalog entry `entry_id` from `plugin`: its timeframes, then the
+    /// app's commands that act on a symbol. The query and its rows wait underneath.
+    fn enter_symbol_level(
+        &mut self,
+        plugin: &str,
+        entry_id: &str,
+        ctx: &QueryContext<'_>,
+    ) -> Vec<PaletteEffect> {
+        let Some(entry) = ctx
+            .sources
+            .catalog_entries
+            .iter()
+            .find(|entry| entry.plugin_id == plugin && entry.entry.id == entry_id)
+        else {
+            return Vec::new();
+        };
+        let (rows, default_enter) = symbol_level_rows(entry, ctx.sources);
+        self.state.selected_id = default_enter
+            .and_then(|index| rows.get(index))
+            .map(|row| row.id.clone());
+        self.state.user_moved_selection = false;
+        self.state.rows = BuiltRows {
+            rows,
+            default_enter,
+            sent_to: Vec::new(),
+        };
+        self.state.groups = super::tree::build_groups(&self.state.rows.rows);
+        self.state.level = PaletteLevel::Symbol {
+            title: entry.entry.title.clone(),
+        };
+        self.ui.set_focus(Some(QUERY_FIELD));
+        Vec::new()
+    }
+
+    /// Goes back from a symbol's level to the query it was opened from, with its rows.
+    fn leave_symbol_level(&mut self, ctx: &QueryContext<'_>) {
+        self.state.level = PaletteLevel::Search;
+        self.state.user_moved_selection = false;
+        self.ui.set_focus(Some(QUERY_FIELD));
+        self.refresh(ctx);
+    }
+
+    /// A key on a symbol's level: ↑ and ↓ move, Enter runs the row, Esc and ← go back up, and
+    /// the rest reach the list (the palette mock's SPEC §6). The level has no text field, so ←
+    /// always finds the input empty.
+    fn handle_symbol_key(
+        &mut self,
+        event: &KeyEvent,
+        ctx: &QueryContext<'_>,
+        draw: &DrawContext<'_>,
+    ) -> PaletteResponse {
+        let named = match &event.key {
+            KeyName::Named(named) => Some(*named),
+            KeyName::Character(_) | KeyName::Other => None,
+        };
+        let handled = |effects| PaletteResponse {
+            effects,
+            used: true,
+            redraw: true,
+            ..PaletteResponse::default()
+        };
+        match named {
+            Some(NamedKey::Escape | NamedKey::ArrowLeft) => {
+                self.leave_symbol_level(ctx);
+                handled(Vec::new())
+            }
+            Some(
+                NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::PageUp | NamedKey::PageDown,
+            ) => {
+                self.move_selection(named);
+                handled(Vec::new())
+            }
+            Some(NamedKey::Enter) => {
+                let effects = self
+                    .selected_index()
+                    .map(|index| self.activate_row_index(index, ctx))
+                    .unwrap_or_default();
+                handled(effects)
+            }
+            Some(_) | None => {
+                let mut out =
+                    self.dispatch_ui(&Input::Key(event.clone()), ctx, draw, DispatchKind::Normal);
+                out.used = true;
+                out
+            }
         }
     }
 
@@ -634,6 +727,7 @@ impl Palette {
             }
             UiMessage::SymbolTab(index) => effects.extend(self.select_tab(index, ctx)),
             UiMessage::TogglePin => effects.extend(self.pin_pressed()),
+            UiMessage::SymbolBack => self.leave_symbol_level(ctx),
             UiMessage::ListRowSelected(index) => self.on_list_row_selected(index, kind),
             UiMessage::DisableSearchAsYouType(plugin) => {
                 self.ui.set_focus(Some(QUERY_FIELD));
@@ -859,7 +953,7 @@ impl Palette {
                     self.ui.set_focus(Some(QUERY_FIELD));
                 }
             }
-            PaletteLevel::Ask(_) => {
+            PaletteLevel::Ask(_) | PaletteLevel::Symbol { .. } => {
                 self.ui.set_focus(Some(QUERY_FIELD));
             }
             PaletteLevel::Search => {}

@@ -746,5 +746,15 @@ Coinbase's BTC first, in `@` and as Best match outside it. `RankKey` carries thi
 `color.down-text`, and in `color.selected-row-up` or `color.selected-row-down` on the selected row,
 so a quote's change reads as a rise or a fall.
 
-**Left for later.** The symbol's drill-in level (its timeframes, Add alert, Compare with current)
-builds on the view's drill-in (#681) and is #708's last part.
+**A symbol's level.** → on a symbol row, the drill-in of #681, opens the symbol's level
+(`PaletteLevel::Symbol`). It lists one row per timeframe the entry lists, each opening the entry
+on it, with the current chart's timeframe as the row Enter runs, or the first. Then come the
+app's commands that act on a symbol, such as Add alert and Compare with current: the app names
+them in `Sources::symbol_commands`, and each row runs one with the symbol in its `symbol`
+parameter and the source's plugin id in `source` if it declares one. The engine names no
+alerts or comparisons, so the app decides what they are, and a row runs only after the
+arguments pass the command's parameters, as an intent's do. A sensitive command, one the app
+doesn't declare, or one whose parameters refuse the symbol, gets no row. A file or a metric has
+no symbol, so its level has its timeframes alone. Esc, ← and Back go up to the query, whose
+rows wait underneath; while the level is open a catalog answering doesn't replace its rows.
+The level's rows never go into Recent.

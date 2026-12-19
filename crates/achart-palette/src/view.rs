@@ -288,6 +288,12 @@ pub enum PaletteLevel {
     },
     /// Ask answer card and plan preview level.
     Ask(Box<AskSession>),
+    /// A symbol's level: its timeframes, then the app's commands that act on it. Its rows are
+    /// the palette's [`rows`](Palette::rows) while it is open; the query waits underneath.
+    Symbol {
+        /// The symbol's title, shown in the head.
+        title: String,
+    },
 }
 
 /// Post-open pointer/touch press tracking for ADR 0075's click guard.
@@ -563,6 +569,10 @@ impl Palette {
 
     /// Rebuilds the result rows from `ctx`, preserving any user-moved selection by [`RowId`].
     pub fn refresh(&mut self, ctx: &QueryContext<'_>) {
+        // A symbol's level holds the rows it opened with; the query's rows come back on leaving.
+        if matches!(self.state.level, PaletteLevel::Symbol { .. }) {
+            return;
+        }
         self.state.tabs = if self.state.scope == Some(Scope::Symbols) {
             let listed = ctx.sources.symbol_tabs.iter();
             let (pinned, others): (Vec<_>, Vec<_>) = listed.cloned().partition(|tab| tab.pinned);

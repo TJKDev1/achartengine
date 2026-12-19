@@ -13,6 +13,7 @@ use achart_abi::settings_schema::{FieldKind, Group, GroupRole};
 use achart_core::{Licence, LicenceRule, NodeId, Setting, Settings, Timestamp};
 
 mod intents;
+mod symbol_level;
 mod symbols;
 
 use super::*;

@@ -6,6 +6,7 @@
 //! a fixed tail after the main groups and are never the default Enter target.
 
 mod build;
+mod symbol_level;
 mod tail;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,7 @@ use crate::query::Intents;
 use crate::routing::{AskSharing, ChartSnapshot};
 
 pub use build::{build_rows, build_rows_with};
+pub use symbol_level::{SOURCE_ARGUMENT, SYMBOL_ARGUMENT, symbol_level_rows};
 
 /// Host-assigned category of a palette row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,6 +712,10 @@ pub struct Sources<'a> {
     pub symbol_tabs: &'a [SymbolSource],
     /// Prices the host already holds for catalog entries.
     pub quotes: &'a [SymbolQuote],
+    /// The app commands a symbol's level offers after its timeframes, such as Add alert and
+    /// Compare, by id. Each takes the symbol in a text parameter named [`SYMBOL_ARGUMENT`],
+    /// and its source's plugin id in [`SOURCE_ARGUMENT`] if it declares one.
+    pub symbol_commands: &'a [String],
     /// Current chart's symbol, if any.
     pub chart_symbol: Option<&'a str>,
     /// Current chart's timeframe, if any.
