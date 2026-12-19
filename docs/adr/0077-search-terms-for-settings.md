@@ -62,7 +62,7 @@ hit.
 
 In `<setting> <value>` (`period 21`), the words before the value may match the label, name or an
 alias at the word-start tier or better, as before, or a keyword or demoted alias in full or as a
-prefix, at the keyword tier. So `ba 5` doesn't set a field whose keyword is `lookback`. The value
+prefix, at the keyword tier. So `back 5` doesn't set a field whose keyword is `lookback`. The value
 is checked against the field as before.
 
 **Language.** Terms are in the language of the field's label. Labels aren't localised yet; when

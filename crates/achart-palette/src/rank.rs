@@ -195,7 +195,7 @@ pub fn match_candidate(
 ///
 /// The title, id and aliases match only at the word-start tier or better, and keywords and
 /// demoted aliases only in full or as a prefix, so a value never attaches to a fragment such as
-/// `ba` in `lookback` (ADR 0077).
+/// `back` in `lookback` (ADR 0077).
 pub(crate) fn match_name_before_value(
     query: &str,
     candidate: &MatchCandidate<'_>,
