@@ -46,7 +46,9 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
         append_empty_query_rows(scope, ctx, &mut rows);
     } else if scope != Some(Scope::Ask) {
         let default_id = append_matched_rows(scope, body, ctx, &aliases, &mut rows);
-        default_enter = default_id.and_then(|id| rows.iter().position(|row| row.id == id));
+        default_enter = default_id
+            .and_then(|id| rows.iter().position(|row| row.id == id))
+            .map(|index| lead_with_best_match(&mut rows, index));
     }
     append_tail(scope, body, ctx.sources, &aliases, &mut rows);
     BuiltRows {
@@ -54,6 +56,22 @@ pub fn build_rows(scope: Option<Scope>, query: &str, ctx: &QueryContext<'_>) -> 
         default_enter,
         sent_to,
     }
+}
+
+/// Moves the default row at `index` to the top under Best match, unless it is an intent there
+/// already, and returns its new index. With no intent the top ranked row is the best match (the
+/// palette mock's SPEC §3), so it heads the list on its own, above the kind groups.
+fn lead_with_best_match(rows: &mut Vec<PaletteRow>, index: usize) -> usize {
+    if rows
+        .get(index)
+        .is_some_and(|row| row.group == RowGroup::BestMatch)
+    {
+        return index;
+    }
+    let mut row = rows.remove(index);
+    row.group = RowGroup::BestMatch;
+    rows.insert(0, row);
+    0
 }
 
 fn collect_sent_to(sources: &Sources<'_>, scope: Option<Scope>) -> Vec<(String, String)> {

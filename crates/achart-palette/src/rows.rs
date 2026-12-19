@@ -104,7 +104,8 @@ pub enum RowOrigin {
 /// Host-assigned group heading under which a row is shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowGroup {
-    /// Validated intents from the app's [`Intents`] hook.
+    /// The default row: validated intents from the app's [`Intents`] hook, or with none the top
+    /// ranked row, moved out of its kind's group.
     BestMatch,
     /// Previously picked rows shown when the query is empty.
     Recent,

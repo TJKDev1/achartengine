@@ -261,11 +261,9 @@ fn search_tree(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     append_sent_to_bars(palette, &mut column);
     column.push(Widget::Divider);
     let list_height = (height - 96.0).max(80.0);
-    column.extend(results_area(palette, list_height));
-    if let Some(footer) = search_footer(palette) {
-        column.push(Widget::Divider);
-        column.push(footer);
-    }
+    column.push(results_area(palette, list_height));
+    column.push(Widget::Divider);
+    column.push(search_footer(palette));
     Widget::Stack(Stack {
         axis: Axis::Column,
         gap: Gap::Small,
@@ -328,23 +326,23 @@ fn append_sent_to_bars<'a>(palette: &'a PaletteState, column: &mut Vec<Widget<'a
     }
 }
 
-/// The rows under the head, or `None` when there are none to show: an unscoped empty query
-/// with no rows leaves the head alone, and the field's placeholder says what to type.
-fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMessage>> {
+/// The rows under the head. With none: "Type to search" for an unscoped empty query, which
+/// has no recent rows only on the first run, or "No matches".
+fn results_area(palette: &PaletteState, height: f32) -> Widget<'_, UiMessage> {
     if palette.rows.rows.is_empty() {
         let message = if palette.wait.is_waiting() {
             "Waiting for sources..."
         } else if palette.scope.is_none() && palette.query.trim().is_empty() {
-            return None;
+            "Type to search"
         } else {
             "No matches"
         };
-        return Some(Widget::styled(message, TextStyle::Muted));
+        return Widget::styled(message, TextStyle::Muted);
     }
     let selected = palette.selected_index();
     if let [single] = palette.groups.as_slice() {
         let heading = single.group.heading(palette.show_plugin_ids);
-        return Some(Widget::Stack(Stack {
+        return Widget::Stack(Stack {
             axis: Axis::Column,
             gap: Gap::Small,
             padding: Gap::None,
@@ -363,9 +361,9 @@ fn results_area(palette: &PaletteState, height: f32) -> Option<Widget<'_, UiMess
                     on_select: Some(Handler::new(UiMessage::ListRowSelected)),
                 }),
             ],
-        }));
+        });
     }
-    Some(grouped_scroll_area(palette, selected, height))
+    grouped_scroll_area(palette, selected, height)
 }
 
 fn grouped_scroll_area(
@@ -379,6 +377,15 @@ fn grouped_scroll_area(
         let heading = group.group.heading(palette.show_plugin_ids);
         let list_label = format!("{heading} results");
         let local_selected = group.local_selected(selected);
+        // A line sets the fixed tail (providers, Ask, trust) apart from the main groups.
+        let tail_starts = group.group.is_tail()
+            && group_index
+                .checked_sub(1)
+                .and_then(|before| palette.groups.get(before))
+                .is_some_and(|before| !before.group.is_tail());
+        if tail_starts {
+            items.push(Widget::Divider);
+        }
         items.push(Widget::styled(heading, TextStyle::Muted));
         items.push(Widget::List(List {
             key: group_list_key(group_index),
@@ -423,18 +430,48 @@ impl Rows for crate::rows::BuiltRows {
     }
 }
 
-fn search_footer(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
+/// The footer under the list: a waiting or sensitive-command notice, or what Enter does to the
+/// selected row and that Esc closes the box.
+fn search_footer(palette: &PaletteState) -> Widget<'_, UiMessage> {
     if palette.wait.is_waiting() {
-        return Some(Widget::styled("Waiting for sources...", TextStyle::Muted));
+        return Widget::styled("Waiting for sources...", TextStyle::Muted);
     }
-    let selected = palette.selected_row()?;
-    if selected.sensitive {
-        return Some(Widget::styled(
+    let selected = palette.selected_row();
+    if selected.is_some_and(|row| row.sensitive) {
+        return Widget::styled(
             "Sensitive command: press Enter to confirm",
             TextStyle::Warning,
-        ));
+        );
     }
-    None
+    let mut row = Vec::new();
+    if let Some(verb) = selected.and_then(enter_verb) {
+        row.push(Widget::styled(format!("↵ {verb}"), TextStyle::Muted));
+    }
+    row.push(Widget::Fill);
+    row.push(Widget::styled("Esc Close", TextStyle::Muted));
+    Widget::Stack(Stack {
+        axis: Axis::Row,
+        gap: Gap::Large,
+        padding: Gap::None,
+        children: row,
+    })
+}
+
+/// The word for what Enter does to `row`, or `None` when it does nothing.
+fn enter_verb(row: &PaletteRow) -> Option<&'static str> {
+    if row.action == PaletteAction::NoOp {
+        return None;
+    }
+    Some(match row.kind {
+        RowKind::Intent | RowKind::Command => "Run",
+        RowKind::Symbol | RowKind::Workspace | RowKind::Provider => "Open",
+        RowKind::Add => "Add",
+        RowKind::Setting => "Set",
+        RowKind::ProviderSearch => "Search",
+        RowKind::ProviderProblem => "Retry",
+        RowKind::Ask => "Ask",
+        RowKind::Trust => "Review",
+    })
 }
 
 fn ask_tree(session: &AskSession, height: f32) -> Widget<'_, UiMessage> {

@@ -1,5 +1,6 @@
 mod fit;
 mod grid;
+mod groups;
 
 use alloc::format;
 use alloc::string::String;
@@ -1142,11 +1143,12 @@ fn multi_group_lists_headings_selection_and_secondary_click() {
         "one PaletteSelectedRow fill"
     );
     let scroll = find_role(sem, Role::ScrollArea).expect("Scroll").rect;
+    let footer = find_label(sem, "Esc Close").expect("the footer").rect;
     let padding = theme.length(LengthToken::MediumSpace) + theme.length(LengthToken::FocusWidth);
-    let gap = frame.rect.y + frame.rect.height - (scroll.y + scroll.height + padding);
+    let gap = frame.rect.y + frame.rect.height - (footer.y + footer.height + padding);
     assert!(
-        gap.abs() < 0.01,
-        "the scroll area fits its three rows, and the box ends under it and the ring's room"
+        footer.y > scroll.y + scroll.height && gap.abs() < 0.01,
+        "the scroll area fits its three rows, the footer follows, and the box ends under it"
     );
 
     let r = frame.rect;
@@ -2697,8 +2699,8 @@ fn overflowing_multi_group_row_click_activates_when_group0_overflows() {
     let mut lists = Vec::new();
     collect_roles(sem, Role::List, &mut lists);
     assert!(
-        lists.len() == 2 && lists[0].rect.height > scroll.rect.height,
-        "Group 0 List overflows RESULTS_SCROLL"
+        lists.len() == 3 && lists[1].rect.height > scroll.rect.height,
+        "after Best match, the commands' List overflows RESULTS_SCROLL"
     );
     let row1_pt = label_center(&frame, "Grid Cmd 1");
     assert!(
@@ -2720,7 +2722,7 @@ fn overflowing_multi_group_row_click_activates_when_group0_overflows() {
 #[test]
 fn overflowing_multi_group_row_click_activates_when_group1_overflows() {
     let small_style = PaletteStyle {
-        max_height: 220.0,
+        max_height: 280.0,
         ..PaletteStyle::default()
     };
     let cmds = vec![
@@ -2755,9 +2757,9 @@ fn overflowing_multi_group_row_click_activates_when_group1_overflows() {
     let mut lists = Vec::new();
     collect_roles(sem, Role::List, &mut lists);
     assert!(
-        lists.len() == 2
-            && lists[1].rect.y + lists[1].rect.height > scroll.rect.y + scroll.rect.height,
-        "Group 1 List extends past bottom of RESULTS_SCROLL"
+        lists.len() == 3
+            && lists[2].rect.y + lists[2].rect.height > scroll.rect.y + scroll.rect.height,
+        "after Best match and the commands, the adds' List extends past RESULTS_SCROLL"
     );
     let add0_pt = label_center(&frame, "Grid Add 0");
     assert!(
@@ -2877,9 +2879,19 @@ fn touch_event(phase: TouchPhase, finger: u64, x: f32, y: f32) -> Input {
     })
 }
 
+/// Twelve sensitive commands: none can be the default row, so none moves to Best match and
+/// they stay one group, a list that shows 8 rows and scrolls the rest.
 fn overflowing_commands() -> Vec<AppCommand> {
+    let flags = CommandFlags {
+        sensitive: true,
+        ..CommandFlags::default()
+    };
     (0..12)
-        .map(|i| app_cmd(&format!("cmd.{i:02}"), &format!("Grid Cmd {i:02}")))
+        .map(|i| AppCommand {
+            command: command_with(&format!("cmd.{i:02}"), &format!("Grid Cmd {i:02}"), flags),
+            shortcut: None,
+            toggled_on: None,
+        })
         .collect()
 }
 
@@ -3035,7 +3047,7 @@ fn overflowing_multi_group_sources() -> (Vec<AppCommand>, Vec<crate::rows::AddPl
 #[test]
 fn overflowing_multi_group_touch_drag_scrolls_without_activating() {
     let small_style = PaletteStyle {
-        max_height: 220.0,
+        max_height: 280.0,
         ..PaletteStyle::default()
     };
     let (cmds, adds) = overflowing_multi_group_sources();
@@ -3086,7 +3098,7 @@ fn overflowing_multi_group_touch_drag_scrolls_without_activating() {
 #[test]
 fn overflowing_multi_group_touch_taps_activate_both_groups() {
     let small_style = PaletteStyle {
-        max_height: 220.0,
+        max_height: 280.0,
         ..PaletteStyle::default()
     };
     let (cmds, adds) = overflowing_multi_group_sources();
@@ -3284,7 +3296,8 @@ fn pointer_left_and_query_edit_mid_touch_release_ui_touch_without_activating() {
     let (mut palette, frame) = open_grid_palette(PaletteStyle::default(), &ctx, &draw);
     assert_eq!(
         palette.selected_row().map(|row| row.title.as_str()),
-        Some("Grid Cmd 00")
+        None,
+        "sensitive rows leave no default"
     );
     let pt2 = label_center(&frame, "Grid Cmd 02");
     drop(palette.input(
@@ -3301,7 +3314,7 @@ fn pointer_left_and_query_edit_mid_touch_release_ui_touch_without_activating() {
     assert!(lifted.used && lifted.effects.is_empty() && palette.is_open());
     assert_eq!(
         palette.selected_row().map(|row| row.title.as_str()),
-        Some("Grid Cmd 00"),
+        None,
         "synthetic cancel on lift must not replay pending row selection"
     );
     let tapped = touch_tap_as(&mut palette, 2, pt2, &ctx, &draw);
@@ -3315,7 +3328,7 @@ fn pointer_left_and_query_edit_mid_touch_release_ui_touch_without_activating() {
         &ctx,
         &draw,
     ));
-    drop(commit(&mut palette, " 02", &ctx, &draw));
+    drop(commit(&mut palette, " cmd 02", &ctx, &draw));
     let lifted = palette.input(
         &touch_event(TouchPhase::Ended, 1, pt2.0, pt2.1),
         &ctx,
