@@ -622,7 +622,7 @@ fn a_pinned_sources_pin_is_drawn_on_and_an_unpinned_ones_plain() {
             .semantic
             .as_ref()
             .and_then(|root| find_exact(root, name))
-            .map(|pin| pin.states.checked);
+            .and_then(|pin| pin.states.checked);
         (fills, checked)
     };
     // Binance's tab: it's pinned.
@@ -636,7 +636,7 @@ fn a_pinned_sources_pin_is_drawn_on_and_an_unpinned_ones_plain() {
     assert_eq!(
         unpinned,
         (1, Some(false)),
-        "the tab alone; the pin is plain"
+        "the tab alone; the pin is plain and reads as a toggle that is off"
     );
 }
 

@@ -222,7 +222,7 @@ impl Painter<'_, '_> {
             RowEnd::Selected(text) => selected.then(|| self.small_advance(text)),
             RowEnd::Keys(keys) if keys.is_empty() => None,
             RowEnd::Keys(keys) => Some(self.ctx.key_caps_width(keys)),
-            RowEnd::Dot => Some(self.ctx.space(Gap::Medium)),
+            RowEnd::Dot(on) => on.then(|| self.ctx.space(Gap::Medium)),
             RowEnd::Switch(_) => Some(self.ctx.mark_width(CheckLook::Switch)),
         }
     }
@@ -261,7 +261,7 @@ impl Painter<'_, '_> {
                     );
                 }
                 RowEnd::Keys(keys) => self.key_caps(keys, rect, x, look.muted),
-                RowEnd::Dot => {
+                RowEnd::Dot(_) => {
                     let centre = Point::new(x + width / 2.0, rect.y + rect.height / 2.0);
                     self.push(dot(centre, width * DOT_FILL, look.ink.0));
                 }

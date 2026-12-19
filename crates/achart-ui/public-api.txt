@@ -46,6 +46,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_ui::ButtonIcon
 impl core::panic::unwind_safe::UnwindSafe for achart_ui::ButtonIcon
 pub enum achart_ui::ButtonKind
 pub achart_ui::ButtonKind::Destructive
+pub achart_ui::ButtonKind::Off
 pub achart_ui::ButtonKind::On
 pub achart_ui::ButtonKind::Primary
 pub achart_ui::ButtonKind::Quiet
@@ -199,7 +200,7 @@ pub enum achart_ui::RowEnd<'a>
 pub achart_ui::RowEnd::Change
 pub achart_ui::RowEnd::Change::rising: core::option::Option<bool>
 pub achart_ui::RowEnd::Change::text: alloc::borrow::Cow<'a, str>
-pub achart_ui::RowEnd::Dot
+pub achart_ui::RowEnd::Dot(bool)
 pub achart_ui::RowEnd::Keys(alloc::vec::Vec<alloc::borrow::Cow<'a, str>>)
 pub achart_ui::RowEnd::Selected(alloc::borrow::Cow<'a, str>)
 pub achart_ui::RowEnd::Switch(bool)

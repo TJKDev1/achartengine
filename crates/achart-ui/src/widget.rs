@@ -161,7 +161,7 @@ pub enum ButtonIcon {
     Only(Icon),
 }
 
-/// How much a [`Button`] stands out.
+/// How much a [`Button`] stands out, and whether it is a toggle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ButtonKind {
     /// The main action of a view, filled with `color.accent`. A view has at most one.
@@ -177,8 +177,11 @@ pub enum ButtonKind {
     /// A toggle that is on, such as a pin that holds: drawn as a segmented control's selected
     /// option, filled with `color.selected-option`, outlined with `color.selected-option-edge`
     /// and labelled in `color.selected-option-text`. The same toggle when off is
-    /// [`Quiet`](Self::Quiet). A screen reader hears it as checked.
+    /// [`Off`](Self::Off). A screen reader hears it as pressed.
     On,
+    /// The same toggle when off: drawn as [`Quiet`](Self::Quiet). A screen reader hears it as a
+    /// toggle that isn't pressed, so the user knows pressing it turns something on.
+    Off,
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it
@@ -427,8 +430,9 @@ pub enum RowEnd<'a> {
     Selected(Cow<'a, str>),
     /// Keys to press, each in a small box outlined in `color.divider`, such as `⌥` and `2`.
     Keys(Vec<Cow<'a, str>>),
-    /// A dot in the row's text colour: a toggle that is on.
-    Dot,
+    /// A toggle: a dot in the row's text colour when it is on, and nothing, taking no room,
+    /// when it is off. A screen reader hears the row as checked or not.
+    Dot(bool),
     /// A switch, on or off, as a [`Checkbox`] with [`CheckLook::Switch`] draws it: a setting
     /// that is on or off. A screen reader hears the row as checked when it's on, and "on" or
     /// "off" in its value. The row handles what pressing it does.

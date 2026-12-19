@@ -121,8 +121,8 @@ fn row_parts(row: &PaletteRow) -> RowParts<'static> {
             },
         });
     }
-    if row.toggled_on == Some(true) {
-        end.push(RowEnd::Dot);
+    if let Some(on) = row.toggled_on {
+        end.push(RowEnd::Dot(on));
     }
     let keys = row.shortcut.as_deref().map(chord_keys).unwrap_or_default();
     if !keys.is_empty() {
@@ -471,14 +471,15 @@ fn source_tabs(palette: &PaletteState) -> Option<Widget<'_, UiMessage>> {
         row.push(Widget::Button(Button {
             key: PIN_SOURCE,
             // The pin icon alone; a screen reader reads the label. The label stays the same,
-            // and whether the source is pinned is the button's state: on and checked.
+            // and whether the source is pinned is the toggle's state: pressed or not.
             label: Cow::Owned(format!("Pin {}", tab.name)),
             icon: ButtonIcon::Only(Icon::PIN),
-            // A pinned source's pin is drawn on, as a selected option; an unpinned one plain.
+            // A pinned source's pin is drawn on, as a selected option; an unpinned one plain,
+            // and both read as a toggle.
             kind: if tab.pinned {
                 ButtonKind::On
             } else {
-                ButtonKind::Quiet
+                ButtonKind::Off
             },
             on_press: Some(UiMessage::TogglePin),
         }));

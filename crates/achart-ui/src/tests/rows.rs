@@ -37,7 +37,7 @@ impl Rows for Commands {
             }
         } else {
             RowParts {
-                end: vec![RowEnd::Dot, RowEnd::Text("On".into())],
+                end: vec![RowEnd::Dot(true), RowEnd::Text("On".into())],
                 ..RowParts::default()
             }
         }
@@ -110,8 +110,8 @@ fn a_screen_reader_hears_a_rows_hint_and_end_and_a_dot_as_checked() {
     assert_eq!(
         rows,
         [
-            ("Split".into(), "below, ⌥+2, Shell".into(), false),
-            ("Grid".into(), "On".into(), true),
+            ("Split".into(), "below, ⌥+2, Shell".into(), None),
+            ("Grid".into(), "On".into(), Some(true)),
         ]
     );
 }
@@ -262,14 +262,14 @@ fn a_switch_at_a_rows_end_draws_as_a_checkbox_switch_and_reads_as_checked() {
         "{commands}"
     );
     let tree = switches().tree();
-    let checked: Vec<(bool, &str)> = tree
+    let checked: Vec<(Option<bool>, &str)> = tree
         .children
         .iter()
         .flat_map(|list| list.children.iter())
         .filter(|node| node.role == Role::Row)
         .map(|node| (node.states.checked, node.value.as_str()))
         .collect();
-    assert_eq!(checked, [(true, "on"), (false, "off")]);
+    assert_eq!(checked, [(Some(true), "on"), (Some(false), "off")]);
 }
 
 /// Three rows whose ends hold a rise, a fall and no change.
@@ -471,4 +471,53 @@ fn a_long_why_badge_yields_to_the_text_and_cuts_its_own() {
         !commands.contains("an alias") && commands.contains("Layout"),
         "too little room for a badge a line wide: none: {commands}"
     );
+}
+
+/// Two toggle rows, on and off, each with a dot at its end.
+struct Dots;
+
+impl Rows for Dots {
+    fn len(&self) -> usize {
+        2
+    }
+
+    fn row(&self, index: usize) -> Cow<'_, str> {
+        Cow::Borrowed(if index == 0 { "Grid" } else { "Crosshair" })
+    }
+
+    fn parts(&self, index: usize) -> RowParts<'_> {
+        RowParts {
+            end: vec![RowEnd::Dot(index == 0), RowEnd::Text("End".into())],
+            ..RowParts::default()
+        }
+    }
+}
+
+#[test]
+fn a_toggle_row_that_is_off_draws_no_dot_and_reads_as_unchecked() {
+    let mut panel = Panel::new(
+        (),
+        |()| Widget::list(Key(1), "Toggles", &Dots, None, Message::Selected),
+        |(), _| {},
+    );
+    let commands = render(&panel.view().commands);
+    // The off row's text gets the room the dot and its gap would take: 16 more.
+    assert!(
+        commands.contains("clip 8,0 243.5x20") && commands.contains("clip 8,20 259.5x20"),
+        "{commands}"
+    );
+    assert_eq!(
+        commands.matches("triangles").count(),
+        1,
+        "one dot, the on row's: {commands}"
+    );
+    let tree = panel.tree();
+    let checked: Vec<Option<bool>> = tree
+        .children
+        .iter()
+        .flat_map(|list| list.children.iter())
+        .filter(|node| node.role == Role::Row)
+        .map(|node| node.states.checked)
+        .collect();
+    assert_eq!(checked, [Some(true), Some(false)]);
 }
