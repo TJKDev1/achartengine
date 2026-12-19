@@ -1,7 +1,5 @@
 //! The palette's row grid, `icon · text + hint · end · chevron`, which a list draws for the
-//! parts [`Rows::parts`](crate::Rows::parts) gives. It is behind the `row-parts` feature: the
-//! command palette is drawn by the host, so a plugin's lists draw text alone and don't carry
-//! this code.
+//! parts [`Rows::parts`](crate::Rows::parts) gives, behind the `row-parts` feature.
 
 use alloc::borrow::Cow;
 use alloc::vec;
@@ -12,18 +10,18 @@ use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
 use achart_draw::{Command, Point, Rect};
 
 use super::{Painter, RowLook, outline, stroke};
-use crate::icon;
+use crate::icon::CIRCLE;
 use crate::layout::float;
 use crate::widget::{Gap, List, RowEnd, RowParts};
 
 /// The parts of the rows a list shows, read once, and the columns they need.
-pub(super) struct Grid<'l> {
+pub(super) struct RowGrid<'l> {
     first: usize,
     parts: Vec<RowParts<'l>>,
     columns: RowColumns,
 }
 
-impl<'l> Grid<'l> {
+impl<'l> RowGrid<'l> {
     /// The parts of `list`'s rows in `shown`. The columns depend on all of them.
     pub(super) fn of<M>(list: &'l List<'_, M>, shown: Range<usize>) -> Self {
         let first = shown.start;
@@ -211,7 +209,7 @@ impl Painter<'_, '_> {
                 RowEnd::Keys(keys) => self.key_caps(keys, rect, x, look.muted),
                 RowEnd::Dot => {
                     let centre = Point::new(x + width / 2.0, rect.y + rect.height / 2.0);
-                    self.push(icon::dot(centre, width * DOT_FILL, look.ink.0));
+                    self.push(dot(centre, width * DOT_FILL, look.ink.0));
                 }
             }
             x += width + gap;
@@ -256,5 +254,23 @@ impl Painter<'_, '_> {
                 Point::new(centre.x - half_width, centre.y + half_height),
             ],
         });
+    }
+}
+
+/// A filled dot of `diameter` in `color`, centred on `centre`: a fan of triangles round the
+/// unit circle.
+fn dot(centre: Point, diameter: f32, color: ColorToken) -> Command {
+    let radius = diameter / 2.0;
+    let at = |(cos, sin): &(f32, f32)| Point::new(centre.x + radius * cos, centre.y + radius * sin);
+    let triangles = CIRCLE
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [a, b] => Some([centre, at(a), at(b)]),
+            _ => None,
+        })
+        .collect();
+    Command::FillTriangles {
+        color: color.into(),
+        triangles,
     }
 }

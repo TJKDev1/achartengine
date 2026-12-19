@@ -28,6 +28,41 @@ use crate::widget::{
 #[cfg(feature = "row-parts")]
 mod rows;
 
+/// Without the `row-parts` feature, as a plugin links the crate, a list row is its text alone.
+#[cfg(not(feature = "row-parts"))]
+mod rows {
+    use core::ops::Range;
+
+    use achart_draw::Rect;
+
+    use super::{Painter, RowLook};
+    use crate::widget::List;
+
+    pub(super) struct RowGrid;
+
+    impl RowGrid {
+        pub(super) const fn of<M>(_list: &List<'_, M>, _shown: Range<usize>) -> Self {
+            Self
+        }
+
+        /// The row's text, a padding in from the left of `rect`.
+        #[expect(
+            clippy::unused_self,
+            reason = "the same call as the row grid's, which reads its parts"
+        )]
+        pub(super) fn draw_row(
+            &self,
+            painter: &mut Painter<'_, '_>,
+            (_, content): (usize, &str),
+            rect: Rect,
+            look: RowLook,
+        ) {
+            let left = rect.x + painter.ctx.pad_x();
+            painter.row_text((content, ""), rect, left, look);
+        }
+    }
+}
+
 /// What drawing needs of `Ui`'s state: what has focus while the panel has it, what the pointer
 /// is over, the open popover and any active column resize drag.
 #[derive(Clone, Copy, Debug)]
@@ -303,13 +338,8 @@ type Ink = (ColorToken, WeightToken);
 struct RowLook {
     ink: Ink,
     muted: ColorToken,
-    #[cfg_attr(
-        not(feature = "row-parts"),
-        expect(
-            dead_code,
-            reason = "only the row grid's end shows text for the selected row"
-        )
-    )]
+    /// Read only by the row grid's end, which shows some text on the selected row alone.
+    #[cfg_attr(not(feature = "row-parts"), expect(dead_code, reason = "no row grid"))]
     selected: bool,
 }
 
@@ -847,13 +877,7 @@ impl Painter<'_, '_> {
         let mut inside = Vec::new();
         let mut rules = Vec::new();
         let shown = list.shown_rows(first);
-        #[cfg(feature = "row-parts")]
-        let grid = rows::Grid::of(list, shown.clone());
-        let muted = if enabled {
-            ColorToken::TextMuted
-        } else {
-            ColorToken::TextFaint
-        };
+        let grid = rows::RowGrid::of(list, shown.clone());
         for i in shown {
             let content = list.rows.row(i);
             let row_rect = Rect {
@@ -867,17 +891,9 @@ impl Painter<'_, '_> {
                 out: &mut inside,
             };
             let over = matches!(hovered, Some(Spot::Row { key, .. }) if key == list.row_key(i));
-            let look = painter.row_ground(row_rect, list.selected == Some(i), (enabled, over));
-            let look = RowLook { muted, ..look };
-            #[cfg(feature = "row-parts")]
+            let selected = list.selected == Some(i);
+            let look = painter.row_ground(row_rect, selected, enabled, enabled && over);
             grid.draw_row(&mut painter, (i, &content), row_rect, look);
-            #[cfg(not(feature = "row-parts"))]
-            painter.row_text(
-                (&content, ""),
-                row_rect,
-                row_rect.x + self.ctx.pad_x(),
-                look,
-            );
             let bottom = row_rect.y + row;
             rules.push([
                 Point::new(rect.x, bottom),
@@ -893,22 +909,27 @@ impl Painter<'_, '_> {
         self.ring(list.key, rect);
     }
 
-    /// A list row's fill, the selected row's or the hover's, and the ink of its text. The
-    /// secondary parts' colour is left to the caller, `color.text-muted`.
-    fn row_ground(&mut self, rect: Rect, selected: bool, (enabled, over): (bool, bool)) -> RowLook {
+    /// A list row's fill, the selected row's or the hover's, and the colours of its text and
+    /// its secondary parts.
+    fn row_ground(&mut self, rect: Rect, selected: bool, enabled: bool, hovered: bool) -> RowLook {
         if selected {
             self.selected_row(rect);
         } else {
-            self.hover_fill(enabled && over, rect);
+            self.hover_fill(hovered, rect);
         }
         let ink = match (selected, enabled) {
             (_, false) => (ColorToken::TextFaint, WeightToken::Text),
             (true, true) => (self.look.roles.selected_row_text, WeightToken::Selected),
             (false, true) => (self.look.roles.text, WeightToken::Text),
         };
+        let muted = if enabled {
+            ColorToken::TextMuted
+        } else {
+            ColorToken::TextFaint
+        };
         RowLook {
             ink,
-            muted: ColorToken::TextMuted,
+            muted,
             selected,
         }
     }

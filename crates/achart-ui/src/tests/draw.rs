@@ -255,7 +255,7 @@ fn a_list_of_plain_rows_draws_and_describes_only_their_text() {
             ("Sym0".into(), achart_draw::Point::new(8.0, 13.0)),
             ("Sym1".into(), achart_draw::Point::new(8.0, 33.0)),
         ],
-        "a line of 12 in rows of 20, 8 in from the left"
+        "8 in from the left; a row is 20 tall, its line 12 with a baseline 9 down, 4 below its top"
     );
     let tree = panel.tree();
     let rows: Vec<(String, String, bool)> = tree

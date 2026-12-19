@@ -6,17 +6,16 @@ use core::fmt;
 use achart_draw::theme::{ColorToken, LengthToken};
 use achart_draw::{Command, Dash, Length, Point, Rect, Stroke};
 
-/// A line drawing a list row may start with, or a field may show before its text.
+/// A line drawing a list row may start with, or a field may show before its text, such as
+/// [`Icon::SEARCH`].
 ///
-/// Each is drawn with thin lines in one colour inside a square, so it follows the theme. An
-/// icon is a handle to its drawing, kept as static data rather than code, so a plugin's build
-/// links only the drawings it names: a widget tree is built at run time, and drawing one icon
-/// from a `match` over the whole set would link every drawing into every plugin that draws any.
+/// Each is drawn with thin lines in one colour inside a square, so it follows the theme.
 #[derive(Clone, Copy)]
 pub struct Icon(&'static Drawing);
 
 /// An icon's drawing in a unit square, `(0, 0)` at its top left: lines through points, and
 /// circles as a centre and a radius.
+// Data rather than a `match` in code, so a plugin links only the drawings it names (#699).
 struct Drawing {
     name: &'static str,
     lines: &'static [&'static [(f32, f32)]],
@@ -90,7 +89,7 @@ impl Icon {
     /// A gear: a setting.
     pub const SETTING: Self = Self(&Drawing {
         name: "setting",
-        // Eight teeth, 45 degrees apart from the right, as `CIRCLE`'s even steps.
+        // Eight teeth, at every second step of `CIRCLE`.
         lines: &[
             &tooth(1.0, 0.0),
             &tooth(COS_45, COS_45),
@@ -192,7 +191,7 @@ impl Icon {
     }
 }
 
-/// Icons are the same when they have the same name, which each icon's is.
+/// Icons are equal when their names are; each icon's name is unique.
 impl PartialEq for Icon {
     fn eq(&self, other: &Self) -> bool {
         self.name() == other.name()
@@ -233,18 +232,20 @@ pub(crate) const CIRCLE: [(f32, f32); 17] = [
     (1.0, 0.0),
 ];
 
-/// The magnifier's lens: its centre, across and down from the top left, and its radius, as
-/// fractions of the square.
+/// The magnifier lens's centre, across and down from the top left, as a fraction of the square.
 const LENS_CENTRE: f32 = 0.42;
+/// The lens's radius, as a fraction of the square.
 const LENS_RADIUS: f32 = 0.3;
 /// Where the handle meets the lens, across and down: on the rim, 45 degrees down from the right.
 const LENS_RIM: f32 = LENS_CENTRE + LENS_RADIUS * COS_45;
 /// Where the magnifier's handle ends, across and down: short of the corner, so the stroke
 /// stays inside the square.
 const HANDLE_END: f32 = 0.9;
-/// The gear's hub radius, and where its eight teeth start and end, from its centre.
+/// The gear's hub radius, as a fraction of the square.
 const HUB_RADIUS: f32 = 0.2;
+/// Where the gear's teeth start, from its centre.
 const TOOTH_INNER: f32 = 0.3;
+/// Where the gear's teeth end, from its centre.
 const TOOTH_OUTER: f32 = 0.42;
 
 /// A gear's tooth pointing at `(cos, sin)` from the centre of the square.
@@ -253,23 +254,4 @@ const fn tooth(cos: f32, sin: f32) -> [(f32, f32); 2] {
         (0.5 + TOOTH_INNER * cos, 0.5 + TOOTH_INNER * sin),
         (0.5 + TOOTH_OUTER * cos, 0.5 + TOOTH_OUTER * sin),
     ]
-}
-
-/// A filled dot of `diameter` in `color`, centred on `centre`: a fan of triangles round the
-/// unit circle.
-#[cfg(feature = "row-parts")]
-pub(crate) fn dot(centre: Point, diameter: f32, color: ColorToken) -> Command {
-    let radius = diameter / 2.0;
-    let at = |(cos, sin): &(f32, f32)| Point::new(centre.x + radius * cos, centre.y + radius * sin);
-    let triangles = CIRCLE
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [a, b] => Some([centre, at(a), at(b)]),
-            _ => None,
-        })
-        .collect();
-    Command::FillTriangles {
-        color: color.into(),
-        triangles,
-    }
 }

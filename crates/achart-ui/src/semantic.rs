@@ -21,6 +21,8 @@ use crate::layout::{Ctx, Laid, Part, float};
 use crate::number;
 use crate::ui::{Area, MenuAnchor, Open};
 use crate::widget::{Choices, List, MenuItem, MenuTrigger, NumberField, Table, Widget};
+#[cfg(feature = "row-parts")]
+use crate::widget::{RowEnd, RowParts};
 
 /// The id of the node for the panel as a whole.
 const ROOT: u64 = 0;
@@ -237,11 +239,12 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
         };
         let content = list.rows.row(i);
         let mut row_node = Node::new(list.row_key(i).0, Role::Row, content.as_ref(), row_rect);
+        // A plain row, without the row grid, has nothing after its name to read.
         #[cfg(feature = "row-parts")]
         {
             let parts = list.rows.parts(i);
             row_node.value = row_value(&parts, list.selected == Some(i));
-            row_node.states.checked = parts.end.contains(&crate::RowEnd::Dot);
+            row_node.states.checked = parts.end.contains(&RowEnd::Dot);
         }
         row_node.states.selected = list.selected == Some(i);
         row_node.states.disabled = list.on_select.is_none();
@@ -253,24 +256,24 @@ fn rows<M>(mut node: Node, list: &List<'_, M>, laid: &Laid<'_, M>, row: f32) -> 
 /// What a screen reader reads after a row's name: its hint and the text at its end, keys
 /// joined with `+`, as the row shows them.
 #[cfg(feature = "row-parts")]
-fn row_value(parts: &crate::RowParts<'_>, selected: bool) -> String {
+fn row_value(parts: &RowParts<'_>, selected: bool) -> String {
     let mut said: Vec<String> = Vec::new();
     if !parts.hint.is_empty() {
         said.push(parts.hint.as_ref().into());
     }
     for part in &parts.end {
         match part {
-            crate::RowEnd::Text(text) => said.push(text.as_ref().into()),
-            crate::RowEnd::Selected(text) => {
+            RowEnd::Text(text) => said.push(text.as_ref().into()),
+            RowEnd::Selected(text) => {
                 if selected {
                     said.push(text.as_ref().into());
                 }
             }
-            crate::RowEnd::Keys(keys) => {
+            RowEnd::Keys(keys) => {
                 let keys: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
                 said.push(keys.join("+"));
             }
-            crate::RowEnd::Dot => {}
+            RowEnd::Dot => {}
         }
     }
     said.join(", ")
