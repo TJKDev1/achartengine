@@ -278,7 +278,7 @@ fn bundled_plugins_are_listed_apart_from_installed_ones() {
 }
 
 #[test]
-fn bundled_plugins_alone_say_none_are_installed() {
+fn installed_group_says_none_when_only_bundled() {
     let manager = PluginManager::new(&[]).with_bundled(vec![bundled("app.candles", &[], true)]);
     assert_eq!(
         manager.bundled(),

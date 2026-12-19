@@ -19,8 +19,8 @@ use crate::install::Listed;
 /// the user review a plugin's permissions or remove it.
 ///
 /// An app that bundles plugins lists them too, with [`with_bundled`](Self::with_bundled). They
-/// are drawn under "Built in", above the installed ones under "Installed", and have no buttons:
-/// their grants come from the app, so there is nothing for the user to review.
+/// are drawn under "Built in", above the installed ones under "Installed". The app gives them
+/// their grants, so their rows have no buttons.
 ///
 /// The manager only asks: a click gives the app a [`ManagerRequest`], and the app opens a
 /// [`PermissionPrompt`](crate::PermissionPrompt) or calls
