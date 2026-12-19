@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use achart_host::read_manifest;
 
-use crate::DesktopError;
 use crate::host::tests::{host, no_settings, wasm};
 use crate::host::{Host, PluginLoaded};
 use crate::tests::empty_folder;
+use crate::{DesktopError, YourDefaults};
 
 /// How long a test waits for a worker. The test plugins compile in under a second, or come from
 /// the shared test cache, so 10 s is far above it. It stays below CI's 20 s mutant timeout, so a
@@ -80,7 +80,7 @@ fn a_load_compiles_on_a_worker_and_finishes_on_the_loop() {
     );
     assert!(
         matches!(
-            host.add_node(&id, no_settings()),
+            host.add_node(&id, no_settings(), YourDefaults::none()),
             Err(DesktopError::UnknownPlugin(_))
         ),
         "a node of it can't start yet"
@@ -97,7 +97,8 @@ fn a_load_compiles_on_a_worker_and_finishes_on_the_loop() {
         host.grants(&id).unwrap().permissions(),
         manifest.permissions
     );
-    host.add_node(&id, no_settings()).unwrap();
+    host.add_node(&id, no_settings(), YourDefaults::none())
+        .unwrap();
     assert!(host.finish_loads().is_empty(), "each load finishes once");
     let _cleanup = fs::remove_dir_all(&folder);
 }
