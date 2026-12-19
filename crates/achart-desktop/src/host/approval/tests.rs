@@ -291,7 +291,9 @@ fn add(host: &mut Host, mode: &str) -> NodeId {
         .with("minutes", 1_i64)
         .encode()
         .unwrap();
-    let node = host.add_node(CATALOG, settings).unwrap();
+    let node = host
+        .add_node(CATALOG, settings, YourDefaults::none())
+        .unwrap();
     host.step(Timestamp(1)).unwrap();
     node
 }

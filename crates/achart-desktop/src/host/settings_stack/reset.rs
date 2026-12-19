@@ -9,9 +9,7 @@
 //!
 //! Your defaults' rules for a symbol or a timeframe also live in the preferences file, and the
 //! reset takes them out of it in the same step, as [`Host::set_your_defaults`] edits it: an app
-//! edit in the group holds what changed, so [`Host::undo_with_preferences`] puts it back. Version
-//! 1 of the file holds no such rules (#329), so today a reset removes nothing from the file;
-//! [`file_rules`] is where version 2 adds them.
+//! edit in the group holds what changed, so [`Host::undo_with_preferences`] puts it back.
 
 use std::collections::BTreeSet;
 
@@ -22,6 +20,7 @@ use super::{LayerTarget, Pending, StackError, Subject, TargetScope, Variant, own
 use crate::host::Host;
 use crate::settings::Preferences;
 use crate::windows::edit::next;
+use achart_workspace::share::DefaultsVariant;
 
 /// The undo step's label.
 const LABEL: &str = "Reset chart";
@@ -92,18 +91,18 @@ impl Host {
         chart: ChartId,
     ) -> Result<ChartReset, DefaultsError> {
         let reset = self.chart_reset(chart).map_err(DefaultsError::Stack)?;
-        let file = file_rules(&reset);
-        self.make_reset(preferences, &reset, &file)?;
+        let state = self.chart_state(chart).map_err(DefaultsError::Stack)?;
+        self.make_reset(preferences, &reset, rules_for_chart(&state))?;
         Ok(reset)
     }
 
-    /// Removes `reset`'s layers from the graph and `file`'s fields from your defaults in the
-    /// preferences file, in one undo group, with the replaces and series edits that causes.
+    /// Removes `reset`'s layers from the graph and the rules `file` picks from your defaults in
+    /// the preferences file, in one undo group, with the replaces and series edits that causes.
     fn make_reset(
         &mut self,
         preferences: &mut Preferences,
         reset: &ChartReset,
-        file: &[(String, String)],
+        file: impl Fn(&DefaultsVariant) -> bool,
     ) -> Result<(), DefaultsError> {
         let mut pending = Pending::default();
         let mut subjects = Vec::new();
@@ -130,19 +129,20 @@ impl Host {
         made
     }
 
-    /// Takes `file`'s fields out of your defaults in the preferences file, and records what
-    /// changed in the graph's open group. An empty `file` leaves the file unread, so a reset
-    /// works while the file can't be read.
+    /// Takes the rules `file` picks out of your defaults in the preferences file, of each loaded
+    /// plugin, and records what changed in the graph's open group. Does nothing if the file
+    /// held no such rule when last read, so a reset works while the file can't be read.
     fn remove_from_your_defaults(
         &mut self,
         preferences: &mut Preferences,
-        file: &[(String, String)],
+        file: impl Fn(&DefaultsVariant) -> bool,
     ) -> Result<(), DefaultsError> {
-        if file.is_empty() {
+        if !preferences.has_rules(&file) {
             return Ok(());
         }
+        let host: &Self = self;
         let changes = preferences
-            .remove_plugin_fields(file)
+            .remove_rules(file, |plugin| host.schema_of(plugin).ok())
             .map_err(DefaultsError::Preferences)?;
         record(&mut self.graph, &changes);
         Ok(())
@@ -225,13 +225,11 @@ impl Resetting {
     }
 }
 
-/// The fields of your defaults in the preferences file that `reset` removes, each a plugin and
-/// one of its fields. Those are your defaults' rules for the chart's symbol or timeframe, which
-/// `reset.layers` lists as the workspace's copy of them. The file's version 1 holds your
-/// defaults for every symbol and timeframe only, which reach every chart, so there are none
-/// until version 2 (#329) adds the rules and this reads them.
-fn file_rules(_reset: &ChartReset) -> Vec<(String, String)> {
-    Vec::new()
+/// Whether a reset of the chart showing `state` removes a rule of your defaults in the
+/// preferences file: the rules for its symbol, its timeframe or both, in every plugin. The
+/// workspace's copy of the same rules is in [`ChartReset::layers`].
+fn rules_for_chart(state: &ChartState) -> impl Fn(&DefaultsVariant) -> bool + '_ {
+    |variant| is_rule_for(&Variant::from(variant), state)
 }
 
 /// Whether `variant` is a rule for `state`'s symbol, its timeframe or both. A layer for every

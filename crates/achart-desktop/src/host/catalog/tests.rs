@@ -272,7 +272,8 @@ fn a_catalog_resolves_the_plugins_your_and_the_workspaces_values() {
 fn a_workspace_with_a_node_of_the_plugin_reads_no_defaults_from_the_file() {
     let folder = empty_folder("catalog-node");
     let mut host = host(&folder);
-    host.add_resolved(CATALOG, None).unwrap();
+    host.add_resolved(CATALOG, None, YourDefaults::none())
+        .unwrap();
     let resolved = Settings::decode(
         &host
             .catalog_settings(CATALOG, yours(&defaults("online")))

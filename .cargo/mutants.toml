@@ -103,10 +103,6 @@ exclude_re = [
   # With `||`, `Host::shell_view` sets the shell's View deadline without a View watch as well,
   # where nothing ticks the runtime, so the deadline never passes.
   'achart-desktop/src/host/shell\.rs:\d+:28: replace && with \|\| in Host::shell_view',
-  # `file_rules` returns nothing until preferences v2 (#329); remove this entry when #329 fills
-  # it. Version 1 of the preferences file holds no rules for a symbol or a timeframe, so
-  # `vec![]` is what it returns today.
-  'achart-desktop/src/host/settings_stack/reset\.rs:.* replace file_rules -> ',
 ]
 
 # The renderer talks to a GPU and a window, which CI doesn't have, and so does the texture

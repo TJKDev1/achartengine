@@ -13,6 +13,7 @@ use achart_series::Line;
 use achart_view::{Beside, Direction, LinkGroup, Place};
 
 use super::{App, SIZE, moved, new_chart, press, rect, release, secondary};
+use crate::YourDefaults;
 use crate::host::tests::{wake_and_step, wasm};
 use crate::{PlacedPanel, Placement, WindowKey};
 
@@ -208,7 +209,11 @@ fn attach_series_to(app: &mut App, charts: &[ChartId]) {
         .unwrap();
     let walk = app
         .host
-        .add_resolved(&walk_id, Some(GraphOwner::Chart(charts[0])))
+        .add_resolved(
+            &walk_id,
+            Some(GraphOwner::Chart(charts[0])),
+            YourDefaults::none(),
+        )
         .unwrap();
     for step in 1..=4 {
         wake_and_step(&mut app.host, walk, step * 60_000);

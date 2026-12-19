@@ -7,6 +7,7 @@ use achart_host::settings_schema::{StaticField, StaticGroup, StaticSettingsSchem
 use super::*;
 use crate::keymap::{CommandRef, chord_from_text};
 use crate::tests::empty_folder;
+use achart_workspace::share::DefaultsVariant;
 
 const APP: StaticSettingsSchema = StaticSettingsSchema::new(&[
     crate::APPEARANCE,
@@ -1241,12 +1242,18 @@ fn an_edit_of_a_version_1_section_drops_its_defaults_and_records_the_version() {
     let sma = SMA.to_schema();
     let mut preferences = Preferences::open(&path).unwrap();
     let changes = preferences
-        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(30)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(30)))],
+        )
         .unwrap();
     assert_eq!(
         changes,
         [FieldChange {
             plugin: "achart.sma".into(),
+            variant: None,
             field: "period".into(),
             before: None,
             after: Some(Setting::Int(30)),
@@ -1327,7 +1334,12 @@ fn an_edit_of_an_older_section_migrates_it_with_its_variants() {
         "a copy keeps the version, so the resolver migrates it"
     );
     preferences
-        .set_plugin_fields("achart.sma", &sma, &[("length", Some(Setting::Int(40)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("length", Some(Setting::Int(40)))],
+        )
         .unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(
@@ -1356,7 +1368,12 @@ fn a_section_for_a_newer_settings_version_is_kept_and_not_applied() {
     assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
 
     let error = preferences
-        .set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(40)))])
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(40)))],
+        )
         .unwrap_err();
     assert!(
         matches!(&error, PreferencesError::NewerSettings { plugin, version: 3 } if plugin == "achart.sma"),
@@ -1373,6 +1390,7 @@ fn a_section_for_a_newer_settings_version_is_kept_and_not_applied() {
     ));
     let undo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(30)),
         after: None,
@@ -1397,6 +1415,7 @@ fn an_undo_skips_a_plugin_with_no_schema() {
     let mut preferences = Preferences::open(&path).unwrap();
     let undo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(30)),
         after: None,
@@ -1425,7 +1444,12 @@ fn a_refused_edit_still_reads_the_file_that_changed_on_disk() {
     let newer = VARIANTS.replace("\"achart.sma\" = 1", "\"achart.sma\" = 3");
     fs::write(&path, &newer).unwrap();
     assert!(matches!(
-        preferences.set_plugin_fields("achart.sma", &sma, &[("period", Some(Setting::Int(5)))]),
+        preferences.set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("period", Some(Setting::Int(5)))]
+        ),
         Err(PreferencesError::NewerSettings { .. })
     ));
     assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 3);
@@ -1442,7 +1466,7 @@ fn an_edit_that_changes_nothing_keeps_what_the_file_holds() {
     fs::create_dir_all(&folder).unwrap();
     fs::write(&path, "version = 1\n[plugin.\"achart.sma\"]\nperiod = 20\n").unwrap();
     preferences
-        .set_plugin_fields("achart.sma", &sma, &[("other", None)])
+        .set_plugin_fields("achart.sma", None, &sma, &[("other", None)])
         .unwrap();
     assert_eq!(
         preferences,
@@ -1462,6 +1486,7 @@ fn a_step_over_a_version_1_section_that_holds_another_value_is_left_alone() {
     let mut preferences = Preferences::open(&path).unwrap();
     let stale = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(40)),
@@ -1481,6 +1506,7 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
     let mut preferences = Preferences::open(&path).unwrap();
     let redo = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(30)),
@@ -1490,6 +1516,7 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
 
     let stale = FieldChange {
         plugin: "achart.sma".into(),
+        variant: None,
         field: "period".into(),
         before: Some(Setting::Int(20)),
         after: Some(Setting::Int(40)),
@@ -1504,48 +1531,107 @@ fn a_step_recorded_over_a_version_1_default_still_walks() {
 }
 
 #[test]
-fn removing_plugin_fields_writes_once_and_only_what_the_file_holds() {
-    let folder = empty_folder("prefs-remove-fields");
+fn removing_rules_a_file_doesnt_hold_writes_nothing() {
+    let folder = empty_folder("prefs-remove-no-rules");
     let path = folder.join("preferences.toml");
     let sma = SMA.to_schema();
-    let mut preferences = Preferences::open(&path).unwrap();
-    let missing = [("achart.sma".to_owned(), "period".to_owned())];
-    assert_eq!(preferences.remove_plugin_fields(&missing).unwrap(), []);
-    assert!(
-        !path.exists(),
-        "removing what the file doesn't hold writes nothing"
-    );
+    let mut empty = Preferences::open(&path).unwrap();
+    assert!(!empty.has_rules(|_| true));
+    assert_eq!(empty.remove_rules(|_| true, |_| Some(&sma)).unwrap(), []);
+    assert!(!path.exists(), "removing nothing writes nothing");
+}
 
-    preferences
-        .set_plugin("achart.sma", &sma, Settings::new().with("period", 9_i64))
-        .unwrap();
-    preferences
-        .set_plugin("b.sma", &sma, Settings::new().with("period", 7_i64))
-        .unwrap();
-    let both = [
-        ("achart.sma".to_owned(), "period".to_owned()),
-        ("b.sma".to_owned(), "period".to_owned()),
-    ];
-    let changes = preferences.remove_plugin_fields(&both).unwrap();
-    assert_eq!(
+/// [`VARIANTS`] without the values for every symbol and timeframe, with a 1h rule of three more
+/// plugins: `b.sma`, `gone.sma`, which a test has no schema for, and `newer.sma`, for a newer
+/// settings version.
+fn rules_file() -> String {
+    format!(
+        "{}\n[plugin.\"b.sma\".timeframe.\"1h\"]\nperiod = 7\nother = 1\n\
+         [plugin.\"gone.sma\".timeframe.\"1h\"]\nperiod = 3\n\
+         [plugin.\"newer.sma\".timeframe.\"1h\"]\nperiod = 4\n",
+        VARIANTS
+            .replace("[plugin.\"achart.sma\"]\nperiod = 30\n", "")
+            .replace(
+                "[settings-versions]\n",
+                "[settings-versions]\n\"newer.sma\" = 9\n"
+            )
+    )
+}
+
+#[test]
+fn removing_rules_writes_once_and_only_the_rules_picked() {
+    let folder = empty_folder("prefs-remove-rules");
+    let path = folder.join("preferences.toml");
+    let hour = DefaultsVariant::Timeframe("1h".into());
+    let picks_hour = |variant: &DefaultsVariant| *variant == hour;
+    let sma = SMA.to_schema();
+    let loaded = |plugin: &str| (plugin != "gone.sma").then_some(&sma);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(&path, rules_file()).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert!(preferences.has_rules(picks_hour));
+    let changes = preferences.remove_rules(picks_hour, loaded).unwrap();
+    assert!(
         changes
             .iter()
-            .map(|change| (
+            .all(|change| change.variant.as_ref() == Some(&hour) && change.after.is_none())
+    );
+    let removed: Vec<_> = changes
+        .iter()
+        .map(|change| {
+            (
                 change.plugin.as_str(),
-                change.before.clone(),
-                change.after.clone()
-            ))
-            .collect::<Vec<_>>(),
+                change.field.as_str(),
+                &change.before,
+            )
+        })
+        .collect();
+    let before = |value: i64| Some(Setting::Int(value));
+    assert_eq!(
+        removed,
         [
-            ("achart.sma", Some(Setting::Int(9)), None),
-            ("b.sma", Some(Setting::Int(7)), None),
+            ("achart.sma", "period", &before(50)),
+            ("b.sma", "other", &before(1)),
+            ("b.sma", "period", &before(7)),
         ],
         "each removed field with its value before"
     );
     let text = fs::read_to_string(&path).unwrap();
     assert!(
-        !text.contains("achart.sma") && !text.contains("b.sma"),
+        !text.contains("b.sma"),
         "a section left empty is dropped: {text}"
     );
+    assert!(
+        !text.contains("[plugin.\"achart.sma\".timeframe.\"1h\"]")
+            && text.contains("[plugin.\"achart.sma\".symbol.\"BTC/USD\".timeframe.\"1h\"]"),
+        "only the rules picked go: {text}"
+    );
+    assert!(
+        text.contains("[plugin.\"gone.sma\".timeframe.\"1h\"]")
+            && text.contains("[plugin.\"newer.sma\".timeframe.\"1h\"]"),
+        "the rules of a plugin with no schema or of a newer settings version stay: {text}"
+    );
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_rule_names_its_rule_only_with_every_part_it_has_filled_in() {
+    let timeframe = |text: &str| DefaultsVariant::Timeframe(text.into());
+    let symbol = |text: &str| DefaultsVariant::Symbol(text.into());
+    let both = |symbol: &str, timeframe: &str| DefaultsVariant::Both {
+        symbol: symbol.into(),
+        timeframe: timeframe.into(),
+    };
+    assert!(names_its_rule(None), "every symbol and timeframe");
+    assert!(names_its_rule(Some(&timeframe("1h"))));
+    assert!(!names_its_rule(Some(&timeframe(""))));
+    assert!(names_its_rule(Some(&symbol("BTCUSDT"))));
+    assert!(!names_its_rule(Some(&symbol(""))));
+    assert!(names_its_rule(Some(&both("BTCUSDT", "1h"))));
+    assert!(!names_its_rule(Some(&both("", "1h"))), "an empty symbol");
+    assert!(
+        !names_its_rule(Some(&both("BTCUSDT", ""))),
+        "an empty timeframe"
+    );
+    assert!(!names_its_rule(Some(&both("", ""))));
 }

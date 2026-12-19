@@ -119,6 +119,9 @@ pub enum PreferencesError {
     InvalidChord(Chord),
     /// A plugin or command id that isn't an id (ADR 0052), so nothing was saved.
     InvalidId(String),
+    /// A rule of your defaults whose symbol or timeframe is empty, which the file can't hold,
+    /// so nothing was saved.
+    EmptyRule,
     /// Your defaults for the plugin were written for a newer settings version than the loaded
     /// plugin's, so they can't be edited until it's installed (ADR 0062). Nothing was saved.
     NewerSettings {
@@ -377,72 +380,103 @@ impl Preferences {
         })
     }
 
-    /// Sets each of `fields` in `plugin`'s section, or takes it out with `None`, in one save,
-    /// and returns what changed: each field whose value differs, with its value before. Fields
-    /// left out stay as they are. Nothing is written if nothing changes.
+    /// Sets each of `fields` in `plugin`'s section, or takes one out when its value is `None`,
+    /// in one save, and returns what changed: each field whose value differs, with its value
+    /// before. `variant` names the rule the fields belong to, `None` for every symbol and
+    /// timeframe. Fields left out stay as they are. Nothing is written if nothing changes.
     ///
     /// # Errors
     ///
-    /// As [`set_plugin`](Self::set_plugin), checking each value against its field of `schema`.
+    /// As [`set_plugin`](Self::set_plugin), checking each value against its field of `schema`,
+    /// and [`PreferencesError::EmptyRule`] if `variant` names an empty symbol or timeframe.
     pub(crate) fn set_plugin_fields(
         &mut self,
         plugin: &str,
+        variant: Option<&DefaultsVariant>,
         schema: &SettingsSchema,
         fields: &[(&str, Option<Setting>)],
     ) -> Result<Vec<FieldChange>, PreferencesError> {
         check_plugin_fields(plugin, schema, fields)?;
+        if !names_its_rule(variant) {
+            return Err(PreferencesError::EmptyRule);
+        }
         let mut changes = Vec::new();
         self.update(|values| {
-            let section = &mut migrate_section(values, plugin, schema)?.values;
+            let section = migrate_section(values, plugin, schema)?;
+            let settings = section.values_for(variant);
             for (field, after) in fields {
-                let before = section.get(field).cloned();
+                let before = settings.get(field).cloned();
                 if before == *after {
                     continue;
                 }
-                *section = with_field(section, field, after.clone());
+                *settings = with_field(settings, field, after.clone());
                 changes.push(FieldChange {
                     plugin: plugin.into(),
+                    variant: variant.cloned(),
                     field: (*field).into(),
                     before,
                     after: after.clone(),
                 });
             }
+            section.drop_if_empty(variant);
             drop_if_empty(values, plugin);
             Ok(!changes.is_empty())
         })?;
         Ok(changes)
     }
 
-    /// Takes each of `fields`, a plugin and one of its fields, out of your defaults for every
-    /// symbol and timeframe, in one save across every plugin, and returns what changed: each
-    /// field the file held, with its value before. Nothing is written if the file holds none of
-    /// them.
+    /// Whether your defaults in the file, as last read, hold a rule `applies` picks, in any
+    /// plugin.
+    pub(crate) fn has_rules(&self, applies: impl Fn(&DefaultsVariant) -> bool) -> bool {
+        self.values
+            .plugins
+            .values()
+            .flat_map(|section| section.variants.keys())
+            .any(applies)
+    }
+
+    /// Removes every rule `applies` picks, in every plugin `schema_of` has a schema for, in one
+    /// save, and returns each removed field with its value before. Each such plugin's section
+    /// is migrated first, so an undo puts the values back for the same settings version; one
+    /// for a newer settings version is left alone, as is a plugin with no schema, whose rules
+    /// an undo couldn't put back. Nothing is written if nothing is removed.
     ///
     /// # Errors
     ///
     /// As [`set_plugin`](Self::set_plugin) for the file. Nothing changes then.
-    pub(crate) fn remove_plugin_fields(
+    pub(crate) fn remove_rules<'s>(
         &mut self,
-        fields: &[(String, String)],
+        applies: impl Fn(&DefaultsVariant) -> bool,
+        schema_of: impl Fn(&str) -> Option<&'s SettingsSchema>,
     ) -> Result<Vec<FieldChange>, PreferencesError> {
         let mut changes = Vec::new();
         self.update(|values| {
-            for (plugin, field) in fields {
-                let Some(section) = values.plugins.get_mut(plugin) else {
+            for (plugin, section) in &mut values.plugins {
+                let Some(schema) = schema_of(plugin) else {
                     continue;
                 };
-                let Some(before) = section.values.get(field).cloned() else {
+                let Ok(migrated) = section.migrated(plugin, schema) else {
                     continue;
                 };
-                section.values = with_field(&section.values, field, None);
-                drop_if_empty(values, plugin);
-                changes.push(FieldChange {
-                    plugin: plugin.clone(),
-                    field: field.clone(),
-                    before: Some(before),
-                    after: None,
-                });
+                if !migrated.variants.keys().any(&applies) {
+                    continue;
+                }
+                *section = migrated;
+                let (removed, kept) = std::mem::take(&mut section.variants)
+                    .into_iter()
+                    .partition(|(variant, _)| applies(variant));
+                section.variants = kept;
+                for (variant, settings) in removed {
+                    changes.extend(settings.iter().map(|(field, before)| FieldChange {
+                        plugin: plugin.clone(),
+                        variant: Some(variant.clone()),
+                        field: field.into(),
+                        before: Some(before.clone()),
+                        after: None,
+                    }));
+                }
             }
+            values.plugins.retain(|_, section| !section.is_empty());
             Ok(!changes.is_empty())
         })?;
         Ok(changes)
@@ -474,16 +508,19 @@ impl Preferences {
                 };
                 let held_before = read.get(&change.plugin).is_some_and(|section| {
                     section.version.is_none()
+                        && change.variant.is_none()
                         && section.values.get(&change.field) == change.before.as_ref()
                 });
                 let Ok(section) = migrate_section(values, &change.plugin, schema) else {
                     continue;
                 };
-                let section = &mut section.values;
-                if held_before || section.get(&change.field) == change.before.as_ref() {
-                    *section = with_field(section, &change.field, change.after.clone());
+                let variant = change.variant.as_ref();
+                let settings = section.values_for(variant);
+                if held_before || settings.get(&change.field) == change.before.as_ref() {
+                    *settings = with_field(settings, &change.field, change.after.clone());
                     write |= change.before != change.after;
                 }
+                section.drop_if_empty(variant);
                 drop_if_empty(values, &change.plugin);
             }
             Ok(write)
@@ -626,6 +663,9 @@ impl Preferences {
 pub(crate) struct FieldChange {
     /// The plugin whose section it is.
     pub plugin: String,
+    /// The symbol, timeframe or both whose values hold the field, or `None` for those for
+    /// every symbol and timeframe.
+    pub variant: Option<DefaultsVariant>,
     /// The field.
     pub field: String,
     /// Its value before the edit.
@@ -641,6 +681,18 @@ impl FieldChange {
             before: self.after.clone(),
             after: self.before.clone(),
             ..self.clone()
+        }
+    }
+}
+
+/// Whether `variant`, a rule of your defaults or `None` for every symbol and timeframe, names a
+/// symbol and a timeframe that aren't empty, as the file needs.
+pub(crate) fn names_its_rule(variant: Option<&DefaultsVariant>) -> bool {
+    match variant {
+        None => true,
+        Some(DefaultsVariant::Timeframe(text) | DefaultsVariant::Symbol(text)) => !text.is_empty(),
+        Some(DefaultsVariant::Both { symbol, timeframe }) => {
+            !symbol.is_empty() && !timeframe.is_empty()
         }
     }
 }
@@ -747,6 +799,24 @@ impl PluginSection {
             values: migrate(values)?,
             variants,
         })
+    }
+
+    /// The values for every symbol and timeframe with `None`, or for `variant`, made if the
+    /// section holds none.
+    fn values_for(&mut self, variant: Option<&DefaultsVariant>) -> &mut Settings {
+        match variant {
+            None => &mut self.values,
+            Some(variant) => self.variants.entry(variant.clone()).or_default(),
+        }
+    }
+
+    /// Takes `variant`'s values out if they hold nothing.
+    fn drop_if_empty(&mut self, variant: Option<&DefaultsVariant>) {
+        if let Some(variant) = variant
+            && self.variants.get(variant).is_some_and(Settings::is_empty)
+        {
+            self.variants.remove(variant);
+        }
     }
 
     /// Whether the section holds no values, so the file needn't list it.
@@ -1001,6 +1071,7 @@ impl fmt::Display for PreferencesError {
                 write!(f, "the preferences can't hold the chord {chord:?}")
             }
             Self::InvalidId(id) => write!(f, "{id:?} isn't a plugin or command id"),
+            Self::EmptyRule => write!(f, "a rule of your defaults needs a symbol or timeframe"),
             Self::NewerSettings { plugin, version } => write!(
                 f,
                 "your defaults for `{plugin}` are for its settings version {version}, newer than \
@@ -1019,6 +1090,7 @@ impl std::error::Error for PreferencesError {
             | Self::TooLarge { .. }
             | Self::InvalidChord(_)
             | Self::InvalidId(_)
+            | Self::EmptyRule
             | Self::NewerSettings { .. } => None,
         }
     }

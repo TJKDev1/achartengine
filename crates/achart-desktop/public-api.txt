@@ -867,6 +867,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::PluginIssue
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PluginIssue
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PluginIssue
 pub enum achart_desktop::PreferencesError
+pub achart_desktop::PreferencesError::EmptyRule
 pub achart_desktop::PreferencesError::Invalid(achart_abi::settings_schema::InvalidSettings)
 pub achart_desktop::PreferencesError::InvalidChord(achart_abi::commands::chord::Chord)
 pub achart_desktop::PreferencesError::InvalidId(alloc::string::String)
@@ -2415,7 +2416,7 @@ pub fn achart_desktop::Host::release_series_drag(&mut self, achart_core::series:
 pub fn achart_desktop::Host::series(&self) -> &achart_chart::series::SeriesInstances
 pub fn achart_desktop::Host::series_mut(&mut self) -> &mut achart_chart::series::SeriesInstances
 impl achart_desktop::Host
-pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::add_node(&mut self, &str, alloc::vec::Vec<u8>, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::bus(&self) -> &achart_host::bus::Bus
 pub fn achart_desktop::Host::compile_count(&self) -> u64
 pub fn achart_desktop::Host::deliver(&mut self)
@@ -2445,7 +2446,7 @@ pub fn achart_desktop::Host::set_scale_factor(&self, f64)
 pub fn achart_desktop::Host::use_scale_factor(&self, f64)
 pub fn achart_desktop::Host::watch_views(&mut self)
 impl achart_desktop::Host
-pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
+pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::add_resolved_series(&mut self, achart_core::series::Series) -> core::result::Result<achart_core::series::SeriesId, achart_desktop::StackError>
 pub fn achart_desktop::Host::move_chart(&mut self, achart_core::chart::ChartId, achart_core::chart::WindowId) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::resolve_settings(&self, achart_desktop::Subject) -> core::result::Result<achart_host::settings_stack::Resolved, achart_desktop::StackError>
@@ -2521,6 +2522,9 @@ impl achart_desktop::Host
 pub fn achart_desktop::Host::open_workspace(&mut self, &std::path::Path) -> core::result::Result<achart_desktop::Opened, achart_desktop::WorkspaceError>
 pub fn achart_desktop::Host::save_workspace(&mut self, &std::path::Path, &[achart_workspace::SavedWindow]) -> core::result::Result<(), achart_desktop::WorkspaceError>
 impl achart_desktop::Host
+pub fn achart_desktop::Host::outdated_defaults_copies(&self, &achart_desktop::Preferences) -> alloc::vec::Vec<alloc::string::String>
+pub fn achart_desktop::Host::update_defaults_copy(&mut self, &str, achart_desktop::YourDefaults<'_>) -> core::result::Result<(), achart_desktop::StackError>
+impl achart_desktop::Host
 pub fn achart_desktop::Host::preview_setup(&self, &achart_desktop::ReadSetup, &achart_desktop::SetupImportTarget) -> achart_desktop::SetupImportPreview
 pub fn achart_desktop::Host::preview_share(&self, &achart_workspace::share::ShareFile, &achart_desktop::ImportTarget) -> achart_desktop::ImportPreview
 impl achart_desktop::Host
@@ -2532,7 +2536,7 @@ pub fn achart_desktop::Host::undo(&mut self) -> core::result::Result<achart_core
 pub fn achart_desktop::Host::with_factory<T>(&mut self, impl core::ops::function::FnOnce(&mut achart_core::graph::Graph, &mut dyn achart_core::description::NodeFactory) -> T) -> T
 impl achart_desktop::Host
 pub fn achart_desktop::Host::redo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
-pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
+pub fn achart_desktop::Host::set_your_defaults(&mut self, &mut achart_desktop::Preferences, &str, &achart_desktop::Variant, &[(&str, core::option::Option<achart_core::settings::Setting>)]) -> core::result::Result<(), achart_desktop::DefaultsError>
 pub fn achart_desktop::Host::undo_with_preferences(&mut self, &mut achart_desktop::Preferences) -> core::result::Result<achart_core::graph::history::Walked, achart_desktop::PreferencesUndoError>
 impl achart_desktop::Host
 pub fn achart_desktop::Host::set_approval(&mut self, &str, &[achart_abi::manifest::Permission]) -> core::result::Result<achart_desktop::Regranted, achart_desktop::DesktopError>

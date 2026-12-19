@@ -19,6 +19,7 @@ use achart_view::{Beside, Chart, Direction, PaneLayout, Place};
 use winit::dpi::LogicalSize;
 
 use super::{Arranged, Frame, Target, is_paste, is_paste_on, node_number, window_view};
+use crate::YourDefaults;
 use crate::host::tests::{host, no_settings, wasm};
 use crate::keymap::PrimaryModifier;
 use crate::tests::empty_folder;
@@ -326,7 +327,7 @@ fn a_shell_plugin_starts_only_as_the_shell_with_its_state() {
     let (key, _, right) = app.two_charts();
     assert_eq!(app.host.shell(), None);
     assert!(matches!(
-        app.host.add_node(SHELL, no_settings()),
+        app.host.add_node(SHELL, no_settings(), YourDefaults::none()),
         Err(DesktopError::NotANode(id)) if id == SHELL
     ));
     let theme = app.theme.clone();

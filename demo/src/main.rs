@@ -253,6 +253,13 @@ fn open_graph(
     let sma_plugin = load(host, &plugins.join("achart_plugin_sma.wasm"))?;
     if data.join(WORKSPACE_FILE).is_file() {
         let opened = host.open_workspace(data)?;
+        // An app offers to update a copy of your defaults the file has moved on from; the demo
+        // names them.
+        for plugin in host.outdated_defaults_copies(preferences) {
+            report(&format!(
+                "your defaults for {plugin} changed since the workspace took them"
+            ));
+        }
         let walk = node_of(host, &walk_plugin.id)?;
         let sma = node_of(host, &sma_plugin.id)?;
         return Ok(OpenedGraph {
@@ -416,14 +423,20 @@ fn load(host: &mut Host, path: &Path) -> Result<Loaded, Box<dyn Error>> {
     Ok(Loaded { id, schema })
 }
 
-/// Adds a node of `plugin` with the settings the preferences give it.
+/// Adds a node of `plugin` with the settings the preferences give it, and the workspace's copy
+/// of your defaults for it.
 fn add_node(
     host: &mut Host,
     preferences: &Preferences,
     plugin: &Loaded,
 ) -> Result<NodeId, Box<dyn Error>> {
     let settings = preferences.plugin(&plugin.id, &plugin.schema);
-    Ok(host.add_node(&plugin.id, settings.encode()?)?)
+    let your_defaults = preferences.your_defaults(&plugin.id, &plugin.schema);
+    Ok(host.add_node(
+        &plugin.id,
+        settings.encode()?,
+        your_defaults.as_your_defaults(),
+    )?)
 }
 
 /// The first node of `plugin` in the graph the host opened.

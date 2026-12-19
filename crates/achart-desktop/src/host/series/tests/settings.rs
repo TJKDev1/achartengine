@@ -17,6 +17,7 @@ use achart_host::{LayerValues, Source, View, WarningKind, read_settings_schema, 
 use achart_series::Histogram;
 
 use super::{NATIVE, PLUGIN, clipped, draw};
+use crate::YourDefaults;
 use crate::host::tests::{host as new_host, wasm};
 use crate::keymap::Owner as PageOwner;
 use crate::storage::FileStorage;
@@ -366,7 +367,9 @@ fn a_multi_role_plugin_appears_once_and_resolves_both_node_and_series() {
         "multi-role plugin is listed once in settings_schemas"
     );
 
-    let node = host.add_resolved("test.multi", None).unwrap();
+    let node = host
+        .add_resolved("test.multi", None, YourDefaults::none())
+        .unwrap();
     let series = host
         .add_resolved_series(Series {
             kind: "test.multi".into(),

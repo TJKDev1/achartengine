@@ -19,6 +19,7 @@ use achart_workspace::{
 
 use super::{PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, read_error};
 use crate::Host;
+use crate::YourDefaults;
 use crate::host::tests::{add, cached_host, f64s, host, i64s, wasm};
 use crate::storage::FileStorage;
 use crate::tests::empty_folder;
@@ -108,7 +109,8 @@ fn add_sma(host: &mut Host, period: i64) -> NodeId {
     }
     let schema = achart_host::read_settings_schema(&wasm).unwrap().unwrap();
     let settings = schema.defaults().with("period", period).encode().unwrap();
-    host.add_node("achart.sma", settings).unwrap()
+    host.add_node("achart.sma", settings, YourDefaults::none())
+        .unwrap()
 }
 
 /// A host with a seed other than [`Session`]'s, keeping stores under `stores`, with `plugins`

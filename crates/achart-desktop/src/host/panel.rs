@@ -269,7 +269,7 @@ impl Host {
             settings,
             settings_version: settings_version(loaded.schema.as_ref()),
         };
-        self.add_started(description, Some(Owner::Window(window)))
+        self.add_started(description, Some(Owner::Window(window)), Vec::new())
     }
 
     /// Stops each of a panel's View calls 16 ms after it starts, besides its fuel, as ADR 0063

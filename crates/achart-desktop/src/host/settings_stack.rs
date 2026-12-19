@@ -89,6 +89,22 @@ pub enum Variant {
     },
 }
 
+impl Variant {
+    /// This variant as the preferences file and a share file name it, or `None` for every
+    /// symbol and timeframe, which their sections hold without a variant.
+    pub(crate) fn file_variant(&self) -> Option<DefaultsVariant> {
+        match self {
+            Self::All => None,
+            Self::Timeframe(timeframe) => Some(DefaultsVariant::Timeframe(timeframe.clone())),
+            Self::Symbol(symbol) => Some(DefaultsVariant::Symbol(symbol.clone())),
+            Self::Both { symbol, timeframe } => Some(DefaultsVariant::Both {
+                symbol: symbol.clone(),
+                timeframe: timeframe.clone(),
+            }),
+        }
+    }
+}
+
 impl From<&DefaultsVariant> for Variant {
     /// The variant a share file or the preferences file names (ADR 0062).
     fn from(variant: &DefaultsVariant) -> Self {
@@ -382,27 +398,36 @@ impl Host {
     }
 
     /// Adds a node of `plugin` owned by `owner`, built from what its stack resolves to, and
-    /// returns its id. The add and the owner are one undo step.
+    /// returns its id. If it's the workspace's first node of the plugin, the workspace copies
+    /// `your_defaults` first and the node resolves over the copy (ADR 0062). The copy and the
+    /// add, with its owner, are one undo step.
     ///
     /// # Errors
     ///
     /// [`StackError::NoSchema`] if the plugin has no settings schema, [`StackError::Owner`] if
-    /// the graph has no such chart or window, and [`DesktopError::Node`] or
+    /// the graph has no such chart or window, [`StackError::TooLarge`] if a layer of your
+    /// defaults is larger than [`MAX_LAYER_BYTES`], and [`DesktopError::Node`] or
     /// [`DesktopError::Plugin`] if the node doesn't start.
     pub fn add_resolved(
         &mut self,
         plugin: &str,
         owner: Option<Owner>,
+        your_defaults: YourDefaults<'_>,
     ) -> Result<NodeId, DesktopError> {
         let schema = self.schema_of(plugin)?;
-        let stack = self.stack_of(plugin, owner, None, &Pending::default());
-        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
+        let copy = self.defaults_copy(plugin, your_defaults)?;
+        let mut pending = Pending::default();
+        for (key, layer) in &copy {
+            pending.layers.insert(key.clone(), Some(layer.clone()));
+        }
+        let stack = self.stack_of(plugin, owner, None, &pending);
+        let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
         let description = NodeDescription {
             kind: plugin.to_owned(),
             settings: encoded(&resolved.settings)?,
             settings_version: schema.version,
         };
-        self.add_started(description, owner)
+        self.add_started(description, owner, copy)
     }
 
     /// Adds `series` with the settings its stack resolves to in place of its own, and returns
@@ -609,13 +634,16 @@ impl Host {
         }
     }
 
-    /// Starts a node from `description` and adds it, owned by `owner`. It gets no own layer:
-    /// it reads the one its description gives until an edit reaches it and writes that layer,
-    /// so a workspace that never edits a layer has none to save.
+    /// Starts a node from `description` and adds it, owned by `owner`. `copy` holds the layers
+    /// of the workspace's copy of your defaults, empty if this add takes none; the layers and
+    /// the node are one undo step. The node gets no own layer: it reads the one its description
+    /// gives until an edit reaches it and writes that layer, so a workspace that never edits a
+    /// layer has none to save.
     pub(super) fn add_started(
         &mut self,
         description: NodeDescription,
         owner: Option<Owner>,
+        copy: Vec<(Vec<u8>, SettingsLayer)>,
     ) -> Result<NodeId, DesktopError> {
         if let Some(owner) = owner
             && !self.has_owner(owner)
@@ -623,12 +651,30 @@ impl Host {
             return Err(StackError::Owner(OwnerError::NoSuchOwner(owner)).into());
         }
         let (node, linked) = self.start(&description)?;
-        let id = match owner {
-            Some(owner) => self
-                .graph
-                .add_owned(node, description, owner)
-                .map_err(StackError::Owner)?,
-            None => self.graph.add_node(node, description),
+        self.graph.begin_group();
+        let added = copy
+            .into_iter()
+            .try_for_each(|(key, layer)| self.graph.set_layer(key, layer))
+            .map_err(StackError::Layer)
+            .and_then(|()| match owner {
+                Some(owner) => self
+                    .graph
+                    .add_owned(node, description, owner)
+                    .map_err(StackError::Owner),
+                None => Ok(self.graph.add_node(node, description)),
+            });
+        let id = match added {
+            Ok(id) => {
+                self.graph.end_group();
+                id
+            }
+            Err(error) => {
+                // `set_layer` takes the copy's layers and the owner is checked above, so this
+                // isn't reached. Taking back layers and an add builds no node, so it can't
+                // fail; if it did, the edits would stay as one step to undo.
+                let _taken_back = self.with_factory(|graph, factory| graph.abandon_group(factory));
+                return Err(error.into());
+            }
         };
         keep_links(&mut self.links, vec![(id, linked)]);
         Ok(id)
@@ -1365,7 +1411,7 @@ impl Host {
     ) -> Result<NodeId, DesktopError> {
         let version = description.settings_version;
         let kind = description.kind.clone();
-        let node = self.add_started(description, Some(owner))?;
+        let node = self.add_started(description, Some(owner), Vec::new())?;
         if let Some(values) = own_bytes {
             let layer = SettingsLayer {
                 scope: LayerScope::Node(node),
@@ -1401,6 +1447,15 @@ impl NodeFactory for Prebuilt {
             message: "the node was built once already".into(),
         })
     }
+}
+
+/// The start of every key of the workspace's copy of your defaults for `plugin`: one key for
+/// the values for every symbol and timeframe, and one for each variant.
+fn defaults_prefix(plugin: &str) -> Vec<u8> {
+    let mut prefix = Vec::new();
+    push_part(&mut prefix, plugin);
+    push_part(&mut prefix, "defaults");
+    prefix
 }
 
 /// Adds `part` to `key` as a netstring.
@@ -1459,6 +1514,7 @@ fn layer_bytes(values: &Settings) -> Result<Option<Vec<u8>>, StackError> {
 }
 
 mod chart_add;
+mod copies;
 mod defaults;
 mod entry;
 mod reset;

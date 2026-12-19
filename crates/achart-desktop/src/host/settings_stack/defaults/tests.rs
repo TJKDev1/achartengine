@@ -6,11 +6,13 @@ use achart_core::{ChartState, HostEdit, NodeId, Owner, Series, UndoError, Walked
 use achart_host::LayerValues;
 
 use super::{DefaultsError, PreferencesUndoError, decode, encode, is_preferences, record};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::settings::FieldChange;
 use crate::tests::empty_folder;
 use crate::{Host, Preferences, PreferencesError};
+use achart_workspace::share::DefaultsVariant;
 
 const SMA: &str = "achart.sma";
 
@@ -29,7 +31,10 @@ fn setup(name: &str, node: bool) -> (Host, PathBuf, Option<NodeId>) {
             window: WindowId(1),
         })
         .unwrap();
-    let node = node.then(|| host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap());
+    let node = node.then(|| {
+        host.add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+            .unwrap()
+    });
     // Start with an empty history, so a test can tell whether an edit left a step.
     host.graph_mut().set_undo_limit(0);
     host.graph_mut().set_undo_limit(100);
@@ -89,7 +94,7 @@ fn undo_and_redo_restore_the_file_and_the_copy_together() {
     let default = default_period(&host);
     let mut preferences = Preferences::open(&path).unwrap();
 
-    host.set_your_defaults(&mut preferences, SMA, &nine())
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap();
     let nine = Some(Setting::Int(9));
     assert_eq!(
@@ -145,7 +150,7 @@ fn a_workspace_without_a_copy_keeps_the_file_edit_as_a_step() {
     let default = default_period(&host);
     let mut preferences = Preferences::open(&path).unwrap();
 
-    host.set_your_defaults(&mut preferences, SMA, &nine())
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap();
     assert_eq!(
         copy_period(&host),
@@ -171,7 +176,7 @@ fn a_file_that_cant_be_written_leaves_the_workspace_as_it_was() {
     let mut preferences = Preferences::empty(blocker.join("preferences.toml"));
 
     let error = host
-        .set_your_defaults(&mut preferences, SMA, &nine())
+        .set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap_err();
     assert!(matches!(error, DefaultsError::Preferences(_)), "{error:?}");
     assert_eq!(copy_period(&host), None, "the copy's edit is taken back");
@@ -188,7 +193,7 @@ fn an_undo_whose_file_cant_be_written_puts_the_workspace_back() {
     let (mut host, path, node) = setup("defaults-undo-unwritable", true);
     let node = node.unwrap();
     let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &nine())
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap();
     // A folder where the file was, which reads as an error.
     fs::remove_file(&path).unwrap();
@@ -220,11 +225,11 @@ fn an_undo_leaves_a_value_set_again_since() {
     let (mut host, path, _) = setup("defaults-undo-since", true);
     let schema = host.schema_of(SMA).unwrap().clone();
     let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &nine())
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap();
     let mut elsewhere = Preferences::open(&path).unwrap();
     elsewhere
-        .set_plugin_fields(SMA, &schema, &[("period", Some(Setting::Int(12)))])
+        .set_plugin_fields(SMA, None, &schema, &[("period", Some(Setting::Int(12)))])
         .unwrap();
 
     let undone = host.undo_with_preferences(&mut preferences).unwrap();
@@ -249,6 +254,7 @@ fn a_value_that_doesnt_fit_makes_no_edit() {
         .set_your_defaults(
             &mut preferences,
             SMA,
+            &Variant::All,
             &[("period", Some(Setting::Str("x".into())))],
         )
         .unwrap_err();
@@ -268,22 +274,41 @@ fn an_app_edit_reads_back_and_others_are_skipped() {
     let changes = vec![
         FieldChange {
             plugin: SMA.into(),
+            variant: None,
             field: "period".into(),
             before: None,
             after: Some(Setting::Int(9)),
         },
         FieldChange {
             plugin: SMA.into(),
+            variant: Some(DefaultsVariant::Timeframe("1h".into())),
             field: "column".into(),
             before: Some(Setting::Str("close".into())),
             after: None,
+        },
+        FieldChange {
+            plugin: SMA.into(),
+            variant: Some(DefaultsVariant::Symbol("BTC/USD".into())),
+            field: "period".into(),
+            before: Some(Setting::Int(3)),
+            after: Some(Setting::Int(4)),
+        },
+        FieldChange {
+            plugin: SMA.into(),
+            variant: Some(DefaultsVariant::Both {
+                symbol: "BTC/USD".into(),
+                timeframe: "1h".into(),
+            }),
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(5)),
         },
     ];
     let bytes = encode(&changes);
     assert!(is_preferences(&bytes));
     assert_eq!(decode(&bytes), Some(changes), "the bytes read back");
 
-    let later = b"28:achart-desktop.preferences.2,".to_vec();
+    let later = b"28:achart-desktop.preferences.3,".to_vec();
     assert!(is_preferences(&later), "a later version is the file's too");
     assert_eq!(decode(&later), None, "a later version is skipped");
     let layouts = b"24:achart-desktop.layouts.1,".to_vec();
@@ -309,7 +334,7 @@ fn a_workspace_with_a_series_of_the_plugin_takes_the_copy() {
         })
         .unwrap();
     let mut preferences = Preferences::open(&path).unwrap();
-    host.set_your_defaults(&mut preferences, SMA, &nine())
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &nine())
         .unwrap();
     assert_eq!(copy_period(&host), Some(Setting::Int(9)));
     let settings = &host.graph().series(series).unwrap().settings;
@@ -387,7 +412,7 @@ fn an_undo_of_a_field_set_twice_puts_back_its_first_value() {
         ("period", Some(Setting::Int(9))),
         ("period", Some(Setting::Int(12))),
     ];
-    host.set_your_defaults(&mut preferences, SMA, &twice)
+    host.set_your_defaults(&mut preferences, SMA, &Variant::All, &twice)
         .unwrap();
     assert_eq!(file_period(&host, &path), Setting::Int(12));
 
@@ -401,27 +426,74 @@ fn an_undo_of_a_field_set_twice_puts_back_its_first_value() {
 }
 
 #[test]
+fn an_app_edit_from_before_variants_reads_as_one_of_every_symbol_and_timeframe() {
+    let nine = Settings::new().with("period", 9_i64).encode().unwrap();
+    let mut expected_1 = b"28:achart-desktop.preferences.1,10:achart.sma,6:period,0:,".to_vec();
+    expected_1.extend(format!("{}:", nine.len()).bytes());
+    expected_1.extend(&nine);
+    expected_1.push(b',');
+    assert_eq!(
+        decode(&expected_1),
+        Some(vec![FieldChange {
+            plugin: SMA.into(),
+            variant: None,
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(9)),
+        }]),
+        "a version 1 edit reads as one of every symbol and timeframe"
+    );
+    let unknown_variant =
+        b"28:achart-desktop.preferences.2,10:achart.sma,5:range,1:x,6:period,0:,0:,";
+    assert_eq!(
+        decode(unknown_variant),
+        None,
+        "an unknown variant doesn't read"
+    );
+}
+
+#[test]
 fn a_walk_skips_changes_that_set_your_defaults_couldnt_make() {
     let (mut host, path, _) = setup("defaults-forged", true);
     let mut preferences = Preferences::open(&path).unwrap();
     let forged = [
         FieldChange {
             plugin: "evil.plugin".into(),
+            variant: None,
             field: "period".into(),
             before: None,
             after: Some(Setting::Int(1)),
         },
         FieldChange {
             plugin: SMA.into(),
+            variant: None,
             field: "period".into(),
             before: None,
             after: Some(Setting::Str("x".into())),
         },
         FieldChange {
             plugin: SMA.into(),
+            variant: None,
             field: "nothing".into(),
             before: None,
             after: Some(Setting::Int(1)),
+        },
+        FieldChange {
+            plugin: SMA.into(),
+            variant: Some(DefaultsVariant::Symbol(String::new())),
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(9)),
+        },
+        FieldChange {
+            plugin: SMA.into(),
+            variant: Some(DefaultsVariant::Both {
+                symbol: "BTC".into(),
+                timeframe: String::new(),
+            }),
+            field: "period".into(),
+            before: None,
+            after: Some(Setting::Int(9)),
         },
     ];
     let graph = host.graph_mut();
@@ -432,5 +504,133 @@ fn a_walk_skips_changes_that_set_your_defaults_couldnt_make() {
     assert!(undone.is_step(), "the undo walked nothing");
     let redone = host.redo_with_preferences(&mut preferences).unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
+    assert!(!path.exists(), "nothing was written to the file");
+}
+
+/// The period the workspace's copy of your defaults holds for `variant`, if it holds one.
+fn copy_variant_period(host: &Host, variant: Variant) -> Option<Setting> {
+    let target = LayerTarget { variant, ..copy() };
+    match host.settings_layer(&target).unwrap() {
+        None => None,
+        Some(LayerValues::Applied(values)) => values.get("period").cloned(),
+        Some(other) => panic!("the copy doesn't read: {other:?}"),
+    }
+}
+
+/// Your defaults' variants in the file at `path`, each with its period.
+fn file_variants(host: &Host, path: &Path) -> Vec<(Variant, Option<Setting>)> {
+    let schema = host.schema_of(SMA).unwrap();
+    let preferences = Preferences::open(path).unwrap();
+    preferences
+        .your_defaults(SMA, schema)
+        .variants
+        .into_iter()
+        .map(|(variant, values)| (variant, values.get("period").cloned()))
+        .collect()
+}
+
+#[test]
+fn an_edit_of_a_rule_undoes_and_redoes_with_the_file() {
+    let (mut host, path, node) = setup("defaults-variant-undo", true);
+    let node = node.unwrap();
+    let default = default_period(&host);
+    let mut preferences = Preferences::open(&path).unwrap();
+    let hour = Variant::Timeframe("1h".into());
+    let period = Some(Setting::Int(9));
+
+    host.set_your_defaults(&mut preferences, SMA, &hour, &nine())
+        .unwrap();
+    assert_eq!(
+        file_variants(&host, &path),
+        [(hour.clone(), period.clone())],
+        "the edit writes the rule to the file"
+    );
+    assert_eq!(
+        file_period(&host, &path),
+        default,
+        "the values for every timeframe stay"
+    );
+    assert_eq!(copy_variant_period(&host, hour.clone()), period);
+    assert_eq!(copy_period(&host), None);
+    assert_eq!(
+        node_period(&host, node),
+        Setting::Int(9),
+        "the node on a 1h chart takes the rule"
+    );
+
+    assert!(
+        host.undo_with_preferences(&mut preferences)
+            .unwrap()
+            .is_step()
+    );
+    assert_eq!(
+        file_variants(&host, &path),
+        [],
+        "the undo takes the rule out of the file"
+    );
+    assert_eq!(copy_variant_period(&host, hour.clone()), None);
+    assert_eq!(node_period(&host, node), default);
+
+    assert!(
+        host.redo_with_preferences(&mut preferences)
+            .unwrap()
+            .is_step()
+    );
+    assert_eq!(
+        file_variants(&host, &path),
+        [(hour.clone(), period.clone())]
+    );
+    assert_eq!(copy_variant_period(&host, hour), period);
+    assert_eq!(node_period(&host, node), Setting::Int(9));
+}
+
+#[test]
+fn a_rule_for_another_timeframe_is_kept_and_reaches_no_other_chart() {
+    let (mut host, path, node) = setup("defaults-variant-other", true);
+    let node = node.unwrap();
+    let default = default_period(&host);
+    let mut preferences = Preferences::open(&path).unwrap();
+    let four_hours = Variant::Timeframe("4h".into());
+    host.set_your_defaults(&mut preferences, SMA, &four_hours, &nine())
+        .unwrap();
+    assert_eq!(
+        node_period(&host, node),
+        default,
+        "a rule for another timeframe doesn't reach the 1h chart"
+    );
+    assert_eq!(
+        file_variants(&host, &path),
+        [(four_hours, Some(Setting::Int(9)))]
+    );
+}
+
+#[test]
+fn a_rule_with_an_empty_symbol_or_timeframe_makes_no_edit() {
+    let (mut host, path, _) = setup("defaults-empty-rule", true);
+    let mut preferences = Preferences::open(&path).unwrap();
+    for variant in [
+        Variant::Symbol(String::new()),
+        Variant::Timeframe(String::new()),
+        Variant::Both {
+            symbol: "BTCUSDT".into(),
+            timeframe: String::new(),
+        },
+    ] {
+        let error = host
+            .set_your_defaults(&mut preferences, SMA, &variant, &nine())
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                DefaultsError::Preferences(PreferencesError::EmptyRule)
+            ),
+            "{variant:?}: {error:?}"
+        );
+    }
+    assert_eq!(
+        DefaultsError::Preferences(PreferencesError::EmptyRule).to_string(),
+        "a rule of your defaults needs a symbol or timeframe"
+    );
+    assert!(!host.graph().can_undo(), "no step");
     assert!(!path.exists(), "nothing was written to the file");
 }

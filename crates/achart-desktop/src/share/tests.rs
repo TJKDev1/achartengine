@@ -22,6 +22,7 @@ use super::{
     export_theme, read_setup_folder, read_share_file, upstream_of_live_brokers,
 };
 use crate::Host;
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{LayerTarget, TargetScope, Variant};
 use crate::tests::empty_folder;
@@ -340,7 +341,7 @@ fn add_broker(host: &mut Host, plugin: &str, inputs: Vec<Schema>) -> NodeId {
 }
 
 fn add_chart_node(host: &mut Host, plugin: &str, chart: ChartId) -> NodeId {
-    host.add_resolved(plugin, Some(Owner::Chart(chart)))
+    host.add_resolved(plugin, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap()
 }
 
@@ -593,7 +594,7 @@ fn study_set_imports_in_one_labeled_undo_group_and_rolls_back_on_error() {
 
     let chart = add_btc_chart(&mut host);
     let walk = host
-        .add_resolved(&walk_id, Some(Owner::Chart(chart)))
+        .add_resolved(&walk_id, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
     let nodes_before = host.graph().descriptions().count();
 
@@ -821,7 +822,7 @@ fn setup_import_applies_layout_and_defaults_in_one_undo_group_and_copies_files()
     let sma_id = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
     let chart = add_btc_chart(&mut host);
     let sma = host
-        .add_resolved(&sma_id, Some(Owner::Chart(chart)))
+        .add_resolved(&sma_id, Some(Owner::Chart(chart)), YourDefaults::none())
         .unwrap();
 
     let setup_dir = dir.join("my-setup");

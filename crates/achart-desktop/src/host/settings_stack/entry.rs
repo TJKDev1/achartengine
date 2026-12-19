@@ -14,8 +14,8 @@ use achart_host::settings_schema::{SettingsSchema, same_setting};
 use achart_host::{InvalidEntry, Layer, Resolved, Source, check_entry_for, resolve_for};
 
 use super::{
-    LayerTarget, Pending, StackError, Subject, TargetScope, Variant, encoded, layer_bytes,
-    own_target,
+    LayerTarget, Pending, StackError, Subject, TargetScope, Variant, defaults_prefix, encoded,
+    layer_bytes, own_target,
 };
 use crate::host::Host;
 use crate::host::factory::{keep_links, node_error};
@@ -58,6 +58,18 @@ pub struct YourDefaults<'a> {
     /// The values for a symbol, a timeframe or both, which the workspace's copy keeps as its
     /// variants. A catalog reads none of them, since it has no chart.
     pub variants: &'a [(Variant, Settings)],
+}
+
+impl YourDefaults<'static> {
+    /// No defaults of yours, as an empty preferences file gives.
+    pub(crate) fn none() -> Self {
+        static NONE: std::sync::LazyLock<Settings> = std::sync::LazyLock::new(Settings::new);
+        Self {
+            version: 1,
+            values: &NONE,
+            variants: &[],
+        }
+    }
 }
 
 /// What opening an entry made.
@@ -320,20 +332,26 @@ impl Host {
         Ok(edits)
     }
 
+    /// Whether the workspace took its copy of your defaults for `plugin` when it added its
+    /// first node of the plugin: it holds a layer of the copy, or a node of the plugin.
+    pub(super) fn took_copy_on_add(&self, plugin: &str) -> bool {
+        let prefix = defaults_prefix(plugin);
+        self.graph.layers().any(|(key, _)| key.starts_with(&prefix))
+            || self
+                .graph
+                .descriptions()
+                .any(|(_, description)| description.kind == plugin)
+    }
+
     /// The layers of the copy of `your_defaults` the workspace takes for `plugin`, with their
     /// keys, if it has neither a copy nor a node of the plugin (ADR 0062). They keep the
     /// settings version the preferences file wrote them for, so the resolver migrates them.
-    pub(super) fn defaults_copy(
+    pub(in crate::host) fn defaults_copy(
         &self,
         plugin: &str,
         your_defaults: YourDefaults<'_>,
     ) -> Result<Vec<(Vec<u8>, SettingsLayer)>, StackError> {
-        let all = defaults_target(plugin, Variant::All).key();
-        let has_node = self
-            .graph
-            .descriptions()
-            .any(|(_, description)| description.kind == plugin);
-        if has_node || self.graph.layer(&all).is_some() {
+        if self.took_copy_on_add(plugin) {
             return Ok(Vec::new());
         }
         defaults_layers(plugin, your_defaults)

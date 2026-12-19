@@ -5,6 +5,7 @@ use achart_abi::{Setting, Settings, SettingsCodec};
 use achart_core::{ChartId, ChartState, NodeId, Owner, Series, SeriesId, Walked, WindowId};
 
 use super::{ChartReset, target_in};
+use crate::YourDefaults;
 use crate::host::tests::{host, wasm};
 use crate::host::{DefaultsError, LayerTarget, TargetScope, Variant};
 use crate::tests::empty_folder;
@@ -40,7 +41,9 @@ fn setup(name: &str) -> Charts {
                 window: WindowId(1),
             })
             .unwrap();
-        let node = host.add_resolved(SMA, Some(Owner::Chart(chart))).unwrap();
+        let node = host
+            .add_resolved(SMA, Some(Owner::Chart(chart)), YourDefaults::none())
+            .unwrap();
         (chart, node)
     };
     let (reset, node) = chart("BTCUSDT", "1h");
@@ -356,57 +359,104 @@ fn a_reset_of_no_such_chart_is_refused() {
     assert!(matches!(error, DefaultsError::Stack(_)), "{error:?}");
 }
 
-/// Your defaults in the file hold no rule for one chart until #329, so these tests hand
-/// `make_reset` a field of the file to remove, as `file_rules` will.
-fn file_period_field() -> Vec<(String, String)> {
-    vec![(SMA.into(), "period".into())]
+/// Your defaults' rules in the file at `path`, each with its period.
+fn rule_periods(host: &Host, path: &Path) -> Vec<(Variant, Option<Setting>)> {
+    let schema = host.schema_of(SMA).unwrap();
+    let preferences = Preferences::open(path).unwrap();
+    preferences
+        .your_defaults(SMA, schema)
+        .variants
+        .into_iter()
+        .map(|(variant, values)| (variant, values.get("period").cloned()))
+        .collect()
 }
 
-/// Sets the file's period for the SMA to 9, and a rule of the chart for the reset to remove.
+/// Sets in the file your defaults' period for the SMA to 12, a rule of 9 for the reset chart's
+/// timeframe and one of 5 for another, and a chart layer of 30 for the reset to remove.
 fn with_file_rule(charts: &mut Charts) -> Preferences {
     let mut preferences = Preferences::open(&charts.path).unwrap();
-    charts
-        .host
-        .set_your_defaults(&mut preferences, SMA, &[("period", Some(Setting::Int(9)))])
-        .unwrap();
+    for (variant, period) in [
+        (Variant::All, 12),
+        (Variant::Timeframe("1h".into()), 9),
+        (Variant::Timeframe("15m".into()), 5),
+    ] {
+        charts
+            .host
+            .set_your_defaults(
+                &mut preferences,
+                SMA,
+                &variant,
+                &[("period", Some(Setting::Int(period)))],
+            )
+            .unwrap();
+    }
     let chart_layer = target(TargetScope::Chart(charts.reset), Variant::All);
     set_period(&mut charts.host, &chart_layer, 30);
     forget_history(&mut charts.host);
     preferences
 }
 
+fn other_rule() -> (Variant, Option<Setting>) {
+    (Variant::Timeframe("15m".into()), Some(Setting::Int(5)))
+}
+
 #[test]
-fn an_undo_of_a_reset_restores_the_file_and_the_workspace() {
+fn a_reset_takes_the_charts_rules_out_of_the_file_and_an_undo_puts_them_back() {
     let mut charts = setup("reset-file-undo");
     let mut preferences = with_file_rule(&mut charts);
     let host = &mut charts.host;
-    let reset = host.chart_reset(charts.reset).unwrap();
+    let hour = (Variant::Timeframe("1h".into()), Some(Setting::Int(9)));
+    assert_eq!(
+        rule_periods(host, &charts.path),
+        [other_rule(), hour.clone()]
+    );
     let layers = layer_keys(host);
 
-    host.make_reset(&mut preferences, &reset, &file_period_field())
-        .unwrap();
-    let default = default_period(host);
+    let reset = host.reset_chart(&mut preferences, charts.reset).unwrap();
+    assert!(
+        reset.layers.contains(&target(
+            TargetScope::Defaults,
+            Variant::Timeframe("1h".into())
+        )),
+        "the workspace's copy of the rule goes too: {reset:?}"
+    );
+    assert_eq!(
+        rule_periods(host, &charts.path),
+        [other_rule()],
+        "the reset takes the chart's rule out of the file and keeps the other"
+    );
     assert_eq!(
         file_period(host, &charts.path),
-        default,
-        "the reset takes the field out of the file"
+        Setting::Int(12),
+        "your defaults for every timeframe stay"
+    );
+    assert_eq!(
+        period_of(host, charts.node),
+        Setting::Int(12),
+        "the node resolves from what is left"
+    );
+    assert_eq!(
+        period_of(host, charts.same_timeframe_node),
+        Setting::Int(12),
+        "the rule also left the other chart at that timeframe"
     );
 
     let undone = host.undo_with_preferences(&mut preferences).unwrap();
     assert!(undone.is_step(), "the undo walked nothing");
     assert_eq!(
-        file_period(host, &charts.path),
-        Setting::Int(9),
-        "the undo puts the file back"
+        rule_periods(host, &charts.path),
+        [other_rule(), hour.clone()],
+        "the undo puts the rule back in the file"
     );
     assert_eq!(layer_keys(host), layers, "the undo puts the layers back");
     assert_eq!(period_of(host, charts.node), Setting::Int(30));
+    assert_eq!(period_of(host, charts.same_timeframe_node), Setting::Int(9));
 
     let redone = host.redo_with_preferences(&mut preferences).unwrap();
     assert!(redone.is_step(), "the redo walked nothing");
     assert_eq!(
-        file_period(host, &charts.path),
-        default,
+        rule_periods(host, &charts.path),
+        [other_rule()],
         "the redo takes it out again"
     );
 }
@@ -416,14 +466,13 @@ fn a_file_that_cant_be_written_leaves_everything_as_it_was() {
     let mut charts = setup("reset-file-unwritable");
     let mut preferences = with_file_rule(&mut charts);
     let host = &mut charts.host;
-    let reset = host.chart_reset(charts.reset).unwrap();
     let layers = layer_keys(host);
     // A folder where the file was, which reads as an error.
     fs::remove_file(&charts.path).unwrap();
     fs::create_dir(&charts.path).unwrap();
 
     let error = host
-        .make_reset(&mut preferences, &reset, &file_period_field())
+        .reset_chart(&mut preferences, charts.reset)
         .unwrap_err();
 
     assert!(matches!(error, DefaultsError::Preferences(_)), "{error:?}");
