@@ -433,6 +433,37 @@ mod tests {
     }
 
     #[test]
+    fn requests_and_answers_are_compact_lines() {
+        let request = Request {
+            id: 7,
+            op: "logs.read".to_owned(),
+            args: Some(args()),
+        };
+        assert_eq!(
+            request.to_line(),
+            "{\"id\":7,\"op\":\"logs.read\",\"args\":{\"plugin\":\"ind.sma\",\"after\":340}}\n",
+            "a request"
+        );
+        let ok = Answer {
+            id: 7,
+            result: Ok(Json::Bool(true)),
+        };
+        assert_eq!(ok.to_line(), "{\"id\":7,\"ok\":true}\n", "an answer");
+        let error = Answer {
+            id: 8,
+            result: Err(ErrorAnswer {
+                kind: ErrorKind::NotFound,
+                message: "no plugin".to_owned(),
+            }),
+        };
+        assert_eq!(
+            error.to_line(),
+            "{\"id\":8,\"error\":{\"kind\":\"not-found\",\"message\":\"no plugin\"}}\n",
+            "an error answer"
+        );
+    }
+
+    #[test]
     fn answers_round_trip_for_every_error_kind() {
         let ok = Answer {
             id: 7,

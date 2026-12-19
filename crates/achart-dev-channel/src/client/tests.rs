@@ -15,8 +15,8 @@ use crate::message::ErrorKind;
 
 /// How long the fake host waits for a line. A client that sends no line, or one without its
 /// `\n`, fails the test after this instead of hanging it, since the client has no timeout of
-/// its own yet (#609).
-const HOST_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// its own yet (#609). The client's socket in tests times out after 2 s as well.
+const HOST_READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -44,7 +44,11 @@ impl FakeHost {
             let mut writer = stream.try_clone().unwrap();
             let mut lines = Vec::new();
             for line in BufReader::new(stream).lines() {
-                let line = line.unwrap();
+                let Ok(line) = line else {
+                    // Timed out or broken: close, so the client sees the end of the stream.
+                    drop(writer.shutdown(std::net::Shutdown::Both));
+                    break;
+                };
                 let reply = answer(&line);
                 lines.push(line);
                 let Some(reply) = reply else { break };

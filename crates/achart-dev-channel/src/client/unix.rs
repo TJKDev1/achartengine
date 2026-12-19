@@ -32,7 +32,14 @@ pub(super) fn open(address: &str) -> Result<Stream, ClientError> {
     if !path.is_absolute() {
         return Err(ClientError::BadAddress(address.to_owned()));
     }
-    UnixStream::connect(path).map_err(ClientError::Unreachable)
+    let stream = UnixStream::connect(path).map_err(ClientError::Unreachable)?;
+    // The client has no timeout yet (#609). In tests a client stuck waiting for an answer, such
+    // as one a broken line never ends, fails the test in 2 s instead of hanging it.
+    #[cfg(test)]
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .map_err(ClientError::Unreachable)?;
+    Ok(stream)
 }
 
 /// The user the socket's other end runs as. The socket has no process to check against the
