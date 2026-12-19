@@ -1048,3 +1048,139 @@ fn touch_pending_scroll_and_menu_tap_trailing_move_do_not_leak() {
             .used
     );
 }
+
+/// A strip one line and its padding tall and 300 wide, with a menu button at its right
+/// end, whose popovers may fill `bounds`.
+fn strip(bounds: Option<Rect>) -> Panel<()> {
+    let mut panel = fixed(|| {
+        Widget::row(vec![
+            Widget::Fill,
+            Widget::menu_button(
+                MENU_BTN,
+                "Layout",
+                vec![
+                    MenuItem::action("Split", Message::Pressed(1)),
+                    MenuItem::action("Grid", Message::Pressed(2)),
+                ],
+            ),
+        ])
+    });
+    panel.area.height = 20.0;
+    panel.ui.set_popover_bounds(bounds);
+    panel
+}
+
+/// Opens the strip's menu and gives its button's and popover's rectangles.
+fn open_strip_menu(panel: &mut Panel<()>) -> (Rect, Rect) {
+    let button = find_node(&panel.tree(), MENU_BTN).expect("the button").rect;
+    panel.input(&press(button.x + 5.0, button.y + 5.0));
+    let popover = popover_rect(panel).expect("the menu opens");
+    (button, popover)
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the places are whole pixels, exact in f32"
+)]
+fn a_menu_in_a_strip_opens_below_its_button_into_the_bounds_it_is_given() {
+    // The window under the strip, which a shell's top bar gives its `Ui` (#695).
+    let mut panel = strip(Some(rect(0.0, 0.0, 300.0, 400.0)));
+    let (button, popover) = open_strip_menu(&mut panel);
+    assert_eq!(
+        popover.y,
+        button.y + button.height,
+        "right under the button"
+    );
+    assert!(
+        popover.x + popover.width <= 300.0,
+        "inside the bounds: {popover:?}"
+    );
+    // Two entries 20 tall: "Grid" is from 40 to 60, outside the strip's 20.
+    let grid = popover.y + 30.0;
+    assert_eq!(
+        panel.inputs(&[press(popover.x + 5.0, grid), release(popover.x + 5.0, grid)]),
+        [Message::Pressed(2)],
+        "a press below the strip picks the entry"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the places are whole pixels, exact in f32"
+)]
+fn a_menu_in_a_strip_flips_above_only_when_there_is_no_room_below() {
+    // The strip at the bottom of the window: 200 of room above it, none below.
+    let mut panel = strip(Some(rect(0.0, -200.0, 300.0, 220.0)));
+    let (button, popover) = open_strip_menu(&mut panel);
+    assert_eq!(
+        popover.y + popover.height,
+        button.y,
+        "right above the button"
+    );
+    let tree = panel.tree();
+    let menu = find_node(&tree, MENU_BTN.child(u64::MAX)).map(|node| node.rect);
+    assert_eq!(
+        menu,
+        Some(popover),
+        "the screen reader's menu is where it is drawn"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the places are whole pixels, exact in f32"
+)]
+fn without_bounds_a_menu_stays_inside_the_area() {
+    for bounds in [
+        None,
+        Some(rect(0.0, 0.0, f32::NAN, 400.0)),
+        Some(rect(0.0, 0.0, 300.0, 0.0)),
+    ] {
+        let mut panel = strip(bounds);
+        let (_, popover) = open_strip_menu(&mut panel);
+        assert!(
+            popover.y >= 0.0 && popover.x >= 0.0,
+            "{bounds:?} keeps it in the 300 by 20 area: {popover:?}"
+        );
+        assert_eq!(
+            popover.y, 0.0,
+            "{bounds:?}: as far down as it fits, from the top"
+        );
+    }
+}
+
+#[test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the places are whole pixels, exact in f32"
+)]
+fn a_dropdown_in_a_strip_opens_below_it_into_the_bounds() {
+    let build = || {
+        Widget::dropdown(
+            DROPDOWN,
+            "Source",
+            vec!["close".into(), "open".into()],
+            0,
+            Message::Chose,
+        )
+    };
+    let mut panel = fixed(build);
+    panel.area.height = 20.0;
+    panel
+        .ui
+        .set_popover_bounds(Some(rect(0.0, -100.0, 300.0, 400.0)));
+    panel.inputs(&[press(5.0, 5.0), release(5.0, 5.0)]);
+    let below = popover_rect(&mut panel).expect("the dropdown opens");
+    assert_eq!(below.y, 20.0, "below, in the bounds");
+    panel
+        .ui
+        .set_popover_bounds(Some(rect(0.0, -100.0, 300.0, 130.0)));
+    let above = popover_rect(&mut panel).expect("still open");
+    assert_eq!(
+        above.y, -40.0,
+        "two options of 20 above, with no room below"
+    );
+}

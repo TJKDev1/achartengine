@@ -19,7 +19,7 @@ use crate::icon::Icon;
 use crate::layout::{
     Ctx, FieldPart, Laid, Part, float, menu_separator_height, table_header_rect, text_look, x_at,
 };
-use crate::ui::{Area, Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
+use crate::ui::{Hover, MenuAnchor, Open, Popover, Roles, Spot, field_box};
 use crate::widget::{
     Button, ButtonKind, CheckLook, Checkbox, Choices, FieldLook, Gap, List, Menu, MenuAction,
     MenuItem, MenuTrigger, NumberField, Swatch, Table, Text, TextField, TextStyle, Widget,
@@ -104,26 +104,24 @@ pub(crate) fn popover<M>(
     look: &Look,
     laid: &Laid<'_, M>,
     open: Open,
-    area: Area,
+    room: Rect,
 ) -> Option<Popover> {
     match open {
-        Open::Dropdown { highlight, .. } => {
-            dropdown_popover(ctx, look, laid, highlight, area.height)
-        }
+        Open::Dropdown { highlight, .. } => dropdown_popover(ctx, look, laid, highlight, room),
         Open::Menu {
             anchor, highlight, ..
-        } => menu_popover(ctx, look, laid, (anchor, highlight), area),
+        } => menu_popover(ctx, look, laid, (anchor, highlight), room),
     }
 }
 
 /// The open dropdown's options as a popover under it, or above it when they don't fit below
-/// the panel's `height` and do fit above. `None` for a dropdown with no options.
+/// in `room` and do fit above. `None` for a dropdown with no options.
 fn dropdown_popover<M>(
     ctx: Ctx<'_>,
     look: &Look,
     dropdown: &Laid<'_, M>,
     highlight: usize,
-    height: f32,
+    room: Rect,
 ) -> Option<Popover> {
     let Widget::Dropdown(choices) = dropdown.widget else {
         return None;
@@ -131,7 +129,7 @@ fn dropdown_popover<M>(
     if choices.options.is_empty() {
         return None;
     }
-    let rect = popover_rect(ctx, dropdown.rect, choices.options.len(), height);
+    let rect = popover_rect(ctx, dropdown.rect, choices.options.len(), room);
     let row = ctx.control_height();
     let mut out = vec![
         fill(Paint::Surface(0), rect),
@@ -167,18 +165,18 @@ fn dropdown_popover<M>(
     })
 }
 
-/// The open menu's entries as a popover on surface step 2, clamped to `area`.
+/// The open menu's entries as a popover on surface step 2, clamped to `room`.
 fn menu_popover<M>(
     ctx: Ctx<'_>,
     look: &Look,
     laid: &Laid<'_, M>,
     (anchor, highlight): (MenuAnchor, Option<usize>),
-    area: Area,
+    room: Rect,
 ) -> Option<Popover> {
     let Widget::Menu(menu) = laid.widget else {
         return None;
     };
-    let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, area)?;
+    let rect = menu_popover_rect(ctx, menu, laid.rect, anchor, room)?;
     let mut out = vec![
         fill(Paint::Surface(0), rect),
         outline(ColorToken::Border, LengthToken::ThinLineWidth, rect),
@@ -221,13 +219,14 @@ pub(crate) fn menu_item_height<M>(ctx: Ctx<'_>, item: &MenuItem<'_, M>) -> f32 {
     }
 }
 
-/// Where `menu`'s popover opens inside `area`, clamped so it stays within the panel viewport.
+/// Where `menu`'s popover opens: below its button, or right of and below a secondary click,
+/// flipping to the other side only when it doesn't fit, and clamped inside `room`.
 pub(crate) fn menu_popover_rect<M>(
     ctx: Ctx<'_>,
     menu: &Menu<'_, M>,
     anchor_rect: Rect,
     anchor: MenuAnchor,
-    area: Area,
+    room: Rect,
 ) -> Option<Rect> {
     if menu.items.is_empty() {
         return None;
@@ -251,10 +250,8 @@ pub(crate) fn menu_popover_rect<M>(
             natural_width = natural_width.max(label + shortcut + 2.0 * pad);
         }
     }
-    let panel_w = finite_non_neg(area.width);
-    let panel_h = finite_non_neg(area.height);
-    let width = natural_width.min(panel_w);
-    let (x, y) = menu_popover_origin(anchor, anchor_rect, (width, height), (panel_w, panel_h));
+    let width = natural_width.min(finite_non_neg(room.width));
+    let (x, y) = menu_popover_origin(anchor, anchor_rect, (width, height), room);
     Some(Rect {
         x,
         y,
@@ -267,40 +264,42 @@ fn menu_popover_origin(
     anchor: MenuAnchor,
     anchor_rect: Rect,
     (width, height): (f32, f32),
-    (panel_w, panel_h): (f32, f32),
+    room: Rect,
 ) -> (f32, f32) {
+    let across = (room.x, room.x + finite_non_neg(room.width));
+    let down = (room.y, room.y + finite_non_neg(room.height));
     match anchor {
         MenuAnchor::Widget => (
             place_axis(
-                anchor_rect.x,
-                anchor_rect.x + anchor_rect.width - width,
+                (anchor_rect.x, anchor_rect.x + anchor_rect.width - width),
                 width,
-                panel_w,
+                across,
             ),
             place_axis(
-                anchor_rect.y + anchor_rect.height,
-                anchor_rect.y - height,
+                (anchor_rect.y + anchor_rect.height, anchor_rect.y - height),
                 height,
-                panel_h,
+                down,
             ),
         ),
         MenuAnchor::Point(point) => (
-            place_axis(point.x, point.x - width, width, panel_w),
-            place_axis(point.y, point.y - height, height, panel_h),
+            place_axis((point.x, point.x - width), width, across),
+            place_axis((point.y, point.y - height), height, down),
         ),
     }
 }
 
-fn place_axis(primary: f32, fallback: f32, size: f32, limit: f32) -> f32 {
-    let max = (limit - size).max(0.0);
-    let raw = if primary + size <= limit {
+/// Where something `size` long starts between `start` and `end`: at `primary` if it ends
+/// before `end`, else at `fallback` if that starts after `start`, else as far along as it fits.
+fn place_axis((primary, fallback): (f32, f32), size: f32, (start, end): (f32, f32)) -> f32 {
+    let max = (end - size).max(start);
+    let raw = if primary + size <= end {
         primary
-    } else if fallback >= 0.0 {
+    } else if fallback >= start {
         fallback
     } else {
         max
     };
-    raw.clamp(0.0, max)
+    raw.clamp(start, max)
 }
 
 fn finite_non_neg(value: f32) -> f32 {
@@ -311,12 +310,13 @@ fn finite_non_neg(value: f32) -> f32 {
     }
 }
 
-/// Where a dropdown at `field` shows `count` options, in a panel `height` pixels tall.
-pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, height: f32) -> Rect {
+/// Where a dropdown at `field` shows `count` options: below it, or above it when they don't
+/// fit below in `room` and do fit above.
+pub(crate) fn popover_rect(ctx: Ctx<'_>, field: Rect, count: usize, room: Rect) -> Rect {
     let total = ctx.control_height() * float(count);
     let below = field.y + field.height;
-    let fits_above = field.y - total >= 0.0;
-    let y = if below + total > height && fits_above {
+    let fits_above = field.y - total >= room.y;
+    let y = if below + total > room.y + room.height && fits_above {
         field.y - total
     } else {
         below

@@ -48,6 +48,8 @@ pub struct Ui {
     pub(crate) resize: Option<Resize>,
     pub(crate) touch: Option<Touch>,
     pub(crate) area: Area,
+    /// Where a popover may open, if past the area: see [`Ui::set_popover_bounds`].
+    popover_bounds: Option<Rect>,
     pub(crate) cursor: Cursor,
 }
 
@@ -314,6 +316,37 @@ impl Ui {
         self.focus = key;
     }
 
+    /// Lets an open dropdown's or menu's popover fill `bounds`, in this `Ui`'s pixels, instead
+    /// of staying inside the area it views, or keeps it inside that area again with `None`, the
+    /// default.
+    ///
+    /// A popover opens below its button and flips above it only when it doesn't fit below, so
+    /// a strip one control tall, such as a shell's top bar, gives the window below it here and
+    /// its menus open there rather than over their own buttons. [`Popover::rect`] may then
+    /// reach outside the area, and the host draws it on top. Bounds that aren't finite or have
+    /// no size count as `None`.
+    pub fn set_popover_bounds(&mut self, bounds: Option<Rect>) {
+        self.popover_bounds = bounds;
+    }
+
+    /// Where a popover may open: the bounds [`set_popover_bounds`](Self::set_popover_bounds)
+    /// gave, or the area.
+    pub(crate) fn popover_room(&self) -> Rect {
+        let usable = |rect: &Rect| {
+            [rect.x, rect.y, rect.width, rect.height]
+                .iter()
+                .all(|v| v.is_finite())
+                && rect.width > 0.0
+                && rect.height > 0.0
+        };
+        self.popover_bounds.filter(usable).unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: self.area.width,
+            height: self.area.height,
+        })
+    }
+
     /// Whether [`view`](Self::view) builds the semantic tree, which it doesn't by default.
     pub fn set_semantic_tree(&mut self, build: bool) {
         self.semantic = build;
@@ -353,15 +386,18 @@ impl Ui {
         let ctx = Ctx::with_row_height(lengths, measure, &measures, self.roles.row_height);
         let laid = self.lay_out(ctx, root);
         let look = self.look();
+        let bounds = self.popover_room();
         let popover = self
             .open_popover(&laid)
-            .and_then(|(widget, open)| popover(ctx, &look, widget, open, area));
+            .and_then(|(widget, open)| popover(ctx, &look, widget, open, bounds));
         let frame = Frame {
             commands: draw(ctx, &look, &laid),
             text_area: self.text_area(ctx, &laid),
             popover,
             height: laid.rect.height + 2.0 * ctx.ring(),
-            semantic: self.semantic.then(|| semantic(ctx, &look, &laid, area)),
+            semantic: self
+                .semantic
+                .then(|| semantic(ctx, &look, &laid, (area, bounds))),
         };
         measures.end_view();
         self.measures = measures;
