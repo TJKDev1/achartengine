@@ -1,7 +1,7 @@
 use achart_abi::manifest::{Role, StaticManifest};
 use achart_abi::settings_schema::{
-    StaticField, StaticGroup, StaticRename, StaticSettingsSchema, StaticStep, encode_static_for,
-    static_len,
+    StaticField, StaticGroup, StaticRename, StaticSettingsSchema, StaticStep, ToSchema as _,
+    encode_static_for, static_len,
 };
 use achart_abi::{Setting, Settings, SettingsCodec as _};
 use achart_chart::ChartView;
@@ -185,12 +185,13 @@ fn load_series_plugin_keeps_schema_and_lists_it_in_settings_schemas() {
                 CANDLES.to_owned(),
                 read_settings_schema(&candles).unwrap().unwrap()
             ),
+            (NATIVE.to_owned(), Histogram::SETTINGS.to_schema()),
             (
                 PLUGIN.to_owned(),
                 read_settings_schema(&histogram).unwrap().unwrap()
             ),
         ],
-        "node and series schemas appear in byte order without native or schemaless kinds"
+        "node, native and plugin series schemas appear in byte order without schemaless kinds"
     );
 
     let prefs = Preferences::empty(folder.join("preferences.toml"));
@@ -203,6 +204,7 @@ fn load_series_plugin_keeps_schema_and_lists_it_in_settings_schemas() {
             &PageOwner::App,
             &PageOwner::Plugin("achart.sma".into()),
             &PageOwner::Plugin(CANDLES.into()),
+            &PageOwner::Plugin(NATIVE.into()),
             &PageOwner::Plugin(PLUGIN.into()),
         ],
         "Preferences::pages builds forms for series plugins alongside node plugins"
@@ -916,3 +918,5 @@ fn a_loaded_series_plugin_has_a_manifest_and_no_grants() {
         "an unknown id has none"
     );
 }
+
+mod native;

@@ -104,6 +104,11 @@ none, which the host sets when it adds the series. Its settings resolve from
 many placements it has, and the series holds the result; an edit to a layer makes a `set_series`
 for each series whose result changed, in the same undo step.
 
+(Amended by #652.) A native series kind has a settings stack too. The desktop host takes its
+schema from `Series::settings` when `Host::add_native_series` adds the kind, so its series get the
+layers, your defaults, forms and resets a series plugin's do, and `Host::settings_schemas` lists
+it. A series plugin that declares no schema still has no stack.
+
 The graph doesn't run series, so a replay or a backtest ends with the same series and draws
 nothing. It queues for each series the changes of the outputs it is bound to, and
 `Graph::take_series_changes` hands them to the host, one list per input. A new series starts
