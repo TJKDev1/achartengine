@@ -11,7 +11,7 @@ use achart_core::{
     AbandonError, ChartId, ColumnType, ConnectError, Graph, LayerScope, Node, NodeDescription,
     NodeError, NodeId, OutputPort, Owner, Placement, Series, SeriesId, SettingsLayer,
 };
-use achart_host::manifest::Role;
+use achart_host::manifest::{Manifest, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{InvalidValue, check_input_values};
 use achart_view::LayoutError;
@@ -169,6 +169,12 @@ struct AddSettings {
     copy: Vec<(Vec<u8>, SettingsLayer)>,
 }
 
+/// The label of the undo step that adds a node of the plugin `manifest` describes, such as
+/// `Add SMA`.
+fn add_label(manifest: &Manifest) -> String {
+    format!("Add {}", manifest.display_name())
+}
+
 impl StartedAdd {
     /// The output the node's first input will read, or `None` for a node without inputs.
     pub(crate) fn first_wire(&self) -> Option<OutputPort> {
@@ -177,6 +183,25 @@ impl StartedAdd {
 }
 
 impl Host {
+    /// The label of the undo step that adds a node of `plugin`, such as `Add SMA`, or `Add` and
+    /// the id of a plugin that isn't loaded.
+    pub(crate) fn add_label(&self, plugin: &str) -> String {
+        self.manifest(plugin)
+            .map_or_else(|| format!("Add {plugin}"), add_label)
+    }
+
+    /// Each loaded compute plugin, whose node [`Windows::add_to_chart`](crate::Windows::add_to_chart)
+    /// can add, with its manifest and its settings schema if it declares one, by id in byte
+    /// order.
+    pub(crate) fn compute_plugins(
+        &self,
+    ) -> impl Iterator<Item = (&str, &Manifest, Option<&SettingsSchema>)> {
+        self.plugins
+            .iter()
+            .filter(|(_, loaded)| loaded.role == Role::Compute)
+            .map(|(id, loaded)| (id.as_str(), &loaded.manifest, loaded.schema.as_ref()))
+    }
+
     /// Checks `add` against the loaded plugins and the graph, and starts its node, without
     /// making an edit.
     pub(crate) fn start_chart_add(
@@ -216,7 +241,7 @@ impl Host {
             version: settings.version,
             copy: settings.copy,
             wires,
-            label: format!("Add {}", loaded.manifest.display_name()),
+            label: add_label(&loaded.manifest),
         })
     }
 

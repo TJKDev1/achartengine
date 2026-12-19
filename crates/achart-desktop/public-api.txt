@@ -769,6 +769,46 @@ impl core::marker::Unpin for achart_desktop::Owner
 impl core::marker::UnsafeUnpin for achart_desktop::Owner
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Owner
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Owner
+pub enum achart_desktop::PaletteAddError
+pub achart_desktop::PaletteAddError::Add(achart_desktop::AddToChartError)
+pub achart_desktop::PaletteAddError::NoChart
+pub achart_desktop::PaletteAddError::NotContained(alloc::string::String)
+pub achart_desktop::PaletteAddError::NotTakenBack(achart_core::graph::history::AbandonError)
+impl core::error::Error for achart_desktop::PaletteAddError
+impl core::fmt::Debug for achart_desktop::PaletteAddError
+pub fn achart_desktop::PaletteAddError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_desktop::PaletteAddError
+pub fn achart_desktop::PaletteAddError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PaletteAddError
+impl core::marker::Freeze for achart_desktop::PaletteAddError
+impl core::marker::Move for achart_desktop::PaletteAddError
+impl core::marker::Send for achart_desktop::PaletteAddError
+impl core::marker::Sync for achart_desktop::PaletteAddError
+impl core::marker::Unpin for achart_desktop::PaletteAddError
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteAddError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteAddError
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAddError
+pub enum achart_desktop::PaletteAdded
+pub achart_desktop::PaletteAdded::Abandoned
+pub achart_desktop::PaletteAdded::Added(achart_desktop::AddedToChart)
+pub achart_desktop::PaletteAdded::Previewed(achart_desktop::AddedToChart)
+impl core::clone::Clone for achart_desktop::PaletteAdded
+pub fn achart_desktop::PaletteAdded::clone(&self) -> Self
+impl core::cmp::Eq for achart_desktop::PaletteAdded
+impl core::cmp::PartialEq for achart_desktop::PaletteAdded
+pub fn achart_desktop::PaletteAdded::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::PaletteAdded
+pub fn achart_desktop::PaletteAdded::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::PaletteAdded
+impl core::marker::Forget for achart_desktop::PaletteAdded
+impl core::marker::Freeze for achart_desktop::PaletteAdded
+impl core::marker::Move for achart_desktop::PaletteAdded
+impl core::marker::Send for achart_desktop::PaletteAdded
+impl core::marker::Sync for achart_desktop::PaletteAdded
+impl core::marker::Unpin for achart_desktop::PaletteAdded
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteAdded
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteAdded
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAdded
 pub enum achart_desktop::PaletteHistoryError
 pub achart_desktop::PaletteHistoryError::Format
 pub achart_desktop::PaletteHistoryError::Format::error: achart_palette::history::HistoryError
@@ -2983,6 +3023,23 @@ impl core::marker::Unpin for achart_desktop::OpenedEntry
 impl core::marker::UnsafeUnpin for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::OpenedEntry
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenedEntry
+pub struct achart_desktop::PaletteAdd<'a>
+pub achart_desktop::PaletteAdd::preferences: &'a achart_desktop::Preferences
+pub achart_desktop::PaletteAdd::series: &'a str
+impl<'a> core::clone::Clone for achart_desktop::PaletteAdd<'a>
+pub fn achart_desktop::PaletteAdd<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_desktop::PaletteAdd<'a>
+pub fn achart_desktop::PaletteAdd<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Forget for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Freeze for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Move for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Send for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Sync for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::Unpin for achart_desktop::PaletteAdd<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_desktop::PaletteAdd<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteAdd<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteAdd<'a>
 pub struct achart_desktop::PaletteCommand
 pub achart_desktop::PaletteCommand::id: &'static str
 pub achart_desktop::PaletteCommand::scope: core::option::Option<achart_abi::palette::Scope>
@@ -3061,6 +3118,10 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteHistoryF
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteHistoryFile
 pub struct achart_desktop::PaletteLayer
 impl achart_desktop::PaletteLayer
+pub fn achart_desktop::PaletteLayer::apply_add(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host, &achart_palette::view::PaletteEffect, &achart_desktop::PaletteAdd<'_>) -> core::option::Option<core::result::Result<achart_desktop::PaletteAdded, achart_desktop::PaletteAddError>>
+pub fn achart_desktop::PaletteLayer::before_outside_edit(&mut self, &mut achart_desktop::Windows, &mut achart_desktop::Host) -> core::result::Result<bool, achart_desktop::PaletteAddError>
+pub const fn achart_desktop::PaletteLayer::is_previewing(&self) -> bool
+impl achart_desktop::PaletteLayer
 pub fn achart_desktop::PaletteLayer::close(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub const fn achart_desktop::PaletteLayer::cursor(&self) -> achart_abi::panel::Cursor
 pub fn achart_desktop::PaletteLayer::draw(&mut self, achart_desktop::WindowKey, dpi::LogicalSize<u32>, &achart_desktop::PaletteContext<'_>) -> core::option::Option<achart_desktop::PaletteLayerFrame>
@@ -3137,6 +3198,7 @@ impl core::marker::UnsafeUnpin for achart_desktop::PaletteLayerResponse
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteLayerResponse
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteLayerResponse
 pub struct achart_desktop::PaletteSources
+pub achart_desktop::PaletteSources::add_plugins: alloc::vec::Vec<achart_palette::rows::AddPlugin>
 pub achart_desktop::PaletteSources::app_commands: alloc::vec::Vec<achart_palette::rows::AppCommand>
 pub achart_desktop::PaletteSources::plugin_commands: alloc::vec::Vec<achart_palette::rows::PluginCommand>
 pub achart_desktop::PaletteSources::settings: alloc::vec::Vec<achart_palette::rows::PaletteSetting>

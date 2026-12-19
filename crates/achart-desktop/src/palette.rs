@@ -14,9 +14,13 @@
 //!
 //! [`PaletteSources`] builds the rows' inputs from the host: the app's commands and the loaded
 //! plugins' with their chords, and settings from any [`SettingsForm`]. [`run_palette_command`]
-//! runs a picked command row. Search providers, Ask, plans and previews (#501, #502, #503) reach
-//! the palette through [`PaletteLayer::palette_mut`].
+//! runs a picked command row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
+//! and previews it while its form's values change; the app asks
+//! [`PaletteLayer::before_outside_edit`] before any edit that doesn't come from the palette.
+//! Search providers, Ask and plans (#501, #502) reach the palette through
+//! [`PaletteLayer::palette_mut`].
 
+use achart_abi::palette::PanePlace;
 use achart_abi::palette::Scope;
 use achart_abi::panel::{Cursor, TextArea};
 use achart_core::{Settings, Timestamp};
@@ -29,16 +33,19 @@ use achart_draw::theme::Theme;
 use achart_draw::{Command, Rect};
 use achart_host::{Commands, Invocation, InvokeError, InvokedBy, SettingsForm, TargetState};
 use achart_palette::{
-    AppCommand, DrawContext, Palette, PaletteAction, PaletteEffect, PaletteSetting, Placement,
-    PluginCommand, QueryContext, SettingTarget, Sources,
+    AddPlugin, AppCommand, DrawContext, Palette, PaletteAction, PaletteEffect, PaletteSetting,
+    Placement, PluginCommand, QueryContext, SettingTarget, Sources,
 };
 
 use crate::form::panel_cursor;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
+mod preview;
 #[cfg(test)]
 mod tests;
+
+pub use preview::{PaletteAdd, PaletteAddError, PaletteAdded};
 
 /// One of the app's commands that open the palette, and the scope it opens on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +192,10 @@ pub struct PaletteLayer {
     palette: Palette,
     /// The window the box is open in, or `None` while it's closed.
     window: Option<WindowKey>,
+    /// The window the box last opened in, whose chart an Add picked as it closed goes to.
+    over: Option<WindowKey>,
+    /// The node the chart shows while the form's values change, in an open undo group.
+    preview: Option<preview::Preview>,
     /// The rectangle the box opens below, from the shell.
     anchor: Option<Rect>,
     /// What went down while the layer took input and hasn't come up.
@@ -218,6 +229,7 @@ impl PaletteLayer {
         let effects = self.leave_preview();
         self.palette.open(scope, rows);
         self.window = Some(window);
+        self.over = Some(window);
         self.anchor = anchor;
         self.cursor = Cursor::Arrow;
         self.text_area = None;
@@ -568,6 +580,8 @@ pub struct PaletteSources {
     pub plugin_commands: Vec<PluginCommand>,
     /// The settings a row can set.
     pub settings: Vec<PaletteSetting>,
+    /// The plugins an Add row adds.
+    pub add_plugins: Vec<AddPlugin>,
 }
 
 impl PaletteSources {
@@ -603,6 +617,7 @@ impl PaletteSources {
             app_commands,
             plugin_commands: plugin_commands(host, shortcut),
             settings: Vec::new(),
+            add_plugins: add_plugins(host),
         }
     }
 
@@ -625,14 +640,15 @@ impl PaletteSources {
         }
     }
 
-    /// The sources the palette builds its rows from, with no catalogs, plugins to add,
-    /// workspaces, providers or trust rows yet.
+    /// The sources the palette builds its rows from, with no catalogs, workspaces, providers
+    /// or trust rows yet.
     #[must_use]
     pub fn sources(&self) -> Sources<'_> {
         Sources {
             app_commands: &self.app_commands,
             plugin_commands: &self.plugin_commands,
             settings: &self.settings,
+            add_plugins: &self.add_plugins,
             ..Sources::default()
         }
     }
@@ -672,6 +688,28 @@ fn plugin_commands(
         }
     }
     commands
+}
+
+/// An Add row for each compute plugin loaded in `host`.
+///
+/// The palette previews a contained plugin's node from its form (ADR 0075). A manifest doesn't
+/// say whether a node is an overlay or an oscillator, so a row adds over the price unless the
+/// query or the form says otherwise. The host doesn't know which plugins are bundled or when
+/// each was installed, so, as for commands, the app sets those.
+fn add_plugins(host: &Host) -> Vec<AddPlugin> {
+    host.compute_plugins()
+        .map(|(id, manifest, schema)| AddPlugin {
+            plugin_id: id.to_owned(),
+            name: manifest.display_name().to_owned(),
+            aliases: Vec::new(),
+            keywords: Vec::new(),
+            manifest: manifest.clone(),
+            bundled: false,
+            installed_at: Timestamp(0),
+            schema: schema.cloned().unwrap_or_default(),
+            default_place: PanePlace::Price,
+        })
+        .collect()
 }
 
 /// Runs the command of a row picked in `window`.
