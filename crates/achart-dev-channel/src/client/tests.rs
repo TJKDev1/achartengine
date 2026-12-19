@@ -433,9 +433,11 @@ fn a_timeout_too_large_for_a_deadline_waits_without_one() {
 fn a_late_answer_is_never_read_as_the_next_one() {
     let (release_answer, wait_for_release) = mpsc::channel::<()>();
     let host = FakeHost::start("late", move |line| {
-        // Answers the hello at once, and a request once the client has given up on it.
+        // Answers the hello at once, and a request once the client has given up on it. A client
+        // with no deadline never gives up, so the host answers after `HOST_READ_TIMEOUT` anyway,
+        // and the request gets the answer instead of `Timeout`.
         if Hello::from_line(line).is_err() {
-            wait_for_release.recv().unwrap();
+            let _timed_out = wait_for_release.recv_timeout(HOST_READ_TIMEOUT);
         }
         host_answer(line)
     });
@@ -502,8 +504,10 @@ fn a_zero_timeout_gives_up_before_writing() {
 fn a_request_the_host_never_reads_times_out() {
     let (done, wait_for_done) = mpsc::channel::<()>();
     let (discovery, host) = serve_after_hello("unread", move |_, _| {
-        // Reads nothing more until the test is done, so a long request fills the socket.
-        wait_for_done.recv().unwrap();
+        // Reads nothing more until the test is done, so a long request fills the socket. A
+        // client with no deadline never finishes, so the host closes after `HOST_READ_TIMEOUT`
+        // anyway, and the write fails with `Io` instead of `Timeout`.
+        let _timed_out = wait_for_done.recv_timeout(HOST_READ_TIMEOUT);
     });
     let mut client = Client::connect(&discovery, "test").unwrap();
     client.set_timeout(SHORT);
@@ -517,6 +521,38 @@ fn a_request_the_host_never_reads_times_out() {
     );
     done.send(()).unwrap();
     host.join().unwrap();
+}
+
+#[test]
+fn only_a_wait_that_ran_out_is_a_timeout() {
+    let timed_out = || io::Error::from(io::ErrorKind::TimedOut);
+    let reset = || io::Error::from(io::ErrorKind::ConnectionReset);
+    assert!(
+        matches!(write_error(timed_out()), ClientError::Timeout),
+        "a write that ran out"
+    );
+    assert!(
+        matches!(write_error(reset()), ClientError::Io(_)),
+        "a write that failed"
+    );
+    assert!(
+        matches!(read_error(LineError::Io(timed_out())), ClientError::Timeout),
+        "a read that ran out"
+    );
+    assert!(
+        matches!(
+            read_error(LineError::Io(reset())),
+            ClientError::Line(LineError::Io(_))
+        ),
+        "a read that failed"
+    );
+    assert!(
+        matches!(
+            read_error(LineError::Truncated),
+            ClientError::Line(LineError::Truncated)
+        ),
+        "a line cut off"
+    );
 }
 
 /// Checks each error's message starts with the text given, and whether it has a source.
