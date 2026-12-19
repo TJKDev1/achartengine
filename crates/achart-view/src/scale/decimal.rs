@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 
 use super::{Tick, count_as_f64};
 use crate::decimal::scale_pow10;
-use crate::format::{Locale, NumberFormat, TickLabels};
+use crate::format::{Locale, NumberFormat, TickLabels, tick_decimals};
 
 /// Ticks at multiples of the smallest round step that splits `min..=max` into at most `target`
 /// parts. `min` and `max` must be finite. There are never more than `target + 1`, because
@@ -54,6 +54,16 @@ pub(super) fn round_ticks(
     ticks
 }
 
+/// The decimals of the labels [`round_ticks`] gives, or 0 if it gives none: see
+/// [`LinearScale::tick_decimals`](super::LinearScale::tick_decimals).
+pub(super) fn round_tick_decimals(min: f64, max: f64, target: usize, format: &NumberFormat) -> u8 {
+    let min_step = (max - min) / count_as_f64(target);
+    if !min_step.is_normal() {
+        return 0;
+    }
+    tick_decimals(format, round_step(min_step).1)
+}
+
 /// `mantissa × 10^exponent`, rounded once.
 ///
 /// `3 × 0.1` is 0.30000000000000004, because 0.1 has no exact `f64`. So a negative exponent
@@ -81,7 +91,7 @@ const EXACT_POWERS: [f64; 23] = [
 ];
 
 /// The exponent of `x`'s leading digit: `floor(log10(x))`. `x` must be positive and finite.
-pub(super) fn leading_exponent(x: f64) -> i32 {
+pub(crate) fn leading_exponent(x: f64) -> i32 {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "log10 of a positive finite f64 lies within -324..309"

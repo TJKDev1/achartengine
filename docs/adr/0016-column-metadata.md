@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-01
 - Issue: #124
+- Amended by: [ADR 0076](0076-number-decimals.md): `derived` keeps a step's decimals
 
 ## Context
 
@@ -31,7 +32,8 @@ Option 2. `Column` has a `meta: ColumnMeta` of precision, unit and licence.
   rows carry other metadata is refused, so metadata changes only when a dataset is rebuilt.
 - **Derived columns.** A node that passes a column through keeps its metadata. A column worked
   out from another in the same unit takes `ColumnMeta::derived()`: unit, decimals and licence
-  stay, and a step becomes `Auto`, since an average of prices on a tick falls between ticks.
+  stay, and a step becomes `Decimals` with the step's decimals (ADR 0076; it first became
+  `Auto`), since an average of prices on a tick falls between ticks.
 - **Precision fits the column type.** `Decimals` and `Step` apply to `f64` and `i64` columns
   only, a step must be finite and above 0, and on `i64` a whole number. `Dataset::new` refuses
   the rest.

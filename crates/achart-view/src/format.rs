@@ -13,8 +13,8 @@ use crate::zone::{ZoneOffsets, local_day_and_time};
 mod number;
 mod time;
 
-pub(crate) use number::TickLabels;
 pub use number::{Notation, NumberFormat};
+pub(crate) use number::{TickLabels, tick_decimals};
 pub use time::{ClockPrecision, TimeParts};
 
 /// How the user's locale writes numbers, dates and times.
@@ -137,6 +137,28 @@ impl Locale {
     pub fn number(&self, value: Option<f64>, format: &NumberFormat) -> String {
         match value.filter(|value| value.is_finite()) {
             Some(value) => number::write(self, value, format),
+            None => self.missing.clone(),
+        }
+    }
+
+    /// `value` with as many decimals as it needs, up to 9, and no unit, or
+    /// [`missing`](Self::missing) if it is `None`, NaN or infinite. Values from 10¹⁵ up, and
+    /// values so small that nine decimals show only zeros, are written as `1.5e15` and
+    /// `1.5e-12`.
+    ///
+    /// For a message that quotes a value as it was given, such as a setting out of its range.
+    /// [`Precision::Auto`](achart_core::Precision::Auto) stops at 7 significant digits, which
+    /// would round `1770000000000.5` to `1770000000001`.
+    ///
+    /// ```
+    /// use achart_view::Locale;
+    ///
+    /// assert_eq!(Locale::default().plain_number(Some(1234.567_891)), "1,234.567891");
+    /// ```
+    #[must_use]
+    pub fn plain_number(&self, value: Option<f64>) -> String {
+        match value.filter(|value| value.is_finite()) {
+            Some(value) => number::write_plain(self, value),
             None => self.missing.clone(),
         }
     }

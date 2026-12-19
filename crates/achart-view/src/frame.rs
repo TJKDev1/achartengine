@@ -198,6 +198,16 @@ impl YScale {
             Self::Log(scale) => scale.ticks(target, locale, format),
         }
     }
+
+    /// The decimals of the labels [`ticks`](Self::ticks) gives:
+    /// [`LinearScale::tick_decimals`] or [`LogScale::tick_decimals`], whichever the scale is.
+    #[must_use]
+    pub fn tick_decimals(&self, target: usize, format: &NumberFormat) -> u8 {
+        match self {
+            Self::Linear(scale) => scale.tick_decimals(target, format),
+            Self::Log(scale) => scale.tick_decimals(target, format),
+        }
+    }
 }
 
 impl From<LinearScale> for YScale {

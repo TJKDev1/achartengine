@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use super::decimal::{decimal, leading_exponent, round_ticks};
+use super::decimal::{decimal, leading_exponent, round_tick_decimals, round_ticks};
 use super::{ScaleError, Span, Tick, check_domain};
 use crate::format::{Locale, NumberFormat, TickLabels};
 
@@ -108,6 +108,20 @@ impl LogScale {
         self.decade_ticks(&[1.0], every, locale, format)
     }
 
+    /// The decimals of the labels [`ticks`](Self::ticks) gives for the same `target` and
+    /// `format`, as on [`LinearScale::tick_decimals`](super::LinearScale::tick_decimals).
+    ///
+    /// A domain that covers a factor of ten or more is 0: each power of ten is labelled with
+    /// its own decimals, so the labels share no count.
+    #[must_use]
+    pub fn tick_decimals(&self, target: usize, format: &NumberFormat) -> u8 {
+        let (min, max) = (self.domain.min(), self.domain.max());
+        if max >= min * 10.0 {
+            return 0;
+        }
+        round_tick_decimals(min, max, target, format)
+    }
+
     /// Ticks at each `mantissa × 10ⁿ` inside the domain, for every n divisible by `every`.
     fn decade_ticks(
         &self,
@@ -200,6 +214,21 @@ mod tests {
     use crate::format::{Locale, NumberFormat};
     use crate::scale::{ScaleError, Span};
     use alloc::vec::Vec;
+
+    #[test]
+    fn tick_decimals_are_shared_only_inside_a_decade() {
+        let format = NumberFormat::default();
+        let cases = [
+            // Less than a factor of ten: linear ticks 0.05 apart.
+            (Span::new(0.1, 0.3), 2),
+            (Span::new(0.01, 100.0), 0),
+            (Span::new(0.01, 0.1), 0),
+        ];
+        for (domain, decimals) in cases {
+            let scale = LogScale::new(domain, Span::new(0.0, 100.0)).unwrap();
+            assert_eq!(scale.tick_decimals(4, &format), decimals, "{domain:?}");
+        }
+    }
 
     fn tick_values(domain: Span, target: usize) -> Vec<f64> {
         let scale = LogScale::new(domain, Span::new(0.0, 100.0)).unwrap();

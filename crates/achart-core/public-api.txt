@@ -1245,6 +1245,8 @@ pub enum achart_core::Precision
 pub achart_core::Precision::Auto
 pub achart_core::Precision::Decimals(u8)
 pub achart_core::Precision::Step(f64)
+impl achart_core::Precision
+pub fn achart_core::Precision::fixed_decimals(self) -> core::option::Option<u8>
 impl core::clone::Clone for achart_core::Precision
 pub fn achart_core::Precision::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_core::Precision

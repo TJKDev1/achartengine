@@ -622,7 +622,7 @@ fn plain_f64(value: f64) -> String {
         grouping: achart_view::Grouping::None,
         ..achart_view::Locale::default()
     };
-    locale.number(Some(value), &achart_view::NumberFormat::default())
+    locale.plain_number(Some(value))
 }
 
 fn check_int(value: i64, min: i64, max: i64) -> Result<(), Problem> {
