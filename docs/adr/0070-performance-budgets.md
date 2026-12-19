@@ -1,12 +1,13 @@
 # 0070: Performance budgets, timed on a reference machine and guarded in CI by instruction counts
 
-- Status: accepted, amended below (an Inspect query's budget, #651)
+- Status: accepted, amended below (an Inspect query's budget, #651, and how the CI guard sets up
+  its benchmarks, #411)
 - Date: 2026-12-13
 - Issue: #407
-- Work: #408 to #410 write the benchmarks, #411 the CI guard, #412 and #413 profile the desktop
-  host and the lite web build against these budgets, #293 brings a million rows in view within
-  the frame budget, #415 caches compiled plugins between launches, and #416 ends the CI guard's
-  trial
+- Work: #408 to #410 wrote the benchmarks, #411 the CI guard, #293 brought a million rows in
+  view within the frame budget, and #415 cached compiled plugins between launches. #412 and #413
+  profile the desktop host and the lite web build against these budgets, and #416 ends the CI
+  guard's trial
 - Amends: [ADR 0065](0065-series-plugins.md) (the frame budget below replaces its split of a
   16.7 ms frame), [ADR 0068](0068-lite-web-build.md) (the lite build draws the crosshair on a
   canvas of its own) and [ADR 0069](0069-required-ci-on-main.md) (a new job may run beside
@@ -442,3 +443,59 @@ frame, and the measured query leaves it ten times over.
 A normal frame with Inspect off has no benchmark of its own: the frame benchmarks are that frame,
 since a normal draw records no parts, and CI's counts of them against the base show what Inspect
 added to it.
+
+## Amendment: cheap setups for the CI guard (#411)
+
+The first trial of the counted benchmarks under Valgrind (#426) took about 35 minutes for 16 of
+them, almost all of it setup, against the 60 s a side estimated above. Timing each of the 96
+benchmarks on its own, in a Linux container on the reference machine, found three costs. First,
+gungraun runs Valgrind with `--trace-children=yes`, so the `cargo build` with which each setup
+checks that the plugins are built ran under Callgrind, and a benchmark whose plugins weren't
+built yet waited more than 7 minutes for that build. Second, the standard chart's rows come from
+a million steps of the random-walk node, about 0.4 s natively and 95 s under Callgrind, in each
+of the 9 benchmarks at a million rows. Third, each benchmark compiled its plugins under
+Callgrind: the SMA plugin took about 30 s with gungraun's settings, not the 3 s estimated above,
+and a frame drawn by plugins compiles four of them.
+
+Every benchmark stays in the counted set, the million-row cases included. A setup for the whole
+run, which gungraun runs once before the benchmarks and outside Valgrind,
+builds the plugins and writes the walk's first 1,001,000 bars to
+`target/bench-prepared/walk.bin` in about a second. The run sets the `ACHART_BENCH_PREPARED`
+environment variable to that folder, and each benchmark reads its bars from the file there,
+which holds the bars the walk makes. Criterion and the tests don't set it, and walk as before.
+Valgrind no longer follows a benchmark's child processes (`--trace-children=no`), so the cargo
+check runs at full speed.
+
+The benchmarks load their plugins from the host's module cache
+([ADR 0071](0071-compiled-module-cache.md)) in the same folder, as the desktop host does on a
+launch after the first, and no longer compile them in their own processes. The whole-run setup
+can't fill the cache, because a module compiled outside Valgrind fails to load inside it. So
+the setup empties the cache, and the first group of benchmarks fills it: one compile benchmark
+for each of the 8 plugins, which compiles its plugin into the cache in its setup and counts
+compiling it again without the cache. gungraun finishes a group before it starts the next, so
+every later benchmark loads its plugins from a full cache, and a new `plugin_load` benchmark for
+each plugin counts loading its module. A module compiled under Valgrind loads in every other
+process under Valgrind, since they all see the same CPU features.
+
+Filling the cache the same way on both sides keeps the counts steady. When a benchmark compiled its
+plugin in its own setup, its count differed by up to 1.3 % from one that loaded it, because of the
+heap the compile left behind. With benchmarks running side by side, which one compiled changed from
+run to run. A load counted in the process that had just written the cache varied by up to 3.6 %,
+since the cache's folder held whatever the other benchmarks had written by then. With the cache
+filled in a group of its own, two runs of the same commit differed by at most 0.08 %.
+
+CI turns off Callgrind's cache simulation (`--cache-sim=no`). The counts don't change, since the
+simulation only adds metrics the job doesn't compare, and a run takes less than half as long: 7 s
+instead of 19 s for the full graph step at a million rows. The job (`scripts/bench-compare.sh`) runs
+the benchmarks four at a time (`--parallel=auto` on the runner's 4 cores), and names the base's
+baseline `base` rather than `main`. In an arm64 container limited to 4 cores, one side of the 111
+benchmarks took 107 to 118 s, which keeps the job near the 6 minutes estimated above. #411 records
+its runtime on GitHub's runners.
+
+A change to the setups can move the counts of a scenario whose measured part it doesn't touch,
+because the heap a setup leaves behind changes how many instructions `malloc` takes in the count.
+Reading the bars from a file moved the ABI encode benchmarks by up to 8 % and the million-row
+frames by up to 2 % against bars made by the walk. A PR that changes a setup on purpose gets the
+`accept-slower` label for that run, and so may a PR that changes the Rust toolchain, since each
+side then builds with its own compiler. When the two sides lock different versions of gungraun,
+the job skips the comparison, because `gungraun-runner` runs only a library of its own version.

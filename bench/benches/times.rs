@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use achart_bench::Error;
 use achart_bench::abi::Abi;
-use achart_bench::calls::{Compile, Instantiate, PluginCall};
+use achart_bench::calls::{Compile, Instantiate, Load, PluginCall};
 use achart_bench::catalog::{self, Scenario};
 use achart_bench::data::{DatasetEdit, GraphStep};
 use achart_bench::frame::{CrosshairMove, Frame, LinkedCrosshairMove};
@@ -153,8 +153,16 @@ fn time(criterion: &mut Criterion, scenario: Scenario) {
         Scenario::Instantiate => {
             bench_dropping_after(criterion, id, Instantiate::new, |start| start.start());
         }
-        Scenario::Compile => {
-            bench_dropping_after(criterion, id, Compile::new, |compile| compile.run());
+        Scenario::Compile(plugin) => {
+            bench_dropping_after(
+                criterion,
+                id,
+                || Compile::new(plugin),
+                |compile| compile.run(),
+            );
+        }
+        Scenario::Load(plugin) => {
+            bench_dropping_after(criterion, id, || Load::new(plugin), |load| load.run());
         }
     }
 }

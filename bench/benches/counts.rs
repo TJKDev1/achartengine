@@ -1,13 +1,24 @@
 //! Counts the scenarios' instructions with gungraun, on Linux only, where Valgrind runs
 //! (ADR 0070). Elsewhere it builds to an empty program, so `cargo clippy --all-targets` passes.
 //!
-//! Each benchmark sets up its scenario outside the count, compiling any plugin in its own
-//! process with the host's runtime, and warmed up as its constructor does. The count covers the
-//! measured runs alone: each benchmark returns its scenario with the result, so what the
-//! scenario holds is freed after the count. A scenario whose run takes fewer than 100,000
-//! instructions runs several times, so that a few added instructions don't count as a
-//! regression (ADR 0070). Frames stop at the wgpu frontend's vertex bytes, since Valgrind has no
-//! GPU.
+//! Before the benchmarks start, [`prepare`](linux::prepare) builds the plugins and writes the
+//! walk's bars to a file, outside Valgrind, where that takes a second instead of minutes. Each
+//! benchmark then sets up its scenario outside the count: it reads its bars from that file,
+//! loads its plugins from the host's module cache, and warms the scenario up as its constructor
+//! does. Valgrind doesn't follow the `cargo build` with which a setup checks that the plugins
+//! are built, so that check runs at full speed.
+//!
+//! `prepare` can't compile the plugins: Valgrind shows a program fewer CPU features than the
+//! machine has, so a module compiled outside it fails to load inside (ADR 0070). The `modules`
+//! group runs first: each of its benchmarks compiles a plugin into the cache in its setup and
+//! counts compiling it again without the cache. The benchmarks after it all load their plugins
+//! from the cache, on the base's side and the PR's alike.
+//!
+//! The count covers the measured runs alone: each benchmark returns its scenario with the
+//! result, so what the scenario holds is freed after the count. A scenario whose run takes fewer
+//! than 100,000 instructions runs several times, so that a few added instructions don't count as
+//! a regression (ADR 0070). Frames stop at the wgpu frontend's vertex bytes, since Valgrind has
+//! no GPU.
 //!
 //! The memory scenario also runs DHAT for the heap at its peak, and writes the plugins' linear
 //! memory, which DHAT doesn't see, to `target/bench-memory/<benchmark>.txt` for CI to compare.
@@ -25,8 +36,13 @@ fn main() {}
 
 #[cfg(target_os = "linux")]
 gungraun::main!(
-    config = gungraun::LibraryBenchmarkConfig::default().env_clear(false);
-    library_benchmark_groups = frames,
+    config = gungraun::LibraryBenchmarkConfig::default()
+        .env_clear(false)
+        .env(achart_bench::PREPARED_VARIABLE, linux::PREPARED_FOLDER)
+        .valgrind_args(["--trace-children=no"]);
+    setup = linux::prepare();
+    library_benchmark_groups = modules,
+    frames,
     workspaces,
     graph_and_data,
     series_and_frontends,
@@ -35,7 +51,7 @@ gungraun::main!(
 );
 
 #[cfg(target_os = "linux")]
-use linux::{frames, graph_and_data, memory, plugins, series_and_frontends, workspaces};
+use linux::{frames, graph_and_data, memory, modules, plugins, series_and_frontends, workspaces};
 
 #[cfg(target_os = "linux")]
 #[expect(
@@ -48,14 +64,15 @@ mod linux {
     use std::hint::black_box;
 
     use achart_bench::abi::{Abi, Message};
-    use achart_bench::calls::{CallInput, Compile, Instantiate, PluginCall, Role};
+    use achart_bench::calls::{CallInput, Compile, Instantiate, Load, PluginCall, Role};
     use achart_bench::data::{DatasetEdit, EditKind, GraphStep, StepKind};
     use achart_bench::frame::{CrosshairMove, Frame, Gesture, LinkedCrosshairMove, Output};
     use achart_bench::frontends::{CanvasPaint, Kind, WgpuMesh};
     use achart_bench::inspect::InspectQuery;
     use achart_bench::memory::{Drawn, PluginChart, ROWS as MEMORY_ROWS};
     use achart_bench::panels::{PanelCall, PanelMessage};
-    use achart_bench::plugins::Shared;
+    use achart_bench::plugins::{MODULE_CACHE, Module, Plugin, Shared};
+    use achart_bench::rows::{WALK_FILE, WALK_FILE_ROWS, write_walk};
     use achart_bench::series::{Kind as SeriesKind, SeriesScenario, Stage};
     use achart_bench::series_plugin::{SeriesAbi, SeriesCall, SeriesMessage};
     use achart_bench::settings::{Resolve, Variant};
@@ -68,6 +85,51 @@ mod linux {
     use gungraun::{Dhat, LibraryBenchmarkConfig, library_benchmark, library_benchmark_group};
 
     const M: usize = 1_000_000;
+
+    /// The folder [`prepare`] fills and each benchmark reads (`achart_bench::PREPARED_VARIABLE`).
+    pub const PREPARED_FOLDER: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../target/bench-prepared");
+
+    /// Builds the plugins, empties the module cache and writes the walk's bars to the prepared
+    /// folder. gungraun runs it once, before the benchmarks and outside Valgrind, and stops if
+    /// it panics.
+    pub fn prepare() {
+        // Builds every plugin in one cargo call; only the build is needed here.
+        must(achart_bench::plugins::wasm(Plugin::Sma));
+        let folder = std::path::Path::new(PREPARED_FOLDER);
+        // So that each run compiles every plugin in the `modules` group, the base's and the
+        // PR's alike.
+        let emptied = match std::fs::remove_dir_all(folder.join(MODULE_CACHE)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        };
+        must(emptied.map_err(|error| Error::context("emptying the module cache", error)));
+        must(write_walk(&folder.join(WALK_FILE), WALK_FILE_ROWS));
+    }
+
+    /// The compile benchmark of `plugin`, after compiling the plugin into the module cache for
+    /// the benchmarks after this group to load.
+    fn compiled_and_cached(plugin: Plugin) -> Compile {
+        // `Load::new` compiles the module into the cache when the cache doesn't hold it.
+        drop(must(Load::new(plugin)));
+        must(Compile::new(plugin))
+    }
+
+    #[library_benchmark]
+    #[bench::sma(compiled_and_cached(Plugin::Sma))]
+    #[bench::ema(compiled_and_cached(Plugin::Ema))]
+    #[bench::alert(compiled_and_cached(Plugin::Alert))]
+    #[bench::trendline(compiled_and_cached(Plugin::Trendline))]
+    #[bench::random_walk(compiled_and_cached(Plugin::RandomWalk))]
+    #[bench::candles(compiled_and_cached(Plugin::Candles))]
+    #[bench::line(compiled_and_cached(Plugin::Line))]
+    #[bench::panel(compiled_and_cached(Plugin::Panel))]
+    fn plugin_compile(compile: Compile) -> (Compile, Module) {
+        let module = must(compile.run());
+        (compile, black_box(module))
+    }
+
+    library_benchmark_group!(name = modules, benchmarks = [plugin_compile]);
 
     /// How many times the short scenarios run in one count: the ABI messages, both frontends'
     /// commands, a line's draw at 1,000 rows, a compute or sink plugin's call, a tool call, a
@@ -384,10 +446,17 @@ mod linux {
     }
 
     #[library_benchmark]
-    #[bench::sma(must(Compile::new()))]
-    fn plugin_compile(compile: Compile) -> (Compile, achart_bench::plugins::Module) {
-        let module = must(compile.run());
-        (compile, black_box(module))
+    #[bench::sma(must(Load::new(Plugin::Sma)))]
+    #[bench::ema(must(Load::new(Plugin::Ema)))]
+    #[bench::alert(must(Load::new(Plugin::Alert)))]
+    #[bench::trendline(must(Load::new(Plugin::Trendline)))]
+    #[bench::random_walk(must(Load::new(Plugin::RandomWalk)))]
+    #[bench::candles(must(Load::new(Plugin::Candles)))]
+    #[bench::line(must(Load::new(Plugin::Line)))]
+    #[bench::panel(must(Load::new(Plugin::Panel)))]
+    fn plugin_load(load: Load) -> (Load, Module) {
+        let module = must(load.run());
+        (load, black_box(module))
     }
 
     library_benchmark_group!(
@@ -404,7 +473,7 @@ mod linux {
             series_call,
             panel_call,
             plugin_instantiate,
-            plugin_compile
+            plugin_load
         ]
     );
 

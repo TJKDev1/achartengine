@@ -376,6 +376,56 @@ jobs:
           name: mutants.out-${{ matrix.shard }}
           path: mutants.out
 
+  # Counts the benchmarks' instructions at the PR's base and at its merge, and fails when one
+  # got more than 3 % slower (ADR 0070, scripts/bench-compare.sh). It runs beside `required`, not
+  # in its `needs`, until its trial of 20 runs ends (#416).
+  bench:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Reads the PR's labels for `accept-slower`.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        with:
+          target: wasm32-unknown-unknown
+      # gungraun-runner must have the version of the gungraun crate in Cargo.lock.
+      - id: gungraun
+        run: |
+          version=$(awk '
+            { sub(/\r$/, "") }
+            $0 == "name = \"gungraun\"" { found = 1; next }
+            found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock)
+          if [ -z "$version" ]; then
+            echo "Cargo.lock has no gungraun crate" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: gungraun-runner@${{ steps.gungraun.outputs.version }}
+      - run: sudo apt-get update && sudo apt-get install --yes valgrind
+      # Read when the job runs, so that a re-run after adding the label sees it.
+      - id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          accept=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" \
+            --jq 'any(.[]; .name == "accept-slower")')
+          echo "accept-slower=$accept" >> "$GITHUB_OUTPUT"
+      - env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          ACCEPT_SLOWER: ${{ steps.labels.outputs.accept-slower }}
+        run: bash scripts/bench-compare.sh
+
   # The one result to look at for mutation testing: fails if any shard failed or was cancelled,
   # and passes when the shards were skipped because the change touches no code or ran on `push`.
   mutants:

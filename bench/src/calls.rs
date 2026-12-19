@@ -265,7 +265,7 @@ impl Instantiate {
     }
 }
 
-/// Compiling the SMA plugin with Cranelift, as a first launch does for every bundled plugin.
+/// Compiling a plugin with Cranelift, as a first launch does for every bundled plugin.
 #[derive(Debug)]
 pub struct Compile {
     runtime: WasmtimeRuntime,
@@ -273,15 +273,15 @@ pub struct Compile {
 }
 
 impl Compile {
-    /// The SMA plugin's module, built, and the host's runtime.
+    /// `plugin`'s module, built, and the host's runtime without a module cache.
     ///
     /// # Errors
     ///
     /// If the build fails or the runtime can't be set up.
-    pub fn new() -> Result<Self, Error> {
+    pub fn new(plugin: Plugin) -> Result<Self, Error> {
         Ok(Self {
             runtime: WasmtimeRuntime::new().map_err(|error| Error::context("wasmtime", error))?,
-            wasm: crate::plugins::wasm(Plugin::Sma)?,
+            wasm: crate::plugins::wasm(plugin)?,
         })
     }
 
@@ -294,6 +294,42 @@ impl Compile {
         self.runtime
             .load(&self.wasm)
             .map_err(|error| Error::context("compiling", error))
+    }
+}
+
+/// Loading a plugin's compiled module from the host's module cache, as a launch after the
+/// first does for every plugin (ADR 0071).
+#[derive(Debug)]
+pub struct Load {
+    runtime: WasmtimeRuntime,
+    wasm: Vec<u8>,
+}
+
+impl Load {
+    /// `plugin`, built, and its module compiled into the cache of
+    /// [`cached_runtime`](crate::plugins::cached_runtime) unless the cache holds it already.
+    ///
+    /// # Errors
+    ///
+    /// If the build fails, the cache's folder can't be created, or wasmtime refuses the module.
+    pub fn new(plugin: Plugin) -> Result<Self, Error> {
+        let load = Self {
+            runtime: crate::plugins::cached_runtime()?,
+            wasm: crate::plugins::wasm(plugin)?,
+        };
+        load.run()?;
+        Ok(load)
+    }
+
+    /// Loads the module from the cache.
+    ///
+    /// # Errors
+    ///
+    /// If wasmtime refuses the module.
+    pub fn run(&self) -> Result<Module, Error> {
+        self.runtime
+            .load(&self.wasm)
+            .map_err(|error| Error::context("loading", error))
     }
 }
 
