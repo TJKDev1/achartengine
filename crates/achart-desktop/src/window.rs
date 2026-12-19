@@ -19,8 +19,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorIcon, Icon, Theme as SystemTheme, Window, WindowAttributes, WindowId};
 
 use crate::DesktopError;
-use crate::folder_dialog::{DialogId, FolderAnswer, NativePicker};
+use crate::folder_dialog::{DialogAnswer, DialogId, FolderAnswer, NativePicker};
 use crate::host::Host;
+use crate::share_dialog::ShareAnswer;
 use crate::windows::WindowKey;
 use frame::{Seen, next_frame, still_settling, with_frame};
 
@@ -124,6 +125,22 @@ pub trait App {
         _host: &mut Host,
         _id: DialogId,
         _answer: FolderAnswer,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// The share dialog `id`, which the app asked for with [`Host::choose_share`], gave
+    /// `answer`. Returns whether the window should draw again. The default ignores it and
+    /// returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run`] returns it.
+    fn share_chosen(
+        &mut self,
+        _host: &mut Host,
+        _id: DialogId,
+        _answer: ShareAnswer,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -350,6 +367,23 @@ pub trait MultiWindowApp {
         _host: &mut Host,
         _id: DialogId,
         _answer: FolderAnswer,
+    ) -> Result<bool, DesktopError> {
+        Ok(false)
+    }
+
+    /// The share dialog `id`, which the app asked for with [`Host::choose_share`], gave
+    /// `answer`, as [`App::share_chosen`] says. The app previews and imports what the user
+    /// opened, or exports to where they chose, here. Returns whether the windows should draw
+    /// again. After it the bus delivers, as after [`input`](Self::input).
+    ///
+    /// # Errors
+    ///
+    /// Whatever stops the app; [`run_windows`] returns it.
+    fn share_chosen(
+        &mut self,
+        _host: &mut Host,
+        _id: DialogId,
+        _answer: ShareAnswer,
     ) -> Result<bool, DesktopError> {
         Ok(false)
     }
@@ -604,8 +638,8 @@ pub fn run_windows(
         // Once the loop has ended there's nothing to wake.
         let _ended = proxy.send_event(Woke::Network);
     });
-    runner.host.folder_dialogs.wake().set(move || {
-        let _ended = dialog_proxy.send_event(Woke::FolderDialog);
+    runner.host.file_dialogs.wake().set(move || {
+        let _ended = dialog_proxy.send_event(Woke::FileDialog);
     });
     event_loop.run_app(&mut runner)?;
     runner.failure.map_or(Ok(()), Err)
@@ -617,8 +651,8 @@ enum Woke {
     /// A response or a stream's event waits for its node, so the graph steps at once instead
     /// of at the next tick (ADR 0072).
     Network,
-    /// The folder dialog answered (#478).
-    FolderDialog,
+    /// A folder or share dialog answered (#478, #599).
+    FileDialog,
 }
 
 /// Whether a step runs the app's `before_step`, which wakes its sources.
@@ -1078,6 +1112,15 @@ impl<A: App> MultiWindowApp for OneWindow<A> {
         self.app.folder_chosen(host, id, answer)
     }
 
+    fn share_chosen(
+        &mut self,
+        host: &mut Host,
+        id: DialogId,
+        answer: ShareAnswer,
+    ) -> Result<bool, DesktopError> {
+        self.app.share_chosen(host, id, answer)
+    }
+
     fn step_failed(&mut self, error: DesktopError) -> Result<(), DesktopError> {
         self.app.step_failed(error)
     }
@@ -1122,7 +1165,7 @@ struct Runner<A> {
     app: A,
     options: WindowOptions,
     shown: BTreeMap<WindowKey, Shown>,
-    /// The parent window kept alive on the main thread while its folder dialog is open: rfd
+    /// The parent window kept alive on the main thread while its file dialog is open: rfd
     /// reads raw Wayland and Win32 handles lazily on the worker thread, so dropping the window
     /// early would leave them dangling.
     dialog_parent: Option<(DialogId, Arc<Window>)>,
@@ -1676,12 +1719,12 @@ impl<A: MultiWindowApp> Runner<A> {
         }
     }
 
-    /// Shows the folder dialog the app asked for, if it asked for one, over its window.
-    fn show_folder_dialog(&mut self, event_loop: &ActiveEventLoop) {
+    /// Shows the folder or share dialog the app asked for, if it asked for one, over its window.
+    fn show_file_dialog(&mut self, event_loop: &ActiveEventLoop) {
         if !self.started || event_loop.exiting() {
             return;
         }
-        let Some(dialog) = self.host.folder_dialogs.take_queued() else {
+        let Some(dialog) = self.host.file_dialogs.take_queued() else {
             return;
         };
         let parent = dialog
@@ -1690,15 +1733,15 @@ impl<A: MultiWindowApp> Runner<A> {
             .map(|shown| Arc::clone(&shown.window));
         let id = dialog.id;
         self.host
-            .folder_dialogs
+            .file_dialogs
             .show(dialog, &NativePicker, parent.as_deref());
         self.dialog_parent = parent.map(|window| (id, window));
     }
 
-    /// Gives the app the folder dialog's answer, releases its retained parent window, and lets
+    /// Gives the app the dialog's answer, releases its retained parent window, and lets
     /// the bus deliver what the app published.
-    fn folder_answers(&mut self) -> Result<(), DesktopError> {
-        if deliver_folder_answers(&mut self.app, &mut self.host, &mut self.dialog_parent)? {
+    fn file_answers(&mut self) -> Result<(), DesktopError> {
+        if deliver_file_answers(&mut self.app, &mut self.host, &mut self.dialog_parent)? {
             self.redraw_all();
         }
         Ok(())
@@ -1728,8 +1771,8 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Woke) {
         match event {
             Woke::Network => self.network_woke(event_loop),
-            Woke::FolderDialog => {
-                let answered = self.folder_answers();
+            Woke::FileDialog => {
+                let answered = self.file_answers();
                 if let Err(failure) = answered.and_then(|()| self.sync_windows(event_loop)) {
                     self.fail(event_loop, failure);
                 }
@@ -1771,7 +1814,7 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
             }
         }
         // The app asks for a dialog from its calls, so it shows once they and window sync ran.
-        self.show_folder_dialog(event_loop);
+        self.show_file_dialog(event_loop);
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -1779,21 +1822,24 @@ impl<A: MultiWindowApp> ApplicationHandler<Woke> for Runner<A> {
     }
 }
 
-/// Gives `app` the folder dialog answer that has arrived on `host`, releases `dialog_parent`
-/// if it was kept for that dialog, lets the bus deliver, and returns whether the windows should
-/// draw again.
-fn deliver_folder_answers<A: MultiWindowApp, P>(
+/// Gives `app` the folder or share dialog answer that has arrived on `host`, releases
+/// `dialog_parent` if it was kept for that dialog, lets the bus deliver, and returns whether the
+/// windows should draw again.
+fn deliver_file_answers<A: MultiWindowApp, P>(
     app: &mut A,
     host: &mut Host,
     dialog_parent: &mut Option<(DialogId, P)>,
 ) -> Result<bool, DesktopError> {
-    let Some((id, answer)) = host.folder_dialogs.take_answer() else {
+    let Some((id, answer)) = host.file_dialogs.take_answer() else {
         return Ok(false);
     };
     if dialog_parent.as_ref().is_some_and(|&(kept, _)| kept == id) {
         *dialog_parent = None;
     }
-    let mut redraw = app.folder_chosen(host, id, answer)?;
+    let mut redraw = match answer {
+        DialogAnswer::Folder(answer) => app.folder_chosen(host, id, answer)?,
+        DialogAnswer::Share(answer) => app.share_chosen(host, id, answer)?,
+    };
     host.deliver();
     redraw |= app.delivered(host)?;
     Ok(redraw)

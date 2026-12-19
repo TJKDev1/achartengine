@@ -22,15 +22,15 @@ use achart_frontend_wgpu::{InputTranslator, RendererError};
 use super::{
     DrawFailure, Fonts, IconSize, ImeArea, ImeUpdate, MultiWindowApp, ONLY, OneWindow,
     PendingDrops, SentCaret, SinceRebuild, apply_scale_change, attributes, cursor_icon,
-    deliver_folder_answers, draw_failure, ending_failure, fonts_changed, ime_update, last_call,
+    deliver_file_answers, draw_failure, ending_failure, fonts_changed, ime_update, last_call,
     logical_size, monotonic_now, next_step_at, system_mode_change, text_event, typed,
     windows_to_change,
 };
-use crate::folder_dialog::{FolderPicker, Picked};
+use crate::folder_dialog::{DialogRequest, FilePicker, Picked};
 use crate::tests::empty_folder;
 use crate::{
     App, DesktopError, DialogId, FileDrop, FileStorage, FolderAnswer, FolderPurpose, FolderRequest,
-    Host, WindowIcon, WindowKey, WindowOptions,
+    Host, ShareAnswer, SharePurpose, ShareRequest, WindowIcon, WindowKey, WindowOptions,
 };
 
 /// An app that records what it was given, and answers with what the test set.
@@ -51,6 +51,8 @@ struct Recorder {
     drops: Vec<FileDrop>,
     /// The folder dialog ids and whether they were cancelled.
     folder_answers: Vec<(DialogId, bool)>,
+    /// The share answers it was given, each with whether it was `Cancelled`.
+    share_answers: Vec<(DialogId, bool)>,
     /// For each last call, whether a failure stopped the app.
     exits: Vec<bool>,
     /// Whether the last call fails, as an app's does when its save fails.
@@ -118,6 +120,17 @@ impl App for Recorder {
     ) -> Result<bool, DesktopError> {
         self.folder_answers
             .push((id, matches!(answer, FolderAnswer::Cancelled)));
+        Ok(self.changed)
+    }
+
+    fn share_chosen(
+        &mut self,
+        _: &mut Host,
+        id: DialogId,
+        answer: ShareAnswer,
+    ) -> Result<bool, DesktopError> {
+        self.share_answers
+            .push((id, matches!(answer, ShareAnswer::Cancelled)));
         Ok(self.changed)
     }
 
@@ -637,6 +650,36 @@ fn a_window_closes_by_default() {
             .window_failed(&mut host, WindowKey(1), &failure)
             .is_ok(),
         "a window that fails leaves the others running by default"
+    );
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_share_answer_changes_nothing_by_default() {
+    let folder = empty_folder("share-default");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let request = ShareRequest {
+        purpose: SharePurpose::OpenSetup,
+        title: "Import setup".into(),
+        start: None,
+    };
+    let dialog_id = host.choose_share(None, request).unwrap();
+    assert!(
+        !Defaults
+            .share_chosen(&mut host, dialog_id, ShareAnswer::Cancelled)
+            .unwrap(),
+        "a share answer changes nothing by default"
+    );
+    assert!(
+        !MultiDefaults
+            .share_chosen(&mut host, dialog_id, ShareAnswer::Cancelled)
+            .unwrap(),
+        "nor in an app of several windows"
     );
     let _cleanup = fs::remove_dir_all(&folder);
 }
@@ -1189,14 +1232,31 @@ fn one_window_passes_folder_answers_to_its_app() {
         vec![(id, true), (id, false)],
         "forwarded ids and answers"
     );
+    one.app.changed = false;
+    assert!(
+        !one.share_chosen(&mut host, id, ShareAnswer::Cancelled)
+            .unwrap(),
+        "nothing to draw for a share answer"
+    );
+    one.app.changed = true;
+    assert!(
+        one.share_chosen(&mut host, id, ShareAnswer::Save(folder.join("a.achart")))
+            .unwrap(),
+        "the app asks to draw again for a share answer"
+    );
+    assert_eq!(
+        one.app.share_answers,
+        vec![(id, true), (id, false)],
+        "forwarded share ids and answers"
+    );
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
 /// A fake picker that answers with `folder` right away.
 struct ImmediatePicker(Option<PathBuf>);
 
-impl FolderPicker for ImmediatePicker {
-    fn show(&self, _request: &FolderRequest, _parent: Option<&winit::window::Window>) -> Picked {
+impl FilePicker for ImmediatePicker {
+    fn show(&self, _request: &DialogRequest, _parent: Option<&winit::window::Window>) -> Picked {
         Box::pin(std::future::ready(self.0.clone()))
     }
 }
@@ -1215,6 +1275,7 @@ enum FolderFail {
 #[derive(Default)]
 struct FolderApp {
     chosen: Vec<DialogId>,
+    shares_chosen: Vec<DialogId>,
     delivered_calls: usize,
     listener: Option<achart_host::Listener>,
     seen_bus_message: bool,
@@ -1294,11 +1355,21 @@ impl MultiWindowApp for FolderApp {
         }
         Ok(self.redraw_on_chosen)
     }
+
+    fn share_chosen(
+        &mut self,
+        _host: &mut Host,
+        id: DialogId,
+        _answer: ShareAnswer,
+    ) -> Result<bool, DesktopError> {
+        self.shares_chosen.push(id);
+        Ok(self.redraw_on_chosen)
+    }
 }
 
 fn queue_and_finish_dialog(host: &mut Host, folder: Option<PathBuf>) -> DialogId {
     let (rang, rings) = std::sync::mpsc::channel();
-    host.folder_dialogs.wake().set(move || {
+    host.file_dialogs.wake().set(move || {
         let _done = rang.send(());
     });
     let id = host
@@ -1311,8 +1382,8 @@ fn queue_and_finish_dialog(host: &mut Host, folder: Option<PathBuf>) -> DialogId
             },
         )
         .unwrap();
-    let queued = host.folder_dialogs.take_queued().expect("queued");
-    host.folder_dialogs
+    let queued = host.file_dialogs.take_queued().expect("queued");
+    host.file_dialogs
         .show(queued, &ImmediatePicker(folder), None);
     rings
         .recv_timeout(Duration::from_secs(2))
@@ -1321,7 +1392,7 @@ fn queue_and_finish_dialog(host: &mut Host, folder: Option<PathBuf>) -> DialogId
 }
 
 #[test]
-fn folder_answers_deliver_to_the_app_and_flush_the_bus() {
+fn file_answers_deliver_to_the_app_and_flush_the_bus() {
     let folder = empty_folder("deliver-folder");
     let mut host = Host::new(
         1,
@@ -1333,7 +1404,7 @@ fn folder_answers_deliver_to_the_app_and_flush_the_bus() {
     let mut parent: Option<(DialogId, Arc<()>)> = None;
 
     assert!(
-        !deliver_folder_answers(&mut app, &mut host, &mut parent).unwrap(),
+        !deliver_file_answers(&mut app, &mut host, &mut parent).unwrap(),
         "empty answers don't redraw"
     );
     assert_eq!(app.delivered_calls, 0, "empty answers don't call delivered");
@@ -1351,7 +1422,7 @@ fn folder_answers_deliver_to_the_app_and_flush_the_bus() {
             ..FolderApp::default()
         };
         let id = queue_and_finish_dialog(&mut host, None);
-        let redraw = deliver_folder_answers(&mut app, &mut host, &mut parent).unwrap();
+        let redraw = deliver_file_answers(&mut app, &mut host, &mut parent).unwrap();
         assert_eq!(
             redraw, expected,
             "redraw ({chosen_redraw}, {delivered_redraw})"
@@ -1359,6 +1430,45 @@ fn folder_answers_deliver_to_the_app_and_flush_the_bus() {
         assert_eq!(app.chosen, vec![id], "delivered the dialog id");
         assert!(app.seen_bus_message, "bus delivered before app.delivered");
     }
+    let _cleanup = fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn share_answers_deliver_to_share_chosen() {
+    let folder = empty_folder("deliver-share");
+    let mut host = Host::new(
+        1,
+        FileStorage::new(&folder, 1000),
+        FileStorage::new(folder.with_extension("catalogs"), 1000),
+    )
+    .unwrap();
+    let mut app = FolderApp {
+        redraw_on_chosen: true,
+        ..FolderApp::default()
+    };
+    let (rang, rings) = std::sync::mpsc::channel();
+    host.file_dialogs.wake().set(move || {
+        let _done = rang.send(());
+    });
+    let request = ShareRequest {
+        purpose: SharePurpose::OpenFile,
+        title: "Import".into(),
+        start: None,
+    };
+    let id = host.choose_share(Some(WindowKey(1)), request).unwrap();
+    let queued = host.file_dialogs.take_queued().expect("queued");
+    host.file_dialogs.show(queued, &ImmediatePicker(None), None);
+    rings
+        .recv_timeout(Duration::from_secs(2))
+        .expect("dialog answer arrived");
+    let mut parent = Some((id, Arc::new(())));
+
+    let redraw = deliver_file_answers(&mut app, &mut host, &mut parent).unwrap();
+    assert!(redraw, "share_chosen's redraw");
+    assert_eq!(app.shares_chosen, vec![id], "the share answer");
+    assert!(app.chosen.is_empty(), "no folder answer");
+    assert_eq!(app.delivered_calls, 1, "the bus delivered after it");
+    assert!(parent.is_none(), "the parent window released");
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
@@ -1382,7 +1492,7 @@ fn folder_chosen_can_open_another_dialog_and_errors_propagate() {
         ..FolderApp::default()
     };
     let first = queue_and_finish_dialog(&mut host, None);
-    deliver_folder_answers(&mut app, &mut host, &mut parent).unwrap();
+    deliver_file_answers(&mut app, &mut host, &mut parent).unwrap();
     let second = app.reask_id.expect("asked for a second dialog");
     assert!(second > first, "second dialog got the next id");
     assert_eq!(
@@ -1402,7 +1512,7 @@ fn folder_chosen_can_open_another_dialog_and_errors_propagate() {
         };
         queue_and_finish_dialog(&mut host, None);
         assert!(
-            deliver_folder_answers(&mut failing, &mut host, &mut parent).is_err(),
+            deliver_file_answers(&mut failing, &mut host, &mut parent).is_err(),
             "{case} propagates"
         );
     }
@@ -1410,7 +1520,7 @@ fn folder_chosen_can_open_another_dialog_and_errors_propagate() {
 }
 
 #[test]
-fn deliver_folder_answers_retains_the_parent_until_its_dialog_answers() {
+fn deliver_file_answers_retains_the_parent_until_its_dialog_answers() {
     let folder = empty_folder("deliver-folder-parent");
     let mut host = Host::new(
         1,
@@ -1433,7 +1543,7 @@ fn deliver_folder_answers_retains_the_parent_until_its_dialog_answers() {
     let token = Arc::new(());
     let mut parent = Some((first, Arc::clone(&token)));
     assert!(
-        !deliver_folder_answers(&mut app, &mut host, &mut parent).unwrap(),
+        !deliver_file_answers(&mut app, &mut host, &mut parent).unwrap(),
         "no answer yet"
     );
     assert_eq!(
@@ -1443,23 +1553,22 @@ fn deliver_folder_answers_retains_the_parent_until_its_dialog_answers() {
     );
 
     let (rang, rings) = std::sync::mpsc::channel();
-    host.folder_dialogs.wake().set(move || {
+    host.file_dialogs.wake().set(move || {
         let _done = rang.send(());
     });
-    let queued = host.folder_dialogs.take_queued().expect("first queued");
-    host.folder_dialogs
-        .show(queued, &ImmediatePicker(None), None);
+    let queued = host.file_dialogs.take_queued().expect("first queued");
+    host.file_dialogs.show(queued, &ImmediatePicker(None), None);
     rings
         .recv_timeout(Duration::from_secs(2))
         .expect("first dialog answered");
-    deliver_folder_answers(&mut app, &mut host, &mut parent).unwrap();
+    deliver_file_answers(&mut app, &mut host, &mut parent).unwrap();
     assert!(parent.is_none(), "matching dialog released its parent");
     assert_eq!(Arc::strong_count(&token), 1, "retained parent dropped");
     let _cleanup = fs::remove_dir_all(&folder);
 }
 
 #[test]
-fn deliver_folder_answers_keeps_another_dialogs_parent_and_releases_on_error() {
+fn deliver_file_answers_keeps_another_dialogs_parent_and_releases_on_error() {
     let folder = empty_folder("deliver-folder-parent-mismatch");
     let mut host = Host::new(
         1,
@@ -1471,11 +1580,11 @@ fn deliver_folder_answers_keeps_another_dialogs_parent_and_releases_on_error() {
     let token = Arc::new(());
 
     let first = queue_and_finish_dialog(&mut host, None);
-    deliver_folder_answers(&mut app, &mut host, &mut None::<(DialogId, ())>).unwrap();
+    deliver_file_answers(&mut app, &mut host, &mut None::<(DialogId, ())>).unwrap();
 
     let second = queue_and_finish_dialog(&mut host, None);
     let mut other_parent = Some((first, Arc::clone(&token)));
-    deliver_folder_answers(&mut app, &mut host, &mut other_parent).unwrap();
+    deliver_file_answers(&mut app, &mut host, &mut other_parent).unwrap();
     assert!(
         other_parent.is_some(),
         "answer for {second:?} doesn't release parent kept for {first:?}"
@@ -1494,7 +1603,7 @@ fn deliver_folder_answers_keeps_another_dialogs_parent_and_releases_on_error() {
     };
     let mut failing_parent = Some((third, Arc::clone(&token)));
     assert!(
-        deliver_folder_answers(&mut failing, &mut host, &mut failing_parent).is_err(),
+        deliver_file_answers(&mut failing, &mut host, &mut failing_parent).is_err(),
         "folder_chosen error propagates"
     );
     assert!(

@@ -53,6 +53,7 @@ mod net;
 mod palette_history;
 mod settings;
 mod share;
+mod share_dialog;
 mod shell;
 mod storage;
 mod theme;
@@ -114,6 +115,7 @@ pub use share::{
     UserShareFolders, export_overlay, export_theme, read_setup_folder, read_share_file,
     upstream_of_live_brokers,
 };
+pub use share_dialog::{SHARE_EXTENSION, ShareAnswer, ShareDialog, SharePurpose, ShareRequest};
 pub use shell::{SHELL, SHELL_SETTING, ShellChoice, ShellContext, shell_field};
 pub use storage::FileStorage;
 pub use theme::{

@@ -9,9 +9,11 @@ use achart_workspace::{FORMAT_VERSION, ReadError};
 use winit::window::Window;
 
 use super::{
-    DialogBusy, DialogId, FolderAnswer, FolderDialog, FolderDialogs, FolderPicker, FolderPurpose,
-    FolderRequest, Picked, block_on, check_folder, newer_version, start_directory,
+    DialogAnswer, DialogBusy, DialogId, DialogKind, DialogRequest, FileDialogs, FilePicker,
+    FolderAnswer, FolderDialog, FolderPurpose, FolderRequest, NativeAction, NativeDialog, Picked,
+    block_on, check_folder, newer_version, start_directory,
 };
+use crate::share_dialog::{SharePurpose, ShareRequest};
 use crate::tests::empty_folder;
 use crate::windows::WindowKey;
 use crate::{Host, WORKSPACE_FILE};
@@ -19,7 +21,7 @@ use crate::{Host, WORKSPACE_FILE};
 /// How long a test waits for the worker thread before it fails.
 const PATIENCE: Duration = Duration::from_secs(2);
 
-fn request(purpose: FolderPurpose) -> FolderRequest {
+fn folder_request(purpose: FolderPurpose) -> FolderRequest {
     FolderRequest {
         purpose,
         title: "Open workspace".into(),
@@ -27,14 +29,26 @@ fn request(purpose: FolderPurpose) -> FolderRequest {
     }
 }
 
+fn request(purpose: FolderPurpose) -> DialogRequest {
+    DialogRequest::Folder(folder_request(purpose))
+}
+
+/// The folder answer in `answer`, which a test of folder dialogs expects.
+fn folder(answer: Option<(DialogId, DialogAnswer)>) -> Option<(DialogId, FolderAnswer)> {
+    match answer? {
+        (id, DialogAnswer::Folder(answer)) => Some((id, answer)),
+        (_, DialogAnswer::Share(answer)) => panic!("a folder answer, got {answer:?}"),
+    }
+}
+
 /// A picker that answers each dialog with `folder` at once, and records what it was asked.
 struct Answers {
     folder: Option<PathBuf>,
-    asked: Mutex<Vec<FolderRequest>>,
+    asked: Mutex<Vec<DialogRequest>>,
 }
 
-impl FolderPicker for Answers {
-    fn show(&self, request: &FolderRequest, _parent: Option<&Window>) -> Picked {
+impl FilePicker for Answers {
+    fn show(&self, request: &DialogRequest, _parent: Option<&Window>) -> Picked {
         self.asked.lock().unwrap().push(request.clone());
         Box::pin(future::ready(self.folder.clone()))
     }
@@ -69,8 +83,8 @@ impl Pending {
 /// A picker whose dialog stays open until the test answers through the `Pending` it shares.
 struct Later(Arc<Mutex<Pending>>);
 
-impl FolderPicker for Later {
-    fn show(&self, _request: &FolderRequest, _parent: Option<&Window>) -> Picked {
+impl FilePicker for Later {
+    fn show(&self, _request: &DialogRequest, _parent: Option<&Window>) -> Picked {
         let pending = Arc::clone(&self.0);
         Box::pin(future::poll_fn(move |context: &mut Context<'_>| {
             let mut guard = pending.lock().unwrap();
@@ -85,8 +99,8 @@ impl FolderPicker for Later {
 }
 
 /// Dialogs whose wake sends on the returned channel, so a test waits for the answer.
-fn dialogs() -> (FolderDialogs, Receiver<()>) {
-    let dialogs = FolderDialogs::default();
+fn dialogs() -> (FileDialogs, Receiver<()>) {
+    let dialogs = FileDialogs::default();
     let (rang, rings) = mpsc::channel();
     dialogs.wake().set(move || {
         let _test_over = rang.send(());
@@ -96,14 +110,14 @@ fn dialogs() -> (FolderDialogs, Receiver<()>) {
 
 /// Shows the queued request with `picker`, waits for the ring, and takes the answer.
 fn show_and_wait(
-    dialogs: &mut FolderDialogs,
+    dialogs: &mut FileDialogs,
     rings: &Receiver<()>,
-    picker: &dyn FolderPicker,
+    picker: &dyn FilePicker,
 ) -> Option<(DialogId, FolderAnswer)> {
     let dialog = dialogs.take_queued().expect("a request is queued");
     dialogs.show(dialog, picker, None);
     rings.recv_timeout(PATIENCE).expect("the answer rang");
-    dialogs.take_answer()
+    folder(dialogs.take_answer())
 }
 
 fn empty_host(test: &str) -> (Host, PathBuf) {
@@ -143,7 +157,7 @@ fn one_dialog_shows_at_a_time_until_its_answer_is_taken() {
 
     Pending::finish(&pending, None);
     rings.recv_timeout(PATIENCE).expect("the answer rang");
-    let answer = dialogs.take_answer();
+    let answer = folder(dialogs.take_answer());
     assert!(
         matches!(answer, Some((id, FolderAnswer::Cancelled)) if id == first),
         "the cancelled answer, got {answer:?}"
@@ -159,11 +173,11 @@ fn the_picker_gets_the_request_and_the_folder_is_checked() {
     let folder = empty_folder("dialog-checked");
     fs::create_dir_all(&folder).unwrap();
     let (mut dialogs, rings) = dialogs();
-    let asked = FolderRequest {
+    let asked = DialogRequest::Folder(FolderRequest {
         purpose: FolderPurpose::SaveInto,
         title: "Save workspace as".into(),
         start: Some(folder.clone()),
-    };
+    });
     let id = dialogs.ask(Some(WindowKey(9)), asked.clone()).unwrap();
     let picker = Answers {
         folder: Some(folder.clone()),
@@ -205,9 +219,12 @@ fn stale_worker_answers_are_discarded_after_synchronous_answer() {
     let queued = dialogs.take_queued().expect("first queued");
     let pending_first = Arc::new(Mutex::new(Pending::default()));
     dialogs.show(queued, &Later(Arc::clone(&pending_first)), None);
-    let answered = dialogs.answer(first, None);
+    let answered = dialogs.answer(first, DialogKind::Folder, None);
     assert!(
-        matches!(answered, Some(FolderAnswer::Cancelled)),
+        matches!(
+            answered,
+            Some(DialogAnswer::Folder(FolderAnswer::Cancelled))
+        ),
         "synchronous answer closes first dialog, got {answered:?}"
     );
     Pending::finish(&pending_first, None);
@@ -221,7 +238,9 @@ fn stale_worker_answers_are_discarded_after_synchronous_answer() {
     let queued_second = dialogs.take_queued().expect("second queued");
     let pending_second = Arc::new(Mutex::new(Pending::default()));
     dialogs.show(queued_second, &Later(Arc::clone(&pending_second)), None);
-    dialogs.answer(second, None).expect("answered second");
+    dialogs
+        .answer(second, DialogKind::Folder, None)
+        .expect("answered second");
 
     let third = dialogs.ask(None, request(FolderPurpose::SaveInto)).unwrap();
     let queued_third = dialogs.take_queued().expect("third queued");
@@ -246,7 +265,7 @@ fn stale_worker_answers_are_discarded_after_synchronous_answer() {
     fs::create_dir_all(&empty).unwrap();
     Pending::finish(&pending_third, Some(empty.clone()));
     rings.recv_timeout(PATIENCE).expect("third worker rang");
-    let got = dialogs.take_answer();
+    let got = folder(dialogs.take_answer());
     assert!(
         matches!(&got, Some((id, FolderAnswer::Chosen(folder))) if *id == third && *folder == empty),
         "newer dialog delivers its own answer, got {got:?}"
@@ -259,31 +278,33 @@ fn take_answer_returns_the_open_dialog_when_a_stale_answer_is_in_the_same_batch(
     for (case, stale_first) in [("stale before open", true), ("open before stale", false)] {
         let (mut dialogs, _rings) = dialogs();
         let first = dialogs.ask(None, request(FolderPurpose::Open)).unwrap();
-        dialogs.answer(first, None).expect("answered first");
+        dialogs
+            .answer(first, DialogKind::Folder, None)
+            .expect("answered first");
         let second = dialogs.ask(None, request(FolderPurpose::SaveInto)).unwrap();
         let _queued = dialogs.take_queued().expect("second queued");
 
         if stale_first {
             dialogs
                 .sender
-                .send((first, FolderAnswer::Cancelled))
+                .send((first, DialogAnswer::Folder(FolderAnswer::Cancelled)))
                 .unwrap();
             dialogs
                 .sender
-                .send((second, FolderAnswer::Cancelled))
+                .send((second, DialogAnswer::Folder(FolderAnswer::Cancelled)))
                 .unwrap();
         } else {
             dialogs
                 .sender
-                .send((second, FolderAnswer::Cancelled))
+                .send((second, DialogAnswer::Folder(FolderAnswer::Cancelled)))
                 .unwrap();
             dialogs
                 .sender
-                .send((first, FolderAnswer::Cancelled))
+                .send((first, DialogAnswer::Folder(FolderAnswer::Cancelled)))
                 .unwrap();
         }
 
-        let got = dialogs.take_answer();
+        let got = folder(dialogs.take_answer());
         assert!(
             matches!(got, Some((id, FolderAnswer::Cancelled)) if id == second),
             "{case}: open dialog answer is returned, got {got:?}"
@@ -328,7 +349,7 @@ fn the_host_queues_takes_and_answers_dialogs_without_an_event_loop() {
         .choose_folder(Some(WindowKey(1)), asked.clone())
         .unwrap();
     assert_eq!(
-        host.choose_folder(None, request(FolderPurpose::SaveInto)),
+        host.choose_folder(None, folder_request(FolderPurpose::SaveInto)),
         Err(DialogBusy { open: first }),
         "refuses a second dialog while the first is open"
     );
@@ -351,7 +372,7 @@ fn the_host_queues_takes_and_answers_dialogs_without_an_event_loop() {
         "answering another id does nothing"
     );
     assert_eq!(
-        host.choose_folder(None, request(FolderPurpose::SaveInto)),
+        host.choose_folder(None, folder_request(FolderPurpose::SaveInto)),
         Err(DialogBusy { open: first }),
         "still open after a wrong id"
     );
@@ -376,7 +397,7 @@ fn the_host_queues_takes_and_answers_dialogs_without_an_event_loop() {
 fn answering_a_dialog_without_taking_it_first_clears_the_queue() {
     let (mut host, root) = empty_host("dialog-host-clear");
     let first = host
-        .choose_folder(None, request(FolderPurpose::SaveInto))
+        .choose_folder(None, folder_request(FolderPurpose::SaveInto))
         .unwrap();
     let cancelled = host
         .answer_folder_dialog(first, None)
@@ -390,7 +411,7 @@ fn answering_a_dialog_without_taking_it_first_clears_the_queue() {
         "answering cleared the untaken queue entry"
     );
     let second = host
-        .choose_folder(None, request(FolderPurpose::Open))
+        .choose_folder(None, folder_request(FolderPurpose::Open))
         .expect("open again once answered");
     assert!(second > first, "next dialog id");
     let _cleanup = fs::remove_dir_all(&root);
@@ -400,7 +421,7 @@ fn answering_a_dialog_without_taking_it_first_clears_the_queue() {
 fn busy_says_which_dialog_is_open() {
     assert_eq!(
         DialogBusy { open: DialogId(4) }.to_string(),
-        "folder dialog 4 is open already",
+        "file dialog 4 is open already",
         "busy display text"
     );
 }
@@ -675,4 +696,78 @@ fn block_on_waits_for_a_wake_from_another_thread() {
     );
     answerer.join().unwrap();
     runner.join().unwrap();
+}
+
+/// A request for `purpose` titled `title` that starts in `start`.
+fn titled(purpose: FolderPurpose, title: &str, start: &Path) -> DialogRequest {
+    DialogRequest::Folder(FolderRequest {
+        purpose,
+        title: title.into(),
+        start: Some(start.to_path_buf()),
+    })
+}
+
+/// A share request for `purpose` titled `title` that starts in `start`.
+fn share_titled(purpose: SharePurpose, title: &str, start: &Path) -> DialogRequest {
+    DialogRequest::Share(ShareRequest {
+        purpose,
+        title: title.into(),
+        start: Some(start.to_path_buf()),
+    })
+}
+
+#[test]
+fn the_native_dialog_fits_each_request() {
+    let start = empty_folder("native-dialog-start");
+    fs::create_dir_all(&start).unwrap();
+    let native = |title: &str, create, share_only, action| NativeDialog {
+        title: title.into(),
+        start: start_directory(&start),
+        can_create_directories: create,
+        share_files_only: share_only,
+        action,
+    };
+    let save_as = SharePurpose::SaveFile {
+        name: "Swing".into(),
+    };
+    let cases = [
+        (
+            titled(FolderPurpose::Open, "Open workspace", &start),
+            native("Open workspace", false, false, NativeAction::PickFolder),
+        ),
+        (
+            titled(FolderPurpose::SaveInto, "Save workspace", &start),
+            native("Save workspace", true, false, NativeAction::PickFolder),
+        ),
+        (
+            share_titled(SharePurpose::OpenFile, "Import file", &start),
+            native("Import file", false, true, NativeAction::PickFile),
+        ),
+        (
+            share_titled(SharePurpose::OpenSetup, "Import setup", &start),
+            native("Import setup", false, false, NativeAction::PickFolder),
+        ),
+        (
+            share_titled(save_as, "Export", &start),
+            native(
+                "Export",
+                true,
+                true,
+                NativeAction::SaveFile("Swing.achart".into()),
+            ),
+        ),
+    ];
+    assert!(
+        start_directory(&start).is_some(),
+        "each dialog starts in `start`"
+    );
+    for (request, expected) in cases {
+        assert_eq!(
+            NativeDialog::for_request(&request),
+            expected,
+            "{}",
+            expected.title
+        );
+    }
+    fs::remove_dir_all(&start).unwrap();
 }
