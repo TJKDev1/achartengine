@@ -257,6 +257,15 @@ fn each_warning_names_its_layer_token_and_problem() {
              its own: the result isn't a finite number",
         ),
         (
+            Warning::Unused {
+                layer: 2,
+                name: "plugin/a/x".into(),
+            },
+            Some(2),
+            None,
+            "`plugin/a/x` is unused because no loaded plugin declares it",
+        ),
+        (
             Warning::Skipped {
                 layer: 0,
                 name: "colour.up".to_owned(),

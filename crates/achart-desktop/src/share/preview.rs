@@ -885,21 +885,12 @@ pub(super) fn to_host_variant(variant: &DefaultsVariant) -> Variant {
 }
 
 fn preview_theme(theme: &ThemeFile, out: &mut Vec<PlannedToken>) {
-    for (&token, value) in &theme.layer.values {
+    for (mode, name, value) in super::keep::theme_values(theme) {
         out.push(PlannedToken {
-            mode: None,
-            token: token.name().into(),
+            mode,
+            token: name.into(),
             value: value.to_string(),
         });
-    }
-    for mode in Mode::ALL {
-        for (&token, value) in theme.layer.for_mode(mode) {
-            out.push(PlannedToken {
-                mode: Some(mode),
-                token: token.name().into(),
-                value: value.to_string(),
-            });
-        }
     }
 }
 

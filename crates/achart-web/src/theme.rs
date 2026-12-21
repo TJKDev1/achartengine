@@ -183,6 +183,7 @@ fn layer_of(warning: &Warning) -> Option<usize> {
     match warning {
         Warning::Dropped { layer, .. }
         | Warning::BaseFailed { layer, .. }
+        | Warning::Unused { layer, .. }
         | Warning::Skipped { layer, .. }
         | Warning::BadValue { layer, .. }
         | Warning::Renamed { layer, .. } => Some(*layer),
@@ -198,9 +199,10 @@ fn token_of(warning: &Warning) -> Option<Token> {
         Warning::BaseFailed { set, .. } => Some(*set),
         Warning::Renamed { new, .. } => Some(*new),
         Warning::LowContrast { front, .. } => Some((*front).into()),
-        Warning::Skipped { .. } | Warning::FlatLadder { .. } | Warning::MarksTooClose { .. } => {
-            None
-        }
+        Warning::Unused { .. }
+        | Warning::Skipped { .. }
+        | Warning::FlatLadder { .. }
+        | Warning::MarksTooClose { .. } => None,
     }
 }
 
@@ -229,6 +231,9 @@ fn message(warning: &Warning) -> String {
             set.name(),
             token.name()
         ),
+        Warning::Unused { name, .. } => {
+            format!("`{name}` is unused because no loaded plugin declares it")
+        }
         Warning::Skipped { name, .. } => format!("`{name}` isn't a token, so it is skipped"),
         Warning::BadValue { token, value, .. } => format!(
             "`{value}` isn't a value for `{}`, so it is skipped",

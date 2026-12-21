@@ -284,9 +284,9 @@ impl Theme {
 
     /// What the theme drops or warns about: every value the resolver dropped, every name a
     /// layer's file set that isn't a token or is a token's old name, every value a layer
-    /// skipped, every text or mark colour below the WCAG AA contrast that the base meets, and
-    /// every step of the ladder of surfaces too close to the one under it. The engine never
-    /// refuses a theme for these; the host decides whether to show them.
+    /// skipped, unused plugin tokens, every text or mark colour below the WCAG AA contrast
+    /// that the base meets, and every step of the ladder of surfaces too close to the one under
+    /// it. The engine never refuses a theme for these; the host decides whether to show them.
     #[must_use]
     pub fn warnings(&self) -> &[Warning] {
         &self.warnings
@@ -297,6 +297,21 @@ impl Theme {
     fn layer_warnings(&self) -> Vec<Warning> {
         let mut warnings = Vec::new();
         for (layer, entry) in self.layers.iter().enumerate() {
+            let start = warnings.len();
+            // Keys sort by name first, so a token set in several sections warns once.
+            let mut names = entry.plugin_values.keys().map(|(name, _)| name).peekable();
+            while let Some(name) = names.next() {
+                if names.peek() == Some(&name) {
+                    continue;
+                }
+                warnings.push(Warning::Unused {
+                    layer,
+                    name: name.clone(),
+                });
+                if warnings.len() - start == ThemeFile::MAX_NOTED {
+                    break;
+                }
+            }
             for name in &entry.skipped {
                 warnings.push(Warning::Skipped {
                     layer,
@@ -437,6 +452,9 @@ pub struct Layer {
     pub light: BTreeMap<Token, Value>,
     /// Values for dark mode, which beat the same token's value in `values`.
     pub dark: BTreeMap<Token, Value>,
+    /// Overrides by full plugin token name and section (`None` for both modes).
+    /// Kept for saving, outside the engine token tables used by the resolver.
+    pub plugin_values: BTreeMap<(String, Option<Mode>), Value>,
     /// The names the layer's file set that aren't tokens, such as a typo or a token from a newer
     /// engine. [`Theme::warnings`] lists them.
     pub skipped: Vec<String>,
@@ -525,7 +543,10 @@ impl Layer {
     /// Whether the layer sets no token.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.light.is_empty() && self.dark.is_empty()
+        self.values.is_empty()
+            && self.light.is_empty()
+            && self.dark.is_empty()
+            && self.plugin_values.is_empty()
     }
 
     /// The values for `mode` alone.
@@ -536,6 +557,24 @@ impl Layer {
             Mode::Dark => &self.dark,
         }
     }
+}
+
+/// Whether a full plugin token name has two ids as ADR 0060 requires.
+#[must_use]
+pub fn is_plugin_token(name: &str) -> bool {
+    let Some((plugin, token)) = name
+        .strip_prefix("plugin/")
+        .and_then(|rest| rest.split_once('/'))
+    else {
+        return false;
+    };
+    // Match achart_abi::manifest::valid_id without making drawing depend on the ABI.
+    [plugin, token].into_iter().all(|id| {
+        (1..=64).contains(&id.len())
+            && id
+                .bytes()
+                .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_'))
+    })
 }
 
 /// Adds `name` to `names`, unless it's there already or `names` holds [`ThemeFile::MAX_NOTED`]
@@ -683,6 +722,13 @@ pub enum Warning {
         set: Token,
         /// Why the base value failed.
         reason: Reason,
+    },
+    /// No loaded plugin declares this token. The layer keeps its values for the next save.
+    Unused {
+        /// The layer's index in the stack.
+        layer: usize,
+        /// The full name, such as `plugin/achart.rsi/overbought`.
+        name: String,
     },
     /// A layer's file set a name that isn't a token, which the layer skipped.
     Skipped {

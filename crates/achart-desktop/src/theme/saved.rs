@@ -11,7 +11,7 @@ use achart_workspace::SavedTheme;
 pub(crate) struct ThemeLayer {
     /// The layer the theme resolves.
     pub(crate) layer: Layer,
-    /// The names that aren't tokens, such as a token of a newer engine or a plugin's (#256), and
+    /// The names that aren't tokens, such as a token of a newer engine, and
     /// the tokens whose values don't read, each with its value as it was saved.
     unread: SavedTheme,
 }
@@ -41,6 +41,12 @@ impl ThemeLayer {
         ];
         for (mode, values) in parts {
             for (name, text) in values {
+                if achart_draw::theme::is_plugin_token(name)
+                    && let Ok(value) = Value::parse(text)
+                {
+                    read.layer.plugin_values.insert((name.clone(), mode), value);
+                    continue;
+                }
                 let token = read.layer.read_name(name);
                 match token.map(|token| (token, Value::parse_for(token.kind(), text))) {
                     Some((token, Ok(value))) => {
@@ -67,11 +73,20 @@ impl ThemeLayer {
     /// The layer as `workspace.json` keeps it: its values, and what it couldn't read for the
     /// names it doesn't set.
     pub(crate) fn saved(&self) -> SavedTheme {
-        SavedTheme {
+        let mut saved = SavedTheme {
             values: with_unread(&self.layer.values, &self.unread.values),
             light: with_unread(&self.layer.light, &self.unread.light),
             dark: with_unread(&self.layer.dark, &self.unread.dark),
+        };
+        for ((name, mode), value) in &self.layer.plugin_values {
+            let part = match mode {
+                None => &mut saved.values,
+                Some(Mode::Light) => &mut saved.light,
+                Some(Mode::Dark) => &mut saved.dark,
+            };
+            part.insert(name.clone(), value.to_string());
         }
+        saved
     }
 
     /// Whether the layer sets nothing and there was nothing it couldn't read.
@@ -107,6 +122,7 @@ impl ThemeLayer {
             values,
             light,
             dark,
+            plugin_values,
             skipped,
             bad_values,
             ..
@@ -117,12 +133,14 @@ impl ThemeLayer {
             values,
             light,
             dark,
+            plugin_values: old.plugin_values,
             skipped: old.skipped,
             bad_values: old.bad_values,
             renamed: old.renamed,
             trusted: old.trusted,
             about: old.about,
         };
+        new.plugin_values.extend(plugin_values);
         new.bad_values.retain(|(token, _)| !sets.contains(token));
         for name in &skipped {
             new.skip(name);

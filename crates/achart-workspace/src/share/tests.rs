@@ -13,6 +13,25 @@ use super::{
 };
 
 #[test]
+fn shared_plugin_overrides_keep_their_sections() {
+    let text = "\"plugin/a/x\" = 1\n[dark]\n\"plugin/a/x\" = \"{color.down}\"\n";
+    let read = ShareFile::parse("A", text).unwrap();
+    assert!(read.warnings.is_empty());
+    let written = read.file.to_toml();
+    assert!(written.contains("\"plugin/a/x\" = \"1\""));
+    assert!(written.contains("[dark]\n\"plugin/a/x\" = \"{color.down}\""));
+    assert_eq!(ShareFile::parse("A", &written).unwrap().file, read.file);
+    assert!(matches!(
+        ShareFile::parse("A", "\"plugin/a/x\" = \"mix(\""),
+        Err(ShareError::InvalidThemeValue { .. })
+    ));
+    assert!(matches!(
+        ShareFile::parse("A", "\"plugin/a/x\" = 1\n\"plugin/a/x\" = 2"),
+        Err(ShareError::DuplicateKey { .. })
+    ));
+}
+
+#[test]
 fn existing_theme_file_without_format_or_kind_defaults_to_format_1_theme() {
     let text = concat!(
         "base = \"default\"\n",

@@ -146,11 +146,7 @@ fn modes_fix_the_mode_a_theme_shows_in() {
 fn unknown_names_are_skipped_and_listed() {
     let text = "color.up = \"#000000\"\ncolour.up = \"#ffffff\"\n\"plugin/achart.rsi/overbought\" = \"#e8805c\"\n[dark]\nknob.shadow = 2";
     let file = parse(text).unwrap();
-    assert_eq!(
-        file.layer.skipped,
-        ["colour.up", "plugin/achart.rsi/overbought", "knob.shadow"],
-        "skipped"
-    );
+    assert_eq!(file.layer.skipped, ["colour.up", "knob.shadow"], "skipped");
     let theme = file.theme(Mode::Dark).unwrap();
     let skipped: alloc::vec::Vec<_> = theme
         .warnings()
@@ -162,16 +158,121 @@ fn unknown_names_are_skipped_and_listed() {
             Some((*layer, name.as_str()))
         })
         .collect();
-    assert_eq!(
-        skipped,
-        [
-            (0, "colour.up"),
-            (0, "plugin/achart.rsi/overbought"),
-            (0, "knob.shadow")
-        ],
-        "warnings"
-    );
+    assert_eq!(skipped, [(0, "colour.up"), (0, "knob.shadow")], "warnings");
     assert_eq!(theme.color(ColorToken::Up), hex(0), "the rest loads");
+}
+
+#[test]
+fn unused_plugin_overrides_survive_edits_without_resolving() {
+    let name = "plugin/achart.rsi/overbought";
+    let mut file = parse(concat!(
+        "\"plugin/achart.rsi/overbought\" = \"#e8805c\" # warm\n",
+        "[light]\n\"plugin/achart.rsi/overbought\" = 2\n",
+        "[dark]\n\"plugin/achart.rsi/overbought\" = \"alpha({color.down}, 0.5)\"\n",
+    ))
+    .unwrap();
+    assert!(!file.layer.is_empty());
+    assert!(file.layer.skipped.is_empty());
+    for (mode, text) in [
+        (None, "#e8805c"),
+        (Some(Mode::Light), "2"),
+        (Some(Mode::Dark), "alpha({color.down}, 0.5)"),
+    ] {
+        assert_eq!(
+            file.layer.plugin_values.get(&(name.into(), mode)),
+            Some(&value(text))
+        );
+    }
+    file.layer
+        .set(ColorToken::Up, value("{plugin/achart.rsi/overbought}"));
+    assert_eq!(parse(&file.to_string()).unwrap(), file);
+    let theme = super::super::Theme::new(Mode::Dark)
+        .with(layer("under", &[]))
+        .with(file.layer);
+    assert_eq!(
+        theme
+            .warnings()
+            .iter()
+            .filter(|w| matches!(w, Warning::Unused { .. }))
+            .count(),
+        1
+    );
+    assert!(theme.warnings().contains(&Warning::Unused {
+        layer: 1,
+        name: name.into()
+    }));
+    assert!(theme.warnings().contains(&Warning::Dropped {
+        layer: 1,
+        mode: None,
+        token: ColorToken::Up.into(),
+        reason: super::super::Reason::UnknownToken(name.into()),
+    }));
+}
+
+#[test]
+fn plugin_names_need_quotes_and_two_plugin_ids() {
+    let longest = "a".repeat(64);
+    for id in ["a", "a0_z-9.x", &longest] {
+        assert!(
+            super::super::is_plugin_token(&alloc::format!("plugin/{id}/{id}")),
+            "{id}"
+        );
+    }
+    for id in ["", "A", "é", "a/b", "a b", "a:", &"a".repeat(65)] {
+        for name in [
+            alloc::format!("plugin/{id}/x"),
+            alloc::format!("plugin/x/{id}"),
+        ] {
+            let file = parse(&alloc::format!("\"{name}\" = 1")).unwrap();
+            assert_eq!(file.layer.skipped, [name]);
+        }
+    }
+    let file = parse("plugin/a/x = 2\n\"plugin/a\" = 1").unwrap();
+    assert_eq!(file.layer.skipped, ["plugin/a/x", "plugin/a"]);
+    let key = "\"plugin/a/x\"";
+    assert_eq!(
+        parse(&alloc::format!("{key} = 1\n{key} = 2")).unwrap_err(),
+        FileError {
+            line: 2,
+            problem: Problem::Repeated("plugin/a/x".into())
+        }
+    );
+    assert!(matches!(
+        parse("\"plugin/a/x\" = #ff0000").unwrap_err().problem,
+        Problem::NeedsQuotes(_)
+    ));
+    assert!(matches!(
+        parse("\"plugin/a/x\" = \"mix(\"").unwrap_err().problem,
+        Problem::BadValue(..)
+    ));
+    let long = "1".repeat(Value::MAX_LENGTH + 1);
+    assert!(matches!(
+        parse(&alloc::format!("{key} = \"{long}\""))
+            .unwrap_err()
+            .problem,
+        Problem::BadValue(_, ValueError::TooLong(_))
+    ));
+}
+
+#[test]
+fn the_warning_limit_does_not_truncate_plugin_overrides() {
+    use core::fmt::Write as _;
+    let mut text = alloc::string::String::new();
+    for n in 0..=ThemeFile::MAX_NOTED {
+        writeln!(text, "\"plugin/a/t{n}\" = 1").unwrap();
+    }
+    let file = parse(&text).unwrap();
+    assert_eq!(file.layer.plugin_values.len(), ThemeFile::MAX_NOTED + 1);
+    assert_eq!(parse(&file.to_string()).unwrap(), file);
+    let theme = file.theme(Mode::Light).unwrap().with(file.layer);
+    assert_eq!(
+        theme
+            .warnings()
+            .iter()
+            .filter(|w| matches!(w, Warning::Unused { .. }))
+            .count(),
+        2 * ThemeFile::MAX_NOTED
+    );
 }
 
 #[test]

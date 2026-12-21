@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use achart_abi::Settings;
-use achart_draw::theme::{Mode, ThemeFile, Token, Value};
+use achart_draw::theme::{Mode, ThemeFile, Value};
 use achart_workspace::share::{
     DefaultsShare, DefaultsVariant, LayoutShare, LayoutWindow, PresetShare, ShareBody, ShareFile,
     StudyInput, StudySetShare,
@@ -274,26 +274,41 @@ fn variant_words(variant: &DefaultsVariant) -> String {
     }
 }
 
-/// The token maps of a theme layer with the mode each one sets.
-fn token_maps(theme: &ThemeFile) -> [(Option<Mode>, &BTreeMap<Token, Value>); 3] {
+/// Engine and plugin overrides in the order the share file writes them.
+pub(super) fn theme_values(
+    theme: &ThemeFile,
+) -> impl Iterator<Item = (Option<Mode>, &str, &Value)> {
+    let layer = &theme.layer;
     [
-        (None, &theme.layer.values),
-        (Some(Mode::Light), &theme.layer.light),
-        (Some(Mode::Dark), &theme.layer.dark),
+        (None, &layer.values),
+        (Some(Mode::Light), &layer.light),
+        (Some(Mode::Dark), &layer.dark),
     ]
+    .into_iter()
+    .flat_map(move |(mode, values)| {
+        let engine = values
+            .iter()
+            .map(move |(token, value)| (mode, token.name(), value));
+        let plugins = layer
+            .plugin_values
+            .iter()
+            .filter_map(move |((name, section), value)| {
+                (*section == mode).then_some((mode, name.as_str(), value))
+            });
+        engine.chain(plugins)
+    })
 }
 
-fn token_line(mode: Option<Mode>, token: Token) -> ImportLine {
+fn token_line(mode: Option<Mode>, token: &str) -> ImportLine {
     ImportLine::Token {
         mode,
-        token: token.name().into(),
+        token: token.into(),
     }
 }
 
 fn token_lines(theme: &ThemeFile) -> Vec<ImportLine> {
-    token_maps(theme)
-        .into_iter()
-        .flat_map(|(mode, map)| map.keys().map(move |&token| token_line(mode, token)))
+    theme_values(theme)
+        .map(|(mode, name, _)| token_line(mode, name))
         .collect()
 }
 
@@ -304,8 +319,11 @@ fn retain_tokens(theme: &mut ThemeFile, keep: &Keep) {
         (Some(Mode::Light), &mut layer.light),
         (Some(Mode::Dark), &mut layer.dark),
     ] {
-        map.retain(|&token, _| keep.keeps(&token_line(mode, token)));
+        map.retain(|&token, _| keep.keeps(&token_line(mode, token.name())));
     }
+    layer
+        .plugin_values
+        .retain(|(name, mode), _| keep.keeps(&token_line(*mode, name)));
 }
 
 fn retain_preset(preset: &mut PresetShare, keep: &Keep) {

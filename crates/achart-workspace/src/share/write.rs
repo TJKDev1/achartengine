@@ -85,15 +85,36 @@ fn write_theme_top(out: &mut String, theme: &ThemeFile) {
         let _infallible = writeln!(out, "modes = {}", format_string(modes.name()));
     }
     write_theme_tokens(out, &theme.layer.values);
+    write_plugin_tokens(out, theme, None);
 }
 
 fn write_theme_modes(out: &mut String, theme: &ThemeFile) {
     for mode in Mode::ALL {
         let values = theme.layer.for_mode(mode);
         let has_allowed = values.keys().any(|&token| !is_host_only_token(token));
-        if has_allowed {
+        if has_allowed
+            || theme
+                .layer
+                .plugin_values
+                .keys()
+                .any(|(_, section)| *section == Some(mode))
+        {
             let _infallible = writeln!(out, "\n[{mode}]");
             write_theme_tokens(out, values);
+            write_plugin_tokens(out, theme, Some(mode));
+        }
+    }
+}
+
+fn write_plugin_tokens(out: &mut String, theme: &ThemeFile, section: Option<Mode>) {
+    for ((name, mode), value) in &theme.layer.plugin_values {
+        if *mode == section {
+            let _infallible = writeln!(
+                out,
+                "{} = {}",
+                format_string(name),
+                format_string(&value.to_string())
+            );
         }
     }
 }

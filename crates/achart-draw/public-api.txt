@@ -1315,6 +1315,9 @@ pub achart_draw::theme::Warning::Renamed::old: alloc::string::String
 pub achart_draw::theme::Warning::Skipped
 pub achart_draw::theme::Warning::Skipped::layer: usize
 pub achart_draw::theme::Warning::Skipped::name: alloc::string::String
+pub achart_draw::theme::Warning::Unused
+pub achart_draw::theme::Warning::Unused::layer: usize
+pub achart_draw::theme::Warning::Unused::name: alloc::string::String
 impl core::clone::Clone for achart_draw::theme::Warning
 pub fn achart_draw::theme::Warning::clone(&self) -> Self
 impl core::cmp::PartialEq for achart_draw::theme::Warning
@@ -1423,6 +1426,7 @@ pub achart_draw::theme::Layer::bad_values: alloc::vec::Vec<(achart_draw::theme::
 pub achart_draw::theme::Layer::dark: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::light: alloc::collections::btree::map::BTreeMap<achart_draw::theme::Token, achart_draw::theme::Value>
 pub achart_draw::theme::Layer::name: alloc::string::String
+pub achart_draw::theme::Layer::plugin_values: alloc::collections::btree::map::BTreeMap<(alloc::string::String, core::option::Option<achart_draw::theme::Mode>), achart_draw::theme::Value>
 pub achart_draw::theme::Layer::renamed: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::skipped: alloc::vec::Vec<alloc::string::String>
 pub achart_draw::theme::Layer::trusted: bool
@@ -1606,6 +1610,7 @@ impl core::marker::Unpin for achart_draw::theme::Value
 impl core::marker::UnsafeUnpin for achart_draw::theme::Value
 impl core::panic::unwind_safe::RefUnwindSafe for achart_draw::theme::Value
 impl core::panic::unwind_safe::UnwindSafe for achart_draw::theme::Value
+pub fn achart_draw::theme::is_plugin_token(&str) -> bool
 pub enum achart_draw::Command
 pub achart_draw::Command::Clip
 pub achart_draw::Command::Clip::commands: alloc::vec::Vec<achart_draw::Command>
