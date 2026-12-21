@@ -168,10 +168,10 @@ impl Host {
     /// `folders` as `name`. [`Keep::All`] imports the whole file. If `keep` leaves out every line
     /// the file has, nothing is applied or copied and no undo group is recorded.
     ///
-    /// Note: [`achart_workspace::share::StudyNode::preset`] (pending #330) and
-    /// [`achart_workspace::share::LayoutWindow`]'s `direction`/`order`/`shares` and
-    /// [`achart_workspace::share::LayoutChart::link`] (pending #299) are preserved in the share
-    /// format and preview, and are not yet applied to the graph.
+    /// Layout import creates windows and charts with their symbols and timeframes.
+    /// [`ImportPreview::source_layout`] also shows window direction, display order, size shares
+    /// and chart links. Graph import skips those fields (#299) and
+    /// [`achart_workspace::share::StudyNode::preset`] (#330).
     ///
     /// # Errors
     ///
@@ -212,10 +212,10 @@ impl Host {
     /// presets are copied into `folders`. [`SetupKeep::All`] imports the whole setup; a file left
     /// with none of its lines is neither applied nor copied.
     ///
-    /// Note: [`achart_workspace::share::StudyNode::preset`] (pending #330) and
-    /// [`achart_workspace::share::LayoutWindow`]'s `direction`/`order`/`shares` and
-    /// [`achart_workspace::share::LayoutChart::link`] (pending #299) are preserved in the share
-    /// format and preview, and are not yet applied to the graph.
+    /// Layout import creates windows and charts with their symbols and timeframes.
+    /// [`ImportPreview::source_layout`] also shows window direction, display order, size shares
+    /// and chart links. Graph import skips those fields (#299) and
+    /// [`achart_workspace::share::StudyNode::preset`] (#330).
     ///
     /// # Errors
     ///

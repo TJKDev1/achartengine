@@ -2934,6 +2934,7 @@ pub achart_desktop::ImportPreview::lines: alloc::vec::Vec<achart_desktop::Import
 pub achart_desktop::ImportPreview::migrations: alloc::vec::Vec<achart_desktop::MigrationNote>
 pub achart_desktop::ImportPreview::plugin_issues: alloc::vec::Vec<achart_desktop::PluginIssue>
 pub achart_desktop::ImportPreview::risks: alloc::vec::Vec<achart_desktop::RiskMark>
+pub achart_desktop::ImportPreview::source_layout: core::option::Option<achart_workspace::share::LayoutShare>
 pub achart_desktop::ImportPreview::theme_tokens: alloc::vec::Vec<achart_desktop::PlannedToken>
 impl core::clone::Clone for achart_desktop::ImportPreview
 pub fn achart_desktop::ImportPreview::clone(&self) -> Self
