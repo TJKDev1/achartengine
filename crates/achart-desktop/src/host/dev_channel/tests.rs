@@ -110,13 +110,18 @@ fn logger(test: &str) -> (Host, DevChannel, NodeId) {
     let (mut host, channel) = opened(test);
     let wasm = wasm("achart-test-plugin-logger");
     let id = host.load_plugin(&wasm, &[]).unwrap();
+    let node = add_logger(&mut host, &id);
+    (host, channel, node)
+}
+
+fn add_logger(host: &mut Host, id: &str) -> NodeId {
     let settings = Settings::new()
+        .with("url", "private")
         .with("start", 100.0)
         .with("volatility", 0.1)
         .encode()
         .unwrap();
-    let node = host.add_node(&id, settings, YourDefaults::none()).unwrap();
-    (host, channel, node)
+    host.add_node(id, settings, YourDefaults::none()).unwrap()
 }
 
 #[test]
@@ -133,6 +138,7 @@ fn graph_nodes_lists_each_node_with_its_settings_and_step() {
         matches!(get(get(first, "settings"), "start"), Json::Number(_)),
         "a number setting shows as it is: {first:?}"
     );
+    assert_eq!(get(get(first, "settings"), "url"), &args(r#"{"length":7}"#));
     assert_eq!(get(first, "owner"), &Json::Null, "no owner");
     assert_eq!(
         items(get(first, "inputs")).len(),

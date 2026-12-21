@@ -29,9 +29,8 @@ const DEFAULT_LOG_PAGE: u64 = 200;
 
 impl Host {
     /// `graph.nodes`: each node's id, kind, plugin, settings, owner and the wires into it. A
-    /// sensitive plugin's nodes show no settings, and every text setting shows as its length,
-    /// since it may hold a token a user pasted. The channel links no plugin yet, so the rule
-    /// for linked plugins' settings doesn't arise.
+    /// sensitive plugin's nodes show no settings. Free text shows as its length unless the
+    /// channel linked the plugin, since a user may have pasted a token.
     pub(super) fn graph_nodes(&self, dev: &DevState) -> Json {
         let mut ids: Vec<NodeId> = self.graph.descriptions().map(|(id, _)| id).collect();
         ids.sort_unstable();
@@ -178,9 +177,8 @@ impl Host {
     }
 
     /// `logs.read`: the log lines numbered above `after`, of one plugin or node if asked, at
-    /// most `limit`. A sensitive plugin's lines are refused when asked for by name and left out
-    /// otherwise, since a broker may log account ids and orders; the channel links no plugin
-    /// yet, so none of them is readable.
+    /// most `limit`. For a sensitive plugin the channel didn't link, refuse a request by name
+    /// and omit its lines otherwise, since a broker may log account ids and orders.
     pub(super) fn logs_read(&self, dev: &DevState, args: &Args<'_>) -> Result<Json, ErrorAnswer> {
         let plugin = args.text("plugin")?;
         let only_node = args.node_id("node")?;

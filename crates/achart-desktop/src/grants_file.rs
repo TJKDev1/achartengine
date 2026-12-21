@@ -3,14 +3,12 @@
 
 use core::fmt;
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::{self, Read as _, Write as _};
 use std::mem;
 use std::path::Path;
 
 use achart_host::Grants;
 use achart_host::manifest::{Manifest, Orders, Permission, valid_id};
-
-use crate::storage::write_synced;
 
 /// The longest `net` host a plugin may ask for or the user may name, in bytes: a 253-byte host
 /// name, a colon and a 5-digit port.
@@ -289,7 +287,16 @@ pub(crate) fn save(folder: &Path, module: ModuleStamp, approval: &Approval) -> i
 /// Writes `bytes` to `partial`, flushes it and renames it over `path`. If any step fails,
 /// `partial` is removed, so a failed write of a large module doesn't stay on disk.
 pub(crate) fn replace_with(partial: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let written = write_synced(partial, bytes).and_then(|()| fs::rename(partial, path));
+    // A leftover name may link to a file outside the install. Never truncate its target.
+    if let Err(why) = fs::remove_file(partial)
+        && why.kind() != io::ErrorKind::NotFound
+    {
+        return Err(why);
+    }
+    let mut file = fs::File::create_new(partial)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| fs::rename(partial, path));
     if written.is_err() {
         // The write already failed; that error says more than one from cleaning up.
         let _ignored = fs::remove_file(partial);

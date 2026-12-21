@@ -60,6 +60,26 @@ impl Linked {
         }
     }
 
+    /// Check both directories before reading an approval, installing or removing a plugin.
+    /// A link at either level could point at the app's own install.
+    fn check_folders(&self, plugin: &str) -> Result<(), ErrorAnswer> {
+        let root = self.folder.folder();
+        for path in [root, &root.join(plugin)] {
+            match std::fs::symlink_metadata(path) {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => {
+                    return Err(refused(&format!(
+                        "{} must be a directory, not a link or file",
+                        path.display()
+                    )));
+                }
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+                Err(why) => return Err(failed(&why.to_string())),
+            }
+        }
+        Ok(())
+    }
+
     /// Whether the channel linked `plugin`.
     pub(super) fn has(&self, plugin: &str) -> bool {
         self.plugins.contains_key(plugin)
@@ -228,6 +248,14 @@ impl Host {
                 &format!("{plugin} asks for orders; remove it in the window"),
             ));
         }
+        let linked = &self.dev_state()?.linked;
+        if linked.is_waiting(plugin) {
+            return Err(error(
+                ErrorKind::Busy,
+                &format!("{plugin}'s permission prompt is still open"),
+            ));
+        }
+        linked.check_folders(plugin)?;
         let loaded = self.plugins.contains_key(plugin) || self.is_compiling(plugin);
         // `unload_plugin` removes the nodes as one undo step.
         let removed_nodes = if loaded {
@@ -239,9 +267,6 @@ impl Host {
             0
         };
         let linked = &mut self.dev_state_mut()?.linked;
-        if linked.is_waiting(plugin) {
-            linked.waiting = None;
-        }
         linked.plugins.remove(plugin);
         match linked.folder.remove_anyway(plugin) {
             // A plugin the user refused was never installed.
@@ -297,7 +322,9 @@ impl Host {
     /// otherwise opens the prompt and answers that it waits for the user.
     fn link(&mut self, file: PluginFile, path: &Path, client: &str) -> Result<Json, ErrorAnswer> {
         let plugin = file.manifest().id.clone();
-        let folder = &self.dev_state()?.linked.folder;
+        let linked = &self.dev_state()?.linked;
+        linked.check_folders(&plugin)?;
+        let folder = &linked.folder;
         let previous = folder
             .approval(&plugin)
             .map_err(|why| failed(&why.to_string()))?;
@@ -329,6 +356,10 @@ impl Host {
     /// leaves the install the running module came from.
     fn start_linked(&mut self, file: &PluginFile, approval: &Approval) -> Result<(), String> {
         let plugin = file.manifest().id.clone();
+        // The user may have left the prompt open since the first check.
+        self.dev_state()
+            .and_then(|dev| dev.linked.check_folders(&plugin))
+            .map_err(|why| why.to_string())?;
         let wasm = file.wasm().to_vec();
         let started = if self.plugins.contains_key(&plugin) {
             self.begin_reload(&plugin, wasm, approval)
