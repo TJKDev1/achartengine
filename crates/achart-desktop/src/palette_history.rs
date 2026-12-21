@@ -27,6 +27,7 @@ use achart_palette::{
 };
 
 mod symbols;
+pub use symbols::PaletteCatalog;
 use symbols::Symbols;
 
 use crate::settings::{read_at_most, replace_unique};
