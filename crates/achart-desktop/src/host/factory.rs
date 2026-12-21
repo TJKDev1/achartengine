@@ -20,7 +20,7 @@ use achart_host::{
 use achart_host_wasmtime::{WasmtimePlugin, WasmtimeRuntime};
 
 use super::panel::HostedPanel;
-use super::{FUEL_PER_REQUEST, Host, Loaded, MEMORY_BYTES, StackError, settings_version};
+use super::{FUEL_PER_REQUEST, Host, LeftOut, Loaded, MEMORY_BYTES, StackError, settings_version};
 use crate::DesktopError;
 use crate::net::Network;
 use crate::storage::FileStorage;
@@ -55,16 +55,18 @@ impl Host {
         self.take_history_step(HistoryDirection::Redo)
     }
 
-    /// Builds plugin `id`'s nodes in [`unbuilt_nodes`](Self::unbuilt_nodes) back into the graph
-    /// now that `id` is loaded, as [`Graph::rebuild_unbuilt`] does (#693).
-    ///
-    /// They may be there from an [open](Self::open_workspace), an [undo](Self::undo) or
-    /// [`unload_plugin_keeping`](Self::unload_plugin_keeping). A node that fails to start stays
-    /// unbuilt with the new error.
-    pub(super) fn build_back_nodes_of(&mut self, id: &str) {
+    /// Builds against the candidate without replacing the live plugin or its links.
+    /// On error the candidate and its links drop here. The edit must leave the graph
+    /// and left-out lists intact on error. Init can still call external services.
+    pub(super) fn stage_plugin<E>(
+        &mut self,
+        candidate: Loaded,
+        edit: impl FnOnce(&str, &mut Graph, &mut dyn NodeFactory, &mut LeftOut) -> Result<(), E>,
+    ) -> Result<StagedPlugin, E> {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            candidate: Some(&candidate),
             storage: &self.storage,
             network: &self.network,
             bus: &self.bus,
@@ -73,12 +75,23 @@ impl Host {
             clipboard: &self.clipboard,
             built: Vec::new(),
         };
-        let (unbuilt, unconnected) = self.left_out.parts_mut();
-        let _rebuilt = self
-            .graph
-            .rebuild_unbuilt(id, &mut factory, unbuilt, unconnected);
+        edit(
+            &candidate.manifest.id,
+            &mut self.graph,
+            &mut factory,
+            &mut self.left_out,
+        )?;
         let built = factory.built;
-        keep_links(&mut self.links, built);
+        Ok(StagedPlugin { candidate, built })
+    }
+
+    /// Keeps the module and the links of the nodes the graph accepted.
+    pub(super) fn publish_plugin(&mut self, staged: StagedPlugin) -> String {
+        let id = staged.candidate.manifest.id.clone();
+        self.plugins.insert(id.clone(), staged.candidate);
+        keep_links(&mut self.links, staged.built);
+        self.forget_removal_if_back(&id);
+        id
     }
 
     /// Runs [`Graph::undo_keeping_unbuilt`] or [`Graph::redo_keeping_unbuilt`] with the host's
@@ -87,6 +100,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            candidate: None,
             storage: &self.storage,
             network: &self.network,
             bus: &self.bus,
@@ -167,6 +181,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            candidate: None,
             storage: &self.storage,
             network: &self.network,
             bus: &self.bus,
@@ -188,6 +203,7 @@ impl Host {
         let mut factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            candidate: None,
             storage: &self.storage,
             network: &self.network,
             bus: &self.bus,
@@ -221,6 +237,7 @@ impl Host {
         let factory = Factory {
             runtime: &self.runtime,
             plugins: &self.plugins,
+            candidate: None,
             storage: &self.storage,
             network: &self.network,
             bus: &self.bus,
@@ -312,11 +329,18 @@ pub(super) fn node_error(error: DesktopError) -> NodeError {
     }
 }
 
+/// A compiled plugin and the links built during one graph edit.
+pub(super) struct StagedPlugin {
+    candidate: Loaded,
+    built: Vec<(NodeId, Linked)>,
+}
+
 /// The host's [`NodeFactory`]: it builds a node of a loaded plugin from a description whose
 /// kind is the plugin's id, and records the link of each node it builds under the node's id.
 struct Factory<'a> {
     runtime: &'a WasmtimeRuntime,
     plugins: &'a BTreeMap<String, Loaded>,
+    candidate: Option<&'a Loaded>,
     storage: &'a Rc<RefCell<FileStorage>>,
     network: &'a Rc<RefCell<Network>>,
     bus: &'a Bus,
@@ -354,12 +378,18 @@ impl NodeFactory for Factory<'_> {
     }
 
     fn settings_version(&self, kind: &str) -> Option<u32> {
-        let loaded = self.plugins.get(kind)?;
+        let loaded = self.plugin(kind)?;
         Some(settings_version(loaded.schema.as_ref()))
     }
 }
 
 impl Factory<'_> {
+    fn plugin(&self, kind: &str) -> Option<&Loaded> {
+        self.candidate
+            .filter(|plugin| plugin.manifest.id == kind)
+            .or_else(|| self.plugins.get(kind))
+    }
+
     /// Starts a node from `description`, whose kind names a loaded plugin, and returns it with
     /// its link. Its log lines name `node` from Init on if the graph gave the id already, and
     /// from when the host keeps its link otherwise.
@@ -369,8 +399,7 @@ impl Factory<'_> {
         node: Option<NodeId>,
     ) -> Result<(Box<dyn Node>, Linked), DesktopError> {
         let loaded = self
-            .plugins
-            .get(&description.kind)
+            .plugin(&description.kind)
             .ok_or_else(|| DesktopError::UnknownPlugin(description.kind.clone()))?;
         if loaded.role == Role::Shell {
             return Err(DesktopError::NotANode(description.kind.clone()));
