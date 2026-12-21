@@ -300,6 +300,7 @@ fn named_key_of(key: keyboard::NamedKey) -> Option<NamedKey> {
         Winit::F10 => NamedKey::F10,
         Winit::F11 => NamedKey::F11,
         Winit::F12 => NamedKey::F12,
+        Winit::ContextMenu => NamedKey::ContextMenu,
         _ => return None,
     })
 }

@@ -153,7 +153,7 @@
 //! | Event | `[0, action, point, modifiers]` pointer, `[1, point, delta, modifiers]` wheel, `[2, key, unmodified: key, state, modifiers]` key, `[3, phase, finger, point]` touch, `[4]` focus gained, `[5]` focus lost, `[6, text: str, cursor: [start, end] or nil]` preedit, or `[7, text: str]` commit |
 //! | Pointer action | `[0]` moved, `[1, button]` pressed, `[2, button]` released, or `[3]` left; button `[0]` primary, `[1]` secondary, `[2]` middle, `[3]` back, `[4]` forward, or `[5, number]` |
 //! | Wheel delta | `[0, x: f32, y: f32]` in lines, or `[1, x: f32, y: f32]` in pixels |
-//! | Key | `[0, named]` with `named` 0 to 29 in the order of `NamedKey`, `[1, text: str]`, or `[2]` another key; state `0` pressed, `1` repeated, `2` released |
+//! | Key | `[0, named]` with `named` 0 to 30 in the order of `NamedKey`, `[1, text: str]`, or `[2]` another key; ABI 11 hosts send Menu (30) as `[2]` to panels and shells; state `0` pressed, `1` repeated, `2` released |
 //! | Modifiers | an integer of bits: `1` shift, `2` control, `4` alt, `8` meta |
 //! | Touch phase | `0` started, `1` moved, `2` ended, `3` cancelled |
 //! | Frame | `[x scale, y scale]` |

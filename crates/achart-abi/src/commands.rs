@@ -27,8 +27,12 @@
 //! | Meta | `[aliases: [str, ...], keywords: [str, ...], flags, parameters or nil]`; flags a sum of `1` undoable, `2` plannable, `4` sensitive and `8` toggle (a plugin's section may carry `1` and `2` only together and on a toggle), and `parameters` a [`SettingsSchema`] of at most 8 input fields and 4 KiB encoded, with no style groups |
 //! | Keybinding | `[chord, command: str]` |
 //! | Chord | `[modifiers, key]`; modifiers a sum of `1` Shift, `2` Control, `4` Alt, `8` Meta, `16` the primary modifier |
-//! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta, `18`..=`29` F1..=F12 |
+//! | Key | `[0, named]`, or `[1, character: str]`; named `0` Enter, `1` Escape, `2` Tab, `3` Space, `4` Backspace, `5` Delete, `6` left, `7` right, `8` up, `9` down, `10` Home, `11` End, `12` Page Up, `13` Page Down, `14` Shift, `15` Control, `16` Alt, `17` Meta, `18`..=`29` F1..=F12, `30` Menu |
 //! | Menu entry | `[context, command: str]`; context `0` a chart's plot, `1` a node of the plugin |
+//!
+//! ABI 11 hosts omit Menu chords and their labels from the list sent to shells.
+//! Plugins targeting older ABI 11 hosts should avoid suggesting Menu: those hosts
+//! reject the whole commands section on tag 30.
 //!
 //! An invocation, the value of each result of a handle-commands call, is
 //! `[command: str, point: [time, price: f64] or nil]` without arguments, or

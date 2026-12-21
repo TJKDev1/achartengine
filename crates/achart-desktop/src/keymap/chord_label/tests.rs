@@ -78,6 +78,7 @@ fn every_named_key_has_a_label() {
         (NamedKey::F10, "F10", "F10"),
         (NamedKey::F11, "F11", "F11"),
         (NamedKey::F12, "F12", "F12"),
+        (NamedKey::ContextMenu, "Menu", "Menu"),
     ];
     for (key, mac, other) in cases {
         let chord = Chord {

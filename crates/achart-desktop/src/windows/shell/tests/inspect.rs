@@ -311,7 +311,7 @@ fn shift_f10() -> Input {
 }
 
 #[test]
-fn shift_f10_asks_the_app_to_inspect_and_reaches_no_panel() {
+fn menu_and_shift_f10_ask_the_app_to_inspect_and_reach_no_panel() {
     let mut app = App::new("inspect-chord", true);
     let (key, _) = app.chart_window();
     let node = app.form(key, "{color.accent}");
@@ -320,15 +320,20 @@ fn shift_f10_asks_the_app_to_inspect_and_reaches_no_panel() {
         .focus_panel(&mut app.host, key, Some(node))
         .unwrap();
     let _focus_gained = app.host.meter(node).unwrap().take_panel();
-    let routed = app.input(key, &shift_f10());
-    assert!(routed.used);
-    assert_eq!(
-        app.windows.take_shell_effects(),
-        [ShellEffect::Reserved {
-            window: key,
-            action: ReservedAction::Inspect,
-        }]
-    );
+    for input in [
+        shift_f10(),
+        super::key_press(Key::Named(NamedKey::ContextMenu)),
+    ] {
+        let routed = app.input(key, &input);
+        assert!(routed.used);
+        assert_eq!(
+            app.windows.take_shell_effects(),
+            [ShellEffect::Reserved {
+                window: key,
+                action: ReservedAction::Inspect,
+            }]
+        );
+    }
     let usage = app.host.meter(node).unwrap().take_panel();
     assert_eq!(
         usage.map_or(0, |usage| usage.inputs.count),

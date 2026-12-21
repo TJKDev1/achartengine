@@ -103,6 +103,7 @@ fn named_key_label(key: NamedKey, platform: Platform) -> &'static str {
         NamedKey::F10 => ("F10", "F10", "F10"),
         NamedKey::F11 => ("F11", "F11", "F11"),
         NamedKey::F12 => ("F12", "F12", "F12"),
+        NamedKey::ContextMenu => ("Menu", "Menu", "Menu"),
     };
     match platform {
         Platform::MacOs => mac,

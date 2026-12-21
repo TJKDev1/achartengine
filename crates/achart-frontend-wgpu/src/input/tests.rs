@@ -147,6 +147,7 @@ fn named_keys_map_to_the_engines_names() {
         (Winit::F10, Engine::F10),
         (Winit::F11, Engine::F11),
         (Winit::F12, Engine::F12),
+        (Winit::ContextMenu, Engine::ContextMenu),
     ];
     for (winit, engine) in cases {
         assert_eq!(super::named_key_of(winit), Some(engine), "{winit:?}");

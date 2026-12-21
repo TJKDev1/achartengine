@@ -2393,7 +2393,8 @@ fn named_key_action(named: NamedKey, state: KeyState) -> Option<KeyAction> {
         | NamedKey::F9
         | NamedKey::F10
         | NamedKey::F11
-        | NamedKey::F12 => None,
+        | NamedKey::F12
+        | NamedKey::ContextMenu => None,
     }
 }
 

@@ -4,7 +4,7 @@ use achart_abi::panel::{
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel, Response};
 use achart_core::{Context, Licence, LicenceRule, Node, Rng, Timestamp};
-use achart_draw::input::TextEvent;
+use achart_draw::input::{Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, TextEvent};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_draw::{Font, Weight};
@@ -235,6 +235,29 @@ fn each_message_crosses_as_its_request_and_returns_its_answer() {
     assert_eq!(
         fixture.last_request(),
         PanelRequest::Input(click()).encode().unwrap()
+    );
+}
+
+#[test]
+fn menu_reaches_an_abi_11_panel_as_another_key() {
+    let mut fixture = Fixture::new(&[p(&PanelResponse::Handled(handled()))], FUEL);
+    let event = |key: Key| {
+        Event::Input(Input::Key(KeyEvent {
+            key: key.clone(),
+            unmodified: key,
+            modifiers: Modifiers::ALT,
+            state: KeyState::Pressed,
+        }))
+    };
+    assert_eq!(
+        fixture
+            .panel
+            .input(event(Key::Named(NamedKey::ContextMenu))),
+        Ok(handled())
+    );
+    assert_eq!(
+        fixture.last_request(),
+        PanelRequest::Input(event(Key::Other)).encode().unwrap()
     );
 }
 

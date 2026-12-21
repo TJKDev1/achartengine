@@ -513,3 +513,44 @@ fn primary_and_the_other_modifier_are_two_user_chords() {
         assert_eq!(command(other), Some("redo"), "{primary:?}");
     }
 }
+
+#[test]
+fn menu_follows_the_default_inspect_chord_and_its_priority() {
+    let primary = PrimaryModifier::Control;
+    let menu = press(Modifiers::NONE, Key::Named(NamedKey::ContextMenu));
+    let shifted = press(Modifiers::SHIFT, Key::Named(NamedKey::F10));
+    let mut reserved = ReservedChords::default();
+    let action = |reserved: &ReservedChords| reserved.action_for(&menu, primary);
+    assert_eq!(action(&reserved), Some(ReservedAction::Inspect));
+    assert_eq!(
+        reserved.action_for(&shifted, primary),
+        Some(ReservedAction::Inspect)
+    );
+    let modified = press(Modifiers::SHIFT, Key::Named(NamedKey::ContextMenu));
+    assert_eq!(reserved.matches(&modified, primary), None);
+    for state in [KeyState::Repeated, KeyState::Released] {
+        let event = KeyEvent {
+            state,
+            ..menu.clone()
+        };
+        assert_eq!(
+            reserved.matches(&event, primary),
+            Some(ReservedAction::Inspect)
+        );
+        assert_eq!(reserved.action_for(&event, primary), None);
+    }
+    reserved.inspect = Some(chord("shift+menu"));
+    assert_eq!(
+        reserved.action_for(&modified, primary),
+        Some(ReservedAction::Inspect)
+    );
+    assert_eq!(reserved.matches(&shifted, primary), None);
+    assert_eq!(action(&reserved), None);
+    reserved.inspect = None;
+    assert_eq!(action(&reserved), None);
+    reserved.inspect = Some(default_inspect_chord());
+    reserved.focus_next = chord("menu");
+    assert_eq!(action(&reserved), Some(ReservedAction::Inspect));
+    reserved.shells = chord("menu");
+    assert_eq!(action(&reserved), Some(ReservedAction::Shells));
+}
