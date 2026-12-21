@@ -113,6 +113,8 @@ impl Host {
                 },
             )
             .map_err(crate::DesktopError::Migration)?;
+        // Drop even instances with newer saved settings. They have no prepared
+        // replacement, so the next frame tries their untouched bytes on the new module.
         self.series.drop_kind(plugin);
         for replacement in prepared {
             replacement.install(&mut self.graph, &mut self.series);

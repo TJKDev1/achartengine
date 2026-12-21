@@ -36,7 +36,8 @@ pub struct Reloaded {
     /// start and the old one runs on.
     pub shell: bool,
     /// The graph's series of the plugin's series kind, in the graph's order, if the plugin is a
-    /// loaded series plugin. A settings upgrade binds replacements before publication.
+    /// loaded series plugin. A settings upgrade binds replacements before publication,
+    /// except for newer saved settings, which the next frame tries as saved.
     /// A reload at the same version starts them at the next [`before_frame`](Host::before_frame).
     pub series: Vec<SeriesId>,
     /// Nodes left unbuilt on open or unload that the upgrade started.
@@ -250,6 +251,27 @@ impl Host {
         Ok(reloaded)
     }
 
+    /// Starts the candidate even without live series. As in `note_chart_type`, refusing
+    /// defaults without inputs rules out a chart type, but says nothing about a live Bind.
+    fn probe_series_defaults(
+        &self,
+        plugin: &str,
+        schema: &SettingsSchema,
+        module: &<WasmtimeRuntime as Runtime>::Module,
+    ) -> Result<bool, NodeError> {
+        let mut instance =
+            start_plugin(&self.runtime, module, plugin).map_err(|message| NodeError { message })?;
+        let defaults = schema.defaults().encode().map_err(|error| NodeError {
+            message: error.to_string(),
+        })?;
+        Ok(instance
+            .bind(&defaults, &[])
+            .is_ok_and(|bound| reads_prices(&bound)))
+    }
+
+    /// Replaces the series module, manifest and schema and reports its series in graph order.
+    /// An upgrade prepares replacements before committing. At the same settings version,
+    /// the next frame starts the series again with their current settings.
     fn reload_series(
         &mut self,
         plugin: &str,
@@ -257,17 +279,13 @@ impl Host {
         module: <WasmtimeRuntime as Runtime>::Module,
     ) -> Result<Reloaded, DesktopError> {
         let mut report = Reloaded::default();
-        let chart_type = if let Some(schema) = self.check_series_upgrade(&read)? {
-            // Probe defaults before commit too, even when the kind has no live series.
-            let defaults = schema.defaults().encode().map_err(|error| NodeError {
-                message: error.to_string(),
-            })?;
-            let bound = start_plugin(&self.runtime, &module, plugin)
-                .and_then(|mut instance| instance.bind(&defaults, &[]))
-                .map_err(|message| NodeError { message })?;
+        // Some(false) is an upgrade to a non-chart type. Only a same-version reload
+        // needs to discover the chart type after installing the module.
+        let upgraded_draws_prices = if let Some(schema) = self.check_series_upgrade(&read)? {
+            let draws_prices = self.probe_series_defaults(plugin, schema, &module)?;
             report = self.series_upgrade(plugin, schema, &module)?;
             self.workspace_file.record_upgrade(&report.migrated_layers);
-            Some(reads_prices(&bound))
+            Some(draws_prices)
         } else {
             self.series.drop_kind(plugin);
             None
@@ -283,7 +301,7 @@ impl Host {
                 schema,
             },
         );
-        if let Some(draws_prices) = chart_type {
+        if let Some(draws_prices) = upgraded_draws_prices {
             // Check the original file against the new schema too: a layer edited
             // since open may no longer contain the values the file would lose.
             self.remember_workspace_losses(plugin);

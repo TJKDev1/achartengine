@@ -141,14 +141,40 @@ fn explicit_settings_win_and_unversioned_caches_survive() {
 }
 
 #[test]
+fn refusing_defaults_does_not_veto_a_live_bind() {
+    // The advertised defaults omit fields required by Histogram.bind. The unversioned
+    // series supplies them all and binds as saved.
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+        version: 2,
+        ..StaticSettingsSchema::new(&[])
+    };
+    let bytes = encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap();
+    let module = with_section(&next_build(), settings_schema::SECTION, &bytes).unwrap();
+    let (mut host, chart, port) = histograms("series-upgrade-defaults");
+    let id = host
+        .graph_mut()
+        .add_series(bars(PLUGIN, port, chart, 0.5))
+        .unwrap();
+
+    let report = reload(&mut host, module).result.unwrap().unwrap();
+    assert_eq!(report.series, [id]);
+    assert!(!host.chart_types().contains(&PLUGIN));
+    assert_eq!(host.series().bound(id).unwrap().legend[0].column, "close");
+}
+
+#[test]
 fn a_newer_cache_is_opaque_and_does_not_block_other_series() {
     let (mut host, chart, port) = histograms("series-upgrade-future");
     let mut series = bars(PLUGIN, port, chart, 0.5);
     series.settings_version = Some(1);
     let id = host.graph_mut().add_series(series.clone()).unwrap();
     series.settings_version = Some(3);
+    let saved = series.clone();
+    let future = host.graph_mut().add_series(saved.clone()).unwrap();
+    host.before_frame(&[chart]);
+    assert!(host.series().bound(future).is_some());
     series.settings = vec![0xc1];
-    let future = host.graph_mut().add_series(series.clone()).unwrap();
+    let invalid = host.graph_mut().add_series(series.clone()).unwrap();
 
     let report = reload(&mut host, build()).result.unwrap().unwrap();
     assert_eq!(report.migrated_layers.len(), 1);
@@ -156,9 +182,26 @@ fn a_newer_cache_is_opaque_and_does_not_block_other_series() {
         report.migrated_layers[0].target.scope,
         TargetScope::Series(id)
     );
-    assert_eq!(host.graph().series(future), Some(&series));
+    assert_eq!(host.graph().series(invalid), Some(&series));
+    assert_eq!(host.graph().series(future), Some(&saved));
+    assert!(
+        host.series().bound(future).is_none(),
+        "old instance dropped"
+    );
+    assert!(host.series_mut().take_problems().is_empty());
     assert_eq!(host.graph().series(id).unwrap().settings_version, Some(2));
     assert!(host.series().bound(id).is_some());
+
+    host.before_frame(&[chart]);
+    assert!(
+        host.series().bound(future).is_some(),
+        "compatible bytes bind normally"
+    );
+    let problems = host.series_mut().take_problems();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].series, invalid);
+    assert!(matches!(problems[0].kind, achart_chart::Problem::Bind(_)));
+    assert_eq!(host.graph().series(invalid), Some(&series));
 }
 
 #[test]
@@ -192,23 +235,30 @@ fn a_start_trap_or_failed_replacement_keeps_the_old_series_and_history() {
 
     // The defaults and first replacement bind. The second fails Bind or asks
     // for a column the current output lacks. Neither may publish the first.
-    for (settings, reason) in [
-        (Settings::new(), "couldn't bind"),
-        (Histogram::SETTINGS.defaults(), "volume"),
+    for (case, settings, reason) in [
+        ("empty settings fail Bind", Settings::new(), "couldn't bind"),
+        (
+            "Bind succeeds but the output lacks volume",
+            Histogram::SETTINGS.defaults(),
+            "volume",
+        ),
     ] {
         series.settings_version = None;
         series.settings = settings.encode().unwrap();
         let other = host.graph_mut().add_series(series.clone()).unwrap();
         let before = host.graph().save();
         let error = reload(&mut host, build()).result.unwrap_err();
-        assert!(error.to_string().contains(reason), "{error:?}");
+        assert!(error.to_string().contains(reason), "{case}: {error:?}");
         assert_eq!(host.graph().save(), before);
         assert!(host.series().bound(id).is_some());
         host.graph_mut().remove_series(other).unwrap();
         assert!(draws_as(&mut host, &mut view, chart));
     }
     host.series_mut().drop_kind(PLUGIN);
-    assert!(draws_as(&mut host, &mut view, chart));
+    assert!(
+        draws_as(&mut host, &mut view, chart),
+        "full-width bars after restart prove the old module is still installed"
+    );
 }
 
 #[test]
@@ -231,7 +281,10 @@ fn a_busy_graph_keeps_the_old_instance_and_module() {
     assert!(host.series().bound(id).is_some());
     host.graph_mut().end_group();
     host.series_mut().drop_kind(PLUGIN);
-    assert!(draws_as(&mut host, &mut view, chart));
+    assert!(
+        draws_as(&mut host, &mut view, chart),
+        "full-width bars after restart prove the old module is still installed"
+    );
 }
 
 #[test]
