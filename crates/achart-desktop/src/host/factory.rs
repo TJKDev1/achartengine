@@ -199,6 +199,7 @@ impl Host {
         let loaded = Graph::load(saved, &mut factory)?;
         let built = factory.built;
         self.graph = loaded.graph;
+        self.drawings.charts.clear();
         // The old graph's nodes are gone, and a new node may have an old one's id.
         self.links.clear();
         keep_links(&mut self.links, built);

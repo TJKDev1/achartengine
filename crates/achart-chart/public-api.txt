@@ -86,6 +86,7 @@ pub fn achart_chart::ChartView::draw(&mut self, &achart_core::graph::Graph, &mut
 pub fn achart_chart::ChartView::draw_in(&mut self, &achart_core::graph::Graph, &mut achart_chart::SeriesInstances, (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::draw_in_measured(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_view::layout::Area, (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::draw_measured(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart), achart_chart::Size, (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure)) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
+pub fn achart_chart::ChartView::draw_with_overlays(&mut self, (&achart_core::graph::Graph, &mut achart_chart::SeriesInstances), (achart_core::chart::ChartId, &achart_view::layout::Chart, achart_view::layout::Area), (&achart_draw::theme::Theme, &dyn achart_draw::text::Measure), &mut dyn core::ops::function::FnMut(achart_chart::DrawingPane) -> alloc::vec::Vec<achart_draw::Command>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_chart::ChartError>
 pub fn achart_chart::ChartView::follow(&mut self, core::option::Option<achart_core::column::Timestamp>) -> bool
 pub fn achart_chart::ChartView::forget_pointer(&mut self)
 pub fn achart_chart::ChartView::hit(&self, achart_draw::Point) -> core::option::Option<achart_view::hit::Hit>
@@ -122,6 +123,23 @@ impl core::marker::Unpin for achart_chart::ChartView
 impl core::marker::UnsafeUnpin for achart_chart::ChartView
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::ChartView
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::ChartView
+pub struct achart_chart::DrawingPane
+pub achart_chart::DrawingPane::area: achart_view::layout::Area
+pub achart_chart::DrawingPane::axes: alloc::vec::Vec<(achart_core::series::AxisId, achart_view::frame::Frame)>
+pub achart_chart::DrawingPane::pane: achart_core::series::PaneId
+impl core::clone::Clone for achart_chart::DrawingPane
+pub fn achart_chart::DrawingPane::clone(&self) -> Self
+impl core::fmt::Debug for achart_chart::DrawingPane
+pub fn achart_chart::DrawingPane::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_chart::DrawingPane
+impl core::marker::Freeze for achart_chart::DrawingPane
+impl core::marker::Move for achart_chart::DrawingPane
+impl core::marker::Send for achart_chart::DrawingPane
+impl core::marker::Sync for achart_chart::DrawingPane
+impl core::marker::Unpin for achart_chart::DrawingPane
+impl core::marker::UnsafeUnpin for achart_chart::DrawingPane
+impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::DrawingPane
+impl core::panic::unwind_safe::UnwindSafe for achart_chart::DrawingPane
 pub struct achart_chart::Inspected
 pub achart_chart::Inspected::command: achart_draw::Command
 pub achart_chart::Inspected::part: achart_chart::Part

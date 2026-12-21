@@ -702,8 +702,10 @@ impl Windows {
     /// panel the items leave out is hidden and keeps running. When shells are enabled and the
     /// shell failed, was set to `"None"`, or the escape hatch is open, the window draws as the
     /// plain window with its host bar above the charts or active panel tab. Apps that never
-    /// enable shells draw as [`Placement`](super::Placement) says, as
-    /// [`draw_measured`](Self::draw_measured) and then [`draw_panels`](Self::draw_panels) do.
+    /// enable shells draw as [`Placement`](super::Placement) says.
+    ///
+    /// Use this call for drawing tools. It draws their overlays and keeps the pane frames
+    /// for input. [`draw`](Self::draw) and [`draw_measured`](Self::draw_measured) skip both.
     ///
     /// # Errors
     ///
@@ -726,11 +728,7 @@ impl Windows {
         if self.plain_bar_mode(host).is_some() {
             return self.draw_plain_window(host, key, size, theme);
         }
-        let mut charts = {
-            let (graph, series, measure) = host.measured_draw_parts();
-            self.draw_measured((graph, series), key, size, (theme, measure))?
-        };
-        charts.extend(self.draw_empty_states(host, key, size, theme));
+        let charts = self.window_charts(host, key, size, theme)?;
         let (panels, popover) = self.panel_lists(host, key, size, theme);
         let hidden = self.hidden_privileged_panels(host, key);
         let shell_running = host.running_shell().is_some();
@@ -774,6 +772,26 @@ impl Windows {
         Ok(commands)
     }
 
+    fn window_charts(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        size: LogicalSize<u32>,
+        theme: &Theme,
+    ) -> Result<Vec<Command>, DesktopError> {
+        let mut charts = {
+            let (graph, series, measure, drawings) = host.window_draw_parts();
+            self.draw_charts(
+                (graph, series),
+                (key, size),
+                Some((theme, measure)),
+                drawings,
+            )?
+        };
+        charts.extend(self.draw_empty_states(host, key, size, theme));
+        Ok(charts)
+    }
+
     /// Draws the plain window: content area below the host bar (charts or active panel tab),
     /// then the host bar on surface step 1, and its open dropdown popover on step 2.
     fn draw_plain_window(
@@ -793,11 +811,7 @@ impl Windows {
             window.panel_state.hidden_marks.clear();
             prepare_plain_layout(window, host, mode, size, theme)
         };
-        let mut charts = {
-            let (graph, series, measure) = host.measured_draw_parts();
-            self.draw_measured((graph, series), key, size, (theme, measure))?
-        };
-        charts.extend(self.draw_empty_states(host, key, size, theme));
+        let charts = self.window_charts(host, key, size, theme)?;
         let (panels, panel_popover) = self.panel_lists(host, key, size, theme);
         let Some(mode) = self.plain_bar_mode(host) else {
             return Ok(Vec::new());

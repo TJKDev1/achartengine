@@ -819,6 +819,10 @@ impl Host {
         let active_tool = self.listed_active_tool(&installed.tools);
         if installed.active_tool == active_tool
             && installed
+                .tools
+                .iter()
+                .all(|tool| self.drawings.plugins.contains_key(&tool.plugin))
+            && installed
                 .commands
                 .iter()
                 .all(|command| Marks::of(command) == marks(command))
@@ -831,6 +835,9 @@ impl Host {
             command.on = on;
             command.availability = availability;
         }
+        updated
+            .tools
+            .retain(|tool| self.drawings.plugins.contains_key(&tool.plugin));
         updated.active_tool = active_tool;
         Some(updated)
     }
@@ -854,7 +861,7 @@ impl Host {
             return self.bus.command_availability(plugin, command);
         }
         if let Some(tool) = command.strip_prefix(TOOL_USE_COMMAND)
-            && !self.tool_plugins.contains_key(tool)
+            && !self.drawings.plugins.contains_key(tool)
         {
             return Availability::Hidden;
         }

@@ -375,6 +375,9 @@ impl Windows {
         let mut ended_drag = false;
         if !focused {
             ended_drag = end_divider_drag(window, key, host.graph_mut());
+            for &chart in window.views.keys() {
+                ended_drag |= host.cancel_drawing_drag(chart);
+            }
             window.panel_state.captured = None;
             window.panel_state.cursor = Cursor::Arrow;
             window.panel_state.plain.close_dropdown();

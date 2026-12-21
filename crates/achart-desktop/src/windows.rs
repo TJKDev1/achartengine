@@ -1396,6 +1396,12 @@ impl Windows {
         if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
             return Ok(routed);
         }
+        if self.captured_drawing_input(host, key, input) {
+            return Ok(Routed {
+                used: true,
+                redraw: true,
+            });
+        }
         let bar_left_redraw = match self.intercept_plain_input(host, (key, size), input) {
             PlainInputOutcome::Handled(routed) => return Ok(routed),
             PlainInputOutcome::PassThrough { redraw } => redraw,
@@ -1437,8 +1443,23 @@ impl Windows {
             routed.used = button.used;
             return Ok(routed);
         }
-        self.charts_input(host.graph(), (key, size), (&to_charts, taken), &mut routed)?;
+        self.charts_input(host, (key, size), (&to_charts, taken), &mut routed)?;
         Ok(routed)
+    }
+
+    /// Keep a drag on the starting pane even over a panel or divider.
+    fn captured_drawing_input(&self, host: &mut Host, key: WindowKey, input: &Input) -> bool {
+        if matches!(input, Input::Pointer(_) | Input::Key(_))
+            && let Some(window) = self.open.get(&key)
+            && let Some(id) = window
+                .views
+                .keys()
+                .copied()
+                .find(|&id| host.drawing_captured(id))
+        {
+            return host.drawing_input(id, input);
+        }
+        false
     }
 
     /// Intercepts host-reserved chords (save, settings, panic, shell escape hatch) before any
@@ -1513,7 +1534,7 @@ impl Windows {
 
     fn charts_input(
         &mut self,
-        graph: &Graph,
+        host: &mut Host,
         (key, size): (WindowKey, LogicalSize<u32>),
         (to_charts, taken): (&Input, bool),
         routed: &mut Routed,
@@ -1521,6 +1542,12 @@ impl Windows {
         let Some(window) = self.open.get_mut(&key) else {
             return Ok(());
         };
+        if !taken && drawing_input(window, host, to_charts, size) {
+            routed.redraw = true;
+            routed.used = true;
+            return Ok(());
+        }
+        let graph = host.graph();
         let moves = match to_charts {
             Input::Pointer(event) => pointer_input(window, graph, event, size)?,
             Input::Wheel(event) => {
@@ -1734,7 +1761,7 @@ impl Windows {
         key: WindowKey,
         size: LogicalSize<u32>,
     ) -> Result<Vec<Command>, DesktopError> {
-        self.draw_charts((graph, series), key, size, None)
+        self.draw_charts((graph, series), (key, size), None, None)
     }
 
     /// As [`draw`](Self::draw), measuring axis and legend text through `measure` in each chart's
@@ -1751,7 +1778,7 @@ impl Windows {
         size: LogicalSize<u32>,
         (theme, measure): (&Theme, &dyn Measure),
     ) -> Result<Vec<Command>, DesktopError> {
-        self.draw_charts((graph, series), key, size, Some((theme, measure)))
+        self.draw_charts((graph, series), (key, size), Some((theme, measure)), None)
     }
 
     /// Builds the draw list for the window `key`'s charts, optionally measuring labels with
@@ -1759,9 +1786,9 @@ impl Windows {
     fn draw_charts(
         &mut self,
         (graph, series): (&Graph, &mut SeriesInstances),
-        key: WindowKey,
-        size: LogicalSize<u32>,
+        (key, size): (WindowKey, LogicalSize<u32>),
         measured: Option<(&Theme, &dyn Measure)>,
+        mut drawings: Option<&mut crate::host::tools::Drawings>,
     ) -> Result<Vec<Command>, DesktopError> {
         let zone = &self.zone.offsets;
         let Some(window) = self.open.get_mut(&key) else {
@@ -1779,22 +1806,32 @@ impl Windows {
         }
         let mut commands = Vec::new();
         for (id, area) in window.chart_areas(size) {
-            if let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) {
-                let chart_theme = window.themed.charts.get(&id);
-                let mut drawn = match measured {
-                    Some((app_theme, measure)) => {
-                        let theme = chart_theme
-                            .or(window.themed.window.as_ref())
-                            .unwrap_or(app_theme);
+            let (Some(view), Some(chart)) = (window.views.get_mut(&id), layout.chart(id)) else {
+                continue;
+            };
+            let chart_theme = window.themed.charts.get(&id);
+            let mut drawn = match measured {
+                Some((app_theme, measure)) => {
+                    let theme = chart_theme
+                        .or(window.themed.window.as_ref())
+                        .unwrap_or(app_theme);
+                    if let Some(drawings) = drawings.as_deref_mut() {
+                        view.draw_with_overlays(
+                            (graph, series),
+                            (id, chart, area),
+                            (theme, measure),
+                            &mut drawings.overlay(graph, id),
+                        )?
+                    } else {
                         view.draw_in_measured((graph, series), (id, chart), area, (theme, measure))?
                     }
-                    None => view.draw_in(graph, series, (id, chart), area)?,
-                };
-                if let Some(theme) = chart_theme {
-                    theme.resolve_tokens(&mut drawn, Theme::BACKGROUND_STEP);
                 }
-                commands.extend(drawn);
+                None => view.draw_in(graph, series, (id, chart), area)?,
+            };
+            if let Some(theme) = chart_theme {
+                theme.resolve_tokens(&mut drawn, Theme::BACKGROUND_STEP);
             }
+            commands.extend(drawn);
         }
         commands.extend(window.dividers(size));
         Ok(commands)
@@ -2010,6 +2047,31 @@ fn first_chart(layout: &ChartLayout) -> ChartId {
 struct CrosshairMoves {
     changed: bool,
     moved: Vec<(ChartId, Option<Timestamp>)>,
+}
+
+/// Give the editor first refusal of a plot press before the view starts panning.
+fn drawing_input(
+    window: &mut ChartWindow,
+    host: &mut Host,
+    input: &Input,
+    size: LogicalSize<u32>,
+) -> bool {
+    match input {
+        Input::Pointer(event) if event.action == PointerAction::Pressed(Button::Primary) => {
+            if let Some((id, _)) = window.chart_at(event.point, size)
+                && host.drawing_input(id, input)
+            {
+                // The editor routes the gesture itself, including its release. Don't leave
+                // the panel router waiting for a release it will never see.
+                window.panel_state.captured = None;
+                window.focus = Some(id);
+                return true;
+            }
+            false
+        }
+        Input::Key(_) => window.focus.is_some_and(|id| host.drawing_input(id, input)),
+        Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_) => false,
+    }
 }
 
 /// Hands a pointer event to the chart under it. The chart it left gets

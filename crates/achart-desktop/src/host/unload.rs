@@ -98,6 +98,9 @@ impl Host {
     /// [`unconnected`](Self::unconnected), kept as on [open](Self::open_workspace) so a
     /// [save](Self::save_workspace) preserves them; redoing removes them again.
     ///
+    /// Unloading a tool cancels its gestures and hides its drawings. They stay in the graph
+    /// and draw again when the tool is loaded.
+    ///
     /// The plugin's store on disk (both node and catalog storage) is left untouched.
     ///
     /// A plugin that [`begin_load`](Self::begin_load) is still compiling isn't loaded yet:
@@ -120,7 +123,8 @@ impl Host {
         // load compiles; the series plugin then unloads below.
         let only_a_pending_load = self.is_compiling(id)
             && !self.plugins.contains_key(id)
-            && !self.series_kinds.contains_key(id);
+            && !self.series_kinds.contains_key(id)
+            && !self.drawings.plugins.contains_key(id);
         if only_a_pending_load {
             let _cancelled = self.cancel_load(id);
             return Ok(Unloaded::default());
@@ -150,21 +154,7 @@ impl Host {
         };
 
         self.remove_for_unload(id, &nodes, &series);
-        keep_links(&mut self.links, Vec::new());
-
-        if has_plugin {
-            self.catalogs.remove(id);
-            self.palettes.remove(id);
-            self.bus.remove_services(id);
-            self.bus.remove_commands(id);
-            self.plugins.remove(id);
-        }
-        if has_series_plugin {
-            self.series.drop_kind(id);
-            self.series_kinds.remove(id);
-            self.chart_types.remove(id);
-            self.refresh_installed_states();
-        }
+        self.drop_plugin(id, (has_plugin, has_series_plugin));
 
         Ok(Unloaded {
             nodes,
@@ -196,7 +186,8 @@ impl Host {
     pub fn unload_plugin_keeping(&mut self, id: &str) -> Result<Kept, UnloadError> {
         let only_a_pending_load = self.is_compiling(id)
             && !self.plugins.contains_key(id)
-            && !self.series_kinds.contains_key(id);
+            && !self.series_kinds.contains_key(id)
+            && !self.drawings.plugins.contains_key(id);
         if only_a_pending_load {
             let _cancelled = self.cancel_load(id);
             return Ok(Kept::default());
@@ -338,7 +329,7 @@ impl Host {
     fn check_unloadable(&self, id: &str) -> Result<(bool, bool, Vec<Dependent>), UnloadError> {
         let has_plugin = self.plugins.contains_key(id);
         let has_series_plugin = self.series_kinds.get(id).is_some_and(SeriesKind::is_plugin);
-        if !has_plugin && !has_series_plugin {
+        if !has_plugin && !has_series_plugin && !self.drawings.plugins.contains_key(id) {
             return Err(UnloadError::NotLoaded(id.to_owned()));
         }
         if self.shell() == Some(id) {
@@ -382,6 +373,12 @@ impl Host {
             self.series.drop_kind(id);
             self.series_kinds.remove(id);
             self.chart_types.remove(id);
+        }
+        let had_tool = self.drawings.plugins.remove(id).is_some();
+        if had_tool {
+            self.forget_tool(id);
+        }
+        if has_series_plugin || had_tool {
             self.refresh_installed_states();
         }
     }
@@ -412,6 +409,7 @@ impl Host {
             .get(id)
             .map(|loaded| loaded.manifest.display_name())
             .or_else(|| self.series_kinds.get(id).and_then(SeriesKind::display_name))
+            .or_else(|| self.drawings.plugins.get(id).map(|(name, _)| name.as_str()))
             .unwrap_or(id)
     }
 

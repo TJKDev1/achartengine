@@ -118,7 +118,7 @@ pub struct Host {
     /// An instance of each of the graph's series.
     series: SeriesInstances,
     /// The tool plugins the app loaded, each a kind of drawing, by id (ADR 0048).
-    tool_plugins: BTreeMap<String, Manifest>,
+    drawings: tools::Drawings,
     /// The tool plugin the app made active, if any, which Installed names (ADR 0064).
     active_tool: Option<String>,
     /// The time of the latest step, or `None` before the first.
@@ -272,7 +272,7 @@ impl Host {
             chart_types: BTreeSet::new(),
             chart_type_shown: None,
             series: SeriesInstances::new(),
-            tool_plugins: BTreeMap::new(),
+            drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
             // The font is built into the renderer, so it doesn't fail to load in practice.
@@ -635,7 +635,7 @@ impl Host {
             chart_types: BTreeSet::new(),
             chart_type_shown: None,
             series: SeriesInstances::new(),
-            tool_plugins: BTreeMap::new(),
+            drawings: tools::Drawings::default(),
             active_tool: None,
             stepped_at: None,
             measurer: None,
@@ -780,7 +780,7 @@ mod series;
 mod settings_stack;
 mod shell;
 mod toggle;
-mod tools;
+pub(crate) mod tools;
 mod unload;
 mod watch;
 

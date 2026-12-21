@@ -134,6 +134,8 @@ pub use achart_abi::{SocketEvent, SocketMessage};
 /// What measures a panel's text for [`HostServices::with_measure`], and what it measures
 /// (ADR 0063).
 pub use achart_draw::text::{Boundary, Measure, Metrics, Run};
+/// The editor and drawing types used with [`PluginTool`].
+pub use achart_tools as tools;
 pub use bus::{
     Bus, BusFull, Delivered, InvokeError, InvokedBy, Listener, MAX_QUEUED_BUS_BYTES,
     MAX_QUEUED_BUS_MESSAGES, MAX_UNANSWERED_REQUESTS, MAX_UNREAD_INVOCATIONS, PluginCommands,
