@@ -13,8 +13,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{
-    DescriptionMismatch, FieldDiff, FieldDiffKind, LayerWarning, SettingsDiff, check_description,
-    check_saved_descriptions,
+    DescriptionMismatch, FieldDiff, FieldDiffKind, LayerWarning, PresetId, SettingsDiff,
+    check_description, check_saved_descriptions,
 };
 use crate::{DropReason, Dropped, Layer, MAX_LAYER_BYTES, WarningKind};
 
@@ -224,6 +224,48 @@ fn insert_unrelated_layers(saved: &mut SavedGraph, window: WindowId, chart: Char
         saved.layers.insert(
             key.to_vec(),
             graph_layer(scope, 1, &Settings::new().with("period", value)),
+        );
+    }
+}
+
+#[test]
+fn preset_keys_distinguish_sources_and_require_a_valid_name_and_length() {
+    let node = NodeId::from_index(4);
+    let read = |key: &[u8]| PresetId::from_key(key, "acme.rsi", node);
+    let builtin = PresetId::BuiltIn("fast".into());
+    let user = PresetId::User("fast".into());
+    assert_eq!(builtin.to_string(), "built-in preset fast");
+    assert_eq!(user.to_string(), "preset fast");
+    assert_eq!(
+        read(b"8:acme.rsi,6:preset,1:4,7:builtin,4:fast,"),
+        Some(builtin)
+    );
+    assert_eq!(read(b"8:acme.rsi,6:preset,1:4,4:user,4:fast,"), Some(user));
+    assert_eq!(read(b"8:acme.rsi,6:preset,1:4,4:user,4:a/bc,"), None);
+    assert_eq!(read(b"8:acme.rsi,6:preset,1:4,4:user,3:fast,"), None);
+}
+
+#[test]
+fn a_saved_preset_only_supplies_values_to_its_own_node() {
+    let schema = RSI.to_schema();
+    let mut saved = SavedGraph {
+        nodes: vec![saved_node(4, "acme.rsi", 1, rsi_settings(7, 70.0))],
+        ..SavedGraph::default()
+    };
+    let node = NodeId::from_index(4);
+    let key = PresetId::User("fast".into()).key("acme.rsi", node);
+    for (owner, matches) in [(node, true), (NodeId::from_index(5), false)] {
+        saved.layers.insert(
+            key.clone(),
+            graph_layer(
+                LayerScope::Node(owner),
+                1,
+                &Settings::new().with("period", 7_i64),
+            ),
+        );
+        assert_eq!(
+            check_saved_descriptions(&saved, |_| Some(&schema)).is_empty(),
+            matches
         );
     }
 }

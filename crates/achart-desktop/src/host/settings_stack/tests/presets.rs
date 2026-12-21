@@ -166,6 +166,25 @@ fn picking_a_preset_keeps_a_copy_the_installed_plugin_cannot_read() {
 }
 
 #[test]
+fn preset_errors_name_the_choice_and_explain_read_only_copies() {
+    let id = PresetId::BuiltIn("fast".into());
+    let scope = TargetScope::Preset(achart_core::NodeId::from_index(4), Box::new(id.clone()));
+    let error = super::StackError::Unwritable(target(scope, Variant::All));
+    assert_eq!(
+        PresetError::Stack(error).to_string(),
+        "the saved copy of built-in preset fast is read-only"
+    );
+    assert_eq!(
+        PresetError::Unavailable(id).to_string(),
+        "built-in preset fast isn't available for this plugin"
+    );
+    assert_eq!(
+        PresetError::Empty.to_string(),
+        "the preset has no shareable fields"
+    );
+}
+
+#[test]
 fn listing_presets_reports_a_file_in_place_of_the_plugin_folder() {
     let (host, _) = charted("preset-directory");
     let folders = folders("preset-directory-files");
