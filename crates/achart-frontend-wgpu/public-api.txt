@@ -87,9 +87,9 @@ impl achart_frontend_wgpu::TextMeasurer
 pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::TextMeasurer::next_generation(&self)
 pub fn achart_frontend_wgpu::TextMeasurer::scale_factor(&self) -> f64
-pub fn achart_frontend_wgpu::TextMeasurer::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
+pub fn achart_frontend_wgpu::TextMeasurer::set_fonts(&self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::TextMeasurer::set_scale_factor(&self, f64)
-pub fn achart_frontend_wgpu::TextMeasurer::set_theme(&mut self, achart_draw::theme::Theme)
+pub fn achart_frontend_wgpu::TextMeasurer::set_theme(&self, achart_draw::theme::Theme)
 pub fn achart_frontend_wgpu::TextMeasurer::take_missing_families(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn achart_frontend_wgpu::TextMeasurer::use_scale_factor(&self, f64)
 pub fn achart_frontend_wgpu::TextMeasurer::with_scale_factor(f64) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
@@ -105,8 +105,8 @@ impl core::marker::Send for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Sync for achart_frontend_wgpu::TextMeasurer
 impl core::marker::Unpin for achart_frontend_wgpu::TextMeasurer
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextMeasurer
-impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
-impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
 pub struct achart_frontend_wgpu::TextureRenderer
 impl achart_frontend_wgpu::TextureRenderer
 pub fn achart_frontend_wgpu::TextureRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>

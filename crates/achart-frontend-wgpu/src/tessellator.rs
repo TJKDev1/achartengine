@@ -54,13 +54,15 @@ impl Tessellator {
         })
     }
 
-    /// Replaces the fonts for subsequent frames and clears cached glyphs when the registry
-    /// changes. Pass the same registry to [`crate::TextMeasurer::set_fonts`].
+    /// Pass a clone of the registry used by [`crate::TextMeasurer::set_fonts`].
+    /// A different `Arc` allocation clears cached glyphs and missing families, even
+    /// when the faces are identical. Cloning the current `Arc` preserves both.
     pub fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
         self.text.set_fonts(fonts);
     }
 
-    /// Families the last tessellated frame requested but the registry lacked, once each.
+    /// Named and generic families the last tessellated frame requested but the registry
+    /// lacked, once each. The next frame replaces this list, even if it draws no text.
     #[must_use]
     pub fn missing_families(&self) -> &[String] {
         self.text.missing_families()

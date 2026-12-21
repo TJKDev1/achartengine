@@ -38,6 +38,7 @@ pub(crate) fn select(fonts: &FontRegistry, theme: &Theme, run: &Run<'_>) -> Font
 /// The fonts, the atlas and the glyphs drawn into it so far.
 pub(crate) struct Text {
     fonts: Arc<FontRegistry>,
+    /// Missing names for this frame, shared by all atlas retries and reset on registry change.
     missing: Vec<String>,
     atlas: Atlas,
     /// Every glyph drawn so far, with its place in the atlas. `None` for a glyph that has no
@@ -66,7 +67,8 @@ struct AtlasGlyph {
 }
 
 impl Text {
-    /// Text in Inter with an empty atlas, which may grow to `max_atlas_size` texels a side.
+    /// A registry seeded with bundled Inter and an empty atlas that may grow to
+    /// `max_atlas_size` texels a side.
     /// `None` if the font doesn't load.
     pub(crate) fn new(max_atlas_size: u32) -> Option<Self> {
         Some(Self {
@@ -92,11 +94,16 @@ impl Text {
 
     #[cfg(test)]
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
+        // Atlas tests use regular weight (400) and no requested families to reach bundled Inter.
         let selection = self.fonts.select(&[], 400);
         self.layout_selected(origin, content, size, &selection)
     }
 
-    /// Places a run in device pixels. Each glyph uses the face that supplied its outline.
+    /// Places a run in device pixels with `origin` at the start of the baseline.
+    /// Each glyph uses the face that supplied its outline. Glyphs without ink advance
+    /// the pen but produce no quad, as do masks too large for the largest atlas.
+    /// If a mask could fit but the atlas is full, omit its quad and flag the overflow
+    /// for [`Self::take_overflowed`] so the frame can be laid out again.
     pub(crate) fn layout_run(
         &mut self,
         origin: Point,
