@@ -1249,6 +1249,44 @@ fn a_chart_on_sessions_leaves_out_the_closed_time() {
 }
 
 #[test]
+fn only_a_nonempty_overlay_adds_a_clip_and_it_matches_the_series_plot() {
+    let (mut graph, mut chart, _) = shown(10, &["close"]);
+    let theme = Theme::default();
+    let measure = FixedMeasure {
+        char_width: 5.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let plain = chart
+        .draw_measured(&mut graph, SIZE, &theme, &measure)
+        .unwrap();
+    let plot = clips(&plain).first().expect("a series clip").0;
+    let mut draw = |overlay: Vec<Command>| {
+        chart
+            .view
+            .draw_with_overlays(
+                (&graph, &mut chart.series),
+                (chart.id, &chart.chart, SIZE.area()),
+                (&theme, &measure),
+                &mut |_| overlay.clone(),
+            )
+            .unwrap()
+    };
+    assert_eq!(draw(Vec::new()), plain);
+    let marker = Command::FillRects {
+        color: Paint::Token(ColorToken::Up),
+        rects: vec![plot],
+    };
+    let commands = draw(vec![marker.clone()]);
+    assert_eq!(commands.len(), plain.len() + 1);
+    assert!(commands.contains(&Command::Clip {
+        offset: Point::new(0.0, 0.0),
+        rect: plot,
+        commands: vec![marker],
+    }));
+}
+
+#[test]
 fn drawing_frames_map_loaded_rows_on_both_sides_of_the_visible_session() {
     let mut graph = Graph::new();
     let node = rows(&mut graph, vec![0, 10, 100, 110, 200, 210]).unwrap();

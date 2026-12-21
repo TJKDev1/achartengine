@@ -675,6 +675,71 @@ fn drawing_tool_escape_cancels_the_draft_and_the_rail_mark() {
 }
 
 #[test]
+fn drawing_tool_hover_then_cancel_keeps_the_selected_line() {
+    let mut app = app_with_trendline("shell-tool-hover");
+    let (key, chart) = app.chart_window();
+    attach_price_series(&mut app, chart);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    assert!(app.input(key, &press(100.0, 130.0)).used);
+    assert!(app.input(key, &release(220.0, 210.0)).used);
+    assert_eq!(app.host.graph().drawings().count(), 1);
+
+    // Only a press starts another drawing. Hovering must not arm the chart's
+    // editor and make it discard the selection when the tool is cleared.
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &moved(300.0, 160.0));
+    app.host.set_active_tool(None).unwrap();
+    assert!(
+        app.input(key, &key_press(Key::Named(NamedKey::Delete)))
+            .used
+    );
+    assert_eq!(app.host.graph().drawings().count(), 0);
+}
+
+#[test]
+fn drawing_tool_unload_cancels_the_first_draft_without_a_selection() {
+    let mut app = app_with_trendline("shell-unload-first-draft");
+    let (key, chart) = app.chart_window();
+    attach_price_series(&mut app, chart);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &press(100.0, 130.0));
+    assert!(app.host.drawing_captured(chart));
+    app.host.unload_plugin(TRENDLINE).unwrap();
+    assert!(!app.host.drawing_captured(chart));
+    app.input(key, &release(220.0, 210.0));
+    assert_eq!(app.host.graph().drawings().count(), 0);
+}
+
+#[test]
+fn drawing_tool_change_or_unload_cancels_a_drag_of_an_existing_line() {
+    for unload in [false, true] {
+        let mut app = app_with_trendline("shell-interrupt-edit");
+        let (key, chart) = app.chart_window();
+        attach_price_series(&mut app, chart);
+        app.draw(key);
+        app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+        app.input(key, &press(100.0, 130.0));
+        app.input(key, &release(220.0, 210.0));
+        let (id, line) = app.host.graph().drawings().next().unwrap();
+        let original = line.state.clone();
+        assert_eq!(app.host.active_tool(), None);
+        app.input(key, &press(160.0, 170.0));
+        app.input(key, &moved(180.0, 180.0));
+        assert!(app.host.drawing_captured(chart));
+        if unload {
+            app.host.unload_plugin(TRENDLINE).unwrap();
+        } else {
+            app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+        }
+        assert!(!app.host.drawing_captured(chart));
+        app.input(key, &release(180.0, 180.0));
+        assert_eq!(app.host.graph().drawing(id).unwrap().state, original);
+    }
+}
+
+#[test]
 fn drawing_tool_unload_hides_drawings_and_cancels_capture() {
     let mut app = app_with_trendline("shell-unload-drawing");
     let (key, chart) = app.chart_window();
