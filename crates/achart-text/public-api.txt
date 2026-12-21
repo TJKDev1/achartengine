@@ -58,6 +58,40 @@ impl core::marker::Unpin for achart_text::FontId
 impl core::marker::UnsafeUnpin for achart_text::FontId
 impl core::panic::unwind_safe::RefUnwindSafe for achart_text::FontId
 impl core::panic::unwind_safe::UnwindSafe for achart_text::FontId
+pub struct achart_text::FontRegistry
+impl achart_text::FontRegistry
+pub fn achart_text::FontRegistry::new() -> core::option::Option<Self>
+pub fn achart_text::FontRegistry::register(&mut self, &str, u16, achart_draw::theme::fonts::GenericFamily, achart_text::PreparedFont)
+pub fn achart_text::FontRegistry::select(&self, &[alloc::string::String], u16) -> achart_text::FontSelection
+pub fn achart_text::FontRegistry::select_with_system(&self, &[alloc::string::String], u16, &achart_text::system::Catalog) -> achart_text::FontSelection
+impl core::fmt::Debug for achart_text::FontRegistry
+pub fn achart_text::FontRegistry::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::FontRegistry
+impl core::marker::Freeze for achart_text::FontRegistry
+impl core::marker::Move for achart_text::FontRegistry
+impl core::marker::Send for achart_text::FontRegistry
+impl core::marker::Sync for achart_text::FontRegistry
+impl core::marker::Unpin for achart_text::FontRegistry
+impl core::marker::UnsafeUnpin for achart_text::FontRegistry
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_text::FontRegistry
+impl !core::panic::unwind_safe::UnwindSafe for achart_text::FontRegistry
+pub struct achart_text::FontSelection
+impl achart_text::FontSelection
+pub fn achart_text::FontSelection::fonts(&self) -> &[achart_text::PreparedFont]
+pub fn achart_text::FontSelection::missing_families(&self) -> &[alloc::string::String]
+impl core::clone::Clone for achart_text::FontSelection
+pub fn achart_text::FontSelection::clone(&self) -> Self
+impl core::fmt::Debug for achart_text::FontSelection
+pub fn achart_text::FontSelection::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::FontSelection
+impl core::marker::Freeze for achart_text::FontSelection
+impl core::marker::Move for achart_text::FontSelection
+impl core::marker::Send for achart_text::FontSelection
+impl core::marker::Sync for achart_text::FontSelection
+impl core::marker::Unpin for achart_text::FontSelection
+impl core::marker::UnsafeUnpin for achart_text::FontSelection
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_text::FontSelection
+impl !core::panic::unwind_safe::UnwindSafe for achart_text::FontSelection
 pub struct achart_text::GlyphKey
 pub achart_text::GlyphKey::glyph: u32
 pub achart_text::GlyphKey::size: u32

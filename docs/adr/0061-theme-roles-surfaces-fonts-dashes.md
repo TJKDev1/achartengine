@@ -269,7 +269,9 @@ font is `[1, name]` and a weight `[0, number]` or `[1, name]`.
 The frontend matches the list against the fonts the app registered with it, as #87 builds. The app
 registers each font for one of the generic families, which is how the frontend knows which font is
 a serif. The frontend draws each character in the first family in the list that has it, then in
-the registered fonts in the order the app registered them, and then as the missing glyph. A
+the registered families in the order the app first registered them. Each family contributes
+its closest CSS weight. If none covers the character, the frontend tries the remaining faces
+in registration order before drawing the missing glyph. A
 family the frontend can't find is skipped and appears in the frontend's list of warnings, which the
 app can show next to the theme's. Digits are drawn with tabular figures wherever the font has
 them, so prices line up in columns.

@@ -1,20 +1,28 @@
 //! Installed fonts on native hosts (feature `system-fonts`, ADR 0061).
 //!
-//! Call [`Catalog::discover`] at setup and [`Face::load`] when choosing fonts for a theme.
+//! Call [`Catalog::discover`] at setup and [`crate::FontRegistry::select_with_system`] for a theme.
 //! Both read files. Keep the loaded fonts for measurement and drawing.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::PreparedFont;
+use crate::registry::weight_rank;
 
 use fontdb::{Database, FaceInfo, Source, Stretch, Style};
 use skrifa::Font;
 
-/// A snapshot of installed faces. Only names, attributes and file locations stay in memory.
+/// A snapshot of installed faces. Registry selections cache prepared faces here.
 #[derive(Debug)]
 pub struct Catalog {
     faces: Vec<Face>,
+    // Indirection preserves the catalog’s Freeze auto trait.
+    prepared: Box<Mutex<PreparedFaces>>,
 }
+
+type PreparedFaces = BTreeMap<(PathBuf, u32), PreparedFont>;
 
 /// A handle borrowed from a [`Catalog`]. Two faces can have the same names and weight.
 #[derive(Debug)]
@@ -83,6 +91,19 @@ impl Catalog {
             })
     }
 
+    pub(crate) fn prepared(&self, family: &str, weight: u16) -> Option<PreparedFont> {
+        let face = self.find(family, weight)?;
+        // Aliases and nearby requested weights can select the same collection face.
+        let key = (face.path.clone(), face.index);
+        let cache = || self.prepared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(font) = cache().get(&key) {
+            return Some(font.clone());
+        }
+        let font = PreparedFont::new(face.load()?);
+        // Another thread may have loaded the same face while we read the file.
+        Some(cache().entry(key).or_insert(font).clone())
+    }
+
     fn from_database(db: &Database) -> Self {
         let mut faces: Vec<_> = db
             .faces()
@@ -99,7 +120,10 @@ impl Catalog {
             .collect();
         // Directory iteration order varies even between scans of the same files.
         faces.sort_unstable_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        Self { faces }
+        Self {
+            faces,
+            prepared: Box::default(),
+        }
     }
 }
 
@@ -149,17 +173,6 @@ impl Face {
             self.index,
         )
     }
-}
-
-// CSS Fonts searches toward lighter weights below 400 and heavier weights above 500.
-// Between 400 and 500 it tries heavier weights through 500 before looking below the request.
-fn weight_rank(requested: u16, available: u16) -> (u8, u16) {
-    let group = match requested {
-        0..400 => u8::from(available > requested),
-        400..=500 if available > 500 => 2,
-        _ => u8::from(available < requested),
-    };
-    (group, requested.abs_diff(available))
 }
 
 impl From<&FaceInfo> for FaceMetadata {
@@ -264,6 +277,7 @@ mod tests {
     #[test]
     fn lookup_matches_any_family_name_in_unicode_lowercase() {
         let catalog = Catalog {
+            prepared: Box::default(),
             faces: vec![face(400)],
         };
         assert_eq!(
@@ -280,6 +294,7 @@ mod tests {
         let mut italic = face(500);
         italic.metadata.style = Style::Italic;
         let mut catalog = Catalog {
+            prepared: Box::default(),
             faces: vec![narrow, italic],
         };
         assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(500));
@@ -301,6 +316,7 @@ mod tests {
             (700, [699, 800, 900], 800),
         ] {
             let catalog = Catalog {
+                prepared: Box::default(),
                 faces: available.into_iter().map(face).collect(),
             };
             assert_eq!(
@@ -309,6 +325,46 @@ mod tests {
                 "requested {requested} from {available:?}",
             );
         }
+    }
+
+    #[test]
+    fn selections_reuse_installed_faces_until_an_app_family_overrides_them() {
+        use crate::{FontId, FontRegistry};
+        use achart_draw::theme::GenericFamily;
+
+        let mut db = Database::new();
+        db.load_font_file("fonts/Inter-Regular.ttf").unwrap();
+        let catalog = Catalog::from_database(&db);
+        let mut registry = FontRegistry::new().unwrap();
+        let names = ["Inter".into()];
+        let builtin = registry.select_with_system(&names, 400, &catalog);
+        assert_eq!(builtin.fonts().first().unwrap().id(), FontId::INTER);
+        assert!(catalog.prepared.lock().unwrap().is_empty());
+
+        let installed = catalog.prepared("Inter", 400).unwrap();
+        assert_ne!(installed.id(), FontId::INTER);
+        assert_eq!(catalog.prepared("INTER", 600).unwrap().id(), installed.id());
+        let mut renamed = INTER.to_vec();
+        rename_inter(&mut renamed);
+        let path =
+            std::env::temp_dir().join(format!("achart-selection-{}.ttf", std::process::id()));
+        fs::write(&path, renamed).unwrap();
+        db.load_font_file(&path).unwrap();
+        let catalog = Catalog::from_database(&db);
+        let names = ["Xnter".into()];
+        assert_eq!(registry.select(&names, 400).missing_families(), ["Xnter"]);
+        let selected = registry.select_with_system(&names, 400, &catalog);
+        fs::remove_file(path).unwrap();
+        assert!(selected.missing_families().is_empty());
+        let first = selected.fonts().first().unwrap().id();
+        assert_ne!(first, FontId::INTER);
+        let cached = registry.select_with_system(&names, 500, &catalog);
+        assert_eq!(cached.fonts().first().unwrap().id(), first);
+
+        registry.register("Xnter", 900, GenericFamily::Ui, installed.clone());
+        let overridden = registry.select_with_system(&names, 400, &catalog);
+        assert_eq!(overridden.fonts().first().unwrap().id(), installed.id());
+        assert_eq!(selected.fonts().first().unwrap().id(), first);
     }
 
     #[test]
@@ -346,12 +402,7 @@ mod tests {
 
         // Replace the family with a different UTF-16 name in a still readable font.
         let mut changed = INTER.to_vec();
-        let name = b"\0I\0n\0t\0e\0r";
-        for (start, window) in INTER.windows(name.len()).enumerate() {
-            if window == name {
-                *changed.get_mut(start + 1).unwrap() = b'X';
-            }
-        }
+        rename_inter(&mut changed);
         fs::write(&single, changed).unwrap();
         let mut updated = Database::new();
         updated.load_fonts_dir(&dir);
@@ -361,6 +412,15 @@ mod tests {
         assert!(replacement.load().is_some());
         assert!(a.load().is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn rename_inter(changed: &mut [u8]) {
+        let name = b"\0I\0n\0t\0e\0r";
+        for (start, window) in INTER.windows(name.len()).enumerate() {
+            if window == name {
+                *changed.get_mut(start + 1).unwrap() = b'X';
+            }
+        }
     }
 
     fn inter_collection() -> Vec<u8> {
