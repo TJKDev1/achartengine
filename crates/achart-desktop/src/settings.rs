@@ -108,7 +108,7 @@ pub enum PreferencesError {
         /// The version line.
         line: usize,
     },
-    /// The file is larger than [`Preferences::MAX_BYTES`], so it wasn't read.
+    /// The file on disk or the proposed save exceeds [`Preferences::MAX_BYTES`].
     TooLarge {
         /// The file.
         path: PathBuf,
@@ -290,8 +290,9 @@ impl Preferences {
     ///
     /// [`PreferencesError::Invalid`] if they don't pass `schema`'s check,
     /// [`PreferencesError::Io`] if the file can't be read or written or changed into one with
-    /// damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`] if it
-    /// changed on disk into an unreadable layout or size. Nothing changes on error.
+    /// damaged lines, [`PreferencesError::Version`] for an unsupported file version, or
+    /// [`PreferencesError::TooLarge`] if the file on disk or the proposed save exceeds
+    /// [`Self::MAX_BYTES`]. Nothing changes on error.
     pub fn set_app(
         &mut self,
         schema: &SettingsSchema,
@@ -317,8 +318,9 @@ impl Preferences {
     ///
     /// [`PreferencesError::Invalid`] if `schema` has no field `name` or the value doesn't fit
     /// it, [`PreferencesError::Io`] if the file can't be read or written or changed into one
-    /// with damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`]
-    /// if it changed on disk into an unreadable layout or size. Nothing changes on error.
+    /// with damaged lines, [`PreferencesError::Version`] for an unsupported file version, or
+    /// [`PreferencesError::TooLarge`] if the file on disk or the proposed save exceeds
+    /// [`Self::MAX_BYTES`]. Nothing changes on error.
     pub fn set_app_value(
         &mut self,
         schema: &SettingsSchema,
@@ -347,8 +349,9 @@ impl Preferences {
     /// # Errors
     ///
     /// [`PreferencesError::Io`] if the file can't be read or written or changed into one with
-    /// damaged lines, and [`PreferencesError::Version`] or [`PreferencesError::TooLarge`] if it
-    /// changed on disk into an unreadable layout or size. Nothing changes then.
+    /// damaged lines, [`PreferencesError::Version`] for an unsupported file version, or
+    /// [`PreferencesError::TooLarge`] if the file on disk or the proposed save exceeds
+    /// [`Self::MAX_BYTES`]. Nothing changes then.
     pub fn reset_app_value(&mut self, name: &str) -> Result<(), PreferencesError> {
         self.reset_app_values(&[name])
     }
@@ -562,9 +565,9 @@ impl Preferences {
     /// [`PreferencesError::InvalidChord`] if a chord isn't one [`chord_from_text`] reads back,
     /// [`PreferencesError::InvalidId`] if a command names a plugin or command by something that
     /// isn't an id, [`PreferencesError::Io`] if the file can't be read or written or changed
-    /// into one with damaged lines, and [`PreferencesError::Version`] or
-    /// [`PreferencesError::TooLarge`] if it changed on disk into an unreadable layout or size.
-    /// Nothing changes on error.
+    /// into one with damaged lines, [`PreferencesError::Version`] for an unsupported file version,
+    /// or [`PreferencesError::TooLarge`] if the file on disk or the proposed save exceeds
+    /// [`Self::MAX_BYTES`]. Nothing changes on error.
     pub fn set_keys(&mut self, keys: KeyOverrides) -> Result<(), PreferencesError> {
         self.write_keys(None, keys).map(|_| ())
     }
@@ -679,6 +682,12 @@ impl Preferences {
         values: Values,
         losses: BTreeMap<String, u32>,
     ) -> Result<(), PreferencesError> {
+        let bytes = file::write(&values).into_bytes();
+        if bytes.len() as u64 > Self::MAX_BYTES {
+            return Err(PreferencesError::TooLarge {
+                path: self.path.clone(),
+            });
+        }
         if let Some(folder) = self.path.parent() {
             fs::create_dir_all(folder).map_err(|error| io_error(folder, error))?;
         }
@@ -696,7 +705,6 @@ impl Preferences {
                 backups.push(copy);
             }
         }
-        let bytes = file::write(&values).into_bytes();
         replace_file(&self.path, &bytes)?;
         self.migration_backups = backups;
         self.values = values;
@@ -1148,7 +1156,7 @@ impl fmt::Display for PreferencesError {
             ),
             Self::TooLarge { path } => write!(
                 f,
-                "{} is larger than preferences can be ({} bytes)",
+                "preferences for {} exceed the size limit ({} bytes)",
                 path.display(),
                 Preferences::MAX_BYTES
             ),

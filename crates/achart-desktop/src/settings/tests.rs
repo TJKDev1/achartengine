@@ -729,6 +729,54 @@ fn hand_edit_to_damaged_version_or_oversized_file_is_refused_and_kept() {
 }
 
 #[test]
+fn an_oversized_first_save_leaves_the_folder_absent() {
+    let folder = empty_folder("prefs-first-save-limit");
+    let path = folder.join("preferences.toml");
+    let mut preferences = Preferences::empty(&path);
+    let limit = usize::try_from(Preferences::MAX_BYTES).unwrap();
+    let error = preferences
+        .set_app_value(&PINS.to_schema(), "picker.pinned", "x".repeat(limit))
+        .unwrap_err();
+    assert!(matches!(error, PreferencesError::TooLarge { .. }));
+    assert_eq!(preferences, Preferences::empty(&path));
+    assert!(!folder.exists());
+}
+
+#[test]
+fn an_oversized_save_leaves_no_backup_and_a_retry_at_the_limit_succeeds() {
+    let folder = empty_folder("prefs-save-limit");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let original = "version = 1\n[app]\nmode = \"dark\"\n";
+    fs::write(&path, original).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let snapshot = preferences.clone();
+    let pins = PINS.to_schema();
+
+    let limit = usize::try_from(Preferences::MAX_BYTES).unwrap();
+    let overhead = file::write(&preferences.values).len() + "\"picker.pinned\" = \"\"\n".len();
+    let value = "x".repeat(limit - overhead);
+    let error = preferences
+        .set_app_value(&pins, "picker.pinned", format!("{value}x"))
+        .unwrap_err();
+    assert!(matches!(error, PreferencesError::TooLarge { path: p } if p == path));
+    assert_unchanged(&preferences, &snapshot, original, "oversized save");
+    assert_eq!(file_names(&folder), ["preferences.toml"]);
+
+    preferences
+        .set_app_value(&pins, "picker.pinned", value.as_str())
+        .unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().len(), Preferences::MAX_BYTES);
+    let reopened = Preferences::open(&path).unwrap();
+    assert_eq!(reopened.app(&pins).str("picker.pinned"), Ok(value.as_str()));
+    assert_eq!(
+        fs::read_to_string(folder.join("preferences.v1.toml")).unwrap(),
+        original
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn empty_handle_refuses_to_overwrite_unreadable_newer_file() {
     let folder = empty_folder("prefs-empty-newer");
     let path = folder.join("preferences.toml");

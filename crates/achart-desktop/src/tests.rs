@@ -95,7 +95,7 @@ fn errors_of_keys_and_preferences_explain_themselves() {
         ),
         (
             DesktopError::Preferences(PreferencesError::TooLarge { path: "p".into() }),
-            "preferences error: p is larger than preferences can be (1048576 bytes)",
+            "preferences error: preferences for p exceed the size limit (1048576 bytes)",
             true,
         ),
     ];
