@@ -8,7 +8,8 @@
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, DashToken, FontToken, LengthToken, Theme, WeightToken};
 use achart_draw::{Color, Command, Dash, DashPattern, Length, Paint, Point, Rect, Stroke};
-use achart_text::{GlyphMask, Inter, PlacedGlyph};
+use achart_text::{FontRegistry, GlyphMask, Inter, PlacedGlyph};
+use std::sync::Arc;
 use tiny_skia::Pixmap;
 
 use super::{CpuMeasure, Image, MAX_PIXELS, RenderError, Size, image_size, render};
@@ -604,4 +605,115 @@ fn a_shadow_darkens_under_and_around_a_surface_and_fades_out() {
     );
     // Same commands, same pixels.
     assert!(image == draw(&[shadow], 160, 160), "deterministic");
+}
+
+// Give Inter a format 12 character map with one entry: 'i' draws a zero.
+// A following '0' has to come from the fallback face.
+fn zero_for_i() -> achart_text::PreparedFont {
+    let mut bytes = include_bytes!("../../achart-text/fonts/Inter-Regular.ttf").to_vec();
+    let record = bytes[12..]
+        .chunks_exact(16)
+        .find(|r| r[..4] == *b"cmap")
+        .unwrap();
+    let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+    let zero = Inter::new().unwrap().place(Point::new(0.0, 0.0), "0", 20.0)[0]
+        .key
+        .glyph;
+    let i = u32::from('i');
+    let cmap = [
+        0x0000_0001_u32,
+        0x0003_000a,
+        12,
+        0x000c_0000,
+        28,
+        0,
+        1,
+        i,
+        i,
+        zero,
+    ];
+    for (word, dest) in cmap.into_iter().zip(bytes[offset..].chunks_exact_mut(4)) {
+        dest.copy_from_slice(&word.to_be_bytes());
+    }
+    achart_text::PreparedFont::from_bytes(bytes, 0).unwrap()
+}
+
+pub(crate) fn digit_fonts() -> (Theme, Arc<FontRegistry>) {
+    use achart_draw::theme::{GenericFamily, Kind, Layer, Value};
+
+    let mut fonts = FontRegistry::new().unwrap();
+    fonts.register(
+        "Digits",
+        400,
+        GenericFamily::Serif,
+        Inter::new().unwrap().prepared().clone(),
+    );
+    fonts.register("Digits", 800, GenericFamily::Serif, zero_for_i());
+    let fonts = Arc::new(fonts);
+    let mut layer = Layer::new("chart");
+    layer.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Digits, ui").unwrap(),
+    );
+    layer.set(
+        WeightToken::Strong,
+        Value::parse_for(Kind::Weight, "800").unwrap(),
+    );
+    (Theme::default().with(layer), fonts)
+}
+
+#[test]
+fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
+    use super::render_with_fonts;
+    let (theme, fonts) = digit_fonts();
+    let size = Size {
+        width: 60,
+        height: 30,
+        scale: 1.5,
+    };
+    let run = Run {
+        content: "i0",
+        size: 20.0,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Strong.into(),
+    };
+    let measure = CpuMeasure::with_fonts(size.scale, &theme, Arc::clone(&fonts)).unwrap();
+    let bundled = CpuMeasure::new(size.scale).unwrap();
+    let digits = Run {
+        content: "00",
+        ..run.clone()
+    };
+    let expected = bundled.measure(&digits);
+    assert_ne!(expected, bundled.measure(&run));
+    assert_eq!(measure.measure(&run), expected);
+    let label = |run: &Run<'_>| Command::Text {
+        origin: Point::new(4.0, 20.0),
+        content: run.content.into(),
+        size: Length::Pixels(run.size),
+        color: BLACK.into(),
+        font: run.font.clone(),
+        weight: run.weight,
+    };
+    let zeros = render(&[label(&digits)], &theme, size).unwrap();
+    assert_ne!(zeros, render(&[label(&run)], &theme, size).unwrap());
+    assert_eq!(
+        render_with_fonts(&[label(&run)], &theme, size, &fonts).unwrap(),
+        zeros
+    );
+    for regular in [
+        Run {
+            weight: WeightToken::Text.into(),
+            ..run.clone()
+        },
+        Run {
+            font: Theme::default().font(FontToken::Ui),
+            ..run
+        },
+    ] {
+        assert_eq!(measure.measure(&regular), bundled.measure(&regular));
+        assert_eq!(
+            render_with_fonts(&[label(&regular)], &theme, size, &fonts).unwrap(),
+            render(&[label(&regular)], &theme, size).unwrap()
+        );
+    }
 }

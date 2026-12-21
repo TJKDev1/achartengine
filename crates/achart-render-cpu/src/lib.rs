@@ -15,12 +15,13 @@
 mod canvas;
 
 use core::fmt;
+use std::sync::Arc;
 
 use achart_draw::text::{Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 use achart_draw::{Color, Command};
 use achart_frontend_canvas::Surface;
-use achart_text::Inter;
+use achart_text::{FontRegistry, FontSelection};
 use tiny_skia::Pixmap;
 
 use canvas::SkiaCanvas;
@@ -64,6 +65,25 @@ pub const MAX_PIXELS: u64 = 1 << 26;
 /// [`RenderError::Size`] if the image would be empty or have more than [`MAX_PIXELS`], and
 /// [`RenderError::FontUnreadable`] if the built-in font doesn't load.
 pub fn render(commands: &[Command], theme: &Theme, size: Size) -> Result<Image, RenderError> {
+    let fonts = FontRegistry::new().ok_or(RenderError::FontUnreadable)?;
+    render_with_fonts(commands, theme, size, &fonts)
+}
+
+/// Draws with the fonts the app registered, including bundled Inter as a fallback.
+///
+/// Use the same theme, scale and registry as [`CpuMeasure::with_fonts`].
+/// Only fonts already in the registry take part in selection.
+///
+/// # Errors
+///
+/// [`RenderError::Scale`] if the scale isn't a finite number above 0, or
+/// [`RenderError::Size`] if the image would be empty or have more than [`MAX_PIXELS`].
+pub fn render_with_fonts(
+    commands: &[Command],
+    theme: &Theme,
+    size: Size,
+    fonts: &FontRegistry,
+) -> Result<Image, RenderError> {
     if !(size.scale > 0.0 && size.scale.is_finite()) {
         return Err(RenderError::Scale);
     }
@@ -73,8 +93,7 @@ pub fn render(commands: &[Command], theme: &Theme, size: Size) -> Result<Image, 
     };
     let (width, height) = image_size(size).ok_or(refused.clone())?;
     let pixmap = Pixmap::new(width, height).ok_or(refused)?;
-    let font = Inter::new().ok_or(RenderError::FontUnreadable)?;
-    let mut canvas = SkiaCanvas::new(pixmap, &font);
+    let mut canvas = SkiaCanvas::new(pixmap, theme, fonts);
     // The surface covers the whole image, so the background reaches its last row and column
     // when the scale doesn't divide them evenly.
     let surface = Surface {
@@ -151,7 +170,8 @@ impl Image {
 /// scale, and gives metrics in the draw list's pixels.
 #[derive(Clone, Debug)]
 pub struct CpuMeasure {
-    font: Inter,
+    fonts: Arc<FontRegistry>,
+    theme: Arc<Theme>,
     scale: f64,
 }
 
@@ -163,18 +183,42 @@ impl CpuMeasure {
     /// [`RenderError::Scale`] if `scale` isn't a finite number above 0, and
     /// [`RenderError::FontUnreadable`] if the built-in font doesn't load.
     pub fn new(scale: f64) -> Result<Self, RenderError> {
+        let fonts = FontRegistry::new().ok_or(RenderError::FontUnreadable)?;
+        Self::with_fonts(scale, &Theme::default(), Arc::new(fonts))
+    }
+
+    /// Measures with the registered fonts and a snapshot of the theme.
+    ///
+    /// Recreate the measurer when the theme changes. Runs with resolved families
+    /// keep those families even when the theme names others.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::Scale`] if `scale` isn't a finite number above 0.
+    pub fn with_fonts(
+        scale: f64,
+        theme: &Theme,
+        fonts: Arc<FontRegistry>,
+    ) -> Result<Self, RenderError> {
         if !(scale > 0.0 && scale.is_finite()) {
             return Err(RenderError::Scale);
         }
-        let font = Inter::new().ok_or(RenderError::FontUnreadable)?;
-        Ok(Self { font, scale })
+        Ok(Self {
+            fonts,
+            theme: Arc::new(theme.clone()),
+            scale,
+        })
     }
 }
 
 impl Measure for CpuMeasure {
     fn measure(&self, run: &Run<'_>) -> Metrics {
-        self.font.measure(run, self.scale)
+        selection(&self.theme, &self.fonts, run).measure(run, self.scale)
     }
+}
+
+fn selection(theme: &Theme, fonts: &FontRegistry, run: &Run<'_>) -> FontSelection {
+    fonts.select(theme.families(&run.font), theme.weight(run.weight))
 }
 
 /// Why a draw list couldn't be rendered or encoded.
