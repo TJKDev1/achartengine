@@ -310,8 +310,18 @@ edit like any other.
 (Amended by #329.) The desktop host takes the copy of your defaults on every path that adds a
 node: opening a catalog's entry, adding to a chart, `Host::add_resolved` and `Host::add_node`,
 which take a `YourDefaults` from the app. The copy's layers and the add are one undo step, and
-a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node of
-the plugin or a layer of the copy, even only a variant's, takes no other.
+a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node or series
+of the plugin or a layer of the copy, even only a variant's, takes no other.
+
+For series (#807), `Host::add_resolved_series` and `Windows::add_to_chart` read the series
+kind's defaults from the preferences passed to `Host::set_preferences`. Apps that supply the
+values themselves call `host.add_resolved_series_with_defaults(series, saved.as_your_defaults())`
+or `windows.add_to_chart_with_series_defaults(&mut host, &add, saved.as_your_defaults())`.
+Here `saved` is the result of `Preferences::your_defaults` for the series kind.
+`AddToChart::your_defaults` supplies the indicator's settings separately. All output lines
+share one copy and each line's output column wins over the stack. The copies and the add
+form one undo step. An empty copy needs no layer: the node or series records first use.
+
 `Host::outdated_defaults_copies` lists the loaded plugins whose copy reads differently from the
 preferences file at the plugin's settings version: a value, or a variant, that one holds and the
 other doesn't. It leaves out a plugin with no node and no copy, and one whose section in the file

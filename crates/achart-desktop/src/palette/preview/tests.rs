@@ -589,14 +589,52 @@ fn an_add_takes_your_defaults() {
         inputs: Settings::new(),
         place: PanePlace::Price,
     });
-    let Some(Ok(PaletteAdded::Added(added))) = app.apply(&add) else {
+    let kind = "indicator.line";
+    app.host.add_native_series(kind, || Box::new(Line)).unwrap();
+    let schema = app.host.schema_of(kind).unwrap().clone();
+    app.host
+        .preferences_mut()
+        .unwrap()
+        .set_plugin(
+            kind,
+            &schema,
+            schema
+                .defaults()
+                .with("color", "#112233")
+                .with("column", "half"),
+        )
+        .unwrap();
+    let before = app.state();
+    let Some(Ok(PaletteAdded::Added(added))) = app.layer.apply_add(
+        &mut app.windows,
+        &mut app.host,
+        &add,
+        &PaletteAdd { series: kind },
+    ) else {
         panic!("an add");
     };
+    let [id] = added.series.as_slice() else {
+        panic!("one SMA line")
+    };
+    let line = Settings::decode(&app.host.graph().series(*id).unwrap().settings).unwrap();
+    assert_eq!(line.str("color"), Ok("#112233"));
+    assert_eq!(line.str("column"), Ok("sma"));
     assert_eq!(
         app.smas(),
         [(added.node, 30)],
         "the period from your defaults"
     );
+    let after = app.state();
+    assert!(matches!(app.undo(), Walked::Step { .. }));
+    assert_eq!(
+        app.state(),
+        State {
+            can_redo: true,
+            ..before
+        }
+    );
+    assert!(matches!(app.host.redo().unwrap(), Walked::Step { .. }));
+    assert_eq!(app.state(), after);
 }
 
 #[test]

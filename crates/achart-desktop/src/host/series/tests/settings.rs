@@ -52,6 +52,102 @@ fn line_host(name: &str) -> (Host, ChartId, OutputPort) {
     (host, chart, source.output(0))
 }
 
+#[test]
+fn the_first_series_copies_variants_and_a_refused_add_keeps_redo() {
+    let (mut host, chart, port) = line_host("series-first-copy");
+    let series = placed_series(LINE, port, chart, Some(Owner::Chart(chart)));
+    let variant = Variant::Both {
+        symbol: "BTCUSDT".into(),
+        timeframe: "1h".into(),
+    };
+    let key = target(LINE, TargetScope::Defaults, variant.clone()).key();
+    let defaults = YourDefaults {
+        version: host.schema_of(LINE).unwrap().version,
+        values: &Settings::new(),
+        variants: &[(variant, Settings::new().with("color", "#112233"))],
+    };
+    let id = host
+        .add_resolved_series_with_defaults(series.clone(), defaults)
+        .unwrap();
+    assert_eq!(series_settings(&host, id).str("color"), Ok("#112233"));
+    assert_eq!(host.graph().layer(&key).unwrap().version, defaults.version);
+    assert!(matches!(host.undo().unwrap(), Walked::Step { .. }));
+    assert!(host.graph().series(id).is_none());
+    assert!(host.graph().layer(&key).is_none());
+
+    let invalid = Series {
+        owner: Some(Owner::Window(WindowId(99))),
+        ..series.clone()
+    };
+    assert!(matches!(
+        host.add_resolved_series_with_defaults(invalid, defaults),
+        Err(StackError::Series(_))
+    ));
+    assert!(host.graph().layer(&key).is_none());
+    assert!(matches!(host.redo().unwrap(), Walked::Step { .. }));
+    assert!(host.graph().layer(&key).is_some());
+    assert_eq!(series_settings(&host, id).str("color"), Ok("#112233"));
+
+    host.graph_mut().remove_series(id);
+    let changed = YourDefaults {
+        values: &Settings::new().with("color", "#445566"),
+        variants: &[],
+        ..defaults
+    };
+    let next = host
+        .add_resolved_series_with_defaults(series, changed)
+        .unwrap();
+    assert_eq!(series_settings(&host, next).str("color"), Ok("#112233"));
+    host.set_chart_timeframe(chart, "5m".into()).unwrap();
+    assert_eq!(
+        series_settings(&host, next).str("color"),
+        Ok("{color.line}")
+    );
+}
+
+#[test]
+fn a_chart_rule_wins_over_the_series_defaults_from_preferences() {
+    let (mut host, chart, port) = line_host("series-saved-defaults");
+    let schema = host.schema_of(LINE).unwrap();
+    let mut preferences = Preferences::empty(empty_folder("series-prefs").join("preferences.toml"));
+    preferences
+        .set_plugin(LINE, schema, schema.defaults().with("color", "#112233"))
+        .unwrap();
+    let _previous = host.set_preferences(preferences);
+    let rule = target(
+        LINE,
+        TargetScope::Chart(chart),
+        Variant::Symbol("BTCUSDT".into()),
+    );
+    host.set_layer_value(&rule, "color", Some("#445566".into()))
+        .unwrap();
+    let id = host
+        .add_resolved_series(placed_series(LINE, port, chart, Some(Owner::Chart(chart))))
+        .unwrap();
+    assert_eq!(series_settings(&host, id).str("color"), Ok("#445566"));
+    host.set_chart_symbol(chart, "ETHUSDT".into()).unwrap();
+    assert_eq!(series_settings(&host, id).str("color"), Ok("#112233"));
+}
+
+#[test]
+fn an_existing_series_keeps_an_empty_copy() {
+    let (mut host, chart, port) = line_host("series-empty-copy");
+    let series = placed_series(LINE, port, chart, Some(Owner::Chart(chart)));
+    let first = host.add_resolved_series(series.clone()).unwrap();
+    let saved = YourDefaults {
+        values: &Settings::new().with("color", "#445566"),
+        ..YourDefaults::none()
+    };
+    let second = host
+        .add_resolved_series_with_defaults(series, saved)
+        .unwrap();
+    assert_eq!(
+        series_settings(&host, first),
+        series_settings(&host, second)
+    );
+    assert_eq!(host.graph().layers().count(), 0);
+}
+
 /// An unencoded series of `kind` bound to `port`, owned by `owner` and placed on `chart`.
 fn placed_series(kind: &str, port: OutputPort, chart: ChartId, owner: Option<Owner>) -> Series {
     Series {

@@ -26,7 +26,7 @@ use achart_palette::{
 };
 
 use super::PaletteLayer;
-use super::preview::{to_chart, your_defaults};
+use super::preview::to_chart;
 use crate::{
     AddToChartError, Host, LayerTarget, PaletteAdd, PaletteAddError, StackError, Subject,
     TargetScope, Variant, Windows,
@@ -351,7 +351,7 @@ fn run_step(
             inputs,
             place,
         } => {
-            let defaults = your_defaults(host, plugin);
+            let defaults = host.saved_defaults(plugin);
             let add = to_chart(&plan.add, chart, (plugin, inputs, *place), &defaults);
             windows
                 .add_to_chart(host, &add)

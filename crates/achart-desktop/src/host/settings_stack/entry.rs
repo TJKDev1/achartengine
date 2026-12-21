@@ -334,7 +334,7 @@ impl Host {
     }
 
     /// Whether the workspace took its copy of your defaults for `plugin` when it added its
-    /// first node of the plugin: it holds a layer of the copy, or a node of the plugin.
+    /// first node or series. Even an empty copy counts while either is present.
     pub(super) fn took_copy_on_add(&self, plugin: &str) -> bool {
         let prefix = defaults_prefix(plugin);
         self.graph.layers().any(|(key, _)| key.starts_with(&prefix))
@@ -342,10 +342,14 @@ impl Host {
                 .graph
                 .descriptions()
                 .any(|(_, description)| description.kind == plugin)
+            || self
+                .graph
+                .series_in_order()
+                .any(|(_, series)| series.kind == plugin)
     }
 
     /// The layers of the copy of `your_defaults` the workspace takes for `plugin`, with their
-    /// keys, if it has neither a copy nor a node of the plugin (ADR 0062). They keep the
+    /// keys, if it has no copy, node or series of the plugin (ADR 0062). They keep the
     /// settings version the preferences file wrote them for, so the resolver migrates them.
     pub(in crate::host) fn defaults_copy(
         &self,

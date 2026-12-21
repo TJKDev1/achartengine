@@ -6,7 +6,7 @@ use achart_core::{AbandonError, ChartId, Graph, OutputPort, Placement, Walked};
 use achart_view::{Chart, PaneLayout};
 
 use super::{Relaid, WindowKey, Windows, record};
-use crate::{AddToChart, AddToChartError, AddedToChart, Host, PaneChoice};
+use crate::{AddToChart, AddToChartError, AddedToChart, Host, PaneChoice, YourDefaults};
 
 impl Windows {
     /// Adds a compute plugin's node and a series for each of its columns to a chart, as one undo
@@ -20,6 +20,8 @@ impl Windows {
     /// - The node's settings are what its stack resolves to with the input values as its own
     ///   layer on top (ADR 0062). If it is the workspace's first node of the plugin, the
     ///   workspace first takes its copy of `add.your_defaults`, in the same group.
+    /// - The first series of its kind takes its defaults from the host's preferences.
+    ///   Each output column overrides the copy's `column` setting.
     /// - Each of the node's inputs is wired to the first output whose schema satisfies the
     ///   input's, in the order the graph lists the chart's series and then each series' inputs.
     ///   A moving average that reads `close` takes the source the candles read.
@@ -48,10 +50,27 @@ impl Windows {
         host: &mut Host,
         add: &AddToChart<'_>,
     ) -> Result<AddedToChart, AddToChartError> {
+        let saved = host.saved_defaults(add.series);
+        self.add_to_chart_with_series_defaults(host, add, saved.as_your_defaults())
+    }
+
+    /// Adds as [`add_to_chart`](Self::add_to_chart) does, with `series_defaults` for the
+    /// output series and [`AddToChart::your_defaults`] for the compute plugin. Each kind
+    /// keeps its workspace copy once taken, even if the copy was empty.
+    ///
+    /// # Errors
+    ///
+    /// As [`add_to_chart`](Self::add_to_chart).
+    pub fn add_to_chart_with_series_defaults(
+        &mut self,
+        host: &mut Host,
+        add: &AddToChart<'_>,
+        series_defaults: YourDefaults<'_>,
+    ) -> Result<AddedToChart, AddToChartError> {
         let key = self
             .window_of(host.graph(), add.chart)
             .ok_or(AddToChartError::NoSuchChart(add.chart))?;
-        let started = host.start_chart_add(add)?;
+        let started = host.start_chart_add(add, series_defaults)?;
         let window = self
             .open
             .get(&key)

@@ -331,11 +331,69 @@ fn one_undo_takes_back_the_add_and_a_redo_puts_back_the_same_ids() {
 }
 
 #[test]
-fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
-    let mut app = App::new("chart-add-nothing-to-draw");
+fn the_output_lines_share_defaults_and_keep_their_own_columns() {
+    let mut app = App::new("chart-add-output-defaults");
+    let plugin = app
+        .host
+        .load_plugin(&wasm("achart-test-plugin-bar-replay"), &[])
+        .unwrap();
+    let kind = "output.line";
+    app.host.add_native_series(kind, || Box::new(Line)).unwrap();
+    let add = AddToChart {
+        plugin: &plugin,
+        inputs: &Settings::new(),
+        chart: app.chart,
+        pane: PaneChoice::Price,
+        series: kind,
+        your_defaults: YourDefaults::none(),
+    };
+    let defaults = YourDefaults {
+        version: app.host.schema_of(kind).unwrap().version,
+        values: &Settings::new()
+            .with("color", "#112233")
+            .with("column", "other"),
+        variants: &[],
+    };
+    let added = app
+        .windows
+        .add_to_chart_with_series_defaults(&mut app.host, &add, defaults)
+        .unwrap();
+    assert_eq!(added.series.len(), 2);
+    assert_eq!(app.host.graph().layers().count(), 1);
+    for (id, column) in added.series.iter().zip(["close", "half"]) {
+        let series = app.host.graph().series(*id).unwrap();
+        let settings = Settings::decode(&series.settings).unwrap();
+        assert_eq!(settings.str("column"), Ok(column));
+        assert_eq!(settings.str("color"), Ok("#112233"));
+    }
+    assert!(matches!(app.walk(true), Walked::Step { .. }));
+    assert_eq!(app.host.graph().layers().count(), 0);
+    assert!(matches!(app.walk(false), Walked::Step { .. }));
+    assert_eq!(app.host.graph().layers().count(), 1);
+    assert!(
+        added
+            .series
+            .iter()
+            .all(|id| app.host.graph().series(*id).is_some())
+    );
+}
+
+/// A compute plugin without drawable columns and a line kind the chart hasn't used yet.
+fn counter_and_line(host: &mut Host) -> (String, &'static str) {
     let wasm = wasm("achart-test-plugin-counter");
     let permissions = achart_host::read_manifest(&wasm).unwrap().permissions;
-    let counter = app.host.load_plugin(&wasm, &permissions).unwrap();
+    let counter = host.load_plugin(&wasm, &permissions).unwrap();
+    let kind = "counter.line";
+    host.add_native_series(kind, || Box::new(Line)).unwrap();
+    (counter, kind)
+}
+
+#[test]
+fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
+    let mut app = App::new("chart-add-nothing-to-draw");
+    let (counter, kind) = counter_and_line(&mut app.host);
+    let prior = app.add_sma(&period(7), PaneChoice::Price).unwrap();
+    assert!(matches!(app.walk(true), Walked::Step { .. }));
     let revision = app.host.graph().revision();
     let layout = app.layout();
     let none = Settings::new();
@@ -344,10 +402,18 @@ fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
         inputs: &none,
         chart: app.chart,
         pane: PaneChoice::New,
-        series: LINE,
+        series: kind,
         your_defaults: YourDefaults::none(),
     };
-    let error = app.windows.add_to_chart(&mut app.host, &add).unwrap_err();
+    let defaults = YourDefaults {
+        values: &Settings::new().with("color", "#112233"),
+        ..YourDefaults::none()
+    };
+    let error = app
+        .windows
+        .add_to_chart_with_series_defaults(&mut app.host, &add, defaults)
+        .unwrap_err();
+    assert_eq!(app.host.graph().layers().count(), 0, "no copy");
     assert!(
         matches!(error, AddToChartError::NothingToDraw),
         "its one column is an i64, got {error:?}"
@@ -361,6 +427,9 @@ fn an_add_whose_node_has_nothing_to_draw_is_taken_back() {
         "the abandon took the node back"
     );
     assert!(app.added_series().is_empty(), "no series");
+    assert!(matches!(app.walk(false), Walked::Step { .. }));
+    assert_eq!(app.smas(), [prior.node], "the previous redo survived");
+    assert!(matches!(app.walk(true), Walked::Step { .. }));
     let undone = app.walk(true);
     assert!(
         matches!(undone, Walked::Step { label: None, .. }),
