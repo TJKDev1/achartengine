@@ -185,6 +185,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_text::PlacedGlyph
 pub struct achart_text::PreparedFont
 impl achart_text::PreparedFont
 pub fn achart_text::PreparedFont::draw(&self, achart_text::GlyphKey) -> core::option::Option<achart_text::GlyphMask>
+pub fn achart_text::PreparedFont::from_bytes(alloc::vec::Vec<u8>, u32) -> core::option::Option<Self>
 pub fn achart_text::PreparedFont::id(&self) -> achart_text::FontId
 pub fn achart_text::PreparedFont::measure(&self, &achart_draw::text::Run<'_>, f64) -> achart_draw::text::Metrics
 pub fn achart_text::PreparedFont::new(read_fonts::model::font::Font) -> Self

@@ -10,7 +10,7 @@ use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, WeightToken};
 use achart_draw::{Color, Font, Weight};
 use achart_frontend_canvas::{Canvas2d, CanvasFont, LineCap, TextSize};
-use achart_text::{GlyphKey, GlyphMask, Inter};
+use achart_text::{FontId, GlyphKey, GlyphMask, Inter, PreparedFont};
 use tiny_skia::{
     ColorU8, FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, Stroke, StrokeDash,
     Transform,
@@ -21,7 +21,7 @@ pub(crate) struct SkiaCanvas<'a> {
     pixmap: Pixmap,
     font: &'a Inter,
     /// Every glyph drawn so far, `None` for one with no ink.
-    masks: BTreeMap<GlyphKey, Option<GlyphMask>>,
+    masks: BTreeMap<(FontId, GlyphKey), Option<GlyphMask>>,
     path: PathBuilder,
     state: State,
     /// The states [`save`](Canvas2d::save) pushed, innermost last.
@@ -273,8 +273,9 @@ impl Canvas2d for SkiaCanvas<'_> {
         let origin = achart_draw::Point::new(origin.x, origin.y);
         let size = self.state.font_size * self.scale();
         let color = self.state.fill;
-        for glyph in self.font.place(origin, text, size) {
-            let Some(mask) = self.mask(glyph.key) else {
+        let font = self.font.prepared();
+        for glyph in font.place(origin, text, size) {
+            let Some(mask) = self.mask(font, glyph.key) else {
                 continue;
             };
             let at = (whole(glyph.x) + mask.left, whole(glyph.y) + mask.top);
@@ -317,10 +318,9 @@ impl SkiaCanvas<'_> {
     }
 
     /// The glyph mask `key` names, drawn once and kept.
-    fn mask(&mut self, key: GlyphKey) -> Option<GlyphMask> {
-        let font = self.font;
+    fn mask(&mut self, font: &PreparedFont, key: GlyphKey) -> Option<GlyphMask> {
         self.masks
-            .entry(key)
+            .entry((font.id(), key))
             .or_insert_with(|| font.draw(key))
             .clone()
     }
