@@ -68,6 +68,11 @@ impl SeriesKind {
 }
 
 impl Host {
+    /// Loaded series manifests in plugin id order. Native series have no manifest.
+    pub(crate) fn series_manifests(&self) -> impl Iterator<Item = &Manifest> {
+        self.series_kinds.values().filter_map(SeriesKind::manifest)
+    }
+
     /// Compiles the series plugin in `wasm`, or takes it from the module cache, keeps its
     /// settings schema if it declares one, and returns its id, the kind of series it draws.
     ///
