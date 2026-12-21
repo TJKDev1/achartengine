@@ -1376,7 +1376,9 @@ impl Windows {
     /// if it holds the point, else to the topmost item under it, and what it left gets
     /// [`PointerAction::Left`]. A press moves the window's keyboard to the panel or the chart it
     /// lands on, which closes a popover elsewhere. A press on a failed panel's notice restarts
-    /// or closes the panel. A key goes to the shell or panel with the keyboard, if one has it,
+    /// or closes the panel. With the keyboard on that notice, Tab and Shift+Tab move between
+    /// Restart and Close, and Enter or Space presses the focused button.
+    /// A key goes to the shell or panel with the keyboard, if one has it,
     /// and to the focused chart otherwise; the app runs the [`Keymap`](crate::Keymap) for a key
     /// nothing used, so a text field gets the letters a command is bound to.
     ///

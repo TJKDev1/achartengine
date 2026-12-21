@@ -6,7 +6,7 @@ use achart_chart::ChartView;
 use achart_chart::testing::{key, pointer, touch, wheel};
 use achart_core::{NodeId, Owner, Timestamp, Walked, WindowId};
 use achart_draw::input::{
-    Button, Input, Key, KeyState, NamedKey, PointerAction, TextEvent, TouchPhase,
+    Button, Input, Key, KeyState, Modifiers, NamedKey, PointerAction, TextEvent, TouchPhase,
 };
 use achart_draw::text::{Measure, Metrics, Run};
 
@@ -120,7 +120,7 @@ fn forgetting_a_panel_takes_its_focus_pointer_capture_and_notice() {
     };
     state
         .notices
-        .insert(one, notice("a.b", &theme, &Estimate).1);
+        .insert(one, notice("a.b", &theme, &Estimate, None).1);
     state.keep(&[one]);
     assert_eq!(state.cursor, Cursor::Arrow, "the pointer's panel went");
     assert_eq!(state.pointer, None);
@@ -153,7 +153,7 @@ fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
     let theme = Theme::new(Mode::Dark);
     let gap = theme.length(LengthToken::MediumSpace);
     let padding = theme.length(LengthToken::SmallSpace);
-    let (commands, buttons) = notice("a.b", &theme, &Tens);
+    let (commands, buttons) = notice("a.b", &theme, &Tens, None);
     let texts: Vec<(&str, Point)> = commands
         .iter()
         .filter_map(|command| match command {
@@ -205,7 +205,7 @@ fn a_notice_names_the_plugin_over_its_restart_and_close_buttons() {
 #[test]
 fn a_notice_button_is_pressed_inside_it_and_text_is_estimated_without_a_measurer() {
     let theme = Theme::new(Mode::Dark);
-    let (_, buttons) = notice("a.b", &theme, &Tens);
+    let (_, buttons) = notice("a.b", &theme, &Tens, None);
     let inside = |rect: Rect| Point::new(rect.x + 1.0, rect.y + 1.0);
     assert_eq!(
         buttons.hit(inside(buttons.restart)),
@@ -338,6 +338,20 @@ impl App {
             .unwrap();
         let placement = Placement {
             charts: Some(rect(0.0, 0.0, 190.0, 148.0)),
+            panels: vec![placed(node.index(), AREA)],
+        };
+        self.windows.place(&mut self.host, key, placement).unwrap();
+        node
+    }
+
+    fn failing_panel(&mut self, key: WindowKey) -> NodeId {
+        let settings = Settings::new().with("fail", "trap").encode().unwrap();
+        let node = self
+            .windows
+            .open_panel(&mut self.host, key, "test.panel", settings)
+            .unwrap();
+        let placement = Placement {
+            charts: None,
             panels: vec![placed(node.index(), AREA)],
         };
         self.windows.place(&mut self.host, key, placement).unwrap();
@@ -850,16 +864,7 @@ pub(super) fn key_named(named: NamedKey) -> Input {
 fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     let mut app = App::new("panels-failed");
     let key = app.chart_window();
-    let settings = Settings::new().with("fail", "trap").encode().unwrap();
-    let node = app
-        .windows
-        .open_panel(&mut app.host, key, "test.panel", settings)
-        .unwrap();
-    let placement = Placement {
-        charts: None,
-        panels: vec![placed(node.index(), AREA)],
-    };
-    app.windows.place(&mut app.host, key, placement).unwrap();
+    let node = app.failing_panel(key);
     let drawn = app.draw(key);
     assert_eq!(texts(&drawn), ["test.panel", "Restart", "Close"]);
     assert!(app.host.panel_failed(node));
@@ -884,6 +889,131 @@ fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     );
     app.input(key, &press(x, y));
     assert_eq!(app.panels(key), [], "closed");
+    assert!(app.host.graph().description(node).is_none());
+}
+
+fn notice_ring(app: &mut App, key: WindowKey, button: Option<Rect>) {
+    let drawn = app.draw(key);
+    let [Command::Clip { commands, .. }] = drawn.as_slice() else {
+        panic!("one panel");
+    };
+    let rings: Vec<_> = commands
+        .iter()
+        .filter(|command| matches!(command, Command::StrokeRects { .. }))
+        .collect();
+    let Some(button) = button else {
+        assert!(rings.is_empty());
+        return;
+    };
+    let [Command::StrokeRects { stroke, rects }] = rings.as_slice() else {
+        panic!("one focus ring: {rings:?}");
+    };
+    let width = app.theme.length(LengthToken::FocusWidth);
+    assert_eq!(
+        stroke.color,
+        Paint::Color(app.theme.color(ColorToken::Focus))
+    );
+    assert_eq!(stroke.width, achart_draw::Length::Pixels(width));
+    assert_eq!(
+        rects,
+        &[rect(
+            button.x - width,
+            button.y - width,
+            button.width + 2.0 * width,
+            button.height + 2.0 * width
+        )]
+    );
+}
+
+#[test]
+fn the_notice_draws_the_button_that_has_the_keyboard() {
+    let mut app = App::new("notice-focus");
+    let mut layer = achart_draw::theme::Layer::new("ring");
+    layer.set(
+        LengthToken::FocusWidth,
+        achart_draw::theme::Value::parse("3").unwrap(),
+    );
+    app.theme = app.theme.with(layer);
+    let key = app.chart_window();
+    let node = app.failing_panel(key);
+    notice_ring(&mut app, key, None);
+    let buttons = app.windows.window(key).unwrap().panel_state.notices[&node];
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    notice_ring(&mut app, key, Some(buttons.restart));
+    let tab = key_named(NamedKey::Tab);
+    let handled = Routed {
+        used: true,
+        redraw: true,
+    };
+    assert_eq!(app.input(key, &tab), handled);
+    notice_ring(&mut app, key, Some(buttons.close));
+    let x = AREA.x + buttons.close.x - app.theme.length(LengthToken::FocusWidth);
+    let y = AREA.y + buttons.close.y + 5.0;
+    let ring = app.inspect(key, (x, y)).unwrap();
+    assert!(inspected_tokens(&ring).contains(&ColorToken::Focus.into()));
+    assert!(inspected_tokens(&ring).contains(&LengthToken::FocusWidth.into()));
+    app.windows.set_focused(&mut app.host, key, false);
+    notice_ring(&mut app, key, None);
+    assert_eq!(
+        app.input(key, &key_named(NamedKey::Enter)),
+        Routed::default()
+    );
+    app.windows.set_focused(&mut app.host, key, true);
+    notice_ring(&mut app, key, Some(buttons.close));
+    let Input::Key(mut back) = tab else {
+        panic!("Tab")
+    };
+    back.modifiers = Modifiers::SHIFT;
+    assert_eq!(app.input(key, &Input::Key(back)), handled);
+    notice_ring(&mut app, key, Some(buttons.restart));
+    app.input(key, &key_named(NamedKey::Tab));
+    app.windows.focus_panel(&mut app.host, key, None).unwrap();
+    app.windows
+        .focus_panel(&mut app.host, key, Some(node))
+        .unwrap();
+    notice_ring(&mut app, key, Some(buttons.restart));
+}
+
+#[test]
+fn notice_keys_act_on_press_without_waiting_for_a_draw() {
+    let mut app = App::new("notice-keys");
+    let window = app.chart_window();
+    let node = app.failing_panel(window);
+    app.draw(window);
+    app.windows
+        .focus_panel(&mut app.host, window, Some(node))
+        .unwrap();
+    let handled = Routed {
+        used: true,
+        redraw: true,
+    };
+    for named in [NamedKey::Enter, NamedKey::Space] {
+        assert_eq!(app.input(window, &key_named(named)), handled);
+        assert!(!app.host.panel_failed(node));
+        assert_eq!(app.panels(window), [node]);
+        app.draw(window);
+        assert!(app.host.panel_failed(node));
+    }
+    assert_eq!(app.input(window, &key_named(NamedKey::Tab)), handled);
+    for state in [KeyState::Repeated, KeyState::Released] {
+        assert_eq!(
+            app.input(window, &key(Key::Named(NamedKey::Enter), state)),
+            Routed::default()
+        );
+    }
+    for named in [NamedKey::Tab, NamedKey::Enter] {
+        let Input::Key(mut chord) = key_named(named) else {
+            panic!("key")
+        };
+        chord.modifiers.control = true;
+        assert_eq!(app.input(window, &Input::Key(chord)), Routed::default());
+    }
+    assert_eq!(app.input(window, &character("x")), Routed::default());
+    assert_eq!(app.panels(window), [node]);
+    assert_eq!(app.input(window, &key_named(NamedKey::Space)), handled);
+    assert!(app.panels(window).is_empty());
     assert!(app.host.graph().description(node).is_none());
 }
 
@@ -1378,16 +1508,7 @@ fn inspect_finds_a_popover_above_the_panels_only_while_it_shows() {
 fn inspect_names_a_failed_panel_by_its_notice() {
     let mut app = App::new("inspect-failed");
     let key = app.chart_window();
-    let settings = Settings::new().with("fail", "trap").encode().unwrap();
-    let node = app
-        .windows
-        .open_panel(&mut app.host, key, "test.panel", settings)
-        .unwrap();
-    let placement = Placement {
-        charts: None,
-        panels: vec![placed(node.index(), AREA)],
-    };
-    app.windows.place(&mut app.host, key, placement).unwrap();
+    let node = app.failing_panel(key);
     app.draw(key);
     let buttons = app.windows.window(key).unwrap().panel_state.notices[&node];
     let restart = buttons.restart;
