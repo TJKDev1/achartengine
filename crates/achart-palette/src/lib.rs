@@ -10,6 +10,7 @@
 //! - host-owned row building with a fixed tail for search providers, Ask rows and trust rows;
 //! - the privacy text-routing table and Ask context trimming/licence enforcement;
 //! - Ask plan validation, greyed rejection reasons, host-generated step titles and undo titles;
+//! - a bounded local index of catalog entries returned to the host;
 //! - pure palette history file encoding/decoding with malformed-line recovery;
 //! - modal overlay drawing, clamping, focus and keyboard/pointer routing with `achart-ui`.
 //!
@@ -29,6 +30,7 @@ pub mod rank;
 pub mod routing;
 pub mod rows;
 pub mod scope;
+pub mod symbol_index;
 pub mod view;
 pub mod wait;
 
@@ -76,6 +78,7 @@ pub use rows::{
 pub use scope::{
     ParsedQuery, Scope, parse_scope, scope_label, scope_placeholder, strip_scope_prefix,
 };
+pub use symbol_index::{MAX_INDEXED_SYMBOLS, SymbolIndex, SymbolIndexError};
 pub use view::{
     AskSession, CommandLevel, DrawContext, KeyEdit, KeyFeedback, Palette, PaletteEffect,
     PaletteFrame, PaletteLevel, PaletteResponse, PaletteStyle, Placement, PrimaryKey, palette_rect,
