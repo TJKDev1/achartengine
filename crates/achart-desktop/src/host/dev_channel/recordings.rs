@@ -2,7 +2,7 @@
 
 use std::rc::Weak;
 
-use achart_core::{LicenceRule, NodeId};
+use achart_core::{Licence, LicenceRule, NodeId};
 use achart_dev_channel::{ErrorAnswer, ErrorKind, Json};
 use achart_host::{MAX_RECORDING_BYTES, RecordConfig, RecordError, RecordingEncodeError};
 
@@ -83,14 +83,7 @@ impl Host {
         let dev = self.dev.as_mut().ok_or_else(closed)?;
         dev.recordings.current = None;
         let recording = result.map_err(|why| record_error(&why))?;
-        if received.export == LicenceRule::Forbidden
-            || self
-                .graph
-                .read_licence(id)
-                .is_none_or(|licence| licence.export == LicenceRule::Forbidden)
-        {
-            return Err(record_error(&RecordError::ExportForbidden));
-        }
+        check_export(self.graph.read_licence(id), received)?;
         let bytes = recording.encode().map_err(|why| match why {
             RecordingEncodeError::ExportForbidden => record_error(&RecordError::ExportForbidden),
             RecordingEncodeError::TooLarge | RecordingEncodeError::NotANodeRole => {
@@ -168,6 +161,17 @@ impl Host {
     }
 }
 
+/// Refuses export unless the graph and the messages the node received both allow it.
+/// A bus message or service answer can tighten the licence after the last recorded step.
+fn check_export(read: Option<Licence>, received: Licence) -> Result<(), ErrorAnswer> {
+    if received.export == LicenceRule::Forbidden
+        || read.is_none_or(|licence| licence.export == LicenceRule::Forbidden)
+    {
+        return Err(record_error(&RecordError::ExportForbidden));
+    }
+    Ok(())
+}
+
 fn closed() -> ErrorAnswer {
     error(ErrorKind::Failed, "the channel closed")
 }
@@ -189,4 +193,33 @@ fn record_error(why: &RecordError) -> ErrorAnswer {
         | RecordError::OutputPortCountMismatch { .. } => ErrorKind::Failed,
     };
     error(kind, &why.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ErrorKind, Licence, LicenceRule, check_export};
+
+    #[test]
+    fn recording_export_needs_permission_from_both_licences() {
+        let local = Licence {
+            export: LicenceRule::Allowed,
+            redistribute: LicenceRule::Forbidden,
+        };
+        let restricted = Licence {
+            export: LicenceRule::Forbidden,
+            redistribute: LicenceRule::Allowed,
+        };
+        check_export(Some(local), local).unwrap();
+        for (case, read, received) in [
+            ("unknown graph licence", None, local),
+            ("restricted graph input", Some(restricted), local),
+            ("restricted message", Some(local), restricted),
+        ] {
+            assert_eq!(
+                check_export(read, received).unwrap_err().kind,
+                ErrorKind::Licence,
+                "{case}"
+            );
+        }
+    }
 }
