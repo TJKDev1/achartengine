@@ -272,6 +272,22 @@ mod tests {
     }
 
     #[test]
+    fn shell_measurement_uses_the_recorded_fonts_then_restores_the_window() {
+        let mut host = host(&empty_folder("shell-measure-fonts"));
+        let measure = host.measurer.clone().unwrap();
+        let window = theme("mono");
+        let shell = theme("serif");
+        let _window = host.enter_theme(&window);
+        assert!(host.enter_shell_theme().is_none());
+        host.record_shell_theme(&shell);
+        {
+            let _shell = host.enter_shell_theme();
+            assert_eq!(*measure.active.borrow(), Fonts::of(&shell));
+        }
+        assert_eq!(*measure.active.borrow(), Fonts::of(&window));
+    }
+
+    #[test]
     fn unlisted_themes_do_not_share_cached_widths() {
         let mut host = host(&empty_folder("unlisted-fonts"));
         let before = {
