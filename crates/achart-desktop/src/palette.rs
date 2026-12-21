@@ -207,6 +207,7 @@ pub struct PaletteLayerFrame {
 pub struct PaletteLayer {
     palette: Palette,
     key_undo: Option<keys::KeyUndo>,
+    pub(super) key_conflict: Option<achart_host::Chord>,
     /// The window the box is open in, or `None` while it's closed.
     window: Option<WindowKey>,
     /// The window the box last opened in, whose chart an Add picked as it closed goes to.

@@ -31,6 +31,12 @@ pub(super) struct KeyUndo {
     message: String,
 }
 
+struct Change {
+    after: KeyOverrides,
+    label: String,
+    conflict: Option<(Chord, CommandRef)>,
+}
+
 impl PaletteLayer {
     /// Applies a [`PaletteEffect::Rebind`](achart_palette::PaletteEffect::Rebind) before the next
     /// input. Pass the returned keymap to dispatch and rebuild the palette sources with it.
@@ -58,39 +64,61 @@ impl PaletteLayer {
             return Ok(None);
         };
         let before = preferences.keys().clone();
+        let pending_chord = self.key_conflict.take();
         let (edit, confirmed) = match edit {
             KeyEdit::Take => {
                 let Some((pending, owner, id)) = level.pending() else {
                     return Ok(None);
                 };
-                (pending, Some(command_ref(owner, id)))
+                (
+                    pending,
+                    pending_chord.map(|chord| (chord, command_ref(owner, id))),
+                )
             }
             KeyEdit::Bind(_) | KeyEdit::Reset | KeyEdit::Remove | KeyEdit::Undo => (edit, None),
         };
-        let result = if *edit == KeyEdit::Undo {
-            let Some(undo) = self
-                .key_undo
-                .as_ref()
-                .filter(|undo| undo.target == target && undo.after == before)
-            else {
+        let (after, message) = if *edit == KeyEdit::Undo {
+            let Some(undo) = self.key_undo.as_ref().filter(|undo| undo.target == target) else {
                 return Ok(None);
             };
-            Ok((undo.before.clone(), format!("Undone: {}", undo.message)))
-        } else {
-            keys.change(confirmed.as_ref(), &target, edit, &before)
-                .map(|(after, label)| (after, format!("{label} on {title}")))
-        };
-        let (after, message) = match result {
-            Ok(change) => change,
-            Err(feedback) => {
-                self.refuse_or_confirm(feedback);
+            if undo.after != before {
+                self.keys_changed(keys, &target, &before);
                 return Ok(None);
             }
+            (undo.before.clone(), format!("Undone: {}", undo.message))
+        } else {
+            let change = match keys.change(&target, edit, &before) {
+                Ok(change) => change,
+                Err(feedback) => {
+                    self.palette.key_feedback(feedback);
+                    return Ok(None);
+                }
+            };
+            if let Some((chord, other)) = change.conflict {
+                if other.owner == Owner::App && self.palette.locked_command(&other.command) {
+                    self.palette.key_feedback(app_key());
+                    return Ok(None);
+                }
+                if confirmed.is_none_or(|(key, owner)| key != chord || owner != other) {
+                    self.palette
+                        .key_feedback(keys.conflict(edit, &chord, &other));
+                    self.key_conflict = Some(chord);
+                    return Ok(None);
+                }
+            }
+            (change.after, format!("{} on {title}", change.label))
         };
-        if let Err(error) = preferences.set_keys(after.clone()) {
-            self.palette
-                .key_feedback(KeyFeedback::Refused("Could not save keys".into()));
-            return Err(error);
+        match preferences.set_keys_if_unchanged(&before, after.clone()) {
+            Ok(true) => {}
+            Ok(false) => {
+                self.keys_changed(keys, &target, preferences.keys());
+                return Ok(None);
+            }
+            Err(error) => {
+                self.palette
+                    .key_feedback(KeyFeedback::Refused("Could not save keys".into()));
+                return Err(error);
+            }
         }
         let map = keys.map(&after);
         let undo = (*edit != KeyEdit::Undo).then(|| KeyUndo {
@@ -105,17 +133,19 @@ impl PaletteLayer {
         Ok(Some(map))
     }
 
-    fn refuse_or_confirm(&mut self, feedback: KeyFeedback) {
-        if let KeyFeedback::Conflict {
-            other: (CommandOwner::App, id, _),
-            ..
-        } = &feedback
-            && self.palette.locked_command(id)
-        {
-            self.palette.key_feedback(app_key());
-        } else {
-            self.palette.key_feedback(feedback);
-        }
+    fn keys_changed(
+        &mut self,
+        keys: &PaletteKeys<'_>,
+        target: &CommandRef,
+        current: &KeyOverrides,
+    ) {
+        self.key_undo = None;
+        self.palette.key_feedback(keys.saved(
+            &keys.map(current),
+            target,
+            "Keys changed. Try again".into(),
+            false,
+        ));
     }
 }
 
@@ -147,13 +177,26 @@ impl PaletteKeys<'_> {
 
     fn change(
         &self,
-        confirmed: Option<&CommandRef>,
         target: &CommandRef,
         edit: &KeyEdit,
         before: &KeyOverrides,
-    ) -> Result<(KeyOverrides, String), KeyFeedback> {
+    ) -> Result<Change, KeyFeedback> {
         let map = self.map(before);
         let primary = map.primary();
+        let mut conflict = None;
+        let mut check_owner = |chord: &Chord| {
+            let resolved = primary.resolve(chord);
+            if let Some(other) = map
+                .command_for(&press(&resolved))
+                .filter(|other| *other != target)
+            {
+                if conflict.is_some() {
+                    return Err(KeyFeedback::Refused("Several shortcuts are taken".into()));
+                }
+                conflict = Some((resolved, other.clone()));
+            }
+            Ok(())
+        };
         let mut after = before.clone();
         let mut label = String::from("Removed keys");
         for old in map.bindings().iter().filter(|b| b.command == *target) {
@@ -170,7 +213,7 @@ impl PaletteKeys<'_> {
                     return Err(app_key());
                 }
                 let chord = primary.portable(&capture(event)?);
-                self.check_owner((&map, confirmed), target, edit, &chord)?;
+                check_owner(&chord)?;
                 label = chord_label(&chord, self.platform);
                 after.reset(&primary.resolve(&chord));
                 after.set(chord, Some(target.clone()));
@@ -180,7 +223,7 @@ impl PaletteKeys<'_> {
                 let defaults = self.map(&KeyOverrides::new());
                 for binding in defaults.bindings().iter().filter(|b| b.command == *target) {
                     self.check_host(&binding.chord)?;
-                    self.check_owner((&map, confirmed), target, edit, &binding.chord)?;
+                    check_owner(&binding.chord)?;
                     after.reset(&primary.resolve(&binding.chord));
                     after.reset(&primary.portable(&binding.chord));
                     after.reset(&binding.chord);
@@ -188,7 +231,11 @@ impl PaletteKeys<'_> {
             }
             KeyEdit::Remove | KeyEdit::Undo | KeyEdit::Take => {}
         }
-        Ok((after, label))
+        Ok(Change {
+            after,
+            label,
+            conflict,
+        })
     }
 
     fn check_host(&self, chord: &Chord) -> Result<(), KeyFeedback> {
@@ -203,25 +250,12 @@ impl PaletteKeys<'_> {
         Ok(())
     }
 
-    fn check_owner(
-        &self,
-        (map, confirmed): (&Keymap, Option<&CommandRef>),
-        target: &CommandRef,
-        edit: &KeyEdit,
-        chord: &Chord,
-    ) -> Result<(), KeyFeedback> {
-        let event = press(&map.primary().resolve(chord));
-        let Some(other) = map.command_for(&event).filter(|other| *other != target) else {
-            return Ok(());
-        };
+    fn conflict(&self, edit: &KeyEdit, chord: &Chord, other: &CommandRef) -> KeyFeedback {
         let owner = match &other.owner {
             Owner::App => CommandOwner::App,
             Owner::Plugin(id) => CommandOwner::Plugin(id.clone()),
         };
-        if confirmed == Some(other) {
-            return Ok(());
-        }
-        Err(KeyFeedback::Conflict {
+        KeyFeedback::Conflict {
             edit: Box::new(edit.clone()),
             chord: chord_label(chord, self.platform),
             other: (
@@ -229,7 +263,7 @@ impl PaletteKeys<'_> {
                 other.command.clone(),
                 self.title(other).unwrap_or(&other.command).into(),
             ),
-        })
+        }
     }
 }
 

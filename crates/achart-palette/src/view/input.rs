@@ -1166,13 +1166,9 @@ impl Palette {
         if let Some(effects) = self.choose_key_row(index) {
             return effects;
         }
-        let action = if let PaletteLevel::Command(level) = &self.state.level {
-            let run = level.original.action.clone();
+        if matches!(self.state.level, PaletteLevel::Command(_)) {
             self.leave_list_level(ctx);
-            run
-        } else {
-            action
-        };
+        }
         match action {
             PaletteAction::NoOp => Vec::new(),
             PaletteAction::UseScope { scope } => self.use_scope(scope, ctx),

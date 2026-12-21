@@ -24,7 +24,7 @@ pub enum KeyEdit {
 /// The host's answer to a key edit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum KeyFeedback {
-    /// Keep listening after refusing a chord.
+    /// Show a refusal without starting a new capture.
     Refused(String),
     /// Ask before taking another command's chord.
     Conflict {
@@ -137,7 +137,11 @@ impl CommandLevel {
                 quote: None,
                 sensitive: choice == Choice::Run && self.original.sensitive,
                 can_be_default: true,
-                action: PaletteAction::NoOp,
+                action: if choice == Choice::Run {
+                    self.original.action.clone()
+                } else {
+                    PaletteAction::NoOp
+                },
                 value: None,
                 why: None,
             });
@@ -217,6 +221,15 @@ impl Palette {
         };
         self.state.rows = level.rows();
         self.state.groups = tree::build_groups(&self.state.rows.rows);
+        // Run keeps the command's action for Recent, but never opens Keys again.
+        for item in self
+            .state
+            .groups
+            .iter_mut()
+            .flat_map(|group| &mut group.items)
+        {
+            item.parts.chevron = false;
+        }
         self.state.selected_id = self
             .state
             .rows
@@ -232,11 +245,10 @@ impl Palette {
             return;
         };
         level.conflict = None;
-        level.capture = false;
+        level.capture = level.capture && matches!(feedback, KeyFeedback::Refused(_));
         match feedback {
             KeyFeedback::Refused(message) => {
                 level.message = message;
-                level.capture = true;
             }
             KeyFeedback::Conflict {
                 edit,

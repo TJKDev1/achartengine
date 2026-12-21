@@ -240,6 +240,15 @@ fn the_chevron_opens_a_locked_command_without_running_it() {
     assert!(!layer.palette().capturing_keys());
     assert_eq!(layer.palette().rows().len(), 2);
     assert_eq!(layer.palette().rows()[1].title, "Run");
+    let path = empty_folder("keys-locked").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    assert!(!edit_keys(
+        &mut layer,
+        &mut prefs,
+        &app_commands(),
+        achart_palette::KeyEdit::Remove
+    ));
+    assert!(!path.exists());
 }
 
 #[test]
@@ -264,6 +273,9 @@ fn capture_uses_the_unmodified_key_and_preserves_unrelated_overrides() {
         layer.palette().rows()[0].hint,
         "Alt+X on Mark the crosshair"
     );
+    input(&mut layer, &fixture, WINDOW, &named(NamedKey::Enter));
+    input(&mut layer, &fixture, WINDOW, &named(NamedKey::Escape));
+    assert_eq!(layer.palette().rows()[0].hint, "Alt+X");
     assert!(
         prefs
             .keys()
@@ -280,4 +292,216 @@ fn capture_uses_the_unmodified_key_and_preserves_unrelated_overrides() {
         &named(NamedKey::Enter)
     ));
     assert_eq!(Preferences::open(path).unwrap().keys(), &changes);
+}
+
+fn edit_keys(
+    layer: &mut PaletteLayer,
+    prefs: &mut Preferences,
+    app: &Commands,
+    edit: achart_palette::KeyEdit,
+) -> bool {
+    let keys = PaletteKeys {
+        app,
+        plugins: &[],
+        reserved: &ReservedChords::default(),
+        platform: Platform::Other,
+    };
+    layer.apply_rebind(&edit, &keys, prefs).unwrap().is_some()
+}
+
+fn claimed_defaults(second: &str) -> KeyOverrides {
+    let mut changes = KeyOverrides::new();
+    for (chord, command) in [("m", "palette"), ("alt+m", second)] {
+        changes.set(
+            chord_from_text(chord).unwrap(),
+            Some(crate::CommandRef {
+                owner: crate::Owner::App,
+                command: command.into(),
+            }),
+        );
+    }
+    changes
+}
+
+#[test]
+fn a_plugin_conflict_shows_its_own_title_despite_a_locked_app_namesake() {
+    let mut layer = command(&Fixture::new());
+    layer.palette_mut().set_locked_commands(vec!["undo".into()]);
+    let path = empty_folder("keys-plugin-owner").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    let keys = PaletteKeys {
+        app: &app_commands(),
+        plugins: &[PluginCommands {
+            plugin: "test.plugin".into(),
+            commands: Commands {
+                commands: vec![AbiCommand::new("undo", "Undo plugin mark")],
+                keybindings: vec![Keybinding {
+                    command: "undo".into(),
+                    chord: chord_from_text("primary+u").unwrap(),
+                }],
+                menu: Vec::new(),
+            },
+        }],
+        reserved: &ReservedChords::default(),
+        platform: Platform::Other,
+    };
+    let Input::Key(event) = control("u", false) else {
+        panic!()
+    };
+    let edit = achart_palette::KeyEdit::Bind(event);
+    assert!(
+        layer
+            .apply_rebind(&edit, &keys, &mut prefs)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(layer.palette().rows()[0].hint, "Ctrl+U · Undo plugin mark");
+    assert!(!path.exists());
+}
+
+#[test]
+fn host_reservations_protect_both_current_and_removed_defaults() {
+    use achart_palette::KeyEdit;
+
+    let path = empty_folder("keys-host-default").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    let mut app = app_commands();
+    let shells = ReservedChords::default().shells;
+    app.keybindings[0].chord = shells.clone();
+    let mut layer = command(&Fixture::new());
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Remove));
+    assert_eq!(layer.palette().rows()[0].hint, "App key");
+    assert!(!path.exists());
+
+    let mut removed = KeyOverrides::new();
+    removed.set(shells, None);
+    prefs.set_keys(removed.clone()).unwrap();
+    let mut layer = command(&Fixture::new());
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Reset));
+    assert_eq!(layer.palette().rows()[0].hint, "App key");
+    assert_eq!(Preferences::open(path).unwrap().keys(), &removed);
+}
+
+#[test]
+fn reset_refuses_multiple_conflicting_chords_even_for_one_owner() {
+    let mut app = app_commands();
+    app.keybindings.push(Keybinding {
+        command: "mark".into(),
+        chord: chord_from_text("alt+m").unwrap(),
+    });
+    let path = empty_folder("keys-many-conflicts").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    for second in ["palette", "undo"] {
+        let changes = claimed_defaults(second);
+        prefs.set_keys(changes.clone()).unwrap();
+        let mut layer = command(&Fixture::new());
+        assert!(!edit_keys(
+            &mut layer,
+            &mut prefs,
+            &app,
+            achart_palette::KeyEdit::Reset
+        ));
+        assert_eq!(
+            layer.palette().rows()[0].hint,
+            "Several shortcuts are taken"
+        );
+        assert!(!edit_keys(
+            &mut layer,
+            &mut prefs,
+            &app,
+            achart_palette::KeyEdit::Take
+        ));
+        assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
+    }
+}
+
+#[test]
+fn take_rechecks_the_chord_and_locked_owner() {
+    let mut layer = command(&Fixture::new());
+    let path = empty_folder("keys-confirm-again").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    let changes = claimed_defaults("palette");
+    prefs.set_keys(changes.clone()).unwrap();
+    let mut app = app_commands();
+    assert!(!edit_keys(
+        &mut layer,
+        &mut prefs,
+        &app,
+        achart_palette::KeyEdit::Reset
+    ));
+    app.keybindings[0].chord = chord_from_text("alt+m").unwrap();
+    assert!(!edit_keys(
+        &mut layer,
+        &mut prefs,
+        &app,
+        achart_palette::KeyEdit::Take
+    ));
+    assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Open the palette");
+    layer
+        .palette_mut()
+        .set_locked_commands(vec!["palette".into()]);
+    assert!(!edit_keys(
+        &mut layer,
+        &mut prefs,
+        &app,
+        achart_palette::KeyEdit::Take
+    ));
+    assert_eq!(layer.palette().rows()[0].hint, "App key");
+    assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
+}
+
+#[test]
+fn take_needs_new_confirmation_when_only_the_owner_changes() {
+    use achart_palette::KeyEdit;
+
+    let mut layer = command(&Fixture::new());
+    let path = empty_folder("keys-owner-change").join("preferences.toml");
+    let mut prefs = Preferences::open(&path).unwrap();
+    let mut app = app_commands();
+    app.keybindings[0].chord = chord_from_text("alt+m").unwrap();
+    prefs.set_keys(claimed_defaults("palette")).unwrap();
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Reset));
+    assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Open the palette");
+
+    let changes = claimed_defaults("undo");
+    prefs.set_keys(changes.clone()).unwrap();
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Take));
+    assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Undo");
+    assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
+    assert!(edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Take));
+    assert!(
+        prefs
+            .keys()
+            .get(&chord_from_text("alt+m").unwrap())
+            .is_none()
+    );
+}
+
+#[test]
+fn stale_undo_preserves_newer_edits_and_retires_the_undo_row() {
+    use achart_palette::KeyEdit;
+
+    let app = app_commands();
+    for (folder, another_window) in [("keys-stale-undo", true), ("keys-local-undo", false)] {
+        let mut layer = command(&Fixture::new());
+        let path = empty_folder(folder).join("preferences.toml");
+        let mut prefs = Preferences::open(&path).unwrap();
+        assert!(edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Remove));
+        assert!(layer.palette().rows().iter().any(|row| row.title == "Undo"));
+        let mut changes = prefs.keys().clone();
+        changes.set(chord_from_text("alt+b").unwrap(), None);
+        if another_window {
+            Preferences::open(&path)
+                .unwrap()
+                .set_keys(changes.clone())
+                .unwrap();
+        } else {
+            prefs.set_keys(changes.clone()).unwrap();
+        }
+        assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Undo));
+        assert_eq!(layer.palette().rows()[0].hint, "Keys changed. Try again");
+        assert!(!layer.palette().rows().iter().any(|row| row.title == "Undo"));
+        assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
+        assert_eq!(prefs.keys(), &changes);
+    }
 }

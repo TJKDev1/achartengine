@@ -1,6 +1,6 @@
 //! Interactive palette model, `achart-ui` rendering, and keyboard/pointer routing (ADR 0075).
 //!
-//! [`Palette`] owns the search field, active scope, drill-in levels (Search, Form, Ask), selection
+//! [`Palette`] owns the search field, active scope, drill-in levels, selection
 //! state, catalog wait and `achart-ui` widget state. Hosts (`achart-desktop`, `achart-web`) draw
 //! it on their layer above the shell and panels and act on the [`PaletteEffect`]s it returns.
 
@@ -517,19 +517,19 @@ impl Palette {
         &self.state.query
     }
 
-    /// Active navigation level (`Search`, `Form` or `Ask`).
+    /// Active navigation level.
     #[must_use]
     pub const fn level(&self) -> &PaletteLevel {
         &self.state.level
     }
 
-    /// Built rows currently displayed in `Search` level.
+    /// Rows of the current list, including a symbol or command's level.
     #[must_use]
     pub fn rows(&self) -> &[PaletteRow] {
         &self.state.rows.rows
     }
 
-    /// Currently selected row in `Search` level, if any.
+    /// Currently selected row, if any.
     #[must_use]
     pub fn selected_row(&self) -> Option<&PaletteRow> {
         self.state.selected_row()
@@ -694,6 +694,10 @@ impl Palette {
         {
             return vec![PaletteEffect::Rebind(KeyEdit::Undo)];
         }
+        self.abandon_preview()
+    }
+
+    fn abandon_preview(&mut self) -> Vec<PaletteEffect> {
         if let PaletteLevel::Form { state, .. } = &mut self.state.level
             && state.preview_active
         {
@@ -721,7 +725,7 @@ impl Palette {
     /// Called by the host before applying an edit from outside the palette (e.g. a linked symbol
     /// arriving over `symbol.1`), abandoning any active preview (ADR 0075).
     pub fn before_external_edit(&mut self) -> Vec<PaletteEffect> {
-        self.undo_pressed()
+        self.abandon_preview()
     }
 
     /// Lays out and draws the palette box inside `placement` using `achart-ui`.
