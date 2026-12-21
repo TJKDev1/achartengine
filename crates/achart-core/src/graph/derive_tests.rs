@@ -212,7 +212,7 @@ impl Node for Looped {
 }
 
 /// Builds the nodes these tests use from their kinds.
-fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
+pub(super) fn build(description: &NodeDescription) -> Result<Box<dyn Node>, NodeError> {
     Ok(match description.kind.as_str() {
         "volume" => Box::new(Source(volume_bars())),
         "close" => Box::new(Source(close_bars())),

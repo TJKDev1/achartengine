@@ -13,7 +13,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// A series of `settings` reading `inputs`, with no owner and no placements.
-fn reading(settings: u8, inputs: &[NodeId]) -> Series {
+pub(super) fn reading(settings: u8, inputs: &[NodeId]) -> Series {
     Series {
         kind: "chart.line".to_owned(),
         settings: vec![settings],
