@@ -84,10 +84,12 @@ reason = "...")]`.
 - Benchmarks are needed for anything on a hot path. Each scenario is written once in `bench/`
   (`achart-bench`) and runs under criterion for times and under gungraun for the instruction
   counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). CI's
-  `bench` job fails a PR whose counts rose more than 3 %. To compare yourself, run
+  required `bench` job blocks a code PR if instructions, peak heap bytes or plugin linear
+  memory rise more than 3 %. To compare yourself, run
   `BASE=<sha> scripts/bench-compare.sh` in a Linux container with Valgrind and
-  `gungraun-runner`. A PR that has to be slower gets the `accept-slower` label, and a PR that
-  raises a budget does so only with a description that says why.
+  `gungraun-runner`. If a PR has to be slower, name the benchmark in the PR description,
+  say how much it slowed down and why, add `accept-slower` and re-run the failed job.
+  Explain any increase to a budget in the PR description too.
 - CI runs `cargo mutants` on changed code: it mutates the code and fails if no test catches the
   change. If a mutant survives, add the missing assertion, or exclude truly untestable code in
   `.cargo/mutants.toml` (`exclude_re`) with a comment. To fix a mutant CI reported, run it locally with `cargo mutants --in-diff <(git diff)`.
@@ -123,7 +125,7 @@ regression test in the crate's own tests.
   ([ADR 0069](adr/0069-required-ci-on-main.md)). A docs-only change skips the Rust jobs.
   `gh pr merge --auto --squash` merges the PR as soon as CI passes. A job added to CI must be
   added to the `required` job's `needs` too, unless an ADR gives it a trial beside `required`
-  first, as [ADR 0070](adr/0070-performance-budgets.md) does for `bench`.
+  first ([ADR 0070](adr/0070-performance-budgets.md)).
 - **Larger changes** also need reviews before they merge ([ADR 0003](adr/0003-pr-flow.md)). A
   change is larger if it does any of:
   - adds a crate, or a dependency to an existing crate;
