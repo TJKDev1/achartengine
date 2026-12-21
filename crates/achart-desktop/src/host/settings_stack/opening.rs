@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use achart_abi::{Settings, SettingsCodec};
 use achart_core::{
-    ChartId, ChartState, HistoryDropped, NodeId, SavedEdit, SavedGraph, SavedHistory, SavedSeries,
-    SeriesId, SettingsLayer,
+    ChartId, ChartState, HistoryDropped, NodeDescription, NodeId, Owner, SavedEdit, SavedGraph,
+    SavedHistory, Series, SeriesId, SettingsLayer,
 };
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{
@@ -24,6 +24,8 @@ struct Cache<'a> {
 
 struct SavedLayers<'a> {
     legacy: bool,
+    charts: &'a BTreeMap<ChartId, ChartState>,
+    changes: Vec<LayerMigration>,
     layers: &'a BTreeMap<Vec<u8>, SettingsLayer>,
     shadowed: BTreeMap<Subject, (Vec<u8>, SettingsLayer)>,
 }
@@ -73,7 +75,12 @@ impl Host {
     /// Core checks node descriptions. The host knows the schemas of series and layers,
     /// including rules no live node or series uses.
     pub(crate) fn check_layer_history(&self, graph: &mut SavedGraph) -> Option<HistoryDropped> {
-        let reason = history_mismatch(self, &graph.layers, &graph.history)?;
+        let reason = history_mismatch(
+            &graph.layers,
+            &graph.history,
+            |plugin| self.schema_of(plugin).ok(),
+            |plugin| self.series_schema(plugin),
+        )?;
         graph.history = SavedHistory::default();
         Some(reason)
     }
@@ -83,89 +90,42 @@ impl Host {
         graph: &mut SavedGraph,
         legacy: bool,
     ) -> (Vec<LayerMigration>, Vec<NodeId>, Vec<SeriesId>) {
-        let mut changes = Vec::new();
-        for (key, layer) in &mut graph.layers {
-            if let Some(target) = LayerTarget::from_key(key, layer.scope)
-                && let Ok(schema) = self.schema_of(&target.plugin)
-                && let Some(change) = upgrade_layer(schema, target, layer)
-            {
-                changes.push(change);
-            }
-        }
+        let changes = upgrade_layers(&mut graph.layers, |plugin| self.schema_of(plugin).ok());
         let mut saved = SavedLayers {
             shadowed: BTreeMap::new(),
             legacy,
+            charts: &graph.charts,
+            changes,
             layers: &graph.layers,
         };
         let mut rewritten = Vec::new();
         for node in &mut graph.nodes {
-            let subject = Subject::Node(node.id);
             let owner = graph.owners.get(&node.id).copied();
-            let plugin = &node.description.kind;
-            let preset = saved.preset(plugin, node.id);
-            let stack = Self::stack_targets(plugin, owner, Some(subject), preset, |id| {
-                graph.charts.get(&id)
-            });
-            let cache = Cache {
-                subject,
-                plugin,
-                version: node.description.settings_version,
-                settings: &node.description.settings,
-            };
-            if let Some(schema) = self.node_schema(plugin)
-                && let Some(bytes) = refresh_cache(schema, &cache, &stack, &mut saved, &mut changes)
+            if let Some(schema) = self.node_schema(&node.description.kind)
+                && saved.refresh_node(schema, node.id, owner, &mut node.description)
             {
-                node.description.settings = bytes;
-                node.description.settings_version = schema.version;
                 rewritten.push(node.id);
             }
         }
-        let rewritten_series =
-            self.refresh_series(&mut graph.series, &graph.charts, &mut saved, &mut changes);
+        let mut rewritten_series = Vec::new();
+        for entry in &mut graph.series {
+            if let Some(schema) = self.series_schema(&entry.series.kind)
+                && saved.refresh_series(schema, entry.id, &mut entry.series)
+            {
+                rewritten_series.push(entry.id);
+            }
+        }
+        let SavedLayers {
+            changes, shadowed, ..
+        } = saved;
         let mut seeded = BTreeMap::new();
-        for (id, (key, layer)) in saved.shadowed {
+        for (id, (key, layer)) in shadowed {
             graph.layers.insert(key.clone(), layer);
             seeded.insert(id, key);
         }
         super::legacy::remove_before_change(&mut graph.history.undo, seeded.clone());
         super::legacy::remove_before_change(&mut graph.history.redo, seeded);
         (changes, rewritten, rewritten_series)
-    }
-
-    fn refresh_series(
-        &self,
-        series: &mut [SavedSeries],
-        charts: &BTreeMap<ChartId, ChartState>,
-        saved: &mut SavedLayers<'_>,
-        changes: &mut Vec<LayerMigration>,
-    ) -> Vec<SeriesId> {
-        let mut rewritten = Vec::new();
-        for entry in series {
-            let series = &mut entry.series;
-            let plugin = &series.kind;
-            let Some(version) = series.settings_version else {
-                continue;
-            };
-            let Some(schema) = self.series_schema(plugin) else {
-                continue;
-            };
-            let subject = Subject::Series(entry.id);
-            let cache = Cache {
-                subject,
-                plugin,
-                version,
-                settings: &series.settings,
-            };
-            let stack = Self::stack_targets(plugin, series.owner, Some(subject), None, |id| {
-                charts.get(&id)
-            });
-            if let Some(bytes) = refresh_cache(schema, &cache, &stack, saved, changes) {
-                series.settings = bytes;
-                series.settings_version = Some(schema.version);
-                rewritten.push(entry.id);
-            }
-        }
-        rewritten
     }
 
     fn series_schema(&self, plugin: &str) -> Option<&SettingsSchema> {
@@ -178,10 +138,11 @@ impl Host {
 }
 
 // RemoveLayer carries no version, so read it from the layer before migration.
-fn history_mismatch(
-    host: &Host,
+fn history_mismatch<'s>(
     original_layers: &BTreeMap<Vec<u8>, SettingsLayer>,
     history: &SavedHistory,
+    layer_schema: impl Fn(&str) -> Option<&'s SettingsSchema>,
+    series_schema: impl Fn(&str) -> Option<&'s SettingsSchema>,
 ) -> Option<HistoryDropped> {
     history
         .undo
@@ -192,7 +153,7 @@ fn history_mismatch(
             if let SavedEdit::AddSeries { series, .. } | SavedEdit::SetSeries { series, .. } = edit
             {
                 let saved = series.settings_version?;
-                let installed = host.series_schema(&series.kind)?.version;
+                let installed = series_schema(&series.kind)?.version;
                 return (saved != installed).then(|| HistoryDropped::SettingsVersion {
                     kind: series.kind.clone(),
                     saved,
@@ -207,13 +168,27 @@ fn history_mismatch(
                 return None;
             };
             let target = LayerTarget::from_key(key, layer.scope)?;
-            let installed = host.schema_of(&target.plugin).ok()?.version;
+            let installed = layer_schema(&target.plugin)?.version;
             (layer.version != installed).then_some(HistoryDropped::SettingsVersion {
                 kind: target.plugin,
                 saved: layer.version,
                 installed,
             })
         })
+}
+
+fn upgrade_layers<'s>(
+    layers: &mut BTreeMap<Vec<u8>, SettingsLayer>,
+    schema_of: impl Fn(&str) -> Option<&'s SettingsSchema>,
+) -> Vec<LayerMigration> {
+    layers
+        .iter_mut()
+        .filter_map(|(key, layer)| {
+            let target = LayerTarget::from_key(key, layer.scope)?;
+            let schema = schema_of(&target.plugin)?;
+            upgrade_layer(schema, target, layer)
+        })
+        .collect()
 }
 
 fn upgrade_layer(
@@ -239,12 +214,59 @@ fn upgrade_layer(
     Some(change(target, from, schema.version, resolved))
 }
 
+impl SavedLayers<'_> {
+    fn refresh_node(
+        &mut self,
+        schema: &SettingsSchema,
+        id: NodeId,
+        owner: Option<Owner>,
+        description: &mut NodeDescription,
+    ) -> bool {
+        let cache = Cache {
+            subject: Subject::Node(id),
+            plugin: &description.kind,
+            version: description.settings_version,
+            settings: &description.settings,
+        };
+        let preset = self.preset(cache.plugin, id);
+        let Some(bytes) = refresh_cache(schema, &cache, owner, preset, self) else {
+            return false;
+        };
+        description.settings = bytes;
+        description.settings_version = schema.version;
+        true
+    }
+
+    fn refresh_series(
+        &mut self,
+        schema: &SettingsSchema,
+        id: SeriesId,
+        series: &mut Series,
+    ) -> bool {
+        let Some(version) = series.settings_version else {
+            return false;
+        };
+        let cache = Cache {
+            subject: Subject::Series(id),
+            plugin: &series.kind,
+            version,
+            settings: &series.settings,
+        };
+        let Some(bytes) = refresh_cache(schema, &cache, series.owner, None, self) else {
+            return false;
+        };
+        series.settings = bytes;
+        series.settings_version = Some(schema.version);
+        true
+    }
+}
+
 fn refresh_cache(
     schema: &SettingsSchema,
     cache: &Cache<'_>,
-    stack: &[LayerTarget],
+    owner: Option<Owner>,
+    preset: Option<TargetScope>,
     source: &mut SavedLayers<'_>,
-    changes: &mut Vec<LayerMigration>,
 ) -> Option<Vec<u8>> {
     let plugin = cache.plugin;
     let from = cache.version;
@@ -262,7 +284,10 @@ fn refresh_cache(
             false
         }
     };
-    let (mut saved, own_index) = source.stack(cache, stack, implicit.then_some(&own));
+    let stack = Host::stack_targets(plugin, owner, Some(cache.subject), preset, |id| {
+        source.charts.get(&id)
+    });
+    let (mut saved, own_index) = source.stack(cache, &stack, implicit.then_some(&own));
     let mut resolved = resolve_for(schema, &saved, Some(plugin));
     let mut hidden = None;
     if let Some(index) = own_index {
@@ -302,7 +327,9 @@ fn refresh_cache(
         source.shadowed.insert(cache.subject, (own.key(), layer));
     }
     if implicit && from < schema.version {
-        changes.push(change(own, from, schema.version, resolved));
+        source
+            .changes
+            .push(change(own, from, schema.version, resolved));
     }
     Some(bytes)
 }
