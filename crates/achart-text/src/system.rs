@@ -1,0 +1,199 @@
+//! Installed fonts on native hosts (feature `system-fonts`, ADR 0061).
+//!
+//! Call [`Catalog::discover`] at setup and [`Face::load`] when choosing fonts for a theme.
+//! Both read files. Keep the loaded fonts for measurement and drawing.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use fontdb::{Database, FaceInfo, Source};
+use skrifa::Font;
+
+/// A snapshot of installed faces. Only names, attributes and file locations stay in memory.
+#[derive(Debug)]
+pub struct Catalog {
+    faces: Vec<Face>,
+}
+
+/// A handle borrowed from a [`Catalog`]. Two faces can have the same names and weight.
+#[derive(Debug)]
+pub struct Face {
+    path: PathBuf,
+    index: u32,
+    metadata: FaceMetadata,
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct FaceMetadata {
+    families: Vec<String>,
+    weight: u16,
+    post_script: String,
+}
+
+impl Catalog {
+    /// Scans the standard font directories known to fontdb.
+    ///
+    /// Unreadable files and directories are skipped. The result can be empty, including on
+    /// platforms where fontdb knows no directories. Scan again to pick up newly installed fonts.
+    #[must_use]
+    pub fn discover() -> Self {
+        let mut db = Database::new();
+        db.load_system_fonts();
+        Self::from_database(&db)
+    }
+
+    /// Lists faces by family names, weight and PostScript name, then file path and face index.
+    #[must_use]
+    pub fn faces(&self) -> &[Face] {
+        &self.faces
+    }
+
+    fn from_database(db: &Database) -> Self {
+        let mut faces: Vec<_> = db
+            .faces()
+            .filter_map(|face| {
+                let Source::File(path) = &face.source else {
+                    return None;
+                };
+                Some(Face {
+                    path: path.clone(),
+                    index: face.index,
+                    metadata: FaceMetadata::from(face),
+                })
+            })
+            .collect();
+        // Directory iteration order varies even between scans of the same files.
+        faces.sort_unstable_by(|a, b| {
+            (&a.metadata, &a.path, a.index).cmp(&(&b.metadata, &b.path, b.index))
+        });
+        Self { faces }
+    }
+}
+
+impl Face {
+    /// Family names in the font, with US English first when present.
+    #[must_use]
+    pub fn families(&self) -> &[String] {
+        &self.metadata.families
+    }
+
+    /// Numeric weight reported by the font (400 for regular).
+    #[must_use]
+    pub fn weight(&self) -> u16 {
+        self.metadata.weight
+    }
+
+    /// Zero-based index in the collection, or zero for a single font.
+    #[must_use]
+    pub fn index(&self) -> u32 {
+        self.index
+    }
+
+    /// Reads this face into an owned skrifa font.
+    ///
+    /// Returns `None` if the file is unreadable, the face at this index has different names
+    /// or weight, or skrifa can't open it. An update with matching metadata loads the new bytes.
+    #[must_use]
+    pub fn load(&self) -> Option<Font> {
+        let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(fs::read(&self.path).ok()?);
+        // A collection can change between discovery and selection. Check the same bytes
+        // skrifa will own so a reordered collection can't silently select a different family.
+        let mut db = Database::new();
+        db.load_font_source(Source::Binary(Arc::clone(&bytes)));
+        let current = db.faces().find(|face| face.index == self.index)?;
+        if FaceMetadata::from(current) != self.metadata {
+            return None;
+        }
+        Font::new(bytes, self.index)
+    }
+}
+
+impl From<&FaceInfo> for FaceMetadata {
+    fn from(face: &FaceInfo) -> Self {
+        Self {
+            families: face.families.iter().map(|(name, _)| name.clone()).collect(),
+            weight: face.weight.0,
+            post_script: face.post_script_name.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::INTER;
+
+    #[test]
+    fn duplicate_faces_keep_their_own_files_and_indices() {
+        let dir = std::env::temp_dir().join(format!("achart-text-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let single = dir.join("a.ttf");
+        let collection = dir.join("b.ttc");
+        fs::write(&single, INTER).unwrap();
+        fs::write(&collection, inter_collection()).unwrap();
+
+        let mut db = Database::new();
+        db.load_font_file(&collection).unwrap();
+        db.load_font_file(&single).unwrap();
+        let catalog = Catalog::from_database(&db);
+        let [a, first, second] = catalog.faces() else {
+            panic!("expected three faces: {catalog:?}");
+        };
+        assert_eq!(a.families(), ["Inter"]);
+        assert_eq!(a.weight(), 400);
+        assert_eq!(a.index(), 0);
+        assert_eq!(first.index(), 0);
+        assert_eq!(second.index(), 1);
+        assert!(first.load().is_some());
+        // Break only the first directory. Loading index one must still succeed.
+        let mut changed = inter_collection();
+        changed.get_mut(12..16).unwrap().fill(0xff);
+        fs::write(&collection, changed).unwrap();
+        assert!(first.load().is_none());
+        let loaded = second.load().unwrap();
+        fs::remove_file(&collection).unwrap();
+        assert!(second.load().is_none());
+        assert_eq!(loaded.units_per_em(), 2048);
+        assert!(a.load().is_some());
+
+        // Replace the family with a different UTF-16 name in a still readable font.
+        let mut changed = INTER.to_vec();
+        let name = b"\0I\0n\0t\0e\0r";
+        for (start, window) in INTER.windows(name.len()).enumerate() {
+            if window == name {
+                *changed.get_mut(start + 1).unwrap() = b'X';
+            }
+        }
+        fs::write(&single, changed).unwrap();
+        let mut updated = Database::new();
+        updated.load_fonts_dir(&dir);
+        let fresh = Catalog::from_database(&updated);
+        let replacement = fresh.faces().first().unwrap();
+        assert_eq!(replacement.families(), ["Xnter"]);
+        assert!(replacement.load().is_some());
+        assert!(a.load().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn inter_collection() -> Vec<u8> {
+        // Put both face directories after the original tables so their absolute offsets
+        // still point at Inter's tables. The collection header replaces the old directory.
+        let mut bytes = INTER.to_vec();
+        let count = u16::from_be_bytes(INTER.get(4..6).unwrap().try_into().unwrap());
+        let directory = INTER.get(..12 + usize::from(count) * 16).unwrap();
+        bytes
+            .get_mut(..12)
+            .unwrap()
+            .copy_from_slice(b"ttcf\0\x01\0\0\0\0\0\x02");
+        for slot in [12..16, 16..20] {
+            let offset = u32::try_from(bytes.len()).unwrap();
+            bytes
+                .get_mut(slot)
+                .unwrap()
+                .copy_from_slice(&offset.to_be_bytes());
+            bytes.extend_from_slice(directory);
+        }
+        bytes
+    }
+}

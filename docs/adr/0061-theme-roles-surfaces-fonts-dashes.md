@@ -270,10 +270,21 @@ The frontend matches the list against the fonts the app registered with it, as #
 registers each font for one of the generic families, which is how the frontend knows which font is
 a serif. The frontend draws each character in the first family in the list that has it, then in
 the registered fonts in the order the app registered them, and then as the missing glyph. A
-family that nobody registered is skipped and appears in the frontend's list of warnings, which the
+family the frontend can't find is skipped and appears in the frontend's list of warnings, which the
 app can show next to the theme's. Digits are drawn with tabular figures wherever the font has
-them, so prices line up in columns. Whether the frontend also finds fonts installed on the system
-is #87's question.
+them, so prices line up in columns.
+
+For each named family, app fonts and bundled Inter take priority over installed fonts.
+Once the registry is wired into the frontends, desktop will discover installed fonts by default.
+Standalone CPU and GPU renderers will opt in so a headless render can keep the same fonts across
+machines.
+
+The native `system-fonts` feature of `achart-text` provides discovery and explicit loading (#87).
+No frontend uses the catalog yet. It uses fontdb's `fs` feature to scan standard system and user
+directories on Windows, macOS and Linux. A directory scan can miss fonts available through OS
+services or custom Fontconfig paths. Unreadable files are skipped. We leave memory mapping off
+because another process can replace or truncate a font. Discovery keeps metadata, and the host
+loads selected faces before measuring or drawing.
 
 ### Dashes
 
