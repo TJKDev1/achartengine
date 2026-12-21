@@ -193,7 +193,9 @@ impl Theme {
     pub fn families<'a>(&'a self, font: &'a Font) -> &'a [String] {
         match font {
             Font::Resolved(font) => &font.families,
-            Font::Token(token) => self.font_families(*token).map_or(&[], AsRef::as_ref),
+            Font::Token(token) => self
+                .font_families(*token)
+                .map_or(&[], |families| families.as_slice()),
         }
     }
 
@@ -206,7 +208,7 @@ impl Theme {
         })
     }
 
-    fn font_families(&self, token: FontToken) -> Option<&Shared<[String]>> {
+    fn font_families(&self, token: FontToken) -> Option<&Families> {
         if let Some(Resolved::Font(families)) = self.table.get(token.into()) {
             Some(families)
         } else {
@@ -719,11 +721,15 @@ impl fmt::Display for BuiltIn {
     }
 }
 
+// Keep the vector from theme resolution. Sharing a slice instead costs another
+// word per font and pushes the lite Wasm build over its size budget (#383).
+type Families = Shared<Vec<String>>;
+
 /// A font token and its validated families, shared by all text resolved with this theme.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ResolvedFont {
     token: FontToken,
-    families: Shared<[String]>,
+    families: Families,
 }
 
 impl ResolvedFont {
@@ -744,7 +750,8 @@ pub enum Resolved {
     /// A number, such as a knob's.
     Number(f64),
     /// A font's families, in order of preference, ending in a [`GenericFamily`]'s name.
-    Font(Shared<[String]>),
+    /// Sharing the original vector keeps a single pointer in each text command.
+    Font(Families),
     /// A text weight, from 100 to 900 in steps of 100.
     Weight(u16),
     /// A dash pattern.

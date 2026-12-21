@@ -1179,7 +1179,7 @@ pub enum achart_draw::theme::Resolved
 pub achart_draw::theme::Resolved::Color(achart_draw::Color)
 pub achart_draw::theme::Resolved::Dash(achart_draw::DashPattern)
 pub achart_draw::theme::Resolved::Duration(u32)
-pub achart_draw::theme::Resolved::Font(alloc::rcs::arc::Arc<[alloc::string::String]>)
+pub achart_draw::theme::Resolved::Font(alloc::rcs::arc::Arc<alloc::vec::Vec<alloc::string::String>>)
 pub achart_draw::theme::Resolved::Length(f32)
 pub achart_draw::theme::Resolved::Number(f64)
 pub achart_draw::theme::Resolved::Weight(u16)
