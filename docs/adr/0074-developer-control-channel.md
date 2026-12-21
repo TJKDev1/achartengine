@@ -274,7 +274,7 @@ one version, and a client that asks for another gets an error naming the host's,
 | `logs.read` | Log lines by plugin or node, each with the step that wrote it; refused for a sensitive plugin the channel didn't link | `Logs`, #263 |
 | `usage.read` | Fuel and time per node per step | `Meter` |
 | `commands.list`, `commands.run` | The commands of plugins that aren't sensitive, and running one on a node | `Bus::commands`, `Bus::invoke`, #520 |
-| `record.start`, `record.stop`, `record.list` | Records one node that isn't sensitive to a file in `out/` | #262 |
+| `record.start`, `record.stop`, `record.list` | Records one node that isn't sensitive to a file in `out/` | #818 |
 | `render.chart` | Draws one chart of a window to a PNG in `out/`, at a size and scale the client may give | #264 |
 
 The operations run in the event loop between steps, as the network's reports do
@@ -315,9 +315,9 @@ ASCII other than `"`, with whitespace and control characters as one space and an
 text around it or push the buttons off the panel. The request answers `ok` with
 `state: "waiting-for-user"`, and the client follows the plugin's state in `plugins.list`. One such
 prompt is open at a time: while it waits, another load or reload fails with `busy`, as does an unload
-of the plugin awaiting approval. Its buttons
-ignore clicks for the first second it is open, so a click meant for the window behind it can't
-approve it, and Enter never approves, as in ADR 0059. A plugin that asks for nothing loads at once.
+of the plugin awaiting approval. The prompt ignores clicks for the first second it is open,
+so a click meant for the window behind it can't approve it. Enter never approves, as in
+ADR 0059. A plugin that asks for nothing loads at once.
 
 **Unloading.** A pending permission prompt for the plugin blocks unload with `busy`.
 Load, reload and unload refuse an install folder or plugin subfolder that is a link or a file.
@@ -693,7 +693,7 @@ cursor never reads as a new node's.
 it answers: the titles the app lists, and the charts and panels of an app built on `Windows`,
 which it returns from `MultiWindowApp::chart_windows`.
 
-**Not yet offered.** The recordings wait for #262 and `render.chart` for #264. A request for
+**Not yet offered.** The recordings wait for #818 and `render.chart` for #264. A request for
 one gets the error kind `unsupported`, added to the table: the operation is in the protocol, but
 this host doesn't offer it yet, and the message names the issue. The hello's `ops` lists only
 what the host answers. A new error kind keeps the protocol version, since a client shows a kind it
