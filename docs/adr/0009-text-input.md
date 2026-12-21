@@ -70,8 +70,9 @@ way the input method commits typed text, so a grant would guard nothing that typ
 already hand over. A panel without a text area gets the chord as a key, and the host doesn't
 read the clipboard. So does a panel when the clipboard holds no text, or more than the 64 KiB
 `MAX_PASTE_BYTES`, past which a commit could run a panel out of fuel or memory. The text goes as
-it is, line breaks included, since only the field knows whether it holds one line; `achart-ui`'s
-single-line field doesn't drop them yet (#673).
+it is, line breaks included, since only the field knows whether it holds one line. The
+`achart-ui` single-line field turns each line break (including a CRLF pair) and tab into
+a space and drops other control characters (#673).
 
 The desktop host's clipboard sits behind `achart_host::Clipboard`, a trait with a read and a
 write of text. The app's is `arboard`'s, which connects on its first use, so a host that never
