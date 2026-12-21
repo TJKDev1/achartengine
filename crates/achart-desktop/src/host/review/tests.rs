@@ -127,6 +127,37 @@ fn cancelling_or_replacing_the_install_discards_the_choices() {
 }
 
 #[test]
+fn a_pending_reload_would_restore_the_revoked_grant() {
+    let (mut host, folder) = setup("review-reloading");
+    let file = plugin(&encoded!(FEED_1));
+    let approval = Approval {
+        asked: file.manifest().permissions.clone(),
+        approved: vec![Permission::Storage],
+    };
+    folder.set_approval(&file, &approval).unwrap();
+    host.load_plugin(file.wasm(), &approval.approved).unwrap();
+    let mut row = review(&host, &folder);
+    assert!(row.prompt.toggle(1));
+    row.prompt.approve();
+    host.begin_reload(FEED_1.id, file.wasm().to_vec(), &approval)
+        .unwrap();
+    assert_eq!(row.finish(&mut host).unwrap(), ReviewOutcome::Stale);
+    assert_eq!(folder.approval(FEED_1.id).unwrap(), Some(approval));
+}
+
+#[test]
+fn a_review_cannot_restore_a_grant_revoked_while_the_prompt_was_open() {
+    let (mut host, folder) = setup("review-running-change");
+    host.load_plugin(plugin(&encoded!(FEED_1)).wasm(), &[Permission::Storage])
+        .unwrap();
+    let mut row = review(&host, &folder);
+    host.set_approval(FEED_1.id, &[]).unwrap();
+    row.prompt.approve();
+    assert_eq!(row.finish(&mut host).unwrap(), ReviewOutcome::Stale);
+    assert!(host.grants(FEED_1.id).unwrap().permissions().is_empty());
+}
+
+#[test]
 fn a_concurrent_grant_change_or_removal_stops_the_save() {
     let (mut host, folder) = setup("review-stale-grants");
     let file = plugin(&encoded!(FEED_1));

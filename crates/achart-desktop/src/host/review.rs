@@ -1,6 +1,7 @@
 //! Reviewing the plugin named by a palette trust row (ADR 0075).
 
 use achart_host::ModuleDigest;
+use achart_host::manifest::Permission;
 
 use super::{Host, Regranted};
 use crate::{
@@ -15,6 +16,7 @@ pub struct PaletteReview {
     pub prompt: PermissionPrompt,
     folder: PluginFolder,
     installed: InstalledPlugin,
+    running: Option<Vec<Permission>>,
 }
 
 /// What the app should report after a palette review.
@@ -22,16 +24,17 @@ pub struct PaletteReview {
 pub enum ReviewOutcome {
     /// The user cancelled or left the grants as they were.
     Unchanged,
-    /// The plugin runs with the new grants. Refresh a restarted catalog from its first page.
+    /// The plugin runs with the new grants. Check [`Regranted`] for removed nodes and failed
+    /// restarts. Refresh a restarted catalog from its first page.
     Applied(Regranted),
     /// The reviewed module isn't running. Show "Restart to apply".
     RestartRequired,
-    /// The install changed under the prompt. Ask the user to review it again.
+    /// The install or grants changed, or a load is pending. Ask the user to review again.
     Stale,
 }
 
 impl ReviewOutcome {
-    /// Feedback for the app to show when the saved grants need a restart.
+    /// Feedback for the app to show when the user needs to restart or review again.
     #[must_use]
     pub fn notice(&self) -> Option<&'static str> {
         match self {
@@ -68,7 +71,8 @@ impl PaletteReview {
             .plugin(plugin)?
             .ok_or_else(|| InstallError::NotInstalled(plugin.clone()))?;
         let saved = installed.approval.as_ref();
-        let approved = running_approval(host, &installed)
+        let running = running_approval(host, &installed);
+        let approved = running
             .or_else(|| saved.map(|approval| approval.approved.as_slice()))
             .unwrap_or_default();
         // An install with no approval runs with nothing. The install prompt's first-time
@@ -83,6 +87,7 @@ impl PaletteReview {
             prompt,
             folder: folder.clone(),
             installed,
+            running: running.map(<[Permission]>::to_vec),
         }))
     }
 
@@ -102,9 +107,12 @@ impl PaletteReview {
         let Some(current) = self.folder.plugin(id)? else {
             return Err(InstallError::NotInstalled(id.clone()));
         };
-        if self.prompt.plugin() != id
+        // A pending load carries its own approval and would replace the user's decision.
+        if host.is_compiling(id)
+            || self.prompt.plugin() != id
             || current.file.wasm() != file.wasm()
             || current.approval != self.installed.approval
+            || running_approval(host, &current) != self.running.as_deref()
         {
             return Ok(ReviewOutcome::Stale);
         }
@@ -112,7 +120,7 @@ impl PaletteReview {
             self.folder.set_approval(file, approval)?;
         }
         let grants = approval.grants(manifest);
-        if running_approval(host, &current).is_none() {
+        if self.running.is_none() {
             return Ok(if current.grants() == grants {
                 ReviewOutcome::Unchanged
             } else {
@@ -130,10 +138,7 @@ impl PaletteReview {
 }
 
 /// A plugin id can name a different module after an upgrade. Never transfer its grants.
-fn running_approval<'a>(
-    host: &'a Host,
-    installed: &InstalledPlugin,
-) -> Option<&'a [achart_host::manifest::Permission]> {
+fn running_approval<'a>(host: &'a Host, installed: &InstalledPlugin) -> Option<&'a [Permission]> {
     let file = &installed.file;
     let loaded = host.plugins.get(&file.manifest().id)?;
     (loaded.digest == ModuleDigest::of(file.wasm())).then_some(&loaded.approved)
