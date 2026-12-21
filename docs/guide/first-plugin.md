@@ -489,10 +489,11 @@ strip = "symbols"
 
 - **`strip`** removes the names section, which costs nothing at run time. A trap's backtrace then
   shows function indexes instead of names, so keep an unstripped build for debugging.
-- **`opt-level`**: `"z"` is the smallest and `"s"` costs less speed. A plugin whose work runs on
-  every frame, such as a series that draws thousands of bars, has a time budget
-  ([ADR 0070](../adr/0070-performance-budgets.md)); measure it before choosing `"z"`. You can
-  set it for one package with `[profile.release.package.sma] opt-level = "z"`, which took the
+- **`opt-level`**: `"z"` gave the smallest gzipped module for the shell above. Which setting
+  runs faster depends on the workload. Benchmark both `"s"` and `"z"` against your current
+  release build on the charts your plugin handles. If it draws thousands of bars every frame,
+  check the [frame budget](../adr/0070-performance-budgets.md). You can set `opt-level`
+  for one package with `[profile.release.package.sma] opt-level = "z"`, which took the
   shell above from 196,610 to 167,955 bytes when it still linked float formatting.
 - **`lto = "fat"`** links slower and gives a smaller module than `"thin"`.
 
