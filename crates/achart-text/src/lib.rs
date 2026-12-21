@@ -7,11 +7,13 @@
 
 mod glyph;
 mod measure;
+mod registry;
 mod shape;
 #[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
 pub mod system;
 
 pub use glyph::GlyphMask;
+pub use registry::{FontRegistry, FontSelection};
 
 use core::fmt;
 use core::sync::atomic::{AtomicU64, Ordering};

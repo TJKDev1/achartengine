@@ -3,18 +3,26 @@
 //! Call [`Catalog::discover`] at setup and [`Face::load`] when choosing fonts for a theme.
 //! Both read files. Keep the loaded fonts for measurement and drawing.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+use crate::PreparedFont;
+use crate::registry::weight_rank;
 
 use fontdb::{Database, FaceInfo, Source, Stretch, Style};
 use skrifa::Font;
 
-/// A snapshot of installed faces. Only names, attributes and file locations stay in memory.
+/// A snapshot of installed faces. Registry selections cache prepared faces here.
 #[derive(Debug)]
 pub struct Catalog {
     faces: Vec<Face>,
+    // Indirection preserves the catalog’s Freeze auto trait.
+    prepared: Box<Mutex<PreparedFaces>>,
 }
+
+type PreparedFaces = BTreeMap<(PathBuf, u32), PreparedFont>;
 
 /// A handle borrowed from a [`Catalog`]. Two faces can have the same names and weight.
 #[derive(Debug)]
@@ -83,6 +91,19 @@ impl Catalog {
             })
     }
 
+    pub(crate) fn prepared(&self, family: &str, weight: u16) -> Option<PreparedFont> {
+        let face = self.find(family, weight)?;
+        // Aliases and nearby requested weights can select the same collection face.
+        let key = (face.path.clone(), face.index);
+        let mut cached = self.prepared.lock().ok()?;
+        if let Some(font) = cached.get(&key) {
+            return Some(font.clone());
+        }
+        let font = PreparedFont::new(face.load()?);
+        cached.insert(key, font.clone());
+        Some(font)
+    }
+
     fn from_database(db: &Database) -> Self {
         let mut faces: Vec<_> = db
             .faces()
@@ -99,7 +120,10 @@ impl Catalog {
             .collect();
         // Directory iteration order varies even between scans of the same files.
         faces.sort_unstable_by(|a, b| a.sort_key().cmp(&b.sort_key()));
-        Self { faces }
+        Self {
+            faces,
+            prepared: Box::default(),
+        }
     }
 }
 
@@ -149,17 +173,6 @@ impl Face {
             self.index,
         )
     }
-}
-
-// CSS Fonts searches toward lighter weights below 400 and heavier weights above 500.
-// Between 400 and 500 it tries heavier weights through 500 before looking below the request.
-fn weight_rank(requested: u16, available: u16) -> (u8, u16) {
-    let group = match requested {
-        0..400 => u8::from(available > requested),
-        400..=500 if available > 500 => 2,
-        _ => u8::from(available < requested),
-    };
-    (group, requested.abs_diff(available))
 }
 
 impl From<&FaceInfo> for FaceMetadata {
@@ -264,6 +277,7 @@ mod tests {
     #[test]
     fn lookup_matches_any_family_name_in_unicode_lowercase() {
         let catalog = Catalog {
+            prepared: Box::default(),
             faces: vec![face(400)],
         };
         assert_eq!(
@@ -280,6 +294,7 @@ mod tests {
         let mut italic = face(500);
         italic.metadata.style = Style::Italic;
         let mut catalog = Catalog {
+            prepared: Box::default(),
             faces: vec![narrow, italic],
         };
         assert_eq!(catalog.find("Example", 400).map(Face::weight), Some(500));
@@ -301,6 +316,7 @@ mod tests {
             (700, [699, 800, 900], 800),
         ] {
             let catalog = Catalog {
+                prepared: Box::default(),
                 faces: available.into_iter().map(face).collect(),
             };
             assert_eq!(
