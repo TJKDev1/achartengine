@@ -1,4 +1,4 @@
-//! Answering the shell's host calls, 17 to 33 and 36 (ADR 0064, ADR 0075).
+//! Answering the shell's host calls, 17 to 33, 36 and 39 (ADR 0064, ADR 0075).
 //!
 //! Each call runs synchronously while the shell handles an acting Input or one of its commands.
 //! Calls that change windows, panels, charts or settings go through [`Windows`] and [`Host`]
@@ -207,6 +207,10 @@ pub(crate) fn act_shell_call(
             scope,
             anchor,
         } => open_palette_call(windows, window, scope, anchor),
+        ShellCall::SetActiveTool(tool) => host
+            .set_active_tool(tool)
+            .map(|()| ShellCallAnswer::Done)
+            .map_err(|error| denied(error.to_string())),
         ShellCall::SetChartType { chart, kind } => set_chart_type_call(windows, host, chart, kind),
     }
 }

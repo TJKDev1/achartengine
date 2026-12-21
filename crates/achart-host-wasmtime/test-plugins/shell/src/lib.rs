@@ -78,6 +78,8 @@ use achart_sdk::view::{Direction, Place};
 /// The shell's own commands.
 const COMMANDS: Commands = Commands {
     commands: &[
+        Declared::new("draw-line", "Select the trendline"),
+        Declared::new("clear-tool", "Clear the drawing tool"),
         Declared::new("new-window", "New window"),
         Declared::new("split", "Split chart"),
         Declared::new("break", "Break the shell"),
@@ -905,6 +907,11 @@ impl Shell for Tabs {
 
     fn command(&mut self, command: &ShellCommand) -> Result<(), String> {
         match command.command.as_str() {
+            "draw-line" => achart_sdk::host::shell::set_active_tool(Some("achart.trendline"))
+                .map_err(|error| error.message)?,
+            "clear-tool" => {
+                achart_sdk::host::shell::set_active_tool(None).map_err(|error| error.message)?;
+            }
             "new-window" => act(ShellCall::OpenWindow),
             "split" => self.split(command.window),
             "break" => self.view_mode = ViewMode::Break,

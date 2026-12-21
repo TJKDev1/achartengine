@@ -105,9 +105,10 @@ pub use host::{
     AddToChart, AddToChartError, AddedToChart, CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart,
     ChartReset, ChartTypeError, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST,
     FormWithoutNode, Host, Kept, LayerTarget, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted,
-    OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaneChoice, PluginForm,
-    PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded, StackError, Subject,
-    TargetScope, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
+    OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
+    PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
+    ReviewOutcome, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
+    WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
@@ -121,10 +122,10 @@ pub use keymap::{
 pub use palette::{
     ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_COMMANDS, PALETTE_PROVIDERS,
     PIN_COMMAND, PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext,
-    PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteProviders,
-    PaletteSources, PlanError, PlanRan, PlanSources, ProvidersContext, ProvidersTick,
-    RunAppCommand, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError, UNDO_COMMAND,
-    palette_command, run_palette_command,
+    PaletteKeys, PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan,
+    PaletteProviders, PaletteSources, PlanError, PlanRan, PlanSources, ProvidersContext,
+    ProvidersTick, RunAppCommand, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError,
+    UNDO_COMMAND, palette_command, run_palette_command,
 };
 pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,

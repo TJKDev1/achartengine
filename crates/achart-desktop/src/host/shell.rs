@@ -11,7 +11,7 @@ use achart_abi::panel::Event;
 use achart_abi::panel::{Cursor, Handled};
 use achart_abi::shell::{
     Installed, InstalledCommand, PanelPlugin, ShellCall, ShellCallAnswer, ShellCommand, ShellInput,
-    ShellViewed, ToolPlugin, WindowView,
+    ShellViewed, TOOL_USE_COMMAND, ToolPlugin, WindowView,
 };
 use achart_abi::{ErrorKind, HostError};
 use achart_core::WindowId;
@@ -101,7 +101,7 @@ enum RelaunchState {
 pub(crate) type WasmShell = PluginShell<WasmtimePlugin<HostServices>>;
 
 /// Temporarily owns the live [`Host`] and [`Windows`] while a WASM shell message executes so
-/// synchronous host calls (`17..=33`) can mutate both without `unsafe`.
+/// synchronous host calls can mutate both without `unsafe`.
 #[derive(Debug)]
 struct ActiveShell {
     host: Host,
@@ -853,13 +853,19 @@ impl Host {
 
     /// Whether the user can see and run `command` of `plugin`, or of the app with `None`, as
     /// [`Bus::command_availability`](achart_host::Bus::command_availability) says (ADR 0078).
-    /// The app's own commands are always enabled: it leaves out of its `Commands` the ones that
-    /// don't apply.
+    /// The app's `tool.use.<plugin>` command is hidden without its tool. The app leaves
+    /// other commands that don't apply out of its `Commands`.
     #[must_use]
     pub fn command_availability(&self, plugin: Option<&str>, command: &str) -> Availability {
-        plugin.map_or(Availability::Enabled, |plugin| {
-            self.bus.command_availability(plugin, command)
-        })
+        if let Some(plugin) = plugin {
+            return self.bus.command_availability(plugin, command);
+        }
+        if let Some(tool) = command.strip_prefix(TOOL_USE_COMMAND)
+            && !self.drawings.plugins.contains_key(tool)
+        {
+            return Availability::Hidden;
+        }
+        Availability::Enabled
     }
 
     /// What Installed shows of `command` of `plugin`, or of the app with `None`, beside its name.
@@ -913,18 +919,18 @@ impl Host {
     /// # Errors
     ///
     /// The [`InvokeError`] from [`Bus::invoke`](achart_host::Bus::invoke) if the bus refused a
-    /// plugin's command, and [`InvokeError::Unavailable`] for a command of the shell's that it
-    /// reported disabled or hidden.
+    /// plugin's command, and [`InvokeError::Unavailable`] for a disabled or hidden app or shell command.
     pub fn run_command(
         &mut self,
         window: WindowId,
         command: &CommandRef,
     ) -> Result<CommandRun, InvokeError> {
         let Owner::Plugin(plugin) = &command.owner else {
+            self.check_command_runs(None, &command.command)?;
             return Ok(CommandRun::App);
         };
         if self.shell() == Some(plugin.as_str()) {
-            self.check_shell_command_runs(&command.command)?;
+            self.check_command_runs(Some(plugin), &command.command)?;
             let redraw = self.shell_command(window, &command.command);
             return Ok(CommandRun::Shell { redraw });
         }
@@ -937,10 +943,13 @@ impl Host {
         Ok(CommandRun::Queued)
     }
 
-    /// Refuses the shell's own `command` if the shell reported it disabled or hidden. Its
-    /// commands don't go through the bus, which refuses the other plugins' (ADR 0078).
-    pub(crate) fn check_shell_command_runs(&self, command: &str) -> Result<(), InvokeError> {
-        let availability = self.command_availability(self.shell(), command);
+    /// App and shell commands skip the bus, which checks other plugins' commands (ADR 0078).
+    pub(crate) fn check_command_runs(
+        &self,
+        plugin: Option<&str>,
+        command: &str,
+    ) -> Result<(), InvokeError> {
+        let availability = self.command_availability(plugin, command);
         if availability.can_run() {
             Ok(())
         } else {

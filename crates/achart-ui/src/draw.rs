@@ -373,6 +373,10 @@ impl Painter<'_, '_> {
                     self.button(button, rect, label);
                 }
             }
+            #[cfg(feature = "button-shortcuts")]
+            Widget::ButtonWithShortcut(button, shortcut) => {
+                self.button_with_shortcut(button, shortcut, rect, &laid.part);
+            }
             Widget::Checkbox(checkbox) => self.checkbox(checkbox, rect, &laid.part),
             Widget::Swatch(swatch) => self.swatch(swatch, rect),
             Widget::Segmented(choices) => {
@@ -488,7 +492,41 @@ impl Painter<'_, '_> {
         }
     }
 
-    fn button<M>(&mut self, button: &Button<'_, M>, rect: Rect, advance: f32) {
+    #[cfg(feature = "button-shortcuts")]
+    fn button_with_shortcut<M>(
+        &mut self,
+        button: &Button<'_, M>,
+        shortcut: &str,
+        rect: Rect,
+        part: &Part,
+    ) {
+        if let Part::Label(label) = *part {
+            self.button(button, rect, label);
+        } else if let Part::Shortcut { advance, indent } = *part {
+            let label = self.button(button, rect, advance);
+            // Only the label's colour is checked for contrast against a button's fill.
+            let color = match (button.kind, button.on_press.is_some()) {
+                (_, false) | (ButtonKind::Primary, true) => label,
+                (ButtonKind::On, true) => {
+                    if self.ctx.length(LengthToken::SelectedOptionUnderlineWidth) > 0.0 {
+                        ColorToken::TextMuted
+                    } else {
+                        label
+                    }
+                }
+                (
+                    ButtonKind::Secondary
+                    | ButtonKind::Quiet
+                    | ButtonKind::Destructive
+                    | ButtonKind::Off,
+                    true,
+                ) => ColorToken::TextMuted,
+            };
+            self.label(shortcut, rect, indent, (color, WeightToken::Text));
+        }
+    }
+
+    fn button<M>(&mut self, button: &Button<'_, M>, rect: Rect, advance: f32) -> ColorToken {
         let enabled = button.on_press.is_some();
         let hovered = enabled && self.look.hovered(button.key).is_some();
         let text = self.button_chrome(button.kind, enabled, hovered, rect);
@@ -518,6 +556,7 @@ impl Painter<'_, '_> {
             }
         }
         self.ring(button.key, rect);
+        text
     }
 
     fn button_chrome(

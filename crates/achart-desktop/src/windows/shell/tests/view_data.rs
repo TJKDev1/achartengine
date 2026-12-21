@@ -2,7 +2,7 @@
 //! tool plugins and the active tool, the time zone, the readout's parts, and each chart's
 //! source with its connection state (ADR 0064's amendment for #684 to #689).
 
-use achart_abi::commands::Command as AppCommand;
+use achart_abi::commands::{Availability, Command as AppCommand};
 use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
 use achart_abi::{ConnectionState, SettingsCodec as _};
 use achart_core::{NodeId, PaneId, Timestamp, WindowId};
@@ -14,9 +14,9 @@ use achart_view::{OffsetChange, ZoneOffsets};
 
 use super::calls::{attach_price_series, show_close};
 use super::{App, SHELL, key_press, moved, press, release};
-use crate::YourDefaults;
 use crate::host::tests::{no_settings, wake_and_step, wasm};
 use crate::keymap::{Platform, chord_label};
+use crate::{CommandRef, CommandRun, Owner, PaletteSources, YourDefaults};
 use crate::{DesktopError, KeyOverrides, Keymap, TimeZone};
 
 /// The trendline tool plugin's id, and its name: it declares no display name.
@@ -111,6 +111,73 @@ fn installed_lists_the_tool_plugins_and_the_active_tool() {
     app.host.set_active_tool(Some(TRENDLINE)).unwrap();
     assert_eq!(app.host.active_tool(), Some(TRENDLINE));
     assert!(reported(&mut app).contains(&format!("active: {TRENDLINE};")));
+}
+
+#[test]
+fn the_shell_gets_the_tool_it_selected_or_cleared_before_the_next_view() {
+    let mut app = app_with_trendline("shell-draw-line");
+    let (key, _) = app.chart_window();
+    for (command, expected) in [("draw-line", Some(TRENDLINE)), ("clear-tool", None)] {
+        assert!(app.windows.shell_command(&mut app.host, key, command));
+        assert_eq!(app.host.active_tool(), expected);
+        let active = expected.unwrap_or("-");
+        assert!(reported(&mut app).contains(&format!("active: {active};")));
+    }
+}
+
+#[test]
+fn the_app_can_offer_a_tool_command_only_for_a_loaded_tool() {
+    let app = app_with_trendline("shell-tool-availability");
+    for (id, availability) in [
+        ("tool.use.achart.trendline", Availability::Enabled),
+        ("tool.use.achart.ray", Availability::Hidden),
+        ("achart.ray", Availability::Enabled),
+    ] {
+        assert_eq!(
+            app.host.command_availability(None, id),
+            availability,
+            "{id}"
+        );
+    }
+    assert_eq!(
+        app.host
+            .command_availability(Some(SHELL), "tool.use.achart.ray"),
+        Availability::Enabled
+    );
+}
+
+#[test]
+fn missing_tools_stay_out_of_the_palette_and_cannot_run_from_a_chord() {
+    let mut app = app_with_trendline("shell-missing-tool");
+    let (key, _) = app.chart_window();
+    let commands = Commands {
+        commands: vec![
+            AppCommand::new("tool.use.achart.trendline", "Line"),
+            AppCommand::new("tool.use.achart.ray", "Ray"),
+        ],
+        ..Commands::default()
+    };
+    let sources =
+        PaletteSources::commands(&app.host, &commands, &Keymap::default(), Platform::Windows);
+    assert_eq!(sources.app_commands.len(), 1);
+    assert_eq!(
+        sources.app_commands[0].command.id,
+        "tool.use.achart.trendline"
+    );
+    for (command, expected) in [
+        ("tool.use.achart.trendline", Ok(CommandRun::App)),
+        (
+            "tool.use.achart.ray",
+            Err(achart_host::InvokeError::Unavailable(Availability::Hidden)),
+        ),
+    ] {
+        let name = CommandRef {
+            owner: Owner::App,
+            command: command.into(),
+        };
+        assert_eq!(app.host.run_command(WindowId(key.0), &name), expected);
+        assert_eq!(app.windows.run_command(&mut app.host, key, &name), expected);
+    }
 }
 
 #[test]
@@ -581,7 +648,7 @@ fn drawing_tool_creates_selects_moves_and_deletes_on_its_chart() {
     let walk = attach_price_series(&mut app, left);
     show_close(&mut app, right, walk);
     app.draw(key);
-    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    assert!(app.windows.shell_command(&mut app.host, key, "draw-line"));
     assert!(app.input(key, &press(100.0, 130.0)).used);
     assert!(app.input(key, &moved(220.0, 210.0)).used);
     assert!(has_line(&app.draw(key), ColorToken::DrawingSelected));

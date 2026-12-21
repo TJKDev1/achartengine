@@ -155,12 +155,11 @@ impl PermissionPrompt {
     /// user approved before.
     #[must_use]
     pub fn review(plugin: &InstalledPlugin) -> Self {
-        Self::new(
-            &plugin.file,
-            Purpose::Review,
-            plugin.approval.as_ref(),
-            Requester::User,
-        )
+        Self::review_from(&plugin.file, plugin.approval.as_ref())
+    }
+
+    pub(crate) fn review_from(file: &PluginFile, previous: Option<&Approval>) -> Self {
+        Self::new(file, Purpose::Review, previous, Requester::User)
     }
 
     fn new(
@@ -713,21 +712,13 @@ fn first_choice(permission: &Permission) -> Choice {
 
 /// The choice the user made before for `permission`, from what they `approved`.
 fn previous_choice(permission: &Permission, approved: &[Permission]) -> Choice {
-    let approved_of_kind = approved
-        .iter()
-        .find(|other| core::mem::discriminant(*other) == core::mem::discriminant(permission));
-    let Some(approved) = approved_of_kind else {
-        return Choice::Refuse;
-    };
-    if let (Permission::Net(asked), Permission::Net(hosts)) = (permission, approved)
-        && !all_in(asked, hosts)
-    {
-        return Choice::Refuse;
-    }
     if *permission == Permission::Orders(Orders::Live)
-        && *approved == Permission::Orders(Orders::Paper)
+        && approved.contains(&Permission::Orders(Orders::Paper))
     {
         Choice::PaperOnly
+    } else if beyond(permission, approved).is_some() {
+        // A switch covers the whole list. A grant for one topic can't check them all.
+        Choice::Refuse
     } else {
         Choice::Allow
     }

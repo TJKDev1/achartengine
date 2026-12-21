@@ -357,11 +357,14 @@ fn a_long_folder_puts_the_socket_in_the_socket_folder() {
         "a random name: {name}"
     );
     assert_eq!(mode(&socket), 0o600, "the socket's mode");
-    let reach = discovery.clone();
+    open_and_close_neighbor(&scratch, &sockets, &socket);
     let answer = with_loop(&mut host, &rings, move || {
-        connect(&reach).unwrap().request("app.info", None).unwrap()
+        connect(&discovery)
+            .unwrap()
+            .request("app.info", None)
+            .unwrap()
     });
-    assert!(answer.is_ok(), "reached through the socket folder");
+    assert!(answer.is_ok(), "the first socket still accepts requests");
     channel.close();
     assert!(!socket.exists(), "the socket is removed on close");
 
@@ -390,4 +393,19 @@ fn a_refused_hello_closes_the_connection() {
         "a wrong token"
     );
     assert!(closed(&mut stream), "the connection closes after a refusal");
+}
+
+fn open_and_close_neighbor(scratch: &Path, sockets: &Path, socket: &Path) {
+    let second_folder = scratch.join("e".repeat(120));
+    let (mut second, _rings) = host(scratch);
+    let other = Open(Some(
+        second
+            .open_dev_channel(&second_folder, Some(sockets), APP)
+            .unwrap(),
+    ));
+    let other_socket = PathBuf::from(Discovery::read(&second_folder).unwrap().address);
+    assert_ne!(socket, other_socket.as_path());
+    assert!(socket.exists() && other_socket.exists());
+    other.close();
+    assert!(!other_socket.exists());
 }

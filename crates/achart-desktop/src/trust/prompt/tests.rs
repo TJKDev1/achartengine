@@ -1017,3 +1017,14 @@ fn trust_mark_on_prompt_keeps_controls_clickable_stays_pinned_and_handles_small_
     );
     assert!(tiny.controls.is_empty(), "tiny window has no controls");
 }
+
+#[test]
+fn a_partial_grant_doesnt_check_the_whole_list() {
+    let asked = Permission::Secrets(strs(&["a", "b"]));
+    let partial = Permission::Secrets(strs(&["a"]));
+    assert_eq!(super::previous_choice(&asked, &[partial]), Choice::Refuse);
+    assert_eq!(
+        super::previous_choice(&asked, std::slice::from_ref(&asked)),
+        Choice::Allow
+    );
+}

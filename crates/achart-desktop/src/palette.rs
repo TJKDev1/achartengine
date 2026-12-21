@@ -14,7 +14,8 @@
 //!
 //! [`PaletteSources`] builds the rows' inputs from the host: the app's commands and the loaded
 //! plugins' with their chords, and settings from any [`SettingsForm`]. [`run_palette_command`]
-//! runs a picked command row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
+//! runs a picked command row. [`PaletteReview::open`](crate::PaletteReview::open) opens the permission
+//! prompt for a trust row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
 //! and previews it while its form's values change; the app asks
 //! [`PaletteLayer::before_outside_edit`] before any edit that doesn't come from the palette.
 //! [`PaletteLayer::apply_plan`] runs an Ask plan as one undo group. [`PaletteProviders`] runs
@@ -43,6 +44,8 @@ use crate::form::panel_cursor;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, PrimaryModifier, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
+mod keys;
+pub use keys::PaletteKeys;
 mod plan;
 mod preview;
 mod providers;
@@ -204,6 +207,8 @@ pub struct PaletteLayerFrame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaletteLayer {
     palette: Palette,
+    key_undo: Option<keys::KeyUndo>,
+    pub(super) key_conflict: Option<achart_host::Chord>,
     /// The window the box is open in, or `None` while it's closed.
     window: Option<WindowKey>,
     /// The window the box last opened in, whose chart an Add picked as it closed goes to.
@@ -446,6 +451,9 @@ impl PaletteLayer {
     /// A key going down in the box's window. The keymap's palette commands switch scope or
     /// close the box, and its undo abandons a preview; any other key goes to the box.
     fn key_down(&mut self, key: &KeyEvent, context: &PaletteContext<'_>) -> PaletteLayerResponse {
+        if self.palette.capturing_keys() {
+            return self.forward(&Input::Key(key.clone()), context);
+        }
         if let Some(PaletteCommand { scope, .. }) = app_palette_command(context.keymap, key) {
             if scope == self.palette.scope() {
                 return PaletteLayerResponse::handled(self.close());
@@ -635,6 +643,7 @@ impl PaletteSources {
             .commands
             .iter()
             .filter(|command| palette_command(&command.id).is_none())
+            .filter(|command| host.command_availability(None, &command.id).can_run())
             .map(|command| AppCommand {
                 command: command.clone(),
                 shortcut: shortcut(Owner::App, &command.id),

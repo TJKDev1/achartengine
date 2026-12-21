@@ -1,4 +1,4 @@
-//! Tests of the shell's host calls (17..=33 and 36), call-context enforcement, mid-Input trap
+//! Tests of the shell's host calls (17..=33, 36 and 39), call-context enforcement, mid-Input trap
 //! persistence, undo grouping, `RunCommand` chart-plot points, and security refusals (#332, #507).
 
 use std::cell::RefCell;
@@ -249,6 +249,16 @@ fn wasm_shell_run_command_routes_shell_plugin_and_app_commands() {
         app.windows.run_command(&mut app.host, key, &app_cmd),
         Ok(CommandRun::App)
     );
+}
+
+#[test]
+fn the_desktop_refuses_a_tool_it_did_not_load() {
+    let mut app = App::new("shell-tool-denied", true);
+    assert_eq!(
+        act_err(&mut app, ShellCall::SetActiveTool(Some(SHELL))),
+        ErrorKind::Denied
+    );
+    assert_eq!(app.host.active_tool(), None);
 }
 
 #[test]

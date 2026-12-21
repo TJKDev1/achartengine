@@ -1736,6 +1736,54 @@ pub const fn achart_palette::scope::scope_label(achart_abi::palette::Scope) -> &
 pub const fn achart_palette::scope::scope_placeholder(core::option::Option<achart_abi::palette::Scope>) -> &'static str
 pub fn achart_palette::scope::strip_scope_prefix(&str) -> (core::option::Option<achart_abi::palette::Scope>, &str)
 pub mod achart_palette::view
+pub enum achart_palette::view::KeyEdit
+pub achart_palette::view::KeyEdit::Bind(achart_draw::input::KeyEvent)
+pub achart_palette::view::KeyEdit::Remove
+pub achart_palette::view::KeyEdit::Reset
+pub achart_palette::view::KeyEdit::Take
+pub achart_palette::view::KeyEdit::Undo
+impl core::clone::Clone for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::KeyEdit
+impl core::marker::Forget for achart_palette::KeyEdit
+impl core::marker::Freeze for achart_palette::KeyEdit
+impl core::marker::Move for achart_palette::KeyEdit
+impl core::marker::Send for achart_palette::KeyEdit
+impl core::marker::Sync for achart_palette::KeyEdit
+impl core::marker::Unpin for achart_palette::KeyEdit
+impl core::marker::UnsafeUnpin for achart_palette::KeyEdit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::KeyEdit
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::KeyEdit
+pub enum achart_palette::view::KeyFeedback
+pub achart_palette::view::KeyFeedback::Conflict
+pub achart_palette::view::KeyFeedback::Conflict::chord: alloc::string::String
+pub achart_palette::view::KeyFeedback::Conflict::edit: alloc::boxed::Box<achart_palette::KeyEdit>
+pub achart_palette::view::KeyFeedback::Conflict::other: (achart_palette::rows::CommandOwner, alloc::string::String, alloc::string::String)
+pub achart_palette::view::KeyFeedback::Refused(alloc::string::String)
+pub achart_palette::view::KeyFeedback::Saved
+pub achart_palette::view::KeyFeedback::Saved::message: alloc::string::String
+pub achart_palette::view::KeyFeedback::Saved::shortcut: core::option::Option<alloc::string::String>
+pub achart_palette::view::KeyFeedback::Saved::undo: bool
+impl core::clone::Clone for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::KeyFeedback
+impl core::marker::Forget for achart_palette::KeyFeedback
+impl core::marker::Freeze for achart_palette::KeyFeedback
+impl core::marker::Move for achart_palette::KeyFeedback
+impl core::marker::Send for achart_palette::KeyFeedback
+impl core::marker::Sync for achart_palette::KeyFeedback
+impl core::marker::Unpin for achart_palette::KeyFeedback
+impl core::marker::UnsafeUnpin for achart_palette::KeyFeedback
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::KeyFeedback
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::KeyFeedback
 pub enum achart_palette::view::PaletteEffect
 pub achart_palette::view::PaletteEffect::AbandonPreview
 pub achart_palette::view::PaletteEffect::Activate(achart_palette::rows::PaletteAction)
@@ -1745,6 +1793,7 @@ pub achart_palette::view::PaletteEffect::DisableSearchAsYouType::plugin: alloc::
 pub achart_palette::view::PaletteEffect::QueryChanged
 pub achart_palette::view::PaletteEffect::QueryChanged::query: alloc::string::String
 pub achart_palette::view::PaletteEffect::QueryChanged::scope: core::option::Option<achart_abi::palette::Scope>
+pub achart_palette::view::PaletteEffect::Rebind(achart_palette::KeyEdit)
 pub achart_palette::view::PaletteEffect::RunPlan
 pub achart_palette::view::PaletteEffect::RunPlan::steps: alloc::vec::Vec<achart_palette::plan::CheckedStep>
 pub achart_palette::view::PaletteEffect::RunPlan::undo_title: alloc::string::String
@@ -1777,6 +1826,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PaletteEf
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PaletteEffect
 pub enum achart_palette::view::PaletteLevel
 pub achart_palette::view::PaletteLevel::Ask(alloc::boxed::Box<achart_palette::view::AskSession>)
+pub achart_palette::view::PaletteLevel::Command(alloc::boxed::Box<achart_palette::CommandLevel>)
 pub achart_palette::view::PaletteLevel::Form
 pub achart_palette::view::PaletteLevel::Form::return_to_ask: core::option::Option<alloc::boxed::Box<achart_palette::view::AskSession>>
 pub achart_palette::view::PaletteLevel::Form::state: alloc::boxed::Box<achart_palette::form::FormState>
@@ -1851,6 +1901,26 @@ impl core::marker::Unpin for achart_palette::view::AskSession
 impl core::marker::UnsafeUnpin for achart_palette::view::AskSession
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::AskSession
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::AskSession
+pub struct achart_palette::view::CommandLevel
+impl achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::pending(&self) -> core::option::Option<(&achart_palette::KeyEdit, &achart_palette::rows::CommandOwner, &str)>
+pub fn achart_palette::CommandLevel::target(&self) -> (&achart_palette::rows::CommandOwner, &str)
+impl core::clone::Clone for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::CommandLevel
+impl core::marker::Forget for achart_palette::CommandLevel
+impl core::marker::Freeze for achart_palette::CommandLevel
+impl core::marker::Move for achart_palette::CommandLevel
+impl core::marker::Send for achart_palette::CommandLevel
+impl core::marker::Sync for achart_palette::CommandLevel
+impl core::marker::Unpin for achart_palette::CommandLevel
+impl core::marker::UnsafeUnpin for achart_palette::CommandLevel
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::CommandLevel
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::CommandLevel
 pub struct achart_palette::view::DrawContext<'a>
 pub achart_palette::view::DrawContext::measure: &'a dyn achart_draw::text::Measure
 pub achart_palette::view::DrawContext::theme: &'a achart_draw::theme::Theme
@@ -1895,6 +1965,11 @@ pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_pale
 pub fn achart_palette::view::Palette::tick(&mut self, &achart_palette::rows::QueryContext<'_>) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::undo_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::with_style(achart_palette::view::PaletteStyle) -> Self
+impl achart_palette::view::Palette
+pub fn achart_palette::view::Palette::capturing_keys(&self) -> bool
+pub fn achart_palette::view::Palette::key_feedback(&mut self, achart_palette::KeyFeedback)
+pub fn achart_palette::view::Palette::locked_command(&self, &str) -> bool
+pub fn achart_palette::view::Palette::set_locked_commands(&mut self, alloc::vec::Vec<alloc::string::String>)
 impl achart_palette::view::Palette
 pub fn achart_palette::view::Palette::input(&mut self, &achart_draw::input::Input, &achart_palette::rows::QueryContext<'_>, &achart_palette::view::DrawContext<'_>) -> achart_palette::view::PaletteResponse
 pub fn achart_palette::view::Palette::text(&mut self, &achart_draw::input::TextEvent, &achart_palette::rows::QueryContext<'_>, &achart_palette::view::DrawContext<'_>) -> achart_palette::view::PaletteResponse
@@ -2406,6 +2481,54 @@ impl core::marker::Unpin for achart_palette::query::IntentAction
 impl core::marker::UnsafeUnpin for achart_palette::query::IntentAction
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::query::IntentAction
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::query::IntentAction
+pub enum achart_palette::KeyEdit
+pub achart_palette::KeyEdit::Bind(achart_draw::input::KeyEvent)
+pub achart_palette::KeyEdit::Remove
+pub achart_palette::KeyEdit::Reset
+pub achart_palette::KeyEdit::Take
+pub achart_palette::KeyEdit::Undo
+impl core::clone::Clone for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::KeyEdit
+pub fn achart_palette::KeyEdit::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::KeyEdit
+impl core::marker::Forget for achart_palette::KeyEdit
+impl core::marker::Freeze for achart_palette::KeyEdit
+impl core::marker::Move for achart_palette::KeyEdit
+impl core::marker::Send for achart_palette::KeyEdit
+impl core::marker::Sync for achart_palette::KeyEdit
+impl core::marker::Unpin for achart_palette::KeyEdit
+impl core::marker::UnsafeUnpin for achart_palette::KeyEdit
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::KeyEdit
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::KeyEdit
+pub enum achart_palette::KeyFeedback
+pub achart_palette::KeyFeedback::Conflict
+pub achart_palette::KeyFeedback::Conflict::chord: alloc::string::String
+pub achart_palette::KeyFeedback::Conflict::edit: alloc::boxed::Box<achart_palette::KeyEdit>
+pub achart_palette::KeyFeedback::Conflict::other: (achart_palette::rows::CommandOwner, alloc::string::String, alloc::string::String)
+pub achart_palette::KeyFeedback::Refused(alloc::string::String)
+pub achart_palette::KeyFeedback::Saved
+pub achart_palette::KeyFeedback::Saved::message: alloc::string::String
+pub achart_palette::KeyFeedback::Saved::shortcut: core::option::Option<alloc::string::String>
+pub achart_palette::KeyFeedback::Saved::undo: bool
+impl core::clone::Clone for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::KeyFeedback
+pub fn achart_palette::KeyFeedback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::KeyFeedback
+impl core::marker::Forget for achart_palette::KeyFeedback
+impl core::marker::Freeze for achart_palette::KeyFeedback
+impl core::marker::Move for achart_palette::KeyFeedback
+impl core::marker::Send for achart_palette::KeyFeedback
+impl core::marker::Sync for achart_palette::KeyFeedback
+impl core::marker::Unpin for achart_palette::KeyFeedback
+impl core::marker::UnsafeUnpin for achart_palette::KeyFeedback
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::KeyFeedback
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::KeyFeedback
 pub enum achart_palette::MatchTier
 pub achart_palette::MatchTier::Exact
 pub achart_palette::MatchTier::Fuzzy
@@ -2521,6 +2644,7 @@ pub achart_palette::PaletteEffect::DisableSearchAsYouType::plugin: alloc::string
 pub achart_palette::PaletteEffect::QueryChanged
 pub achart_palette::PaletteEffect::QueryChanged::query: alloc::string::String
 pub achart_palette::PaletteEffect::QueryChanged::scope: core::option::Option<achart_abi::palette::Scope>
+pub achart_palette::PaletteEffect::Rebind(achart_palette::KeyEdit)
 pub achart_palette::PaletteEffect::RunPlan
 pub achart_palette::PaletteEffect::RunPlan::steps: alloc::vec::Vec<achart_palette::plan::CheckedStep>
 pub achart_palette::PaletteEffect::RunPlan::undo_title: alloc::string::String
@@ -2553,6 +2677,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::view::PaletteEf
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::view::PaletteEffect
 pub enum achart_palette::PaletteLevel
 pub achart_palette::PaletteLevel::Ask(alloc::boxed::Box<achart_palette::view::AskSession>)
+pub achart_palette::PaletteLevel::Command(alloc::boxed::Box<achart_palette::CommandLevel>)
 pub achart_palette::PaletteLevel::Form
 pub achart_palette::PaletteLevel::Form::return_to_ask: core::option::Option<alloc::boxed::Box<achart_palette::view::AskSession>>
 pub achart_palette::PaletteLevel::Form::state: alloc::boxed::Box<achart_palette::form::FormState>
@@ -3357,6 +3482,26 @@ impl core::marker::Unpin for achart_palette::plan::CheckedStep
 impl core::marker::UnsafeUnpin for achart_palette::plan::CheckedStep
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::plan::CheckedStep
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::plan::CheckedStep
+pub struct achart_palette::CommandLevel
+impl achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::pending(&self) -> core::option::Option<(&achart_palette::KeyEdit, &achart_palette::rows::CommandOwner, &str)>
+pub fn achart_palette::CommandLevel::target(&self) -> (&achart_palette::rows::CommandOwner, &str)
+impl core::clone::Clone for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_palette::CommandLevel
+pub fn achart_palette::CommandLevel::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_palette::CommandLevel
+impl core::marker::Forget for achart_palette::CommandLevel
+impl core::marker::Freeze for achart_palette::CommandLevel
+impl core::marker::Move for achart_palette::CommandLevel
+impl core::marker::Send for achart_palette::CommandLevel
+impl core::marker::Sync for achart_palette::CommandLevel
+impl core::marker::Unpin for achart_palette::CommandLevel
+impl core::marker::UnsafeUnpin for achart_palette::CommandLevel
+impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::CommandLevel
+impl core::panic::unwind_safe::UnwindSafe for achart_palette::CommandLevel
 pub struct achart_palette::DecodedHistory
 pub achart_palette::DecodedHistory::history: achart_palette::history::History
 pub achart_palette::DecodedHistory::warnings: alloc::vec::Vec<achart_palette::history::HistoryWarning>
@@ -3672,6 +3817,11 @@ pub const fn achart_palette::view::Palette::symbol_search(&self) -> &achart_pale
 pub fn achart_palette::view::Palette::tick(&mut self, &achart_palette::rows::QueryContext<'_>) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::undo_pressed(&mut self) -> alloc::vec::Vec<achart_palette::view::PaletteEffect>
 pub fn achart_palette::view::Palette::with_style(achart_palette::view::PaletteStyle) -> Self
+impl achart_palette::view::Palette
+pub fn achart_palette::view::Palette::capturing_keys(&self) -> bool
+pub fn achart_palette::view::Palette::key_feedback(&mut self, achart_palette::KeyFeedback)
+pub fn achart_palette::view::Palette::locked_command(&self, &str) -> bool
+pub fn achart_palette::view::Palette::set_locked_commands(&mut self, alloc::vec::Vec<alloc::string::String>)
 impl achart_palette::view::Palette
 pub fn achart_palette::view::Palette::input(&mut self, &achart_draw::input::Input, &achart_palette::rows::QueryContext<'_>, &achart_palette::view::DrawContext<'_>) -> achart_palette::view::PaletteResponse
 pub fn achart_palette::view::Palette::text(&mut self, &achart_draw::input::TextEvent, &achart_palette::rows::QueryContext<'_>, &achart_palette::view::DrawContext<'_>) -> achart_palette::view::PaletteResponse

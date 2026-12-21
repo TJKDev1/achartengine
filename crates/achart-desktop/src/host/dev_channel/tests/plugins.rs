@@ -55,11 +55,28 @@ fn state_of(host: &mut Host, plugin: &str) -> Json {
 fn a_plugin_that_asks_for_nothing_is_linked_and_loads_at_once() {
     let (mut host, channel) = opened("dev-link");
     let path = built("dev-link", "achart-test-plugin-logger");
-    let answer = load(&mut host, &path).unwrap();
+    let outside = path.with_extension("out");
+    let request = Json::Object(vec![
+        ("path".to_owned(), Json::Str(path.display().to_string())),
+        (
+            "output".to_owned(),
+            Json::Str(outside.display().to_string()),
+        ),
+    ]);
+    let answer = ask(&mut host, "plugins.load", Some(request.clone())).unwrap();
     assert_eq!(text(get(&answer, "state")), "compiling", "{answer:?}");
     finish(&mut host, LOGGER);
     assert_eq!(state_of(&mut host, LOGGER), Json::Str("loaded".to_owned()));
 
+    for op in ["record.start", "record.stop", "render.chart"] {
+        let error = ask(&mut host, op, Some(request.clone())).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Unsupported, "{op}");
+    }
+    assert!(!outside.exists(), "no output beside the developer's build");
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
+        1
+    );
     let list = ask(&mut host, "plugins.list", None).unwrap();
     let entry = &items(get(&list, "plugins"))[0];
     assert_eq!(get(entry, "linked"), &Json::Bool(true), "linked");
@@ -263,6 +280,11 @@ fn a_command_run_over_the_channel_is_marked_as_a_developer_tools() {
     );
 
     let cases = [
+        (
+            r#"{"plugin":"app","command":"quit"}"#,
+            ErrorKind::NotFound,
+            "an app command",
+        ),
         (
             r#"{"plugin":"test.marker","command":"mark-at"}"#,
             ErrorKind::Refused,
@@ -495,4 +517,140 @@ fn a_command_runs_with_its_arguments() {
     )
     .unwrap_err();
     assert_eq!(bad.kind, ErrorKind::BadRequest, "{bad}");
+}
+
+/// Give a test plugin an order request without giving it any order code.
+fn trader(package: &str) -> Vec<u8> {
+    use crate::install::fixtures::{TRADER, encoded};
+    achart_host::with_section(
+        &wasm(package),
+        achart_abi::manifest::SECTION,
+        &encoded!(TRADER),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_order_request_hides_even_an_ordinary_command_before_any_grant() {
+    let (mut host, _channel) = opened("dev-cmd");
+    host.load_plugin(&trader("achart-test-plugin-marker"), &[])
+        .unwrap();
+    let list = ask(&mut host, "commands.list", None).unwrap();
+    assert!(items(get(&list, "commands")).is_empty(), "{list:?}");
+    let command = args(r#"{"plugin":"test.trader","command":"mark"}"#);
+    let error = ask(&mut host, "commands.run", Some(command)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    host.deliver();
+    assert!(host.take_unreached().is_empty());
+}
+
+fn trading_node(host: &mut Host) -> achart_core::NodeId {
+    use achart_abi::{Settings, SettingsCodec};
+    let settings = Settings::new()
+        .with("start", 100.0)
+        .with("volatility", 0.1)
+        .encode()
+        .unwrap();
+    let node = host
+        .add_node("test.trader", settings, crate::YourDefaults::none())
+        .unwrap();
+    super::wake_and_step(host, node, 10);
+    node
+}
+
+#[test]
+fn an_unlinked_traders_settings_and_logs_stay_private_without_grants() {
+    let (mut host, _channel) = opened("dev-hide");
+    host.load_plugin(&trader("achart-test-plugin-logger"), &[])
+        .unwrap();
+    let node = trading_node(&mut host);
+    let graph = ask(&mut host, "graph.nodes", None).unwrap();
+    let first = items(get(&graph, "nodes")).first().unwrap();
+    assert_eq!(get(first, "settings"), &Json::Null);
+    let filter = args(&format!(r#"{{"node":{}}}"#, node.index()));
+    let record = ask(&mut host, "record.start", Some(filter.clone())).unwrap_err();
+    assert_eq!(record.kind, ErrorKind::Unsupported, "{record}");
+    for query in [None, Some(filter)] {
+        let page = ask(&mut host, "logs.read", query).unwrap();
+        assert!(
+            super::number(get(&page, "next")) > 0,
+            "the logger wrote lines"
+        );
+        assert!(items(get(&page, "lines")).is_empty(), "{page:?}");
+    }
+}
+
+#[test]
+fn a_linked_trader_keeps_its_node_and_grants_when_the_tool_asks_to_unload() {
+    let (mut host, channel) = opened("dev-keep");
+    let path = built("dev-keep", "achart-test-plugin-logger");
+    let module = trader("achart-test-plugin-logger");
+    std::fs::write(&path, &module).unwrap();
+    load(&mut host, &path).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+    let mut approval = prompt.approval();
+    approval.approved.clear();
+    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(approval.clone()));
+    finish(&mut host, prompt.plugin());
+    let node = trading_node(&mut host);
+    let plugin = args(r#"{"plugin":"test.trader"}"#);
+    let page = ask(&mut host, "logs.read", Some(plugin.clone())).unwrap();
+    assert!(!items(get(&page, "lines")).is_empty(), "linked logs");
+    let error = ask(&mut host, "plugins.unload", Some(plugin.clone())).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    let graph = ask(&mut host, "graph.nodes", None).unwrap();
+    let first = items(get(&graph, "nodes")).first().unwrap();
+    assert_eq!(super::number(get(first, "id")), super::index(node));
+    assert_eq!(get(first, "settings"), &Json::Null);
+    let reload = ask(&mut host, "plugins.reload", Some(plugin)).unwrap();
+    assert_eq!(text(get(&reload, "state")), "waiting-for-user");
+    let installed = PluginFolder::new(channel.folder().join("plugins"));
+    assert_eq!(installed.approval(prompt.plugin()).unwrap(), Some(approval));
+    assert_eq!(std::fs::read(path).unwrap(), module);
+}
+
+#[test]
+fn the_tool_cannot_answer_its_own_prompt_or_act_through_the_window() {
+    let (mut host, channel) = opened("dev-user");
+    let path = built("dev-user", "achart-test-plugin-marker");
+    load(&mut host, &path).unwrap();
+    let installed = PluginFolder::new(channel.folder().join("plugins"));
+    let request = args(r#"{"plugin":"test.marker","approved":true,"key":"Enter"}"#);
+    for op in [
+        "prompt.answer",
+        "prompt.close",
+        "prompt.open",
+        "orders.confirm",
+        "broker.arm",
+        "keys.enter",
+        "panic",
+        "safe-mode",
+        "input.key",
+        "input.chord",
+        "input.click",
+        "plugins.grant",
+        "plugins.user-hosts",
+        "grants.write",
+        "secrets.read",
+        "store.read",
+        "preferences.read",
+        "trust-mark.read",
+        "orders.send",
+        "orders.cancel",
+        "orders.change",
+        "graph.edit",
+        "graph.wire",
+        "brokers.list",
+        "brokers.configure",
+        "code.run",
+    ] {
+        let error = ask(&mut host, op, Some(request.clone())).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::UnknownOp, "{op}: {error}");
+    }
+    assert_eq!(
+        state_of(&mut host, "test.marker"),
+        Json::Str("waiting-for-user".to_owned())
+    );
+    assert!(installed.approval("test.marker").unwrap().is_none());
+    assert_eq!(host.take_dev_prompt().unwrap().plugin(), "test.marker");
 }

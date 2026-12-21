@@ -49,7 +49,8 @@
 //! widget whether the panel uses it or not. What only the host draws stays behind a feature,
 //! off by default, so it adds nothing to a plugin: `row-parts` gives a [`List`]'s rows the
 //! command palette's grid of an icon, a hint, keys and a chevron ([`Rows::parts`]), and adds
-//! [`Widget::KeyHint`], the keys in its footer.
+//! [`Widget::KeyHint`], the keys in its footer. `button-shortcuts` adds `Widget::ButtonWithShortcut`
+//! for a muted shortcut beside a button label.
 
 #![no_std]
 

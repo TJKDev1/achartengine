@@ -18,6 +18,8 @@ use crate::{ErrorKind, HostRequest};
 fn calls() -> Vec<ShellCall<'static>> {
     let mut calls = vec![
         ShellCall::OpenWindow,
+        ShellCall::SetActiveTool(Some("achart.trendline")),
+        ShellCall::SetActiveTool(None),
         ShellCall::CloseWindow(WindowId(4)),
         ShellCall::KeyboardTarget {
             window: WindowId(1),
@@ -149,7 +151,7 @@ fn encoded(call: ShellCall<'_>) -> Vec<u8> {
 #[expect(clippy::too_many_lines, reason = "one short case per kind of call")]
 #[test]
 fn the_layouts_are_fixed() {
-    let cases: [(ShellCall<'_>, &[u8]); 18] = [
+    let cases: [(ShellCall<'_>, &[u8]); 20] = [
         (ShellCall::OpenWindow, &[0x91, 17]),
         (ShellCall::CloseWindow(WindowId(4)), &[0x92, 18, 4]),
         (
@@ -232,6 +234,8 @@ fn the_layouts_are_fixed() {
             &[0x95, 30, 8, 5, 3, 1],
         ),
         (ShellCall::PluginManager, &[0x91, 31]),
+        (ShellCall::SetActiveTool(Some("t")), &[0x92, 39, 0xa1, b't']),
+        (ShellCall::SetActiveTool(None), &[0x92, 39, 0xc0]),
         (ShellCall::Install, &[0x91, 32]),
         (
             ShellCall::OpenPalette {
@@ -331,7 +335,8 @@ fn opening_and_splitting_answer_an_id() {
             | ShellCall::PluginManager
             | ShellCall::Install
             | ShellCall::OpenPalette { .. }
-            | ShellCall::SetChartType { .. } => ShellCallAnswer::Done,
+            | ShellCall::SetChartType { .. }
+            | ShellCall::SetActiveTool(_) => ShellCallAnswer::Done,
         };
         assert_eq!(call.answer(), expected, "{call:?}");
     }
@@ -375,6 +380,8 @@ fn values_out_of_range_are_malformed() {
     assert_malformed(&[0x93, 26, 5, 0xa0], "a symbol: a str of 1 to 64 bytes");
     assert_malformed(&[0x93, 27, 5, 0xa0], "a timeframe: a str of 1 to 16 bytes");
     assert_malformed(&[0x93, 36, 5, 0xa1, b'K'], "a plugin's id");
+    assert_malformed(&[0x92, 39, 0xa0], "a plugin's id");
+    assert_malformed(&[0x92, 39, 0xa1, b'T'], "a plugin's id");
     assert_malformed(&[0x93, 36, 5, 0xa0], "a plugin's id");
     assert_malformed(&[0x94, 23, 5, 2, 0], "a direction");
     assert_malformed(&[0x94, 23, 5, 0, 2], "a place");
@@ -485,7 +492,7 @@ fn symbols_and_timeframes_have_a_longest() {
 }
 
 #[test]
-fn only_tags_17_to_33_and_36_are_shell_calls() {
+fn only_tags_17_to_33_36_and_39_are_shell_calls() {
     assert!(!super::is_shell_call(16));
     assert!(super::is_shell_call(17));
     assert!(super::is_shell_call(33));
@@ -493,7 +500,8 @@ fn only_tags_17_to_33_and_36_are_shell_calls() {
     assert!(!super::is_shell_call(35));
     assert!(super::is_shell_call(36));
     assert!(!super::is_shell_call(37));
-    for tag in [16, 34, 35, 37] {
+    assert!(super::is_shell_call(39));
+    for tag in [16, 34, 35, 37, 38, 40] {
         let mut reader = Reader::new(&[]);
         assert!(ShellCall::read(&mut reader, tag, 1).is_err(), "{tag}");
     }

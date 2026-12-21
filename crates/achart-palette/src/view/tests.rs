@@ -1394,6 +1394,181 @@ fn app_command_form_validates_and_submits_arguments() {
 }
 
 #[test]
+fn command_chevron_opens_keys_but_locked_commands_cannot_capture_or_reset() {
+    let flags = CommandFlags {
+        sensitive: true,
+        ..CommandFlags::default()
+    };
+    let commands = [AppCommand {
+        command: command_with("view.reset", "Reset View", flags),
+        shortcut: None,
+        toggled_on: None,
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.set_locked_commands(vec!["view.reset".into()]);
+    assert!(!palette.locked_command("view.other"));
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(commit(&mut palette, "reset", &ctx, &draw));
+    let original = palette
+        .rows()
+        .iter()
+        .find(|row| row.title == "Reset View")
+        .unwrap()
+        .clone();
+    let frame = palette.draw(placement(), &draw);
+    let row = find_label(frame.semantic.as_ref().unwrap(), "Reset View")
+        .unwrap()
+        .rect;
+    let chevron = (
+        row.x + row.width - row.height * 0.5,
+        row.y + row.height * 0.5,
+    );
+    let opened = click_point(&mut palette, chevron, &ctx, &draw);
+    assert!(opened.effects.is_empty());
+    assert_eq!(palette.selected_row().unwrap().hint, "App key");
+    assert!(!palette.selected_row().unwrap().sensitive);
+    let run = palette.rows().last().unwrap();
+    assert_eq!(run.id, original.id);
+    assert!(run.sensitive);
+    let enter = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(enter.effects.is_empty() && !palette.capturing_keys());
+    assert_eq!(
+        palette
+            .rows()
+            .iter()
+            .map(|row| row.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Keys", "Run"]
+    );
+}
+
+#[test]
+fn shortcut_conflicts_keep_the_current_owner_unless_the_user_selects_take() {
+    let commands = [app_cmd("view.reset", "Reset View")];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "reset", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(palette.selected_row().unwrap().hint, "Unbound");
+    let owner = crate::CommandOwner::Plugin("grid".into());
+    let conflict = KeyFeedback::Conflict {
+        edit: Box::new(KeyEdit::Reset),
+        chord: "Ctrl+0".into(),
+        other: (owner.clone(), "toggle".into(), "Toggle Grid".into()),
+    };
+    palette.key_feedback(conflict.clone());
+    assert_eq!(palette.selected_row().unwrap().title, "Keep on Toggle Grid");
+    let PaletteLevel::Command(level) = palette.level() else {
+        panic!("expected command level");
+    };
+    assert_eq!(level.pending(), Some((&KeyEdit::Reset, &owner, "toggle")));
+    let keep = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert!(keep.effects.is_empty() && !palette.capturing_keys());
+    assert_eq!(palette.selected_row().unwrap().hint, "Unbound");
+    palette.key_feedback(conflict);
+    drop(palette.input(&named_key(NamedKey::ArrowUp), &ctx, &draw));
+    let take = palette.input(&named_key(NamedKey::Enter), &ctx, &draw);
+    assert_eq!(take.effects, [PaletteEffect::Rebind(KeyEdit::Take)]);
+}
+
+#[test]
+fn capture_treats_only_plain_backspace_as_remove_and_escape_restores_the_shortcut() {
+    let commands = [AppCommand {
+        shortcut: Some("Cmd+0".into()),
+        ..app_cmd("view.reset", "Reset View")
+    }];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let (history, theme) = (History::new(), dark_theme());
+    let (ctx, draw) = (qctx(&sources, &history, 100), draw_ctx(&theme));
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "reset", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(palette.selected_row().unwrap().hint, "Cmd+0");
+    assert_eq!(palette.rows().last().unwrap().title, "Reset keys");
+    drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
+    assert!(palette.capturing_keys());
+    assert_eq!(palette.rows().len(), 1);
+    assert_eq!(palette.selected_row().unwrap().hint, "Press keys");
+    let frame = palette.draw(placement(), &draw);
+    let root = frame.semantic.as_ref().unwrap();
+    assert!(find_label(root, "Esc Cancel").is_some());
+    assert!(find_label(root, "Esc Back").is_none());
+    let shifted = KeyEvent {
+        key: KeyName::Named(NamedKey::Backspace),
+        unmodified: KeyName::Named(NamedKey::Backspace),
+        state: KeyState::Pressed,
+        modifiers: Modifiers::SHIFT,
+    };
+    let bind = palette.input(&Input::Key(shifted.clone()), &ctx, &draw);
+    assert_eq!(
+        bind.effects,
+        [PaletteEffect::Rebind(KeyEdit::Bind(shifted))]
+    );
+    palette.key_feedback(KeyFeedback::Refused("Reserved".into()));
+    assert!(palette.capturing_keys());
+    assert_eq!(palette.selected_row().unwrap().hint, "Reserved");
+    let remove = palette.input(&named_key(NamedKey::Backspace), &ctx, &draw);
+    assert_eq!(remove.effects, [PaletteEffect::Rebind(KeyEdit::Remove)]);
+    drop(palette.input(&named_key(NamedKey::Escape), &ctx, &draw));
+    assert!(!palette.capturing_keys());
+    assert_eq!(palette.selected_row().unwrap().hint, "Cmd+0");
+}
+
+#[test]
+fn an_external_edit_does_not_undo_a_shortcut() {
+    let commands = [app_cmd("view.reset", "Reset View")];
+    let sources = Sources {
+        app_commands: &commands,
+        ..Sources::default()
+    };
+    let history = History::new();
+    let ctx = qctx(&sources, &history, 100);
+    let theme = dark_theme();
+    let draw = DrawContext {
+        theme: &theme,
+        measure: &HalfEm,
+    };
+    let mut palette = Palette::new();
+    palette.open(Some(Scope::Commands), &ctx);
+    drop(palette.draw(placement(), &draw));
+    drop(commit(&mut palette, "reset", &ctx, &draw));
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    palette.key_feedback(KeyFeedback::Refused("App key".into()));
+    assert!(
+        !palette.capturing_keys(),
+        "refusing Reset must not start capture"
+    );
+    palette.key_feedback(KeyFeedback::Saved {
+        shortcut: None,
+        message: "Removed keys".into(),
+        undo: true,
+    });
+    assert!(palette.before_external_edit().is_empty());
+    assert_eq!(
+        palette.undo_pressed(),
+        [PaletteEffect::Rebind(KeyEdit::Undo)]
+    );
+}
+
+#[test]
 fn plugin_command_form_matches_owner_and_submits_arguments() {
     let mk_plug = |pid, cid, title, ts| PluginCommand {
         plugin_id: String::from(pid),
@@ -1426,6 +1601,12 @@ fn plugin_command_form_matches_owner_and_submits_arguments() {
     palette.open(Some(Scope::Commands), &ctx);
     drop(palette.draw(placement(), &draw));
     drop(commit(&mut palette, "plug execute", &ctx, &draw));
+    let original = palette.selected_row().unwrap().action.clone();
+    drop(palette.input(&named_key(NamedKey::ArrowRight), &ctx, &draw));
+    assert_eq!(palette.selected_row().unwrap().title, "Keys");
+    assert_eq!(palette.rows().last().unwrap().title, "p.two");
+    drop(palette.input(&named_key(NamedKey::ArrowDown), &ctx, &draw));
+    assert_eq!(palette.selected_row().unwrap().action, original);
     drop(palette.input(&named_key(NamedKey::Enter), &ctx, &draw));
     assert!(
         matches!(palette.level(), PaletteLevel::Form { state, .. } if state.title() == "Plug Execute"),
