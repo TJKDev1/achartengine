@@ -104,7 +104,8 @@ impl Host {
         for node in &mut graph.nodes {
             let owner = graph.owners.get(&node.id).copied();
             if let Some(schema) = self.node_schema(&node.description.kind)
-                && saved.refresh_node(schema, node.id, owner, &mut node.description) == Some(true)
+                && let Some(Refresh::Rewritten(())) =
+                    saved.refresh_node(schema, node.id, owner, &mut node.description)
             {
                 rewritten.push(node.id);
             }
@@ -223,7 +224,7 @@ impl SavedLayers<'_> {
         id: NodeId,
         owner: Option<Owner>,
         description: &mut NodeDescription,
-    ) -> Option<bool> {
+    ) -> Option<Refresh<()>> {
         let cache = Cache {
             subject: Subject::Node(id),
             plugin: &description.kind,
@@ -232,11 +233,11 @@ impl SavedLayers<'_> {
         };
         let preset = self.preset(cache.plugin, id);
         let Refresh::Rewritten(bytes) = refresh_cache(schema, &cache, owner, preset, self)? else {
-            return Some(false);
+            return Some(Refresh::Unchanged);
         };
         description.settings = bytes;
         description.settings_version = schema.version;
-        Some(true)
+        Some(Refresh::Rewritten(()))
     }
 
     fn refresh_series(
@@ -254,6 +255,7 @@ impl SavedLayers<'_> {
             version,
             settings: &series.settings,
         };
+        // Opening keeps the saved series on failure as well as when nothing changed.
         let Some(Refresh::Rewritten(bytes)) =
             refresh_cache(schema, &cache, series.owner, None, self)
         else {
@@ -265,9 +267,9 @@ impl SavedLayers<'_> {
     }
 }
 
-enum Refresh {
+enum Refresh<T> {
     Unchanged,
-    Rewritten(Vec<u8>),
+    Rewritten(T),
 }
 
 fn refresh_cache(
@@ -276,7 +278,7 @@ fn refresh_cache(
     owner: Option<Owner>,
     preset: Option<TargetScope>,
     source: &mut SavedLayers<'_>,
-) -> Option<Refresh> {
+) -> Option<Refresh<Vec<u8>>> {
     let plugin = cache.plugin;
     let from = cache.version;
     if from > schema.version || (source.legacy && from == schema.version) {

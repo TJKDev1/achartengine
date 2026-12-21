@@ -27,6 +27,7 @@ pub struct Reloaded {
     /// What started again on the new module: the plugin's nodes and its catalog, reported as
     /// [`Host::set_approval`] reports a change of grants. The nodes start again in one undo
     /// step labelled `Reload` and the plugin's name unless their settings version changes.
+    /// An upgrade restarts nodes outside undo history. See `migrated_layers` and `history_dropped`.
     pub restarted: Regranted,
     /// Whether the plugin is the app's shell and started again on the new module with the
     /// state it saved first. `false` if it isn't the shell, or if the new instance didn't
@@ -36,7 +37,7 @@ pub struct Reloaded {
     /// loaded series plugin. Each starts again on the new module at the next
     /// [`before_frame`](Host::before_frame), with the settings the graph holds for it.
     pub series: Vec<SeriesId>,
-    /// Previously unbuilt nodes restored by a settings upgrade.
+    /// Nodes left unbuilt on open or unload that the upgrade started.
     pub activated: Vec<NodeId>,
     /// Layers upgraded outside undo history, including values the upgrade dropped.
     pub migrated_layers: Vec<LayerMigration>,
@@ -48,6 +49,8 @@ pub struct Reloaded {
 /// running.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReloadRefused {
+    /// Close the plugin's catalog or palette before retrying the upgrade.
+    OpenInstances,
     /// The module's manifest names this other plugin.
     OtherPlugin(String),
     /// The module's nodes would take another role than the loaded plugin's: a panel, compute,
@@ -76,6 +79,9 @@ pub enum ReloadRefused {
 impl fmt::Display for ReloadRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::OpenInstances => {
+                f.write_str("close the plugin's catalog or palette and retry the upgrade")
+            }
             Self::OtherPlugin(id) => write!(f, "the new module is the plugin `{id}`"),
             Self::OtherRole { loaded, new } => write!(
                 f,

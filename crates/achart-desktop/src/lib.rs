@@ -207,6 +207,8 @@ pub enum DesktopError {
     UnknownPlugin(String),
     /// A new build of a loaded plugin's module can't replace the one it runs (#261).
     Reload(ReloadRefused),
+    /// A live settings upgrade failed. The old graph and module remain active.
+    Migration(achart_core::MigrationError),
     /// Nodes failed in a step, in the order they ran.
     Step(Vec<RunError>),
     /// A chart couldn't act on input or draw.
@@ -253,6 +255,7 @@ impl fmt::Display for DesktopError {
             Self::Compiling(id) => write!(f, "`{id}` is still compiling"),
             Self::UnknownPlugin(id) => write!(f, "no plugin `{id}` is loaded"),
             Self::Reload(refused) => write!(f, "can't reload the plugin: {refused}"),
+            Self::Migration(error) => write!(f, "cannot migrate plugin nodes: {error}"),
             Self::Step(errors) => {
                 let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
                 write!(f, "the step failed: {}", messages.join("; "))
@@ -292,6 +295,7 @@ impl std::error::Error for DesktopError {
             Self::Settings(error) => Some(error),
             Self::Series(error) => Some(error),
             Self::Reload(refused) => Some(refused),
+            Self::Migration(error) => Some(error),
             Self::NotANode(_)
             | Self::NotAPanel(_)
             | Self::NotAShell(_)

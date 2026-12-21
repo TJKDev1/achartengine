@@ -38,13 +38,14 @@ impl Host {
                 .series_in_order()
                 .any(|(_, series)| series.kind == *id)
             || self.drawings.plugins.contains_key(id)
-            || self.catalogs.contains_key(id)
-            || self.palettes.contains_key(id)
         {
             return Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
                 loaded: old,
                 new,
             }));
+        }
+        if self.catalogs.contains_key(id) || self.palettes.contains_key(id) {
+            return Err(DesktopError::Reload(ReloadRefused::OpenInstances));
         }
         Ok(true)
     }
@@ -76,13 +77,13 @@ impl Host {
                 wires.retain(|entry| !restored.contains(&entry.connection));
                 Ok::<_, MigrationError>(())
             })
-            .map_err(|error| NodeError {
-                message: error.to_string(),
-            })?;
+            .map_err(DesktopError::Migration)?;
+        // A saved layer can return through history. Remember losses under both schemas.
         self.remember_workspace_losses(&staged.candidate.manifest.id);
         self.workspace_file.record_upgrade(&report.migrated_layers);
         self.register_plugin(&staged.candidate);
-        self.publish_plugin(staged);
+        let id = self.publish_plugin(staged);
+        self.remember_workspace_losses(&id);
         Ok(report)
     }
 }
