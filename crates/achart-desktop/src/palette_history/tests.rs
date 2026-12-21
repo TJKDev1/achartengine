@@ -1326,22 +1326,10 @@ fn symbol_batches_survive_restart_and_obey_preferences() {
     let index = disk.symbol_index().unwrap().unwrap();
     assert!(index.get("a", "pair").is_none());
     assert!(index.get("b", "pair").is_some());
-    assert!(
-        PaletteHistoryFile::open(&path)
-            .unwrap()
-            .remove_plugin("b")
-            .unwrap()
-    );
-    assert_eq!(
-        PaletteHistoryFile::open(&path)
-            .unwrap()
-            .symbol_index()
-            .unwrap()
-            .unwrap()
-            .entries()
-            .len(),
-        0
-    );
+    let mut remover = PaletteHistoryFile::open(&path).unwrap();
+    assert!(remover.remove_plugin("b").unwrap());
+    let mut disk = PaletteHistoryFile::open(&path).unwrap();
+    assert_eq!(disk.symbol_index().unwrap().unwrap().entries().len(), 0);
     fs::remove_dir_all(folder).unwrap();
 }
 
