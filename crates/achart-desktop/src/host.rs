@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::rc::Rc;
 
 use achart_abi::{Settings, SettingsCodec};
@@ -196,6 +197,24 @@ impl ReadPlugin {
             role,
         })
     }
+
+    /// Pairs the compiled module with its sections and grants without installing it.
+    fn compiled(
+        self,
+        module: <WasmtimeRuntime as Runtime>::Module,
+        approved: Vec<Permission>,
+    ) -> Loaded {
+        Loaded {
+            module,
+            manifest: self.manifest,
+            role: self.role,
+            schema: self.schema,
+            services: self.services,
+            commands: self.commands,
+            approved,
+            digest: self.digest,
+        }
+    }
 }
 
 /// A plugin's compiled module and what was read from it, with the user's approval.
@@ -383,34 +402,24 @@ impl Host {
         module: <WasmtimeRuntime as Runtime>::Module,
         approved: Vec<Permission>,
     ) -> String {
-        let ReadPlugin {
-            manifest,
-            role,
-            schema,
-            services,
-            commands,
-            digest,
-        } = read;
+        let candidate = read.compiled(module, approved);
+        // Ordinary loads and same-version reloads make services and commands available
+        // during Init. A migration must wait until the graph accepts the new nodes.
+        self.register_plugin(&candidate);
+        let Ok(staged) = self.stage_plugin(candidate, |id, graph, factory, left_out| {
+            let (unbuilt, unconnected) = left_out.parts_mut();
+            // Each failed node stays unbuilt with its error. The install still succeeds.
+            let _rebuilt = graph.rebuild_unbuilt(id, factory, unbuilt, unconnected);
+            Ok::<_, Infallible>(())
+        });
+        self.publish_plugin(staged)
+    }
+
+    fn register_plugin(&self, plugin: &Loaded) {
+        let id = &plugin.manifest.id;
         // What's unmet is the app's to ask about, once it has loaded every plugin.
-        let _unmet = self.bus.install_services(&manifest.id, services.clone());
-        self.bus.install_commands(&manifest.id, commands.clone());
-        let id = manifest.id.clone();
-        self.plugins.insert(
-            id.clone(),
-            Loaded {
-                module,
-                manifest,
-                role,
-                schema,
-                services,
-                commands,
-                approved,
-                digest,
-            },
-        );
-        self.build_back_nodes_of(&id);
-        self.forget_removal_if_back(&id);
-        id
+        let _unmet = self.bus.install_services(id, plugin.services.clone());
+        self.bus.install_commands(id, plugin.commands.clone());
     }
 
     /// Starts a node of the loaded plugin `plugin` with `settings`, adds it to the graph
