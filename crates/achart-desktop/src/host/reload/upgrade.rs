@@ -1,5 +1,6 @@
 //! Publish a settings upgrade only after the graph accepts all its nodes and wires.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use achart_core::{
@@ -12,6 +13,9 @@ use super::{
 };
 use crate::host::wires::{candidates, same_kind};
 
+#[cfg(test)]
+mod tests;
+
 impl Host {
     pub(super) fn check_upgrade(
         &self,
@@ -20,8 +24,11 @@ impl Host {
     ) -> Result<bool, DesktopError> {
         let old = settings_version(loaded.schema.as_ref());
         let new = settings_version(read.schema.as_ref());
-        if old == new {
-            return Ok(false);
+        let incompatible = ReloadRefused::SettingsVersion { loaded: old, new };
+        match new.cmp(&old) {
+            Ordering::Equal => return Ok(false),
+            Ordering::Less => return Err(DesktopError::Reload(incompatible)),
+            Ordering::Greater => {}
         }
         let id = &read.manifest.id;
         let node_only = loaded
@@ -30,8 +37,7 @@ impl Host {
             .iter()
             .chain(&read.manifest.roles)
             .all(|role| matches!(role, Role::Compute | Role::Sink | Role::Panel));
-        if new < old
-            || !node_only
+        if !node_only
             || self.series_kinds.contains_key(id)
             || self
                 .graph
@@ -39,10 +45,7 @@ impl Host {
                 .any(|(_, series)| series.kind == *id)
             || self.drawings.plugins.contains_key(id)
         {
-            return Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
-                loaded: old,
-                new,
-            }));
+            return Err(DesktopError::Reload(incompatible));
         }
         if self.catalogs.contains_key(id) || self.palettes.contains_key(id) {
             return Err(DesktopError::Reload(ReloadRefused::OpenInstances));
