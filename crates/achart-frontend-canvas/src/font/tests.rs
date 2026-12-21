@@ -90,3 +90,20 @@ fn the_weight_and_size_lead() {
         );
     }
 }
+
+#[test]
+fn css_colours_pad_every_byte_but_font_escapes_do_not() {
+    for byte in 0..=u8::MAX {
+        let mut colour = String::new();
+        super::push_hex(&mut colour, byte, true);
+        assert_eq!(colour, alloc::format!("{byte:02x}"));
+        let ch = char::from(byte);
+        if ch.is_control() {
+            let name = String::from(ch);
+            assert_eq!(
+                css_font(400, 12.0, &[name]),
+                alloc::format!(r#"400 12px "\{byte:x} ""#)
+            );
+        }
+    }
+}

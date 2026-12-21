@@ -1,6 +1,5 @@
 //! The mapping from each draw command to canvas calls.
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -8,7 +7,7 @@ use achart_draw::theme::{ColorToken, Theme};
 use achart_draw::{Color, Command, Font, Length, Paint, Point, Rect, Stroke, Weight, shadow};
 
 use crate::dash::{Bounds, Dashes, Run, visible, wrap};
-use crate::font::css_font;
+use crate::font::{css_font, push_hex};
 use crate::grid::{Grid, Span};
 use crate::{Canvas2d, LineCap, Surface};
 
@@ -593,7 +592,12 @@ struct TextFont<'a> {
 /// `color` as CSS, `#rrggbbaa`.
 fn css_color(color: Color) -> String {
     let Color { r, g, b, a } = color;
-    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    let mut css = String::with_capacity(9);
+    css.push('#');
+    for component in [r, g, b, a] {
+        push_hex(&mut css, component, true);
+    }
+    css
 }
 
 fn is_finite(point: Point) -> bool {

@@ -375,52 +375,46 @@ impl Theme {
         warnings
     }
 
-    fn resolve(&mut self) {
-        let (resolution, mark_warnings) = self.resolve_marks();
-        let mut warnings = self.layer_warnings();
-        warnings.extend(resolution.warnings);
-        warnings.extend(mark_warnings);
-        warnings.extend(contrast::ladder(&resolution.table));
-        self.table = resolution.table;
-        self.origins = resolution.origins;
-        self.raised = resolution.raised;
-        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
-        self.warnings = warnings;
-    }
-
     /// Resolves the layers until the marks of live and paper trading stand apart from every
     /// other colour. While they don't, the topmost layer that sets either loses its values for
     /// both, with a warning for each such layer.
-    fn resolve_marks(&mut self) -> (resolve::Resolution, Vec<Warning>) {
+    fn resolve(&mut self) {
         let mut dropped = Vec::new();
-        let mut warnings = Vec::new();
-        loop {
+        let mut mark_warnings = Vec::new();
+        let resolved = loop {
             let resolution = resolve::resolve(&self.layers, self.mode, dropped.clone());
             // `color_on` reads the table, so the check needs this round's values.
-            self.table = resolution.table.clone();
-            self.raised = resolution.raised.clone();
+            self.table = resolution.table;
+            self.raised = resolution.raised;
+            self.origins = resolution.origins;
             if contrast::marks_apart(|token, step| self.color_on(token, step)) {
-                return (resolution, warnings);
+                break resolution.warnings;
             }
             let topmost_setter = [ColorToken::Live, ColorToken::Paper]
                 .into_iter()
-                .filter_map(|token| match resolution.origins.get(token.into()) {
+                .filter_map(|token| match self.origins.get(token.into()) {
                     Some(Origin::Layer { index, .. }) => Some(*index),
                     Some(Origin::Base) | None => None,
                 })
                 .max();
-            warnings.push(Warning::MarksTooClose {
+            mark_warnings.push(Warning::MarksTooClose {
                 layer: topmost_setter,
             });
             let Some(index) = topmost_setter else {
-                return (resolution, warnings);
+                break resolution.warnings;
             };
             for token in [ColorToken::Live, ColorToken::Paper] {
                 for mode in [None, Some(self.mode)] {
                     dropped.push((Origin::Layer { index, mode }, token.into()));
                 }
             }
-        }
+        };
+        let mut warnings = self.layer_warnings();
+        warnings.extend(resolved);
+        warnings.extend(mark_warnings);
+        warnings.extend(contrast::ladder(&self.table));
+        warnings.extend(contrast::check(|token, step| self.color_on(token, step)));
+        self.warnings = warnings;
     }
 }
 

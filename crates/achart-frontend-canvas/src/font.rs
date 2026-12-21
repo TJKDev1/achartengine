@@ -76,25 +76,14 @@ fn push_u64(out: &mut String, mut value: u64) {
     }
 }
 
-fn push_hex(out: &mut String, mut value: u32) {
-    let mut buf = [b'0'; 8];
-    let mut len = 0;
-    for slot in &mut buf {
-        let nibble = u8::try_from(value & 0xf).unwrap_or(0);
-        *slot = if nibble < 10 {
-            b'0' + nibble
-        } else {
-            b'a' + (nibble - 10)
-        };
-        len += 1;
-        value >>= 4;
-        if value == 0 {
-            break;
-        }
+/// CSS colours use two hex digits per byte. Escaped control characters
+/// (U+0000..U+001F and U+007F..U+009F) omit a leading zero.
+pub(crate) fn push_hex(out: &mut String, byte: u8, padded: bool) {
+    let digit = |n: u8| char::from(if n < 10 { b'0' + n } else { b'a' + (n - 10) });
+    if padded || byte >= 16 {
+        out.push(digit(byte >> 4));
     }
-    for &byte in buf.get(..len).unwrap_or_default().iter().rev() {
-        out.push(char::from(byte));
-    }
+    out.push(digit(byte & 15));
 }
 
 /// Appends one family of a theme's font as CSS.
@@ -120,7 +109,7 @@ fn push_css_string(out: &mut String, text: &str) {
             }
             ch if ch.is_control() => {
                 out.push('\\');
-                push_hex(out, u32::from(ch));
+                push_hex(out, u8::try_from(ch).unwrap_or_default(), false);
                 out.push(' ');
             }
             ch => out.push(ch),
