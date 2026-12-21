@@ -174,10 +174,10 @@ pub enum ButtonKind {
     /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
     /// look like the main action.
     Destructive,
-    /// A toggle that is on, such as a pin that holds: drawn as a segmented control's selected
-    /// option, filled with `color.selected-option`, outlined with `color.selected-option-edge`
-    /// and labelled in `color.selected-option-text`. The same toggle when off is
-    /// [`Off`](Self::Off). A screen reader hears it as pressed.
+    /// A toggle that is on, labelled in `color.selected-option-text`. By default it shares a
+    /// selected option's fill and outline. A positive `width.selected-option-underline` replaces
+    /// both with a line along the bottom edge in `color.selected-option-underline`.
+    /// A screen reader hears it as pressed. The same toggle when off is [`Off`](Self::Off).
     On,
     /// The same toggle when off: drawn as [`Quiet`](Self::Quiet). A screen reader hears it as a
     /// toggle that isn't pressed, so the user knows pressing it turns something on.

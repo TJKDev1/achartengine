@@ -307,6 +307,53 @@ fn a_button_that_is_on_looks_like_a_selected_option() {
 }
 
 #[test]
+fn the_theme_can_underline_only_the_enabled_on_button() {
+    let mut panel = fixed(|| {
+        Widget::column(vec![
+            button(1, ButtonKind::Off, true),
+            button(2, ButtonKind::On, true),
+            button(3, ButtonKind::On, false),
+        ])
+    });
+    panel
+        .lengths
+        .set_length(LengthToken::SelectedOptionUnderlineWidth, 2.0);
+    let expected = lines(
+        r#"
+        |text "Go" 8,13 12px Text/Text
+        |fill SelectedOptionUnderline 0,46 28x2
+        |text "Go" 8,41 12px SelectedOptionText/Text
+        |outline TextFaint/ThinLineWidth 0,56 28x20
+        |text "Go" 8,69 12px TextFaint/Text
+        "#,
+    );
+    assert_eq!(render(&panel.view().commands), expected);
+}
+
+#[test]
+fn the_underline_stays_inside_an_icon_button() {
+    let mut panel = fixed(|| {
+        Widget::column(vec![Widget::Button(Button {
+            key: Key(1),
+            label: "Pin".into(),
+            icon: crate::ButtonIcon::Only(crate::Icon::PIN),
+            kind: ButtonKind::On,
+            on_press: Some(Message::Pressed(1)),
+        })])
+    });
+    for (width, top, height) in [(2.0, 18.0, 2.0), (24.0, 0.0, 20.0)] {
+        panel
+            .lengths
+            .set_length(LengthToken::SelectedOptionUnderlineWidth, width);
+        assert_eq!(
+            super::filled(&panel.view().commands, ColorToken::SelectedOptionUnderline),
+            [super::rect(0.0, top, 20.0, height)],
+            "underline width {width}"
+        );
+    }
+}
+
+#[test]
 fn a_screen_reader_hears_a_toggle_on_or_off_and_a_plain_button_as_neither() {
     let mut panel = crate::testing::Panel::new(
         (),

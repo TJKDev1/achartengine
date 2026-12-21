@@ -570,12 +570,28 @@ impl Painter<'_, '_> {
                 self.hover_fill(hovered, rect);
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
             }
-            (ButtonKind::On, true) => self.selected_chrome(rect),
+            (ButtonKind::On, true) => self.on_button(rect),
             (ButtonKind::Quiet | ButtonKind::Off, enabled) => {
                 self.hover_fill(hovered && enabled, rect);
             }
         }
         text
+    }
+
+    fn on_button(&mut self, rect: Rect) {
+        let width = self.ctx.length(LengthToken::SelectedOptionUnderlineWidth);
+        if width > 0.0 {
+            // An icon-only button has no label to underline. Mark the whole bottom edge.
+            let height = width.min(rect.height);
+            let bar = Rect {
+                y: rect.y + rect.height - height,
+                height,
+                ..rect
+            };
+            self.push(fill(ColorToken::SelectedOptionUnderline, bar));
+        } else {
+            self.selected_chrome(rect);
+        }
     }
 
     /// A checkbox's mark beside the first line of its label, and the label's lines from the
@@ -720,7 +736,6 @@ impl Painter<'_, '_> {
         self.ring(choices.key, rect);
     }
 
-    /// A selected option's fill and outline, which a button that is on shares.
     fn selected_chrome(&mut self, rect: Rect) {
         self.push(fill(ColorToken::SelectedOption, rect));
         self.push(outline(
