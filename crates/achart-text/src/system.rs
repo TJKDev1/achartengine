@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use fontdb::{Database, FaceInfo, Source};
+use fontdb::{Database, FaceInfo, Source, Stretch, Style};
 use skrifa::Font;
 
 /// A snapshot of installed faces. Only names, attributes and file locations stay in memory.
@@ -24,11 +24,13 @@ pub struct Face {
     metadata: FaceMetadata,
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq)]
 struct FaceMetadata {
     families: Vec<String>,
     weight: u16,
     post_script: String,
+    stretch: Stretch,
+    style: Style,
 }
 
 impl Catalog {
@@ -49,6 +51,29 @@ impl Catalog {
         &self.faces
     }
 
+    /// Finds a face by any family name, comparing names in Unicode lowercase.
+    ///
+    /// Prefers normal width, then upright style, then the CSS weight match.
+    /// Ties go to the first face in [`Self::faces`]. Returns `None` for an unknown family.
+    #[must_use]
+    pub fn find(&self, family: &str, weight: u16) -> Option<&Face> {
+        let family = family.to_lowercase();
+        self.faces
+            .iter()
+            .filter(|face| {
+                face.families()
+                    .iter()
+                    .any(|name| name.to_lowercase() == family)
+            })
+            .min_by_key(|face| {
+                (
+                    face.metadata.stretch != Stretch::Normal,
+                    face.metadata.style != Style::Normal,
+                    weight_rank(weight, face.weight()),
+                )
+            })
+    }
+
     fn from_database(db: &Database) -> Self {
         let mut faces: Vec<_> = db
             .faces()
@@ -64,9 +89,7 @@ impl Catalog {
             })
             .collect();
         // Directory iteration order varies even between scans of the same files.
-        faces.sort_unstable_by(|a, b| {
-            (&a.metadata, &a.path, a.index).cmp(&(&b.metadata, &b.path, b.index))
-        });
+        faces.sort_unstable_by(|a, b| a.sort_key().cmp(&b.sort_key()));
         Self { faces }
     }
 }
@@ -92,8 +115,8 @@ impl Face {
 
     /// Reads this face into an owned skrifa font.
     ///
-    /// Returns `None` if the file is unreadable, the face at this index has different names
-    /// or weight, or skrifa can't open it. An update with matching metadata loads the new bytes.
+    /// Returns `None` if the file is unreadable, skrifa can't open it, or the names, weight,
+    /// width or style at this index changed. Matching metadata lets you load updated bytes.
     #[must_use]
     pub fn load(&self) -> Option<Font> {
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(fs::read(&self.path).ok()?);
@@ -107,6 +130,27 @@ impl Face {
         }
         Font::new(bytes, self.index)
     }
+
+    fn sort_key(&self) -> (&[String], u16, &str, &std::path::Path, u32) {
+        (
+            self.families(),
+            self.weight(),
+            &self.metadata.post_script,
+            &self.path,
+            self.index,
+        )
+    }
+}
+
+// CSS Fonts searches toward lighter weights below 400 and heavier weights above 500.
+// Between 400 and 500 it tries heavier weights through 500 before looking below the request.
+fn weight_rank(requested: u16, available: u16) -> (u8, u16) {
+    let group = match requested {
+        0..400 => u8::from(available > requested),
+        400..=500 if available > 500 => 2,
+        _ => u8::from(available < requested),
+    };
+    (group, requested.abs_diff(available))
 }
 
 impl From<&FaceInfo> for FaceMetadata {
@@ -114,6 +158,8 @@ impl From<&FaceInfo> for FaceMetadata {
         Self {
             families: face.families.iter().map(|(name, _)| name.clone()).collect(),
             weight: face.weight.0,
+            stretch: face.stretch,
+            style: face.style,
             post_script: face.post_script_name.clone(),
         }
     }

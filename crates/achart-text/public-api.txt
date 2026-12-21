@@ -4,6 +4,7 @@ pub struct achart_text::system::Catalog
 impl achart_text::system::Catalog
 pub fn achart_text::system::Catalog::discover() -> Self
 pub fn achart_text::system::Catalog::faces(&self) -> &[achart_text::system::Face]
+pub fn achart_text::system::Catalog::find(&self, &str, u16) -> core::option::Option<&achart_text::system::Face>
 impl core::fmt::Debug for achart_text::system::Catalog
 pub fn achart_text::system::Catalog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_text::system::Catalog
