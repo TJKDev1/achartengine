@@ -44,6 +44,8 @@ use crate::form::panel_cursor;
 use crate::keymap::{CommandRef, Keymap, Owner, Platform, PrimaryModifier, chord_label};
 use crate::{CommandRun, Host, LogicalSize, WindowKey, Windows};
 
+mod keys;
+pub use keys::PaletteKeys;
 mod plan;
 mod preview;
 mod providers;
@@ -205,6 +207,8 @@ pub struct PaletteLayerFrame {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaletteLayer {
     palette: Palette,
+    key_undo: Option<keys::KeyUndo>,
+    pub(super) key_conflict: Option<achart_host::Chord>,
     /// The window the box is open in, or `None` while it's closed.
     window: Option<WindowKey>,
     /// The window the box last opened in, whose chart an Add picked as it closed goes to.
@@ -447,6 +451,9 @@ impl PaletteLayer {
     /// A key going down in the box's window. The keymap's palette commands switch scope or
     /// close the box, and its undo abandons a preview; any other key goes to the box.
     fn key_down(&mut self, key: &KeyEvent, context: &PaletteContext<'_>) -> PaletteLayerResponse {
+        if self.palette.capturing_keys() {
+            return self.forward(&Input::Key(key.clone()), context);
+        }
         if let Some(PaletteCommand { scope, .. }) = app_palette_command(context.keymap, key) {
             if scope == self.palette.scope() {
                 return PaletteLayerResponse::handled(self.close());

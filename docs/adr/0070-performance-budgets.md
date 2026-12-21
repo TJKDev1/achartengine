@@ -1,12 +1,12 @@
 # 0070: Performance budgets, timed on a reference machine and guarded in CI by instruction counts
 
-- Status: accepted, amended below (an Inspect query's budget, #651, and how the CI guard sets up
-  its benchmarks, #411)
+- Status: accepted, amended below (Inspect, #651, and benchmark setups, #411). CI requires
+  `bench` after its trial (#416).
 - Date: 2026-12-13
 - Issue: #407
 - Work: #408 to #410 wrote the benchmarks, #411 the CI guard, #293 brought a million rows in
   view within the frame budget, and #415 cached compiled plugins between launches. #412 and #413
-  profile the desktop host and the lite web build against these budgets, and #416 ends the CI
+  profile the desktop host and the lite web build against these budgets, and #416 ended the CI
   guard's trial
 - Amends: [ADR 0065](0065-series-plugins.md) (the frame budget below replaces its split of a
   16.7 ms frame), [ADR 0068](0068-lite-web-build.md) (the lite build draws the crosshair on a
@@ -501,3 +501,34 @@ frames by up to 2 % against bars made by the walk. A PR that changes a setup on 
 `accept-slower` label for that run, and so may a PR that changes the Rust toolchain, since each
 side then builds with its own compiler. When the two sides lock different versions of gungraun,
 the job skips the comparison, because `gungraun-runner` runs only a library of its own version.
+
+## Trial result: CI requires `bench` (#416)
+
+From #701's merge on 19 December 2026 through 09:25 UTC on 21 December, 73 pull request
+`bench` jobs finished: 71 passed and two failed. This excludes 39 cancellations, 20 workflows
+without a `bench` job and three jobs still running in the 135 workflows started by 09:19:55 UTC.
+
+Both failures, [#697](https://github.com/TJKDev1/achartengine/actions/runs/50504576440) and
+[#702](https://github.com/TJKDev1/achartengine/actions/runs/50506560071), compared the old
+setup at `d10e0033` with #701's new one. Both counted 1,406,122 instructions on the base and
+1,543,468 on the merge for `abi_encode source_update` (+9.77 %). The setup change above moved
+the count on two unrelated PRs, so the trial started over.
+
+After the second failure finished at 15:59:34 UTC on 19 December, 61 jobs started and
+finished on 35 PRs. All passed with 111 benchmarks on each side and none used
+`accept-slower`. That clears the 20 runs needed to add `bench` to `required`. The median job
+took 10 minutes and 56 of 61 took over 7 minutes, so the condition for caching counts in
+#411 holds. The trial built both sides in the same job.
+
+Since #760, a successful push to `main` can supply the base counts for seven days. The PR
+job checks the exact base commit, CPU model and flags, tools, benchmark setup and profile
+checksums. If the artifact is missing or incompatible, the job measures both commits on
+the same runner. An unavailable base commit fails the comparison.
+
+To measure unchanged code, group those 61 logs by `BASE` and compare the base column of
+each benchmark's `Instructions` line across jobs. For the 15 commits measured more than once,
+59 of 1,665 spreads (maximum minus minimum, divided by minimum) reached 0.1 %. The largest
+was 1.125 % for `series_call feed` at `faa38233`:
+[410,663](https://github.com/TJKDev1/achartengine/actions/runs/50767060752) to
+[415,282](https://github.com/TJKDev1/achartengine/actions/runs/50767344858) instructions.
+The limit stays at 3 %.

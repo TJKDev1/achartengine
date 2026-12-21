@@ -77,8 +77,8 @@ pub use scope::{
     ParsedQuery, Scope, parse_scope, scope_label, scope_placeholder, strip_scope_prefix,
 };
 pub use view::{
-    AskSession, DrawContext, Palette, PaletteEffect, PaletteFrame, PaletteLevel, PaletteResponse,
-    PaletteStyle, Placement, PrimaryKey, palette_rect,
+    AskSession, CommandLevel, DrawContext, KeyEdit, KeyFeedback, Palette, PaletteEffect,
+    PaletteFrame, PaletteLevel, PaletteResponse, PaletteStyle, Placement, PrimaryKey, palette_rect,
 };
 pub use wait::{
     CatalogWait, EnterDecision, EnterWait, QueryState, SelectionState, WaitResolution,

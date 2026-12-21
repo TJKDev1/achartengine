@@ -762,3 +762,18 @@ no level: → opens the entry itself. Esc, ← and Back go up to the query, whos
 selection wait underneath, with the caret back at the query's end; rows from a catalog that
 answers later don't replace the level's rows. Picking a timeframe or command counts as a
 pick of the catalog entry in Recent and for ranking. Recent keeps no separate timeframe or command.
+
+**A command's keys (#721).** → or the command's chevron opens Keys. Enter on the search
+result and Run on the level use the same action, including its arguments form. The app lists
+locked commands with `Palette::set_locked_commands`. While `Palette::capturing_keys` is true
+the app gives key presses to the palette before dispatch, including chords it keeps for itself.
+The desktop layer also gives capture precedence over open, undo and pin.
+
+The app handles each `PaletteEffect::Rebind` before the next input. It calls
+`PaletteLayer::apply_rebind` with the current declarations, platform, reserved chords and
+preferences. The layer checks who holds the chord again on confirmation, writes the overrides
+with `Preferences::set_keys`, and returns the new keymap for dispatch and rebuilding
+`PaletteSources`. The Keys row shows the result or refusal. Keep is the default on conflict.
+Undo on this level restores the previous overrides in one write if the key changes still match
+the edit. Key preferences belong to the user across workspaces, so this undo stays out of
+chart history.

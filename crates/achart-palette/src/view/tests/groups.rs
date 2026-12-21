@@ -137,8 +137,8 @@ fn the_footer_says_what_enter_does_and_what_esc_does_next() {
     drop(commit(&mut palette, "grid", &ctx, &draw));
     let words = said(&palette.draw(placement(), &draw));
     assert_eq!(
-        words.get(words.len().saturating_sub(3)..),
-        Some(&["↵ Run", "Ctrl ↵ Keep open", "Esc Clear"].map(String::from)[..]),
+        words.get(words.len().saturating_sub(4)..),
+        Some(&["↵ Run", "→ Keys", "Ctrl ↵ Keep open", "Esc Clear"].map(String::from)[..]),
         "a command runs or runs and stays, and Esc clears what was typed: {words:?}"
     );
 }

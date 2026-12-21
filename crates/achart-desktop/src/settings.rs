@@ -547,6 +547,24 @@ impl Preferences {
     /// [`PreferencesError::TooLarge`] if it changed on disk into an unreadable layout or size.
     /// Nothing changes on error.
     pub fn set_keys(&mut self, keys: KeyOverrides) -> Result<(), PreferencesError> {
+        self.write_keys(None, keys).map(|_| ())
+    }
+
+    /// A conflict check or undo used `before`. If another writer changed the bindings,
+    /// refresh them without replacing them and let the user try again.
+    pub(crate) fn set_keys_if_unchanged(
+        &mut self,
+        before: &KeyOverrides,
+        keys: KeyOverrides,
+    ) -> Result<bool, PreferencesError> {
+        self.write_keys(Some(before), keys)
+    }
+
+    fn write_keys(
+        &mut self,
+        expected: Option<&KeyOverrides>,
+        keys: KeyOverrides,
+    ) -> Result<bool, PreferencesError> {
         for change in keys.iter() {
             if chord_from_text(&chord_text(&change.chord)).as_ref() != Some(&change.chord) {
                 return Err(PreferencesError::InvalidChord(change.chord.clone()));
@@ -558,10 +576,16 @@ impl Preferences {
                 check_id(&command.command)?;
             }
         }
+        let mut saved = false;
         self.update(|values| {
+            if expected.is_some_and(|before| *before != values.keys) {
+                return Ok(false);
+            }
             values.keys = keys;
+            saved = true;
             Ok(true)
-        })
+        })?;
+        Ok(saved)
     }
 
     /// The forms of a settings screen: the app's, for its `app` schema, then one for each

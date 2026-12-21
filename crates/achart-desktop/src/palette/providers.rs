@@ -315,6 +315,7 @@ impl PaletteProviders {
             | PaletteEffect::AbandonPreview
             | PaletteEffect::RunPlan { .. }
             | PaletteEffect::SymbolSearchChanged(_)
+            | PaletteEffect::Rebind(_)
             | PaletteEffect::TogglePin { .. } => return Ok(false),
         }
         Ok(true)

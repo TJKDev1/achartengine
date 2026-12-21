@@ -122,10 +122,10 @@ pub use keymap::{
 pub use palette::{
     ASK_CHART_AND_PRICES_SETTING, ASK_QUESTION_ONLY_SETTING, PALETTE_COMMANDS, PALETTE_PROVIDERS,
     PIN_COMMAND, PaletteAdd, PaletteAddError, PaletteAdded, PaletteCommand, PaletteContext,
-    PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan, PaletteProviders,
-    PaletteSources, PlanError, PlanRan, PlanSources, ProvidersContext, ProvidersTick,
-    RunAppCommand, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError, UNDO_COMMAND,
-    palette_command, run_palette_command,
+    PaletteKeys, PaletteLayer, PaletteLayerFrame, PaletteLayerResponse, PalettePlan,
+    PaletteProviders, PaletteSources, PlanError, PlanRan, PlanSources, ProvidersContext,
+    ProvidersTick, RunAppCommand, SEARCH_AS_YOU_TYPE_SETTING, SEARCH_DEBOUNCE_NANOS, StepError,
+    UNDO_COMMAND, palette_command, run_palette_command,
 };
 pub use palette_history::{
     PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,

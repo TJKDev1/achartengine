@@ -379,8 +379,7 @@ jobs:
           path: mutants.out
 
   # Counts the benchmarks' instructions at the PR's base and at its merge, and fails when one
-  # got more than 3 % slower (ADR 0070, scripts/bench-compare.sh). It runs beside `required`, not
-  # in its `needs`, until its trial of 20 runs ends (#416).
+  # got more than 3 % slower (ADR 0070, scripts/bench-compare.sh).
   bench:
     needs: changes
     if: needs.changes.outputs.code == 'true' && (github.event_name == 'pull_request' || github.event_name == 'push')
@@ -485,6 +484,7 @@ jobs:
       - unused-deps
       - fuzz-build
       - mutants
+      - bench
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

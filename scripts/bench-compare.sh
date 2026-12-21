@@ -39,6 +39,8 @@ main() {
     return
   fi
 
+  # Distinguish an unavailable base from one that predates the benchmarks.
+  git rev-parse --verify --end-of-options "$BASE^{commit}" >/dev/null
   if ! git cat-file -e "$BASE:bench/benches/counts.rs" 2>/dev/null; then
     echo "The base has no counted benchmarks, so each one is new."
   elif base_gungraun=$(git show "$BASE:Cargo.lock" | gungraun_version) &&
