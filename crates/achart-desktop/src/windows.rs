@@ -403,6 +403,14 @@ impl ChartWindow {
         }
     }
 
+    /// A shell can show one chart while the old focus still names a hidden chart.
+    fn visible_focus(&self, size: LogicalSize<u32>) -> Option<ChartId> {
+        let charts = self.chart_areas(size);
+        self.focus
+            .filter(|id| charts.iter().any(|(shown, _)| shown == id))
+            .or_else(|| charts.first().map(|(id, _)| *id))
+    }
+
     /// The line on each divider between the charts in a window of `size`, as one command drawn
     /// over them, or `None` if no two charts are shown, as when one is shown alone.
     fn dividers(&self, size: LogicalSize<u32>) -> Option<Command> {
@@ -1397,7 +1405,7 @@ impl Windows {
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
         self.sync_shell_state(host, None);
-        if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
+        if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
             return Ok(routed);
         }
         if self.captured_drawing_input(host, key, input) {
@@ -1472,6 +1480,7 @@ impl Windows {
         host: &mut Host,
         key: WindowKey,
         input: &Input,
+        size: LogicalSize<u32>,
     ) -> Option<Routed> {
         let Input::Key(event) = input else {
             return None;
@@ -1480,7 +1489,7 @@ impl Windows {
         match action {
             ReservedAction::FocusNext | ReservedAction::FocusPrevious => {
                 let redraw =
-                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action);
+                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action, size);
                 Some(Routed { redraw, used: true })
             }
             ReservedAction::Shells => {
@@ -1508,32 +1517,47 @@ impl Windows {
         }
     }
 
-    fn cycle_focus(&mut self, host: &mut Host, key: WindowKey, action: ReservedAction) -> bool {
+    fn cycle_focus(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        action: ReservedAction,
+        size: LogicalSize<u32>,
+    ) -> bool {
         let Some(window) = self.open.get_mut(&key) else {
             return false;
         };
         let mut shown = window.shown_panels();
-        if shown.is_empty() {
-            return false;
-        }
         // Keep the first placement even when walking backward.
         let mut seen = BTreeSet::new();
         shown.retain(|panel| seen.insert(panel.node));
         if action == ReservedAction::FocusPrevious {
             shown.reverse();
         }
-        let state = &mut window.panel_state;
         let next = shown
             .iter()
-            .position(|panel| Some(panel.node) == state.focus)
+            .position(|panel| Some(panel.node) == window.panel_state.focus)
             .map_or(0, |index| index + 1);
-        let target = shown.get(next).map(|panel| panel.node);
-        if state.plain.blocks_panel_text() {
+        let previous = window.focus;
+        let target = if let Some(panel) = shown.get(next) {
+            Some(panel.node)
+        } else if let Some(chart) = window.visible_focus(size) {
+            window.focus = Some(chart);
+            None
+        } else if let Some(first) = shown.first() {
+            Some(first.node)
+        } else {
+            return false;
+        };
+        let refocused = window.focus != previous;
+        let state = &mut window.panel_state;
+        let dismiss = state.plain.blocks_panel_text();
+        if dismiss {
             state.plain.close_dropdown();
         }
         let moved = panels::move_focus(host, WindowId(key.0), state, target);
         self.sync_shell_state(host, None);
-        moved
+        moved || dismiss || refocused
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or

@@ -129,8 +129,8 @@ The host draws and owns:
 - the panels open in each window, as graph nodes (ADR 0063), and a mark for each hidden panel
   whose plugin holds a permission;
 - the keymap and the chords the host reserves: save, the settings screen, the panic key
-  (achart-app VISION §3) and the shell chord below. A shell never receives them and has no call
-  that triggers them;
+  (achart-app VISION §3), the shell chord, Inspect and panel focus. A shell never receives
+  these chords and has no call that triggers them;
 - the notice in the place of a failed panel, and the plain window.
 
 The shell gets the rest of the window: the content area inside the host's title-bar controls and
@@ -203,9 +203,11 @@ and Inspect keep priority, followed by forward and then backward focus. The host
 repeats and releases but moves focus only on a press.
 
 F6 visits each shown panel once in placement order, starting at the first when the charts or
-shell have the keyboard. After the last panel it returns to the chart that had focus. Shift+F6
-walks the same stops backward. A failed panel's notice takes its place. Only the active panel
-tab counts in the plain window. With no panels showing, the keyboard stays where it is.
+shell have the keyboard. After the last panel it returns to the focused chart if visible,
+otherwise to the first visible chart. With no chart showing it wraps to the first panel.
+Shift+F6 walks the same stops backward. A failed panel's notice
+takes its place. Only the active tab counts in the plain window. With no panels showing,
+F6 and Shift+F6 move the keyboard from the shell to the visible chart.
 
 ### Host calls
 

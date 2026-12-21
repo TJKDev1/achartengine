@@ -861,6 +861,25 @@ pub(super) fn key_named(named: NamedKey) -> Input {
 }
 
 #[test]
+fn cycle_focus_wraps_between_panels_without_a_chart() {
+    let mut app = App::new("cycle-focus-panel-only");
+    let (key, first) = app
+        .windows
+        .open_panel_window(&mut app.host, "test.panel", no_settings())
+        .unwrap();
+    let second = app.panel(key, "test.panel");
+    let placement = Placement {
+        charts: None,
+        panels: vec![placed(first.index(), AREA), placed(second.index(), AREA)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    for node in [first, second, first] {
+        assert!(app.input(key, &key_named(NamedKey::F6)).redraw);
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(node));
+    }
+}
+
+#[test]
 fn cycle_focus_visits_each_shown_panel_once_in_placement_order() {
     let mut app = App::new("cycle-focus");
     let window = app.chart_window();

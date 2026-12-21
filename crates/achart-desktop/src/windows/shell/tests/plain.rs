@@ -736,9 +736,12 @@ fn cycle_focus_leaves_the_plain_menu_and_visits_only_the_active_tab() {
     app.draw(key);
     assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(panel1));
     assert!(app.windows.open_shells_menu(&mut app.host, key));
-    for target in [None, Some(panel1)] {
-        assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
-        assert_eq!(app.windows.window(key).unwrap().panel_focus(), target);
+    for redraw in [true, false] {
+        assert_eq!(
+            app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw,
+            redraw
+        );
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(panel1));
     }
     assert!(!app.windows.shells_menu_open(key));
     assert_eq!(app.inputs(hidden), 0);
@@ -778,22 +781,37 @@ fn cycle_focus_takes_the_keyboard_from_the_shell_and_preserves_the_chart() {
 }
 
 #[test]
-fn cycle_focus_without_panels_keeps_the_shell_target_and_consumes_the_key() {
+fn cycle_focus_reaches_the_chart_the_shell_shows_alone() {
+    let mut app = App::new("cycle-focus-chart-tab", true);
+    let (key, left, right) = app.two_charts();
+    app.click(key, "ETH 1h");
+    app.draw(key);
+    assert_eq!(app.focus(key), Some(left));
+    assert!(app.input(key, &key_press(Key::Named(NamedKey::F6))).redraw);
+    assert_eq!(app.focus(key), Some(right));
+}
+
+#[test]
+fn cycle_focus_without_panels_moves_from_the_shell_to_the_chart() {
     let mut app = App::new("cycle-focus-empty", true);
-    let (key, _) = app.chart_window();
+    let (key, chart) = app.chart_window();
     app.draw(key);
     app.windows
         .set_keyboard_target(&mut app.host, key, KeyboardTarget::Shell)
         .unwrap();
     drop(app.host.take_shell_inputs());
-    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+    for (modifiers, redraw) in [(Modifiers::NONE, true), (Modifiers::SHIFT, false)] {
         let routed = app.input(key, &key_with(NamedKey::F6, modifiers, KeyState::Pressed));
-        assert!(routed.used && !routed.redraw);
+        assert!(routed.used);
+        assert_eq!(routed.redraw, redraw);
     }
-    assert!(app.host.take_shell_inputs().is_empty());
+    assert_eq!(
+        app.host.take_shell_inputs(),
+        [Event::Text(TextEvent::FocusLost)]
+    );
     assert_eq!(
         app.windows.window(key).unwrap().keyboard_target(),
-        Some(KeyboardTarget::Shell)
+        Some(KeyboardTarget::Chart(chart))
     );
 }
 
