@@ -1768,6 +1768,9 @@ pub fn achart_palette::symbol_index::SymbolIndex::get(&self, &str, &str) -> core
 pub fn achart_palette::symbol_index::SymbolIndex::record_page(&mut self, &str, &achart_abi::catalog::Page, achart_core::column::Timestamp) -> core::result::Result<(), achart_palette::symbol_index::SymbolIndexError>
 pub fn achart_palette::symbol_index::SymbolIndex::remove_plugin(&mut self, &str)
 pub fn achart_palette::symbol_index::SymbolIndex::touch(&mut self, &str, &str, achart_core::column::Timestamp) -> bool
+impl achart_palette::symbol_index::SymbolIndex
+pub fn achart_palette::symbol_index::SymbolIndex::decode(&[u8]) -> core::option::Option<Self>
+pub fn achart_palette::symbol_index::SymbolIndex::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
 impl core::default::Default for achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::default() -> Self
 impl core::fmt::Debug for achart_palette::symbol_index::SymbolIndex
@@ -1782,6 +1785,7 @@ impl core::marker::UnsafeUnpin for achart_palette::symbol_index::SymbolIndex
 impl core::panic::unwind_safe::RefUnwindSafe for achart_palette::symbol_index::SymbolIndex
 impl core::panic::unwind_safe::UnwindSafe for achart_palette::symbol_index::SymbolIndex
 pub const achart_palette::symbol_index::MAX_INDEXED_SYMBOLS: usize
+pub const achart_palette::symbol_index::MAX_SYMBOL_INDEX_BYTES: usize
 pub mod achart_palette::view
 pub enum achart_palette::view::KeyEdit
 pub achart_palette::view::KeyEdit::Bind(achart_draw::input::KeyEvent)
@@ -4378,6 +4382,9 @@ pub fn achart_palette::symbol_index::SymbolIndex::get(&self, &str, &str) -> core
 pub fn achart_palette::symbol_index::SymbolIndex::record_page(&mut self, &str, &achart_abi::catalog::Page, achart_core::column::Timestamp) -> core::result::Result<(), achart_palette::symbol_index::SymbolIndexError>
 pub fn achart_palette::symbol_index::SymbolIndex::remove_plugin(&mut self, &str)
 pub fn achart_palette::symbol_index::SymbolIndex::touch(&mut self, &str, &str, achart_core::column::Timestamp) -> bool
+impl achart_palette::symbol_index::SymbolIndex
+pub fn achart_palette::symbol_index::SymbolIndex::decode(&[u8]) -> core::option::Option<Self>
+pub fn achart_palette::symbol_index::SymbolIndex::encode(&self) -> core::result::Result<alloc::vec::Vec<u8>, achart_abi::catalog::CatalogError>
 impl core::default::Default for achart_palette::symbol_index::SymbolIndex
 pub fn achart_palette::symbol_index::SymbolIndex::default() -> Self
 impl core::fmt::Debug for achart_palette::symbol_index::SymbolIndex
@@ -4487,6 +4494,7 @@ pub const achart_palette::HISTORY_FORMAT_VERSION: u32
 pub const achart_palette::MAX_HISTORY_ENTRIES: usize
 pub const achart_palette::MAX_INDEXED_SYMBOLS: usize
 pub const achart_palette::MAX_LOCAL_SYMBOL_WORD_BYTES: usize
+pub const achart_palette::MAX_SYMBOL_INDEX_BYTES: usize
 pub const achart_palette::SEARCH_BUDGET_NANOS: i64
 pub const achart_palette::SOURCE_ARGUMENT: &str
 pub const achart_palette::SYMBOL_ARGUMENT: &str
