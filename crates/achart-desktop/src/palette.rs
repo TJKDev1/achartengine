@@ -14,7 +14,8 @@
 //!
 //! [`PaletteSources`] builds the rows' inputs from the host: the app's commands and the loaded
 //! plugins' with their chords, and settings from any [`SettingsForm`]. [`run_palette_command`]
-//! runs a picked command row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
+//! runs a picked command row. [`PaletteReview::open`](crate::PaletteReview::open) opens the permission
+//! prompt for a trust row. [`PaletteLayer::apply_add`] adds a plugin's node from an Add row,
 //! and previews it while its form's values change; the app asks
 //! [`PaletteLayer::before_outside_edit`] before any edit that doesn't come from the palette.
 //! [`PaletteLayer::apply_plan`] runs an Ask plan as one undo group. [`PaletteProviders`] runs
