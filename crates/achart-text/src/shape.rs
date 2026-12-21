@@ -27,14 +27,30 @@ pub(crate) struct ShapedRun {
     pub(crate) right_to_left: bool,
 }
 
+/// A font and its cached plans. `ShapePlanKey` omits font identity, so each
+/// face must keep its own plans.
+pub(crate) struct PreparedFace {
+    font: Font,
+    plans: OnceLock<[ShapePlan; 2]>,
+}
+
+impl PreparedFace {
+    pub(crate) fn new(font: Font) -> Self {
+        Self {
+            font,
+            plans: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn font(&self) -> &Font {
+        &self.font
+    }
+}
+
 /// Shapes `content` at `size` pixels per em, and says which way it runs. Text with no script of
 /// its own, such as digits, runs left to right. Text the shaper rejects gets no glyphs.
-pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
-    // Inter Regular is the only face here. Its lookup plans depend on the segment
-    // properties and features, not the label or pixel size. Keep the two common
-    // plans across frames and let harfrust plan other scripts as usual.
-    static INTER_PLANS: OnceLock<[ShapePlan; 2]> = OnceLock::new();
-
+pub(crate) fn shape_run(face: &PreparedFace, content: &str, size: f32) -> ShapedRun {
+    let font = face.font();
     let mut buffer = Buffer::new();
     buffer.push_str(content);
     buffer.guess_segment_properties();
@@ -44,7 +60,7 @@ pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
     let shaping_font = ShaperFont::new(font);
     // Tabular digits keep prices aligned as their values change (ADR 0061).
     let features = [Feature::new(Tag::new(b"tnum"), 1, ..)];
-    let plans = INTER_PLANS.get_or_init(|| {
+    let plans = face.plans.get_or_init(|| {
         [None, Some(Script::LATIN)]
             .map(|script| ShapePlan::new(font, Direction::LeftToRight, script, None, &features))
     });
@@ -94,21 +110,24 @@ const fn font_units(units: i32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use skrifa::Font;
+    use super::{PreparedFace, Shaped, shape_run};
+    use crate::Inter;
 
-    use super::{Shaped, shape_run};
-    use crate::INTER;
-
-    fn font() -> Font {
-        Font::new(INTER, 0).unwrap()
+    fn face() -> &'static PreparedFace {
+        Inter::new().unwrap().face
     }
 
     fn shape(content: &str, size: f32) -> Vec<Shaped> {
-        shape_run(&font(), content, size).glyphs
+        shape_run(face(), content, size).glyphs
     }
 
     fn glyph_id(character: char) -> u32 {
-        font().charmap().map_unicode(character).unwrap().to_u32()
+        face()
+            .font()
+            .charmap()
+            .map_unicode(character)
+            .unwrap()
+            .to_u32()
     }
 
     #[test]
@@ -124,7 +143,7 @@ mod tests {
 
     #[test]
     fn digits_run_left_to_right() {
-        let run = shape_run(&font(), "1234", 20.0);
+        let run = shape_run(face(), "1234", 20.0);
         let xs: Vec<f32> = run.glyphs.iter().map(|glyph| glyph.x).collect();
         assert!(xs[0].abs() < f32::EPSILON, "the first glyph is at the pen");
         assert!(xs.windows(2).all(|pair| pair[0] < pair[1]), "{xs:?}");
@@ -135,7 +154,7 @@ mod tests {
     fn right_to_left_text_is_laid_out_in_visual_order() {
         // Hebrew sets the direction. Inter has no Hebrew letters, so the alef is the missing
         // glyph, and the A after it in the text is drawn left of it.
-        let run = shape_run(&font(), "\u{5d0}A", 20.0);
+        let run = shape_run(face(), "\u{5d0}A", 20.0);
         let shaped = run.glyphs;
         assert_eq!(shaped.len(), 2, "two letters");
         assert_eq!(shaped[0].id, glyph_id('A'), "the A comes first");

@@ -16,10 +16,13 @@ mod shape;
 pub use glyph::GlyphMask;
 
 use core::fmt;
+use std::sync::LazyLock;
 
 use achart_draw::Point;
 use achart_draw::text::{Metrics, Run};
 use skrifa::{Font, GlyphId};
+
+use shape::PreparedFace;
 
 /// The font every [`Command::Text`](achart_draw::Command::Text) is drawn in.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
@@ -37,7 +40,7 @@ pub const MAX_SIZE: f32 = 1024.0;
 /// Inter Regular, ready to shape, measure and draw.
 #[derive(Clone)]
 pub struct Inter {
-    font: Font,
+    face: &'static PreparedFace,
 }
 
 // skrifa's `Font` has no `Debug`, and its bytes wouldn't help anyone reading it.
@@ -77,8 +80,10 @@ impl Inter {
     /// tests rule out.
     #[must_use]
     pub fn new() -> Option<Self> {
+        static FACE: LazyLock<Option<PreparedFace>> =
+            LazyLock::new(|| Font::new(INTER, 0).map(PreparedFace::new));
         Some(Self {
-            font: Font::new(INTER, 0)?,
+            face: FACE.as_ref()?,
         })
     }
 
@@ -97,7 +102,7 @@ impl Inter {
         if !drawable {
             return Vec::new();
         }
-        let shaped = shape::shape_run(&self.font, content, size);
+        let shaped = shape::shape_run(self.face, content, size);
         shaped
             .glyphs
             .into_iter()
@@ -123,7 +128,7 @@ impl Inter {
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
         let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
         let size = f32::from_bits(key.size);
-        glyph::draw(&self.font, GlyphId::new(key.glyph), size, shift)
+        glyph::draw(self.face.font(), GlyphId::new(key.glyph), size, shift)
     }
 
     /// Measures `run` as it is drawn at `scale` device pixels per logical pixel, returning
@@ -136,7 +141,7 @@ impl Inter {
     /// start and end.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
-        measure::measure(&self.font, run, scale)
+        measure::measure(self.face, run, scale)
     }
 }
 
@@ -170,7 +175,8 @@ mod tests {
 
     fn glyph_id(character: char) -> u32 {
         inter()
-            .font
+            .face
+            .font()
             .charmap()
             .map_unicode(character)
             .unwrap()
