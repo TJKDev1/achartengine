@@ -128,8 +128,8 @@ pub use palette::{
     UNDO_COMMAND, palette_command, run_palette_command,
 };
 pub use palette_history::{
-    PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteHistoryError,
-    PaletteHistoryFile, palette_history_enabled, palette_history_field,
+    PALETTE_HISTORY, PALETTE_HISTORY_FILE, PALETTE_HISTORY_SETTING, PaletteCatalog,
+    PaletteHistoryError, PaletteHistoryFile, palette_history_enabled, palette_history_field,
 };
 pub use settings::{DamagedLine, Preferences, PreferencesError, SavedDefaults, SettingsPage};
 pub use share::{
