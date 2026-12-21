@@ -444,18 +444,12 @@ impl Host {
         } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
         let source = workspace_folder(folder)?;
-        let LoadReport {
-            unbuilt,
-            unconnected,
-            history_dropped,
-            unplaced: chart_gone,
-            dropped_drawings: drawings_gone,
-        } = self.load_with_stores(folder, &workspace.graph)?;
-        unplaced.extend(chart_gone);
-        dropped_drawings.extend(drawings_gone);
+        let report = self.load_with_stores(folder, &workspace.graph)?;
+        unplaced.extend(report.unplaced);
+        dropped_drawings.extend(report.dropped_drawings);
         self.left_out = LeftOut {
-            unbuilt: unbuilt.clone(),
-            unconnected: unconnected.clone(),
+            unbuilt: report.unbuilt.clone(),
+            unconnected: report.unconnected.clone(),
         };
         self.workspace_file = WorkspaceFile {
             folder: source,
@@ -473,9 +467,9 @@ impl Host {
             migrated_layers,
             rewritten_nodes,
             rewritten_series,
-            unbuilt,
-            unconnected,
-            history_dropped: history_dropped.or(layer_history),
+            unbuilt: report.unbuilt,
+            unconnected: report.unconnected,
+            history_dropped: report.history_dropped.or(layer_history),
             unplaced,
             dropped_drawings,
             unshown,
