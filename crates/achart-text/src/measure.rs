@@ -46,6 +46,7 @@ pub(crate) fn measure(fonts: &[PreparedFont], run: &Run<'_>, scale: f64) -> Metr
     }
 }
 
+/// Fits the faces used on this line. Empty text uses the primary face's metrics.
 fn lines(fonts: &[PreparedFont], glyphs: &[Shaped<'_>], size: f32) -> (f32, f32) {
     if fonts.len() == 1 || glyphs.is_empty() {
         return fonts

@@ -39,7 +39,7 @@ Option 3, with Inter Regular built in.
   `read-fonts`.
 - Text goes through the same pipeline and draw call as shapes, so the draw list's order holds.
   Solid shapes sample a fully covered texel in the atlas, and glyphs sample their masks.
-- Glyphs are drawn at four subpixel steps and cached per glyph, size and step in a coverage
+- Glyphs are drawn at four subpixel steps and cached per font, glyph, size and step in a coverage
   atlas that starts at 1024×1024. Glyph quads sit on whole pixels and read their masks texel
   for texel.
 - At exactly 10, 11 and 12 device pixels per em, both native renderers use skrifa’s automatic
@@ -76,7 +76,8 @@ The shaper groups neighbours that use the same face and shapes each group with t
 on either side as joining context. Each group keeps the run's direction and the original
 byte offsets. In a right-to-left run the last group goes on the left. This uses one
 direction per run as before. Ascent and descent take the largest of each across the
-faces used, or the first face's metrics for empty text.
+faces used, or the first face's metrics for empty text. This means a label can grow taller
+when its text needs a different face. Unused fallback fonts do not affect its height.
 
 Placement pairs each glyph with the prepared font that draws it. A renderer caching masks
 across fonts needs both the font id and the glyph key. The native renderers still use

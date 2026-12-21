@@ -12,15 +12,23 @@ fn run(content: &str) -> Run<'_> {
     }
 }
 
+fn table_offset(tag: [u8; 4]) -> usize {
+    let record = INTER[12..]
+        .chunks_exact(16)
+        .find(|r| r[..4] == tag)
+        .unwrap();
+    u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize
+}
+
+fn mapped(pairs: &[(char, char)]) -> PreparedFont {
+    PreparedFont::new(Font::new(mapped_bytes(pairs), 0).unwrap())
+}
+
 // Replace Inter's cmap in memory with one format 12 group per character, in codepoint
 // order. Mapping Hebrew letters to Latin outlines lets us see their visual order.
-fn mapped(pairs: &[(char, char)]) -> PreparedFont {
+fn mapped_bytes(pairs: &[(char, char)]) -> Vec<u8> {
     let mut bytes = INTER.to_vec();
-    let record = bytes[12..]
-        .chunks_exact(16)
-        .find(|r| &r[..4] == b"cmap")
-        .unwrap();
-    let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+    let offset = table_offset(*b"cmap");
     let count = u32::try_from(pairs.len()).unwrap();
     let mut cmap = vec![
         0x0000_0001_u32,
@@ -42,7 +50,7 @@ fn mapped(pairs: &[(char, char)]) -> PreparedFont {
     for (word, dest) in cmap.into_iter().zip(bytes[offset..].chunks_exact_mut(4)) {
         dest.copy_from_slice(&word.to_be_bytes());
     }
-    PreparedFont::new(Font::new(bytes, 0).unwrap())
+    bytes
 }
 
 fn selection(primary: &PreparedFont) -> FontSelection {
@@ -170,4 +178,42 @@ fn arabic_letters_join_across_a_change_of_font() {
     assert_eq!(placed[1].0.id(), beh.id());
     assert_eq!(placed[0].1.key.glyph, expected[0].key.glyph);
     assert_eq!(placed[1].1.key.glyph, expected[1].key.glyph);
+}
+
+#[test]
+fn a_partial_fallback_uses_only_the_line_metrics_of_faces_that_draw() {
+    fn face(ch: char, ascent: i16, descent: i16) -> PreparedFont {
+        let mut bytes = mapped_bytes(&[(ch, ch)]);
+        // Set both the horizontal header and the OS/2 typographic metrics.
+        for offset in [table_offset(*b"hhea") + 4, table_offset(*b"OS/2") + 68] {
+            bytes[offset..offset + 2].copy_from_slice(&ascent.to_be_bytes());
+            bytes[offset + 2..offset + 4].copy_from_slice(&(-descent).to_be_bytes());
+        }
+        PreparedFont::new(Font::new(bytes, 0).unwrap())
+    }
+
+    let first = face('A', 1024, 256);
+    let second = face('B', 2048, 128);
+    let third = face('C', 512, 1024);
+    let mut registry = FontRegistry::new().unwrap();
+    for (name, font) in [("First", &first), ("Second", &second), ("Third", &third)] {
+        registry.register(name, 400, GenericFamily::Ui, font.clone());
+    }
+    let fonts = registry.select(&["First".into(), "Second".into(), "Third".into()], 400);
+    let placed = fonts.place(Point::new(0.0, 0.0), "ABCBA", 20.0);
+    assert_eq!(
+        placed.iter().map(|(font, _)| font.id()).collect::<Vec<_>>(),
+        [first.id(), second.id(), third.id(), second.id(), first.id()]
+    );
+    // Inter has 2048 units per em. The second face is tallest above the baseline,
+    // the third below it. An unused fallback must not enlarge the line.
+    for (text, up, down) in [
+        ("", 10.0_f32, 2.5_f32),
+        ("AB", 20.0, 2.5),
+        ("ABCBA", 20.0, 10.0),
+    ] {
+        let metrics = fonts.measure(&run(text), 2.0);
+        assert_eq!(metrics.ascent.to_bits(), up.to_bits(), "{text:?}");
+        assert_eq!(metrics.descent.to_bits(), down.to_bits(), "{text:?}");
+    }
 }

@@ -1,12 +1,13 @@
 //! Shaping text into positioned glyphs.
 
-use crate::PreparedFont;
 use std::sync::OnceLock;
 
 use harfrust::{
     Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShapePlanKey, ShaperFont, Tag,
 };
 use skrifa::Font;
+
+use crate::PreparedFont;
 
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +50,9 @@ impl PreparedFace {
     }
 }
 
-/// Shape once when the first font covers the run. Only missing clusters need a font search.
+/// Shapes one horizontal run at `size` pixels per em in visual order. Text without a script
+/// runs left to right. A rejected run has no glyphs. If the first face covers every cluster,
+/// the initial shaping pass supplies all glyphs and positions.
 pub(crate) fn shape_run<'a>(fonts: &'a [PreparedFont], content: &str, size: f32) -> ShapedRun<'a> {
     let Some((first, rest)) = fonts.split_first() else {
         return ShapedRun::default();
@@ -87,6 +90,7 @@ pub(crate) fn shape_run<'a>(fonts: &'a [PreparedFont], content: &str, size: f32)
     run
 }
 
+/// Assigns fonts to spans in logical order, retrying only clusters still missing.
 fn fallback<'a>(
     buffer: &Buffer,
     first: &'a PreparedFont,
@@ -124,6 +128,8 @@ fn fallback<'a>(
     spans
 }
 
+/// A byte range in the original text. A missing font means no face tried so far
+/// covered the whole cluster at each position in this range.
 struct Span<'a> {
     start: usize,
     end: usize,
@@ -145,7 +151,8 @@ impl Span<'_> {
     }
 }
 
-/// Keep adjacent missing clusters together so the next face can form ligatures.
+/// Splits the shaped range into covered and missing spans in logical order.
+/// Adjacent missing clusters stay together so the next face can form ligatures.
 fn split<'a>(
     buffer: &Buffer,
     font: &'a PreparedFont,
