@@ -322,3 +322,53 @@ fn an_oversized_legacy_description_is_not_replaced_with_defaults() {
     assert_eq!(opened.unbuilt.len(), 1);
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn an_inactive_layer_at_the_byte_limit_still_upgrades() {
+    let folder = empty_folder("open-full-layer");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    // One map byte, seven for the key and three for the str16 header.
+    let values = Settings::new().with("column", "x".repeat(achart_host::MAX_LAYER_BYTES - 11));
+    let bytes = values.encode().unwrap();
+    assert_eq!(bytes.len(), achart_host::MAX_LAYER_BYTES);
+    let target = rule(
+        &mut host,
+        TargetScope::Workspace,
+        Variant::Symbol("ETH".into()),
+        &values,
+    );
+    host.save_workspace(&folder, &[]).unwrap();
+    upgrade(&mut host);
+    let opened = host.open_workspace(&folder).unwrap();
+    assert_eq!(opened.migrated_layers.len(), 1);
+    assert_eq!(opened.migrated_layers[0].target, target);
+    let layer = host.graph().layer(&target.key()).unwrap();
+    assert_eq!(layer.version, 2);
+    assert_eq!(layer.values, bytes);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn filling_a_missing_default_is_a_rewrite_not_a_version_migration() {
+    let folder = empty_folder("open-implicit-current");
+    fs::create_dir_all(&folder).unwrap();
+    let original = r#"{"version":7,"seed":0,"windows":[],"connections":[],"drawings":[],
+        "charts":[],"series":[],"layers":[],"layouts":[],
+        "nodes":[{"id":0,"kind":"achart.sma","settings_version":1,"settings":{"period":7}}],
+        "history":{"undo":[],"redo":[]}}"#;
+    fs::write(folder.join(WORKSPACE_FILE), original).unwrap();
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    let opened = host.open_workspace(&folder).unwrap();
+    let node = NodeId::from_index(0);
+    assert_eq!(opened.rewritten_nodes, [node]);
+    assert!(opened.migrated_layers.is_empty());
+    assert!(opened.unbuilt.is_empty());
+    let description = host.graph().description(node).unwrap();
+    assert_eq!(
+        Settings::decode(&description.settings).unwrap(),
+        Settings::new()
+            .with("period", 7_i64)
+            .with("column", "close")
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
