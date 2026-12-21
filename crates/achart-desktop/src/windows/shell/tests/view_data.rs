@@ -6,12 +6,14 @@ use achart_abi::commands::Command as AppCommand;
 use achart_abi::shell::{ChartSource, Installed, ToolPlugin, ZoneLabel};
 use achart_abi::{ConnectionState, SettingsCodec as _};
 use achart_core::{NodeId, PaneId, Timestamp, WindowId};
-use achart_draw::input::Modifiers;
+use achart_draw::Command;
+use achart_draw::input::{Key, Modifiers, NamedKey};
+use achart_draw::theme::ColorToken;
 use achart_host::{Chord, ChordKey, Commands, Keybinding, read_manifest};
 use achart_view::{OffsetChange, ZoneOffsets};
 
 use super::calls::{attach_price_series, show_close};
-use super::{App, SHELL};
+use super::{App, SHELL, key_press, moved, press, release};
 use crate::YourDefaults;
 use crate::host::tests::{no_settings, wake_and_step, wasm};
 use crate::keymap::{Platform, chord_label};
@@ -561,4 +563,125 @@ fn the_walk_to_the_source_skips_a_feedback_edge() {
     // With only the feedback edge left, `merge` reads nothing forward, so it is the source.
     let _taken = app.host.graph_mut().disconnect(merge.input(1));
     assert_eq!(source_name(&app, chart).as_deref(), Some("test.merge"));
+}
+
+fn has_line(commands: &[Command], color: ColorToken) -> bool {
+    commands.iter().any(|command| {
+        if let Command::Clip { commands, .. } = command {
+            return has_line(commands, color);
+        }
+        matches!(command, Command::Segments { stroke, .. } if stroke.color == color.into())
+    })
+}
+
+#[test]
+fn drawing_tool_creates_selects_moves_and_deletes_on_its_chart() {
+    let mut app = app_with_trendline("shell-draw");
+    let (key, left, right) = app.two_charts();
+    let walk = attach_price_series(&mut app, left);
+    show_close(&mut app, right, walk);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    assert!(app.input(key, &press(100.0, 130.0)).used);
+    assert!(app.input(key, &moved(220.0, 210.0)).used);
+    assert!(has_line(&app.draw(key), ColorToken::DrawingSelected));
+    assert_eq!(app.host.graph().drawings().count(), 0, "still a draft");
+    assert!(app.input(key, &release(220.0, 210.0)).used);
+    assert_eq!(app.host.active_tool(), None);
+    assert!(reported(&mut app).contains("active: -;"));
+    let (id, drawing) = app.host.graph().drawings().next().unwrap();
+    assert_eq!(drawing.placement.chart, left);
+    assert_eq!(drawing.placement.pane, PaneId(0));
+    assert_eq!(drawing.tool, TRENDLINE);
+    let original = drawing.state.clone();
+
+    let delete = key_press(Key::Named(NamedKey::Delete));
+    app.input(key, &press(500.0, 130.0));
+    app.input(key, &release(500.0, 130.0));
+    assert_eq!(app.focus(key), Some(right));
+    app.input(key, &delete);
+    assert!(app.host.graph().drawing(id).is_some());
+    app.input(key, &press(130.0, 280.0));
+    app.input(key, &release(130.0, 280.0));
+    assert!(has_line(&app.draw(key), ColorToken::Drawing));
+    assert!(app.input(key, &press(160.0, 170.0)).used);
+    assert!(app.input(key, &release(180.0, 180.0)).used);
+    assert_ne!(app.host.graph().drawing(id).unwrap().state, original);
+    assert!(app.input(key, &delete).used);
+    assert_eq!(app.host.graph().drawings().count(), 0);
+}
+
+#[test]
+fn drawing_tool_keeps_the_starting_chart_across_a_divider() {
+    let mut app = app_with_trendline("shell-drawing-capture");
+    let (key, left, right) = app.two_charts();
+    let walk = attach_price_series(&mut app, left);
+    show_close(&mut app, right, walk);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    assert!(app.input(key, &press(500.0, 130.0)).used);
+    assert!(app.host.drawing_captured(right));
+    assert!(app.input(key, &moved(350.0, 180.0)).used);
+    assert!(app.input(key, &release(120.0, 200.0)).used);
+    let (_, drawing) = app.host.graph().drawings().next().unwrap();
+    assert_eq!(drawing.placement.chart, right);
+    assert_eq!(app.focus(key), Some(right));
+    assert!(!app.host.drawing_captured(right));
+    assert_eq!(app.host.active_tool(), None);
+}
+
+#[test]
+fn drawing_tool_escape_cancels_the_draft_and_the_rail_mark() {
+    let mut app = app_with_trendline("shell-cancel-drawing");
+    let (key, chart) = app.chart_window();
+    attach_price_series(&mut app, chart);
+    app.draw(key);
+    for started in [false, true] {
+        app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+        if started {
+            app.input(key, &press(100.0, 130.0));
+            app.input(key, &release(100.0, 130.0));
+            app.input(key, &moved(220.0, 210.0));
+            assert!(has_line(&app.draw(key), ColorToken::DrawingSelected));
+        }
+        assert!(
+            app.input(key, &key_press(Key::Named(NamedKey::Escape)))
+                .used
+        );
+        assert_eq!(app.host.active_tool(), None);
+        assert!(reported(&mut app).contains("active: -;"));
+        assert!(!has_line(&app.draw(key), ColorToken::DrawingSelected));
+        assert_eq!(app.host.graph().drawings().count(), 0);
+    }
+}
+
+#[test]
+fn drawing_tool_unload_hides_drawings_and_cancels_capture() {
+    let mut app = app_with_trendline("shell-unload-drawing");
+    let (key, chart) = app.chart_window();
+    attach_price_series(&mut app, chart);
+    app.draw(key);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &press(100.0, 130.0));
+    app.input(key, &release(100.0, 130.0));
+    assert_eq!(app.host.active_tool(), Some(TRENDLINE));
+    app.input(key, &press(220.0, 210.0));
+    assert_eq!(app.host.active_tool(), None);
+    assert_eq!(app.host.graph().drawings().count(), 1);
+    app.host.set_active_tool(Some(TRENDLINE)).unwrap();
+    app.input(key, &press(150.0, 150.0));
+    assert!(app.host.drawing_captured(chart));
+    app.host.unload_plugin(TRENDLINE).unwrap();
+    assert!(!app.host.drawing_captured(chart));
+    assert_eq!(app.host.active_tool(), None);
+    assert!(app.host.shell_installed_sent().unwrap().tools.is_empty());
+    assert!(!reported(&mut app).contains(TRENDLINE));
+    let hidden = app.draw(key);
+    assert!(!has_line(&hidden, ColorToken::Drawing));
+    assert!(!has_line(&hidden, ColorToken::DrawingSelected));
+    assert_eq!(app.host.graph().drawings().count(), 1);
+    app.host
+        .load_tool_plugin(&wasm("achart-plugin-trendline"))
+        .unwrap();
+    assert!(has_line(&app.draw(key), ColorToken::Drawing));
 }

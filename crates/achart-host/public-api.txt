@@ -39,6 +39,7 @@ pub use achart_host::palette
 pub use achart_host::panel
 pub use achart_host::settings_schema
 pub use achart_host::shell
+pub use achart_host::tools
 pub use achart_host::topics
 pub enum achart_host::ArmState
 pub achart_host::ArmState::Armed

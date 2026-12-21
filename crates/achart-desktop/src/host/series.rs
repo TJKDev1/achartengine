@@ -152,6 +152,26 @@ impl Host {
             .before_frame(&mut self.graph, &mut kinds, charts);
     }
 
+    pub(crate) fn window_draw_parts(
+        &mut self,
+    ) -> (
+        &Graph,
+        &mut SeriesInstances,
+        &dyn Measure,
+        Option<&mut super::tools::Drawings>,
+    ) {
+        self.drawings
+            .charts
+            .retain(|id, _| self.graph.chart(*id).is_some());
+        let enabled = !self.drawings.plugins.is_empty();
+        (
+            &self.graph,
+            &mut self.series,
+            super::panel::measurer_or_estimate(self.measurer.as_deref()),
+            enabled.then_some(&mut self.drawings),
+        )
+    }
+
     /// The graph and the series instances, for a chart to draw with: see
     /// [`Windows::draw`](crate::Windows::draw).
     pub fn draw_parts(&mut self) -> (&Graph, &mut SeriesInstances) {

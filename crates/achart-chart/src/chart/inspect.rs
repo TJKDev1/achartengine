@@ -88,7 +88,12 @@ impl ChartView {
     ) -> Result<Option<Inspected>, ChartError> {
         let labels = LabelMeasure { theme, measure };
         let mut out = DrawList::inspecting();
-        self.draw_frame((graph, series), chart, (area, Some(labels)), &mut out)?;
+        self.draw_frame(
+            (graph, series),
+            chart,
+            (area, Some(labels)),
+            (None, &mut out),
+        )?;
         let probe = Probe {
             theme,
             measure,

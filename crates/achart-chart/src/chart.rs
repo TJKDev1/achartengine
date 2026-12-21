@@ -445,6 +445,19 @@ impl LabelMeasure<'_> {
     }
 }
 
+/// A pane's plot and axis frames in window pixels, for drawing and hit testing.
+#[derive(Clone, Debug)]
+pub struct DrawingPane {
+    /// The pane in the chart.
+    pub pane: PaneId,
+    /// The clip around its plot.
+    pub area: Area,
+    /// The axes with a scale, in layout order. The first places new drawings.
+    pub axes: Vec<(AxisId, Frame)>,
+}
+
+type Overlay<'a> = dyn FnMut(DrawingPane) -> Vec<Command> + 'a;
+
 /// What [`ChartView::draw_plot`] produced inside the plot.
 struct DrawnPlot {
     kept: Vec<Kept>,
@@ -485,6 +498,23 @@ struct PaneScales<'a> {
     span: Span,
     plot: &'a Plot,
     scales: Vec<(AxisId, YScale)>,
+}
+
+impl PaneScales<'_> {
+    fn drawing_pane(&self, x: &XScale) -> DrawingPane {
+        DrawingPane {
+            pane: self.pane.id,
+            area: Area {
+                x: self.plot.x,
+                y: self.span,
+            },
+            axes: self
+                .scales
+                .iter()
+                .map(|&(id, y)| (id, Frame { x: x.clone(), y }))
+                .collect(),
+        }
+    }
 }
 
 /// What a chart reads while it draws: the graph and what its series bound.
@@ -787,7 +817,7 @@ impl ChartView {
         area: Area,
     ) -> Result<Vec<Command>, ChartError> {
         let mut out = DrawList::drawing();
-        self.draw_frame((graph, series), chart, (area, None), &mut out)?;
+        self.draw_frame((graph, series), chart, (area, None), (None, &mut out))?;
         Ok(out.commands)
     }
 
@@ -833,7 +863,37 @@ impl ChartView {
     ) -> Result<Vec<Command>, ChartError> {
         let labels = LabelMeasure { theme, measure };
         let mut out = DrawList::drawing();
-        self.draw_frame((graph, series), chart, (area, Some(labels)), &mut out)?;
+        self.draw_frame(
+            (graph, series),
+            chart,
+            (area, Some(labels)),
+            (None, &mut out),
+        )?;
+        Ok(out.commands)
+    }
+
+    /// As [`draw_in_measured`](Self::draw_in_measured), clipping each pane's overlay above
+    /// its series and below the crosshair and legends. Session frames cover the loaded rows
+    /// so a tool can map anchors outside the visible range.
+    ///
+    /// # Errors
+    ///
+    /// As [`draw`](Self::draw).
+    pub fn draw_with_overlays(
+        &mut self,
+        sources: (&Graph, &mut SeriesInstances),
+        (id, chart, area): (ChartId, &Chart, Area),
+        (theme, measure): (&Theme, &dyn Measure),
+        overlay: &mut dyn FnMut(DrawingPane) -> Vec<Command>,
+    ) -> Result<Vec<Command>, ChartError> {
+        let labels = LabelMeasure { theme, measure };
+        let mut out = DrawList::drawing();
+        self.draw_frame(
+            sources,
+            (id, chart),
+            (area, Some(labels)),
+            (Some(overlay), &mut out),
+        )?;
         Ok(out.commands)
     }
 
@@ -844,7 +904,7 @@ impl ChartView {
         (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
         (area, labels): (Area, Option<LabelMeasure<'_>>),
-        out: &mut DrawList,
+        (overlay, out): (Option<&mut Overlay<'_>>, &mut DrawList),
     ) -> Result<(), ChartError> {
         let graph_chart = GraphChart { graph, chart: id };
         let panes = chart.panes.panes();
@@ -876,8 +936,12 @@ impl ChartView {
                 prepared,
                 labels,
             };
-            let drawn =
-                self.draw_plot((graph, series), (id, chart), plot_draw, (&mut last, out))?;
+            let drawn = self.draw_plot(
+                (graph, series),
+                (id, chart),
+                plot_draw,
+                (&mut last, overlay, out),
+            )?;
             (drawn.kept, drawn.crosshair)
         } else {
             (Vec::new(), None)
@@ -958,7 +1022,7 @@ impl ChartView {
         (graph, series): (&Graph, &mut SeriesInstances),
         (id, chart): (ChartId, &Chart),
         draw: PlotDraw<'_>,
-        (last, out): (&mut Vec<Kept>, &mut DrawList),
+        (last, mut overlay, out): (&mut Vec<Kept>, Option<&mut Overlay<'_>>, &mut DrawList),
     ) -> Result<DrawnPlot, ChartError> {
         let PlotDraw {
             plot,
@@ -977,6 +1041,11 @@ impl ChartView {
         });
         let left_width = self.axis_side_width(panes, AxisSide::Left);
         let mut kept = Vec::new();
+        let drawing_x = if overlay.is_some() {
+            Some(self.drawing_scale(graph_chart, plot)?)
+        } else {
+            None
+        };
         for pane in prepared {
             let shown = PaneScales {
                 pane: pane.pane,
@@ -985,6 +1054,12 @@ impl ChartView {
                 scales: pane.scales,
             };
             kept.extend(self.draw_pane(graph_chart, series, (last, out), &shown)?);
+            if let (Some(draw), Some(x)) = (overlay.as_deref_mut(), &drawing_x) {
+                let commands = draw(shown.drawing_pane(x));
+                if !commands.is_empty() {
+                    out.commands.push(clip(plot.x, pane.span, commands));
+                }
+            }
             out.mark(Part::ValueLabels(pane.pane.id));
             out.commands
                 .extend(value_labels_of(pane.axis_ticks, plot, left_width));
@@ -1002,6 +1077,20 @@ impl ChartView {
                 .push(crosshair_lines(plot, crosshair.time, self.pointer));
         }
         Ok(DrawnPlot { kept, crosshair })
+    }
+
+    fn drawing_scale(&self, chart: GraphChart<'_>, plot: &Plot) -> Result<XScale, ChartError> {
+        if let Some(sessions) = self.sessions()
+            && let Some(rows) = Self::current_viewport(chart, None)
+        {
+            let from = rows.start().min(plot.viewport.start());
+            let to = rows.end().max(plot.viewport.end());
+            return Ok(XScale::Session(
+                plot.viewport
+                    .session_scale(sessions.between(from, to), plot.x)?,
+            ));
+        }
+        Ok(plot.scale.clone())
     }
 
     /// Computes each pane's y scales and formatted value-axis ticks, measuring each label when

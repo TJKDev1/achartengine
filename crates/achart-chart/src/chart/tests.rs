@@ -1248,6 +1248,50 @@ fn a_chart_on_sessions_leaves_out_the_closed_time() {
     assert_eq!(open, 100, "zoomed out by open time: 80 ns times 1.25");
 }
 
+#[test]
+fn drawing_frames_map_loaded_rows_on_both_sides_of_the_visible_session() {
+    let mut graph = Graph::new();
+    let node = rows(&mut graph, vec![0, 10, 100, 110, 200, 210]).unwrap();
+    graph.step(Timestamp(0)).unwrap();
+    let (id, _) = chart(&mut graph, node, &["close"]).unwrap();
+    let mut shown = ShownChart::new(id);
+    shown
+        .view
+        .set_sessions(sessions(&[(0, 20), (100, 120), (200, 220)]))
+        .unwrap();
+    shown.chart.viewport = Some(Viewport::new(Timestamp(100), Timestamp(110)).unwrap());
+    shown
+        .series
+        .before_frame(&mut graph, &mut shown.kinds, &[id]);
+    let measure = FixedMeasure {
+        char_width: 5.0,
+        ascent: 9.0,
+        descent: 3.0,
+    };
+    let mut panes = Vec::new();
+    shown
+        .view
+        .draw_with_overlays(
+            (&graph, &mut shown.series),
+            (id, &shown.chart, SIZE.area()),
+            (&Theme::default(), &measure),
+            &mut |pane| {
+                panes.push(pane);
+                Vec::new()
+            },
+        )
+        .unwrap();
+    assert_eq!(panes.len(), 1);
+    let pane = &panes[0];
+    assert_eq!(pane.pane, PANE);
+    let (axis, frame) = &pane.axes[0];
+    assert_eq!(*axis, AXIS);
+    let x = pane.area.x;
+    let width = x.end - x.start;
+    assert!((frame.x.pixel_of(Timestamp(0)) - (x.start - 2.0 * width)).abs() < 1e-6);
+    assert!((frame.x.pixel_of(Timestamp(210)) - (x.end + 2.0 * width)).abs() < 1e-6);
+}
+
 /// Sessions from `(open, close)` pairs in nanoseconds.
 fn sessions(pairs: &[(i64, i64)]) -> Vec<Session> {
     pairs
