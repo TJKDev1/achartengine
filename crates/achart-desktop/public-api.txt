@@ -1262,6 +1262,28 @@ impl core::marker::Unpin for achart_desktop::ReservedAction
 impl core::marker::UnsafeUnpin for achart_desktop::ReservedAction
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReservedAction
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReservedAction
+pub enum achart_desktop::ReviewOutcome
+pub achart_desktop::ReviewOutcome::Applied(achart_desktop::Regranted)
+pub achart_desktop::ReviewOutcome::RestartRequired
+pub achart_desktop::ReviewOutcome::Stale
+pub achart_desktop::ReviewOutcome::Unchanged
+impl achart_desktop::ReviewOutcome
+pub fn achart_desktop::ReviewOutcome::notice(&self) -> core::option::Option<&'static str>
+impl core::cmp::Eq for achart_desktop::ReviewOutcome
+impl core::cmp::PartialEq for achart_desktop::ReviewOutcome
+pub fn achart_desktop::ReviewOutcome::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::ReviewOutcome
+pub fn achart_desktop::ReviewOutcome::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::ReviewOutcome
+impl core::marker::Forget for achart_desktop::ReviewOutcome
+impl core::marker::Freeze for achart_desktop::ReviewOutcome
+impl core::marker::Move for achart_desktop::ReviewOutcome
+impl core::marker::Send for achart_desktop::ReviewOutcome
+impl core::marker::Sync for achart_desktop::ReviewOutcome
+impl core::marker::Unpin for achart_desktop::ReviewOutcome
+impl core::marker::UnsafeUnpin for achart_desktop::ReviewOutcome
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::ReviewOutcome
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::ReviewOutcome
 pub enum achart_desktop::RiskMark
 pub achart_desktop::RiskMark::NetworkStrField
 pub achart_desktop::RiskMark::NetworkStrField::field: alloc::string::String
@@ -3618,6 +3640,22 @@ impl core::marker::Unpin for achart_desktop::PaletteProviders
 impl core::marker::UnsafeUnpin for achart_desktop::PaletteProviders
 impl !core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteProviders
 impl !core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteProviders
+pub struct achart_desktop::PaletteReview
+pub achart_desktop::PaletteReview::prompt: achart_desktop::PermissionPrompt
+impl achart_desktop::PaletteReview
+pub fn achart_desktop::PaletteReview::finish(self, &mut achart_desktop::Host) -> core::result::Result<achart_desktop::ReviewOutcome, achart_desktop::InstallError>
+pub fn achart_desktop::PaletteReview::open(&achart_desktop::Host, &achart_desktop::PluginFolder, &achart_palette::rows::PaletteAction, impl core::ops::function::FnOnce(&str) -> bool) -> core::result::Result<core::option::Option<Self>, achart_desktop::InstallError>
+impl core::fmt::Debug for achart_desktop::PaletteReview
+pub fn achart_desktop::PaletteReview::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_desktop::PaletteReview
+impl core::marker::Freeze for achart_desktop::PaletteReview
+impl core::marker::Move for achart_desktop::PaletteReview
+impl core::marker::Send for achart_desktop::PaletteReview
+impl core::marker::Sync for achart_desktop::PaletteReview
+impl core::marker::Unpin for achart_desktop::PaletteReview
+impl core::marker::UnsafeUnpin for achart_desktop::PaletteReview
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::PaletteReview
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::PaletteReview
 pub struct achart_desktop::PaletteSources
 pub achart_desktop::PaletteSources::add_plugins: alloc::vec::Vec<achart_palette::rows::AddPlugin>
 pub achart_desktop::PaletteSources::app_commands: alloc::vec::Vec<achart_palette::rows::AppCommand>

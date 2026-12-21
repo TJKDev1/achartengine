@@ -105,9 +105,10 @@ pub use host::{
     AddToChart, AddToChartError, AddedToChart, CHART_TYPE_COMMAND, CatalogFailed, CatalogRestart,
     ChartReset, ChartTypeError, CommandRun, DefaultsError, EntryError, FUEL_PER_REQUEST,
     FormWithoutNode, Host, Kept, LayerTarget, MEMORY_BYTES, MissingPlugin, Narrower, NotRestarted,
-    OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaneChoice, PluginForm,
-    PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded, StackError, Subject,
-    TargetScope, UnloadError, Unloaded, Variant, WATCH_INTERVAL, YourDefaults, decode_settings,
+    OpenEntry, OpenedEntry, PaletteProvider, PaletteProviderFailed, PaletteReview, PaneChoice,
+    PluginForm, PluginLoaded, PreferencesUndoError, Regranted, ReloadRefused, Reloaded,
+    ReviewOutcome, StackError, Subject, TargetScope, UnloadError, Unloaded, Variant,
+    WATCH_INTERVAL, YourDefaults, decode_settings,
 };
 pub use install::{
     InstallError, InstalledPlugin, Listed, MAX_PLUGIN_BYTES, MAX_VERSION_LEN, PluginFile,
