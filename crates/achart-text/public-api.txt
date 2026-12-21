@@ -1,4 +1,37 @@
 pub mod achart_text
+pub mod achart_text::system
+pub struct achart_text::system::Catalog
+impl achart_text::system::Catalog
+pub fn achart_text::system::Catalog::discover() -> Self
+pub fn achart_text::system::Catalog::faces(&self) -> &[achart_text::system::Face]
+impl core::fmt::Debug for achart_text::system::Catalog
+pub fn achart_text::system::Catalog::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::system::Catalog
+impl core::marker::Freeze for achart_text::system::Catalog
+impl core::marker::Move for achart_text::system::Catalog
+impl core::marker::Send for achart_text::system::Catalog
+impl core::marker::Sync for achart_text::system::Catalog
+impl core::marker::Unpin for achart_text::system::Catalog
+impl core::marker::UnsafeUnpin for achart_text::system::Catalog
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::system::Catalog
+impl core::panic::unwind_safe::UnwindSafe for achart_text::system::Catalog
+pub struct achart_text::system::Face
+impl achart_text::system::Face
+pub fn achart_text::system::Face::families(&self) -> &[alloc::string::String]
+pub fn achart_text::system::Face::index(&self) -> u32
+pub fn achart_text::system::Face::load(&self) -> core::option::Option<read_fonts::model::font::Font>
+pub fn achart_text::system::Face::weight(&self) -> u16
+impl core::fmt::Debug for achart_text::system::Face
+pub fn achart_text::system::Face::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_text::system::Face
+impl core::marker::Freeze for achart_text::system::Face
+impl core::marker::Move for achart_text::system::Face
+impl core::marker::Send for achart_text::system::Face
+impl core::marker::Sync for achart_text::system::Face
+impl core::marker::Unpin for achart_text::system::Face
+impl core::marker::UnsafeUnpin for achart_text::system::Face
+impl core::panic::unwind_safe::RefUnwindSafe for achart_text::system::Face
+impl core::panic::unwind_safe::UnwindSafe for achart_text::system::Face
 pub struct achart_text::GlyphKey
 pub achart_text::GlyphKey::glyph: u32
 pub achart_text::GlyphKey::size: u32

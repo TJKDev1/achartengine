@@ -37,7 +37,10 @@ run_crate() {
   local crate=$1 dir=$2 features=
   # achart-ui keeps the palette's row grid behind `row-parts` so plugins don't link it (#699),
   # and the host depends on that API, so its listing includes it.
-  if [ "$crate" = achart-ui ]; then features=--all-features; fi
+  # achart-text exposes its native font catalog under system-fonts (#87).
+  case "$crate" in
+    achart-ui|achart-text) features=--all-features ;;
+  esac
   # -s leaves out blanket impls (`impl<T> From<T> for T` etc.), which are noise.
   cargo "+$toolchain" public-api --package "$crate" $features -s | tr -d '\r' >"${dir}public-api.txt"
   echo "public-api: $crate"

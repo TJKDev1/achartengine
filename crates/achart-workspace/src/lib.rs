@@ -16,12 +16,12 @@
 //!
 //! # Format
 //!
-//! Version 7 looks like this, shortened; `fixtures/version-7.json` has every member and every
+//! Version 8 looks like this, shortened; `fixtures/version-8.json` has every member and every
 //! kind of edit:
 //!
 //! ```json
 //! {
-//!   "version": 7,
+//!   "version": 8,
 //!   "seed": 7,
 //!   "nodes": [
 //!     {
@@ -51,6 +51,7 @@
 //!     {
 //!       "id": 0,
 //!       "kind": "chart.line",
+//!       "settings_version": 1,
 //!       "settings": {},
 //!       "inputs": [
 //!         {
@@ -141,6 +142,9 @@
 //!   `id`, `kind` and settings as a node has them, the outputs it reads in `inputs`, its
 //!   `placements`, each a chart, a pane and an axis, and an `owner` if it has one. A series of a
 //!   kind the app doesn't have is kept.
+//!   Version 8 requires `settings_version` on each series, including those in `add-series` and
+//!   `set-series` edits. It is the schema version used to resolve the settings, or `null`
+//!   when unknown. Versions 6 and 7 read it as unknown even if the member is present.
 //! - `layers` are the graph's settings layers in the order of their keys, each with its `key`,
 //!   or `key_hex` for a key that isn't UTF-8, its `scope`, `"workspace"` or `{"chart": id}`,
 //!   `{"window": id}`, `{"node": id}` or `{"series": id}`, its `settings_version`, and its
@@ -178,7 +182,7 @@
 //!   chart or a panel. Version 5 lists each window's node ids in `panels`. Reading version 5
 //!   turns its panels into owners and adds each window that has one to the graph's windows
 //!   under its key. It drops a panel whose node isn't saved, then a window left with nothing,
-//!   and a save writes version 7 (ADR 0066).
+//!   and a save writes version 8 (ADR 0066).
 //! - A window's and a chart's theme layers (ADR 0060) are settings layers of the graph, with the
 //!   plugin id [`THEME_PLUGIN`], the window's or the chart's scope and the variant `all`, as
 //!   [`ThemeScope::key`] makes the key, at settings version [`THEME_LAYER_VERSION`]. Their
@@ -246,7 +250,7 @@
 //!   included), `disconnect` (with `input`), `add-drawing` (with `id` and a drawing's members),
 //!   `set-drawing` (with `id` and `state`) or `remove-drawing` (with `id`). A drawing's `id` is
 //!   the number a load gives it: the drawings in `drawings` are numbered from 0, and one only
-//!   the history names comes after them. In version 7, `history` may also carry optional
+//!   the history names comes after them. From version 7 on, `history` may also carry optional
 //!   `undo_labels` and `redo_labels` arrays of strings or `null`, one per step, written only
 //!   when at least one step has a label (#511). History is all version 3 adds to version 2, and
 //!   versions 1 and 2 open with an empty history.
@@ -289,7 +293,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The format version [`Workspace::to_json`] writes. [`Workspace::from_json`] reads this one
 /// and every one before it.
-pub const FORMAT_VERSION: u64 = 7;
+pub const FORMAT_VERSION: u64 = 8;
 
 /// Everything `workspace.json` holds.
 #[derive(Clone, Debug, PartialEq)]

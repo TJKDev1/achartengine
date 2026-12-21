@@ -39,8 +39,12 @@ Option 3, with Inter Regular built in.
   `read-fonts`.
 - Text goes through the same pipeline and draw call as shapes, so the draw list's order holds.
   Solid shapes sample a fully covered texel in the atlas, and glyphs sample their masks.
-- Glyphs are drawn unhinted, at four subpixel steps, and cached per glyph, size and step in a
-  coverage atlas that starts at 1024×1024 (see the last consequence for how it grows). Glyph quads sit on whole pixels and read their masks texel for texel.
+- Glyphs are drawn at four subpixel steps and cached per glyph, size and step in a coverage
+  atlas that starts at 1024×1024. Glyph quads sit on whole pixels and read their masks texel
+  for texel.
+- At exactly 10, 11 and 12 device pixels per em, both native renderers use skrifa’s automatic
+  hinter for Inter with linear metrics preserved (#88). All other sizes, including fractional
+  sizes, stay unhinted. HarfRust supplies the advances for both measurement and placement.
 - Inter is licensed under the SIL Open Font License 1.1, which allows embedding and
   redistribution as long as the font isn't sold on its own and keeps its license. The license
   ships next to the font in `crates/ace-frontend-wgpu/fonts/`, and `deny.toml` allows `OFL-1.1`.
@@ -49,8 +53,11 @@ Option 3, with Inter Regular built in.
 
 - `ace-frontend-wgpu` is licensed `(MIT OR Apache-2.0) AND OFL-1.1`, and the binary grows by
   the font's 400 KB.
-- Every machine draws text the same way. Fonts the app brings, fallback for scripts Inter lacks,
-  and hinting for small text on low-density screens are left for later issues.
+- Every machine draws text the same way. Fonts the app brings and fallback for scripts Inter
+  lacks are left for later issues.
+- Comparing labels on light and dark backgrounds at all four steps showed sharper digits at
+  10 and 12 pixels and a clearer minus sign at 11. The TrueType interpreter weakened periods
+  and colons at 10 and 11 pixels.
 - When one frame's glyphs don't fit the atlas, it doubles, up to 4096 texels a side or the
   device's largest texture, and the frame is laid out again (#89). Once it can't grow, it's
   emptied and the frame laid out again; glyphs that still don't fit are left out of that frame.

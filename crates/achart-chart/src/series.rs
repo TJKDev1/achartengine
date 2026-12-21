@@ -323,6 +323,8 @@ impl SeriesInstances {
 
     /// Ends a settings drag of series `id` with one [`Graph::set_series`] that gives it the
     /// dragged settings, and returns whether there was a drag to end.
+    /// The draft's schema version is unknown. Hosts that know it use
+    /// [`release_with_version`](Self::release_with_version).
     ///
     /// # Errors
     ///
@@ -332,15 +334,34 @@ impl SeriesInstances {
         graph: &mut Graph,
         id: SeriesId,
     ) -> Result<bool, achart_core::SeriesError> {
+        self.release_with_version(graph, id, None)
+    }
+
+    /// Like [`release`](Self::release), recording the schema version of the dragged settings
+    /// in the same edit. A draft for a kind the series no longer uses is discarded.
+    ///
+    /// # Errors
+    ///
+    /// The graph's error if it refuses the edit. The drag ends either way.
+    pub fn release_with_version(
+        &mut self,
+        graph: &mut Graph,
+        id: SeriesId,
+        settings_version: Option<u32>,
+    ) -> Result<bool, achart_core::SeriesError> {
         let draft = self
             .running
             .get_mut(id)
-            .and_then(|running| running.draft.take());
-        let (Some(settings), Some(series)) = (draft, graph.series(id)) else {
+            .and_then(|running| Some((running.draft.take()?, &running.kind)));
+        let (Some((settings, kind)), Some(series)) = (draft, graph.series(id)) else {
             return Ok(false);
         };
+        if kind != &series.kind {
+            return Ok(false);
+        }
         let mut series = series.clone();
         series.settings = settings;
+        series.settings_version = settings_version;
         graph.set_series(id, series)?;
         Ok(true)
     }

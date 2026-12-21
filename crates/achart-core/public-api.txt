@@ -2812,6 +2812,7 @@ pub achart_core::Series::kind: alloc::string::String
 pub achart_core::Series::owner: core::option::Option<achart_core::Owner>
 pub achart_core::Series::placements: alloc::vec::Vec<achart_core::Placement>
 pub achart_core::Series::settings: alloc::vec::Vec<u8>
+pub achart_core::Series::settings_version: core::option::Option<u32>
 impl core::clone::Clone for achart_core::Series
 pub fn achart_core::Series::clone(&self) -> Self
 impl core::cmp::Eq for achart_core::Series

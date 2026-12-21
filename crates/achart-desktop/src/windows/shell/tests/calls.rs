@@ -148,6 +148,7 @@ pub(super) fn show_close(app: &mut App, chart: ChartId, source: NodeId) {
         .graph_mut()
         .add_series(Series {
             kind: "test.line".into(),
+            settings_version: None,
             settings,
             inputs: vec![source.output(0)],
             owner: Some(GraphOwner::Chart(chart)),
@@ -2080,6 +2081,7 @@ fn charted_line(test: &str) -> (App, ChartId, achart_core::SeriesId) {
         .host
         .add_resolved_series(Series {
             kind: "test.line".into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: vec![source.output(0)],
             owner: Some(GraphOwner::Chart(chart)),

@@ -1,0 +1,550 @@
+{
+  "version": 8,
+  "seed": 7,
+  "nodes": [
+    {
+      "id": 1,
+      "kind": "sma",
+      "settings_version": 3,
+      "settings": {
+        "gap": {
+          "f64": "-inf"
+        },
+        "on": false,
+        "period": 20,
+        "start": 1e300
+      },
+      "owner": {
+        "chart": 0
+      }
+    },
+    {
+      "id": 2,
+      "kind": "raw",
+      "settings_version": 1,
+      "settings_msgpack": "0aff",
+      "owner": {
+        "window": 4
+      }
+    },
+    {
+      "id": 3,
+      "kind": "panel",
+      "settings_version": 1,
+      "settings": {
+        "inf": {
+          "f64": "inf"
+        },
+        "nan": {
+          "f64": "NaN"
+        },
+        "offset": -3,
+        "ratio": 0.25
+      },
+      "owner": {
+        "window": 9
+      }
+    },
+    {
+      "id": 5,
+      "kind": "note",
+      "settings_version": 1,
+      "settings": {}
+    }
+  ],
+  "connections": [
+    {
+      "from": {
+        "node": 1,
+        "port": 0
+      },
+      "to": {
+        "node": 2,
+        "port": 3
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": 0
+      },
+      "to": {
+        "node": 1,
+        "port": 0
+      },
+      "edge": "feedback"
+    }
+  ],
+  "drawings": [
+    {
+      "tool": "trendline",
+      "state": "9201",
+      "placement": {
+        "chart": 4,
+        "pane": 0,
+        "axis": 3
+      }
+    }
+  ],
+  "windows": [4, 9],
+  "charts": [
+    {
+      "chart": 0,
+      "window": 4,
+      "symbol": "BTC",
+      "timeframe": "1h"
+    },
+    {
+      "chart": 2,
+      "window": 4,
+      "symbol": "a \"b\"",
+      "timeframe": ""
+    },
+    {
+      "chart": 3,
+      "window": 4,
+      "symbol": "",
+      "timeframe": ""
+    },
+    {
+      "chart": 4,
+      "window": 4,
+      "symbol": "",
+      "timeframe": ""
+    }
+  ],
+  "series": [
+    {
+      "id": 3,
+      "kind": "chart.line",
+      "settings_version": 17,
+      "settings": {
+        "color": "#fff"
+      },
+      "inputs": [
+        {
+          "node": 1,
+          "port": 0
+        }
+      ],
+      "placements": [
+        {
+          "chart": 0,
+          "pane": 0,
+          "axis": 1
+        }
+      ],
+      "owner": {
+        "chart": 0
+      }
+    },
+    {
+      "id": 1,
+      "kind": "someone.else",
+      "settings_version": null,
+      "settings_msgpack": "c1",
+      "inputs": [
+        {
+          "node": 2,
+          "port": 0
+        },
+        {
+          "node": 1,
+          "port": 0
+        }
+      ],
+      "placements": []
+    }
+  ],
+  "layers": [
+    {
+      "key": "10:chart.line,6:series,1:3,3:all,",
+      "scope": {
+        "series": 3
+      },
+      "settings_version": 1,
+      "values": {
+        "color": "#000"
+      }
+    },
+    {
+      "key": "12:achart.theme,5:chart,1:3,3:all,",
+      "scope": {
+        "chart": 3
+      },
+      "settings_version": 1,
+      "values": {
+        "light/color.text": "mix(#000000, #ffffff, 0.1)"
+      }
+    },
+    {
+      "key": "12:achart.theme,6:window,1:4,3:all,",
+      "scope": {
+        "window": 4
+      },
+      "settings_version": 1,
+      "values": {
+        "dark/color.down": "#7ed3bc",
+        "values/color.up": "{color.down}",
+        "values/knob.weight": "2"
+      }
+    },
+    {
+      "key": "3:sma,5:chart,1:0,3:all,",
+      "scope": {
+        "chart": 0
+      },
+      "settings_version": 3,
+      "values": {
+        "period": 30
+      }
+    },
+    {
+      "key": "3:sma,6:window,1:4,3:all,",
+      "scope": {
+        "window": 4
+      },
+      "settings_version": 3,
+      "values": {
+        "period": 9
+      }
+    },
+    {
+      "key": "3:sma,9:workspace,3:all,",
+      "scope": "workspace",
+      "settings_version": 3,
+      "values": {
+        "period": 14
+      }
+    },
+    {
+      "key_hex": "ff01",
+      "scope": {
+        "node": 1
+      },
+      "settings_version": 2,
+      "values_msgpack": "c1"
+    }
+  ],
+  "history": {
+    "undo": [
+      [
+        {
+          "edit": "restore",
+          "id": 0,
+          "kind": "raw",
+          "settings_version": 1,
+          "settings_msgpack": "0aff"
+        },
+        {
+          "edit": "replace",
+          "id": 2,
+          "kind": "raw",
+          "settings_version": 1,
+          "settings_msgpack": "0aff"
+        },
+        {
+          "edit": "disconnect",
+          "input": {
+            "node": 2,
+            "port": 3
+          }
+        },
+        {
+          "edit": "connect",
+          "from": {
+            "node": 2,
+            "port": 0
+          },
+          "to": {
+            "node": 1,
+            "port": 0
+          },
+          "edge": "feedback"
+        }
+      ],
+      [
+        {
+          "edit": "add-drawing",
+          "id": 1,
+          "tool": "trendline",
+          "state": "92ff",
+          "placement": {
+            "chart": 3,
+            "pane": 0
+          }
+        },
+        {
+          "edit": "set-drawing",
+          "id": 0,
+          "state": "01"
+        }
+      ],
+      [
+        {
+          "edit": "add-window",
+          "window": 6
+        },
+        {
+          "edit": "remove-window",
+          "window": 6
+        },
+        {
+          "edit": "add-chart",
+          "chart": 1,
+          "window": 4,
+          "symbol": "BTC",
+          "timeframe": "1h"
+        },
+        {
+          "edit": "set-chart",
+          "chart": 1,
+          "window": 4,
+          "symbol": "ETH",
+          "timeframe": "1h"
+        },
+        {
+          "edit": "remove-chart",
+          "chart": 1
+        },
+        {
+          "edit": "set-owner",
+          "node": 2,
+          "owner": null
+        },
+        {
+          "edit": "set-layer",
+          "key_hex": "fe",
+          "scope": {
+            "window": 4
+          },
+          "settings_version": 3,
+          "values": {
+            "period": 9
+          }
+        },
+        {
+          "edit": "remove-layer",
+          "key": "3:sma,9:workspace,3:all,"
+        },
+        {
+          "edit": "app",
+          "apply": "01",
+          "take_back": "02"
+        },
+        {
+          "edit": "add-series",
+          "at": 1,
+          "id": 5,
+          "kind": "chart.line",
+          "settings_version": 23,
+          "settings": {
+            "color": "#fff"
+          },
+          "inputs": [
+            {
+              "node": 1,
+              "port": 0
+            }
+          ],
+          "placements": [
+            {
+              "chart": 0,
+              "pane": 0,
+              "axis": 1
+            }
+          ],
+          "owner": {
+            "chart": 0
+          }
+        },
+        {
+          "edit": "set-series",
+          "id": 5,
+          "kind": "chart.line",
+          "settings_version": 42,
+          "settings": {
+            "color": "#fff"
+          },
+          "inputs": [
+            {
+              "node": 1,
+              "port": 0
+            }
+          ],
+          "placements": [
+            {
+              "chart": 0,
+              "pane": 0,
+              "axis": 1
+            }
+          ]
+        },
+        {
+          "edit": "remove-series",
+          "id": 5
+        },
+        {
+          "edit": "move-series",
+          "id": 3,
+          "to": 1
+        }
+      ]
+    ],
+    "redo": [
+      [
+        {
+          "edit": "remove",
+          "node": 1
+        },
+        {
+          "edit": "restart",
+          "node": 1,
+          "nodes": [
+            {
+              "id": 1,
+              "kind": "raw",
+              "settings_version": 1,
+              "settings_msgpack": "0aff"
+            }
+          ]
+        },
+        {
+          "edit": "remove-drawing",
+          "id": 1
+        },
+        {
+          "edit": "set-owner",
+          "node": 2,
+          "owner": {
+            "chart": 0
+          }
+        },
+        {
+          "edit": "set-owner",
+          "node": 3,
+          "owner": {
+            "window": 9
+          }
+        },
+        {
+          "edit": "connect",
+          "from": {
+            "node": 1,
+            "port": 0
+          },
+          "to": {
+            "node": 2,
+            "port": 3
+          }
+        }
+      ]
+    ]
+  },
+  "layouts": [
+    {
+      "window": 4,
+      "layout": {
+        "split": 1,
+        "direction": "top-to-bottom",
+        "children": [
+          {
+            "share": 1.0,
+            "node": {
+              "chart": 2,
+              "viewport": {
+                "start": 1,
+                "end": 2,
+                "y": "auto"
+              },
+              "panes": [
+                {
+                  "id": 0,
+                  "height": 1.0,
+                  "axes": [
+                    {
+                      "id": 1,
+                      "side": "right",
+                      "y": {
+                        "fixed": {
+                          "start": "NaN",
+                          "end": "-inf"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "link": 7
+            }
+          },
+          {
+            "share": 0.5,
+            "node": {
+              "split": 4,
+              "direction": "left-to-right",
+              "children": [
+                {
+                  "share": 1.0,
+                  "node": {
+                    "chart": 3,
+                    "viewport": null,
+                    "panes": [
+                      {
+                        "id": 0,
+                        "height": 1.0,
+                        "axes": [
+                          {
+                            "id": 1,
+                            "side": "right",
+                            "y": "auto"
+                          }
+                        ]
+                      }
+                    ],
+                    "link": null
+                  }
+                },
+                {
+                  "share": 1.0,
+                  "node": {
+                    "chart": 4,
+                    "viewport": null,
+                    "panes": [
+                      {
+                        "id": 0,
+                        "height": 1.0,
+                        "axes": [
+                          {
+                            "id": 2,
+                            "side": "left",
+                            "y": "auto",
+                            "scale": "log"
+                          },
+                          {
+                            "id": 3,
+                            "side": "hidden",
+                            "y": "auto"
+                          }
+                        ]
+                      }
+                    ],
+                    "link": null
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "window": 9,
+      "layout": null
+    }
+  ],
+  "shells": {
+    "desk": "81a1",
+    "grid": ""
+  }
+}

@@ -4,6 +4,10 @@
 //! It owns persistence outside workspaces, chart provenance and schema checks at open time.
 //! The index never requests a listing or keeps a query or cursor.
 
+mod codec;
+
+pub use codec::MAX_SYMBOL_INDEX_BYTES;
+
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use core::fmt;

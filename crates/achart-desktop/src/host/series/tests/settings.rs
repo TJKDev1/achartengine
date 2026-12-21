@@ -55,6 +55,7 @@ fn line_host(name: &str) -> (Host, ChartId, OutputPort) {
 /// An unencoded series of `kind` bound to `port`, owned by `owner` and placed on `chart`.
 fn placed_series(kind: &str, port: OutputPort, chart: ChartId, owner: Option<Owner>) -> Series {
     Series {
+        settings_version: None,
         kind: kind.into(),
         settings: Vec::new(),
         inputs: vec![port],
@@ -79,6 +80,7 @@ fn target(plugin: &str, scope: TargetScope, variant: Variant) -> LayerTarget {
 /// A bare series of `kind` with `settings`, no inputs or placements, and owner `owner`.
 fn bare_series(kind: &str, settings: Vec<u8>, owner: Option<Owner>) -> Series {
     Series {
+        settings_version: None,
         kind: kind.into(),
         settings,
         inputs: Vec::new(),
@@ -375,6 +377,7 @@ fn a_multi_role_plugin_appears_once_and_resolves_both_node_and_series() {
     let series = host
         .add_resolved_series(Series {
             kind: "test.multi".into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: None,
@@ -426,6 +429,7 @@ fn a_series_schema_still_resolves_when_the_node_role_has_none() {
     let series = host
         .add_resolved_series(Series {
             kind: PLUGIN.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: None,
@@ -722,6 +726,7 @@ fn a_series_plugin_accepts_its_own_plugin_tokens_in_layers_and_forms() {
     let id = host
         .add_resolved_series(Series {
             kind: PLUGIN.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: None,
@@ -780,6 +785,7 @@ fn a_series_plugin_rejects_foreign_and_host_only_tokens_in_layers() {
     let id = host
         .add_resolved_series(Series {
             kind: PLUGIN.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: None,
@@ -854,6 +860,7 @@ fn a_reopened_workspace_migrates_saved_series_layers_to_a_newer_schema() {
         let id = v1_host
             .add_resolved_series(Series {
                 kind: LINE.into(),
+                settings_version: None,
                 settings: Vec::new(),
                 inputs: Vec::new(),
                 owner: None,

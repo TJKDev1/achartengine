@@ -22,6 +22,7 @@ fn add_series(app: &mut App, kind: &str, chart: ChartId) {
     graph
         .add_series(Series {
             kind: kind.into(),
+            settings_version: None,
             settings,
             inputs: vec![source.output(0)],
             owner: None,
@@ -192,6 +193,7 @@ fn a_chart_whose_source_was_removed_draws_no_axis_labels() {
         .graph_mut()
         .add_series(Series {
             kind: "native.histogram".into(),
+            settings_version: None,
             settings,
             inputs: vec![walk.output(0)],
             owner: None,
@@ -235,6 +237,7 @@ fn a_chart_missing_its_series_kind_keeps_the_data_time_range() {
     graph
         .add_series(Series {
             kind: GONE.into(),
+            settings_version: None,
             settings,
             inputs: vec![source.output(0)],
             owner: None,

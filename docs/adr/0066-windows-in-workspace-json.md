@@ -1,6 +1,6 @@
 # 0066: Windows in workspace.json, and one viewport for the view and the save
 
-- Status: accepted, amended by [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
+- Status: accepted, amended by #331 (version 8, below), [ADR 0060](0060-theme-layers-and-knobs.md) (a window and a chart may have an optional `theme` member in version 5), #296 (version 6, below), #357 (version 7, below), #421 (drawings on a chart and a pane, below) and #334 (each window's frame, below)
 - Date: 2026-12-12
 - Issue: #243
 - Amends: [ADR 0035](0035-workspace-json.md), [ADR 0051](0051-chart-layouts-and-link-groups.md),
@@ -306,7 +306,7 @@ layer's removal right before that removal, in the first step of each stack that 
 live graph records a close; that step's inverse then puts the layer back. A history that doesn't
 fit even then fails the check a load makes, which drops it and says so.
 `fixtures/version-7.json`, written before #458 with `theme` members, stays frozen beside
-`fixtures/version-7-theme-layers.json`, which the writer writes now, and both read as the same
+`fixtures/version-7-theme-layers.json`, written after #458, and both read as the same
 workspace.
 
 **Drawings on a chart and a pane (#421).** A `Drawing` has a `DrawingPlacement`: a chart, a
@@ -396,7 +396,7 @@ The points the issue left open each take the stricter option:
   chart.
 
 `fixtures/version-7-theme-layers.json` and `fixtures/version-7.json`, written before #421,
-stay frozen beside `fixtures/version-7-drawing-placements.json`, which the writer writes now;
+stay frozen beside `fixtures/version-7-drawing-placements.json`, written after #421;
 the older two read as it does with every drawing on chart 2's top pane.
 
 **Each window's frame (#334).** A layout may have the window's `size`, `position`,
@@ -426,6 +426,17 @@ and tells it with `frame_changed` after the window opens, moves, changes size, o
 or made full screen. An app built on `Windows` passes them to `Windows::frame` and
 `Windows::set_frame`, and `saved` and `restore` carry them, so moving a window makes `saved`
 differ from the last save.
+
+**Version 8 (#331).** Each series in `series` and in an `add-series` or `set-series` history
+edit must have a `settings_version`: the unsigned 32-bit version of the schema that resolved
+its settings, or `null` if unknown ([ADR 0062](0062-layered-settings-presets-and-sharing.md)).
+An older reader would discard that version on save, so the format version goes up.
+
+Versions 6 and 7 give every series an unknown version, even if a file has a member of that
+name. Versions 1 to 5 have no series. Saving and reopening keeps the settings bytes and the
+unknown version, including in the history. The version of a node or a settings layer says
+nothing about which schema resolved those bytes. The writer writes `fixtures/version-8.json`;
+the version 7 fixtures stay frozen.
 
 ## Consequences
 

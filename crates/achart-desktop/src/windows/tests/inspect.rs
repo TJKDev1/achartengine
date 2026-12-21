@@ -72,6 +72,7 @@ impl Bars {
             .graph_mut()
             .add_series(Series {
                 kind: kind.into(),
+                settings_version: None,
                 settings,
                 inputs: vec![app.rows.output(0)],
                 owner: Some(Owner::Chart(chart)),

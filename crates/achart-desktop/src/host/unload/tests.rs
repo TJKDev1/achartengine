@@ -145,6 +145,7 @@ pub(super) fn histogram_series(
         .encode()
         .unwrap();
     Series {
+        settings_version: None,
         kind: kind.into(),
         settings,
         inputs: vec![port],

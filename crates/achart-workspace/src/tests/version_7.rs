@@ -23,8 +23,7 @@ use crate::{
 
 mod fixture;
 
-/// The frozen fixture the writer writes, which a later format version must still read to the
-/// same workspace.
+/// The last version 7 fixture, with drawing placements.
 const FIXTURE: &str = include_str!("../../fixtures/version-7-drawing-placements.json");
 
 /// The frozen fixture an engine from before #421 wrote, with no drawing placements, which reads
@@ -35,10 +34,68 @@ const THEME_LAYERS: &str = include_str!("../../fixtures/version-7-theme-layers.j
 /// of its layouts, which reads to the same workspace as [`THEME_LAYERS`].
 const THEME_MEMBERS: &str = include_str!("../../fixtures/version-7.json");
 
+const VERSION_8: &str = include_str!("../../fixtures/version-8.json");
+
 #[test]
-fn the_writer_writes_the_fixture() {
-    let written = fixture::version_7().to_json();
-    assert_eq!(format!("{written}\n"), FIXTURE);
+fn version_8_keeps_each_series_settings_version() {
+    let mut expected = fixture::version_7();
+    expected
+        .graph
+        .series
+        .first_mut()
+        .unwrap()
+        .series
+        .settings_version = Some(17);
+    for edit in expected
+        .graph
+        .history
+        .undo
+        .iter_mut()
+        .flat_map(|step| &mut step.edits)
+    {
+        if let achart_core::SavedEdit::AddSeries { series, .. } = edit {
+            series.settings_version = Some(23);
+        }
+        if let achart_core::SavedEdit::SetSeries { series, .. } = edit {
+            series.settings_version = Some(42);
+        }
+    }
+    assert_eq!(expected.to_json(), VERSION_8);
+    assert_eq!(read_clean(VERSION_8).graph, expected.graph);
+}
+
+#[test]
+fn a_legacy_series_has_no_known_version_even_after_a_save() {
+    let expected = fixture::version_7();
+    for text in [
+        FIXTURE.to_owned(),
+        VERSION_8.replacen(r#""version": 8"#, r#""version": 7"#, 1),
+    ] {
+        let read = read_clean(&text);
+        assert_eq!(read.graph, expected.graph);
+        let written = read.to_json();
+        assert_eq!(written.matches(r#""settings_version": null"#).count(), 4);
+        assert_eq!(read_clean(&written).graph, expected.graph);
+    }
+}
+
+#[test]
+fn version_8_requires_a_nullable_u32_on_live_and_historical_series() {
+    for version in [17, 23, 42] {
+        let member = format!(r#""settings_version": {version},"#);
+        for bad in ["", "-1", "4294967296", "1.5", r#""1""#] {
+            let replacement = if bad.is_empty() {
+                String::new()
+            } else {
+                format!(r#""settings_version": {bad},"#)
+            };
+            let text = VERSION_8.replacen(&member, &replacement, 1);
+            assert!(
+                matches!(Workspace::from_json(&text), Err(ReadError::Field {path, ..}) if path.ends_with(".settings_version")),
+                "{version} replaced with {bad}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -131,7 +188,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 7,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 8,"), "{again}");
     let layouts = again.split("\"layouts\"").nth(1).unwrap();
     assert!(
         !layouts.contains("symbol"),
@@ -140,7 +197,7 @@ fn a_version_6_layout_becomes_its_graph_window_s() {
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 7 and reads back the same"
+        "saved again, it is version 8 and reads back the same"
     );
 }
 

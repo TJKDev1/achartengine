@@ -15,6 +15,9 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+system-fonts = ["dep:fontdb"]
+
 [dependencies]
 achart-draw = { path = "../achart-draw", version = "0.0.0" }
 # Shapes text: kerning, ligatures and right-to-left runs (ADR 0007).
@@ -23,3 +26,9 @@ harfrust = "0.16.2"
 skrifa = { version = "0.50.0", default-features = false, features = ["std"] }
 # Fills glyph outlines into coverage masks (ADR 0007).
 zeno = "0.3.3"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Scan standard font directories without mapping files that can change (ADR 0061).
+fontdb = { version = "0.24", optional = true, default-features = false, features = [
+  "fs",
+] }

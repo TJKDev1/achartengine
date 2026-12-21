@@ -47,6 +47,7 @@ pub(super) fn on(chart: ChartId, pane: u64) -> Placement {
 /// A line of `settings` reading node 0, owned by `owner` and placed at `placements`.
 pub(super) fn line(settings: u8, owner: Option<Owner>, placements: &[Placement]) -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: vec![settings],
         inputs: vec![NodeId(0).output(0)],

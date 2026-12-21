@@ -488,6 +488,7 @@ impl Host {
         let stack = self.stack_of(&series.kind, series.owner, None, &Pending::default());
         let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
         let series = Series {
+            settings_version: Some(schema.version),
             settings: encoded(&resolved.settings)?,
             ..series
         };
@@ -507,9 +508,9 @@ impl Host {
         id: SeriesId,
         series: &Series,
         kind: &str,
-    ) -> Result<Vec<u8>, StackError> {
+    ) -> Result<(Vec<u8>, Option<u32>), StackError> {
         let Ok(schema) = self.schema_of(kind) else {
-            return encoded(&Settings::new());
+            return Ok((encoded(&Settings::new())?, None));
         };
         let subject = Some(Subject::Series(id));
         let own = match self.own_layer(&series.kind, series.owner, subject, &series.settings)? {
@@ -519,7 +520,7 @@ impl Host {
         let pending = Pending::default();
         let stack = self.stack_of(kind, series.owner, None, &pending);
         let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&own)?)?;
-        encoded(&resolved.settings)
+        Ok((encoded(&resolved.settings)?, Some(schema.version)))
     }
 
     /// Sets `target`'s values, or removes the layer if `values` is empty, and replaces every
@@ -1312,11 +1313,11 @@ impl Host {
                     });
                 }
                 Subject::Series(id) => {
-                    let Some(old) = self.graph.series(id) else {
-                        continue;
-                    };
-                    if old.settings != settings {
+                    if let Some(old) = self.graph.series(id)
+                        && old.settings != settings
+                    {
                         let series = Series {
+                            settings_version: Some(schema.version),
                             settings,
                             owner,
                             ..old.clone()

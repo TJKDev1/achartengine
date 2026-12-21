@@ -153,6 +153,7 @@ pub fn chart(
 #[must_use]
 pub fn line(node: NodeId, column: &str, chart: ChartId) -> Series {
     Series {
+        settings_version: None,
         kind: LINE.into(),
         settings: column.as_bytes().to_vec(),
         inputs: vec![node.output(0)],

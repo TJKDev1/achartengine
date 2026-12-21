@@ -12,14 +12,19 @@
 mod glyph;
 mod measure;
 mod shape;
+#[cfg(all(feature = "system-fonts", not(target_family = "wasm")))]
+pub mod system;
 
 pub use glyph::GlyphMask;
 
 use core::fmt;
+use std::sync::LazyLock;
 
 use achart_draw::Point;
 use achart_draw::text::{Metrics, Run};
 use skrifa::{Font, GlyphId};
+
+use shape::PreparedFace;
 
 /// The font every [`Command::Text`](achart_draw::Command::Text) is drawn in.
 const INTER: &[u8] = include_bytes!("../fonts/Inter-Regular.ttf");
@@ -37,7 +42,7 @@ pub const MAX_SIZE: f32 = 1024.0;
 /// Inter Regular, ready to shape, measure and draw.
 #[derive(Clone)]
 pub struct Inter {
-    font: Font,
+    face: &'static PreparedFace,
 }
 
 // skrifa's `Font` has no `Debug`, and its bytes wouldn't help anyone reading it.
@@ -77,8 +82,10 @@ impl Inter {
     /// tests rule out.
     #[must_use]
     pub fn new() -> Option<Self> {
+        static FACE: LazyLock<Option<PreparedFace>> =
+            LazyLock::new(|| Font::new(INTER, 0).map(PreparedFace::new));
         Some(Self {
-            font: Font::new(INTER, 0)?,
+            face: FACE.as_ref()?,
         })
     }
 
@@ -97,7 +104,7 @@ impl Inter {
         if !drawable {
             return Vec::new();
         }
-        let shaped = shape::shape_run(&self.font, content, size);
+        let shaped = shape::shape_run(self.face, content, size);
         shaped
             .glyphs
             .into_iter()
@@ -123,7 +130,7 @@ impl Inter {
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
         let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
         let size = f32::from_bits(key.size);
-        glyph::draw(&self.font, GlyphId::new(key.glyph), size, shift)
+        glyph::draw(self.face.font(), GlyphId::new(key.glyph), size, shift)
     }
 
     /// Measures `run` as it is drawn at `scale` device pixels per logical pixel, returning
@@ -136,7 +143,7 @@ impl Inter {
     /// start and end.
     #[must_use]
     pub fn measure(&self, run: &Run<'_>, scale: f64) -> Metrics {
-        measure::measure(&self.font, run, scale)
+        measure::measure(self.face, run, scale)
     }
 }
 
@@ -170,7 +177,8 @@ mod tests {
 
     fn glyph_id(character: char) -> u32 {
         inter()
-            .font
+            .face
+            .font()
             .charmap()
             .map_unicode(character)
             .unwrap()
@@ -247,6 +255,35 @@ mod tests {
             1,
             "the largest size draws"
         );
+    }
+
+    #[test]
+    fn prices_measure_to_the_same_width_and_end_at_the_next_glyph() {
+        let font = inter();
+        let run = |content| Run {
+            content,
+            size: 20.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        };
+        for scale in [1.0_f32, 1.5, 2.0] {
+            let width = font.measure(&run("111.11"), f64::from(scale)).advance;
+            assert!(width > 0.0, "scale {scale}");
+            for price in ["111.11", "888.88", "203.45"] {
+                let measured = font.measure(&run(price), f64::from(scale));
+                assert_eq!(measured.advance, width, "{price} at {scale}");
+                // The H marks the end of the price on the renderer's subpixel grid.
+                let placed = font.place(Point::new(0.0, 0.0), &format!("{price}H"), 20.0 * scale);
+                let marker = placed.last().unwrap();
+                let end = measured.advance * scale;
+                assert_eq!(marker.x, end.floor(), "{price} at {scale}");
+                assert_eq!(
+                    marker.key.step,
+                    subpixel_step(end.fract()),
+                    "{price} at {scale}"
+                );
+            }
+        }
     }
 
     #[test]

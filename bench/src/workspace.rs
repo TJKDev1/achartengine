@@ -195,6 +195,7 @@ fn add_series(
         graph
             .add_series(Series {
                 kind: kind.into(),
+                settings_version: None,
                 settings: encode(&Settings::new().with("width", 1_i64))?,
                 inputs: vec![node.output(0)],
                 owner: Some(Owner::Chart(chart)),

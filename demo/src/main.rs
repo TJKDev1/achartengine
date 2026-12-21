@@ -573,13 +573,14 @@ impl Charts {
             (LINE, self.sma, "sma", self.price),
             (HISTOGRAM, self.walk, "volume", self.volume),
         ] {
-            let settings = match kind {
-                HISTOGRAM => Histogram::SETTINGS.defaults(),
-                _ => Line::SETTINGS.defaults(),
+            let schema = match kind {
+                HISTOGRAM => Histogram::SETTINGS,
+                _ => Line::SETTINGS,
             };
             graph.add_series(Series {
                 kind: kind.into(),
-                settings: settings.with("column", column).encode()?,
+                settings_version: Some(schema.version),
+                settings: schema.defaults().with("column", column).encode()?,
                 inputs: vec![node.output(0)],
                 owner: Some(achart_core::Owner::Chart(chart)),
                 placements: vec![Placement { chart, pane, axis }],

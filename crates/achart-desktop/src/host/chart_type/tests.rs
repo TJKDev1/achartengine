@@ -75,6 +75,10 @@ fn charted(name: &str) -> (Host, ChartId, SeriesId) {
     let id = host
         .add_resolved_series(placed(LINE, source.output(0), chart))
         .unwrap();
+    assert_eq!(
+        host.graph().series(id).unwrap().settings_version,
+        Some(Line::SETTINGS.version)
+    );
     host.set_layer_value(&own(LINE, id), "color", Some("#aa5500".into()))
         .unwrap();
     (host, chart, id)
@@ -82,6 +86,7 @@ fn charted(name: &str) -> (Host, ChartId, SeriesId) {
 
 fn placed(kind: &str, port: OutputPort, chart: ChartId) -> Series {
     Series {
+        settings_version: None,
         kind: kind.into(),
         settings: Vec::new(),
         inputs: vec![port],
@@ -153,6 +158,27 @@ fn the_kinds_that_read_only_prices_are_chart_types() {
             .all(|command| command.flags.toggle && command.flags.undoable),
         "each command is an undoable toggle"
     );
+}
+
+#[test]
+fn a_rebuild_and_a_switch_record_the_schema_that_resolved_the_settings() {
+    let (mut host, chart, id) = charted("chart-type-versions");
+    let line = host.graph().series(id).unwrap();
+    let (_, version) = host.settings_as_kind(id, line, "test.no-schema").unwrap();
+    assert_eq!(version, None, "a kind without a schema gets no version");
+    for (kind, version) in [(LINE, 5), (AREA, 9)] {
+        let crate::host::SeriesKind::Native { schema, .. } =
+            host.series_kinds.get_mut(kind).unwrap()
+        else {
+            panic!("expected a native series");
+        };
+        schema.version = version;
+    }
+    host.set_layer_value(&own(LINE, id), "color", Some("#113355".into()))
+        .unwrap();
+    assert_eq!(host.graph().series(id).unwrap().settings_version, Some(5));
+    assert!(host.set_chart_type(chart, AREA).unwrap());
+    assert_eq!(host.graph().series(id).unwrap().settings_version, Some(9));
 }
 
 #[test]

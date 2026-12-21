@@ -273,6 +273,7 @@ fn a_reset_removes_values_a_description_gives_and_resets_the_charts_series() {
     let mut add_series = |owner: ChartId| {
         host.add_resolved_series(Series {
             kind: SMA.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: Some(Owner::Chart(owner)),

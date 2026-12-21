@@ -20,7 +20,9 @@ use crate::Host;
 use crate::host::{LayerTarget, TargetScope, Variant};
 
 use super::folder::{NamedShare, ReadSetup, SetupWarning};
-use super::keep::{ImportLine, LineNeed, line_needs_of, lines_of};
+use super::keep::{
+    ImportLine, Keep, LineNeed, SetupKeep, kept_file, kept_setup, line_needs_of, lines_of,
+};
 
 /// Where a [`ShareFile`] is targeted for preview or import.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,7 +263,8 @@ pub struct ImportPreview {
     /// Includes window direction, display order, size shares and chart links even for
     /// [`ImportTarget::FolderOnly`]. Graph import does not apply those fields.
     pub source_layout: Option<LayoutShare>,
-    /// Chart rows in selection order. For display order see [`Self::source_layout`].
+    /// Chart rows sorted by window key, then chart key.
+    /// For display order see [`Self::source_layout`].
     pub layout_charts: Vec<PlannedChart>,
     /// Missing or out-of-range plugins whose values wait.
     pub plugin_issues: Vec<PluginIssue>,
@@ -338,6 +341,21 @@ impl Host {
         self.preview_share_with_needs(file, target, None)
     }
 
+    /// Previews the lines selected for [`Self::import_share`] without changing the graph or
+    /// touching disk. An empty selection gives a preview with no lines.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first unmet [`LineNeed`] if a kept node reads a node left out.
+    pub fn preview_kept_share(
+        &self,
+        file: &ShareFile,
+        keep: &Keep,
+        target: &ImportTarget,
+    ) -> Result<ImportPreview, Box<LineNeed>> {
+        Ok(self.preview_share(&kept_file(file, keep)?, target))
+    }
+
     pub(super) fn preview_share_with_needs(
         &self,
         file: &ShareFile,
@@ -381,6 +399,21 @@ impl Host {
             .collect();
         let waiting = self.check_needs_map(manifest_needs, &mut issues);
         SetupNeeds { waiting, issues }
+    }
+
+    /// Previews the lines selected for [`Self::import_setup`] without changing the graph or
+    /// touching disk. Files that lose all their lines are omitted.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first unmet [`LineNeed`] in any file.
+    pub fn preview_kept_setup(
+        &self,
+        setup: &ReadSetup,
+        keep: &SetupKeep,
+        target: &SetupImportTarget,
+    ) -> Result<SetupImportPreview, Box<LineNeed>> {
+        Ok(self.preview_setup(&kept_setup(setup, keep)?, target))
     }
 
     /// Previews importing a loaded setup folder without mutating the graph or touching disk.
