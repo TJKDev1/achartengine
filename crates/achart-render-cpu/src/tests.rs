@@ -694,22 +694,14 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
         "Inter gives i and 0 different widths"
     );
     assert_eq!(measure.measure(&run), expected);
-    let label = |run: &Run<'_>| Command::Text {
-        origin: Point::new(4.0, 20.0),
-        content: run.content.into(),
-        size: Length::Pixels(run.size),
-        color: BLACK.into(),
-        font: run.font.clone(),
-        weight: run.weight,
-    };
     // The bundled registry has no Digits family, so both zeros come from Inter.
-    let zeros = render(&[label(&digits)], &theme, size).unwrap();
-    assert_ne!(zeros, render(&[label(&run)], &theme, size).unwrap());
+    let zeros = render(&[font_label(&digits)], &theme, size).unwrap();
+    assert_ne!(zeros, render(&[font_label(&run)], &theme, size).unwrap());
     assert_eq!(
-        render_with_fonts(&[label(&run)], &theme, size, &fonts).unwrap(),
+        render_with_fonts(&[font_label(&run)], &theme, size, &fonts).unwrap(),
         zeros
     );
-    for uncovered in [
+    for inter_run in [
         Run {
             weight: WeightToken::Text.into(),
             ..run.clone()
@@ -720,14 +712,25 @@ fn app_fonts_follow_the_theme_and_fall_back_in_the_same_run() {
         },
     ] {
         assert_eq!(
-            measure.measure(&uncovered),
-            bundled.measure(&uncovered),
-            "Inter metrics for {uncovered:?}"
+            measure.measure(&inter_run),
+            bundled.measure(&inter_run),
+            "Inter metrics for {inter_run:?}"
         );
         assert_eq!(
-            render_with_fonts(&[label(&uncovered)], &theme, size, &fonts).unwrap(),
-            render(&[label(&uncovered)], &theme, size).unwrap(),
-            "Inter pixels for {uncovered:?}"
+            render_with_fonts(&[font_label(&inter_run)], &theme, size, &fonts).unwrap(),
+            render(&[font_label(&inter_run)], &theme, size).unwrap(),
+            "Inter pixels for {inter_run:?}"
         );
+    }
+}
+
+fn font_label(run: &Run<'_>) -> Command {
+    Command::Text {
+        origin: Point::new(4.0, 20.0),
+        content: run.content.into(),
+        size: Length::Pixels(run.size),
+        color: BLACK.into(),
+        font: run.font.clone(),
+        weight: run.weight,
     }
 }
