@@ -13,6 +13,29 @@ use super::{
 };
 
 #[test]
+fn only_a_single_quoted_plugin_name_creates_an_override() {
+    let text = r##""color.up" = "#22aa88"
+"plugin/a" = 1
+"plugin/a"."b/x" = 2
+"plugin/a.b/y" = 3"##;
+    let read = ShareFile::parse("A", text).unwrap();
+    let ShareBody::Theme(theme) = &read.file.body else {
+        panic!("expected a theme");
+    };
+    assert!(
+        theme
+            .layer
+            .values
+            .contains_key(&Token::Color(ColorToken::Up))
+    );
+    assert_eq!(theme.layer.skipped, ["plugin/a", "plugin/a.b/x"]);
+    let mut overrides = theme.layer.plugin_values.iter();
+    let ((name, _), _) = overrides.next().unwrap();
+    assert_eq!(name, "plugin/a.b/y");
+    assert!(overrides.next().is_none());
+}
+
+#[test]
 fn shared_plugin_overrides_note_old_engine_names() {
     let read = ShareFile::parse("A", "\"plugin/a/x\" = \"{color.surface}\"").unwrap();
     let ShareBody::Theme(theme) = read.file.body else {
