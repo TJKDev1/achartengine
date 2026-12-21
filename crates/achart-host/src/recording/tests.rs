@@ -1218,3 +1218,41 @@ fn record_error_and_display_messages_are_readable() {
     assert_eq!(format!("{}", HostCallKind::StorageGet), "storage.get");
     assert_eq!(format!("{}", HostCallKind::Invalid), "invalid");
 }
+
+#[test]
+fn the_byte_limit_counts_the_header_derivations_and_each_update_once() {
+    fn capture(limit: usize) -> Result<Recording, RecordError> {
+        let link = NodeLink::default();
+        let mut node = node_with_responses(
+            &[
+                ports(),
+                Response::Outputs(vec![schema("derived")]),
+                Response::Error("first".into()),
+                Response::Error("second".into()),
+            ],
+            link.clone(),
+        );
+        link.start_recording(RecordConfig::for_kind("test").with_byte_limit(limit))?;
+        let _outputs = node.outputs_for(&[schema("in")]);
+        let dataset = bars(&[1], &[2.0]);
+        for now in 1..=2 {
+            update_once(
+                &mut node,
+                now,
+                now == 1,
+                Some(Licence::default()),
+                Input {
+                    dataset: &dataset,
+                    changes: &[Change::Reset(dataset.clone())],
+                },
+            )
+            .unwrap_err();
+        }
+        link.stop_recording()
+    }
+    let full = capture(usize::MAX).unwrap();
+    let size = full.encode().unwrap().len();
+    assert_eq!(capture(size), Ok(full));
+    assert_eq!(capture(size - 1), Err(RecordError::TooLarge));
+    assert_eq!(capture(0), Err(RecordError::TooLarge));
+}

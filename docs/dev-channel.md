@@ -51,7 +51,7 @@ epoch, or `null` until the first step after opening. Node ids are nonnegative in
 Every operation accepts an optional `args` object. A non-object, missing required argument,
 wrong type or out-of-range count gets `bad-request`. A request the host can't parse gets
 `bad-request` with id 0. A second hello gets `bad-request`. An unknown name gets `unknown-op`;
-`record.start`, `record.stop`, `record.list` and `render.chart` get `unsupported` on this host.
+`render.chart` gets `unsupported` on this host.
 Show the error's `message` even for a `kind` you don't know. The entries list further errors.
 
 For `logs.read` and single-node `usage.read`, start without a cursor. On the next request
@@ -188,6 +188,27 @@ forgets the link and removes the dev install. Returns `plugin` and the count `re
 (zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
 asking for orders gets `refused`: remove it in the window. An unload or removal error gets
 `failed`.
+
+### `record.start`, `record.list`, `record.stop`
+
+```json
+{"id":14,"op":"record.start","args":{"node":3}}
+{"id":15,"op":"record.list"}
+{"id":16,"op":"record.stop","args":{"node":3}}
+```
+
+Start and stop take a numeric `node` and return `step` and `node`. List takes no arguments
+and returns `step` and `nodes`, the active node ids. One recording can run at a time across
+clients (`busy` for another start). Stop also returns `path`, a new file the host names in
+`out/`. Copy it before the next channel opening. Replay it with the version 1 node replay
+harness. Store reads carry their key and length instead of the value.
+
+An absent plugin node or recording gets `not-found`. Replacing a node, including on reload,
+or closing the channel discards its recording. Start gets `refused` for a manifest asking
+for orders or secrets, even without grants, or for unlinked settings that would reveal
+hidden text. A licence that forbids export at start or during capture gets `licence` at
+start or stop. A failed capture leaves no file. Each opening allows 64 files and 64 MiB
+in total. Exceeding either limit or failing to write the file gets `failed`.
 
 ### `usage.read`
 

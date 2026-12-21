@@ -154,6 +154,7 @@ impl Recording {
 /// Configuration passed to [`NodeLink::start_recording`](crate::NodeLink::start_recording).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecordConfig {
+    max_bytes: Option<usize>,
     description: NodeDescription,
     /// When `true`, `description.settings` is filled from `PluginNode::new`'s settings bytes
     /// rather than checked against an explicit description.
@@ -175,6 +176,7 @@ impl RecordConfig {
         Self {
             description,
             use_init_settings: false,
+            max_bytes: None,
             read_licence: None,
             initial_outputs: None,
         }
@@ -191,9 +193,18 @@ impl RecordConfig {
                 settings_version: 1,
             },
             use_init_settings: true,
+            max_bytes: None,
             read_licence: None,
             initial_outputs: None,
         }
+    }
+
+    /// Discards the recording with [`RecordError::TooLarge`] when its encoded size would
+    /// exceed `bytes`. Without a limit the caller must bound the session.
+    #[must_use]
+    pub fn with_byte_limit(mut self, bytes: usize) -> Self {
+        self.max_bytes = Some(bytes);
+        self
     }
 
     /// Supplies the node's current read licence (from `Graph::read_licence`) so starting a
@@ -216,6 +227,8 @@ impl RecordConfig {
 /// Why starting or stopping a node recording failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordError {
+    /// The recording exceeded [`RecordConfig::with_byte_limit`].
+    TooLarge,
     /// A recording is already active on this [`NodeLink`](crate::NodeLink).
     AlreadyRecording,
     /// No recording is active on this [`NodeLink`](crate::NodeLink).
@@ -247,6 +260,7 @@ pub enum RecordError {
 impl fmt::Display for RecordError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::TooLarge => f.write_str("the recording exceeded its byte limit"),
             Self::AlreadyRecording => f.write_str("a recording is already active on this node"),
             Self::NotRecording => f.write_str("no recording is active on this node"),
             Self::NotANode => f.write_str("only a graph node can be recorded"),
@@ -536,6 +550,7 @@ enum Session {
 
 #[derive(Debug)]
 struct ActiveRecording {
+    remaining: Option<usize>,
     description: NodeDescription,
     use_init_settings: bool,
     /// Whether the caller passed explicit `initial_outputs` when starting the recording.
@@ -551,6 +566,32 @@ struct ActiveRecording {
     output_cache: Option<Vec<CachedOutput>>,
     /// Supplied `initial_outputs` waiting for `PluginNode::new` if recording started before Init.
     pending_initial_outputs: Option<Vec<Option<Dataset>>>,
+}
+
+impl InitSnapshot {
+    fn into_recording(self, description: NodeDescription) -> Recording {
+        Recording {
+            description,
+            role: self.role,
+            orders: self.orders,
+            fuel: self.fuel,
+            inputs: self.inputs,
+            outputs: self.outputs,
+            init_host_calls: self.host_calls,
+            initial_rng: None,
+            outputs_for: Vec::new(),
+            steps: Vec::new(),
+        }
+    }
+}
+
+impl ActiveRecording {
+    fn charge(&mut self, size: impl FnOnce() -> usize) -> Result<(), RecordError> {
+        if let Some(left) = &mut self.remaining {
+            *left = left.checked_sub(size()).ok_or(RecordError::TooLarge)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -705,6 +746,7 @@ impl RecorderSlot {
             config.initial_outputs.as_deref(),
         )?;
         let mut active = ActiveRecording {
+            remaining: config.max_bytes,
             description: config.description,
             use_init_settings: config.use_init_settings,
             has_initial_outputs: config.initial_outputs.is_some(),
@@ -736,16 +778,10 @@ impl RecorderSlot {
                     return Err(RecordError::NodeNotInitialized);
                 };
                 Ok(Recording {
-                    description: active.description,
-                    role: init.role,
-                    orders: init.orders,
-                    fuel: init.fuel,
-                    inputs: init.inputs,
-                    outputs: init.outputs,
-                    init_host_calls: init.host_calls,
                     initial_rng: active.initial_rng,
                     outputs_for: active.outputs_for,
                     steps: active.steps,
+                    ..init.into_recording(active.description)
                 })
             }
         }
@@ -772,12 +808,18 @@ impl RecorderSlot {
             return;
         };
         let before_step = active.steps.len();
-        active.outputs_for.push(RecordedOutputsFor {
+        let entry = RecordedOutputsFor {
             before_step,
             inputs: inputs.to_vec(),
             host_calls,
             outputs,
-        });
+        };
+        if let Err(error) = active.charge(|| codec::derivation_size(&entry)) {
+            state.session = Session::Failed(error);
+            self.active.set(false);
+            return;
+        }
+        active.outputs_for.push(entry);
     }
 
     /// Commits one completed `Update` step if recording is active, enforcing export licence on
@@ -808,7 +850,7 @@ impl RecorderSlot {
         };
         let (starting_over, inputs) = normalize_step_inputs(position, &step);
         let outcome = finalize_outcome(active.output_cache.as_mut(), step.outcome);
-        active.steps.push(RecordedStep {
+        let recorded = RecordedStep {
             now: step.now,
             starting_over,
             load_older: step.load_older,
@@ -816,7 +858,14 @@ impl RecorderSlot {
             results: step.results,
             host_calls: step.host_calls,
             outcome,
-        });
+        };
+        let rng = active.steps.is_empty().then_some(&step.rng_before);
+        if let Err(error) = active.charge(|| codec::step_size(&recorded, rng)) {
+            state.session = Session::Failed(error);
+            self.active.set(false);
+            return;
+        }
+        active.steps.push(recorded);
     }
 }
 
@@ -932,6 +981,10 @@ fn bind_active_to_init(
         active.description.settings.clone_from(&info.settings);
     } else if active.description.settings != info.settings {
         return Err(RecordError::SettingsMismatch);
+    }
+    if active.remaining.is_some() {
+        let header = info.clone().into_recording(active.description.clone());
+        active.charge(|| codec::header_size(&header))?;
     }
     let cache = if let Some(initial) = active.pending_initial_outputs.take() {
         if initial.len() != port_count {

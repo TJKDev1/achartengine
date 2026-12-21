@@ -269,7 +269,7 @@ pub(super) struct Linked {
     /// Alive while the node is. The graph drops a node when it's removed, replaced or
     /// restarted, and an edit drops one it built but couldn't put in place, so the host can
     /// tell a link it still needs from one it doesn't without knowing what each edit did.
-    alive: Weak<()>,
+    pub(super) alive: Weak<()>,
 }
 
 impl Linked {

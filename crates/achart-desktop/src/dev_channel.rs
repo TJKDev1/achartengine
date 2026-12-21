@@ -57,6 +57,9 @@ pub(crate) const OPERATIONS: &[&str] = &[
     "plugins.load",
     "plugins.reload",
     "plugins.unload",
+    "record.list",
+    "record.start",
+    "record.stop",
     "usage.read",
 ];
 
@@ -208,13 +211,6 @@ impl std::error::Error for DevChannelError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Create {
     Yes,
-    #[cfg_attr(
-        windows,
-        expect(
-            dead_code,
-            reason = "only a Unix socket folder is checked without being made"
-        )
-    )]
     No,
 }
 
@@ -410,6 +406,21 @@ fn empty_out_folder(folder: &Path) -> io::Result<()> {
         }
     }
     platform::create_private_folder(&out)
+}
+
+/// Recheck both directories at export time: either may have changed since discovery.
+pub(crate) fn write_recording(folder: &Path, bytes: &[u8]) -> Result<PathBuf, DevChannelError> {
+    platform::prepare_folder(folder, Create::No)?;
+    let out = folder.join(OUT_FOLDER);
+    platform::prepare_folder(&out, Create::No)?;
+    let path = out.join(format!("{}.achrec", random_hex(16)?));
+    let mut file = platform::create_private_file(&path)?;
+    if let Err(error) = io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all()) {
+        drop(file);
+        remove_leftover(&path);
+        return Err(error.into());
+    }
+    Ok(path)
 }
 
 /// Removes what a crash left at `path`, if anything. If it can't go, making a file in its place

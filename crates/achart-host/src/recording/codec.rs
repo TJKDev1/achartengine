@@ -132,7 +132,12 @@ impl Recording {
         if check_recording_export_licence(self).is_err() {
             return Err(RecordingEncodeError::ExportForbidden);
         }
-        let mut writer = Writer::new();
+        let mut writer = Writer::default();
+        self.write(&mut writer, role_tag);
+        writer.finish()
+    }
+
+    fn write(&self, writer: &mut Writer, role_tag: u8) {
         writer.raw(&MAGIC);
         writer.u32(RECORDING_FORMAT_VERSION);
         writer.str(&self.description.kind);
@@ -141,13 +146,12 @@ impl Recording {
         writer.u8(role_tag);
         writer.u8(encode_orders_tag(self.orders));
         writer.u64(self.fuel);
-        write_schemas(&mut writer, &self.inputs);
-        write_schemas(&mut writer, &self.outputs);
-        write_host_calls(&mut writer, &self.init_host_calls);
-        write_rng(&mut writer, self.initial_rng.as_ref());
-        write_outputs_for_list(&mut writer, &self.outputs_for);
-        write_steps(&mut writer, &self.steps);
-        writer.finish()
+        write_schemas(writer, &self.inputs);
+        write_schemas(writer, &self.outputs);
+        write_host_calls(writer, &self.init_host_calls);
+        write_rng(writer, self.initial_rng.as_ref());
+        write_outputs_for_list(writer, &self.outputs_for);
+        write_steps(writer, &self.steps);
     }
 
     /// Decodes a recording written by [`encode`](Self::encode), rejecting inputs over
@@ -1240,20 +1244,41 @@ fn usize_to_u64(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
-/// Little-endian binary writer that records length overflows without checking every write site.
+/// Count the same bytes the codec writes, without allocating a second copy of the recording.
+pub(super) fn header_size(recording: &Recording) -> usize {
+    counted(|writer| recording.write(writer, 0))
+}
+
+pub(super) fn step_size(step: &RecordedStep, rng: Option<&Rng>) -> usize {
+    counted(|writer| {
+        write_steps(writer, core::slice::from_ref(step));
+        write_rng(writer, rng);
+    })
+    // The empty recording already counted the list length and the RNG presence tag.
+    .saturating_sub(5)
+}
+
+pub(super) fn derivation_size(entry: &RecordedOutputsFor) -> usize {
+    counted(|writer| write_outputs_for_list(writer, core::slice::from_ref(entry))).saturating_sub(4)
+}
+
+fn counted(write: impl FnOnce(&mut Writer)) -> usize {
+    let mut writer = Writer {
+        count: Some(0),
+        ..Writer::default()
+    };
+    write(&mut writer);
+    writer.count.unwrap_or_default()
+}
+
+#[derive(Default)]
 struct Writer {
     bytes: Vec<u8>,
+    count: Option<usize>,
     too_large: bool,
 }
 
 impl Writer {
-    fn new() -> Self {
-        Self {
-            bytes: Vec::new(),
-            too_large: false,
-        }
-    }
-
     fn finish(self) -> Result<Vec<u8>, RecordingEncodeError> {
         if self.too_large {
             Err(RecordingEncodeError::TooLarge)
@@ -1263,15 +1288,15 @@ impl Writer {
     }
 
     fn raw(&mut self, slice: &[u8]) {
-        if !self.too_large {
+        if let Some(count) = &mut self.count {
+            *count = count.saturating_add(slice.len());
+        } else if !self.too_large {
             self.bytes.extend_from_slice(slice);
         }
     }
 
     fn u8(&mut self, value: u8) {
-        if !self.too_large {
-            self.bytes.push(value);
-        }
+        self.raw(&[value]);
     }
 
     fn bool(&mut self, value: bool) {
