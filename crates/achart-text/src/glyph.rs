@@ -1,7 +1,9 @@
 //! Drawing one glyph's outline into a coverage mask.
 
-use skrifa::{DrawMemory, Font, GlyphId, HintOptions, PathSink, ScalerFont};
+use skrifa::{DrawMemory, GlyphId, HintOptions, PathSink, ScalerFont};
 use zeno::{Command as PathCommand, Mask, Point as PathPoint};
+
+use crate::{FontId, PreparedFont};
 
 /// A glyph's coverage, and where it sits from the pen position.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,14 +20,20 @@ pub struct GlyphMask {
     pub coverage: Vec<u8>,
 }
 
-/// Draws `glyph` of `font` at `size` pixels per em, with its pen position `shift` pixels to the
+/// Draws `glyph` of `instance` at `size` pixels per em, with its pen position `shift` pixels to the
 /// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
 /// can't draw.
 ///
 /// Inter's small labels are hinted at the device sizes chosen in ADR 0007.
-pub(crate) fn draw(font: &Font, glyph: GlyphId, size: f32, shift: f32) -> Option<GlyphMask> {
+pub(crate) fn draw(
+    instance: &PreparedFont,
+    glyph: GlyphId,
+    size: f32,
+    shift: f32,
+) -> Option<GlyphMask> {
+    let font = instance.face.font();
     let scaler = match size {
-        10.0 | 11.0 | 12.0 => {
+        10.0 | 11.0 | 12.0 if instance.id() == FontId::INTER => {
             let options = HintOptions::auto().with_preserve_linear_metrics(true);
             ScalerFont::hinted(font.clone(), size, options)
         }
@@ -104,6 +112,10 @@ mod tests {
     use skrifa::{Font, GlyphId, PathSink, ScalerFont};
     use zeno::{Command as PathCommand, Point as PathPoint};
 
+    fn inter() -> &'static super::PreparedFont {
+        Inter::new().unwrap().prepared()
+    }
+
     fn font() -> Font {
         Font::new(INTER, 0).unwrap()
     }
@@ -117,7 +129,7 @@ mod tests {
     }
 
     fn mask(character: char, size: f32, shift: f32) -> GlyphMask {
-        draw(&font(), glyph_id(character), size, shift).unwrap()
+        draw(inter(), glyph_id(character), size, shift).unwrap()
     }
 
     #[test]
@@ -127,7 +139,7 @@ mod tests {
         for size in [9.0, 10.0, 10.5, 11.0, 11.75, 12.0, 13.0, 24.0] {
             let plain = ScalerFont::unhinted(font.clone(), Some(size));
             let unhinted = draw_outline(&plain, zero, 0.25).unwrap();
-            let actual = draw(&font, zero, size, 0.25).unwrap();
+            let actual = draw(inter(), zero, size, 0.25).unwrap();
             let hinted = [10.0, 11.0, 12.0].contains(&size);
             assert_eq!(actual != unhinted, hinted, "{size} px");
         }
@@ -244,6 +256,6 @@ mod tests {
 
     #[test]
     fn a_space_has_no_ink() {
-        assert_eq!(draw(&font(), glyph_id(' '), 20.0, 0.0), None);
+        assert_eq!(draw(inter(), glyph_id(' '), 20.0, 0.0), None);
     }
 }

@@ -437,7 +437,7 @@ crates/
   achart-host/            plugin host: runs plugins, permissions, I/O broker (no_std, wasm32)
   achart-host-wasmtime/   native WASM runtime backend for achart-host
     test-plugins/         test fixtures built for wasm32 with achart-sdk: achart-sources' random walk
-  achart-text/            the Inter font, shaped with harfrust, measured and drawn into glyph masks,
+  achart-text/            shapes and measures bundled Inter and app fonts, and draws glyph masks
                           for both native frontends (ADR 0007)
   achart-frontend-wgpu/   native renderer + input
   achart-frontend-canvas/ Canvas2D renderer for browsers, on achart-draw alone (ADR 0068)
