@@ -448,6 +448,23 @@ fn migration_returns_a_failed_activation_to_its_empty_slot() {
 }
 
 #[test]
+fn a_series_migration_can_change_just_the_version_or_just_the_bytes() {
+    use alloc::collections::BTreeMap;
+
+    use super::series_tests::line;
+    let mut graph = Graph::new();
+    let id = graph.add_series(line(1, None, &[])).unwrap();
+    for byte in [1, 2] {
+        graph
+            .migrate_series(2, |_| Some(vec![byte]), &BTreeMap::new(), |_, _| None)
+            .unwrap();
+        let saved = graph.series(id).unwrap();
+        assert_eq!(saved.settings_version, Some(2));
+        assert_eq!(saved.settings, [byte]);
+    }
+}
+
+#[test]
 fn series_migration_journals_settings_and_keeps_unrelated_steps() {
     use super::series_tests::line;
     let mut graph = Graph::new();

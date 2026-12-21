@@ -168,6 +168,8 @@ fn a_newer_cache_is_opaque_and_does_not_block_other_series() {
     let mut series = bars(PLUGIN, port, chart, 0.5);
     series.settings_version = Some(1);
     let id = host.graph_mut().add_series(series.clone()).unwrap();
+    series.settings_version = Some(2);
+    let current = host.graph_mut().add_series(series.clone()).unwrap();
     series.settings_version = Some(3);
     let saved = series.clone();
     let future = host.graph_mut().add_series(saved.clone()).unwrap();
@@ -191,6 +193,10 @@ fn a_newer_cache_is_opaque_and_does_not_block_other_series() {
     assert!(host.series_mut().take_problems().is_empty());
     assert_eq!(host.graph().series(id).unwrap().settings_version, Some(2));
     assert!(host.series().bound(id).is_some());
+    assert!(
+        host.series().bound(current).is_some(),
+        "already at the target version"
+    );
 
     host.before_frame(&[chart]);
     assert!(
@@ -327,6 +333,49 @@ fn a_bad_second_cache_aborts_the_whole_upgrade() {
     let report = reload(&mut host, build()).result.unwrap().unwrap();
     assert_eq!(report.series, [first]);
     assert_eq!(report.migrated_layers.len(), 1);
+}
+
+#[test]
+fn a_live_node_of_the_same_kind_blocks_a_series_only_upgrade() {
+    use achart_core::{Change, Context, Input, Node, NodeDescription, NodeError, Schema};
+
+    #[derive(Debug)]
+    struct LiveNode;
+    impl Node for LiveNode {
+        fn inputs(&self) -> Vec<Schema> {
+            Vec::new()
+        }
+
+        fn outputs(&self) -> Vec<Schema> {
+            Vec::new()
+        }
+
+        fn update(
+            &mut self,
+            _: &mut Context<'_>,
+            _: &[Input<'_>],
+        ) -> Result<Vec<Vec<Change>>, NodeError> {
+            Ok(Vec::new())
+        }
+    }
+
+    let (mut host, _, _) = histograms("series-upgrade-live-node");
+    let node = host.graph_mut().add_node(
+        Box::new(LiveNode),
+        NodeDescription {
+            kind: PLUGIN.into(),
+            settings: Vec::new(),
+            settings_version: 1,
+        },
+    );
+    assert!(matches!(
+        host.begin_reload(PLUGIN, build(), &Approval::default()),
+        Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
+            loaded: 1,
+            new: 2
+        }))
+    ));
+    assert_eq!(host.graph().description(node).unwrap().settings_version, 1);
 }
 
 #[test]

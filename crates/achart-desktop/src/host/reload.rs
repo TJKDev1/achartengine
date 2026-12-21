@@ -375,11 +375,13 @@ impl Host {
         }
         let old = settings_version(loaded.schema());
         let new = settings_version(read.schema.as_ref());
-        if old == new {
-            return Ok(None);
+        let refused = || DesktopError::Reload(ReloadRefused::SettingsVersion { loaded: old, new });
+        match new.cmp(&old) {
+            std::cmp::Ordering::Equal => return Ok(None),
+            std::cmp::Ordering::Less => return Err(refused()),
+            std::cmp::Ordering::Greater => {}
         }
-        if new < old
-            || !loaded.manifest().is_some_and(|m| m.roles == [Role::Series])
+        if !loaded.manifest().is_some_and(|m| m.roles == [Role::Series])
             || manifest.roles != [Role::Series]
             || self.plugins.contains_key(id)
             || self.drawings.plugins.contains_key(id)
@@ -389,10 +391,7 @@ impl Host {
                 .iter()
                 .any(|entry| entry.node.description.kind == *id)
         {
-            return Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
-                loaded: old,
-                new,
-            }));
+            return Err(refused());
         }
         Ok(read.schema.as_ref())
     }
