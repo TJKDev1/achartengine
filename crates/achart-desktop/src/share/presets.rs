@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use achart_abi::Settings;
 use achart_core::NodeId;
 use achart_draw::theme::About;
-use achart_workspace::share::{MAX_SHARE_BYTES, ShareBody};
+use achart_workspace::share::{MAX_SHARE_BYTES, ShareBody, ShareFile};
 
 use super::preview::file_settings_version;
 use super::{PresetId, ShareFileError, UserShareFolders, read_share_file};
@@ -191,28 +191,7 @@ impl Host {
                 ..About::default()
             },
         );
-        if matches!(&file.body, ShareBody::Preset(preset) if preset.values.is_empty()) {
-            return Err(PresetError::Empty);
-        }
-        let path = folders
-            .destination_for(name, &file)
-            .map_err(PresetError::File)?;
-        let bytes = file.to_toml();
-        if bytes.len() > MAX_SHARE_BYTES {
-            return Err(PresetError::File(ShareFileError::TooLarge(path)));
-        }
-        let dir = preset_dir(folders, plugin)?;
-        fs::create_dir_all(&dir).map_err(|error| file_error(&dir, error))?;
-        let mut new = fs::File::create_new(&path).map_err(|error| file_error(&path, error))?;
-        if let Err(error) = new
-            .write_all(bytes.as_bytes())
-            .and_then(|()| new.sync_all())
-        {
-            drop(new);
-            let _ignored = fs::remove_file(&path);
-            return Err(file_error(&path, error));
-        }
-        Ok(path)
+        write_preset(folders, name, &file)
     }
 
     fn preset_plugin(&self, node: NodeId) -> Result<&str, PresetError> {
@@ -273,6 +252,41 @@ impl Host {
         }
         Ok(values)
     }
+}
+
+/// Writes a new preset without replacing an existing file.
+pub(super) fn write_preset(
+    folders: &UserShareFolders,
+    name: &str,
+    file: &ShareFile,
+) -> Result<PathBuf, PresetError> {
+    let ShareBody::Preset(preset) = &file.body else {
+        return Err(PresetError::File(ShareFileError::UnsupportedCopyKind(
+            file.kind(),
+        )));
+    };
+    if preset.values.is_empty() {
+        return Err(PresetError::Empty);
+    }
+    let path = folders
+        .destination_for(name, file)
+        .map_err(PresetError::File)?;
+    let bytes = file.to_toml();
+    if bytes.len() > MAX_SHARE_BYTES {
+        return Err(PresetError::File(ShareFileError::TooLarge(path)));
+    }
+    let dir = preset_dir(folders, &preset.plugin)?;
+    fs::create_dir_all(&dir).map_err(|error| file_error(&dir, error))?;
+    let mut new = fs::File::create_new(&path).map_err(|error| file_error(&path, error))?;
+    if let Err(error) = new
+        .write_all(bytes.as_bytes())
+        .and_then(|()| new.sync_all())
+    {
+        drop(new);
+        let _ignored = fs::remove_file(&path);
+        return Err(file_error(&path, error));
+    }
+    Ok(path)
 }
 
 fn file_error(path: &Path, error: io::Error) -> PresetError {

@@ -202,6 +202,26 @@ fn reads_valid_setup_folder_and_skips_wasm_and_non_share_files() {
 }
 
 #[test]
+fn writing_a_preset_accepts_the_exact_share_limit_and_rejects_one_more_byte() {
+    let dir = empty_folder("preset-byte-limit");
+    let folders = UserShareFolders::beside(&dir.join("preferences.toml"));
+    let mut file = parse_share("about.kind = \"preset\"\n[settings.\"achart.sma\"]\nperiod = 7\n");
+    file.header.about.description = Some("x".into());
+    let length = achart_workspace::share::MAX_SHARE_BYTES - file.to_toml().len() + 1;
+    file.header.about.description = Some("x".repeat(length));
+    let path = super::presets::write_preset(&folders, "exact", &file).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().len(), MAX_SHARE_FILE_BYTES);
+    file.header.about.description = Some("x".repeat(length + 1));
+    let oversized = path.with_file_name("oversized.toml");
+    assert!(matches!(
+        super::presets::write_preset(&folders, "oversized", &file),
+        Err(crate::PresetError::File(ShareFileError::TooLarge(path))) if path == oversized
+    ));
+    assert!(!oversized.exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn refuses_oversized_share_file_and_setup_file_and_byte_limits() {
     let dir = empty_folder("share-limits");
     fs::create_dir_all(&dir).unwrap();
