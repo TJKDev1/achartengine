@@ -7,11 +7,13 @@ use achart_core::{
 use achart_dev_channel::ErrorKind;
 use achart_host::Recording;
 
+use super::super::super::tests::add;
 use super::{args, ask, get, index, items, logger, number, opened, reopen, text, wake_and_step};
 
 #[test]
 fn the_host_chooses_the_file_and_records_the_live_node() {
-    let (mut host, channel, id) = logger("dev-record");
+    let (mut host, channel) = opened("dev-record");
+    let id = add(&mut host, "achart-test-plugin-random-walk");
     let outside = channel.folder().join("outside");
     let query = args(&format!(
         r#"{{"node":{},"path":{:?}}}"#,
@@ -48,13 +50,17 @@ fn the_host_chooses_the_file_and_records_the_live_node() {
         &recording.description,
         host.graph().description(id).unwrap()
     );
-    assert_eq!(recording.steps.len(), 1);
     assert_eq!(recording.steps[0].now, Timestamp(11));
+    let report = achart_host_wasmtime::testing::replay_file(
+        path,
+        &super::wasm("achart-test-plugin-random-walk"),
+        &achart_host::ReplayOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(report.steps, 1);
     assert_eq!(
-        recording.final_outputs_hash(),
-        Some(achart_host::outputs_hash(&[host
-            .graph()
-            .output(id.output(0))]))
+        report.outputs_hash,
+        achart_host::outputs_hash(&[host.graph().output(id.output(0))])
     );
     assert_eq!(
         ask(&mut host, "record.stop", Some(query.clone()))
@@ -70,7 +76,8 @@ fn the_host_chooses_the_file_and_records_the_live_node() {
 #[cfg(unix)]
 #[test]
 fn replacing_out_with_a_link_cannot_redirect_a_recording() {
-    let (mut host, channel, id) = logger("dev-out-link");
+    let (mut host, channel) = opened("dev-out-link");
+    let id = add(&mut host, "achart-test-plugin-random-walk");
     let query = args(&format!(r#"{{"node":{}}}"#, id.index()));
     ask(&mut host, "record.start", Some(query.clone())).unwrap();
     let out = channel.folder().join("out");
@@ -110,7 +117,7 @@ impl Node for Restricted {
 #[test]
 fn restricted_rows_end_capture_and_block_a_fresh_start() {
     let (mut host, channel) = opened("dev-lic");
-    let sma = super::super::super::tests::add(&mut host, "achart-plugin-sma");
+    let sma = add(&mut host, "achart-plugin-sma");
     let schema = host.graph().inputs(sma).unwrap()[0].clone();
     let source = host.graph_mut().add_node(
         Box::new(Restricted(schema)),
@@ -161,7 +168,7 @@ fn an_unlinked_text_setting_cannot_escape_through_the_description() {
 fn a_pending_store_read_reaches_the_file_as_a_marker() {
     use achart_host::{RecordedCallResult, StoreReadMarker};
     let (mut host, _channel) = opened("dev-store");
-    let id = super::super::super::tests::add(&mut host, "achart-test-plugin-counter");
+    let id = add(&mut host, "achart-test-plugin-counter");
     host.step(Timestamp(1)).unwrap();
     host.restart(id).unwrap();
     let query = args(&format!(r#"{{"node":{}}}"#, id.index()));
