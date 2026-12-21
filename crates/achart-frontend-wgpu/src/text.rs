@@ -31,13 +31,63 @@ pub(crate) struct GlyphQuad {
     pub(crate) mask: AtlasRect,
 }
 
-pub(crate) fn select(fonts: &FontRegistry, theme: &Theme, run: &Run<'_>) -> FontSelection {
-    fonts.select(theme.families(&run.font), theme.weight(run.weight))
+/// Labels often share a face even when their contents and sizes differ. Keep
+/// recent matches with their registry so replacing it drops all old selections.
+pub(crate) struct Selections {
+    registry: Arc<FontRegistry>,
+    recent: Vec<Match>,
+}
+
+struct Match {
+    families: Vec<String>,
+    weight: u16,
+    selection: Arc<FontSelection>,
+}
+
+impl Selections {
+    pub(crate) fn new(registry: Arc<FontRegistry>) -> Self {
+        Self {
+            registry,
+            recent: Vec::new(),
+        }
+    }
+
+    pub(crate) fn replace(&mut self, registry: Arc<FontRegistry>) -> bool {
+        if Arc::ptr_eq(&self.registry, &registry) {
+            return false;
+        }
+        *self = Self::new(registry);
+        true
+    }
+
+    pub(crate) fn select(&mut self, theme: &Theme, run: &Run<'_>) -> Arc<FontSelection> {
+        let families = theme.families(&run.font);
+        let weight = theme.weight(run.weight);
+        if let Some(found) = self
+            .recent
+            .iter()
+            .rev()
+            .find(|entry| entry.weight == weight && entry.families == families)
+        {
+            return Arc::clone(&found.selection);
+        }
+        let selection = Arc::new(self.registry.select(families, weight));
+        // Bound memory even when every command supplies different resolved names.
+        if self.recent.len() == 8 {
+            self.recent.remove(0);
+        }
+        self.recent.push(Match {
+            families: families.to_vec(),
+            weight,
+            selection: Arc::clone(&selection),
+        });
+        selection
+    }
 }
 
 /// The fonts, the atlas and the glyphs drawn into it so far.
 pub(crate) struct Text {
-    fonts: Arc<FontRegistry>,
+    fonts: Selections,
     /// Missing names for this frame, shared by all atlas retries and reset on registry change.
     missing: Vec<String>,
     atlas: Atlas,
@@ -72,7 +122,7 @@ impl Text {
     /// `None` if the font doesn't load.
     pub(crate) fn new(max_atlas_size: u32) -> Option<Self> {
         Some(Self {
-            fonts: Arc::new(FontRegistry::new()?),
+            fonts: Selections::new(Arc::new(FontRegistry::new()?)),
             missing: Vec::new(),
             atlas: Atlas::new(max_atlas_size),
             glyphs: BTreeMap::new(),
@@ -81,8 +131,7 @@ impl Text {
     }
 
     pub(crate) fn set_fonts(&mut self, fonts: Arc<FontRegistry>) {
-        if !Arc::ptr_eq(&self.fonts, &fonts) {
-            self.fonts = fonts;
+        if self.fonts.replace(fonts) {
             self.missing.clear();
             self.clear();
         }
@@ -95,7 +144,7 @@ impl Text {
     #[cfg(test)]
     pub(crate) fn layout(&mut self, origin: Point, content: &str, size: f32) -> Vec<GlyphQuad> {
         // Atlas tests use regular weight (400) and no requested families to reach bundled Inter.
-        let selection = self.fonts.select(&[], 400);
+        let selection = self.fonts.registry.select(&[], 400);
         self.layout_selected(origin, content, size, &selection)
     }
 
@@ -110,7 +159,7 @@ impl Text {
         run: &Run<'_>,
         theme: &Theme,
     ) -> Vec<GlyphQuad> {
-        let selection = select(&self.fonts, theme, run);
+        let selection = self.fonts.select(theme, run);
         for name in selection.missing_families() {
             if !self.missing.contains(name) {
                 self.missing.push(name.clone());
@@ -245,6 +294,39 @@ mod tests {
     use crate::text::AtlasRect;
     use achart_draw::{Point, Rect};
     use achart_text::{Inter, PreparedFont};
+
+    #[test]
+    fn selections_reuse_faces_across_labels_and_evict_the_oldest_match() {
+        use std::sync::Arc;
+
+        use achart_draw::Weight;
+        use achart_draw::text::Run;
+        use achart_draw::theme::{FontToken, Theme};
+
+        let mut text = Text::new(MAX_ATLAS_SIZE).unwrap();
+        let theme = Theme::default();
+        let mut run = Run {
+            content: "100",
+            size: 12.0,
+            font: FontToken::Ui.into(),
+            weight: Weight::Number(400),
+        };
+        let first = text.fonts.select(&theme, &run);
+        run.content = "200";
+        run.size = 16.0;
+        run.font = theme.font(FontToken::Ui);
+        assert!(Arc::ptr_eq(&first, &text.fonts.select(&theme, &run)));
+        run.font = FontToken::Mono.into();
+        assert_eq!(text.fonts.select(&theme, &run).missing_families(), ["mono"]);
+        run.font = FontToken::Ui.into();
+        for weight in [100, 200, 300, 500, 600, 700, 800] {
+            run.weight = Weight::Number(weight);
+            assert!(!Arc::ptr_eq(&first, &text.fonts.select(&theme, &run)));
+        }
+        assert_eq!(text.fonts.recent.len(), 8);
+        run.weight = Weight::Number(400);
+        assert!(!Arc::ptr_eq(&first, &text.fonts.select(&theme, &run)));
+    }
 
     fn layout(content: &str, origin: Point, size: f32) -> Vec<GlyphQuad> {
         Text::new(MAX_ATLAS_SIZE)

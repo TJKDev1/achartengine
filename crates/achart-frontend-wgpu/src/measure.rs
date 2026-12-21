@@ -9,6 +9,7 @@ use achart_text::FontRegistry;
 
 use crate::RendererError;
 use crate::sanitize_scale;
+use crate::text::Selections;
 
 /// Measures text with the shaper and font a [`WindowRenderer`](crate::WindowRenderer) draws
 /// it with.
@@ -31,7 +32,7 @@ pub struct TextMeasurer {
 }
 
 struct FontState {
-    fonts: Arc<FontRegistry>,
+    fonts: Selections,
     theme: Theme,
     /// Unique missing names across measurements until drained or font selection changes.
     missing: Vec<String>,
@@ -64,7 +65,7 @@ impl TextMeasurer {
         let fonts = FontRegistry::new().ok_or(RendererError::FontUnreadable)?;
         Ok(Self {
             state: Mutex::new(FontState {
-                fonts: Arc::new(fonts),
+                fonts: Selections::new(Arc::new(fonts)),
                 theme: Theme::default(),
                 missing: Vec::new(),
             }),
@@ -78,8 +79,7 @@ impl TextMeasurer {
     /// even if it contains the same faces.
     pub fn set_fonts(&self, fonts: Arc<FontRegistry>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        if !Arc::ptr_eq(&state.fonts, &fonts) {
-            state.fonts = fonts;
+        if state.fonts.replace(fonts) {
             state.missing.clear();
             self.next_generation();
         }
@@ -157,7 +157,8 @@ impl Measure for TextMeasurer {
     fn measure(&self, run: &Run<'_>) -> Metrics {
         let selection = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let selection = crate::text::select(&state.fonts, &state.theme, run);
+            let FontState { fonts, theme, .. } = &mut *state;
+            let selection = fonts.select(theme, run);
             for name in selection.missing_families() {
                 if !state.missing.contains(name) {
                     state.missing.push(name.clone());
