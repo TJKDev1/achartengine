@@ -11,6 +11,25 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+#[test]
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "compare rounding with the wide conversion"
+)]
+fn nanoseconds_round_once_even_across_the_i64_limits() {
+    for center in [1_i128 << 53, 1_i128 << 63, i128::from(u64::MAX)] {
+        for offset in -3..=3 {
+            for nanos in [center + offset, -center + offset] {
+                assert_eq!(
+                    super::nanos_as_f64(nanos).to_bits(),
+                    (nanos as f64).to_bits(),
+                    "{nanos}"
+                );
+            }
+        }
+    }
+}
+
 /// The time at `hour:minute` UTC on a date.
 fn at(year: i64, month: i64, day: i64, hour: i64, minute: i64) -> Timestamp {
     let days = days_from_date(Date { year, month, day });

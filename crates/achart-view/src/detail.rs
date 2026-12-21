@@ -103,11 +103,14 @@ impl Iterator for PixelColumns<'_> {
 /// Start of the pixel column after the one holding `first`, using 64-bit division when both
 /// values fit in an `i64`.
 fn next_column_start(first: i128, column_nanos: i128) -> i128 {
-    let column = match (i64::try_from(first), i64::try_from(column_nanos)) {
-        (Ok(first), Ok(step)) => i128::from(first.div_euclid(step)),
-        (Err(_), _) | (_, Err(_)) => first.div_euclid(column_nanos),
-    };
-    column.saturating_add(1).saturating_mul(column_nanos)
+    if let (Ok(t), Ok(step)) = (i64::try_from(first), i64::try_from(column_nanos)) {
+        // The distance is in 1..=step, but the boundary can exceed i64::MAX.
+        return first + i128::from(step - t.rem_euclid(step));
+    }
+    first
+        .div_euclid(column_nanos)
+        .saturating_add(1)
+        .saturating_mul(column_nanos)
 }
 
 /// First index in `slice` where `pred` returns `false`, galloping from the front so narrow
@@ -402,6 +405,26 @@ mod tests {
                 calls.get() <= max_calls,
                 "split {split}: expected at most {max_calls} calls, made {}",
                 calls.get()
+            );
+        }
+    }
+
+    #[test]
+    fn next_boundary_is_strictly_after_the_row() {
+        let max = i128::from(i64::MAX);
+        for (first, step, expected) in [
+            (-11, 10, -10),
+            (-10, 10, 0),
+            (-1, 10, 0),
+            (-max - 1, max, -max),
+            (max, max, 2 * max),
+            (max + 1, 10, max + 3),
+            (-1, max + 1, 0),
+        ] {
+            assert_eq!(
+                super::next_column_start(first, step),
+                expected,
+                "{first}, {step}"
             );
         }
     }

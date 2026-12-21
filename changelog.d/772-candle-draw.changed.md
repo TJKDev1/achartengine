@@ -1,0 +1,1 @@
+- **candles:** Drawing zoomed-out candles takes less time in the plugin (#772).

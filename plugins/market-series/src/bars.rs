@@ -302,13 +302,25 @@ fn scan_high_low(ohlc: &Ohlc<'_>, rows: Range<usize>, bounds: &mut (f64, f64)) -
     let high_slice = high_col.values.get(rows.clone())?;
     let low_slice = low_col.values.get(rows)?;
     let (mut best_high, mut best_low) = *bounds;
-    for (&high, &low) in high_slice.iter().zip(low_slice) {
+    let mut include = |high: f64, low: f64| {
         if high > best_high {
             best_high = high;
         }
         if low < best_low {
             best_low = low;
         }
+    };
+    // Groups of eight let the compiler unroll the loop for Wasm. Scan in order so the first
+    // of two equal prices keeps its sign when both are zero.
+    let (highs, high_tail) = high_slice.as_chunks::<8>();
+    let (lows, low_tail) = low_slice.as_chunks::<8>();
+    for (highs, lows) in highs.iter().zip(lows) {
+        for (&high, &low) in highs.iter().zip(lows) {
+            include(high, low);
+        }
+    }
+    for (&high, &low) in high_tail.iter().zip(low_tail) {
+        include(high, low);
     }
     *bounds = (best_high, best_low);
     Some(())
@@ -603,6 +615,23 @@ mod tests {
             Some([10.0, 99.0, -7.0, 15.0]),
             "block-aligned start still skips interior blocks"
         );
+    }
+
+    #[test]
+    fn scan_includes_every_row_across_chunk_boundaries() {
+        for len in [0, 1, 7, 8, 9, 15, 16, 17] {
+            for index in 0..=len {
+                let mut rows = vec![[0.0; 4]; len + 2];
+                rows[index] = [0.0, 2.0, -2.0, 0.0];
+                rows[len + 1] = [0.0, 3.0, -3.0, 0.0];
+                let dataset = rows_dataset(&rows);
+                let mut bounds = (1.0, -1.0);
+                super::scan_high_low(&Ohlc::read(&dataset).unwrap(), 1..len + 1, &mut bounds)
+                    .unwrap();
+                let expected = if index == 0 { (1.0, -1.0) } else { (2.0, -2.0) };
+                assert_eq!(bounds, expected, "length {len}, extreme at row {index}");
+            }
+        }
     }
 
     #[test]

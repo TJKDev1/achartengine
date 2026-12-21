@@ -527,8 +527,12 @@ fn nanos_between(from: Timestamp, to: Timestamp) -> i128 {
     clippy::cast_precision_loss,
     reason = "a time only needs to map to within a fraction of a pixel"
 )]
-pub(super) const fn nanos_as_f64(nanos: i128) -> f64 {
-    nanos as f64
+pub(super) fn nanos_as_f64(nanos: i128) -> f64 {
+    // Wasm can convert an i64 directly. Only wider spans need the i128 conversion.
+    match i64::try_from(nanos) {
+        Ok(short) => short as f64,
+        Err(_) => nanos as f64,
+    }
 }
 
 // The tests sit in their own file because they outgrow the code.
