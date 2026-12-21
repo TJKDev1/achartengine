@@ -736,6 +736,21 @@ fn open_palette_sends_tag_33_to_host() {
 }
 
 #[test]
+fn shell_tool_selection_returns_the_hosts_refusal() {
+    let denied = HostError {
+        kind: ErrorKind::Denied,
+        message: "tool unavailable".into(),
+    };
+    assert_eq!(
+        with_reply(
+            HostResponse::Error(denied.clone()).encode().unwrap(),
+            || { shell::set_active_tool(Some("line")) }
+        ),
+        Err(denied)
+    );
+}
+
+#[test]
 fn open_palette_reports_host_refusal_and_bad_reply() {
     let denied = HostError {
         kind: ErrorKind::Denied,

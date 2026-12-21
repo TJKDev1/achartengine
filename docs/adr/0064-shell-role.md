@@ -1,6 +1,6 @@
 # 0064: A shell arranges each window, and the host keeps the content and the trust marks
 
-- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which)
+- Status: accepted, amended by #306 (the layouts of the messages and calls, which events act, and what the host and app refuse), [ADR 0074](0074-developer-control-channel.md) (the title bar shows a `Dev` mark while the developer control channel is open, and no shell host call acts during a command the channel runs), [ADR 0075](0075-command-palette.md) (the host draws the command palette, and the shell opens it with call 33), #593 (a Charts item says where the charts' legends start), [ADR 0078](0078-toggle-command-state.md) (Installed says whether each toggle is on), [ADR 0065](0065-series-plugins.md)'s amendment for #688 (call 36 sets a chart's type), #684 to #689 (what the shell's chrome needs from the host: chord labels, the tool plugins and the active tool, the time zone, the readout's parts, and each chart's source with its connection state, which a source reports with host call 38) and #722 (the readout's change is since the previous session's close or a day before, and says which), and #736 (call 39 selects or clears a drawing tool)
 - Date: 2026-12-12
 - Issue: #269
 - Depends on: #267 ([ADR 0062](0062-layered-settings-presets-and-sharing.md), PR #312)
@@ -223,6 +223,7 @@ lets it change nothing. Each call is answered at once with the value form of ADR
 | Install | 32 | opens the install flow, and takes no arguments |
 | Open palette | 33 | opens the host's command palette ([ADR 0075](0075-command-palette.md)) |
 | Set chart type | 36 | draws a chart's prices with another kind of series ([ADR 0065](0065-series-plugins.md)'s amendment for #688) |
+| Set active tool | 39 | selects a drawing tool for the next press on a chart, or clears the selection |
 
 What a call changes goes in the undo history by
 [ADR 0065's rule](0065-series-plugins.md#what-the-history-holds): typed graph host edits for what
@@ -594,3 +595,20 @@ over the calendar; no host call is added, and ABI stays 11.
 **No setting yet.** A chart can't yet choose its reference. A per-chart setting (ADR 0062) can
 come later without changing the message, because `since` already says which reference was
 used.
+
+## Amendment: the shell selects a drawing tool (#736)
+
+The rail can select a tool from Installed without asking the app to declare a command for
+each tool. Set active tool, `[39, plugin: str or nil]`, selects that tool across windows or
+clears the selection with nil. The SDK's `host::shell::set_active_tool` makes the call. It
+stays in ABI 11 (DESIGN §6.5).
+
+The usual rules for an acting Input or a user command apply to both forms. An invalid plugin
+id is Malformed. The host denies a selection unless the last Installed lists the tool and
+the app's matching `tool.use.<plugin>` command, if present, is enabled. A shell can check
+the same rule with `Installed::tool_availability`. Clearing needs no listed tool.
+
+The desktop calls `Host::set_active_tool`, which refuses an unloaded tool without changing the
+selection. Success returns Done as a unit value. The selection is transient and has no undo
+entry. When it changes, the shell gets Installed after its current message returns, before
+the next View, so the rail can mark the active tool.

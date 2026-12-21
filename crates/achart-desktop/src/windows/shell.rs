@@ -507,7 +507,7 @@ impl Windows {
     }
 
     /// Runs the shell's own command `command` in the window `key`, answering any host calls
-    /// (`17..=33`) the shell makes against `host` and `self` (ADR 0064, ADR 0075). Returns whether the
+    /// the shell makes against `host` and `self` (ADR 0064, ADR 0075). Returns whether the
     /// windows should draw again, which they do after a command the shell carried out, one that
     /// made a host call, or one that failed the shell.
     pub fn shell_command(&mut self, host: &mut Host, key: WindowKey, command: &str) -> bool {
@@ -543,8 +543,7 @@ impl Windows {
     /// # Errors
     ///
     /// The [`InvokeError`] from [`Bus::invoke`](achart_host::Bus::invoke) if the bus refused a
-    /// plugin's command, and [`InvokeError::Unavailable`] for a command of the shell's that it
-    /// reported disabled or hidden.
+    /// plugin's command, and [`InvokeError::Unavailable`] for a disabled or hidden app or shell command.
     pub fn run_command(
         &mut self,
         host: &mut Host,
@@ -552,10 +551,11 @@ impl Windows {
         command: &CommandRef,
     ) -> Result<CommandRun, InvokeError> {
         let Owner::Plugin(plugin) = &command.owner else {
+            host.check_command_runs(None, &command.command)?;
             return Ok(CommandRun::App);
         };
         if host.shell() == Some(plugin.as_str()) {
-            host.check_shell_command_runs(&command.command)?;
+            host.check_command_runs(Some(plugin), &command.command)?;
             let redraw = self.shell_command(host, key, &command.command);
             return Ok(CommandRun::Shell { redraw });
         }
@@ -640,6 +640,11 @@ impl Windows {
             None => (run(&mut shell), false),
         };
         host.restore_shell(shell);
+        // A call can change the active tool while the shell is out of the host. Only now
+        // can it receive the new Installed without re-entering the plugin.
+        if acted {
+            host.refresh_installed_states();
+        }
         Some((result, acted))
     }
 

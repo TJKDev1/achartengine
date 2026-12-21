@@ -155,8 +155,9 @@ with a weak link to the instance that made it and its count of failures, forgott
 plugin's commands are installed again or removed. A command with no report that holds is
 enabled. So a plugin that hides a command while it runs shows it again if it fails or goes,
 which keeps a command from staying hidden for no reason anyone can see. The app's own commands
-are always enabled, since the app can leave a command that doesn't apply out of its
-`Commands`.
+are enabled, since the app can leave a command that doesn't apply out of its
+`Commands`. The desktop hides an app command named `tool.use.<plugin>` when that drawing
+tool isn't loaded ([ADR 0064](0064-shell-role.md), #736).
 
 **Who honours it.**
 

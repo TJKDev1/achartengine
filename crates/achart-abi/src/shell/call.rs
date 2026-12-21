@@ -1,4 +1,4 @@
-//! The host calls only the shell makes, 17 to 33 and 36 (ADR 0064, ADR 0075, ADR 0065's
+//! The host calls only the shell makes, 17 to 33, 36 and 39 (ADR 0064, ADR 0075, ADR 0065's
 //! amendment for #688).
 
 use achart_core::{ChartId, WindowId};
@@ -36,8 +36,9 @@ pub(crate) const OPEN_PALETTE: u64 = 33;
 // 34 and 35 are the command state and the clipboard write (ADR 0078, ADR 0009), which other
 // roles make, so the shell's numbering skips them.
 pub(crate) const SET_CHART_TYPE: u64 = 36;
+pub(crate) const SET_ACTIVE_TOOL: u64 = 39;
 
-const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33 or 36";
+const EXPECTED_TAG: &str = "a shell call's tag: 17 to 33, 36 or 39";
 
 /// The most bytes a symbol in [`ShellCall::SetSymbol`] may take; a longer one doesn't decode.
 ///
@@ -52,7 +53,7 @@ pub const MAX_SYMBOL_BYTES: usize = 64;
 pub const MAX_TIMEFRAME_BYTES: usize = 16;
 
 /// A call the shell makes to change the app for the user, which crosses as one of
-/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 33 and 36.
+/// [`HostRequest::Shell`](crate::HostRequest::Shell)'s tags, 17 to 33, 36 and 39.
 ///
 /// The host allows the calls only while the shell handles an Input that
 /// [`acts`](super::ShellInput::acts) or one of its commands, and answers each at once with
@@ -178,6 +179,8 @@ pub enum ShellCall<'a> {
         /// app's chart types.
         kind: &'a str,
     },
+    /// Selects a drawing tool by plugin id from Installed, or clears the selection with None.
+    SetActiveTool(Option<&'a str>),
 }
 
 /// A command, by who offers it and its id.
@@ -267,7 +270,8 @@ impl ShellCall<'_> {
             | Self::PluginManager
             | Self::Install
             | Self::OpenPalette { .. }
-            | Self::SetChartType { .. } => ShellCallAnswer::Done,
+            | Self::SetChartType { .. }
+            | Self::SetActiveTool(_) => ShellCallAnswer::Done,
         }
     }
 
@@ -364,11 +368,19 @@ impl ShellCall<'_> {
                 scope,
                 anchor,
             } => write_open_palette(writer, window, scope, anchor),
+            Self::SetActiveTool(tool) => {
+                writer.array(2);
+                writer.uint(SET_ACTIVE_TOOL);
+                match tool {
+                    Some(plugin) => writer.str(plugin),
+                    None => writer.nil(),
+                }
+            }
             Self::SetChartType { chart, kind } => chart_str(writer, SET_CHART_TYPE, chart, kind),
         }
     }
 
-    /// Reads the call with tag `tag`, 17 to 33 or 36, and `fields` fields, after its tag.
+    /// Reads the call with tag `tag`, 17 to 33, 36 or 39, and `fields` fields, after its tag.
     #[expect(clippy::too_many_lines, reason = "one short arm per kind of call")]
     pub(crate) fn read<'a>(
         reader: &mut Reader<'a>,
@@ -377,7 +389,7 @@ impl ShellCall<'_> {
     ) -> Result<ShellCall<'a>, DecodeError> {
         let expected_fields = match tag {
             OPEN_WINDOW | PLUGIN_MANAGER | INSTALL => 1,
-            CLOSE_WINDOW | CLOSE_PANEL | REMOVE_CHART => 2,
+            CLOSE_WINDOW | CLOSE_PANEL | REMOVE_CHART | SET_ACTIVE_TOOL => 2,
             KEYBOARD_TARGET | OPEN_PANEL | MOVE_PANEL | MOVE_CHART | SET_SYMBOL | SET_TIMEFRAME
             | SET_LINK_GROUP | SET_CHART_TYPE => 3,
             SPLIT_CHART | RUN_COMMAND | OPEN_PALETTE => 4,
@@ -443,6 +455,11 @@ impl ShellCall<'_> {
             PLUGIN_MANAGER => ShellCall::PluginManager,
             INSTALL => ShellCall::Install,
             OPEN_PALETTE => read_open_palette(reader)?,
+            SET_ACTIVE_TOOL => ShellCall::SetActiveTool(if reader.nil() {
+                None
+            } else {
+                Some(read_plugin_id(reader)?)
+            }),
             SET_CHART_TYPE => ShellCall::SetChartType {
                 chart: read_chart(reader)?,
                 kind: read_plugin_id(reader)?,
@@ -454,7 +471,7 @@ impl ShellCall<'_> {
 
 /// Whether `tag` is one of the shell's calls.
 pub(crate) const fn is_shell_call(tag: u64) -> bool {
-    (OPEN_WINDOW <= tag && tag <= OPEN_PALETTE) || tag == SET_CHART_TYPE
+    (OPEN_WINDOW <= tag && tag <= OPEN_PALETTE) || matches!(tag, SET_CHART_TYPE | SET_ACTIVE_TOOL)
 }
 
 fn bare(writer: &mut Writer, tag: u64) {

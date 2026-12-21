@@ -635,6 +635,7 @@ impl PaletteSources {
             .commands
             .iter()
             .filter(|command| palette_command(&command.id).is_none())
+            .filter(|command| host.command_availability(None, &command.id).can_run())
             .map(|command| AppCommand {
                 command: command.clone(),
                 shortcut: shortcut(Owner::App, &command.id),

@@ -830,9 +830,11 @@ fn abi_11_numbers_every_host_call_and_answer_once() {
         super::WRITE_CLIPBOARD,
         crate::shell::call::SET_CHART_TYPE,
         super::COMMAND_AVAILABILITY,
+        super::CONNECTION_STATE,
+        crate::shell::call::SET_ACTIVE_TOOL,
     ]);
     calls.sort_unstable();
-    assert_eq!(calls, (0..=37).collect::<Vec<u64>>(), "host calls");
+    assert_eq!(calls, (0..=39).collect::<Vec<u64>>(), "host calls");
     let answers = [super::DONE, super::PENDING, super::ERROR, super::VALUE];
     assert_eq!(answers, [0, 1, 2, 3], "answers");
 }

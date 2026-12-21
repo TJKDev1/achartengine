@@ -4,7 +4,7 @@ use achart_abi::panel::{Cursor, Event, Handled, PanelResponse, ThemeValues};
 use achart_abi::shell::{
     CommandName, Installed, InstalledCommand, Item, KeyboardTarget, PanelPlugin, ShellCall,
     ShellCallAnswer, ShellCommand, ShellInput, ShellRequest, ShellResponse, ShellViewed,
-    WindowChart, WindowPanel, WindowView, ZoneLabel,
+    ToolPlugin, WindowChart, WindowPanel, WindowView, ZoneLabel,
 };
 use achart_abi::{CallValue, ErrorKind, HostError, HostRequest, HostResponse, LogLevel};
 use achart_core::{ChartId, WindowId};
@@ -653,6 +653,82 @@ fn watchlist() -> Installed {
             },
         ],
         ..Installed::default()
+    }
+}
+
+#[test]
+fn the_shell_selects_only_an_available_tool_while_acting_for_the_user() {
+    let select = HostRequest::Shell(ShellCall::SetActiveTool(Some("line")));
+    let clear = HostRequest::Shell(ShellCall::SetActiveTool(None));
+    let mut list = watchlist();
+    list.tools.push(ToolPlugin {
+        plugin: "line".into(),
+        name: "Line".into(),
+    });
+    let mut fixture = Fixture::new(&[handled(), ShellResponse::Done, handled(), handled()]);
+    fixture.calls(vec![
+        vec![select.clone()],
+        Vec::new(),
+        vec![select.clone(), clear.clone()],
+        vec![
+            select,
+            HostRequest::Shell(ShellCall::SetActiveTool(Some("achart.watchlist"))),
+            clear,
+        ],
+    ]);
+    fixture.shell.input(press()).unwrap();
+    fixture.shell.installed(list).unwrap();
+    fixture.shell.input(pointer(PointerAction::Moved)).unwrap();
+    fixture.shell.input(press()).unwrap();
+    let done = HostResponse::Value(().encode().unwrap());
+    assert_eq!(
+        fixture.answers(),
+        [
+            denied("the shell can't select tool line"),
+            only_on_presses(),
+            only_on_presses(),
+            done.clone(),
+            denied("the shell can't select tool achart.watchlist"),
+            done,
+        ]
+    );
+    assert_eq!(
+        fixture.acted(),
+        ["SetActiveTool(Some(\"line\"))", "SetActiveTool(None)"]
+    );
+}
+
+#[test]
+fn the_tool_call_respects_the_matching_app_commands_availability() {
+    for availability in Availability::ALL {
+        let mut list = watchlist();
+        list.tools.push(ToolPlugin {
+            plugin: "line".into(),
+            name: "Line".into(),
+        });
+        let mut other = list.commands[1].clone();
+        other.id = "tool.use.line".into();
+        other.availability = Availability::Hidden;
+        list.commands.push(other);
+        let mut command = list.commands[0].clone();
+        command.id = "tool.use.line".into();
+        command.availability = availability;
+        list.commands.push(command);
+        assert_eq!(list.tool_availability("line"), availability);
+        let mut fixture = Fixture::new(&[ShellResponse::Done, handled()]);
+        fixture.calls(vec![
+            Vec::new(),
+            vec![HostRequest::Shell(ShellCall::SetActiveTool(Some("line")))],
+        ]);
+        fixture.shell.installed(list).unwrap();
+        fixture.shell.input(press()).unwrap();
+        let answer = if availability.can_run() {
+            HostResponse::Value(().encode().unwrap())
+        } else {
+            denied("the shell can't select tool line")
+        };
+        assert_eq!(fixture.answers(), [answer], "{availability}");
+        assert_eq!(fixture.acted().len(), usize::from(availability.can_run()));
     }
 }
 
