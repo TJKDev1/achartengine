@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::Path;
 
+use achart_abi::settings_schema::Preset;
 use achart_abi::{Setting, Settings};
+use achart_core::{ColumnType, LayerScope, NodeId};
 use achart_host::settings_schema::{
     StaticField, StaticGroup, StaticSettingsSchema, StaticStep, ToSchema,
 };
@@ -9,14 +11,17 @@ use achart_host::settings_schema::{
 use super::{
     PLUGINS, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host,
 };
-use crate::{Host, LayerTarget, TargetScope, Variant};
+use crate::{Host, LayerTarget, PresetId, TargetScope, UserShareFolders, Variant, YourDefaults};
 
 const SMA: &str = "achart.sma";
 const BACKUP: &str = "workspace.achart.sma-v1.json";
 
 const SMA_2: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
     "Inputs",
-    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+    &[
+        StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+        StaticField::int("period", "Period", 20, 1..=500, 1),
+    ],
 )])
 .with_version(2)
 .with_steps(&[StaticStep::to(2)]);
@@ -47,6 +52,75 @@ fn open_old(folder: &Path) -> Host {
 fn edit(host: &mut Host, symbol: &str) {
     host.set_layer_value(&rule(symbol), "period", Some(Setting::Int(30)))
         .unwrap();
+}
+
+#[test]
+fn preset_keys_must_be_canonical_and_match_the_node_scope() {
+    let node = NodeId::from_index(3);
+    for id in [
+        PresetId::BuiltIn("fast".into()),
+        PresetId::User("fast".into()),
+    ] {
+        let target = LayerTarget {
+            plugin: SMA.into(),
+            scope: TargetScope::Preset(node, Box::new(id)),
+            variant: Variant::All,
+        };
+        let mut key = target.key();
+        let scope = LayerScope::Node(node);
+        assert_eq!(LayerTarget::from_key(&key, scope), Some(target));
+        assert_eq!(LayerTarget::from_key(&key, LayerScope::Workspace), None);
+        let other = LayerScope::Node(NodeId::from_index(4));
+        assert_eq!(LayerTarget::from_key(&key, other), None);
+        key.extend_from_slice(b"3:all,");
+        assert_eq!(LayerTarget::from_key(&key, scope), None);
+    }
+}
+
+#[test]
+fn refreshing_a_saved_preset_keeps_the_original_only_when_migration_drops_a_value() {
+    for period in [500_i64, 501] {
+        let folder = empty_folder(&format!("workspace-preset-{period}"));
+        let folders = UserShareFolders::beside(&folder.join("preferences.toml"));
+        let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+        let preset = |value: i64| Preset {
+            name: "slow".into(),
+            label: "Slow".into(),
+            values: Settings::new().with("period", value),
+        };
+        let mut old = host.schema_of(SMA).unwrap().clone();
+        old.presets.push(preset(period));
+        host.set_schema_for_test(SMA, old);
+        let node = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+        let id = PresetId::BuiltIn("slow".into());
+        host.pick_preset(node, &id, &folders).unwrap();
+        host.save_workspace(&folder, &[]).unwrap();
+        let path = folder.join(WORKSPACE_FILE);
+        let original = fs::read(&path).unwrap();
+        host.open_workspace(&folder).unwrap();
+
+        let mut new = SMA_2.to_schema();
+        new.presets.push(preset(30));
+        host.set_schema_for_test(SMA, new);
+        host.update_preset_copies(SMA, &id, &folders).unwrap();
+        host.save_workspace(&folder, &[]).unwrap();
+        let saved =
+            achart_workspace::Workspace::from_json(&fs::read_to_string(path).unwrap()).unwrap();
+        let key = id.key(SMA, node);
+        assert_eq!(saved.workspace.graph.layers.get(&key).unwrap().version, 2);
+        let backup = folder.join(BACKUP);
+        if period > 500 {
+            assert_eq!(
+                host.workspace_migration_backups(),
+                std::slice::from_ref(&backup)
+            );
+            assert_eq!(fs::read(backup).unwrap(), original);
+        } else {
+            assert!(host.workspace_migration_backups().is_empty());
+            assert!(!backup.exists());
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }
 
 #[test]

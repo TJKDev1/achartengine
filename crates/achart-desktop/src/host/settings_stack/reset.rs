@@ -207,16 +207,7 @@ impl Resetting {
                 target_in(key, TargetScope::Chart(chart))
             }
             LayerScope::Node(node) if owns(Subject::Node(node)) => {
-                target_in(key, TargetScope::Node(node)).or_else(|| {
-                    let mut rest = key;
-                    let plugin = std::str::from_utf8(next(&mut rest)?).ok()?;
-                    let id = achart_host::PresetId::from_key(key, plugin, node)?;
-                    Some(LayerTarget {
-                        plugin: plugin.into(),
-                        scope: TargetScope::Preset(node, Box::new(id)),
-                        variant: Variant::All,
-                    })
-                })
+                target_in(key, TargetScope::Node(node))
             }
             LayerScope::Series(series) if owns(Subject::Series(series)) => {
                 target_in(key, TargetScope::Series(series))
@@ -256,11 +247,19 @@ fn is_rule_for(variant: &Variant, state: &ChartState) -> bool {
     }
 }
 
-/// The target of `scope` whose key is `key`, or `None` if `key` isn't the key of one, such as
-/// one of another scope or one edited by hand.
+/// Reads a canonical key in this scope. A node stores both its own settings and its preset copy.
 pub(super) fn target_in(key: &[u8], scope: TargetScope) -> Option<LayerTarget> {
     let mut rest = key;
     let plugin = std::str::from_utf8(next(&mut rest)?).ok()?.to_owned();
+    if let TargetScope::Node(node) = scope
+        && let Some(id) = achart_host::PresetId::from_key(key, &plugin, node)
+    {
+        return Some(LayerTarget {
+            plugin,
+            scope: TargetScope::Preset(node, Box::new(id)),
+            variant: Variant::All,
+        });
+    }
     let variant = variant_after(key, &plugin, scope.clone())?;
     let target = LayerTarget {
         plugin,
