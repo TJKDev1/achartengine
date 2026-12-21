@@ -217,8 +217,12 @@ impl Host {
             let Some(new) = graph.layers.get(key) else {
                 continue;
             };
-            if old.version < new.version
-                && let Some(target) = LayerTarget::from_key(key, old.scope)
+            // Skip ordinary saves without decoding the layer. The resolver distinguishes
+            // migrations that drop values from layers waiting for a newer plugin.
+            if old.version == new.version {
+                continue;
+            }
+            if let Some(target) = LayerTarget::from_key(key, old.scope)
                 && let Ok(schema) = self.schema_of(&target.plugin)
                 && schema.version == new.version
                 && target.migration_drops_values(schema, old)
