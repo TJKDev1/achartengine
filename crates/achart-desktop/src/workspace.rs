@@ -8,7 +8,7 @@ use std::time::SystemTime;
 use std::{error, fmt};
 
 use achart_core::{
-    ChartId, DroppedDrawing, HistoryDropped, LoadError, Unbuilt, Unconnected, Unplaced,
+    ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, Unbuilt, Unconnected, Unplaced,
 };
 use achart_workspace::{
     FORMAT_VERSION, MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError,
@@ -30,6 +30,10 @@ pub struct Opened {
     /// [`Windows::restore`](crate::Windows::restore) opens. Their keys are the graph's windows
     /// and their charts the graph's charts. Empty if the workspace was saved without a chart.
     pub windows: Vec<SavedWindow>,
+    /// Nodes given their own settings layer from a description saved before format version 6,
+    /// in node order (ADR 0062). When nonempty, report these nodes and mark the workspace
+    /// unsaved: opening it wrote nothing to disk.
+    pub seeded_layers: Vec<NodeId>,
     /// The nodes the host couldn't build, such as those of a plugin that isn't loaded. Their
     /// ids stay empty, and each save keeps them.
     pub unbuilt: Vec<Unbuilt>,
@@ -196,10 +200,18 @@ impl Host {
     pub fn open_workspace(&mut self, folder: &Path) -> Result<Opened, WorkspaceError> {
         let path = folder.join(WORKSPACE_FILE);
         let text = fs::read_to_string(&path).map_err(|error| WorkspaceError::Io { path, error })?;
-        let ReadWorkspace {
-            mut workspace,
-            warnings,
-        } = Workspace::from_json(&text).map_err(read_error)?;
+        let (
+            version,
+            ReadWorkspace {
+                mut workspace,
+                warnings,
+            },
+        ) = Workspace::from_json_with_version(&text).map_err(read_error)?;
+        let seeded_layers = if version < 6 {
+            self.seed_node_layers(&mut workspace.graph)
+        } else {
+            Vec::new()
+        };
         let MissingPanes {
             placements: mut unplaced,
             drawings: mut dropped_drawings,
@@ -229,6 +241,7 @@ impl Host {
         let _restarted = self.restart_shell_in_place();
         Ok(Opened {
             windows: workspace.windows,
+            seeded_layers,
             unbuilt,
             unconnected,
             history_dropped,
