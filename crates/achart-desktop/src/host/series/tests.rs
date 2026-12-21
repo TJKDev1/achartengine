@@ -50,6 +50,7 @@ fn histogram(kind: &str, port: achart_core::OutputPort, chart: ChartId) -> Serie
         .encode()
         .unwrap();
     Series {
+        settings_version: None,
         kind: kind.into(),
         settings,
         inputs: vec![port],

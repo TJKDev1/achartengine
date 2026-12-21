@@ -363,6 +363,7 @@ fn abandoning_a_group_returns_app_edits_in_reverse_order() {
 /// A line series owned by `chart`, bound to `input`, placed on pane 1.
 fn line_series(input: crate::OutputPort, chart: crate::ChartId) -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: vec![1],
         inputs: vec![input],

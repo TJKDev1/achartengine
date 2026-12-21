@@ -118,7 +118,7 @@ impl Host {
         if !self.chart_types.contains(kind) {
             return Err(ChartTypeError::NotAChartType(kind.to_owned()));
         }
-        let settings = self.settings_as_kind(id, &series, kind)?;
+        let (settings, settings_version) = self.settings_as_kind(id, &series, kind)?;
         if !self.fits(kind, &settings, &series) {
             return Err(ChartTypeError::Unfit {
                 kind: kind.to_owned(),
@@ -128,6 +128,7 @@ impl Host {
         let switched = Series {
             kind: kind.to_owned(),
             settings,
+            settings_version,
             ..series
         };
         self.graph.begin_group();

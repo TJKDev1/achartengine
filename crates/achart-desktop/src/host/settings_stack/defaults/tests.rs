@@ -322,6 +322,7 @@ fn a_workspace_with_a_series_of_the_plugin_takes_the_copy() {
     let series = host
         .add_resolved_series(Series {
             kind: SMA.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: None,

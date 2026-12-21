@@ -351,9 +351,12 @@ impl Host {
         let owner = Owner::Chart(add.chart);
         let mut added = Vec::with_capacity(columns.len());
         for (output, column) in columns {
+            let (settings, settings_version) =
+                self.column_series_settings(add.series, owner, &column)?;
             let series = Series {
                 kind: add.series.to_owned(),
-                settings: self.column_series_settings(add.series, owner, &column)?,
+                settings,
+                settings_version,
                 inputs: vec![output],
                 owner: Some(owner),
                 placements: vec![placement],
@@ -372,16 +375,16 @@ impl Host {
         kind: &str,
         owner: Owner,
         column: &str,
-    ) -> Result<Vec<u8>, StackError> {
+    ) -> Result<(Vec<u8>, Option<u32>), StackError> {
         let top = Settings::new().with("column", column);
         match self.series_kinds.get(kind).and_then(SeriesKind::schema) {
             Some(schema) => {
                 let pending = Pending::default();
                 let stack = self.stack_of(kind, Some(owner), None, &pending);
                 let resolved = self.resolve_over(schema, &stack, &pending, &encoded(&top)?)?;
-                encoded(&resolved.settings)
+                Ok((encoded(&resolved.settings)?, Some(schema.version)))
             }
-            None => encoded(&top),
+            None => Ok((encoded(&top)?, None)),
         }
     }
 }

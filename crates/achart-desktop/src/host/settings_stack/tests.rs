@@ -99,6 +99,7 @@ fn replaced(host: &mut Host, now: i64) -> Vec<NodeId> {
 fn chart_series(host: &mut Host, owner: Option<Owner>) -> SeriesId {
     host.add_resolved_series(Series {
         kind: SMA.into(),
+        settings_version: None,
         settings: Vec::new(),
         inputs: Vec::new(),
         owner,
@@ -578,6 +579,7 @@ fn a_series_resolves_by_its_owner_and_is_set_in_the_group() {
         .graph_mut()
         .add_series(Series {
             kind: "chart.candles".into(),
+            settings_version: None,
             settings: Settings::new().encode().unwrap(),
             inputs: Vec::new(),
             owner: Some(Owner::Chart(chart)),
@@ -673,6 +675,7 @@ fn a_series_stack_follows_the_graphs_chain() {
     }
     let unknown = Series {
         kind: "test.none".into(),
+        settings_version: None,
         settings: Settings::new().encode().unwrap(),
         inputs: Vec::new(),
         owner: None,
@@ -1208,6 +1211,7 @@ fn an_edit_reaches_only_the_nodes_its_scope_covers() {
             .graph_mut()
             .add_series(Series {
                 kind: SMA.into(),
+                settings_version: None,
                 settings: full(21).encode().unwrap(),
                 inputs: Vec::new(),
                 owner: Some(Owner::Window(WindowId(2))),

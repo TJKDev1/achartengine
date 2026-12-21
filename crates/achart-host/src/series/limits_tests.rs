@@ -255,6 +255,7 @@ fn add_series(graph: &mut Graph, inputs: Vec<OutputPort>) -> SeriesId {
     graph
         .add_series(Series {
             kind: "example.line".into(),
+            settings_version: None,
             settings: SETTINGS.to_vec(),
             inputs,
             owner: None,

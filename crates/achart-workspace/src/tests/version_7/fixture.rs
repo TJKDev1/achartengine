@@ -92,6 +92,7 @@ fn graph() -> SavedGraph {
                 id: SeriesId(1),
                 series: Series {
                     kind: "someone.else".to_owned(),
+                    settings_version: None,
                     settings: vec![0xc1],
                     inputs: vec![
                         NodeId::from_index(2).output(0),
@@ -358,6 +359,7 @@ fn converted(symbol: &str) -> ChartState {
 /// Series 3: a white line on node 1, owned by chart 0 and placed on its pane 0.
 fn line() -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: Settings::new().with("color", "#fff").encode().unwrap(),
         inputs: vec![NodeId::from_index(1).output(0)],

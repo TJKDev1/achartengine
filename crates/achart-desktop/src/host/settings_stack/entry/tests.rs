@@ -263,6 +263,7 @@ fn wired(host: &mut Host, chart_id: ChartId) -> Wired {
     let series = graph
         .add_series(Series {
             kind: "chart.line".into(),
+            settings_version: Some(12),
             settings: Vec::new(),
             inputs: vec![walk.output(0)],
             owner,
@@ -305,6 +306,10 @@ fn an_entry_of_another_plugin_takes_the_sources_place_and_wires() {
         host.graph().connections(node),
         [Connection::forward(node.output(0), close.input(0))],
         "the wire moved to the output of the same kind"
+    );
+    assert_eq!(
+        host.graph().series(series).unwrap().settings_version,
+        Some(12)
     );
     assert_eq!(
         host.graph().series(series).unwrap().inputs,

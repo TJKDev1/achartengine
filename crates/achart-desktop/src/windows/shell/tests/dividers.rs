@@ -228,6 +228,7 @@ fn attach_series_to(app: &mut App, charts: &[ChartId]) {
             .graph_mut()
             .add_series(Series {
                 kind: "test.line".into(),
+                settings_version: None,
                 settings: settings.clone(),
                 inputs: vec![walk.output(0)],
                 owner: Some(GraphOwner::Chart(chart)),

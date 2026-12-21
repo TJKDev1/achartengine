@@ -46,7 +46,8 @@ pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> 
         4 => version_4(&root),
         5 => version_5(&root),
         6 => version_6(&root),
-        7 => version_7(&root),
+        7 => version_7_on(&root, Format::Seven),
+        8 => version_7_on(&root, Format::Eight),
         version => Err(ReadError::UnknownVersion { version }),
     }?;
     Ok((version, read))
@@ -54,12 +55,12 @@ pub(crate) fn workspace(json: &Json) -> Result<(u64, ReadWorkspace), ReadError> 
 
 /// Version 7 is version 6 with each layout's key a window of the graph and each of its charts'
 /// ids the graph's, so a layout's chart has no `symbol`: the graph's chart has it (ADR 0066).
-fn version_7(root: &Object<'_>) -> Result<ReadWorkspace, ReadError> {
-    let mut graph = graph_6_on(root, Format::Seven)?;
+fn version_7_on(root: &Object<'_>, format: Format) -> Result<ReadWorkspace, ReadError> {
+    let mut graph = graph_6_on(root, format)?;
     let mut windows = Vec::new();
     let mut warnings = Vec::new();
     for mut read in root.items("layouts", |json, path| {
-        saved_window(json, path, Format::Seven, Layouts::Graph)
+        saved_window(json, path, format, Layouts::Graph)
     })? {
         let window = WindowId(read.saved.key);
         warnings.extend(
@@ -385,7 +386,7 @@ fn graph_6_on(root: &Object<'_>, format: Format) -> Result<SavedGraph, ReadError
             root.path("layers"),
         )?,
         series: root.items("series", |json, path| {
-            saved_series(&Object::new(json, path)?)
+            saved_series(&Object::new(json, path)?, format)
         })?,
         history: saved_history(root, format)?,
     })
@@ -401,6 +402,8 @@ enum Format {
     Six,
     /// Version 7, whose drawings may have a placement (#421).
     Seven,
+    /// Version 8 records the settings version of each series.
+    Eight,
 }
 
 /// Whose ids a file's layouts have.
@@ -536,7 +539,7 @@ fn chart_state(chart: &Object<'_>) -> Result<(ChartId, ChartState), ReadError> {
 
 /// A series with its id: `id`, `kind`, its settings as a node has them, `inputs`, the outputs
 /// it reads, `placements` and an optional `owner`.
-fn saved_series(series: &Object<'_>) -> Result<SavedSeries, ReadError> {
+fn saved_series(series: &Object<'_>, format: Format) -> Result<SavedSeries, ReadError> {
     let owner = match series.get("owner") {
         None => None,
         Some(json) => Some(owner(json, series.path("owner"))?),
@@ -545,6 +548,16 @@ fn saved_series(series: &Object<'_>) -> Result<SavedSeries, ReadError> {
         id: SeriesId(bounded(series, "id")?),
         series: Series {
             kind: series.field("kind", "a string", as_string)?,
+            settings_version: match (format, series.get("settings_version")) {
+                (Format::BeforeSix | Format::Six | Format::Seven, _)
+                | (Format::Eight, Some(Json::Null)) => None,
+                (Format::Eight, value) => {
+                    Some(value.and_then(as_u32).ok_or_else(|| ReadError::Field {
+                        path: series.path("settings_version"),
+                        expected: "an unsigned 32-bit integer or null",
+                    })?)
+                }
+            },
             settings: settings_member(series, "settings")?,
             inputs: series.items("inputs", |json, path| {
                 let (node, port) = port(json).ok_or(ReadError::Field {
@@ -667,7 +680,7 @@ fn shells(json: &Json, path: String) -> Result<BTreeMap<String, Vec<u8>>, ReadEr
         .collect()
 }
 
-/// A window of `windows` in version 5 or of `layouts` in versions 6 and 7, which have no
+/// A window of `windows` in version 5 or of `layouts` from version 6 on, which have no
 /// `panels`, with its charts' symbols if its layouts are [`Layouts::Own`].
 fn saved_window(
     json: &Json,
@@ -698,12 +711,12 @@ fn saved_window(
     };
     let panels = match (format, window.get("panels")) {
         (Format::BeforeSix, Some(_)) => window.items("panels", panel)?,
-        (Format::BeforeSix | Format::Six | Format::Seven, None)
-        | (Format::Six | Format::Seven, Some(_)) => Vec::new(),
+        (Format::BeforeSix | Format::Six | Format::Seven | Format::Eight, None)
+        | (Format::Six | Format::Seven | Format::Eight, Some(_)) => Vec::new(),
     };
     let mut bad_frame = Vec::new();
     let mut saved = SavedWindow::new(key, layout, panels);
-    if matches!(format, Format::Seven) {
+    if matches!(format, Format::Seven | Format::Eight) {
         saved.frame = window_frame(&window, &mut bad_frame);
     }
     let mut read = ReadWindow::new(saved);
@@ -718,7 +731,7 @@ fn saved_window(
     Ok(read)
 }
 
-/// The frame members of `window` (#334), which only version 7 has. A member that doesn't fit
+/// The frame members of `window` (#334), from version 7 on. A member that doesn't fit
 /// reads as unknown, or `false`, and its path goes in `bad`: a window opening where the system
 /// puts it is no reason to refuse the workspace.
 fn window_frame(window: &Object<'_>, bad: &mut Vec<String>) -> WindowFrame {
@@ -984,7 +997,7 @@ fn node(json: &Json, path: String, format: Format) -> Result<SavedNode, ReadErro
     let kind = node.field("kind", "a string", as_string)?;
     let settings_version = match format {
         Format::BeforeSix => 1,
-        Format::Six | Format::Seven => {
+        Format::Six | Format::Seven | Format::Eight => {
             node.field("settings_version", "an unsigned 32-bit integer", as_u32)?
         }
     };
@@ -1326,8 +1339,8 @@ fn optional_labels(
     format: Format,
 ) -> Result<Vec<Option<String>>, ReadError> {
     let json = match (format, history.get(name)) {
-        (Format::Seven, Some(json)) => json,
-        (Format::Seven, None) | (Format::BeforeSix | Format::Six, _) => {
+        (Format::Seven | Format::Eight, Some(json)) => json,
+        (Format::Seven | Format::Eight, None) | (Format::BeforeSix | Format::Six, _) => {
             return Ok(vec![None; expected_len]);
         }
     };
@@ -1401,7 +1414,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
     let edit = Object::new(json, path.clone())?;
     let kinds = match format {
         Format::BeforeSix => EDIT_KINDS,
-        Format::Six | Format::Seven => EDIT_KINDS_6,
+        Format::Six | Format::Seven | Format::Eight => EDIT_KINDS_6,
     };
     let node_id = |name: &str| {
         edit.field(name, "an unsigned integer", as_usize)
@@ -1444,7 +1457,7 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
         "remove-drawing" => Ok(SavedEdit::RemoveDrawing { id: drawing_id()? }),
         other => {
             let graph_edit = match format {
-                Format::Six | Format::Seven => graph_edit(&edit, other),
+                Format::Six | Format::Seven | Format::Eight => graph_edit(&edit, other, format),
                 Format::BeforeSix => None,
             };
             graph_edit.unwrap_or_else(|| {
@@ -1459,7 +1472,11 @@ fn saved_edit(json: &Json, path: String, format: Format) -> Result<SavedEdit, Re
 
 /// An edit of version 6 of a window, a chart, an owner, a layer or a series, or an app edit,
 /// or `None` if `kind` names none of them.
-fn graph_edit(edit: &Object<'_>, kind: &str) -> Option<Result<SavedEdit, ReadError>> {
+fn graph_edit(
+    edit: &Object<'_>,
+    kind: &str,
+    format: Format,
+) -> Option<Result<SavedEdit, ReadError>> {
     let window_id = || bounded(edit, "window").map(WindowId);
     let series_id = || bounded(edit, "id").map(SeriesId);
     let edit = match kind {
@@ -1474,16 +1491,15 @@ fn graph_edit(edit: &Object<'_>, kind: &str) -> Option<Result<SavedEdit, ReadErr
         "set-layer" => layer(edit).map(|(key, layer)| SavedEdit::SetLayer { key, layer }),
         "remove-layer" => layer_key(edit).map(|key| SavedEdit::RemoveLayer { key }),
         "app" => app_edit(edit),
-        "add-series" => saved_series(edit).and_then(|SavedSeries { id, series }| {
+        "add-series" => saved_series(edit, format).and_then(|SavedSeries { id, series }| {
             Ok(SavedEdit::AddSeries {
                 id,
                 at: edit.field("at", "an unsigned integer", as_usize)?,
                 series,
             })
         }),
-        "set-series" => {
-            saved_series(edit).map(|SavedSeries { id, series }| SavedEdit::SetSeries { id, series })
-        }
+        "set-series" => saved_series(edit, format)
+            .map(|SavedSeries { id, series }| SavedEdit::SetSeries { id, series }),
         "remove-series" => series_id().map(|id| SavedEdit::RemoveSeries { id }),
         "move-series" => series_id().and_then(|id| {
             Ok(SavedEdit::MoveSeries {
@@ -1531,8 +1547,10 @@ fn app_edit(edit: &Object<'_>) -> Result<SavedEdit, ReadError> {
 fn drawing(json: &Json, path: String, format: Format) -> Result<Drawing, ReadError> {
     let drawing = Object::new(json, path)?;
     let placement = match (format, drawing.get("placement")) {
-        (Format::Seven, Some(json)) => drawing_placement(json, drawing.path("placement"))?,
-        (Format::Seven, None) | (Format::BeforeSix | Format::Six, _) => UNPLACED,
+        (Format::Seven | Format::Eight, Some(json)) => {
+            drawing_placement(json, drawing.path("placement"))?
+        }
+        (Format::Seven | Format::Eight, None) | (Format::BeforeSix | Format::Six, _) => UNPLACED,
     };
     Ok(Drawing {
         tool: drawing.field("tool", "a string", as_string)?,

@@ -1,6 +1,6 @@
 # 0062: Plugin settings resolve from a stack of layers, and presets and setups are shared as data
 
-- Status: accepted, amended by #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
+- Status: accepted, amended by #331 (a series carries its settings version), #296 and #381 (a settings layer's scope and settings version are typed fields the graph keeps), #600 (an import applies only the preview lines the user keeps), #615 (an undo of an edit of your defaults restores the preferences file), #616 (a form for a plugin with no node, in a chart's context), #617 (resetting a chart is one undo step across the workspace and the preferences file) and #329 (the layout of the preferences file's version 2, and the copy of your defaults on every add)
 - Date: 2026-12-12
 - Issue: #267
 - Amends: [ADR 0034](0034-node-usage-and-hot-reload.md), [ADR 0035](0035-workspace-json.md),
@@ -159,6 +159,13 @@ undo does ([ADR 0045](0045-undo-history-across-reload-and-replay.md)). A node wh
 the same isn't touched and keeps its state. A series ([ADR 0065](0065-series-plugins.md), #270) has
 an owner under the rules below and resolves its settings from the same stack by that owner alone,
 and a layer change sets the series it changes in the same group.
+
+A series carries the version of the schema that resolved its settings (#331). The host records
+it when adding a series or replacing its settings. A switch of chart type uses the new kind's
+schema. A move or a change of inputs that keeps the settings keeps their version too. When the
+schema is unknown, the version is `None`. This includes series read from workspaces saved before
+[version 8](0066-windows-in-workspace-json.md): the installed schema cannot tell us which
+version produced the saved bytes.
 
 The journal records the layer edits and the descriptions of the adds and replaces, with the
 resolved bytes. A replay builds each node from the recorded bytes and never resolves, so it

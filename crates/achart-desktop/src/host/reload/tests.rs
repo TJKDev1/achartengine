@@ -255,6 +255,7 @@ fn add_series_of(host: &mut Host, node: NodeId) -> SeriesId {
     graph
         .add_series(Series {
             kind: COUNTER.into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: vec![node.output(0)],
             owner: None,

@@ -142,6 +142,7 @@ fn add_series(graph: &mut StandardGraph, charts: &[ChartId]) -> Result<SeriesId,
             .graph
             .add_series(Series {
                 kind: kind.into(),
+                settings_version: None,
                 settings: encode(settings)?,
                 inputs: vec![node.output(0)],
                 owner: None,

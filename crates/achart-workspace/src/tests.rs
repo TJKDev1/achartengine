@@ -1254,6 +1254,7 @@ fn written_series() -> Vec<SavedSeries> {
             id: SeriesId(3),
             series: Series {
                 kind: "chart.line".to_owned(),
+                settings_version: None,
                 settings: Settings::new().with("color", "#fff").encode().unwrap(),
                 inputs: vec![NodeId::from_index(1).output(0)],
                 owner: Some(Owner::Chart(ChartId(0))),
@@ -1268,6 +1269,7 @@ fn written_series() -> Vec<SavedSeries> {
             id: SeriesId(1),
             series: Series {
                 kind: "someone.else".to_owned(),
+                settings_version: None,
                 settings: vec![0xc1],
                 inputs: vec![
                     NodeId::from_index(2).output(0),
@@ -1283,7 +1285,7 @@ fn written_series() -> Vec<SavedSeries> {
 #[test]
 fn the_writer_writes_no_theme_member() {
     let written = written_workspace().to_json();
-    assert!(written.starts_with("{\n  \"version\": 7,"), "{written}");
+    assert!(written.starts_with("{\n  \"version\": 8,"), "{written}");
     assert!(!written.contains("\"theme\""), "{written}");
     assert!(
         written.contains("\"key\": \"12:achart.theme,6:window,1:4,3:all,\""),
@@ -2034,7 +2036,7 @@ fn read_errors_say_what_is_wrong() {
         ),
         (
             ReadError::UnknownVersion { version: 9 },
-            "workspace.json has format version 9, and this engine reads format versions 1 up to 7",
+            "workspace.json has format version 9, and this engine reads format versions 1 up to 8",
         ),
         (
             ReadError::Field {
