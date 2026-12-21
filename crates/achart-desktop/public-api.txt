@@ -3372,6 +3372,7 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenEntry<'a>
 pub struct achart_desktop::Opened
 pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
+pub achart_desktop::Opened::seeded_layers: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>
 pub achart_desktop::Opened::unplaced: alloc::vec::Vec<achart_core::graph::saved::Unplaced>

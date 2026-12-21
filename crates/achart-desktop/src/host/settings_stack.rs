@@ -10,11 +10,11 @@
 //!
 //! A node's own layer holds the values the rest of its stack doesn't give it, so an edit of
 //! another layer keeps them. A node the graph holds no own layer for, as one just added or one
-//! from a workspace saved before version 6, reads one made from its description: the values
+//! without a schema at open, reads one made from its description: the values
 //! that differ from what the rest of its stack, its own symbol and timeframe layers included,
-//! resolves to. The first edit that reaches the node writes that layer, in the edit's group, so
-//! a workspace whose layers no one edits has none. A replace that those own variants would
-//! override is refused, so a description always holds what its stack resolves to.
+//! resolves to. The first edit that reaches the node writes that layer in the edit's group.
+//! A replace that those own variants would override is refused, so a description always holds
+//! what its stack resolves to.
 //!
 //! An edit that changes what a stack resolves to builds the nodes whose bytes change first,
 //! and then makes the edit, the replaces and the series edits in one undo group. From the build
@@ -1024,8 +1024,7 @@ impl Host {
     }
 
     /// The own layer that a node's or series' description gives `target`, if `target` is
-    /// that layer and the graph doesn't hold it. A workspace saved before version 6 has no
-    /// own layers until #331 migrates them on open.
+    /// that layer and the graph doesn't hold it.
     fn seed(&self, target: &LayerTarget) -> Option<SettingsLayer> {
         let subject = match target.scope {
             TargetScope::Node(node) => Subject::Node(node),
@@ -1081,16 +1080,7 @@ impl Host {
         let below = self
             .resolve_stack(schema, &stack, &pending, false)?
             .settings;
-        let own = settings
-            .iter()
-            .filter(|(name, value)| {
-                below
-                    .get(name)
-                    .is_none_or(|below| !same_setting(below, value))
-            })
-            .fold(Settings::new(), |own, (name, value)| {
-                own.with(name, value.clone())
-            });
+        let own = differences(&settings, &below);
         Ok(match layer_bytes(&own)? {
             None => Own::Empty,
             Some(values) => Own::Values {
@@ -1557,6 +1547,20 @@ fn own_target(plugin: String, subject: Subject) -> LayerTarget {
     }
 }
 
+/// Values the lower layers don't supply, including fields the schema doesn't know.
+fn differences(settings: &Settings, below: &Settings) -> Settings {
+    settings
+        .iter()
+        .filter(|(name, value)| {
+            below
+                .get(name)
+                .is_none_or(|below| !same_setting(below, value))
+        })
+        .fold(Settings::new(), |own, (name, value)| {
+            own.with(name, value.clone())
+        })
+}
+
 /// The settings' bytes.
 fn encoded(settings: &Settings) -> Result<Vec<u8>, StackError> {
     settings
@@ -1580,6 +1584,7 @@ mod chart_add;
 mod copies;
 mod defaults;
 mod entry;
+mod legacy;
 mod preset;
 mod reset;
 mod without_node;

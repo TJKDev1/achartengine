@@ -12,11 +12,12 @@ use achart_abi::panel::{Cursor, Event, TextArea, View, Viewed};
 use achart_abi::shell::ShellInput;
 use achart_core::{ChartId, NodeId, WindowId};
 use achart_draw::input::{
-    Button, Input, PointerAction, PointerEvent, TextEvent, TouchEvent, TouchPhase,
+    Button, Input, Key, KeyEvent, KeyState, Modifiers, NamedKey, PointerAction, PointerEvent,
+    TextEvent, TouchEvent, TouchPhase,
 };
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{ColorToken, FontToken, Layer, LengthToken, Mode, Theme, WeightToken};
-use achart_draw::{Command, Font, Length, Paint, Point, Rect, Weight};
+use achart_draw::{Command, Dash, Font, Length, Paint, Point, Rect, Stroke, Weight};
 use achart_view::{Area, Span};
 use winit::dpi::LogicalSize;
 
@@ -79,6 +80,8 @@ pub(super) struct PanelState {
     placement: Placement,
     /// The panel keys go to in place of the focused chart, if one has the window's keyboard.
     pub(super) focus: Option<NodeId>,
+    /// Which button has focus if the panel with the keyboard fails.
+    notice_button: NoticeButton,
     /// Whether another window or app has the keyboard. The focused panel keeps its focus, but
     /// draws and takes text as a panel without it until the window has the keyboard again.
     pub(super) inactive: bool,
@@ -195,6 +198,10 @@ impl PanelState {
     /// system's.
     pub(super) fn has_keyboard(&self, node: NodeId) -> bool {
         self.focus == Some(node) && !self.inactive
+    }
+
+    pub(super) fn notice_focus(&self, node: NodeId) -> Option<NoticeButton> {
+        self.has_keyboard(node).then_some(self.notice_button)
     }
 
     /// Whether the window last drew the panel `node` with the mark of a View that failed.
@@ -704,7 +711,7 @@ impl Windows {
                 (Input::Touch(event), Some(pointing)) => {
                     (routing.touch(pointing.target, event, input), None)
                 }
-                (Input::Key(_), _) => (routing.key(input, text_field), None),
+                (Input::Key(_), _) => routing.key(input, text_field),
                 (Input::Pointer(_) | Input::Wheel(_) | Input::Touch(_), None) => {
                     (ForCharts::All, None)
                 }
@@ -893,17 +900,20 @@ impl Routing<'_> {
     /// Routes a key: to the shell or the panel with the keyboard, which takes it, and to the
     /// charts otherwise. The paste chord while the shell has a focused `text_field`, or the
     /// panel's last View reported a text area, pastes instead.
-    fn key(&mut self, input: &Input, text_field: bool) -> ForCharts {
+    fn key(&mut self, input: &Input, text_field: bool) -> (ForCharts, NoticePress) {
         let paste = is_paste(input);
         if !self.state.plain.is_active() && self.state.shell.keys {
             let pasted = (paste && text_field).then(|| self.pasted()).flatten();
             self.send_shell(pasted.unwrap_or_else(|| Event::Input(input.clone())), None);
-            return ForCharts::Nothing;
+            return (ForCharts::Nothing, None);
         }
         let target = self.state.focus.filter(|&node| is_shown(self.shown, node));
         let Some(node) = target else {
-            return ForCharts::All;
+            return (ForCharts::All, None);
         };
+        if self.host.panel_failed(node) {
+            return (ForCharts::Nothing, self.notice_key(node, input));
+        }
         let paste_in_field = paste
             && self
                 .host
@@ -915,7 +925,34 @@ impl Routing<'_> {
             pasted.unwrap_or_else(|| Event::Input(input.clone())),
             false,
         );
-        ForCharts::Nothing
+        (ForCharts::Nothing, None)
+    }
+
+    fn notice_key(&mut self, node: NodeId, input: &Input) -> NoticePress {
+        let focused = self.state.notice_focus(node)?;
+        let Input::Key(KeyEvent {
+            key: Key::Named(key),
+            state: KeyState::Pressed,
+            modifiers,
+            ..
+        }) = input
+        else {
+            return None;
+        };
+        if *key == NamedKey::Tab && matches!(*modifiers, Modifiers::NONE | Modifiers::SHIFT) {
+            // With two buttons, either direction goes to the other one.
+            self.state.notice_button = match focused {
+                NoticeButton::Restart => NoticeButton::Close,
+                NoticeButton::Close => NoticeButton::Restart,
+            };
+            self.routed.used = true;
+            self.routed.redraw = true;
+        } else if matches!(key, NamedKey::Enter | NamedKey::Space) && *modifiers == Modifiers::NONE
+        {
+            self.routed.used = true;
+            return Some((node, focused));
+        }
+        None
     }
 
     /// The clipboard's text as a commit, which the field inserts as if typed, or `None` if the
@@ -1021,7 +1058,9 @@ impl Routing<'_> {
             .and_then(|buttons| buttons.hit(point));
         self.state.cursor = button.map_or(Cursor::Arrow, |_| Cursor::Hand);
         let pressed = matches!(action, PointerAction::Pressed(_));
-        button.filter(|_| pressed).map(|button| (node, button))
+        let button = button.filter(|_| pressed)?;
+        self.state.notice_button = button;
+        Some((node, button))
     }
 
     /// Routes a touch `input`, whose event is `event`, landing on `landed`: a finger that
@@ -1154,7 +1193,7 @@ fn draw_panel(
         PanelFrame::Failed { plugin } => {
             let plugin = plugin.to_owned();
             let measure = host.measurer();
-            let (list, buttons) = notice(&plugin, theme, measure);
+            let (list, buttons) = notice(&plugin, theme, measure, state.notice_focus(placed.node));
             state.notices.insert(placed.node, buttons);
             state.drawn.remove(&placed.node);
             let list = panel_list(placed.area, &list, false, theme);
@@ -1223,6 +1262,7 @@ pub(super) fn move_focus(
         let _handled = host.panel_input(lost, Event::Text(TextEvent::FocusLost));
     }
     state.focus = to;
+    state.notice_button = NoticeButton::Restart;
     if let Some(gained) = to {
         let _handled = host.panel_input(gained, Event::Text(TextEvent::FocusGained));
     }
@@ -1382,9 +1422,10 @@ pub(super) fn pixels(count: u32) -> f32 {
 }
 
 /// A button of a failed panel's notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum NoticeButton {
     /// Starts the panel's node again with `Graph::restart`.
+    #[default]
     Restart,
     /// Closes the panel.
     Close,
@@ -1417,6 +1458,7 @@ pub(super) fn notice(
     plugin: &str,
     theme: &Theme,
     measure: &dyn Measure,
+    focus: Option<NoticeButton>,
 ) -> (Vec<Command>, NoticeButtons) {
     let gap = theme.length(LengthToken::MediumSpace);
     let padding = theme.length(LengthToken::SmallSpace);
@@ -1453,6 +1495,26 @@ pub(super) fn notice(
         ColorToken::OnAccent.into(),
     );
     let close = button("Close", Paint::Surface(1), ColorToken::Text.into());
+    if let Some(button) = focus {
+        let rect = match button {
+            NoticeButton::Restart => restart,
+            NoticeButton::Close => close,
+        };
+        let width = theme.length(LengthToken::FocusWidth);
+        commands.push(Command::StrokeRects {
+            stroke: Stroke {
+                color: ColorToken::Focus.into(),
+                width: Length::Token(LengthToken::FocusWidth),
+                dash: Dash::SOLID,
+            },
+            rects: vec![Rect {
+                x: rect.x - width,
+                y: rect.y - width,
+                width: rect.width + 2.0 * width,
+                height: rect.height + 2.0 * width,
+            }],
+        });
+    }
     (commands, NoticeButtons { restart, close })
 }
 

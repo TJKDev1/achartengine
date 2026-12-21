@@ -716,6 +716,18 @@ impl Workspace {
     /// A [`ReadError`] if the text isn't JSON, its version is unknown, a value is missing or out
     /// of place, or the windows break a rule of [`check_workspace`].
     pub fn from_json(text: &str) -> Result<ReadWorkspace, ReadError> {
+        Self::from_json_with_version(text).map(|(_, read)| read)
+    }
+
+    /// Reads a workspace and returns the file's original format version alongside it.
+    ///
+    /// A host needs the version to tell a file from before settings layers (versions 1 to 5)
+    /// from a newer file whose graph has no layers.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::from_json`].
+    pub fn from_json_with_version(text: &str) -> Result<(u64, ReadWorkspace), ReadError> {
         read::workspace(&achart_json::parse(text).map_err(ReadError::Syntax)?)
     }
 
