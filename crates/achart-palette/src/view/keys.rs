@@ -71,6 +71,36 @@ enum Choice {
     Undo,
 }
 
+impl Choice {
+    fn row(self, original: &PaletteRow, title: String, hint: String) -> PaletteRow {
+        let (id, action) = if self == Choice::Run {
+            (original.id.clone(), original.action.clone())
+        } else {
+            (
+                RowId::command_level(&format!("{self:?}")),
+                PaletteAction::NoOp,
+            )
+        };
+        PaletteRow {
+            id,
+            kind: crate::RowKind::Command,
+            icon: crate::RowIcon::Command,
+            origin: RowOrigin::App,
+            group: RowGroup::Commands,
+            title,
+            hint,
+            shortcut: None,
+            toggled_on: None,
+            quote: None,
+            sensitive: self == Choice::Run && original.sensitive,
+            can_be_default: true,
+            action,
+            value: None,
+            why: None,
+        }
+    }
+}
+
 impl CommandLevel {
     /// The command whose shortcut is being edited.
     #[must_use]
@@ -120,31 +150,7 @@ impl CommandLevel {
         let mut rows = Vec::new();
         let mut add = |choice, title: String, hint: String| {
             self.choices.push(choice);
-            rows.push(PaletteRow {
-                id: if choice == Choice::Run {
-                    self.original.id.clone()
-                } else {
-                    RowId::command_level(&format!("{choice:?}"))
-                },
-                kind: crate::RowKind::Command,
-                icon: crate::RowIcon::Command,
-                origin: RowOrigin::App,
-                group: RowGroup::Commands,
-                title,
-                hint,
-                shortcut: None,
-                toggled_on: None,
-                quote: None,
-                sensitive: choice == Choice::Run && self.original.sensitive,
-                can_be_default: true,
-                action: if choice == Choice::Run {
-                    self.original.action.clone()
-                } else {
-                    PaletteAction::NoOp
-                },
-                value: None,
-                why: None,
-            });
+            rows.push(choice.row(&self.original, title, hint));
         };
         add(Choice::Keys, "Keys".into(), hint);
         let selected = if let Some((_, _, _, other)) = &self.conflict {

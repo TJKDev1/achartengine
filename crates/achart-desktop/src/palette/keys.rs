@@ -37,6 +37,22 @@ struct Change {
     conflict: Option<(Chord, CommandRef)>,
 }
 
+type Confirmation = (Chord, CommandRef);
+
+fn resolve_edit<'a>(
+    level: &'a achart_palette::CommandLevel,
+    edit: &'a KeyEdit,
+    chord: Option<Chord>,
+) -> Option<(&'a KeyEdit, Option<Confirmation>)> {
+    match edit {
+        KeyEdit::Take => {
+            let (pending, owner, id) = level.pending()?;
+            Some((pending, chord.map(|key| (key, command_ref(owner, id)))))
+        }
+        KeyEdit::Bind(_) | KeyEdit::Reset | KeyEdit::Remove | KeyEdit::Undo => Some((edit, None)),
+    }
+}
+
 impl PaletteLayer {
     /// Applies a [`PaletteEffect::Rebind`](achart_palette::PaletteEffect::Rebind) before the next
     /// input. Pass the returned keymap to dispatch and rebuild the palette sources with it.
@@ -64,18 +80,8 @@ impl PaletteLayer {
             return Ok(None);
         };
         let before = preferences.keys().clone();
-        let pending_chord = self.key_conflict.take();
-        let (edit, confirmed) = match edit {
-            KeyEdit::Take => {
-                let Some((pending, owner, id)) = level.pending() else {
-                    return Ok(None);
-                };
-                (
-                    pending,
-                    pending_chord.map(|chord| (chord, command_ref(owner, id))),
-                )
-            }
-            KeyEdit::Bind(_) | KeyEdit::Reset | KeyEdit::Remove | KeyEdit::Undo => (edit, None),
+        let Some((edit, confirmed)) = resolve_edit(level, edit, self.key_conflict.take()) else {
+            return Ok(None);
         };
         let (after, message) = if *edit == KeyEdit::Undo {
             let Some(undo) = self.key_undo.as_ref().filter(|undo| undo.target == target) else {
@@ -108,10 +114,31 @@ impl PaletteLayer {
             }
             (change.after, format!("{} on {title}", change.label))
         };
-        match preferences.set_keys_if_unchanged(&before, after.clone()) {
+        let undoable = *edit != KeyEdit::Undo;
+        self.save_keys(
+            keys,
+            preferences,
+            KeyUndo {
+                target,
+                before,
+                after,
+                message,
+            },
+            undoable,
+        )
+    }
+
+    fn save_keys(
+        &mut self,
+        keys: &PaletteKeys<'_>,
+        preferences: &mut Preferences,
+        change: KeyUndo,
+        undoable: bool,
+    ) -> Result<Option<Keymap>, PreferencesError> {
+        match preferences.set_keys_if_unchanged(&change.before, change.after.clone()) {
             Ok(true) => {}
             Ok(false) => {
-                self.keys_changed(keys, &target, preferences.keys());
+                self.keys_changed(keys, &change.target, preferences.keys());
                 return Ok(None);
             }
             Err(error) => {
@@ -120,16 +147,14 @@ impl PaletteLayer {
                 return Err(error);
             }
         }
-        let map = keys.map(&after);
-        let undo = (*edit != KeyEdit::Undo).then(|| KeyUndo {
-            target: target.clone(),
-            before,
-            after,
-            message: message.clone(),
-        });
-        self.key_undo = undo;
-        self.palette
-            .key_feedback(keys.saved(&map, &target, message, self.key_undo.is_some()));
+        let map = keys.map(&change.after);
+        self.palette.key_feedback(keys.saved(
+            &map,
+            &change.target,
+            change.message.clone(),
+            undoable,
+        ));
+        self.key_undo = undoable.then_some(change);
         Ok(Some(map))
     }
 

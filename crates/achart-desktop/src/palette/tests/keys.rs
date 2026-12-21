@@ -246,7 +246,7 @@ fn the_chevron_opens_a_locked_command_without_running_it() {
         &mut layer,
         &mut prefs,
         &app_commands(),
-        achart_palette::KeyEdit::Remove
+        &achart_palette::KeyEdit::Remove
     ));
     assert!(!path.exists());
 }
@@ -298,7 +298,7 @@ fn edit_keys(
     layer: &mut PaletteLayer,
     prefs: &mut Preferences,
     app: &Commands,
-    edit: achart_palette::KeyEdit,
+    edit: &achart_palette::KeyEdit,
 ) -> bool {
     let keys = PaletteKeys {
         app,
@@ -306,7 +306,7 @@ fn edit_keys(
         reserved: &ReservedChords::default(),
         platform: Platform::Other,
     };
-    layer.apply_rebind(&edit, &keys, prefs).unwrap().is_some()
+    layer.apply_rebind(edit, &keys, prefs).unwrap().is_some()
 }
 
 fn claimed_defaults(second: &str) -> KeyOverrides {
@@ -369,7 +369,7 @@ fn host_reservations_protect_both_current_and_removed_defaults() {
     let shells = ReservedChords::default().shells;
     app.keybindings[0].chord = shells.clone();
     let mut layer = command(&Fixture::new());
-    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Remove));
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Remove));
     assert_eq!(layer.palette().rows()[0].hint, "App key");
     assert!(!path.exists());
 
@@ -377,7 +377,7 @@ fn host_reservations_protect_both_current_and_removed_defaults() {
     removed.set(shells, None);
     prefs.set_keys(removed.clone()).unwrap();
     let mut layer = command(&Fixture::new());
-    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Reset));
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Reset));
     assert_eq!(layer.palette().rows()[0].hint, "App key");
     assert_eq!(Preferences::open(path).unwrap().keys(), &removed);
 }
@@ -399,7 +399,7 @@ fn reset_refuses_multiple_conflicting_chords_even_for_one_owner() {
             &mut layer,
             &mut prefs,
             &app,
-            achart_palette::KeyEdit::Reset
+            &achart_palette::KeyEdit::Reset
         ));
         assert_eq!(
             layer.palette().rows()[0].hint,
@@ -409,7 +409,7 @@ fn reset_refuses_multiple_conflicting_chords_even_for_one_owner() {
             &mut layer,
             &mut prefs,
             &app,
-            achart_palette::KeyEdit::Take
+            &achart_palette::KeyEdit::Take
         ));
         assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
     }
@@ -427,14 +427,14 @@ fn take_rechecks_the_chord_and_locked_owner() {
         &mut layer,
         &mut prefs,
         &app,
-        achart_palette::KeyEdit::Reset
+        &achart_palette::KeyEdit::Reset
     ));
     app.keybindings[0].chord = chord_from_text("alt+m").unwrap();
     assert!(!edit_keys(
         &mut layer,
         &mut prefs,
         &app,
-        achart_palette::KeyEdit::Take
+        &achart_palette::KeyEdit::Take
     ));
     assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Open the palette");
     layer
@@ -444,7 +444,7 @@ fn take_rechecks_the_chord_and_locked_owner() {
         &mut layer,
         &mut prefs,
         &app,
-        achart_palette::KeyEdit::Take
+        &achart_palette::KeyEdit::Take
     ));
     assert_eq!(layer.palette().rows()[0].hint, "App key");
     assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
@@ -460,15 +460,15 @@ fn take_needs_new_confirmation_when_only_the_owner_changes() {
     let mut app = app_commands();
     app.keybindings[0].chord = chord_from_text("alt+m").unwrap();
     prefs.set_keys(claimed_defaults("palette")).unwrap();
-    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Reset));
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Reset));
     assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Open the palette");
 
     let changes = claimed_defaults("undo");
     prefs.set_keys(changes.clone()).unwrap();
-    assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Take));
+    assert!(!edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Take));
     assert_eq!(layer.palette().rows()[0].hint, "Alt+M · Undo");
     assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
-    assert!(edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Take));
+    assert!(edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Take));
     assert!(
         prefs
             .keys()
@@ -486,7 +486,7 @@ fn stale_undo_preserves_newer_edits_and_retires_the_undo_row() {
         let mut layer = command(&Fixture::new());
         let path = empty_folder(folder).join("preferences.toml");
         let mut prefs = Preferences::open(&path).unwrap();
-        assert!(edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Remove));
+        assert!(edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Remove));
         assert!(layer.palette().rows().iter().any(|row| row.title == "Undo"));
         let mut changes = prefs.keys().clone();
         changes.set(chord_from_text("alt+b").unwrap(), None);
@@ -498,7 +498,7 @@ fn stale_undo_preserves_newer_edits_and_retires_the_undo_row() {
         } else {
             prefs.set_keys(changes.clone()).unwrap();
         }
-        assert!(!edit_keys(&mut layer, &mut prefs, &app, KeyEdit::Undo));
+        assert!(!edit_keys(&mut layer, &mut prefs, &app, &KeyEdit::Undo));
         assert_eq!(layer.palette().rows()[0].hint, "Keys changed. Try again");
         assert!(!layer.palette().rows().iter().any(|row| row.title == "Undo"));
         assert_eq!(Preferences::open(&path).unwrap().keys(), &changes);
