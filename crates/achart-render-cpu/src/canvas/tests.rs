@@ -1,9 +1,9 @@
 #![expect(clippy::float_cmp, reason = "the styles compared are exact in f32")]
 
-use achart_draw::text::Run;
-use achart_draw::theme::{FontToken, WeightToken};
-use achart_draw::{Color, Point};
-use achart_frontend_canvas::{Canvas2d, LineCap};
+use achart_draw::text::{Measure, Run};
+use achart_draw::theme::{FontToken, Kind, Layer, Theme, Value, WeightToken};
+use achart_draw::{Color, Command, Length, Point, Weight};
+use achart_frontend_canvas::{Canvas2d, LineCap, MeasureCache, Surface, draw};
 use achart_text::Inter;
 use tiny_skia::Pixmap;
 
@@ -39,6 +39,71 @@ fn fill_square(canvas: &mut SkiaCanvas<'_>, side: f64) {
     canvas.begin_path();
     canvas.rect(0.0, 0.0, side, side);
     canvas.fill();
+}
+
+#[test]
+fn drawing_keeps_the_resolved_font_across_save_and_restore() {
+    let inter = Inter::new().unwrap();
+    let mut canvas = red_canvas(&inter);
+    let theme = Theme::default();
+    let label = Command::Text {
+        origin: Point::new(0.0, 8.0),
+        content: "A".into(),
+        size: Length::Pixels(7.123_456),
+        color: Color::rgb(0, 0, 0).into(),
+        font: FontToken::Mono.into(),
+        weight: WeightToken::Strong.into(),
+    };
+    let surface = Surface {
+        width: 10.0,
+        height: 10.0,
+        ratio: 2.0,
+    };
+    draw(&[label], &theme, surface, &mut canvas);
+    let expected = Run {
+        content: "A",
+        size: 7.123_456,
+        font: theme.font(FontToken::Mono),
+        weight: Weight::Number(600),
+    };
+    assert_eq!(canvas.state.run("A"), expected);
+    canvas.save();
+    canvas.set_font("400 13px serif");
+    assert_eq!(
+        canvas.state.run("A"),
+        Run {
+            content: "A",
+            size: 13.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
+        }
+    );
+    canvas.restore();
+    assert_eq!(canvas.state.run("A"), expected);
+}
+
+#[test]
+fn measuring_keeps_the_charts_families_and_skips_font_changes_on_cache_hits() {
+    let inter = Inter::new().unwrap();
+    let mut canvas = red_canvas(&inter);
+    let theme = Theme::default();
+    let mut layer = Layer::new("chart");
+    layer.set(
+        FontToken::Ui,
+        Value::parse_for(Kind::Font, "Charter, serif").unwrap(),
+    );
+    let run = Run {
+        content: "AV",
+        size: 12.123_456,
+        font: Theme::default().with(layer).font(FontToken::Ui),
+        weight: Weight::Number(700),
+    };
+    let mut cache = MeasureCache::new();
+    let first = cache.measurer(&mut canvas, &theme).measure(&run);
+    assert_eq!(canvas.state.run("AV"), run);
+    canvas.set_font("400 9px serif");
+    assert_eq!(cache.measurer(&mut canvas, &theme).measure(&run), first);
+    assert_eq!(canvas.state.font_size, 9.0);
 }
 
 #[test]

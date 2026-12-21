@@ -2,6 +2,51 @@
 
 use alloc::string::String;
 
+use achart_draw::Font;
+use achart_draw::theme::Theme;
+
+/// A text style in the current theme, before CSS quoting and rounding.
+#[derive(Clone, Copy, Debug)]
+pub struct CanvasFont<'a> {
+    pub(crate) theme: &'a Theme,
+    pub(crate) font: &'a Font,
+    /// Numeric weight from 100 to 900.
+    pub weight: u16,
+    /// Size in CSS pixels, before the canvas transform.
+    pub size: f32,
+}
+
+impl CanvasFont<'_> {
+    /// The family names in preference order, including the generic fallback.
+    #[must_use]
+    pub fn families(&self) -> &[String] {
+        self.theme.families(self.font)
+    }
+
+    /// Keeps the family list for a native canvas after the theme borrow ends.
+    #[must_use]
+    pub fn resolved(&self) -> Font {
+        match self.font {
+            Font::Token(token) => self.theme.font(*token),
+            Font::Resolved(_) => self.font.clone(),
+        }
+    }
+
+    pub(crate) fn key(&self) -> FontKey {
+        FontKey {
+            size_bits: self.size.to_bits(),
+            css: css_font(self.weight, self.size, self.families()),
+        }
+    }
+}
+
+/// CSS rounds sizes to four decimal places. Native canvases use the exact size for hinting.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct FontKey {
+    size_bits: u32,
+    pub(crate) css: String,
+}
+
 /// The CSS font for text of `weight` and `size` pixels in `families`, such as
 /// `400 12px "Inter", system-ui, sans-serif`.
 ///
@@ -49,31 +94,24 @@ fn push_px(out: &mut String, size: f32) {
     push_u64(out, whole);
     if frac != 0 {
         out.push('.');
-        for scale in [1_000, 100, 10, 1] {
-            if frac == 0 {
-                break;
-            }
-            let digit = u8::try_from(frac / scale).unwrap_or(0);
-            out.push(char::from(b'0' + digit));
-            frac %= scale;
+        while frac != 0 {
+            frac *= 10;
+            push_digit(out, frac / 10_000);
+            frac %= 10_000;
         }
     }
 }
 
-fn push_u64(out: &mut String, mut value: u64) {
-    let mut buf = [b'0'; 20];
-    let mut len = 0;
-    for slot in &mut buf {
-        *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        len += 1;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
+// Emit the leading digits first, at most 20 calls for a u64.
+fn push_u64(out: &mut String, value: u64) {
+    if value >= 10 {
+        push_u64(out, value / 10);
     }
-    for &byte in buf.get(..len).unwrap_or_default().iter().rev() {
-        out.push(char::from(byte));
-    }
+    push_digit(out, value % 10);
+}
+
+fn push_digit(out: &mut String, digit: u64) {
+    out.push(char::from(b'0' + u8::try_from(digit).unwrap_or(0)));
 }
 
 /// CSS colours use two hex digits per byte. Escaped control characters

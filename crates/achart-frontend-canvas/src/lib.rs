@@ -28,6 +28,7 @@ mod measure;
 mod painter;
 mod recorder;
 
+pub use font::CanvasFont;
 pub use measure::{CachedMeasure, CanvasMeasure, MeasureCache};
 pub use recorder::{Call, Recorder};
 
@@ -62,6 +63,11 @@ pub trait Canvas2d {
     fn set_line_dash_offset(&mut self, offset: f64);
     /// Sets the font of text.
     fn set_font(&mut self, font: &str);
+    /// Sets the font for drawing or measuring, with the same style available as CSS.
+    /// The default passes the CSS to [`set_font`](Self::set_font).
+    fn set_resolved_font(&mut self, css: &str, _font: CanvasFont<'_>) {
+        self.set_font(css);
+    }
     /// Starts a new, empty path.
     fn begin_path(&mut self);
     /// Starts a subpath at `(x, y)`.

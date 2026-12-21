@@ -8,13 +8,13 @@ use core::cell::RefCell;
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
 use achart_draw::theme::Theme;
 
-use crate::Canvas2d;
-use crate::font::css_font;
+use crate::font::FontKey;
+use crate::{Canvas2d, CanvasFont};
 
 /// The most results a [`MeasureCache`] keeps, a few times the labels one frame measures.
 const MAX_KEPT: usize = 4096;
 
-/// Keeps measured text metrics across frames, keyed by the CSS font and the text (ADR 0068).
+/// Keeps measured metrics across frames, keyed by CSS font, exact size and text (ADR 0068).
 ///
 /// A host that borrows its [`Canvas2d`] for each frame keeps one cache and calls
 /// [`measurer`](Self::measurer) during the frame. When a web font finishes loading, the same font
@@ -82,17 +82,16 @@ impl MeasureCache {
     }
 
     /// Moves the generation on without forgetting entries, as when a [`CanvasMeasure`]'s theme
-    /// changes while kept entries stay valid under their own CSS font keys.
+    /// changes while kept entries stay valid under their own font keys.
     fn next_generation(&mut self) {
         self.generation = self.generation.wrapping_add(1);
     }
 
     /// Where `(font, text)` sits in `entries`, or where to insert it.
-    fn find(&self, font: &str, text: &str) -> Result<usize, usize> {
+    fn find(&self, font: &FontKey, text: &str) -> Result<usize, usize> {
         self.entries.binary_search_by(|entry| {
             entry
                 .font
-                .as_str()
                 .cmp(font)
                 .then_with(|| entry.text.as_str().cmp(text))
         })
@@ -115,7 +114,7 @@ pub struct CachedMeasure<'a, C> {
 
 impl<C: Canvas2d> Measure for CachedMeasure<'_, C> {
     /// The run's size from `measure_text`, or from the cache when already measured in the same
-    /// CSS font. A size that isn't a finite number above 0 measures as `Metrics::default()`.
+    /// CSS font and exact size. Nonpositive or nonfinite sizes measure as `Metrics::default()`.
     fn measure(&self, run: &Run<'_>) -> Metrics {
         // The borrows fail only if `measure_text` measured through this again, which a canvas
         // doesn't do.
@@ -138,7 +137,7 @@ impl<C: Canvas2d> Measure for CachedMeasure<'_, C> {
 /// Measures text on a [`Canvas2d`] in the fonts a [`Theme`] gives, as [`draw`](crate::draw)
 /// draws it.
 ///
-/// Each result is kept, keyed by the CSS font and the text, since layout measures the same
+/// Each result is kept by CSS font, exact size and text, since layout measures the same
 /// labels every frame and a text of `n` chars takes `n + 1` calls to `measure_text`. When a web
 /// font finishes loading, the same key measures differently, so the page's wrapper calls
 /// [`CanvasMeasure::clear`] and redraws. A label that changes as the pointer moves, such as the
@@ -211,7 +210,7 @@ impl<C: Canvas2d> Measure for CanvasMeasure<C> {
 /// One cached measurement in a [`MeasureCache`].
 #[derive(Clone, Debug)]
 struct Entry {
-    font: String,
+    font: FontKey,
     text: String,
     metrics: Metrics,
 }
@@ -226,8 +225,13 @@ fn measure_with_cache(
     if !(run.size > 0.0 && run.size.is_finite()) {
         return Metrics::default();
     }
-    let weight = theme.weight(run.weight);
-    let font = css_font(weight, run.size, theme.families(&run.font));
+    let style = CanvasFont {
+        theme,
+        font: &run.font,
+        weight: theme.weight(run.weight),
+        size: run.size,
+    };
+    let font = style.key();
     let slot = match cache.find(&font, run.content) {
         Ok(index) => {
             if let Some(entry) = cache.entries.get(index) {
@@ -237,7 +241,8 @@ fn measure_with_cache(
         }
         Err(index) => index,
     };
-    let metrics = measure_text(canvas, &font, run.content);
+    canvas.set_resolved_font(&font.css, style);
+    let metrics = measure_text(canvas, run.content);
     let index = if cache.entries.len() >= MAX_KEPT {
         cache.entries.clear();
         0
@@ -255,14 +260,12 @@ fn measure_with_cache(
     metrics
 }
 
-/// Measures `text` in `font` on `canvas`, with a caret boundary at every `char`, whose x is
-/// the width of the text before it.
+/// Measures `text` in the current font. Each caret sits at the width of the text before it.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a text's size is a few hundred pixels, which an f32 holds"
 )]
-fn measure_text(canvas: &mut impl Canvas2d, font: &str, text: &str) -> Metrics {
-    canvas.set_font(font);
+fn measure_text(canvas: &mut impl Canvas2d, text: &str) -> Metrics {
     let whole = canvas.measure_text(text);
     let mut boundaries = Vec::new();
     for (offset, _) in text.char_indices() {

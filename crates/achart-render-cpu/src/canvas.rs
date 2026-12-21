@@ -1,16 +1,15 @@
 //! The Canvas2D calls of `achart-frontend-canvas`, answered by drawing into a tiny-skia pixmap.
 //!
 //! Each call does what `CanvasRenderingContext2D` does, for the arguments the canvas frontend
-//! passes: lengths in the units of the current transform, colours as `#rrggbbaa` and fonts as
-//! `400 12px "Inter", sans-serif`. Like a browser, the canvas ignores a style it can't read and
-//! keeps the one before.
+//! passes: lengths in the units of the current transform, colours as `#rrggbbaa` and resolved fonts.
+//! The canvas keeps the previous style when it can't read a new one.
 
 use std::collections::BTreeMap;
 
-use achart_draw::Color;
 use achart_draw::text::Run;
 use achart_draw::theme::{FontToken, WeightToken};
-use achart_frontend_canvas::{Canvas2d, LineCap, TextSize};
+use achart_draw::{Color, Font, Weight};
+use achart_frontend_canvas::{Canvas2d, CanvasFont, LineCap, TextSize};
 use achart_text::{GlyphKey, GlyphMask, Inter};
 use tiny_skia::{
     ColorU8, FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Point, Stroke, StrokeDash,
@@ -42,8 +41,21 @@ struct State {
     /// The lengths drawn and skipped in turn, empty for a solid line. Always even.
     line_dash: Vec<f32>,
     line_dash_offset: f32,
+    font: Font,
+    weight: Weight,
     /// The font size, in the units of the transform.
     font_size: f32,
+}
+
+impl State {
+    fn run<'a>(&self, content: &'a str) -> Run<'a> {
+        Run {
+            content,
+            size: self.font_size,
+            font: self.font.clone(),
+            weight: self.weight,
+        }
+    }
 }
 
 impl Default for State {
@@ -58,6 +70,8 @@ impl Default for State {
             line_cap: LineCap::Butt,
             line_dash: Vec::new(),
             line_dash_offset: 0.0,
+            font: FontToken::Ui.into(),
+            weight: WeightToken::Text.into(),
             font_size: 10.0,
         }
     }
@@ -148,8 +162,16 @@ impl Canvas2d for SkiaCanvas<'_> {
 
     fn set_font(&mut self, font: &str) {
         if let Some(size) = font_size(font) {
+            self.state.font = FontToken::Ui.into();
+            self.state.weight = WeightToken::Text.into();
             self.state.font_size = size;
         }
+    }
+
+    fn set_resolved_font(&mut self, _css: &str, font: CanvasFont<'_>) {
+        self.state.font = font.resolved();
+        self.state.weight = Weight::Number(font.weight);
+        self.state.font_size = font.size;
     }
 
     fn begin_path(&mut self) {
@@ -262,13 +284,7 @@ impl Canvas2d for SkiaCanvas<'_> {
 
     /// Measures `text` in the font as it is drawn at the transform's scale.
     fn measure_text(&mut self, text: &str) -> TextSize {
-        // `achart-text` draws every run in Inter Regular, so the tokens don't change the metrics.
-        let run = Run {
-            content: text,
-            size: self.state.font_size,
-            font: FontToken::Ui.into(),
-            weight: WeightToken::Text.into(),
-        };
+        let run = self.state.run(text);
         let metrics = self.font.measure(&run, f64::from(self.scale()));
         TextSize {
             width: f64::from(metrics.advance),

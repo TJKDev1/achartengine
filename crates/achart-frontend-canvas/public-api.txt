@@ -77,6 +77,26 @@ impl<'a, C> core::marker::Unpin for achart_frontend_canvas::CachedMeasure<'a, C>
 impl<'a, C> core::marker::UnsafeUnpin for achart_frontend_canvas::CachedMeasure<'a, C> where core::cell::RefCell<&'a mut C>: core::marker::UnsafeUnpin
 impl<'a, C> !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::CachedMeasure<'a, C>
 impl<'a, C> !core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::CachedMeasure<'a, C>
+pub struct achart_frontend_canvas::CanvasFont<'a>
+pub achart_frontend_canvas::CanvasFont::size: f32
+pub achart_frontend_canvas::CanvasFont::weight: u16
+impl achart_frontend_canvas::CanvasFont<'_>
+pub fn achart_frontend_canvas::CanvasFont<'_>::families(&self) -> &[alloc::string::String]
+pub fn achart_frontend_canvas::CanvasFont<'_>::resolved(&self) -> achart_draw::Font
+impl<'a> core::clone::Clone for achart_frontend_canvas::CanvasFont<'a>
+pub fn achart_frontend_canvas::CanvasFont<'a>::clone(&self) -> Self
+impl<'a> core::fmt::Debug for achart_frontend_canvas::CanvasFont<'a>
+pub fn achart_frontend_canvas::CanvasFont<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl<'a> core::marker::Copy for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Forget for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Freeze for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Move for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Send for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Sync for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::Unpin for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::marker::UnsafeUnpin for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::panic::unwind_safe::RefUnwindSafe for achart_frontend_canvas::CanvasFont<'a>
+impl<'a> core::panic::unwind_safe::UnwindSafe for achart_frontend_canvas::CanvasFont<'a>
 pub struct achart_frontend_canvas::CanvasMeasure<C>
 impl<C: achart_frontend_canvas::Canvas2d> achart_frontend_canvas::CanvasMeasure<C>
 pub fn achart_frontend_canvas::CanvasMeasure<C>::canvas_mut(&mut self) -> &mut C
@@ -142,6 +162,7 @@ pub fn achart_frontend_canvas::Recorder::set_line_cap(&mut self, achart_frontend
 pub fn achart_frontend_canvas::Recorder::set_line_dash(&mut self, &[f64])
 pub fn achart_frontend_canvas::Recorder::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_line_width(&mut self, f64)
+pub fn achart_frontend_canvas::Recorder::set_resolved_font(&mut self, &str, achart_frontend_canvas::CanvasFont<'_>)
 pub fn achart_frontend_canvas::Recorder::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_transform(&mut self, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::stroke(&mut self)
@@ -227,6 +248,7 @@ pub fn achart_frontend_canvas::Canvas2d::set_line_cap(&mut self, achart_frontend
 pub fn achart_frontend_canvas::Canvas2d::set_line_dash(&mut self, &[f64])
 pub fn achart_frontend_canvas::Canvas2d::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Canvas2d::set_line_width(&mut self, f64)
+pub fn achart_frontend_canvas::Canvas2d::set_resolved_font(&mut self, &str, achart_frontend_canvas::CanvasFont<'_>)
 pub fn achart_frontend_canvas::Canvas2d::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Canvas2d::set_transform(&mut self, f64, f64, f64)
 pub fn achart_frontend_canvas::Canvas2d::stroke(&mut self)
@@ -250,6 +272,7 @@ pub fn achart_frontend_canvas::Recorder::set_line_cap(&mut self, achart_frontend
 pub fn achart_frontend_canvas::Recorder::set_line_dash(&mut self, &[f64])
 pub fn achart_frontend_canvas::Recorder::set_line_dash_offset(&mut self, f64)
 pub fn achart_frontend_canvas::Recorder::set_line_width(&mut self, f64)
+pub fn achart_frontend_canvas::Recorder::set_resolved_font(&mut self, &str, achart_frontend_canvas::CanvasFont<'_>)
 pub fn achart_frontend_canvas::Recorder::set_stroke_style(&mut self, &str)
 pub fn achart_frontend_canvas::Recorder::set_transform(&mut self, f64, f64, f64)
 pub fn achart_frontend_canvas::Recorder::stroke(&mut self)
