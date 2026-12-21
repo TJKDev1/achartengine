@@ -22,6 +22,11 @@ pub(super) struct Recordings {
 }
 
 impl Recordings {
+    #[cfg(test)]
+    pub(super) fn usage(&self) -> (usize, usize) {
+        (self.files, self.bytes)
+    }
+
     fn current(&self) -> Option<NodeId> {
         let (id, alive) = self.current.as_ref()?;
         alive.upgrade().map(|_| *id)

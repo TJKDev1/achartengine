@@ -11,6 +11,25 @@ use super::super::super::tests::add;
 use super::{args, ask, get, index, items, logger, number, opened, reopen, text, wake_and_step};
 
 #[test]
+fn recording_usage_counts_each_file_and_resets_on_reopen() {
+    let (mut host, channel) = opened("dev-record-usage");
+    let id = add(&mut host, "achart-test-plugin-random-walk");
+    let query = args(&format!(r#"{{"node":{}}}"#, id.index()));
+    let mut bytes = 0;
+    for files in 1..=2 {
+        ask(&mut host, "record.start", Some(query.clone())).unwrap();
+        let stop = ask(&mut host, "record.stop", Some(query.clone())).unwrap();
+        bytes += std::fs::read(text(get(&stop, "path"))).unwrap().len();
+        assert_eq!(
+            host.dev.as_ref().unwrap().recordings.usage(),
+            (files, bytes)
+        );
+    }
+    let _next = reopen(&mut host, channel, "dev-usage-next");
+    assert_eq!(host.dev.as_ref().unwrap().recordings.usage(), (0, 0));
+}
+
+#[test]
 fn the_host_chooses_the_file_and_records_the_live_node() {
     let (mut host, channel) = opened("dev-record");
     let id = add(&mut host, "achart-test-plugin-random-walk");
