@@ -78,7 +78,9 @@ pub use rows::{
 pub use scope::{
     ParsedQuery, Scope, parse_scope, scope_label, scope_placeholder, strip_scope_prefix,
 };
-pub use symbol_index::{MAX_INDEXED_SYMBOLS, SymbolIndex, SymbolIndexError};
+pub use symbol_index::{
+    MAX_INDEXED_SYMBOLS, MAX_SYMBOL_INDEX_BYTES, SymbolIndex, SymbolIndexError,
+};
 pub use view::{
     AskSession, CommandLevel, DrawContext, KeyEdit, KeyFeedback, Palette, PaletteEffect,
     PaletteFrame, PaletteLevel, PaletteResponse, PaletteStyle, Placement, PrimaryKey, palette_rect,
