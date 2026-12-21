@@ -1352,6 +1352,145 @@ fn an_edit_of_an_older_section_migrates_it_with_its_variants() {
         ),
         "{text}"
     );
+    assert!(preferences.migration_backups().is_empty());
+    assert!(!folder.join("preferences.achart.sma-v1.toml").exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn losing_a_variant_keeps_the_file_as_reread_only_on_the_first_save() {
+    let folder = empty_folder("prefs-lost-variant");
+    let path = folder.join("my.prefs.toml");
+    let backup = folder.join("my.prefs.achart.sma-v1.toml");
+    let sma = SMA_2.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let original = VARIANTS.replace("period = 50", "period = 501");
+    fs::write(&path, &original).unwrap();
+    preferences
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("length", Some(Setting::Int(30)))],
+        )
+        .unwrap();
+    assert!(!backup.exists());
+    assert!(preferences.migration_backups().is_empty());
+
+    let edited = original.replace("period = 7", "period = 8");
+    fs::write(&path, &edited).unwrap();
+    preferences
+        .set_plugin_fields(
+            "achart.sma",
+            None,
+            &sma,
+            &[("length", Some(Setting::Int(40)))],
+        )
+        .unwrap();
+    assert_eq!(
+        preferences.migration_backups(),
+        std::slice::from_ref(&backup)
+    );
+    assert_eq!(fs::read_to_string(&backup).unwrap(), edited);
+    assert!(!fs::read_to_string(&path).unwrap().contains("501"));
+    preferences
+        .set_plugin("achart.sma", &sma, sma.defaults())
+        .unwrap();
+    assert!(preferences.migration_backups().is_empty());
+    assert_eq!(fs::read_to_string(&backup).unwrap(), edited);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_matching_backup_cannot_hide_a_create_error_other_than_a_collision() {
+    let folder = empty_folder("prefs-backup-create-error");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("prefs.achart.sma-v1");
+    fs::write(&path, VARIANTS).unwrap();
+    let denied = io::ErrorKind::PermissionDenied;
+    let error = reuse_backup(&path, VARIANTS.as_bytes(), denied.into()).unwrap_err();
+    assert_eq!(error.kind(), denied);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_different_backup_blocks_the_save_but_an_identical_copy_allows_a_retry() {
+    let folder = empty_folder("prefs-backup-conflict");
+    let path = folder.join("prefs");
+    let backup = folder.join("prefs.achart.sma-v1");
+    fs::create_dir_all(&folder).unwrap();
+    let original = VARIANTS.replace("period = 30", "obsolete = 30");
+    fs::write(&path, &original).unwrap();
+    fs::write(&backup, "earlier copy").unwrap();
+    let sma = SMA_2.to_schema();
+    let mut preferences = Preferences::open(&path).unwrap();
+    assert!(matches!(
+        preferences.set_plugin("achart.sma", &sma, sma.defaults()),
+        Err(PreferencesError::Io { path, .. }) if path == backup
+    ));
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "earlier copy");
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 1);
+    assert!(preferences.migration_backups().is_empty());
+    fs::write(&backup, &original).unwrap();
+    preferences
+        .set_plugin("achart.sma", &sma, sma.defaults())
+        .unwrap();
+    assert_eq!(preferences.migration_backups(), &[backup]);
+    assert_eq!(preferences.your_defaults("achart.sma", &sma).version, 2);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn removing_rules_keeps_a_copy_for_each_migrated_plugin_that_lost_values() {
+    let folder = empty_folder("prefs-rule-backups");
+    let path = folder.join("preferences.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let mut original = VARIANTS.replace("period = 30", "obsolete = 30").replace(
+        "\"achart.sma\" = 1",
+        "\"achart.sma\" = 1\n\"other.sma\" = 1",
+    );
+    original.push_str("\n[plugin.\"other.sma\".timeframe.\"1h\"]\nperiod = 5\nold = 2\n");
+    fs::write(&path, &original).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let sma = SMA_2.to_schema();
+    preferences.remove_rules(|_| true, |_| Some(&sma)).unwrap();
+    let backups = [
+        folder.join("preferences.achart.sma-v1.toml"),
+        folder.join("preferences.other.sma-v1.toml"),
+    ];
+    assert_eq!(preferences.migration_backups(), backups);
+    for backup in backups {
+        assert_eq!(fs::read_to_string(backup).unwrap(), original);
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn undo_keeps_both_the_old_layout_and_the_dropped_plugin_values() {
+    let folder = empty_folder("prefs-undo-backups");
+    let path = folder.join("preferences.toml");
+    let backup = folder.join("preferences.achart.sma-v1.toml");
+    fs::create_dir_all(&folder).unwrap();
+    let original = "version = 1\n[plugin.\"achart.sma\"]\nperiod = 30\nold = 2\n";
+    fs::write(&path, original).unwrap();
+    let mut preferences = Preferences::open(&path).unwrap();
+    let sma = SMA_2.to_schema();
+    let undo = FieldChange {
+        plugin: "achart.sma".into(),
+        variant: None,
+        field: "length".into(),
+        before: Some(Setting::Int(30)),
+        after: None,
+    };
+    preferences.make_changes(&[undo], |_| Some(&sma)).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("preferences.v1.toml")).unwrap(),
+        original
+    );
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert_eq!(preferences.migration_backups(), &[backup]);
     fs::remove_dir_all(folder).unwrap();
 }
 
