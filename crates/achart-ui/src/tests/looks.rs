@@ -266,7 +266,6 @@ fn narrow_rows_and_grids_keep_tags_clear_of_buttons() {
 #[test]
 fn a_tag_in_a_column_wraps_inside_its_border() {
     let mut panel = fixed(|| Widget::column(vec![Widget::styled("AB", TextStyle::Tag)]));
-    panel.area.width = 14.0;
     let wrapped = lines(
         r#"
         |text "A" 4,11 12px TextMuted/Text
@@ -274,7 +273,11 @@ fn a_tag_in_a_column_wraps_inside_its_border() {
         |outline Border/ThinLineWidth 0,0 14x28
         "#,
     );
-    assert_eq!(render(&panel.view().commands), wrapped);
+    // Both widths fit one glyph per line. The border hugs the text, even with room left over.
+    for width in [14.0, 18.0] {
+        panel.area.width = width;
+        assert_eq!(render(&panel.view().commands), wrapped);
+    }
     panel.area.width = 13.0;
     assert!(render(&panel.view().commands).starts_with("clip 0,0 13x28 by 0,0\n"));
 }
