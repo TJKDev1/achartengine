@@ -384,6 +384,47 @@ fn load_series_plugin_keeps_original_schema_on_already_loaded() {
 }
 
 #[test]
+fn a_chart_add_binds_the_column_without_copying_defaults_for_a_schemaless_series() {
+    let (mut host, chart, port) = line_host("series-chart-add-schemaless");
+    host.graph_mut()
+        .add_series(placed_series(LINE, port, chart, Some(Owner::Chart(chart))))
+        .unwrap();
+    let plugin = host.load_plugin(&wasm("achart-plugin-sma"), &[]).unwrap();
+    let kind = host.load_series_plugin(&schemaless_series_wasm()).unwrap();
+    let add = crate::AddToChart {
+        plugin: &plugin,
+        inputs: &Settings::new(),
+        chart,
+        pane: crate::PaneChoice::Price,
+        series: &kind,
+        your_defaults: YourDefaults::none(),
+    };
+    let defaults = YourDefaults {
+        values: &Settings::new().with("color", "#112233"),
+        ..YourDefaults::none()
+    };
+    let started = host.start_chart_add(&add, defaults).unwrap();
+    host.graph_mut().begin_group();
+    let placement = Placement {
+        chart,
+        pane: PANE,
+        axis: AXIS,
+    };
+    let added = host.make_chart_add(started, &add, placement).unwrap();
+    host.graph_mut().end_group();
+
+    let [id] = added.series.as_slice() else {
+        panic!("expected one SMA output");
+    };
+    assert_eq!(
+        series_settings(&host, *id),
+        Settings::new().with("column", "sma")
+    );
+    let key = target(&kind, TargetScope::Defaults, Variant::All).key();
+    assert!(host.graph().layer(&key).is_none());
+}
+
+#[test]
 fn a_series_plugin_without_a_schema_loads_and_stack_calls_return_no_schema() {
     let mut host = new_host(&empty_folder("series-schemaless"));
     let id = host.load_series_plugin(&schemaless_series_wasm()).unwrap();
