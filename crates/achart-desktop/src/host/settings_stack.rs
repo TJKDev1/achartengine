@@ -1000,6 +1000,15 @@ impl Host {
                 .get(&chart)
                 .or_else(|| self.graph.chart(chart))
         };
+        Self::stack_targets(kind, owner, own, chart_of)
+    }
+
+    fn stack_targets<'a>(
+        kind: &str,
+        owner: Option<Owner>,
+        own: Option<Subject>,
+        chart_of: impl Fn(ChartId) -> Option<&'a ChartState>,
+    ) -> Vec<LayerTarget> {
         let chain =
             LayerScope::owner_chain(owner, |chart| chart_of(chart).map(|state| state.window));
         let chart = match owner {
@@ -1599,6 +1608,7 @@ mod copies;
 mod defaults;
 mod entry;
 mod legacy;
+mod opening;
 mod reset;
 mod without_node;
 

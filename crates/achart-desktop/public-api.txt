@@ -3105,6 +3105,27 @@ impl core::marker::Unpin for achart_desktop::Keymap
 impl core::marker::UnsafeUnpin for achart_desktop::Keymap
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Keymap
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Keymap
+pub struct achart_desktop::LayerMigration
+pub achart_desktop::LayerMigration::dropped: alloc::vec::Vec<achart_host::settings_stack::migrate::Dropped>
+pub achart_desktop::LayerMigration::from: u32
+pub achart_desktop::LayerMigration::target: achart_desktop::LayerTarget
+pub achart_desktop::LayerMigration::to: u32
+impl core::clone::Clone for achart_desktop::LayerMigration
+pub fn achart_desktop::LayerMigration::clone(&self) -> Self
+impl core::cmp::PartialEq for achart_desktop::LayerMigration
+pub fn achart_desktop::LayerMigration::eq(&self, &Self) -> bool
+impl core::fmt::Debug for achart_desktop::LayerMigration
+pub fn achart_desktop::LayerMigration::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for achart_desktop::LayerMigration
+impl core::marker::Forget for achart_desktop::LayerMigration
+impl core::marker::Freeze for achart_desktop::LayerMigration
+impl core::marker::Move for achart_desktop::LayerMigration
+impl core::marker::Send for achart_desktop::LayerMigration
+impl core::marker::Sync for achart_desktop::LayerMigration
+impl core::marker::Unpin for achart_desktop::LayerMigration
+impl core::marker::UnsafeUnpin for achart_desktop::LayerMigration
+impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::LayerMigration
+impl core::panic::unwind_safe::UnwindSafe for achart_desktop::LayerMigration
 pub struct achart_desktop::LayerTarget
 pub achart_desktop::LayerTarget::plugin: alloc::string::String
 pub achart_desktop::LayerTarget::scope: achart_desktop::TargetScope
@@ -3347,6 +3368,8 @@ impl<'a> core::panic::unwind_safe::UnwindSafe for achart_desktop::OpenEntry<'a>
 pub struct achart_desktop::Opened
 pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph::saved::DroppedDrawing>
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
+pub achart_desktop::Opened::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
+pub achart_desktop::Opened::rewritten_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::seeded_layers: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>
@@ -3354,6 +3377,8 @@ pub achart_desktop::Opened::unplaced: alloc::vec::Vec<achart_core::graph::saved:
 pub achart_desktop::Opened::unshown: alloc::vec::Vec<achart_core::chart::ChartId>
 pub achart_desktop::Opened::warnings: alloc::vec::Vec<achart_workspace::ReadWarning>
 pub achart_desktop::Opened::windows: alloc::vec::Vec<achart_workspace::SavedWindow>
+impl achart_desktop::Opened
+pub fn achart_desktop::Opened::settings_changed(&self) -> bool
 impl core::fmt::Debug for achart_desktop::Opened
 pub fn achart_desktop::Opened::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_desktop::Opened

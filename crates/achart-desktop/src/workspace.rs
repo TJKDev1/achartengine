@@ -26,6 +26,20 @@ use crate::{Host, LayerTarget};
 pub const WORKSPACE_FILE: &str = "workspace.json";
 /// The folder in a workspace's folder that holds each plugin's store.
 pub const PLUGINS_FOLDER: &str = "plugins";
+
+/// One layer upgraded on open, including an implicit node layer read from its description.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerMigration {
+    /// Which plugin and rule changed.
+    pub target: LayerTarget,
+    /// The settings version in the file.
+    pub from: u32,
+    /// The installed settings version.
+    pub to: u32,
+    /// Each value the migration lost, in migration order.
+    pub dropped: Vec<achart_host::Dropped>,
+}
+
 /// What [`Host::open_workspace`] found besides the graph, which the host now runs.
 #[derive(Debug)]
 pub struct Opened {
@@ -37,6 +51,10 @@ pub struct Opened {
     /// in node order (ADR 0062). When nonempty, report these nodes and mark the workspace
     /// unsaved: opening it wrote nothing to disk.
     pub seeded_layers: Vec<NodeId>,
+    /// Layers upgraded before the graph loaded, including inactive rules.
+    pub migrated_layers: Vec<LayerMigration>,
+    /// Nodes whose cached settings or settings version changed, in node order.
+    pub rewritten_nodes: Vec<NodeId>,
     /// The nodes the host couldn't build, such as those of a plugin that isn't loaded. Their
     /// ids stay empty, and each save keeps them.
     pub unbuilt: Vec<Unbuilt>,
@@ -63,6 +81,20 @@ pub struct Opened {
     /// Parts of `workspace.json` that didn't fit and were read as defaults, such as a chart's
     /// viewport whose range was empty ([`ReadWorkspace::warnings`], #369).
     pub warnings: Vec<ReadWarning>,
+}
+
+impl Opened {
+    /// Whether the app should mark the workspace unsaved for settings changes on open.
+    #[must_use]
+    pub fn settings_changed(&self) -> bool {
+        !self.seeded_layers.is_empty()
+            || !self.migrated_layers.is_empty()
+            || !self.rewritten_nodes.is_empty()
+            || matches!(
+                self.history_dropped,
+                Some(HistoryDropped::SettingsVersion { .. })
+            )
+    }
 }
 
 /// What a saved workspace holds, for a row in a list of workspaces, as
@@ -169,6 +201,8 @@ pub(crate) struct WorkspaceFile {
     folder: PathBuf,
     bytes: Vec<u8>,
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    // Losses on open still need a backup if the user later removes the layer or plugin.
+    lost: BTreeMap<Vec<u8>, (String, u32)>,
     backups: Vec<PathBuf>,
 }
 
@@ -178,9 +212,22 @@ impl WorkspaceFile {
     }
 }
 
+fn losses_on_open(changes: &[LayerMigration]) -> BTreeMap<Vec<u8>, (String, u32)> {
+    changes
+        .iter()
+        .filter(|change| !change.dropped.is_empty())
+        .map(|change| {
+            (
+                change.target.key(),
+                (change.target.plugin.clone(), change.from),
+            )
+        })
+        .collect()
+}
+
 /// A previous save may already have protected other rules of this plugin. Reuse its
 /// original only if it also holds every layer this save would lose, byte for byte.
-fn covers_layers(path: &Path, layers: &[(&[u8], &SettingsLayer)]) -> bool {
+fn covers_layers(path: &Path, layers: &[(&[u8], Option<&SettingsLayer>)]) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return false;
     };
@@ -195,7 +242,7 @@ fn covers_layers(path: &Path, layers: &[(&[u8], &SettingsLayer)]) -> bool {
     };
     layers
         .iter()
-        .all(|&(key, old)| read.workspace.graph.layers.get(key) == Some(old))
+        .all(|&(key, old)| old.is_some() && read.workspace.graph.layers.get(key) == old)
 }
 
 impl Host {
@@ -213,7 +260,16 @@ impl Host {
     ) -> Result<Vec<PathBuf>, WorkspaceError> {
         let source = &self.workspace_file;
         let mut losses = BTreeMap::<_, Vec<_>>::new();
+        for (key, group) in &source.lost {
+            let layers = losses.entry(group.clone()).or_default();
+            // An implicit or legacy layer exists only in the description. In that case
+            // keep_original must find an exact copy of the source to reuse a backup.
+            layers.push((key.as_slice(), source.layers.get(key)));
+        }
         for (key, old) in &source.layers {
+            if source.lost.contains_key(key) {
+                continue;
+            }
             let Some(new) = graph.layers.get(key) else {
                 continue;
             };
@@ -230,7 +286,7 @@ impl Host {
                 losses
                     .entry((target.plugin, old.version))
                     .or_default()
-                    .push((key.as_slice(), old));
+                    .push((key.as_slice(), Some(old)));
             }
         }
         let mut backups = Vec::new();
@@ -260,6 +316,10 @@ impl Host {
     /// shell states replace [`Host::shell_states`]. An active shell, running or failed, starts
     /// again with its state from the workspace, or `None` if the workspace has none for it, so
     /// the next save doesn't write the previous workspace's state over it (#309).
+    ///
+    /// Before loading, the host upgrades settings layers and resolves node descriptions.
+    /// Use [`Opened::settings_changed`] to mark the workspace unsaved and
+    /// [`Opened::migrated_layers`] to report dropped values. Opening writes nothing.
     ///
     /// The journal starts again with the load, so take the old graph's with
     /// [`take_journal`](Self::take_journal) first if the app keeps it. Edits the app makes to
@@ -296,31 +356,28 @@ impl Host {
                 warnings,
             },
         ) = Workspace::from_json_with_version(&text).map_err(read_error)?;
+        let source_layers = workspace.graph.layers.clone();
         let seeded_layers = if version < 6 {
             self.seed_node_layers(&mut workspace.graph)
         } else {
             Vec::new()
         };
+        let layer_history = self.check_layer_history(&mut workspace.graph);
+        let (migrated_layers, rewritten_nodes) =
+            self.migrate_workspace(&mut workspace.graph, version);
         let MissingPanes {
             placements: mut unplaced,
             drawings: mut dropped_drawings,
         } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
         let source = workspace_folder(folder)?;
-        let stores = self.storage.borrow().folder().to_path_buf();
-        self.storage
-            .borrow_mut()
-            .switch_to(folder.join(PLUGINS_FOLDER));
         let LoadReport {
             unbuilt,
             unconnected,
             history_dropped,
             unplaced: chart_gone,
             dropped_drawings: drawings_gone,
-        } = self.run_loaded(&workspace.graph).map_err(|error| {
-            self.storage.borrow_mut().switch_to(stores);
-            WorkspaceError::Load(error)
-        })?;
+        } = self.load_with_stores(folder, &workspace.graph)?;
         unplaced.extend(chart_gone);
         dropped_drawings.extend(drawings_gone);
         self.left_out = LeftOut {
@@ -330,7 +387,8 @@ impl Host {
         self.workspace_file = WorkspaceFile {
             folder: source,
             bytes: text.into_bytes(),
-            layers: workspace.graph.layers,
+            layers: source_layers,
+            lost: losses_on_open(&migrated_layers),
             backups: Vec::new(),
         };
         self.set_shell_states(workspace.shells);
@@ -338,13 +396,30 @@ impl Host {
         Ok(Opened {
             windows: workspace.windows,
             seeded_layers,
+            migrated_layers,
+            rewritten_nodes,
             unbuilt,
             unconnected,
-            history_dropped,
+            history_dropped: history_dropped.or(layer_history),
             unplaced,
             dropped_drawings,
             unshown,
             warnings,
+        })
+    }
+
+    fn load_with_stores(
+        &mut self,
+        folder: &Path,
+        graph: &SavedGraph,
+    ) -> Result<LoadReport, WorkspaceError> {
+        let stores = self.storage.borrow().folder().to_path_buf();
+        self.storage
+            .borrow_mut()
+            .switch_to(folder.join(PLUGINS_FOLDER));
+        self.run_loaded(graph).map_err(|error| {
+            self.storage.borrow_mut().switch_to(stores);
+            WorkspaceError::Load(error)
         })
     }
 
@@ -408,8 +483,8 @@ impl Host {
     /// place.
     ///
     /// When a layer moves to the installed schema's version and migration drops values,
-    /// saving over the source keeps the original beside it. This requires the plugin's
-    /// schema at save time. See [`Self::workspace_migration_backups`].
+    /// saving over the source keeps the original beside it. Migrations after open need the
+    /// plugin's schema at save time. See [`Self::workspace_migration_backups`].
     ///
     /// Every file is written beside the one it replaces and flushed to disk before any is renamed
     /// over its old file, `workspace.json` last. Only then are the stores in `plugins` of plugins
@@ -470,6 +545,7 @@ impl Host {
             folder: destination,
             bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
             layers: workspace.graph.layers,
+            lost: BTreeMap::new(),
             backups,
         };
         self.storage.borrow_mut().switch_to(plugins.clone());

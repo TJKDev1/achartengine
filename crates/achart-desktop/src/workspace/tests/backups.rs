@@ -39,8 +39,9 @@ fn open_old(folder: &Path) -> Host {
     let path = folder.join(WORKSPACE_FILE);
     let text = fs::read_to_string(&path).unwrap();
     fs::write(path, format!("  {text}\n")).unwrap();
-    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    // Exercise edits after a plugin becomes available, outside migration on open.
     host.open_workspace(folder).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
     host
 }
 
@@ -102,7 +103,9 @@ fn a_second_rule_reuses_the_original_after_reopening_only_if_it_matches() {
     let first_save = fs::read(&path).unwrap();
     let backup = folder.join(BACKUP);
     assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    host = reopening_host(&folder.join("other-stores"), &[PLUGINS[1]]);
     host.open_workspace(&folder).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
     edit(&mut host, "ETH");
 
     // A valid workspace with different values for ETH cannot protect this edit.
