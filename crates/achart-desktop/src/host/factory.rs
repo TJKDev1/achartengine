@@ -5,13 +5,13 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
+use super::TextMeasurer;
 use achart_core::Change;
 use achart_core::{
     Context, DroppedDrawing, Graph, HistoryDropped, Input, JournalStep, LoadError, Node,
     NodeDescription, NodeError, NodeFactory, NodeId, ReplayError, RestartError, SavedGraph, Schema,
     Unbuilt, Unconnected, UndoError, Unplaced, Walked,
 };
-use achart_frontend_wgpu::TextMeasurer;
 use achart_host::manifest::Role;
 use achart_host::{
     Bus, Clipboard, Grants, HostServices, InvokedBy, Limits, Logs, Measure, NetBackend, NodeLink,

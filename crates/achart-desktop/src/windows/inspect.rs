@@ -244,6 +244,7 @@ impl Windows {
             .get(&id)
             .or(window.themed.window.as_ref())
             .unwrap_or(theme);
+        let _fonts = host.enter_theme(theme);
         let (graph, series, measure) = host.measured_draw_parts();
         let found = view.inspect(
             (graph, series),
@@ -317,6 +318,7 @@ fn topmost_layer(
     host: &Host,
 ) -> Option<(Drawer, Command, Vec<InspectedToken>)> {
     layers.iter().rev().find_map(|layer| {
+        let _fonts = host.enter_theme(layer.theme);
         let probe = Probe {
             theme: layer.theme,
             measure: host.measurer(),
@@ -345,6 +347,7 @@ fn window_layers<'a>(
     theme: &'a Theme,
 ) -> Vec<Layer<'a>> {
     let window_theme = window.themed.window.as_ref().unwrap_or(theme);
+    let _fonts = host.enter_theme(window_theme);
     let mut panels = panel_layers(window, host, size, window_theme);
     let mut layers = match window.arranged().filter(|_| !plain) {
         None => {

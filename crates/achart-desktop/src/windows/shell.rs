@@ -619,6 +619,7 @@ impl Windows {
         host: &mut Host,
         run: impl FnOnce(&mut WasmShell) -> R,
     ) -> Option<(R, bool)> {
+        let _fonts = host.enter_shell_theme();
         let (mut shell, bridge) = host.take_shell()?;
         let (result, acted) = match bridge {
             Some(bridge) => {
@@ -717,6 +718,7 @@ impl Windows {
         size: LogicalSize<u32>,
         theme: &Theme,
     ) -> Result<Vec<Command>, DesktopError> {
+        let _fonts = host.enter_theme(theme);
         host.record_shell_theme(theme);
         self.sync_shell_state(host, Some(key));
         host.before_frame(&self.shown_charts(key));

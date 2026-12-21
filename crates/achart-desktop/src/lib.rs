@@ -33,6 +33,12 @@
 //! the user switches while the app runs, and a [`ThemeStack`] builds the theme from them and
 //! the theme files (ADR 0056, ADR 0060).
 //!
+//! Call [`Host::set_fonts`] before starting the loop to add app fonts to bundled Inter.
+//! With the default `system-fonts` feature, the loop also looks up unregistered names in
+//! the active themes at their token weights. Return [`MultiWindowApp::chart_windows`] for
+//! chart overrides and [`MultiWindowApp::window_theme`] for window overrides. Disabling
+//! default features limits selection to fonts the app supplies and Inter.
+//!
 //! A [`PluginFolder`] installs plugins from `.wasm` files and keeps what the user approved for
 //! each. The trust screens, a [`PermissionPrompt`] and a [`PluginManager`], show the user what
 //! a plugin may do and take their answer, drawn with `achart-ui` and the theme's tokens, with

@@ -349,6 +349,7 @@ impl Windows {
         (key, size): (WindowKey, LogicalSize<u32>),
         input: &Input,
     ) -> PlainInputOutcome {
+        let _fonts = host.enter_shell_theme();
         let Some(mode) = self.plain_bar_mode(host) else {
             return match self.intercept_title_bar_shells(host, (key, size), input) {
                 Some(routed) => PlainInputOutcome::Handled(routed),

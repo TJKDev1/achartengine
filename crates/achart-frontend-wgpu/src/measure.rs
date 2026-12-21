@@ -74,6 +74,13 @@ impl TextMeasurer {
         })
     }
 
+    /// Shares the current registry with a renderer without changing the generation.
+    #[must_use]
+    pub fn fonts(&self) -> Arc<FontRegistry> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(&state.fonts.registry)
+    }
+
     /// Replacing the registry advances the generation and clears missing families.
     /// Clones of the current `Arc` keep both; a new allocation counts as a change
     /// even if it contains the same faces.

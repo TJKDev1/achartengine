@@ -14,6 +14,10 @@ authors.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["system-fonts"]
+system-fonts = ["achart-text/system-fonts"]
+
 # What it may depend on, and why, is ADR 0053.
 [dependencies]
 # A storage backend answers with the ABI's `HostError`.
@@ -29,6 +33,7 @@ achart-host-wasmtime = { path = "../achart-host-wasmtime", version = "0.0.0" }
 achart-palette = { path = "../achart-palette", version = "0.0.0" }
 # The native series an app adds to the host as series kinds, beside series plugins (ADR 0065).
 achart-series = { path = "../achart-series", version = "0.0.0" }
+achart-text = { path = "../achart-text", version = "0.0.0" }
 # The trust screens and the settings forms are drawn with its widgets (ADR 0063).
 achart-ui = { features = [
   "decorations",

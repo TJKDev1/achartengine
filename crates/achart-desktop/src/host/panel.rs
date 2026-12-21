@@ -5,11 +5,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+use super::Fonts;
 use achart_abi::panel::{Event, Handled, ThemeValues, View, Viewed};
 use achart_core::{NodeDescription, NodeId, Owner, WindowId};
 use achart_draw::text::{Boundary, Measure, Metrics, Run};
-use achart_draw::theme::{FontToken, Theme, WeightToken};
-use achart_draw::{Font, Weight};
+use achart_draw::theme::Theme;
 use achart_host::{HostServices, Meter, PanelCallError, PluginPanel};
 use achart_host_wasmtime::WasmtimePlugin;
 
@@ -89,8 +89,7 @@ impl HostedPanel {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PanelTheme {
     values: ThemeValues,
-    fonts: Vec<Vec<String>>,
-    weights: Vec<u16>,
+    pub(super) fonts: Fonts,
     generation: u64,
 }
 
@@ -102,14 +101,7 @@ impl PanelTheme {
     pub(crate) fn of(theme: &Theme, generation: u64) -> Self {
         Self {
             values: ThemeValues::of(theme),
-            fonts: FontToken::ALL
-                .into_iter()
-                .map(|token| theme.families(&Font::Token(token)).to_vec())
-                .collect(),
-            weights: WeightToken::ALL
-                .into_iter()
-                .map(|token| theme.weight(Weight::Token(token)))
-                .collect(),
+            fonts: Fonts::of(theme),
             generation,
         }
     }
@@ -184,9 +176,7 @@ pub(crate) enum PanelFrame<'a> {
 }
 
 /// The renderer's text measurer when loaded, or [`Estimate`] otherwise.
-pub(super) fn measurer_or_estimate(
-    measurer: Option<&achart_frontend_wgpu::TextMeasurer>,
-) -> &dyn Measure {
+pub(super) fn measurer_or_estimate(measurer: Option<&super::TextMeasurer>) -> &dyn Measure {
     match measurer {
         Some(measurer) => measurer,
         None => &Estimate,
@@ -211,7 +201,7 @@ impl Host {
     /// scale factor or the app theme's fonts or weights change.
     pub fn fonts_changed(&self) {
         if let Some(measurer) = &self.measurer {
-            measurer.next_generation();
+            measurer.shaper.next_generation();
         }
     }
 
@@ -223,7 +213,7 @@ impl Host {
     /// [`fonts_changed`](Self::fonts_changed) when a window's own scale factor changes.
     pub fn set_scale_factor(&self, scale_factor: f64) {
         if let Some(measurer) = &self.measurer {
-            measurer.set_scale_factor(scale_factor);
+            measurer.shaper.set_scale_factor(scale_factor);
         }
     }
 
@@ -236,7 +226,7 @@ impl Host {
     /// a window reports `ScaleFactorChanged`.
     pub fn use_scale_factor(&self, scale_factor: f64) {
         if let Some(measurer) = &self.measurer {
-            measurer.use_scale_factor(scale_factor);
+            measurer.shaper.use_scale_factor(scale_factor);
         }
     }
 
@@ -297,7 +287,7 @@ impl Host {
 
     /// The generation of the host's measurer, which a panel's Theme carries.
     pub(crate) fn measure_generation(&self) -> u64 {
-        self.measurer.as_ref().map_or(0, |m| m.generation())
+        self.measurer.as_ref().map_or(0, |m| m.shaper.generation())
     }
 
     /// What the panel `node` draws at `view`, with `theme`: its last list, after a Theme and a
@@ -317,6 +307,7 @@ impl Host {
             .panel
             .as_mut()?;
         if hosted.panel.failed().is_none() {
+            let _fonts = self.measurer.as_ref().map(|m| m.enter(&theme.fonts));
             refresh(hosted, theme, view, watch);
         }
         Some(if hosted.panel.failed().is_some() {
@@ -395,6 +386,11 @@ impl Host {
         if hosted.panel.failed().is_some() {
             return Some(Handled::default());
         }
+        let _fonts = self
+            .measurer
+            .as_ref()
+            .zip(hosted.themed.as_ref())
+            .map(|(m, t)| m.enter(&t.fonts));
         let handled = match hosted.panel.input(event) {
             Ok(handled) => handled,
             Err(error) => Handled {

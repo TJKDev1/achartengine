@@ -14,7 +14,7 @@ decided in `scripts/check-layering.sh` when the crate was made.
 
 The crate sits at the top of the engine's layers (DESIGN §4). Everything below it was layered
 so that no engine crate pulls in a window, a GPU or a WASM runtime, and `achart-frontend-wgpu`
-depends on `achart-draw` alone so that it can't reach into the engine. The host has to join
+depends on `achart-draw` and `achart-text` so that it can't reach into the engine. The host has to join
 those halves: it steps the graph, runs plugins on wasmtime, and hands the frontend draw lists
 built from the graph's outputs. Workspaces (#56), plugin installs and grants (#59), layouts
 (#60), settings (#61) and several windows (#131) will be built on it.
@@ -29,7 +29,7 @@ built from the graph's outputs. Workspaces (#56), plugin installs and grants (#5
    market crates in `plugins/`, which ADR 0030 keeps out of engine crates, or the test plugins.
 3. **The engine's runtime crates and the frontend, but no market crates or plugins.** The host
    may use `achart-core`, `achart-abi`, `achart-draw`, `achart-view`, `achart-series`,
-   `achart-host`, `achart-host-wasmtime` and `achart-frontend-wgpu`. Its dependency tree may hold
+   `achart-host`, `achart-host-wasmtime`, `achart-text` and `achart-frontend-wgpu`. Its dependency tree may hold
    wgpu, winit and wasmtime, which check-layering keeps out of engine crates, but not wasmi,
    Extism, PyO3 or tokio.
 
@@ -43,6 +43,10 @@ Option 3. Each dependency has a reason:
   backends.
 - `achart-frontend-wgpu` and `achart-draw` to draw, and `achart-view` and `achart-series` for
   the plain chart whose input the host handles: the viewport, crosshair and line series.
+- `achart-text` to prepare a registry from the app's fonts and the names in its themes
+  ([ADR 0061](0061-theme-roles-surfaces-fonts-dashes.md), #87). The host knows when those
+  themes change and can read installed faces before layout. Sharing the registry keeps every
+  window and the host's text measurements on the same faces.
 - winit for the window, at the frontend's version, because the frontend's input translator
   reads winit's events and a window from another version would give it events of the wrong
   type. The host turns on the window handles that `WindowRenderer::new` needs, and Wayland's

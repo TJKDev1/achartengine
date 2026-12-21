@@ -7,9 +7,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use achart_abi::panel::{Cursor, TextArea};
 use achart_core::Timestamp;
+use achart_draw::Command;
 use achart_draw::input::{Input, Modifiers, PointerAction, PointerEvent, TextEvent};
-use achart_draw::theme::{FontToken, Mode, Theme, WeightToken};
-use achart_draw::{Command, Font, Weight};
+use achart_draw::theme::{Mode, Theme};
 use achart_frontend_wgpu::{Gpu, InputTranslator, RendererError, WindowRenderer};
 use achart_workspace::WindowFrame;
 use winit::application::ApplicationHandler;
@@ -238,9 +238,9 @@ pub trait MultiWindowApp {
         WindowFrame::NONE
     }
 
-    /// The app's [`Windows`](crate::Windows), if it is built on them, so the developer
-    /// channel's `app.info` lists each window's charts and panels (ADR 0074). The default is
-    /// `None`, and `app.info` then lists the windows by key and title alone.
+    /// Return the app's [`Windows`](crate::Windows) to preload installed fonts for chart
+    /// overrides before layout. The developer channel's `app.info` also lists each window's
+    /// charts and panels (ADR 0074). With the default `None` it lists only keys and titles.
     fn chart_windows(&self) -> Option<&crate::Windows> {
         None
     }
@@ -698,7 +698,6 @@ pub fn run_windows(
         failure: None,
         system_mode: None,
         drops: PendingDrops::default(),
-        fonts: None,
         titled_dev: false,
     };
     // Live use: a panel's or shell's View stops after 16 ms (ADR 0063, ADR 0064).
@@ -1087,34 +1086,6 @@ fn apply_scale_change(
     scale
 }
 
-/// A theme's font families and weights, which change how text measures.
-#[derive(Clone, Debug, PartialEq)]
-struct Fonts {
-    families: Vec<Vec<String>>,
-    weights: Vec<u16>,
-}
-
-impl Fonts {
-    fn of(theme: &Theme) -> Self {
-        Self {
-            families: FontToken::ALL
-                .into_iter()
-                .map(|token| theme.families(&Font::Token(token)).to_vec())
-                .collect(),
-            weights: WeightToken::ALL
-                .into_iter()
-                .map(|token| theme.weight(Weight::Token(token)))
-                .collect(),
-        }
-    }
-}
-
-/// Whether the fonts of the app's theme and each window's went from `last` to `now`: not at
-/// the first frame, which has no `last`.
-fn fonts_changed(last: Option<&[Fonts]>, now: &[Fonts]) -> bool {
-    last.is_some_and(|last| last != now)
-}
-
 /// The text a pressed key typed, as the input method would commit it, or `None` for a key that
 /// came up, a shortcut chord (Meta, or Control without `AltGr`) or one that typed nothing but
 /// control characters, such as Enter, Tab or Backspace.
@@ -1307,9 +1278,6 @@ struct Runner<A> {
     system_mode: Option<Mode>,
     /// The file drops the app gets before the loop waits again.
     drops: PendingDrops,
-    /// The fonts and weights of the app's theme and each window's at the last frame, to tell
-    /// when they change.
-    fonts: Option<Vec<Fonts>>,
     /// Whether the windows' titles carry the `Dev` mark, as the last sync left them.
     titled_dev: bool,
 }
@@ -1375,6 +1343,7 @@ impl<A: MultiWindowApp> Runner<A> {
                 shown.title = title;
             }
         }
+        self.follow_fonts();
         if self.shown.is_empty() {
             event_loop.exit();
             return ending_failure(&mut self.failed).map_or(Ok(()), Err);
@@ -1393,7 +1362,8 @@ impl<A: MultiWindowApp> Runner<A> {
         let scale_factor = sanitize_scale(window.scale_factor());
         #[cfg(windows)]
         self.fit_icon(&window, scale_factor);
-        let renderer = Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor)?;
+        let renderer =
+            Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor, &self.host)?;
         self.host.use_scale_factor(scale_factor);
         self.system_theme(window.theme());
         Ok(Shown {
@@ -1445,6 +1415,7 @@ impl<A: MultiWindowApp> Runner<A> {
         gpu: &mut Option<Gpu>,
         window: &Arc<Window>,
         scale_factor: f64,
+        host: &Host,
     ) -> Result<WindowRenderer, RendererError> {
         let size = window.inner_size();
         let mut renderer = match gpu {
@@ -1459,6 +1430,9 @@ impl<A: MultiWindowApp> Runner<A> {
             )?,
         };
         renderer.set_scale_factor(scale_factor);
+        if let Some(fonts) = host.fonts() {
+            renderer.set_fonts(Arc::clone(fonts));
+        }
         if gpu.is_none() {
             *gpu = Some(renderer.gpu());
         }
@@ -1500,7 +1474,8 @@ impl<A: MultiWindowApp> Runner<A> {
             // surface while the old one lives fails, which wgpu turns into a panic. The old
             // renderer's surface goes first.
             drop(renderer);
-            match Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor) {
+            match Self::open_renderer(event_loop, &mut self.gpu, &window, scale_factor, &self.host)
+            {
                 Ok(renderer) => {
                     window.request_redraw();
                     self.shown.insert(
@@ -1589,6 +1564,7 @@ impl<A: MultiWindowApp> Runner<A> {
         let scale_factor = shown.scale_factor;
         let size = logical_size(shown.window.inner_size(), scale_factor);
         self.host.use_scale_factor(scale_factor);
+        let _fonts = self.host.enter_theme(self.window_theme(key));
         if self.app.input(&mut self.host, key, input, size)? {
             self.redraw_all();
         }
@@ -1635,6 +1611,7 @@ impl<A: MultiWindowApp> Runner<A> {
         if let Some(shown) = self.shown.get(&key) {
             self.host.use_scale_factor(shown.scale_factor);
         }
+        let _fonts = self.host.enter_theme(self.window_theme(key));
         if self.app.text(&mut self.host, key, event)? {
             self.redraw_all();
         }
@@ -1675,15 +1652,28 @@ impl<A: MultiWindowApp> Runner<A> {
     /// changed since the last frame, so native screens measure their text again.
     fn follow_fonts(&mut self) {
         let app = self.app.theme().unwrap_or(&self.options.theme);
-        let windows = self.shown.keys().map(|&key| {
-            let theme = self.app.window_theme(key).unwrap_or(app);
-            Fonts::of(theme)
-        });
-        let fonts: Vec<Fonts> = core::iter::once(Fonts::of(app)).chain(windows).collect();
-        if fonts_changed(self.fonts.as_deref(), &fonts) {
-            self.host.fonts_changed();
+        let windows = self
+            .shown
+            .keys()
+            .map(|&key| self.app.window_theme(key).unwrap_or(app));
+        let charts = self
+            .app
+            .chart_windows()
+            .into_iter()
+            .flat_map(crate::Windows::chart_themes);
+        let themes = core::iter::once(app).chain(windows).chain(charts);
+        if let Some(fonts) = self.host.follow_fonts(themes) {
+            for shown in self.shown.values_mut() {
+                shown.renderer.set_fonts(Arc::clone(fonts));
+            }
         }
-        self.fonts = Some(fonts);
+    }
+
+    fn window_theme(&self, key: WindowKey) -> &Theme {
+        self.app
+            .window_theme(key)
+            .or_else(|| self.app.theme())
+            .unwrap_or(&self.options.theme)
     }
 
     /// Hands the app the file drops winit reported, and delivers what it published.
@@ -1724,6 +1714,7 @@ impl<A: MultiWindowApp> Runner<A> {
         let scale_factor = shown.scale_factor;
         let size = logical_size(shown.window.inner_size(), scale_factor);
         self.host.use_scale_factor(scale_factor);
+        let _fonts = self.host.enter_theme(self.window_theme(key));
         let shell_before = self.host.running_shell();
         let commands = self.app.draw(&mut self.host, key, size)?;
         if self.host.running_shell() != shell_before {
@@ -1733,7 +1724,11 @@ impl<A: MultiWindowApp> Runner<A> {
         let Some(shown) = self.shown.get_mut(&key) else {
             return Ok(());
         };
-        let theme = self.app.window_theme(key).unwrap_or(&self.options.theme);
+        let theme = self
+            .app
+            .window_theme(key)
+            .or_else(|| self.app.theme())
+            .unwrap_or(&self.options.theme);
         let Err(error) = shown.renderer.draw(theme, &commands) else {
             self.since_rebuild = SinceRebuild::Drawn;
             return Ok(());

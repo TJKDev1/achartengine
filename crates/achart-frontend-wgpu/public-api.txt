@@ -109,6 +109,7 @@ impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::Tessella
 impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::Tessellator
 pub struct achart_frontend_wgpu::TextMeasurer
 impl achart_frontend_wgpu::TextMeasurer
+pub fn achart_frontend_wgpu::TextMeasurer::fonts(&self) -> alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>
 pub fn achart_frontend_wgpu::TextMeasurer::new() -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::TextMeasurer::next_generation(&self)
 pub fn achart_frontend_wgpu::TextMeasurer::scale_factor(&self) -> f64
