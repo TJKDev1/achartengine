@@ -20,7 +20,7 @@ impl Host {
     /// one the host's preferences hold, for the app to offer to update with
     /// [`update_defaults_copy`](Self::update_defaults_copy) when it opens the workspace (ADR
     /// 0062). The copy and the file differ if one holds values, for every symbol and timeframe
-    /// or for a variant, that the other doesn't, read at the plugin's settings version.
+    /// or for a variant, that the other doesn't, read at the loaded settings version.
     ///
     /// The first node or series takes the copy, even if the file has no values for it yet.
     /// Kinds with no node, series or copy are omitted, as are preferences saved for a newer

@@ -299,8 +299,8 @@ settings version first. A section written for a newer settings version is kept a
 refused for edits, as a layer from a newer version is in the form, and an undo through the
 preferences leaves it alone. Keeping a copy of a file whose migration dropped values is #331's.
 
-A workspace copies your defaults for a plugin when it first adds a node or series of that
-kind. It also copies each preset its nodes follow. A copy is a settings layer, so it is saved,
+A workspace copies your defaults for a plugin or series kind on the first add.
+It also copies each preset its nodes follow. A copy is a settings layer, so it is saved,
 journaled and undone like any other. A change to your defaults or a preset in the app's settings
 screen updates the open workspace's copy as one edit with the replacements it causes. When a
 workspace opens and a copy differs from the file it came from, the host keeps the copy and lists

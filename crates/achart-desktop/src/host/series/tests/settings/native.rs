@@ -77,7 +77,10 @@ fn an_outdated_native_series_copy_is_listed_until_updated() {
         .unwrap();
     assert!(host.outdated_defaults_copies().is_empty());
     assert_eq!(series_settings(&host, id).str("color"), Ok("#112233"));
-    host.undo().unwrap();
+    assert!(matches!(
+        host.undo().unwrap(),
+        achart_core::Walked::Step { .. }
+    ));
     assert_eq!(host.outdated_defaults_copies(), [NATIVE_LINE]);
 }
 
