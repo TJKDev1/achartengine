@@ -133,7 +133,7 @@ impl Session {
         let Some(settings_version) = self.nodes.settings_version(kind) else {
             return Err(WebError::UnknownKind(kind.to_owned()));
         };
-        let settings = self.checked_settings(kind, settings)?;
+        let (settings, _) = self.checked_settings(kind, settings)?;
         self.check_input(input)?;
         let description = NodeDescription {
             kind: kind.to_owned(),
@@ -193,7 +193,8 @@ impl Session {
         let Some(instance) = self.kinds.start(kind) else {
             return Err(WebError::UnknownKind(kind.to_owned()));
         };
-        let settings = encode(&self.checked_settings(kind, settings)?)?;
+        let (settings, version) = self.checked_settings(kind, settings)?;
+        let settings = encode(&settings)?;
         self.check_input(input)?;
         if let Ok(instance) = instance {
             self.check_series(kind, instance, &settings, input)?;
@@ -208,6 +209,7 @@ impl Session {
         };
         let series = Series {
             kind: kind.to_owned(),
+            settings_version: Some(version),
             settings,
             inputs: vec![input.output(0)],
             owner: None,
@@ -290,7 +292,11 @@ impl Session {
 
     /// `settings` with the defaults of `kind`'s schema for the settings they lack, checked
     /// against the schema.
-    fn checked_settings(&self, kind: &str, settings: &Settings) -> Result<Settings, WebError> {
+    fn checked_settings(
+        &self,
+        kind: &str,
+        settings: &Settings,
+    ) -> Result<(Settings, u32), WebError> {
         let Some(schema) = self.schemas.settings_schema(kind) else {
             return Err(WebError::UnknownKind(kind.to_owned()));
         };
@@ -302,7 +308,7 @@ impl Session {
                 kind: kind.to_owned(),
                 invalid,
             })?;
-        Ok(filled)
+        Ok((filled, schema.version))
     }
 
     /// Binds `instance`, a series of `kind`, with `settings` and checks it can read `input`'s

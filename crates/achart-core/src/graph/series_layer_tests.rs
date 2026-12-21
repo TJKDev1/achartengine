@@ -28,6 +28,7 @@ fn series_layer(id: SeriesId, values: &[u8]) -> SettingsLayer {
 /// A series of no inputs owned by `owner`.
 fn owned(owner: Option<Owner>) -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: Vec::new(),
         inputs: Vec::new(),

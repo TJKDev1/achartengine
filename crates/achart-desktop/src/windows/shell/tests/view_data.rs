@@ -497,6 +497,7 @@ fn the_source_is_that_of_the_series_the_readout_reads() {
         .graph_mut()
         .add_series(Series {
             kind: "test.line".into(),
+            settings_version: None,
             settings,
             inputs: vec![exchange.output(0)],
             owner: Some(GraphOwner::Chart(chart)),

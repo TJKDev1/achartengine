@@ -67,6 +67,9 @@ pub struct Series {
     pub kind: String,
     /// The settings, encoded as MessagePack, as a workspace saves them.
     pub settings: Vec<u8>,
+    /// The schema version used to resolve these settings, or `None` if unknown. Workspaces
+    /// before format version 8 did not record it.
+    pub settings_version: Option<u32>,
     /// The output each input of the series is bound to, the main input first. The graph doesn't
     /// check them: an output with no dataset, such as one of a removed node, has no rows, and
     /// the host checks each output's schema against the series' input.

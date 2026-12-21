@@ -781,6 +781,7 @@ fn draw_window_measures_chart_axis_gutters_with_the_hosts_measurer() {
         .graph_mut()
         .add_series(Series {
             kind: "native.line".into(),
+            settings_version: None,
             settings,
             inputs: vec![app.rows.output(0)],
             owner: None,

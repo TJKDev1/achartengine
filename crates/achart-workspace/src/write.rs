@@ -161,7 +161,14 @@ fn chart_state(id: ChartId, chart: &ChartState) -> Json {
 /// A series: its id, kind, settings, the outputs it reads, its placements and its owner if it
 /// has one.
 fn series(id: SeriesId, series: &Series) -> Json {
-    let mut written = members([("id", number(id.0)), ("kind", text(&series.kind))]);
+    let mut written = members([
+        ("id", number(id.0)),
+        ("kind", text(&series.kind)),
+        (
+            "settings_version",
+            series.settings_version.map_or(Json::Null, number),
+        ),
+    ]);
     written.push(settings_member("settings", &series.settings));
     written.extend(members([
         (

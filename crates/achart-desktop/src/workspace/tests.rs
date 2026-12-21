@@ -779,6 +779,7 @@ fn charted_host(stores: &Path) -> (Host, SeriesId) {
     let series = graph
         .add_series(Series {
             kind: "chart.line".into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: Some(Owner::Chart(chart)),
@@ -1062,6 +1063,7 @@ fn repair_candles(graph: &mut achart_core::Graph) -> (ChartId, SeriesId) {
     let candles = graph
         .add_series(Series {
             kind: "chart.candles".into(),
+            settings_version: None,
             settings: Vec::new(),
             inputs: Vec::new(),
             owner: Some(Owner::Chart(chart)),

@@ -1,6 +1,6 @@
 //! Tests of the graph's windows, charts, owners, series, settings layers and settings versions,
 //! which format version 6 added and version 7 keeps, the history's edits of them, and opening
-//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as version 7, with a
+//! version 5 and 6 files (#296, #315, #317, #327). The seeded session saves as version 8, with a
 //! layout of the graph's charts for each of its windows (#357).
 
 use achart_abi::SettingsCodec;
@@ -102,11 +102,11 @@ fn a_version_5_file_opens_with_its_panels_as_owners() {
     );
     assert_eq!(check_workspace(&read), Ok(()));
     let again = read.to_json();
-    assert!(again.starts_with("{\n  \"version\": 7,"), "{again}");
+    assert!(again.starts_with("{\n  \"version\": 8,"), "{again}");
     assert_eq!(
         Workspace::from_json(&again),
         Ok(clean(read)),
-        "saved again, it is version 7 and reads back the same"
+        "saved again, it is version 8 and reads back the same"
     );
 }
 
@@ -429,6 +429,7 @@ impl Session {
             .into_iter()
             .collect();
         Series {
+            settings_version: None,
             kind: if self.below(4) == 0 {
                 "someone.else".to_owned()
             } else {
@@ -964,6 +965,7 @@ fn a_loaded_session_keeps_its_ids_reserved() {
 /// A line owned by `owner`, bound to nothing and placed nowhere.
 fn bare_line(owner: Option<Owner>) -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: Vec::new(),
         inputs: Vec::new(),

@@ -158,6 +158,7 @@ fn an_overlay_goes_on_the_price_pane_wired_to_the_source() {
         panic!("one series for the one f64 column, got {:?}", added.series);
     };
     let series = app.host.graph().series(id).unwrap();
+    assert_eq!(series.settings_version, Some(Line::SETTINGS.version));
     assert_eq!(series.kind, LINE, "the series kind asked for");
     assert_eq!(series.inputs, [added.node.output(0)], "it reads the node");
     assert_eq!(series.placements, [placement], "on the price pane");

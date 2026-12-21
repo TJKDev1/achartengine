@@ -65,7 +65,12 @@ impl Chart {
             csv_node,
         };
         let candles = Candles::SETTINGS.defaults();
-        chart.add_series(CANDLES, &candles, csv_node.output(0))?;
+        chart.add_series(
+            CANDLES,
+            Candles::SETTINGS.version,
+            &candles,
+            csv_node.output(0),
+        )?;
         chart.step()?;
         Ok(chart)
     }
@@ -86,7 +91,7 @@ impl Chart {
             .connect(self.csv_node.output(0), node.input(0))
             .map_err(graph_error)?;
         let line = Line::SETTINGS.defaults().with("column", "sma");
-        self.add_series(LINE, &line, node.output(0))?;
+        self.add_series(LINE, Line::SETTINGS.version, &line, node.output(0))?;
         self.step()
     }
 
@@ -127,11 +132,13 @@ impl Chart {
     fn add_series(
         &mut self,
         kind: &str,
+        version: u32,
         settings: &Settings,
         input: OutputPort,
     ) -> Result<(), ChartError> {
         let series = Series {
             kind: kind.to_owned(),
+            settings_version: Some(version),
             settings: encode(settings)?,
             inputs: vec![input],
             owner: None,

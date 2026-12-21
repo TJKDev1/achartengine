@@ -2916,6 +2916,7 @@ impl LegendHarness {
             graph
                 .add_series(Series {
                     kind: kind.into(),
+                    settings_version: None,
                     settings: settings.to_vec(),
                     inputs: vec![node.output(0)],
                     owner: None,

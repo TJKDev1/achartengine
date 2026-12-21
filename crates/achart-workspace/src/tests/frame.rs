@@ -206,7 +206,7 @@ fn a_frame_warning_names_the_window_and_the_member() {
 fn versions_before_7_have_no_frame() {
     let text = framed(FULL)
         .to_json()
-        .replacen("\"version\": 7", "\"version\": 6", 1);
+        .replacen("\"version\": 8", "\"version\": 6", 1);
     let read = Workspace::from_json(&text).unwrap();
     for window in &read.workspace.windows {
         assert_eq!(window.frame, WindowFrame::NONE, "window {}", window.key);

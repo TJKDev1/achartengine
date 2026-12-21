@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 /// A series of `settings` reading `inputs`, with no owner and no placements.
 fn reading(settings: u8, inputs: &[NodeId]) -> Series {
     Series {
+        settings_version: None,
         kind: "chart.line".to_owned(),
         settings: vec![settings],
         inputs: inputs.iter().map(|node| node.output(0)).collect(),
