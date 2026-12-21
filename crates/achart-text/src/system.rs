@@ -41,7 +41,14 @@ impl Catalog {
         let mut db = Database::new();
         db.load_system_fonts();
         #[cfg(target_os = "macos")]
-        load_core_text_fonts(&mut db);
+        if let Some(descriptors) =
+            core_text::font_collection::create_for_all_families().get_descriptors()
+        {
+            load_font_paths(
+                &mut db,
+                descriptors.iter().filter_map(|font| font.font_path()),
+            );
+        }
         Self::from_database(&db)
     }
 
@@ -121,22 +128,11 @@ impl From<&FaceInfo> for FaceMetadata {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn load_core_text_fonts(db: &mut Database) {
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn load_font_paths(db: &mut Database, paths: impl IntoIterator<Item = PathBuf>) {
     use std::collections::BTreeSet;
-    use std::os::unix::fs::MetadataExt;
-    use std::path::Path;
 
     // Core Text can report a different path to a file in the directory scan.
-    fn file_id(path: &Path) -> Option<(u64, u64)> {
-        let file = fs::metadata(path).ok()?;
-        file.is_file().then(|| (file.dev(), file.ino()))
-    }
-
-    let Some(descriptors) = core_text::font_collection::create_for_all_families().get_descriptors()
-    else {
-        return;
-    };
     let mut seen: BTreeSet<_> = db
         .faces()
         .filter_map(|face| {
@@ -147,7 +143,7 @@ fn load_core_text_fonts(db: &mut Database) {
         })
         .collect();
     // Several descriptors can point to one collection. fontdb reads every face in one pass.
-    for path in descriptors.iter().filter_map(|font| font.font_path()) {
+    for path in paths {
         if let Some(id) = file_id(&path)
             && seen.insert(id)
         {
@@ -156,10 +152,54 @@ fn load_core_text_fonts(db: &mut Database) {
     }
 }
 
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn file_id(path: &std::path::Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+
+    let file = fs::metadata(path).ok()?;
+    file.is_file().then(|| (file.dev(), file.ino()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::INTER;
+
+    #[cfg(unix)]
+    #[test]
+    fn registered_paths_add_each_new_font_file_once() {
+        let dir = std::env::temp_dir().join(format!("achart-font-paths-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let scanned = dir.join("a.ttf");
+        let alias = dir.join("alias.ttf");
+        let registered = dir.join("b.ttf");
+        let missing = dir.join("missing.ttf");
+        fs::write(&scanned, INTER).unwrap();
+        fs::hard_link(&scanned, &alias).unwrap();
+        fs::write(&registered, INTER).unwrap();
+
+        assert_eq!(file_id(&dir), None);
+        assert_eq!(file_id(&missing), None);
+        let mut db = Database::new();
+        db.load_font_file(&scanned).unwrap();
+        load_font_paths(
+            &mut db,
+            [
+                alias,
+                missing,
+                dir.clone(),
+                registered.clone(),
+                registered.clone(),
+            ],
+        );
+        let catalog = Catalog::from_database(&db);
+        fs::remove_dir_all(dir).unwrap();
+        let [first, second] = catalog.faces() else {
+            panic!("expected two distinct files: {catalog:?}");
+        };
+        assert_eq!(first.path, scanned);
+        assert_eq!(second.path, registered);
+    }
 
     #[test]
     fn duplicate_faces_keep_their_own_files_and_indices() {
