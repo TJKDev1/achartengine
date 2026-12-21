@@ -4930,7 +4930,7 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::WindowOptions
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::WindowOptions
 pub struct achart_desktop::Windows
 impl achart_desktop::Windows
-pub fn achart_desktop::Windows::accept_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::SymbolRequest, impl core::ops::function::FnOnce(&mut Self, &mut achart_desktop::Host)) -> core::result::Result<alloc::vec::Vec<achart_desktop::SymbolChanged>, achart_desktop::WindowError>
+pub fn achart_desktop::Windows::accept_symbol(&mut self, &mut achart_desktop::Host, achart_desktop::SymbolRequest, impl core::ops::function::FnOnce(&mut Self, &mut achart_desktop::Host)) -> core::result::Result<core::option::Option<alloc::vec::Vec<achart_desktop::SymbolChanged>>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::close(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey) -> bool
 pub fn achart_desktop::Windows::close_chart(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::chart::ChartId) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::draw(&mut self, &achart_core::graph::Graph, &mut achart_chart::series::SeriesInstances, achart_desktop::WindowKey, dpi::LogicalSize<u32>) -> core::result::Result<alloc::vec::Vec<achart_draw::Command>, achart_desktop::DesktopError>
@@ -4944,7 +4944,7 @@ pub fn achart_desktop::Windows::move_panel(&mut self, &mut achart_desktop::Host,
 pub fn achart_desktop::Windows::new(&achart_host::bus::Bus) -> Self
 pub fn achart_desktop::Windows::open(&mut self, &mut achart_desktop::Host, achart_desktop::NewChart) -> core::result::Result<(achart_desktop::WindowKey, achart_core::chart::ChartId), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::receive(&mut self, &mut achart_desktop::Host, &mut dyn core::ops::function::FnMut(&mut Self, &mut achart_desktop::Host)) -> (bool, alloc::vec::Vec<achart_desktop::SymbolChanged>)
-pub fn achart_desktop::Windows::receive_deferred(&mut self, &achart_desktop::Host) -> (bool, alloc::vec::Vec<achart_desktop::SymbolRequest>)
+pub fn achart_desktop::Windows::receive_deferred(&mut self) -> (bool, alloc::vec::Vec<achart_desktop::SymbolRequest>)
 pub const fn achart_desktop::Windows::reserved_chords(&self) -> &achart_desktop::ReservedChords
 pub fn achart_desktop::Windows::restore(&mut self, &achart_core::graph::Graph, &[achart_workspace::SavedWindow], impl core::ops::function::FnMut(achart_desktop::WindowKey, achart_core::chart::ChartId, &achart_view::layout::Chart) -> achart_chart::chart::ChartView) -> core::result::Result<(), achart_desktop::WindowError>
 pub fn achart_desktop::Windows::saved(&self) -> alloc::vec::Vec<achart_workspace::SavedWindow>

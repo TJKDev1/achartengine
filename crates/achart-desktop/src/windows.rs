@@ -1791,17 +1791,20 @@ impl Windows {
     /// Applies crosshairs as [`receive`](Self::receive) does and leaves plugin symbols for the app.
     ///
     /// Call this instead of `receive` on each delivery, including while lookups run. The flag
-    /// reports a crosshair redraw. Requests are in bus order, each compared with the labels
-    /// shown now. A group already showing the symbol gets no request. The app decides which
-    /// outstanding requests to keep. Drop them when replacing the workspace.
+    /// reports a crosshair redraw. Each nonempty group gets requests in bus order, even
+    /// for the symbol already shown: it can supersede a pending change.
+    ///
+    /// Keep only the newest request per group, including across deliveries. Drop older
+    /// responses and discard pending requests when the user chooses another symbol or
+    /// replaces the workspace. Before accepting, recheck that the source mapping still fits.
     #[must_use]
-    pub fn receive_deferred(&mut self, host: &Host) -> (bool, Vec<SymbolRequest>) {
+    pub fn receive_deferred(&mut self) -> (bool, Vec<SymbolRequest>) {
         let changed = self.receive_crosshairs();
         let requests = self
             .plugin_symbols()
             .filter_map(|(group, symbol)| {
                 let charts = self.charts_in(group);
-                any_shows_another(host, &charts, &symbol).then_some(SymbolRequest {
+                (!charts.is_empty()).then_some(SymbolRequest {
                     group,
                     symbol,
                     charts,
@@ -1813,37 +1816,39 @@ impl Windows {
 
     /// Applies a deferred plugin symbol without publishing it again.
     ///
-    /// Returns no changes if the group's charts differ from the request or already show the
-    /// symbol. Otherwise calls `before_edit` as [`receive`](Self::receive) does, then checks
-    /// membership again because cancelling a preview can change the layout.
+    /// Finish all lookups first. If membership changed or the charts already show the
+    /// symbol, returns `Ok(None)` without calling `before_edit`. Otherwise the hook runs once.
+    /// `Ok(Some(changes))` lists the labels changed. The list is empty if the hook changed
+    /// membership or left all charts showing the symbol.
     ///
-    /// To include source edits, cancel the preview in the hook, then call [`Graph::begin_group`]
-    /// there. If the hook ran, make the source edits for the returned changes and close that
-    /// outer group with [`Graph::end_group`], even for an empty result. On failure abandon it
-    /// with [`Graph::abandon_group`]. Finish all lookups before calling this method.
+    /// In the hook, call [`PaletteLayer::before_outside_edit`](crate::PaletteLayer::before_outside_edit)
+    /// to cancel any preview, then [`Graph::begin_group`] to group labels with source edits.
+    /// For `Some`, make the source edits for the returned changes and call [`Graph::end_group`]
+    /// even for an empty list. On a source failure or `Err`, call [`Graph::abandon_group`].
+    /// For `None`, there is no group to close.
     ///
     /// # Errors
     ///
-    /// [`WindowError::Edit`] if the host refuses a label.
+    /// [`WindowError::Edit`] if the host refuses a label after the hook ran.
     pub fn accept_symbol(
         &mut self,
         host: &mut Host,
         request: SymbolRequest,
         before_edit: impl FnOnce(&mut Self, &mut Host),
-    ) -> Result<Vec<SymbolChanged>, WindowError> {
+    ) -> Result<Option<Vec<SymbolChanged>>, WindowError> {
         let SymbolRequest {
             group,
             symbol,
             charts,
         } = request;
         if self.charts_in(group) != charts || !any_shows_another(host, &charts, &symbol) {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         before_edit(self, host);
         if self.charts_in(group) != charts {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         }
-        set_symbols(host, &charts, &symbol)
+        set_symbols(host, &charts, &symbol).map(Some)
     }
 
     fn receive_crosshairs(&mut self) -> bool {
