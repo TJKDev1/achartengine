@@ -1,35 +1,18 @@
 //! The host batches catalog updates until the picker closes or the app shuts down.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, PoisonError};
 
 use achart_abi::catalog::Page;
 use achart_core::Timestamp;
 use achart_palette::{MAX_SYMBOL_INDEX_BYTES, SymbolIndex};
 
 use super::{
-    PaletteHistoryError, PaletteHistoryFile, delete, io_error, read_at_most, replace_unique,
+    Generation, PaletteHistoryError, PaletteHistoryFile, delete, generation, io_error,
+    read_at_most, replace_unique,
 };
-
-// Two handles can stage pages before the first file exists. Comparing file bytes alone
-// can't tell those handles that a clear or plugin removal invalidated their pending pages.
-type Generation = Mutex<u64>;
-
-fn generation(path: &Path) -> Arc<Generation> {
-    static LIVE: Mutex<BTreeMap<PathBuf, Weak<Generation>>> = Mutex::new(BTreeMap::new());
-    let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(current) = live.get(path).and_then(Weak::upgrade) {
-        return current;
-    }
-    // Drop old paths on registration. Only handles with a loaded index keep a lock alive.
-    live.retain(|_, slot| slot.strong_count() != 0);
-    let current = Arc::new(Generation::default());
-    live.insert(path.to_owned(), Arc::downgrade(&current));
-    current
-}
 
 #[derive(Clone)]
 pub(super) struct Symbols {
