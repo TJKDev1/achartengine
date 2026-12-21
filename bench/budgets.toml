@@ -2,7 +2,8 @@
 # on mains power, with no build running.
 #
 # A `benchmark` row names the criterion benchmarks of `benches/times.rs` that check it, and its
-# budget is their median; `scripts/check-budgets.sh` compares them before a release. A
+# budget applies to each median. For a `ratio` budget, `scripts/check-budgets.sh` divides the
+# first median by the second. It checks both kinds of budget before a release. A
 # `profiled` row is checked by hand against the profiling of the issue it names. A row whose
 # benchmark waits for the engine names the issue it waits for in `pending`, and the check skips
 # it. A row known to miss its budget names the issue that fixes it in `missed`: the check prints
@@ -153,7 +154,13 @@ what = "Plugin call, series: Draw of the candle plugin with 100,000 rows in view
 milliseconds = 2.0
 checked_by = "benchmark"
 benchmarks = ["plugin_call/series_draw"]
-# Also at most twice the native candles' draw, `series/candles/draw/100000` (ADR 0065).
+
+[[budget]]
+what = "Candle Draw, plugin relative to native, with 100,000 rows in view"
+ratio = 2.0
+checked_by = "benchmark"
+benchmarks = ["plugin_call/series_draw", "series/candles/draw/100000"]
+missed = 772
 
 [[budget]]
 what = "Plugin call, panel: View of a panel of 100 widgets"
