@@ -466,6 +466,7 @@ fn a_series_with_no_output_of_its_kind_stays_on_the_removed_port() {
     let Wired { walk, series, .. } = wired(&mut host, chart_id);
     let moves = super::Moves {
         old: walk,
+        declared: Vec::new(),
         ports: vec![Vec::new()],
         wires: Vec::new(),
         series: vec![series],
