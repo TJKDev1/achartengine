@@ -7,14 +7,14 @@
 
 use achart_core::ColumnType;
 use achart_series::{Bound, Drawn, LegendValue, RowShape};
-use achart_view::{AxisFit, FitColumn};
+use achart_view::{AxisFit, FitColumn, Shape};
 
 use crate::DecodeError;
 use crate::data::{read_schema, write_schema};
 use crate::read::{Reader, malformed};
 use crate::tool::{
-    command_bytes, read_commands, read_list, read_list_min_bytes, read_paint, read_shape,
-    shape_bytes, write_command, write_paint, write_shape,
+    RECT_TAG, command_bytes, read_commands, read_list, read_list_min_bytes, read_paint, read_rect,
+    read_shape, shape_bytes, write_command, write_paint, write_shape,
 };
 use crate::write::{FIXARRAY_2, Writer, array_len_bytes, uint_bytes};
 
@@ -148,6 +148,17 @@ pub(crate) fn read_series_drawn(reader: &mut Reader<'_>) -> Result<Drawn, Decode
 
 #[inline]
 fn read_row_shape(reader: &mut Reader<'_>) -> Result<RowShape, DecodeError> {
+    if let Some(row) = reader.row_rect_header(RECT_TAG) {
+        return Ok(RowShape {
+            row,
+            shape: Shape::Rect(read_rect(reader)?),
+        });
+    }
+    read_other_row_shape(reader)
+}
+
+#[inline(never)]
+fn read_other_row_shape(reader: &mut Reader<'_>) -> Result<RowShape, DecodeError> {
     const EXPECTED: &str = "a row's shape: [row, shape]";
     reader.fields(2, EXPECTED)?;
     let at = reader.at();

@@ -455,3 +455,66 @@ fn wire_length_helpers_match_messagepack_header_boundaries() {
         assert_eq!(str_bytes(&s), expected + len, "str len {len}");
     }
 }
+
+fn check_row_shape(bytes: &[u8]) {
+    let mut fast = super::Reader::new(bytes);
+    let mut general = super::Reader::new(bytes);
+    assert_eq!(
+        super::read_row_shape(&mut fast),
+        super::read_other_row_shape(&mut general),
+        "{bytes:x?}"
+    );
+    assert_eq!(fast.at(), general.at(), "{bytes:x?}");
+}
+
+#[test]
+fn row_rect_headers_match_the_field_readers_at_each_integer_width() {
+    check_row_shape(&[0x92, 0x80, 0x92, 2]);
+    for row in [0, 127, 128, 255, 256, 65_535, 65_536, u32::MAX] {
+        let mut writer = super::Writer::new();
+        writer.array(2);
+        writer.uint(u64::from(row));
+        writer.raw(&[0x92, 2]);
+        let header = writer.finish().unwrap();
+        let mut reader = super::Reader::new(&header);
+        assert_eq!(reader.row_rect_header(2), usize::try_from(row).ok());
+        reader.end().unwrap();
+
+        let mut bytes = header.clone();
+        bytes.push(0x94);
+        bytes.extend([0xca, 0x3f, 0x80, 0, 0].repeat(4));
+        for end in 0..=bytes.len() {
+            check_row_shape(&bytes[..end]);
+        }
+        for i in 0..header.len() {
+            let mut malformed = bytes.clone();
+            malformed[i] = 0xc1;
+            check_row_shape(&malformed);
+        }
+        let mut wrong_tag = super::Reader::new(&bytes);
+        assert_eq!(wrong_tag.row_rect_header(1), None);
+        assert_eq!(wrong_tag.at(), 0);
+    }
+}
+
+#[test]
+fn alternate_row_rect_encodings_keep_their_values_and_nan_bits() {
+    for header in [
+        &[0x92, 7, 0x92, 2][..],
+        &[0xdc, 0, 2, 0xd0, 7, 0x92, 2],
+        &[0x92, 0xcf, 0, 0, 0, 0, 0, 0, 0, 7, 0x92, 2],
+        &[0x92, 7, 0xdd, 0, 0, 0, 2, 0xcc, 2],
+    ] {
+        let mut bytes = header.to_vec();
+        bytes.extend([0x94, 0xca, 0x7f, 0x80, 0, 1]);
+        bytes.extend([0xca, 0, 0, 0, 0].repeat(3));
+        let mut reader = super::Reader::new(&bytes);
+        let shape = super::read_row_shape(&mut reader).unwrap();
+        assert_eq!(shape.row, 7);
+        let Shape::Rect(rect) = shape.shape else {
+            panic!("expected a rectangle for {header:x?}");
+        };
+        assert_eq!(rect.x.to_bits(), f32::NAN.to_bits());
+        reader.end().unwrap();
+    }
+}

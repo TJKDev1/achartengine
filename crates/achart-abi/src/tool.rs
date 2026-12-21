@@ -53,7 +53,7 @@ pub const MAX_SHADOWS: usize = 16;
 /// The tags of [`Shape`]'s variants.
 const DISC: u64 = 0;
 const SEGMENT_TAG: u8 = 1;
-const RECT_TAG: u8 = 2;
+pub(crate) const RECT_TAG: u8 = 2;
 const SEGMENT: u64 = SEGMENT_TAG as u64;
 const RECT: u64 = RECT_TAG as u64;
 
