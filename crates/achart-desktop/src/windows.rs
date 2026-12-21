@@ -18,7 +18,7 @@ pub(crate) use shell::act_shell_call;
 pub use shell::{ContextPress, HiddenPanel, ShellEffect, place_palette};
 pub use zone::TimeZone;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use achart_abi::bus::{Crosshair, CrosshairAt, SymbolChange, TopicMessage};
@@ -401,6 +401,14 @@ impl ChartWindow {
             Some(_) => Vec::new(),
             None => layout.areas(area),
         }
+    }
+
+    /// A shell can show one chart while the old focus still names a hidden chart.
+    fn visible_focus(&self, size: LogicalSize<u32>) -> Option<ChartId> {
+        let charts = self.chart_areas(size);
+        self.focus
+            .filter(|id| charts.iter().any(|(shown, _)| shown == id))
+            .or_else(|| charts.first().map(|(id, _)| *id))
     }
 
     /// The line on each divider between the charts in a window of `size`, as one command drawn
@@ -1378,6 +1386,8 @@ impl Windows {
     /// lands on, which closes a popover elsewhere. A press on a failed panel's notice restarts
     /// or closes the panel. With the keyboard on that notice, Tab and Shift+Tab move between
     /// Restart and Close, and Enter or Space presses the focused button.
+    /// F6 visits shown panels in placement order, then returns to the focused chart.
+    /// Shift+F6 reverses the order. The app can remap both with [`ReservedChords`].
     /// A key goes to the shell or panel with the keyboard, if one has it,
     /// and to the focused chart otherwise; the app runs the [`Keymap`](crate::Keymap) for a key
     /// nothing used, so a text field gets the letters a command is bound to.
@@ -1395,7 +1405,7 @@ impl Windows {
         size: LogicalSize<u32>,
     ) -> Result<Routed, DesktopError> {
         self.sync_shell_state(host, None);
-        if let Some(routed) = self.intercept_reserved_chord(host, key, input) {
+        if let Some(routed) = self.intercept_reserved_chord(host, key, input, size) {
             return Ok(routed);
         }
         if self.captured_drawing_input(host, key, input) {
@@ -1464,19 +1474,24 @@ impl Windows {
         false
     }
 
-    /// Intercepts host-reserved chords (save, settings, panic, shell escape hatch) before any
-    /// shell, panel or chart receives key input (ADR 0064).
+    /// Intercepts reserved chords before the shell, panels and charts (ADR 0064).
     fn intercept_reserved_chord(
         &mut self,
         host: &mut Host,
         key: WindowKey,
         input: &Input,
+        size: LogicalSize<u32>,
     ) -> Option<Routed> {
         let Input::Key(event) = input else {
             return None;
         };
         let action = self.reserved_chords.matches(event, self.primary)?;
         match action {
+            ReservedAction::FocusNext | ReservedAction::FocusPrevious => {
+                let redraw =
+                    event.state == KeyState::Pressed && self.cycle_focus(host, key, action, size);
+                Some(Routed { redraw, used: true })
+            }
             ReservedAction::Shells => {
                 if !host.uses_shells() {
                     return None;
@@ -1500,6 +1515,49 @@ impl Windows {
                 })
             }
         }
+    }
+
+    fn cycle_focus(
+        &mut self,
+        host: &mut Host,
+        key: WindowKey,
+        action: ReservedAction,
+        size: LogicalSize<u32>,
+    ) -> bool {
+        let Some(window) = self.open.get_mut(&key) else {
+            return false;
+        };
+        let mut shown = window.shown_panels();
+        // Keep the first placement even when walking backward.
+        let mut seen = BTreeSet::new();
+        shown.retain(|panel| seen.insert(panel.node));
+        if action == ReservedAction::FocusPrevious {
+            shown.reverse();
+        }
+        let next = shown
+            .iter()
+            .position(|panel| Some(panel.node) == window.panel_state.focus)
+            .map_or(0, |index| index + 1);
+        let previous = window.focus;
+        let target = if let Some(panel) = shown.get(next) {
+            Some(panel.node)
+        } else if let Some(chart) = window.visible_focus(size) {
+            window.focus = Some(chart);
+            None
+        } else if let Some(first) = shown.first() {
+            Some(first.node)
+        } else {
+            return false;
+        };
+        let refocused = window.focus != previous;
+        let state = &mut window.panel_state;
+        let dismiss = state.plain.blocks_panel_text();
+        if dismiss {
+            state.plain.close_dropdown();
+        }
+        let moved = panels::move_focus(host, WindowId(key.0), state, target);
+        self.sync_shell_state(host, None);
+        moved || dismiss || refocused
     }
 
     /// Continues or finishes an active divider drag before panel/shell routing so moving over or

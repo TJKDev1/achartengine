@@ -861,6 +861,67 @@ pub(super) fn key_named(named: NamedKey) -> Input {
 }
 
 #[test]
+fn cycle_focus_wraps_between_panels_without_a_chart() {
+    let mut app = App::new("cycle-focus-panel-only");
+    let (key, first) = app
+        .windows
+        .open_panel_window(&mut app.host, "test.panel", no_settings())
+        .unwrap();
+    let second = app.panel(key, "test.panel");
+    let placement = Placement {
+        charts: None,
+        panels: vec![placed(first.index(), AREA), placed(second.index(), AREA)],
+    };
+    app.windows.place(&mut app.host, key, placement).unwrap();
+    for node in [first, second, first] {
+        assert!(app.input(key, &key_named(NamedKey::F6)).redraw);
+        assert_eq!(app.windows.window(key).unwrap().panel_focus(), Some(node));
+    }
+}
+
+#[test]
+fn cycle_focus_visits_each_shown_panel_once_in_placement_order() {
+    let mut app = App::new("cycle-focus");
+    let window = app.chart_window();
+    let forward = key_named(NamedKey::F6);
+    assert_eq!(
+        app.input(window, &forward),
+        Routed {
+            used: true,
+            redraw: false
+        }
+    );
+    let last = app.panel(window, "test.panel");
+    let hidden = app.panel(window, "test.panel");
+    let first = app.panel(window, "test.panel");
+    let placement = Placement {
+        charts: None,
+        panels: vec![
+            placed(77, AREA),
+            placed(first.index(), AREA),
+            placed(hidden.index(), rect(0.0, 0.0, 0.0, 10.0)),
+            placed(last.index(), AREA),
+            placed(first.index(), AREA),
+        ],
+    };
+    app.windows.place(&mut app.host, window, placement).unwrap();
+    let mut backward = forward.clone();
+    if let Input::Key(event) = &mut backward {
+        event.modifiers = Modifiers::SHIFT;
+    }
+    for (input, a, b) in [(&forward, first, last), (&backward, last, first)] {
+        for target in [Some(a), Some(b), None] {
+            let routed = app.input(window, input);
+            assert!(routed.used && routed.redraw);
+            assert_eq!(app.windows.window(window).unwrap().panel_focus(), target);
+        }
+        assert_eq!(app.inputs(first), 2, "focus gained and lost");
+        assert_eq!(app.inputs(last), 2);
+        assert_eq!(app.inputs(hidden), 0);
+    }
+}
+
+#[test]
 fn a_failed_panel_shows_a_notice_whose_buttons_restart_and_close_it() {
     let mut app = App::new("panels-failed");
     let key = app.chart_window();
@@ -992,13 +1053,15 @@ fn notice_keys_act_on_press_without_waiting_for_a_draw() {
     let window = app.chart_window();
     let node = app.failing_panel(window);
     app.draw(window);
-    app.windows
-        .focus_panel(&mut app.host, window, Some(node))
-        .unwrap();
     let handled = Routed {
         used: true,
         redraw: true,
     };
+    assert_eq!(app.input(window, &key_named(NamedKey::F6)), handled);
+    assert_eq!(
+        app.windows.window(window).unwrap().panel_focus(),
+        Some(node)
+    );
     for named in [NamedKey::Enter, NamedKey::Space] {
         assert_eq!(app.input(window, &key_named(named)), handled);
         assert!(!app.host.panel_failed(node));

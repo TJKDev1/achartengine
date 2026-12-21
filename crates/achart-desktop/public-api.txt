@@ -1233,6 +1233,8 @@ impl core::marker::UnsafeUnpin for achart_desktop::Requester
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Requester
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Requester
 pub enum achart_desktop::ReservedAction
+pub achart_desktop::ReservedAction::FocusNext
+pub achart_desktop::ReservedAction::FocusPrevious
 pub achart_desktop::ReservedAction::Inspect
 pub achart_desktop::ReservedAction::Panic
 pub achart_desktop::ReservedAction::Save
@@ -4228,6 +4230,8 @@ impl core::marker::UnsafeUnpin for achart_desktop::Reloaded
 impl core::panic::unwind_safe::RefUnwindSafe for achart_desktop::Reloaded
 impl core::panic::unwind_safe::UnwindSafe for achart_desktop::Reloaded
 pub struct achart_desktop::ReservedChords
+pub achart_desktop::ReservedChords::focus_next: achart_abi::commands::chord::Chord
+pub achart_desktop::ReservedChords::focus_previous: achart_abi::commands::chord::Chord
 pub achart_desktop::ReservedChords::inspect: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::panic: core::option::Option<achart_abi::commands::chord::Chord>
 pub achart_desktop::ReservedChords::save: core::option::Option<achart_abi::commands::chord::Chord>
