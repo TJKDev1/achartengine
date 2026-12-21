@@ -60,6 +60,24 @@ fn selection(primary: &PreparedFont) -> FontSelection {
 }
 
 #[test]
+fn a_label_missing_entirely_from_the_primary_uses_the_fallback() {
+    let fonts = selection(&mapped(&[('H', 'H')]));
+    let inter = Inter::new().unwrap();
+    let origin = Point::new(0.0, 0.0);
+    let placed = fonts.place(origin, "123.45", 20.0);
+    assert_eq!(placed.len(), 6);
+    assert!(
+        placed
+            .iter()
+            .all(|(font, _)| font.id() == inter.prepared().id())
+    );
+    assert_eq!(
+        fonts.measure(&run("123.45"), 1.0),
+        inter.measure(&run("123.45"), 1.0)
+    );
+}
+
+#[test]
 fn fallback_keeps_kerning_ligatures_and_the_pen_across_fonts() {
     let first = mapped(&[('H', 'H')]);
     let fonts = selection(&first);

@@ -72,7 +72,7 @@ pub(crate) fn shape_run<'a>(fonts: &'a [PreparedFont], content: &str, size: f32)
         right_to_left: direction == Direction::RightToLeft,
     };
     let mut pen = 0.0;
-    if rest.is_empty() || !buffer.glyph_infos().iter().any(|info| info.glyph_id == 0) {
+    if can_reuse_run(&buffer, rest) {
         run.append(first, &buffer, size, &mut pen);
         return run;
     }
@@ -88,6 +88,11 @@ pub(crate) fn shape_run<'a>(fonts: &'a [PreparedFont], content: &str, size: f32)
         run.append(font, &part, size, &mut pen);
     }
     run
+}
+
+/// Keep the first shaping pass when trying another face cannot improve coverage.
+fn can_reuse_run(buffer: &Buffer, rest: &[PreparedFont]) -> bool {
+    rest.is_empty() || !buffer.glyph_infos().iter().any(|info| info.glyph_id == 0)
 }
 
 /// Assigns fonts to spans in logical order, retrying only clusters still missing.
@@ -254,6 +259,21 @@ mod tests {
             .map_unicode(character)
             .unwrap()
             .to_u32()
+    }
+
+    #[test]
+    fn only_missing_glyphs_with_a_fallback_need_another_shaping_pass() {
+        let reuse = |text: &str, rest: &[PreparedFont]| {
+            let mut buffer = super::Buffer::new();
+            buffer.push_str(text);
+            buffer.guess_segment_properties();
+            assert!(super::shape(&fonts()[0].face, &mut buffer));
+            super::can_reuse_run(&buffer, rest)
+        };
+        assert!(reuse("123.45", fonts()));
+        assert!(reuse("א", &[]));
+        assert!(!reuse("א", fonts()));
+        assert!(!reuse("1א", fonts()));
     }
 
     #[test]
