@@ -7,14 +7,16 @@
 
 use std::{error, fmt};
 
-use achart_core::{HistoryDropped, NodeId, SeriesId};
+use achart_abi::SettingsCodec as _;
+use achart_core::{HistoryDropped, NodeError, NodeId, SeriesId};
 use achart_host::manifest::{Manifest, Permission, Role};
 use achart_host::settings_schema::SettingsSchema;
 use achart_host::{Runtime, read_manifest, read_settings_schema};
 use achart_host_wasmtime::WasmtimeRuntime;
 
+use super::chart_type::reads_prices;
 use super::loading::Load;
-use super::series::SeriesKind;
+use super::series::{SeriesKind, start_plugin};
 use super::{Host, Loaded, ReadPlugin, Regranted, settings_version};
 use crate::{Approval, DesktopError, LayerMigration};
 
@@ -34,8 +36,8 @@ pub struct Reloaded {
     /// start and the old one runs on.
     pub shell: bool,
     /// The graph's series of the plugin's series kind, in the graph's order, if the plugin is a
-    /// loaded series plugin. Each starts again on the new module at the next
-    /// [`before_frame`](Host::before_frame), with the settings the graph holds for it.
+    /// loaded series plugin. A settings upgrade binds replacements before publication.
+    /// A reload at the same version starts them at the next [`before_frame`](Host::before_frame).
     pub series: Vec<SeriesId>,
     /// Nodes left unbuilt on open or unload that the upgrade started.
     pub activated: Vec<NodeId>,
@@ -111,8 +113,8 @@ impl Host {
     /// meanwhile ([`is_compiling`](Self::is_compiling)). A higher settings version for a
     /// node plugin migrates its layers and rebuilds its live and unbuilt nodes outside undo
     /// history. A standalone series upgrade migrates layers and known settings versions
-    /// outside undo history. Its series start and bind at the next frame; errors then are
-    /// ordinary series problems and do not roll back the upgrade.
+    /// outside undo history. It starts and binds replacements against current inputs before
+    /// committing the settings or switching modules.
     /// A failed migration keeps the running graph and plugin. Files and external
     /// calls made during Init cannot be rolled back. Close catalogs and palettes first.
     ///
@@ -234,18 +236,7 @@ impl Host {
         }
         let mut reloaded = Reloaded::default();
         if let Some(series) = reload.series {
-            let upgrade = self.check_series_upgrade(&series)?;
-            if let Some(schema) = upgrade {
-                reloaded = self.series_upgrade(plugin, schema)?;
-                self.workspace_file
-                    .record_upgrade(&reloaded.migrated_layers);
-            }
-            self.remember_workspace_losses(plugin);
-            let upgraded = upgrade.is_some();
-            reloaded.series = self.swap_series_module(plugin, series, module.clone());
-            if upgraded {
-                self.remember_workspace_losses(plugin);
-            }
+            reloaded = self.reload_series(plugin, series, module.clone())?;
         } else {
             self.remember_workspace_losses(plugin);
         }
@@ -259,15 +250,30 @@ impl Host {
         Ok(reloaded)
     }
 
-    /// Puts `module` in place of the series kind `plugin`'s module, with the manifest and
-    /// settings schema in `read`, and drops the running series of the kind, so each starts again
-    /// on it at the next frame. Returns the graph's series of the kind.
-    fn swap_series_module(
+    fn reload_series(
         &mut self,
         plugin: &str,
         read: ReadSeries,
         module: <WasmtimeRuntime as Runtime>::Module,
-    ) -> Vec<SeriesId> {
+    ) -> Result<Reloaded, DesktopError> {
+        let mut report = Reloaded::default();
+        let chart_type = if let Some(schema) = self.check_series_upgrade(&read)? {
+            // Probe defaults before commit too, even when the kind has no live series.
+            let defaults = schema.defaults().encode().map_err(|error| NodeError {
+                message: error.to_string(),
+            })?;
+            let bound = start_plugin(&self.runtime, &module, plugin)
+                .and_then(|mut instance| instance.bind(&defaults, &[]))
+                .map_err(|message| NodeError { message })?;
+            report = self.series_upgrade(plugin, schema, &module)?;
+            self.workspace_file.record_upgrade(&report.migrated_layers);
+            Some(reads_prices(&bound))
+        } else {
+            self.series.drop_kind(plugin);
+            None
+        };
+        // The old schema may be the last one that can report losses from earlier edits.
+        self.remember_workspace_losses(plugin);
         let ReadSeries { manifest, schema } = read;
         self.series_kinds.insert(
             plugin.to_owned(),
@@ -277,13 +283,21 @@ impl Host {
                 schema,
             },
         );
-        self.series.drop_kind(plugin);
-        self.note_chart_type(plugin);
-        self.graph
+        if let Some(draws_prices) = chart_type {
+            // Check the original file against the new schema too: a layer edited
+            // since open may no longer contain the values the file would lose.
+            self.remember_workspace_losses(plugin);
+            self.set_chart_type_flag(plugin, draws_prices);
+        } else {
+            self.note_chart_type(plugin);
+        }
+        report.series = self
+            .graph
             .series_in_order()
             .filter(|(_, series)| series.kind == plugin)
             .map(|(id, _)| id)
-            .collect()
+            .collect();
+        Ok(report)
     }
 }
 

@@ -81,6 +81,7 @@ fn a_reload_draws_the_series_on_the_new_module_with_their_settings() {
     };
     assert_eq!(loaded.plugin, PLUGIN);
     assert_eq!(loaded.result.unwrap(), Some(reloaded));
+    assert!(host.series().bound(plugin).is_none());
     assert!(
         draws_as(&mut host, &mut view, chart),
         "the new module draws the bars half as wide"

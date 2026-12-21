@@ -201,6 +201,21 @@ impl core::marker::Unpin for achart_chart::PlotPoint
 impl core::marker::UnsafeUnpin for achart_chart::PlotPoint
 impl core::panic::unwind_safe::RefUnwindSafe for achart_chart::PlotPoint
 impl core::panic::unwind_safe::UnwindSafe for achart_chart::PlotPoint
+pub struct achart_chart::PreparedSeries
+impl achart_chart::PreparedSeries
+pub fn achart_chart::PreparedSeries::bind(&achart_core::graph::Graph, achart_core::series::SeriesId, &[u8], alloc::boxed::Box<dyn achart_chart::SeriesInstance>) -> core::result::Result<Self, achart_chart::Problem>
+pub fn achart_chart::PreparedSeries::install(self, &mut achart_core::graph::Graph, &mut achart_chart::SeriesInstances)
+impl core::fmt::Debug for achart_chart::PreparedSeries
+pub fn achart_chart::PreparedSeries::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_chart::PreparedSeries
+impl core::marker::Freeze for achart_chart::PreparedSeries
+impl core::marker::Move for achart_chart::PreparedSeries
+impl !core::marker::Send for achart_chart::PreparedSeries
+impl !core::marker::Sync for achart_chart::PreparedSeries
+impl core::marker::Unpin for achart_chart::PreparedSeries
+impl core::marker::UnsafeUnpin for achart_chart::PreparedSeries
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_chart::PreparedSeries
+impl !core::panic::unwind_safe::UnwindSafe for achart_chart::PreparedSeries
 pub struct achart_chart::SeriesInstances
 impl achart_chart::SeriesInstances
 pub fn achart_chart::SeriesInstances::before_frame(&mut self, &mut achart_core::graph::Graph, &mut dyn achart_chart::SeriesKinds, &[achart_core::chart::ChartId])

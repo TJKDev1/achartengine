@@ -1,9 +1,7 @@
 //! The graph's series as a host runs them, native or plugin: bound with their settings, fed
 //! the changes of the outputs they read, and drawn on a frame (ADR 0065).
 
-use achart_core::{
-    Change, ChartId, Dataset, Graph, OutputPort, Schema, Series as GraphSeries, SeriesId, Settings,
-};
+use achart_core::{Change, ChartId, Dataset, Graph, OutputPort, Schema, SeriesId, Settings};
 use achart_series::{Bound, Drawn, Series, Unfit};
 use achart_view::Frame;
 use alloc::boxed::Box;
@@ -215,6 +213,54 @@ pub struct SeriesInstances {
     /// How many ticks of the clock a Draw may take.
     budget: u64,
     problems: Vec<SeriesProblem>,
+}
+
+/// A replacement instance bound against the graph without touching the running series
+/// or its queue of changes. Drop it if another replacement or the graph edit fails.
+pub struct PreparedSeries {
+    id: SeriesId,
+    running: Running,
+}
+
+impl fmt::Debug for PreparedSeries {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreparedSeries")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PreparedSeries {
+    /// Binds a replacement with its proposed settings and the series' current inputs.
+    /// As at a frame, outputs without a schema wait for one before the first Feed.
+    ///
+    /// # Errors
+    ///
+    /// The series is missing, Bind failed or the available outputs don't fit.
+    pub fn bind(
+        graph: &Graph,
+        id: SeriesId,
+        settings: &[u8],
+        instance: Box<dyn SeriesInstance>,
+    ) -> Result<Self, Problem> {
+        let series = graph
+            .series(id)
+            .ok_or_else(|| Problem::Bind("series removed".into()))?;
+        let mut running = Running::new(series.kind.clone(), Some(instance));
+        let mut problems = Vec::new();
+        running.rebind_and_check(graph, &series.inputs, settings, &mut problems);
+        if let Some(problem) = problems.pop() {
+            return Err(problem);
+        }
+        Ok(Self { id, running })
+    }
+
+    /// Installs the bound instance after the graph accepts its settings. The first
+    /// Feed needs all rows, even if the old instance had consumed every change.
+    pub fn install(self, graph: &mut Graph, instances: &mut SeriesInstances) {
+        graph.reset_series(self.id);
+        instances.running.insert(self.id, self.running);
+    }
 }
 
 /// Opaque version of a running series, unique across all [`SeriesInstances`], so a kept draw list
@@ -473,7 +519,8 @@ impl SeriesInstances {
             return;
         };
         let mut problems = Vec::new();
-        let (changed, new_inputs) = running.rebind_and_check(graph, series, &mut problems);
+        let (changed, new_inputs) =
+            running.rebind_and_check(graph, &series.inputs, &series.settings, &mut problems);
         if changed {
             running.version = SeriesVersion::next();
         }
@@ -643,23 +690,24 @@ fn output_schemas(graph: &Graph, ports: &[OutputPort]) -> Option<Vec<Schema>> {
 }
 
 impl Running {
-    /// Binds the instance again if the settings it draws with, the draft's or `series`', changed,
+    /// Binds the instance again if the settings it draws with, the draft's or the graph's, changed,
     /// and checks the bound outputs if they or their schemas changed since the last check or
     /// that Bind. Returns whether either happened, and whether the Bind reads other inputs than
     /// before, so the graph resets them.
     fn rebind_and_check(
         &mut self,
         graph: &Graph,
-        series: &GraphSeries,
+        inputs: &[OutputPort],
+        settings: &[u8],
         problems: &mut Vec<Problem>,
     ) -> (bool, bool) {
         let Some(instance) = self.instance.as_mut() else {
             return (false, false);
         };
-        let settings = self.draft.as_deref().unwrap_or(&series.settings);
+        let settings = self.draft.as_deref().unwrap_or(settings);
         let mut new_inputs = false;
         if self.bound_with.as_deref() != Some(settings) {
-            let schemas = output_schemas(graph, &series.inputs);
+            let schemas = output_schemas(graph, inputs);
             let bound = instance
                 .bind(settings, schemas.as_deref().unwrap_or_default())
                 .map_err(|message| problems.push(Problem::Bind(message)))
@@ -676,11 +724,11 @@ impl Running {
         if self
             .checked
             .as_ref()
-            .is_some_and(|checked| checked.are(graph, &series.inputs))
+            .is_some_and(|checked| checked.are(graph, inputs))
         {
             return (false, new_inputs);
         }
-        let outputs = Outputs::of(graph, &series.inputs);
+        let outputs = Outputs::of(graph, inputs);
         self.fits = false;
         if let (Some(bound), Some(schemas)) = (&self.bound, &outputs.schemas) {
             match bound.check(schemas) {

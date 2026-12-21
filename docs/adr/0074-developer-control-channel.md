@@ -627,19 +627,25 @@ runs with no permissions, so the approval is checked only for a plugin that is a
 
 For a higher settings version, both manifests must list only the series role. The host checks
 again when compilation finishes, including for nodes of that kind added or left unbuilt in
-the meantime. It resolves the layers and known series settings as on open (ADR 0062), keeping
-unknown versions untouched. `Graph::migrate_series` journals the new settings and layers outside
-undo history, preserving ids, order, bound outputs, owners and placements. The host checks
-both history stacks against the original layers and series versions, even for a kind with no
-live series. Loss reports and backups follow the node upgrade rules above. A compilation,
-resolution or graph error leaves the graph, module and running series in place.
+the meantime. It resolves layers and series settings as on open (ADR 0062). A cache from
+a newer version stays untouched and takes no part in the upgrade. A cache without a version
+binds as saved. A malformed cache at a supported version stops the upgrade.
 
-When the module arrives, the series kind takes it and its settings schema, which the settings
-stack and `settings_schemas` read from then on. The host drops the running series of the kind,
-so at the next frame each starts on the new module with the settings the graph holds.
-The chart type probe binds defaults only. Errors starting, binding, feeding or drawing a
-series after publication are reported as usual (ADR 0065) and do not undo the upgrade.
+Before committing, the host probes the new module with defaults for the chart type, then
+starts each replacement and binds it with the proposed settings and current outputs.
+Outputs without a schema wait for one as at a frame (ADR 0065). A failure to compile,
+resolve, start, bind, fit available outputs or commit leaves the graph, history, module
+and running instances in place. File writes and external service calls cannot be undone.
 
+`Graph::migrate_series` journals the new settings and layers outside undo history, preserving
+ids, order, bound outputs, owners and placements. The host checks both history stacks against
+the original layers and series versions, even for a kind with no live series. Loss reports
+and backups follow the node upgrade rules above. The host installs the bound instances with
+the new module and schema and requests all rows for their first Feed. Feed and Draw failures
+are ordinary frame problems (ADR 0065).
+
+At the same settings version the host drops the running series of the kind when the module
+arrives. Each starts on the new module at the next frame with the settings the graph holds.
 Starting the series again changes nothing in the graph and adds no undo step: the `Reload` step
 holds the restarted nodes only, and undoing it, or any step before it, leaves the series on the
 new module. `Reloaded::series` lists the series that start again.

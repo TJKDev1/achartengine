@@ -472,8 +472,11 @@ node whose description doesn't match, such as one edited by hand.
 An upgrade of a plugin while the app runs, by an install or a hot reload
 ([ADR 0034](0034-node-usage-and-hot-reload.md)), that changes the settings version migrates the
 open workspace's layers the same way, and rebuilds the plugin's nodes from the new resolution
-outside the undo history. The host then sets the history again as a load does, so a history that
-names the plugin's old settings version is dropped, with the report. A reload that keeps the
+outside the undo history. For a standalone series plugin, the host keeps caches newer than the
+incoming schema intact and binds each replacement against the current outputs before committing
+([ADR 0074](0074-developer-control-channel.md)). A failed upgrade keeps the running graph,
+history, module and instances. On success the host sets the history as a load does, so a history
+that names the plugin's old settings version is dropped, with the report. A reload that keeps the
 settings version stays one undo step, as 0034 has it.
 
 ### What the schema tells a form

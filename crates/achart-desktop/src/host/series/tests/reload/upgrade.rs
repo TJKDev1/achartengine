@@ -13,6 +13,10 @@ use super::{
 use crate::{LayerTarget, TargetScope, Variant, WORKSPACE_FILE, tests::empty_folder};
 
 pub(super) fn build() -> Vec<u8> {
+    upgrade(&next_build())
+}
+
+fn upgrade(module: &[u8]) -> Vec<u8> {
     const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
         version: 2,
         steps: &[StaticStep {
@@ -29,11 +33,11 @@ pub(super) fn build() -> Vec<u8> {
         ..Histogram::SETTINGS
     };
     let bytes = encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap();
-    with_section(&next_build(), settings_schema::SECTION, &bytes).unwrap()
+    with_section(module, settings_schema::SECTION, &bytes).unwrap()
 }
 
 #[test]
-fn live_upgrade_uses_current_settings_once_and_starts_on_the_next_frame() {
+fn live_upgrade_binds_current_settings_before_the_next_frame() {
     let (mut host, chart, port) = histograms("series-upgrade-live");
     let graph = host.graph_mut();
     let _native = graph.add_series(bars(NATIVE, port, chart, 0.2)).unwrap();
@@ -72,7 +76,7 @@ fn live_upgrade_uses_current_settings_once_and_starts_on_the_next_frame() {
     series.settings_version = Some(2);
     series.settings = bars(PLUGIN, port, chart, 0.4).settings;
     assert_eq!(host.graph().series(id), Some(&series));
-    assert!(host.series().bound(id).is_none());
+    assert!(host.series().bound(id).is_some());
     assert!(draws_as(&mut host, &mut view, chart));
     assert!(matches!(
         host.begin_reload(PLUGIN, next_build(), &Approval::default()),
@@ -109,6 +113,7 @@ fn explicit_settings_win_and_unversioned_caches_survive() {
         scope: own.graph_scope(),
         version,
         values: Settings::new()
+            .with("column", "half")
             .with("bar_fraction", fraction)
             .encode()
             .unwrap(),
@@ -120,16 +125,90 @@ fn explicit_settings_win_and_unversioned_caches_survive() {
     assert_eq!(report.migrated_layers[0].target, own);
     assert_eq!(host.graph().layer(&own.key()), Some(&layer(2, 0.3)));
     assert_eq!(host.graph().series(old), Some(&legacy));
+    assert_eq!(host.series().bound(old).unwrap().legend[0].column, "close");
+    assert_eq!(host.series().bound(id).unwrap().legend[0].column, "half");
     let updated = host.graph().series(id).unwrap();
     assert_eq!(updated.settings_version, Some(2));
     assert_eq!(
         updated.settings,
         Histogram::SETTINGS
             .defaults()
+            .with("column", "half")
             .with("bar_fraction", 0.3)
             .encode()
             .unwrap()
     );
+}
+
+#[test]
+fn a_newer_cache_is_opaque_and_does_not_block_other_series() {
+    let (mut host, chart, port) = histograms("series-upgrade-future");
+    let mut series = bars(PLUGIN, port, chart, 0.5);
+    series.settings_version = Some(1);
+    let id = host.graph_mut().add_series(series.clone()).unwrap();
+    series.settings_version = Some(3);
+    series.settings = vec![0xc1];
+    let future = host.graph_mut().add_series(series.clone()).unwrap();
+
+    let report = reload(&mut host, build()).result.unwrap().unwrap();
+    assert_eq!(report.migrated_layers.len(), 1);
+    assert_eq!(
+        report.migrated_layers[0].target.scope,
+        TargetScope::Series(id)
+    );
+    assert_eq!(host.graph().series(future), Some(&series));
+    assert_eq!(host.graph().series(id).unwrap().settings_version, Some(2));
+    assert!(host.series().bound(id).is_some());
+}
+
+#[test]
+fn a_start_trap_or_failed_replacement_keeps_the_old_series_and_history() {
+    use super::{COMPUTE, Role, StaticManifest, encoded};
+    const MANIFEST: StaticManifest = StaticManifest {
+        roles: &[Role::Series],
+        ..COMPUTE
+    };
+    let mut trap = crate::install::fixtures::wasm(&encoded!(MANIFEST));
+    // (module (func $start unreachable) (start $start))
+    trap.extend_from_slice(&[
+        1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 8, 1, 0, 10, 5, 1, 3, 0, 0, 11,
+    ]);
+    let (mut host, chart, port) = histograms("series-upgrade-trap");
+    let graph = host.graph_mut();
+    let _native = graph.add_series(bars(NATIVE, port, chart, 0.5)).unwrap();
+    let mut series = bars(PLUGIN, port, chart, 0.5);
+    series.settings_version = Some(1);
+    let id = graph.add_series(series.clone()).unwrap();
+    let mut view = ChartView::new();
+    assert!(draws_as(&mut host, &mut view, chart));
+    let _extra = host.graph_mut().add_series(series.clone()).unwrap();
+    let _walked = host.undo().unwrap();
+    assert!(host.graph().can_redo());
+    let before = host.graph().save();
+    let error = reload(&mut host, upgrade(&trap)).result.unwrap_err();
+    assert!(matches!(error, DesktopError::Node(_)), "{error:?}");
+    assert_eq!(host.graph().save(), before);
+    assert!(host.series().bound(id).is_some());
+
+    // The defaults and first replacement bind. The second fails Bind or asks
+    // for a column the current output lacks. Neither may publish the first.
+    for (settings, reason) in [
+        (Settings::new(), "couldn't bind"),
+        (Histogram::SETTINGS.defaults(), "volume"),
+    ] {
+        series.settings_version = None;
+        series.settings = settings.encode().unwrap();
+        let other = host.graph_mut().add_series(series.clone()).unwrap();
+        let before = host.graph().save();
+        let error = reload(&mut host, build()).result.unwrap_err();
+        assert!(error.to_string().contains(reason), "{error:?}");
+        assert_eq!(host.graph().save(), before);
+        assert!(host.series().bound(id).is_some());
+        host.graph_mut().remove_series(other).unwrap();
+        assert!(draws_as(&mut host, &mut view, chart));
+    }
+    host.series_mut().drop_kind(PLUGIN);
+    assert!(draws_as(&mut host, &mut view, chart));
 }
 
 #[test]

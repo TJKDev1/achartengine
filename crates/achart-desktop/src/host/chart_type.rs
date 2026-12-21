@@ -223,6 +223,10 @@ impl Host {
             .ok()
             .and_then(|settings| self.bind(kind, &settings))
             .is_some_and(|bound| reads_prices(&bound));
+        self.set_chart_type_flag(kind, draws_prices);
+    }
+
+    pub(super) fn set_chart_type_flag(&mut self, kind: &str, draws_prices: bool) {
         if draws_prices {
             self.chart_types.insert(kind.to_owned());
         } else {
@@ -258,7 +262,7 @@ impl Host {
 }
 
 /// Whether `bound` reads one time-keyed input and only [`PRICE_COLUMNS`] of it, at least one.
-fn reads_prices(bound: &Bound) -> bool {
+pub(super) fn reads_prices(bound: &Bound) -> bool {
     let [main] = bound.inputs.as_slice() else {
         return false;
     };

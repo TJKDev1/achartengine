@@ -2,11 +2,16 @@
 
 use std::collections::BTreeMap;
 
+use achart_chart::{PreparedSeries, Problem};
 use achart_core::{
     Graph, HistoryDropped, NodeError, NodeMigration, SavedHistory, SavedNode, SeriesId,
     SettingsLayer, Unbuilt,
 };
+use achart_host::Runtime;
 use achart_host::settings_schema::SettingsSchema;
+use achart_host_wasmtime::WasmtimeRuntime;
+
+use crate::host::series::start_plugin;
 
 use super::{
     Host, LayerMigration, LayerTarget, Refresh, SavedLayers, history_mismatch, upgrade_layer,
@@ -55,8 +60,10 @@ impl Host {
         &mut self,
         plugin: &str,
         schema: &SettingsSchema,
+        module: &<WasmtimeRuntime as Runtime>::Module,
     ) -> Result<crate::Reloaded, crate::DesktopError> {
         let layers = self.plugin_layers(plugin);
+        let mut prepared = Vec::new();
         let mut updates = BTreeMap::<SeriesId, _>::new();
         let upgraded = self.resolve_upgrade(plugin, schema, layers, |saved| {
             for (id, current) in self
@@ -64,6 +71,10 @@ impl Host {
                 .series_in_order()
                 .filter(|(_, s)| s.kind == plugin)
             {
+                // An older module cannot interpret a future cache, even to bind it.
+                if current.settings_version.is_some_and(|v| v > schema.version) {
+                    continue;
+                }
                 let refresh =
                     saved
                         .refresh_series(schema, id, current)
@@ -72,9 +83,17 @@ impl Host {
                                 "cannot resolve settings for series {id:?} of {plugin}"
                             ),
                         })?;
-                if let Refresh::Rewritten(bytes) = refresh {
-                    updates.insert(id, bytes);
-                }
+                let settings = match refresh {
+                    Refresh::Rewritten(bytes) => updates.entry(id).or_insert(bytes),
+                    Refresh::Unchanged => &current.settings,
+                };
+                let replacement = start_plugin(&self.runtime, module, plugin)
+                    .map_err(Problem::Start)
+                    .and_then(|instance| PreparedSeries::bind(&self.graph, id, settings, instance))
+                    .map_err(|problem| NodeError {
+                        message: format!("series {id:?} of {plugin}: {problem}"),
+                    })?;
+                prepared.push(replacement);
             }
             Ok(())
         })?;
@@ -94,6 +113,10 @@ impl Host {
                 },
             )
             .map_err(crate::DesktopError::Migration)?;
+        self.series.drop_kind(plugin);
+        for replacement in prepared {
+            replacement.install(&mut self.graph, &mut self.series);
+        }
         Ok(crate::Reloaded {
             migrated_layers: upgraded.changes,
             history_dropped,
