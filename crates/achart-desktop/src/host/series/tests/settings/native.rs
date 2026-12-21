@@ -58,6 +58,33 @@ const DEFAULT_STROKE: (Paint, Dash) = (
 );
 
 #[test]
+fn an_outdated_native_series_copy_is_listed_until_updated() {
+    let (mut host, _, id, _) = native_line("native-series-outdated");
+    let schema = host.schema_of(NATIVE_LINE).unwrap();
+    let mut prefs = Preferences::empty(empty_folder("native-line-copy").join("preferences.toml"));
+    prefs
+        .set_plugin(
+            NATIVE_LINE,
+            schema,
+            schema.defaults().with("color", "#112233"),
+        )
+        .unwrap();
+    let saved = prefs.your_defaults(NATIVE_LINE, schema);
+    let _previous = host.set_preferences(prefs);
+    assert_eq!(host.outdated_defaults_copies(), [NATIVE_LINE]);
+    assert_eq!(series_settings(&host, id).str("color"), Ok("{color.line}"));
+    host.update_defaults_copy(NATIVE_LINE, saved.as_your_defaults())
+        .unwrap();
+    assert!(host.outdated_defaults_copies().is_empty());
+    assert_eq!(series_settings(&host, id).str("color"), Ok("#112233"));
+    assert!(matches!(
+        host.undo().unwrap(),
+        achart_core::Walked::Step { .. }
+    ));
+    assert_eq!(host.outdated_defaults_copies(), [NATIVE_LINE]);
+}
+
+#[test]
 fn a_native_kind_lists_the_schema_its_series_declares() {
     let folder = empty_folder("native-series-schemas");
     let mut host = new_host(&folder);

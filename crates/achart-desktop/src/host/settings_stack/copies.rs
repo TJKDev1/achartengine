@@ -16,16 +16,15 @@ use super::{
 use crate::host::Host;
 
 impl Host {
-    /// The loaded plugins, by id, whose copy of your defaults in the workspace differs from the
+    /// The plugins and series kinds, by id, whose workspace copy of your defaults differs from the
     /// one the host's preferences hold, for the app to offer to update with
     /// [`update_defaults_copy`](Self::update_defaults_copy) when it opens the workspace (ADR
     /// 0062). The copy and the file differ if one holds values, for every symbol and timeframe
-    /// or for a variant, that the other doesn't, read at the plugin's settings version.
+    /// or for a variant, that the other doesn't, read at the loaded settings version.
     ///
-    /// A plugin with no node and no copy in the workspace isn't listed, since its first node
-    /// takes the file's then. One whose node was added before the file held your defaults is,
-    /// since its copy is empty. One whose section in the file is for a newer settings version
-    /// than the plugin's isn't, since the plugin can't read it.
+    /// The first node or series takes the copy, even if the file has no values for it yet.
+    /// Kinds with no node, series or copy are omitted, as are preferences saved for a newer
+    /// settings version than the host can read.
     ///
     /// It lists none before the app hands the host its preferences.
     #[must_use]
@@ -33,9 +32,7 @@ impl Host {
         let Some(preferences) = self.preferences() else {
             return Vec::new();
         };
-        self.plugins
-            .iter()
-            .filter_map(|(plugin, loaded)| Some((plugin, loaded.schema.as_ref()?)))
+        self.settings_schemas()
             .filter(|(plugin, schema)| {
                 let saved = preferences.your_defaults(plugin, schema);
                 saved.version <= schema.version
@@ -43,7 +40,7 @@ impl Host {
                     && defaults_layers(plugin, saved.as_your_defaults())
                         .is_ok_and(|file| self.copy_differs(plugin, schema, file))
             })
-            .map(|(plugin, _)| plugin.clone())
+            .map(|(plugin, _)| plugin.to_owned())
             .collect()
     }
 

@@ -40,7 +40,7 @@ use achart_workspace::share::DefaultsVariant;
 
 use super::factory::{Linked, keep_links, node_error};
 use super::{Host, SeriesKind};
-use crate::DesktopError;
+use crate::{DesktopError, SavedDefaults};
 
 /// A layer of a settings stack: whose values it holds, for which plugin,
 /// and for which of a chart's symbols and timeframes.
@@ -344,6 +344,16 @@ struct Pending {
     owners: BTreeMap<Subject, Option<Owner>>,
 }
 
+impl Pending {
+    fn with_copy(copy: &[(Vec<u8>, SettingsLayer)]) -> Self {
+        let mut pending = Self::default();
+        for (key, layer) in copy {
+            pending.layers.insert(key.clone(), Some(layer.clone()));
+        }
+        pending
+    }
+}
+
 /// A node an edit replaces, built from its new description.
 struct Rebuilt {
     node: NodeId,
@@ -352,7 +362,7 @@ struct Rebuilt {
     linked: Linked,
 }
 
-/// What an edit makes besides itself: the own layers it writes from descriptions, and the
+/// What an edit makes besides itself: the settings layers it seeds and the
 /// nodes and series whose settings it changes.
 #[derive(Default)]
 struct Plan {
@@ -462,10 +472,7 @@ impl Host {
     ) -> Result<NodeId, DesktopError> {
         let schema = self.schema_of(plugin)?;
         let copy = self.defaults_copy(plugin, your_defaults)?;
-        let mut pending = Pending::default();
-        for (key, layer) in &copy {
-            pending.layers.insert(key.clone(), Some(layer.clone()));
-        }
+        let pending = Pending::with_copy(&copy);
         let stack = self.stack_of(plugin, owner, None, &pending);
         let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
         let description = NodeDescription {
@@ -477,22 +484,49 @@ impl Host {
     }
 
     /// Adds `series` with the settings its stack resolves to in place of its own, and returns
-    /// its id.
+    /// its id. On first use it copies the kind's defaults from the host's preferences.
     ///
     /// # Errors
     ///
-    /// [`StackError::NoSchema`] if no loaded plugin of the series' kind has a settings schema,
-    /// and [`StackError::Series`] if the graph refuses the series.
+    /// As [`add_resolved_series_with_defaults`](Self::add_resolved_series_with_defaults).
     pub fn add_resolved_series(&mut self, series: Series) -> Result<SeriesId, StackError> {
+        let saved = self.saved_defaults(&series.kind);
+        self.add_resolved_series_with_defaults(series, saved.as_your_defaults())
+    }
+
+    /// Adds a series resolved over the workspace's copy of the kind's defaults.
+    ///
+    /// The first add copies `defaults`, including variants, in the series' undo step.
+    /// A workspace with any copy layer, node or series of the kind keeps its copy.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::NoSchema`] if the kind has no schema, [`StackError::TooLarge`] if a
+    /// layer is too large, [`StackError::Unencodable`] if the settings don't encode, or
+    /// [`StackError::Series`] if the graph refuses the series.
+    pub fn add_resolved_series_with_defaults(
+        &mut self,
+        series: Series,
+        defaults: YourDefaults<'_>,
+    ) -> Result<SeriesId, StackError> {
         let schema = self.schema_of(&series.kind)?;
-        let stack = self.stack_of(&series.kind, series.owner, None, &Pending::default());
-        let resolved = self.resolve_stack(schema, &stack, &Pending::default(), false)?;
+        let copy = self.defaults_copy(&series.kind, defaults)?;
+        let pending = Pending::with_copy(&copy);
+        let stack = self.stack_of(&series.kind, series.owner, None, &pending);
+        let resolved = self.resolve_stack(schema, &stack, &pending, false)?;
         let series = Series {
             settings_version: Some(schema.version),
             settings: encoded(&resolved.settings)?,
             ..series
         };
-        self.graph.add_series(series).map_err(StackError::Series)
+        // Add first so a refused series leaves the copy and the redo history alone.
+        let plan = Plan {
+            seeds: copy,
+            ..Plan::default()
+        };
+        self.apply(plan, |graph| {
+            graph.add_series(series).map_err(StackError::Series)
+        })
     }
 
     /// The settings `series`, whose id is `id`, would have as a series of `kind`: what `kind`'s
@@ -959,6 +993,14 @@ impl Host {
             None => Err(missing),
             Some(kind) if *kind == target.plugin => Ok(()),
             Some(_) => Err(StackError::WrongPlugin(target.clone())),
+        }
+    }
+
+    /// Your defaults for `plugin` from the host's preferences, empty without a file or schema.
+    pub(crate) fn saved_defaults(&self, plugin: &str) -> SavedDefaults {
+        match (self.preferences(), self.schema_of(plugin)) {
+            (Some(preferences), Ok(schema)) => preferences.your_defaults(plugin, schema),
+            (None, _) | (_, Err(_)) => SavedDefaults::default(),
         }
     }
 

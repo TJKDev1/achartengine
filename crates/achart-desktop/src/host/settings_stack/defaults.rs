@@ -215,25 +215,6 @@ impl Host {
         }
     }
 
-    /// Whether the workspace has taken a copy of your defaults for `plugin`: it holds the copy,
-    /// or a node or series of the plugin (ADR 0062).
-    fn took_defaults_copy(&self, plugin: &str) -> bool {
-        let all = LayerTarget {
-            plugin: plugin.to_owned(),
-            scope: TargetScope::Defaults,
-            variant: Variant::All,
-        };
-        self.graph.layer(&all.key()).is_some()
-            || self
-                .graph
-                .descriptions()
-                .any(|(_, node)| node.kind == plugin)
-            || self
-                .graph
-                .series_in_order()
-                .any(|(_, series)| series.kind == plugin)
-    }
-
     /// The edit of the workspace's copy that setting `fields` makes, if the workspace has
     /// taken one, and the replaces and series edits it causes.
     fn plan_copy(
@@ -242,7 +223,7 @@ impl Host {
         variant: &Variant,
         fields: &[(&str, Option<Setting>)],
     ) -> Result<(Plan, Option<CopyEdit>), DefaultsError> {
-        if !self.took_defaults_copy(plugin) {
+        if !self.took_copy_on_add(plugin) {
             return Ok((Plan::default(), None));
         }
         let target = LayerTarget {

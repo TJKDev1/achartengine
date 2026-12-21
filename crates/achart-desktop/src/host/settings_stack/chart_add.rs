@@ -152,8 +152,7 @@ pub(crate) struct StartedAdd {
     /// `version`.
     own: Option<Vec<u8>>,
     version: u32,
-    /// The layers of the workspace's copy of your defaults, with their keys, if this add makes
-    /// the workspace's first node of the plugin.
+    /// Layers copied on first use of the compute plugin or the series kind.
     copy: Vec<(Vec<u8>, SettingsLayer)>,
     /// The output that feeds each of the node's inputs, in their order.
     wires: Vec<OutputPort>,
@@ -207,19 +206,27 @@ impl Host {
     pub(crate) fn start_chart_add(
         &self,
         add: &AddToChart<'_>,
+        series_defaults: YourDefaults<'_>,
     ) -> Result<StartedAdd, AddToChartError> {
         let unknown = || AddToChartError::UnknownPlugin(add.plugin.to_owned());
         let loaded = self.plugins.get(add.plugin).ok_or_else(unknown)?;
         if loaded.role != Role::Compute {
             return Err(unknown());
         }
-        if !self.series_kinds.contains_key(add.series) {
-            return Err(AddToChartError::UnknownSeries(add.series.to_owned()));
-        }
+        let kind = self
+            .series_kinds
+            .get(add.series)
+            .ok_or_else(|| AddToChartError::UnknownSeries(add.series.to_owned()))?;
         if self.graph.chart(add.chart).is_none() {
             return Err(AddToChartError::NoSuchChart(add.chart));
         }
-        let settings = self.chart_add_settings(add)?;
+        let mut settings = self.chart_add_settings(add)?;
+        // Every column reads the same copy. A plugin with both roles shares one stack.
+        if add.series != add.plugin && kind.schema().is_some() {
+            settings
+                .copy
+                .extend(self.defaults_copy(add.series, series_defaults)?);
+        }
         let own = layer_bytes(add.inputs)?;
         let description = NodeDescription {
             kind: add.plugin.to_owned(),
@@ -311,10 +318,7 @@ impl Host {
             return Err(AddToChartError::Invalid(invalid));
         }
         let copy = self.defaults_copy(add.plugin, add.your_defaults)?;
-        let mut pending = Pending::default();
-        for (key, layer) in &copy {
-            pending.layers.insert(key.clone(), Some(layer.clone()));
-        }
+        let pending = Pending::with_copy(&copy);
         let stack = self.stack_of(add.plugin, Some(Owner::Chart(add.chart)), None, &pending);
         let resolved = self.resolve_over(schema, &stack, &pending, &encoded(add.inputs)?)?;
         Ok(AddSettings {

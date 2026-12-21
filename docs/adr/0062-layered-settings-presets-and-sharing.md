@@ -299,38 +299,46 @@ settings version first. A section written for a newer settings version is kept a
 refused for edits, as a layer from a newer version is in the form, and an undo through the
 preferences leaves it alone. Keeping a copy of a file whose migration dropped values is #331's.
 
-A workspace keeps a copy of your defaults for each plugin it has nodes of, taken when its first
-node of that plugin is added, and a copy of each preset its nodes follow. A copy is a settings
-layer, so it is saved, journaled and undone like any other. A change to your defaults or a
-preset in the app's settings screen updates the open workspace's copy as one edit with the
-replaces it causes. When a workspace opens and a copy differs from the file it came from, the
-host keeps the copy and lists the difference, and the app can offer to update it, which is an
-edit like any other.
+A workspace copies your defaults for a plugin or series kind on the first add.
+It also copies each preset its nodes follow. A copy is a settings layer, so it is saved,
+journaled and undone like any other. A change to your defaults or a preset in the app's settings
+screen updates the open workspace's copy as one edit with the replacements it causes. When a
+workspace opens and a copy differs from the file it came from, the host keeps the copy and lists
+the difference. The app can offer to update it.
 
-(Amended by #329.) The desktop host takes the copy of your defaults on every path that adds a
-node: opening a catalog's entry, adding to a chart, `Host::add_resolved` and `Host::add_node`,
-which take a `YourDefaults` from the app. The copy's layers and the add are one undo step, and
-a node `add_resolved` adds resolves over the copy its add took. A workspace that holds a node of
-the plugin or a layer of the copy, even only a variant's, takes no other.
-`Host::outdated_defaults_copies` lists the loaded plugins whose copy reads differently from the
-preferences file at the plugin's settings version: a value, or a variant, that one holds and the
-other doesn't. It leaves out a plugin with no node and no copy, and one whose section in the file
-is for a newer settings version. `Host::update_defaults_copy` makes the copy the file's, dropping
-the variants the file doesn't hold, in one undo group with the node replacements and series
-updates it causes.
+(Amended by #329.) The desktop host takes the copy on every path that adds a node: opening a
+catalog entry, adding to a chart, `Host::add_resolved` and `Host::add_node`. The app passes
+`YourDefaults` for the node. The new node resolves over the copy, and both are one undo step.
+A workspace that holds a node or series of the plugin or a layer of the copy, even only a
+variant's, takes no other. An empty copy needs no layer: the node or series records first use.
 
-(Amended by #633.) The desktop host owns the preferences file. The app opens it at startup and
-hands it over with `Host::set_preferences`, then reads and changes it through
-`Host::preferences` and `preferences_mut`. A shell's call to open a panel goes straight to the
-host, so the host reads your defaults from the file it owns, the same file the app edits. A panel
-a shell opens takes a workspace copy of those defaults, as other adds do. The host's edits of your defaults
-(`Host::set_your_defaults`, `undo_with_preferences`, `redo_with_preferences`, `reset_chart`) and
-`Host::outdated_defaults_copies` use the file the host owns, and refuse an edit with
-`PreferencesError::NotHeld` before the app hands it over. The adds that take a `YourDefaults`
-keep taking it from the app, which reads it from `Host::preferences`, and the command palette's
-adds and providers read the host's file too. A shared `Rc<RefCell<Preferences>>` would also
-leave one file, but the borrow checker couldn't check its borrows, and the host already holds
-the graph every edit of your defaults goes with.
+For series (#807), `Host::add_resolved_series` and `Windows::add_to_chart` read the series
+kind's defaults from the host's preferences. These methods had no argument for series defaults,
+so existing callers get the copy without changing how they add lines. Apps can supply values
+through `Host::add_resolved_series_with_defaults` or `Windows::add_to_chart_with_series_defaults`.
+On a chart add, `AddToChart::your_defaults` supplies the indicator's settings separately.
+All output lines share one copy and each line's output column wins over the stack. The copies
+and the add form one undo step.
+
+`Host::outdated_defaults_copies` lists the plugins and series kinds whose workspace copy differs
+from the preferences file at the loaded settings version. It compares all values and variants,
+including those only one side holds. It skips kinds with no node, series or copy, and sections
+saved for a newer settings version. `Host::update_defaults_copy` replaces the copy with the
+file's values, dropping variants the file doesn't hold, in one undo group with the node
+replacements and series updates it causes.
+
+(Amended by #633 and #807.) The desktop host owns the preferences file. The app opens it at
+startup and hands it over with `Host::set_preferences`, then reads and changes it through
+`Host::preferences` and `preferences_mut`. When the app passes `YourDefaults`, it can read the
+values from `Host::preferences`. Shell panel opens, palette adds and providers, and series adds
+without explicit defaults read the host's file directly. A panel a shell opens takes a workspace
+copy of those defaults, as other adds do.
+
+The host's edits of your defaults (`Host::set_your_defaults`, `undo_with_preferences`,
+`redo_with_preferences`, `reset_chart`) and `Host::outdated_defaults_copies` use that file.
+Edits fail with `PreferencesError::NotHeld` before the app hands it over. A shared
+`Rc<RefCell<Preferences>>` would also leave one file, but the borrow checker couldn't check its
+borrows, and the host already holds the graph every edit of your defaults goes with.
 
 An edit of your defaults changes a file outside the workspace, which the graph's history can't
 take back, so the step carries the file's change as an app edit of the desktop host's own. Its

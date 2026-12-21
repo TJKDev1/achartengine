@@ -2738,6 +2738,7 @@ pub fn achart_desktop::Host::watch_views(&mut self)
 impl achart_desktop::Host
 pub fn achart_desktop::Host::add_resolved(&mut self, &str, core::option::Option<achart_core::chart::Owner>, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_core::graph::NodeId, achart_desktop::DesktopError>
 pub fn achart_desktop::Host::add_resolved_series(&mut self, achart_core::series::Series) -> core::result::Result<achart_core::series::SeriesId, achart_desktop::StackError>
+pub fn achart_desktop::Host::add_resolved_series_with_defaults(&mut self, achart_core::series::Series, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_core::series::SeriesId, achart_desktop::StackError>
 pub fn achart_desktop::Host::move_chart(&mut self, achart_core::chart::ChartId, achart_core::chart::WindowId) -> core::result::Result<(), achart_desktop::StackError>
 pub fn achart_desktop::Host::resolve_settings(&self, achart_desktop::Subject) -> core::result::Result<achart_host::settings_stack::Resolved, achart_desktop::StackError>
 pub fn achart_desktop::Host::set_chart_symbol(&mut self, achart_core::chart::ChartId, alloc::string::String) -> core::result::Result<(), achart_desktop::StackError>
@@ -4970,6 +4971,7 @@ pub fn achart_desktop::Windows::walked(&mut self, &achart_core::graph::Graph, &[
 pub fn achart_desktop::Windows::window(&self, achart_desktop::WindowKey) -> core::option::Option<&achart_desktop::ChartWindow>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::add_to_chart(&mut self, &mut achart_desktop::Host, &achart_desktop::AddToChart<'_>) -> core::result::Result<achart_desktop::AddedToChart, achart_desktop::AddToChartError>
+pub fn achart_desktop::Windows::add_to_chart_with_series_defaults(&mut self, &mut achart_desktop::Host, &achart_desktop::AddToChart<'_>, achart_desktop::YourDefaults<'_>) -> core::result::Result<achart_desktop::AddedToChart, achart_desktop::AddToChartError>
 impl achart_desktop::Windows
 pub fn achart_desktop::Windows::close_panel(&mut self, &mut achart_desktop::Host, achart_desktop::WindowKey, achart_core::graph::NodeId) -> core::result::Result<core::option::Option<achart_desktop::WindowKey>, achart_desktop::WindowError>
 pub fn achart_desktop::Windows::cursor(&self, achart_desktop::WindowKey) -> achart_abi::panel::Cursor

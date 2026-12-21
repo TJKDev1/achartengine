@@ -183,7 +183,7 @@ impl PaletteLayer {
             return Err(PaletteAddError::NotContained(plugin.to_owned()));
         }
         let chart = self.chart(windows)?;
-        let defaults = your_defaults(host, plugin);
+        let defaults = host.saved_defaults(plugin);
         let to_chart = to_chart(add, chart, (plugin, inputs, place), &defaults);
         let added = windows
             .begin_add(host, &to_chart)
@@ -213,7 +213,7 @@ impl PaletteLayer {
         }
         self.abandon(windows, host)?;
         let chart = self.chart(windows)?;
-        let defaults = your_defaults(host, plugin);
+        let defaults = host.saved_defaults(plugin);
         let to_chart = to_chart(add, chart, (plugin, inputs, place), &defaults);
         windows
             .add_to_chart(host, &to_chart)
@@ -241,15 +241,6 @@ impl PaletteLayer {
             .and_then(|key| windows.window(key))
             .and_then(crate::ChartWindow::focus)
             .ok_or(PaletteAddError::NoChart)
-    }
-}
-
-/// Your defaults for `plugin` from the host's preferences, for the schema the host loaded it
-/// with, or none if the host holds no preferences or the plugin has no schema.
-pub(super) fn your_defaults(host: &Host, plugin: &str) -> SavedDefaults {
-    match (host.preferences(), host.schema_of(plugin)) {
-        (Some(preferences), Ok(schema)) => preferences.your_defaults(plugin, schema),
-        (None, _) | (_, Err(_)) => SavedDefaults::default(),
     }
 }
 
