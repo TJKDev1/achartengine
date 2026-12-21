@@ -3401,6 +3401,7 @@ pub achart_desktop::Opened::dropped_drawings: alloc::vec::Vec<achart_core::graph
 pub achart_desktop::Opened::history_dropped: core::option::Option<achart_core::graph::saved::HistoryDropped>
 pub achart_desktop::Opened::migrated_layers: alloc::vec::Vec<achart_desktop::LayerMigration>
 pub achart_desktop::Opened::rewritten_nodes: alloc::vec::Vec<achart_core::graph::NodeId>
+pub achart_desktop::Opened::rewritten_series: alloc::vec::Vec<achart_core::series::SeriesId>
 pub achart_desktop::Opened::seeded_layers: alloc::vec::Vec<achart_core::graph::NodeId>
 pub achart_desktop::Opened::unbuilt: alloc::vec::Vec<achart_core::graph::saved::Unbuilt>
 pub achart_desktop::Opened::unconnected: alloc::vec::Vec<achart_core::graph::saved::Unconnected>

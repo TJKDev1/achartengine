@@ -167,6 +167,12 @@ schema is unknown, the version is `None`. This includes series read from workspa
 [version 8](0066-windows-in-workspace-json.md): the installed schema cannot tell us which
 version produced the saved bytes.
 
+On open the host resolves a series with a known version like a node. An explicit own layer
+takes precedence over the cache. Without one, the cached settings supply the own layer at the
+saved version. The host writes the new version with the resolved bytes. An unknown version
+leaves the cache intact. A series in undo or redo with a known version that differs from the
+installed schema invalidates the history like a node description.
+
 The journal records the layer edits and the descriptions of the adds and replaces, with the
 resolved bytes. A replay builds each node from the recorded bytes and never resolves, so it
 doesn't depend on the preferences, the preset files or the resolver's code. The layer edits are
