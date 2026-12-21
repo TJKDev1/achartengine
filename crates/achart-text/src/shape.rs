@@ -1,6 +1,10 @@
 //! Shaping text into positioned glyphs.
 
-use harfrust::{Buffer, Direction, ShapeOptions, ShaperFont};
+use std::sync::OnceLock;
+
+use harfrust::{
+    Buffer, Direction, Feature, Script, ShapeOptions, ShapePlan, ShapePlanKey, ShaperFont, Tag,
+};
 use skrifa::Font;
 
 /// One shaped glyph, in pixels from the start of the text, y growing downward.
@@ -26,6 +30,11 @@ pub(crate) struct ShapedRun {
 /// Shapes `content` at `size` pixels per em, and says which way it runs. Text with no script of
 /// its own, such as digits, runs left to right. Text the shaper rejects gets no glyphs.
 pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
+    // Inter Regular is the only face here. Its lookup plans depend on the segment
+    // properties and features, not the label or pixel size. Keep the two common
+    // plans across frames and let harfrust plan other scripts as usual.
+    static INTER_PLANS: OnceLock<[ShapePlan; 2]> = OnceLock::new();
+
     let mut buffer = Buffer::new();
     buffer.push_str(content);
     buffer.guess_segment_properties();
@@ -33,7 +42,18 @@ pub(crate) fn shape_run(font: &Font, content: &str, size: f32) -> ShapedRun {
         buffer.set_direction(Direction::LeftToRight);
     }
     let shaping_font = ShaperFont::new(font);
-    if harfrust::shape(&shaping_font, &mut buffer, ShapeOptions::new()).is_err() {
+    // Tabular digits keep prices aligned as their values change (ADR 0061).
+    let features = [Feature::new(Tag::new(b"tnum"), 1, ..)];
+    let plans = INTER_PLANS.get_or_init(|| {
+        [None, Some(Script::LATIN)]
+            .map(|script| ShapePlan::new(font, Direction::LeftToRight, script, None, &features))
+    });
+    let key = ShapePlanKey::new(font, buffer.script(), buffer.direction())
+        .language(buffer.language())
+        .features(&features);
+    let plan = plans.iter().find(|plan| key.matches(plan));
+    let options = ShapeOptions::new().features(&features).plan(plan);
+    if harfrust::shape(&shaping_font, &mut buffer, options).is_err() {
         return ShapedRun::default();
     }
     let right_to_left = buffer.direction() == Direction::RightToLeft;
@@ -89,6 +109,17 @@ mod tests {
 
     fn glyph_id(character: char) -> u32 {
         font().charmap().map_unicode(character).unwrap().to_u32()
+    }
+
+    #[test]
+    fn digits_have_equal_advances() {
+        let digits = shape("0123456789", 20.0);
+        assert_eq!(digits.len(), 10);
+        let width = digits[0].advance;
+        assert!(width > 0.0);
+        for digit in digits {
+            assert!((digit.advance - width).abs() < f32::EPSILON, "{digit:?}");
+        }
     }
 
     #[test]
