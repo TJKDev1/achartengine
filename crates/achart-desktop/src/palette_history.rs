@@ -206,7 +206,8 @@ impl PaletteHistoryFile {
         &self.history
     }
 
-    /// Problems reported when [`open`](Self::open) read the file, until the next save or clear.
+    /// Problems from the latest successful read, until the next save or clear.
+    /// An edit can refresh these warnings even when it changes no rows.
     ///
     /// Includes skipped body lines (`line > 0`) and overflow eviction when the file held more
     /// than [`MAX_HISTORY_ENTRIES`](achart_palette::MAX_HISTORY_ENTRIES) entries (`line == 0`).
@@ -320,6 +321,8 @@ impl PaletteHistoryFile {
     ///
     /// # Errors
     ///
+    /// Reads the current history even if this handle has no rows. A damaged history file
+    /// can therefore cause an error until repaired or cleared.
     /// Attempts both saves. Each successful change stands. The in-memory index forgets the
     /// plugin even if the cache cannot be updated. Retry this call after fixing the reported file error.
     pub fn remove_plugin(&mut self, plugin: &str) -> Result<bool, PaletteHistoryError> {
@@ -395,8 +398,8 @@ impl PaletteHistoryFile {
     }
 }
 
-// Two handles can stage pages before the first file exists. Comparing file bytes alone
-// can't tell those handles that a clear or plugin removal invalidated their pending pages.
+// Each path has one lock in this process. Only the symbol cache uses the counter:
+// a clear or plugin removal invalidates pending pages even before the first file exists.
 type Generation = Mutex<u64>;
 
 fn generation(path: &Path) -> Arc<Generation> {
