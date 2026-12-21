@@ -204,8 +204,8 @@ pub(crate) struct WorkspaceFile {
     folder: PathBuf,
     bytes: Vec<u8>,
     layers: BTreeMap<Vec<u8>, SettingsLayer>,
-    // A saved node can carry its settings directly, without a separate layer.
-    node_versions: BTreeMap<Vec<u8>, u32>,
+    // A saved node or series can carry its settings directly, without a separate layer.
+    implicit_versions: BTreeMap<Vec<u8>, u32>,
     // Losses on open still need a backup if the user later removes the layer or plugin.
     lost: BTreeMap<Vec<u8>, (String, u32)>,
     // Schema versions that would drop values from the saved layer at each key.
@@ -215,15 +215,15 @@ pub(crate) struct WorkspaceFile {
 
 impl WorkspaceFile {
     pub(crate) fn record_upgrade(&mut self, changes: &[LayerMigration]) {
-        // The live version can be ahead of the file. A rule created since the last
-        // save has nothing to back up, even if the upgrade dropped some of its values.
+        // The live version can be ahead of the file. A rule or node created since
+        // the last save has nothing to back up.
         for change in changes.iter().filter(|change| !change.dropped.is_empty()) {
             let key = change.target.key();
             let saved = self
                 .layers
                 .get(&key)
                 .map(|layer| layer.version)
-                .or_else(|| self.node_versions.get(&key).copied());
+                .or_else(|| self.implicit_versions.get(&key).copied());
             if let Some(version) = saved {
                 self.lost
                     .entry(key)
@@ -237,18 +237,39 @@ impl WorkspaceFile {
     }
 }
 
-fn saved_node_versions(graph: &SavedGraph) -> BTreeMap<Vec<u8>, u32> {
-    graph
-        .nodes
-        .iter()
-        .map(|node| {
-            let target = LayerTarget {
-                plugin: node.description.kind.clone(),
-                scope: TargetScope::Node(node.id),
-                variant: Variant::All,
-            };
-            (target.key(), node.description.settings_version)
-        })
+// Use the same keys as explicit layers, including the plugin and the node or series id.
+fn implicit_settings(graph: &SavedGraph) -> impl Iterator<Item = (Vec<u8>, (u32, &[u8]))> {
+    let nodes = graph.nodes.iter().map(|node| {
+        let target = LayerTarget {
+            plugin: node.description.kind.clone(),
+            scope: TargetScope::Node(node.id),
+            variant: Variant::All,
+        };
+        (
+            target.key(),
+            (
+                node.description.settings_version,
+                node.description.settings.as_slice(),
+            ),
+        )
+    });
+    let series = graph.series.iter().filter_map(|entry| {
+        let version = entry.series.settings_version?;
+        let target = LayerTarget {
+            plugin: entry.series.kind.clone(),
+            scope: TargetScope::Series(entry.id),
+            variant: Variant::All,
+        };
+        Some((target.key(), (version, entry.series.settings.as_slice())))
+    });
+    nodes
+        .chain(series)
+        .filter(|(key, _)| !graph.layers.contains_key(key))
+}
+
+fn saved_versions(graph: &SavedGraph) -> BTreeMap<Vec<u8>, u32> {
+    implicit_settings(graph)
+        .map(|(key, (version, _))| (key, version))
         .collect()
 }
 
@@ -267,7 +288,7 @@ fn losses_on_open(changes: &[LayerMigration]) -> BTreeMap<Vec<u8>, (String, u32)
 
 /// A previous save may already have protected other rules of this plugin. Reuse its
 /// original only if it also holds every layer this save would lose, byte for byte.
-fn covers_layers(path: &Path, layers: &[(&[u8], Option<&SettingsLayer>)]) -> bool {
+fn covers_layers(path: &Path, source: &[u8], layers: &[(&[u8], Option<&SettingsLayer>)]) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return false;
     };
@@ -280,9 +301,35 @@ fn covers_layers(path: &Path, layers: &[(&[u8], Option<&SettingsLayer>)]) -> boo
     let Ok(read) = Workspace::from_json(&text) else {
         return false;
     };
-    layers
-        .iter()
-        .all(|&(key, old)| old.is_some() && read.workspace.graph.layers.get(key) == old)
+    let backup = &read.workspace.graph;
+    let mut implicit = Vec::new();
+    for &(key, old) in layers {
+        if let Some(layer) = old {
+            if backup.layers.get(key) != Some(layer) {
+                return false;
+            }
+        } else {
+            implicit.push(key);
+        }
+    }
+    if implicit.is_empty() {
+        return true;
+    }
+    // Other rules may have changed since the first backup. Compare the original
+    // descriptions only on a name collision, without retaining another copy in memory.
+    let Ok(text) = std::str::from_utf8(source) else {
+        return false;
+    };
+    let Ok(original) = Workspace::from_json(text) else {
+        return false;
+    };
+    let before: BTreeMap<_, _> = implicit_settings(&original.workspace.graph).collect();
+    let kept: BTreeMap<_, _> = implicit_settings(backup).collect();
+    implicit.into_iter().all(|key| {
+        before
+            .get(key)
+            .is_some_and(|settings| kept.get(key) == Some(settings))
+    })
 }
 
 impl Host {
@@ -327,8 +374,7 @@ impl Host {
         let mut losses = BTreeMap::<_, Vec<_>>::new();
         for (key, group) in &source.lost {
             let layers = losses.entry(group.clone()).or_default();
-            // An implicit or legacy layer exists only in the saved cache. In that case
-            // keep_original must find an exact copy of the source to reuse a backup.
+            // A missing layer means the saved description holds the values.
             layers.push((key.as_slice(), source.layers.get(key)));
         }
         for (key, old) in &source.layers {
@@ -368,7 +414,8 @@ impl Host {
                 &format!("{plugin}-v{version}"),
             );
             if let Err(error) = keep_original(&path, &source.bytes)
-                && (error.kind() != io::ErrorKind::AlreadyExists || !covers_layers(&path, &layers))
+                && (error.kind() != io::ErrorKind::AlreadyExists
+                    || !covers_layers(&path, &source.bytes, &layers))
             {
                 return Err(WorkspaceError::Io { path, error });
             }
@@ -428,7 +475,7 @@ impl Host {
             warnings,
         } = read;
         let source_layers = workspace.graph.layers.clone();
-        let node_versions = saved_node_versions(&workspace.graph);
+        let implicit_versions = saved_versions(&workspace.graph);
         let legacy = version < 6;
         let seeded_layers = if legacy {
             self.seed_node_layers(&mut workspace.graph)
@@ -455,7 +502,7 @@ impl Host {
             folder: source,
             bytes: text.into_bytes(),
             layers: source_layers,
-            node_versions,
+            implicit_versions,
             lost: losses_on_open(&migrated_layers),
             ..WorkspaceFile::default()
         };
@@ -619,7 +666,7 @@ impl Host {
             folder: destination,
             lossy_upgrades,
             bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
-            node_versions: saved_node_versions(&workspace.graph),
+            implicit_versions: saved_versions(&workspace.graph),
             layers: workspace.graph.layers,
             lost: BTreeMap::new(),
             backups,
