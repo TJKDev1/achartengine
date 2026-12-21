@@ -264,8 +264,7 @@ impl Host {
         // layers here and let the graph at save time decide which upgrades survived.
         let mut keys = Vec::new();
         for (key, old) in &self.workspace_file.layers {
-            if old.version < version
-                && let Some(target) = LayerTarget::from_key(key, old.scope)
+            if let Some(target) = LayerTarget::from_key(key, old.scope)
                 && target.plugin == plugin
                 && target.migration_drops_values(schema, old)
             {
