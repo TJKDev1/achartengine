@@ -615,7 +615,7 @@ mod tests {
     fn only_system_and_administrators_may_share_the_users_folder() {
         let user = sid_text(&current_user().unwrap());
         for (case, extra) in [
-            ("admin", "(A;;FA;;;SY)(A;;FA;;;BA)"),
+            ("admin", "(A;;FA;;;SY)(A;;FA;;;S-1-5-32-544)"),
             ("everyone", "(A;;FR;;;WD)"),
         ] {
             let folder = crate::tests::empty_folder(&format!("dev-{case}"));
