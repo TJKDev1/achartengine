@@ -5,20 +5,20 @@ use std::collections::BTreeMap;
 use achart_draw::text::{Boundary, Metrics, Run};
 use skrifa::Font;
 
-use crate::MAX_SIZE;
-use crate::shape::{PreparedFace, Shaped, shape_run};
+use crate::shape::{Shaped, shape_run};
+use crate::{MAX_SIZE, PreparedFont};
 
-/// Measures `run` in `face` as it is drawn at `scale` device pixels per logical pixel, as
+/// Measures `run` in `fonts` as it is drawn at `scale` device pixels per logical pixel, as
 /// [`PreparedFont::measure`](crate::PreparedFont::measure) describes.
-pub(crate) fn measure(face: &PreparedFace, run: &Run<'_>, scale: f64) -> Metrics {
+pub(crate) fn measure(fonts: &[PreparedFont], run: &Run<'_>, scale: f64) -> Metrics {
     let scaled_size = to_f32(f64::from(run.size) * scale);
     // From the smallest normal `f32` up, as the frontends check, which also rules out NaN.
     if !(f32::MIN_POSITIVE..=MAX_SIZE).contains(&scaled_size) {
         return Metrics::default();
     }
-    let shaped = shape_run(face, run.content, scaled_size);
+    let shaped = shape_run(fonts, run.content, scaled_size);
     let device_advance: f32 = shaped.glyphs.iter().map(|glyph| glyph.advance).sum();
-    let (device_ascent, device_descent) = line(face.font(), scaled_size);
+    let (device_ascent, device_descent) = lines(fonts, &shaped.glyphs, scaled_size);
     let advance = to_f32(f64::from(device_advance) / scale);
     let ascent = to_f32(f64::from(device_ascent) / scale);
     let descent = to_f32(f64::from(device_descent) / scale);
@@ -46,6 +46,25 @@ pub(crate) fn measure(face: &PreparedFace, run: &Run<'_>, scale: f64) -> Metrics
     }
 }
 
+/// Fits the faces used on this line. Empty text uses the primary face's metrics.
+fn lines(fonts: &[PreparedFont], glyphs: &[Shaped<'_>], size: f32) -> (f32, f32) {
+    if fonts.len() == 1 || glyphs.is_empty() {
+        return fonts
+            .first()
+            .map_or((0.0, 0.0), |font| line(font.face.font(), size));
+    }
+    let mut ascent = 0.0_f32;
+    let mut descent = 0.0_f32;
+    for group in glyphs.chunk_by(|a, b| a.font.id() == b.font.id()) {
+        if let Some(glyph) = group.first() {
+            let (up, down) = line(glyph.font.face.font(), size);
+            ascent = ascent.max(up);
+            descent = descent.max(down);
+        }
+    }
+    (ascent, descent)
+}
+
 /// The font's ascent and descent at `size` pixels per em, both at least 0.
 fn line(font: &Font, size: f32) -> (f32, f32) {
     let metrics = font.metrics();
@@ -63,7 +82,12 @@ fn line(font: &Font, size: f32) -> (f32, f32) {
 /// A cluster's caret stands where it starts in reading order: at its left edge in left-to-right
 /// text and at its right edge in right-to-left text. The start and the end of the text are
 /// always boundaries, at the near and the far side.
-fn boundaries(glyphs: &[Shaped], len: usize, advance: f32, right_to_left: bool) -> Vec<Boundary> {
+fn boundaries(
+    glyphs: &[Shaped<'_>],
+    len: usize,
+    advance: f32,
+    right_to_left: bool,
+) -> Vec<Boundary> {
     // Each cluster's left and right edges. A cluster's glyphs are next to each other, but
     // marks may sit before their base, so the edges are the extremes of all of them.
     let mut edges: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
@@ -126,10 +150,11 @@ mod tests {
 
     use super::{boundaries, measure};
     use crate::Inter;
-    use crate::shape::{PreparedFace, shape_run};
+    use crate::PreparedFont;
+    use crate::shape::shape_run;
 
-    fn face() -> &'static PreparedFace {
-        &Inter::new().unwrap().prepared().face
+    fn fonts() -> &'static [PreparedFont] {
+        std::slice::from_ref(Inter::new().unwrap().prepared())
     }
 
     fn run(content: &str, size: f32) -> Run<'_> {
@@ -142,7 +167,7 @@ mod tests {
     }
 
     fn measure_at(content: &str, size: f32, scale: f64) -> Metrics {
-        measure(face(), &run(content, size), scale)
+        measure(fonts(), &run(content, size), scale)
     }
 
     fn metrics(content: &str, size: f32) -> Metrics {
@@ -168,7 +193,7 @@ mod tests {
     #[test]
     fn the_advance_is_the_shapers_pen_after_the_last_glyph() {
         // "AV" kerns, so a sum of the letters' own widths would be wrong.
-        let glyphs = shape_run(face(), "AVa", 20.0).glyphs;
+        let glyphs = shape_run(fonts(), "AVa", 20.0).glyphs;
         let last = glyphs.last().unwrap();
         assert_eq!(
             metrics("AVa", 20.0).advance,
@@ -242,7 +267,7 @@ mod tests {
     #[test]
     fn a_ligature_has_no_caret_inside() {
         // Inter draws "->" as one arrow.
-        assert_eq!(shape_run(face(), "->", 20.0).glyphs.len(), 1, "one glyph");
+        assert_eq!(shape_run(fonts(), "->", 20.0).glyphs.len(), 1, "one glyph");
         assert_eq!(offsets(&metrics("a->", 20.0)), [0, 1, 3]);
     }
 
