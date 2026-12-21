@@ -19,7 +19,8 @@ its family name, weight and `achart_draw::theme::GenericFamily`. For the font an
 `Command::Text`, call
 `registry.select(theme.families(&font), theme.weight(weight))`. The selection lists
 unavailable names in `missing_families()` and keeps the selected instances in `fonts()`,
-followed by remaining registrations in order. Both native renderers still use Inter.
+followed by the closest weight of each registered family in first registration order.
+Remaining faces come last in registration order. Both native renderers still use Inter.
 
 For installed fonts, pass a discovered catalog to `select_with_system` at setup.
 Generic names match registered fonts only. The catalog caches each selected face across

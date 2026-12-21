@@ -103,7 +103,7 @@ impl FontRegistry {
         };
         for name in families {
             if let Some(generic) = GenericFamily::from_name(name) {
-                let matches = self.generic_matches(generic, weight);
+                let matches = self.family_matches(Some(generic), weight);
                 if matches.is_empty() {
                     selection.missing.push(name.clone());
                 }
@@ -119,6 +119,10 @@ impl FontRegistry {
                 selection.missing.push(name.clone());
             }
         }
+        for entry in self.family_matches(None, weight) {
+            selection.fonts.push(entry.font.clone());
+        }
+        // A different weight may cover a glyph that the closest face lacks.
         selection
             .fonts
             .extend(self.entries.iter().map(|entry| entry.font.clone()));
@@ -127,10 +131,14 @@ impl FontRegistry {
         selection
     }
 
-    fn generic_matches(&self, generic: GenericFamily, weight: u16) -> Vec<&Entry> {
+    fn family_matches(&self, generic: Option<GenericFamily>, weight: u16) -> Vec<&Entry> {
         let mut best = BTreeMap::<&str, &Entry>::new();
         let mut order = Vec::new();
-        for entry in self.entries.iter().filter(|entry| entry.generic == generic) {
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| generic.is_none_or(|group| entry.generic == group))
+        {
             let family = entry.family.as_str();
             let current = best.entry(family).or_insert_with(|| {
                 order.push(family);
@@ -156,8 +164,9 @@ impl FontRegistry {
 }
 
 impl FontSelection {
-    /// Family matches in preference order, then all remaining registered instances
-    /// in registration order. Each [`crate::FontId`] occurs once, including Inter.
+    /// Requested matches first, then the closest weight of each registered family
+    /// in first registration order, then remaining faces in registration order.
+    /// Each [`crate::FontId`] occurs once, including Inter.
     #[must_use]
     pub fn fonts(&self) -> &[PreparedFont] {
         &self.fonts
@@ -216,8 +225,8 @@ mod tests {
                 bold.id(),
                 other.id(),
                 FontId::INTER,
-                light.id(),
                 serif.id(),
+                light.id(),
                 tied.id()
             ]
         );
@@ -241,6 +250,26 @@ mod tests {
         assert_eq!(
             ids(&selected),
             [bold.id(), FontId::INTER, regular.id(), tied.id()]
+        );
+    }
+
+    #[test]
+    fn fallback_preserves_family_order_and_matches_weight_within_each_family() {
+        let mut registry = FontRegistry::new().unwrap();
+        let bold = instance();
+        let other = instance();
+        let regular = instance();
+        registry.register("Zulu", 700, GenericFamily::Serif, bold.clone());
+        registry.register("Alpha", 400, GenericFamily::Mono, other.clone());
+        registry.register("Zulu", 400, GenericFamily::Serif, regular.clone());
+        let families = ["ui".into()];
+        assert_eq!(
+            ids(&registry.select(&families, 400)),
+            [FontId::INTER, regular.id(), other.id(), bold.id()]
+        );
+        assert_eq!(
+            ids(&registry.select(&families, 600)),
+            [FontId::INTER, bold.id(), other.id(), regular.id()]
         );
     }
 
