@@ -85,7 +85,11 @@ reason = "...")]`.
   (`achart-bench`) and runs under criterion for times and under gungraun for the instruction
   counts CI compares with the PR's base ([ADR 0070](adr/0070-performance-budgets.md)). CI's
   required `bench` job blocks a code PR if instructions, peak heap bytes or plugin linear
-  memory rise more than 3 %. To compare yourself, run
+  memory rise more than 3 %. It uses the base commit's counts from a successful push to
+  `main` when the CPU model and flags, tools and benchmark setup match. Otherwise it counts
+  the base in the PR job. On a hit the summary shows how long the skipped run took on
+  `main` after compilation and how long the lookup took. The PR still builds its benchmarks,
+  so compare job durations to measure the change in CI time. To compare locally, run
   `BASE=<sha> scripts/bench-compare.sh` in a Linux container with Valgrind and
   `gungraun-runner`. If a PR has to be slower, name the benchmark in the PR description,
   say how much it slowed down and why, add `accept-slower` and re-run the failed job.

@@ -20,29 +20,51 @@ report_percent=1
 linear_memory=target/bench-memory/memory_chart.plugin_chart_100000.txt
 
 main() {
+  local started result= token=${GH_TOKEN:-}
+  unset GH_TOKEN
   local head target_dir head_gungraun base_gungraun base_memory= status=0 slower=false rows
   head=$(git rev-parse HEAD)
-  head_gungraun=$(gungraun_version)
+  head_gungraun=$(gungraun_version < Cargo.lock)
   target_dir=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
   # A cached target folder may hold the counts of another run.
   rm -rf "$target_dir/gungraun" target/bench-memory
 
-  git checkout --quiet --detach "$BASE"
-  base_gungraun=$(gungraun_version)
-  if [ ! -f bench/benches/counts.rs ]; then
+  if [ "${1:-}" = --record ]; then
+    # Measure the run a hit avoids separately from compilation, which the PR may need too.
+    cargo bench -p achart-bench --bench counts --locked --no-run
+    started=$SECONDS
+    counts --save-baseline=base
+    python3 scripts/bench-baseline.py record "$RUNNER_TEMP/bench-base" \
+      "$target_dir/gungraun" "$((SECONDS - started))"
+    return
+  fi
+
+  # Distinguish an unavailable base from one that predates the benchmarks.
+  git rev-parse --verify --end-of-options "$BASE^{commit}" >/dev/null
+  if ! git cat-file -e "$BASE:bench/benches/counts.rs" 2>/dev/null; then
     echo "The base has no counted benchmarks, so each one is new."
-  elif [ "$base_gungraun" != "$head_gungraun" ]; then
+  elif base_gungraun=$(git show "$BASE:Cargo.lock" | gungraun_version) &&
+    [ "$base_gungraun" != "$head_gungraun" ]; then
     # gungraun-runner is installed at the PR's version, and refuses the base's library.
-    git checkout --quiet --detach "$head"
     echo "The base uses gungraun $base_gungraun and the PR $head_gungraun, so the counts" \
       "can't be compared." >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
     return
+  elif [ "${1:-}" = --reuse ] && result=$(GH_TOKEN="$token" python3 scripts/bench-baseline.py \
+    restore "$RUNNER_TEMP/bench-base" "$target_dir/gungraun"); then
+    echo "$result" >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
+    base_memory=$(cat "$linear_memory")
   else
+    # A failed restore may have copied only part of the baseline.
+    rm -rf "$target_dir/gungraun" target/bench-memory
+    git checkout --quiet --detach "$BASE"
+    started=$SECONDS
     counts --save-baseline=base
+    echo "${result:-No reusable main counts.} Built and counted $BASE in this job in" \
+      "$((SECONDS - started)) s." >>"${GITHUB_STEP_SUMMARY:-/dev/stdout}"
     base_memory=$(cat "$linear_memory" 2>/dev/null || true)
-    rm -f "$linear_memory"
+    git checkout --quiet --detach "$head"
   fi
-  git checkout --quiet --detach "$head"
+  rm -f "$linear_memory"
 
   # gungraun exits with 3 when a benchmark went past a limit, and cargo passes that on. Any
   # other failure means a benchmark couldn't run.
@@ -70,7 +92,7 @@ gungraun_version() {
   awk '
     { sub(/\r$/, "") }
     $0 == "name = \"gungraun\"" { found = 1; next }
-    found { gsub(/^version = "|"$/, ""); print; exit }' Cargo.lock
+    found { gsub(/^version = "|"$/, ""); print; found = 0 }'
 }
 
 # Runs the counted benchmarks, as many at once as the machine has cores. CI compares

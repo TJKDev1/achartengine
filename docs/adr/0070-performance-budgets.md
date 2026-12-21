@@ -518,7 +518,12 @@ After the second failure finished at 15:59:34 UTC on 19 December, 61 jobs starte
 finished on 35 PRs. All passed with 111 benchmarks on each side and none used
 `accept-slower`. That clears the 20 runs needed to add `bench` to `required`. The median job
 took 10 minutes and 56 of 61 took over 7 minutes, so the condition for caching counts in
-#411 holds. The job still builds both sides.
+#411 holds. The trial built both sides in the same job.
+
+Since #760, a successful push to `main` can supply the base counts for seven days. The PR
+job checks the exact base commit, CPU model and flags, tools, benchmark setup and profile
+checksums. If the artifact is missing or incompatible, the job measures both commits on
+the same runner. An unavailable base commit fails the comparison.
 
 To measure unchanged code, group those 61 logs by `BASE` and compare the base column of
 each benchmark's `Instructions` line across jobs. For the 15 commits measured more than once,
