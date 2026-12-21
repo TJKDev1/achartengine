@@ -308,10 +308,18 @@ In theme files, `modes` is `"light"`, `"dark"` or `"light dark"`, CSS's spelling
 section, and a section other than `[light]` and `[dark]`, or one given twice, is an error, as TOML
 refuses a table defined twice. As in TOML, a `#` after a closing quote, a number or a section's
 `]` starts a comment. A file is at most 64 KiB, and it keeps each name it skips once, the first
-100 at most, so a long or repetitive file can't flood `Theme::warnings()`. Until plugin tokens
-exist (#256), a name
-such as `"plugin/achart.rsi/overbought"` is skipped with a warning like any unknown name. The
-names ADR 0061 changes, such as `color.surface`, keep today's spelling until its tokens arrive in
+100 at most, so a long or repetitive file can't flood `Theme::warnings()`. A quoted plugin token such as
+`"plugin/achart.rsi/overbought"` keeps its value in each section, including in shared themes,
+overlays and saved chart and window layers. The first 100 distinct plugin names per layer in
+byte order warn as unused, once each, even if a name occurs in both modes. The warning limit
+doesn't discard overrides.
+
+Until manifests declare tokens (#256), all plugin overrides are unused. The reader checks value
+syntax but leaves them out of resolution. Checking manifest defaults, resolving declared tokens
+(including reduced motion), sending values to panels and drawing with a plugin's own tokens
+over the ABI remain part of #256.
+
+The names ADR 0061 changes, such as `color.surface`, keep today's spelling until its tokens arrive in
 #266.
 
 In the desktop host, theme files are `<name>.toml` in a `themes` folder beside the preferences file,

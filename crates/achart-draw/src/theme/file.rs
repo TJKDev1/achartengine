@@ -40,6 +40,9 @@ use super::{BuiltIn, Layer, Mode, Theme, Token, Value, ValueError};
 /// newer app still loads. A token's old name reads as its new one, and is kept in
 /// [`Layer::renamed`], whether it names the token set or one a value refers to.
 ///
+/// A quoted key such as `"plugin/achart.rsi/overbought"` sets a plugin token. The layer
+/// keeps these overrides even when no loaded plugin declares them.
+///
 /// The `about.` names say who made the theme ([`About`]). They go before the first section with
 /// `base` and `modes`, and an `about.` name that isn't one of the five is skipped.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -58,7 +61,7 @@ impl ThemeFile {
     /// size of a theme that sets every token in both modes.
     pub const MAX_SIZE: usize = 64 * 1024;
 
-    /// The most names [`Layer::skipped`] or [`Layer::renamed`] keeps from one file. A file can
+    /// The most skipped, renamed or unused names reported per category per layer. A file can
     /// repeat a name or list many, and a list of warnings that long helps nobody.
     pub const MAX_NOTED: usize = 100;
 
@@ -125,6 +128,19 @@ impl ThemeFile {
             .split_once('=')
             .map(|(name, value)| (name.trim(), strip_comment(value.trim())))
             .ok_or(Problem::NotAssignment)?;
+        if let Some(name) = unquote(name).filter(|name| super::is_plugin_token(name)) {
+            let value = read_value(None, value)?;
+            self.layer.note_old_references(&value);
+            if self
+                .layer
+                .plugin_values
+                .insert((name.to_owned(), section), value)
+                .is_some()
+            {
+                return Err(Problem::Repeated(name.to_owned()));
+            }
+            return Ok(());
+        }
         let name = unquote(name).unwrap_or(name);
         if let Some(field) = name.strip_prefix("about.") {
             if section.is_some() {
@@ -165,7 +181,7 @@ impl ThemeFile {
             self.layer.skip(name);
             return Ok(());
         };
-        let value = read_value(token, value)?;
+        let value = read_value(Some(token), value)?;
         self.layer.note_old_references(&value);
         let values = match section {
             None => &mut self.layer.values,
@@ -192,11 +208,19 @@ impl fmt::Display for ThemeFile {
             }
         }
         write_values(f, &self.layer.values)?;
+        write_plugins(f, &self.layer, None)?;
         for mode in Mode::ALL {
             let values = self.layer.for_mode(mode);
-            if !values.is_empty() {
+            if !values.is_empty()
+                || self
+                    .layer
+                    .plugin_values
+                    .iter()
+                    .any(|((_, section), _)| *section == Some(mode))
+            {
                 writeln!(f, "\n[{mode}]")?;
                 write_values(f, values)?;
+                write_plugins(f, &self.layer, Some(mode))?;
             }
         }
         Ok(())
@@ -394,13 +418,17 @@ fn is_comment(rest: &str) -> bool {
 }
 
 /// A value for `token`: a number as it stands, or a [`Value`] in quotes, read by the token's kind.
-fn read_value(token: Token, text: &str) -> Result<Value, Problem> {
+fn read_value(token: Option<Token>, text: &str) -> Result<Value, Problem> {
     let quoted = unquote(text);
     if quoted.is_none() && read_number(text).is_none() {
         return Err(Problem::NeedsQuotes(text.to_owned()));
     }
-    Value::parse_for(token.kind(), quoted.unwrap_or(text))
-        .map_err(|error| Problem::BadValue(text.to_owned(), error))
+    let body = quoted.unwrap_or(text);
+    match token {
+        Some(token) => Value::parse_for(token.kind(), body),
+        None => Value::parse(body),
+    }
+    .map_err(|error| Problem::BadValue(text.to_owned(), error))
 }
 
 /// Sets `slot` to `value`, unless the file set it earlier as `name`.
@@ -427,6 +455,15 @@ fn insert_new(
         }
         Entry::Occupied(_) => Err(Problem::Repeated(name.to_owned())),
     }
+}
+
+fn write_plugins(f: &mut fmt::Formatter<'_>, layer: &Layer, section: Option<Mode>) -> fmt::Result {
+    for ((name, mode), value) in layer.plugin_values.iter() {
+        if *mode == section {
+            writeln!(f, "\"{name}\" = \"{value}\"")?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes one `name = value` line for each value, with a number as it stands and anything else

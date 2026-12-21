@@ -22,7 +22,7 @@ const RED_UP: &str = "color.up = \"#ff0000\"";
 fn no_layers_draw_the_base_in_the_pages_mode() {
     let layers = ThemeLayers::default();
     for mode in Mode::ALL {
-        let theme = layers.theme(mode, false);
+        let theme = layers.clone().into_theme(mode, false);
         assert_eq!(theme.mode(), mode, "{mode}");
         assert!(theme.layers().is_empty(), "{mode}: no layers");
     }
@@ -32,7 +32,7 @@ fn no_layers_draw_the_base_in_the_pages_mode() {
 #[test]
 fn layers_go_on_the_base_bottom_first() {
     let layers = read(&[RED_UP, "color.up = \"#00ff00\""]).unwrap();
-    let theme = layers.theme(Mode::Dark, false);
+    let theme = layers.into_theme(Mode::Dark, false);
     let names: Vec<&str> = theme
         .layers()
         .iter()
@@ -50,11 +50,11 @@ fn layers_go_on_the_base_bottom_first() {
 fn the_bottom_layers_base_picks_the_built_in_theme_under_the_stack() {
     let dark = read(&["base = \"dark\""])
         .unwrap()
-        .theme(Mode::Light, false);
+        .into_theme(Mode::Light, false);
     assert_eq!(dark.mode(), Mode::Dark, "dark has one mode");
     let blind = read(&["base = \"color-blind\""])
         .unwrap()
-        .theme(Mode::Dark, false);
+        .into_theme(Mode::Dark, false);
     let names: Vec<&str> = blind
         .layers()
         .iter()
@@ -145,7 +145,7 @@ fn the_topmost_layer_with_modes_fixes_the_mode() {
         ),
     ];
     for (texts, mode, case) in cases {
-        let theme = read(&texts).unwrap().theme(Mode::Dark, false);
+        let theme = read(&texts).unwrap().into_theme(Mode::Dark, false);
         assert_eq!(theme.mode(), mode, "{case}");
     }
 }
@@ -162,6 +162,16 @@ fn a_layer_that_isnt_a_theme_file_is_refused() {
         refused.to_string().starts_with("theme layer 1 "),
         "{refused}"
     );
+    let bad_base = "base = \"unknown\"";
+    assert_eq!(
+        read(&[bad_base, "base = \"other\""]).unwrap_err(),
+        ThemeError::Base {
+            layer: 0,
+            base: "unknown".into(),
+        }
+    );
+    let both = read(&[bad_base, "no equals sign"]).unwrap_err();
+    assert!(matches!(both, ThemeError::File { layer: 1, .. }));
     let empty = read(&["no equals sign"]).unwrap_err();
     assert!(
         matches!(&empty, ThemeError::File { layer: 0, error } if matches!(error.problem, Problem::NotAssignment)),
@@ -172,8 +182,8 @@ fn a_layer_that_isnt_a_theme_file_is_refused() {
 #[test]
 fn reduced_motion_stops_every_duration() {
     let layers = read(&["knob.motion = 2"]).unwrap();
-    let moving = layers.theme(Mode::Dark, false);
-    let still = layers.theme(Mode::Dark, true);
+    let moving = layers.clone().into_theme(Mode::Dark, false);
+    let still = layers.into_theme(Mode::Dark, true);
     for token in MotionToken::ALL {
         assert!(moving.motion(token) > 0, "{token:?} moves");
         assert_eq!(still.motion(token), 0, "{token:?} stops");
@@ -188,9 +198,10 @@ fn reduced_motion_stops_every_duration() {
 #[test]
 fn warnings_count_layers_in_the_pages_stack() {
     let layers = read(&["base = \"color-blind\"\ncolour.up = \"#ff0000\""]).unwrap();
-    let theme = layers.theme(Mode::Light, false);
+    let under = layers.under;
+    let theme = layers.into_theme(Mode::Light, false);
     assert_eq!(
-        layers.warnings(&theme),
+        super::warnings(&theme, under),
         [ThemeWarning {
             layer: Some(0),
             token: None,
@@ -199,8 +210,9 @@ fn warnings_count_layers_in_the_pages_stack() {
         "the page's first layer, above the built-in one"
     );
     let low = read(&["[dark]\ncolor.text = \"#202020\""]).unwrap();
-    let theme = low.theme(Mode::Dark, false);
-    let warnings = low.warnings(&theme);
+    let under = low.under;
+    let theme = low.into_theme(Mode::Dark, false);
+    let warnings = super::warnings(&theme, under);
     let text = warnings
         .iter()
         .find(|warning| warning.token == Some(ColorToken::Text.into()))
@@ -255,6 +267,15 @@ fn each_warning_names_its_layer_token_and_problem() {
             Some(weight),
             "with `knob.weight` as set here, the base's value for `width.line` fails, so it takes \
              its own: the result isn't a finite number",
+        ),
+        (
+            Warning::Unused {
+                layer: 2,
+                name: "plugin/a/x".into(),
+            },
+            Some(2),
+            None,
+            "`plugin/a/x` is unused because no loaded plugin declares it",
         ),
         (
             Warning::Skipped {

@@ -10,7 +10,7 @@ use achart_core::{
     ChartId, ChartState, Graph, NodeFactory, NodeId, PaneId, Settings, Timestamp, WindowId,
 };
 use achart_draw::text::Measure;
-use achart_draw::theme::{Mode, Theme};
+use achart_draw::theme::{Layer, Mode, Theme};
 use achart_frontend_canvas::{Canvas2d, MeasureCache, Surface};
 use achart_view::{Area, Chart, Locale, PaneLayout, Span, Viewport, ZoneOffsets};
 
@@ -57,7 +57,8 @@ pub struct Session {
     last_step: Option<Timestamp>,
     /// The canvas, in CSS pixels.
     area: Area,
-    theme_layers: ThemeLayers,
+    builtin_layers: usize,
+    fixed_mode: Option<Mode>,
     mode: Mode,
     reduced_motion: bool,
     theme: Theme,
@@ -120,9 +121,8 @@ impl Session {
                 window,
             })
             .map_err(|error| WebError::Graph(error.to_string()))?;
-        let theme_layers = ThemeLayers::default();
         let mode = Mode::default();
-        let theme = theme_layers.theme(mode, false);
+        let theme = Theme::new(mode);
         Ok(Self {
             graph,
             nodes,
@@ -139,7 +139,8 @@ impl Session {
             feeds: Vec::new(),
             last_step: None,
             area: area(0.0, 0.0),
-            theme_layers,
+            builtin_layers: 0,
+            fixed_mode: None,
             mode,
             reduced_motion: false,
             theme,
@@ -215,22 +216,34 @@ impl Session {
     /// [`WebError::Theme`] if a layer isn't a theme file or its `base` names neither the
     /// built-in theme the stack lies on nor a layer below it. The theme is unchanged.
     pub fn set_theme(&mut self, layers: &[ThemeText<'_>]) -> Result<Vec<ThemeWarning>, WebError> {
-        self.theme_layers = ThemeLayers::read(layers)?;
-        Ok(self.restyle())
+        let stack = ThemeLayers::read(layers)?;
+        self.builtin_layers = stack.under;
+        self.fixed_mode = stack.fixed;
+        self.theme = stack.into_theme(self.mode, self.reduced_motion);
+        Ok(self.theme_warnings())
     }
 
     /// Draws in `mode` from now on, unless the layers fix one, and returns the theme's warnings,
     /// since contrast differs by mode.
     pub fn set_mode(&mut self, mode: Mode) -> Vec<ThemeWarning> {
         self.mode = mode;
-        self.restyle()
+        self.theme.set_mode(self.fixed_mode.unwrap_or(mode));
+        self.theme_warnings()
     }
 
     /// Sets every duration to 0 from now on while `reduced` is true, as the page's
     /// `prefers-reduced-motion` asks (ADR 0060), and returns the theme's warnings.
     pub fn set_reduced_motion(&mut self, reduced: bool) -> Vec<ThemeWarning> {
-        self.reduced_motion = reduced;
-        self.restyle()
+        if reduced != self.reduced_motion {
+            if reduced {
+                self.theme.push(Layer::reduced_motion());
+            } else {
+                // Only this method and set_theme put the motion layer on top.
+                self.theme.pop();
+            }
+            self.reduced_motion = reduced;
+        }
+        self.theme_warnings()
     }
 
     /// Whether the chart draws each pane's top-left value legend. Defaults to `true`.
@@ -352,10 +365,8 @@ impl Session {
         events
     }
 
-    /// Builds the theme again from the layers, mode and motion, and returns its warnings.
-    fn restyle(&mut self) -> Vec<ThemeWarning> {
-        self.theme = self.theme_layers.theme(self.mode, self.reduced_motion);
-        self.theme_layers.warnings(&self.theme)
+    fn theme_warnings(&self) -> Vec<ThemeWarning> {
+        crate::theme::warnings(&self.theme, self.builtin_layers)
     }
 }
 

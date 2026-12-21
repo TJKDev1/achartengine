@@ -13,6 +13,69 @@ use super::{
 };
 
 #[test]
+fn only_a_single_quoted_plugin_name_creates_an_override() {
+    let text = r##""color.up" = "#22aa88"
+"plugin/a" = 1
+"plugin/a"."b/x" = 2
+"plugin/a.b/y" = 3"##;
+    let read = ShareFile::parse("A", text).unwrap();
+    let ShareBody::Theme(theme) = &read.file.body else {
+        panic!("expected a theme");
+    };
+    assert!(
+        theme
+            .layer
+            .values
+            .contains_key(&Token::Color(ColorToken::Up))
+    );
+    assert_eq!(theme.layer.skipped, ["plugin/a", "plugin/a.b/x"]);
+    let mut overrides = theme.layer.plugin_values.iter();
+    let ((name, _), _) = overrides.next().unwrap();
+    assert_eq!(name, "plugin/a.b/y");
+    assert!(overrides.next().is_none());
+}
+
+#[test]
+fn shared_plugin_overrides_note_old_engine_names() {
+    let read = ShareFile::parse("A", "\"plugin/a/x\" = \"{color.surface}\"").unwrap();
+    let ShareBody::Theme(theme) = read.file.body else {
+        panic!("expected a theme");
+    };
+    assert_eq!(theme.layer.renamed, ["color.surface"]);
+}
+
+#[test]
+fn a_shared_plugin_override_alone_writes_only_its_mode() {
+    for (mode, other) in [("light", "dark"), ("dark", "light")] {
+        let text = alloc::format!("[{mode}]\n\"plugin/a/x\" = \"{{color.down}}\"");
+        let file = ShareFile::parse("A", &text).unwrap().file;
+        let written = file.to_toml();
+        assert!(written.contains(&text));
+        assert!(!written.contains(&alloc::format!("[{other}]")));
+        assert_eq!(ShareFile::parse("A", &written).unwrap().file, file);
+    }
+}
+
+#[test]
+fn shared_plugin_overrides_keep_their_sections() {
+    let text = "\"plugin/a/x\" = 1\n[dark]\n\"plugin/a/x\" = \"{color.down}\"\n";
+    let read = ShareFile::parse("A", text).unwrap();
+    assert!(read.warnings.is_empty());
+    let written = read.file.to_toml();
+    assert!(written.contains("\"plugin/a/x\" = \"1\""));
+    assert!(written.contains("[dark]\n\"plugin/a/x\" = \"{color.down}\""));
+    assert_eq!(ShareFile::parse("A", &written).unwrap().file, read.file);
+    assert!(matches!(
+        ShareFile::parse("A", "\"plugin/a/x\" = \"mix(\""),
+        Err(ShareError::InvalidThemeValue { .. })
+    ));
+    assert!(matches!(
+        ShareFile::parse("A", "\"plugin/a/x\" = 1\n\"plugin/a/x\" = 2"),
+        Err(ShareError::DuplicateKey { .. })
+    ));
+}
+
+#[test]
 fn existing_theme_file_without_format_or_kind_defaults_to_format_1_theme() {
     let text = concat!(
         "base = \"default\"\n",

@@ -37,6 +37,54 @@ fn a_saved_layer_reads_into_a_layer_and_back() {
 }
 
 #[test]
+fn plugin_values_survive_chart_edits_until_the_layer_is_reset() {
+    let name = "plugin/a/x";
+    let mut saved = SavedTheme {
+        values: strings(&[(name, "1")]),
+        light: strings(&[(name, "2")]),
+        dark: strings(&[(name, "3")]),
+    };
+    let mut read = ThemeLayer::read("chart", &saved);
+    assert!(!read.is_empty());
+    assert_eq!(read.saved(), saved);
+    let edit = ThemeFile::parse("edit", "knob.weight = 2\n[dark]\n\"plugin/a/x\" = 4").unwrap();
+    read.set(edit.layer);
+    saved.values.insert("knob.weight".into(), "2".into());
+    saved.dark.insert(name.into(), "4".into());
+    assert_eq!(read.saved(), saved);
+    read.set(Layer::default());
+    assert!(read.saved().is_empty());
+}
+
+#[test]
+fn correcting_a_plugin_override_clears_its_warning_after_the_last_bad_section() {
+    let name = "plugin/a/x";
+    let saved = SavedTheme {
+        values: strings(&[(name, "nope("), ("color.future", "1")]),
+        light: strings(&[(name, "mix(")]),
+        dark: strings(&[(name, "#012345")]),
+    };
+    let mut read = ThemeLayer::read("chart", &saved);
+    let first = ThemeFile::parse("edit", "\"plugin/a/x\" = \"{color.surface}\"").unwrap();
+    read.set(first.layer);
+    assert_eq!(read.layer.skipped, ["color.future", name]);
+    assert_eq!(read.layer.renamed, ["color.surface"]);
+    assert_eq!(read.saved().light, saved.light);
+    let mut second = read.layer.clone();
+    second
+        .plugin_values
+        .insert((name.into(), Some(Mode::Light)), Value::parse("1").unwrap());
+    read.set(second);
+    assert_eq!(read.layer.skipped, ["color.future"]);
+    assert_eq!(read.unread.values, strings(&[("color.future", "1")]));
+    assert!(read.unread.light.is_empty());
+    assert_eq!(read.saved().dark, saved.dark);
+    let again = ThemeLayer::read("chart", &read.saved());
+    assert_eq!(again.layer.renamed, ["color.surface"]);
+    assert_eq!(again, read);
+}
+
+#[test]
 fn what_doesnt_read_is_skipped_with_a_warning_and_saved_again() {
     let saved_layer = SavedTheme {
         values: strings(&[
@@ -50,7 +98,7 @@ fn what_doesnt_read_is_skipped_with_a_warning_and_saved_again() {
     let read = ThemeLayer::read("x", &saved_layer);
     assert_eq!(
         read.layer.skipped,
-        ["colour.up", "plugin/achart.rsi/overbought", "knob.nope"],
+        ["colour.up", "knob.nope"],
         "names that aren't tokens, once each"
     );
     assert_eq!(
@@ -71,6 +119,10 @@ fn what_doesnt_read_is_skipped_with_a_warning_and_saved_again() {
     );
 
     let theme = Theme::from_layers(Mode::Dark, vec![read.layer]);
+    assert!(theme.warnings().contains(&Warning::Unused {
+        layer: 0,
+        name: "plugin/achart.rsi/overbought".into(),
+    }));
     let bad: Vec<&Warning> = theme
         .warnings()
         .iter()

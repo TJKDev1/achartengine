@@ -1551,6 +1551,28 @@ fn export_study_set_ignores_feedback_keeps_empty_own_layer_and_rejects_dup_nodes
 }
 
 #[test]
+fn import_can_keep_one_mode_of_a_plugin_token() {
+    use super::keep::{kept_file, lines_of};
+    let dir = empty_folder("plugin-theme-preview");
+    let host = host(&dir);
+    let file = parse_share("\"plugin/a/x\" = 1\n[dark]\n\"plugin/a/x\" = 2\n");
+    let preview = host.preview_share(&file, &ImportTarget::FolderOnly);
+    let lines = lines_of(&file);
+    assert_eq!(lines.len(), 2);
+    let dark = preview
+        .theme_tokens
+        .iter()
+        .find(|row| row.mode == Some(achart_draw::theme::Mode::Dark))
+        .unwrap();
+    assert_eq!(dark.token, "plugin/a/x");
+    assert_eq!(dark.value, "2");
+    assert!(lines.contains(&dark.line()));
+    let kept = kept_file(&file, &Keep::Lines([dark.line()].into())).unwrap();
+    assert_eq!(lines_of(&kept), [dark.line()]);
+    cleanup(&dir);
+}
+
+#[test]
 fn preview_theme_layout_version_and_waiting_preset_cases() {
     use super::preview::version_matches;
     use achart_abi::services::VersionRange;

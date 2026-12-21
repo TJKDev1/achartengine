@@ -212,6 +212,8 @@ struct ParseState {
     seen_need_fields: BTreeMap<String, BTreeSet<String>>,
     warnings: Vec<ShareWarning>,
     theme: ThemeFile,
+    // A share can be 1 MiB. Accumulate in a tree so reverse name order stays cheap.
+    plugin_values: BTreeMap<(String, Option<Mode>), Value>,
     preset: Option<PresetShare>,
     defaults: DefaultsShare,
     study_set: StudySetShare,
@@ -239,6 +241,7 @@ impl ParseState {
                 layer,
                 ..ThemeFile::default()
             },
+            plugin_values: BTreeMap::new(),
             preset: None,
             defaults: DefaultsShare::default(),
             study_set: StudySetShare::default(),
@@ -692,6 +695,11 @@ impl ParseState {
             });
         }
         let name = join_segments(entry.key);
+        if matches!(entry.key, [segment] if segment.quoted)
+            && achart_draw::theme::is_plugin_token(&name)
+        {
+            return self.handle_plugin_token(mode, entry, name);
+        }
         let Some(token) =
             resolve_theme_token(entry.line, &name, &mut self.theme.layer, &mut self.warnings)
         else {
@@ -734,6 +742,33 @@ impl ParseState {
                 key: name,
             }),
         }
+    }
+
+    fn handle_plugin_token(
+        &mut self,
+        mode: Option<Mode>,
+        entry: EntryLine<'_>,
+        name: String,
+    ) -> Result<(), ShareError> {
+        let raw = theme_value_text(entry.line, &name, entry.value)?;
+        let value = Value::parse(&raw).map_err(|error| ShareError::InvalidThemeValue {
+            line: entry.line,
+            token: name.clone(),
+            value: raw,
+            error,
+        })?;
+        self.theme.layer.note_old_references(&value);
+        if self
+            .plugin_values
+            .insert((name.clone(), mode), value)
+            .is_some()
+        {
+            return Err(ShareError::DuplicateKey {
+                line: entry.line,
+                key: name,
+            });
+        }
+        Ok(())
     }
 
     fn handle_settings_entry(
@@ -1040,6 +1075,7 @@ impl ParseState {
     }
 
     fn finish(mut self) -> Result<ReadShare, ShareError> {
+        self.theme.layer.plugin_values = self.plugin_values.into();
         let body = match self.kind {
             ShareKind::Theme => {
                 self.theme.layer.about = self.header.about.clone();
