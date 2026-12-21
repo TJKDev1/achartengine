@@ -998,6 +998,31 @@ fn reduced_motion_stops_every_duration_and_returns_the_warnings() {
 }
 
 #[test]
+fn replacing_a_theme_preserves_motion_and_the_pages_mode_choice() {
+    let mut session = session();
+    session.set_reduced_motion(true);
+    let fixed = ThemeText {
+        name: "page",
+        text: r#"base = "color-blind"
+modes = "dark"
+"plugin/a/x" = "3""#,
+    };
+    let warnings = session.set_theme(&[fixed]).unwrap();
+    assert_eq!(warnings[0].layer, Some(0));
+    assert_eq!(session.set_mode(Mode::Light), warnings);
+    assert_eq!(session.theme().mode(), Mode::Dark);
+    assert_eq!(session.theme().motion(MotionToken::Normal), 0);
+    assert_eq!(session.set_reduced_motion(true), warnings);
+    for _ in 0..2 {
+        assert_eq!(session.set_reduced_motion(false), warnings);
+        assert!(session.theme().motion(MotionToken::Normal) > 0);
+        assert_eq!(session.theme().layers().len(), 2);
+    }
+    session.set_theme(&[]).unwrap();
+    assert_eq!(session.theme().mode(), Mode::Light);
+}
+
+#[test]
 fn a_refused_stack_leaves_the_theme_as_it_was() {
     let mut session = session();
     green_up(&mut session);

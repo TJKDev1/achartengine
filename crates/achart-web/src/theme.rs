@@ -66,25 +66,14 @@ impl fmt::Display for ThemeError {
 
 impl std::error::Error for ThemeError {}
 
-/// The layers a page gave, read: the built-in theme under them, their layers bottom first, and the
-/// mode a layer's `modes` fixes.
-#[derive(Clone, Debug, PartialEq)]
+/// The parsed stack, ready to move into the session's theme.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ThemeLayers {
-    builtin: BuiltIn,
     layers: Vec<Layer>,
-    /// The mode the topmost layer that gives `modes` fixes, or the built-in theme's only mode.
-    fixed: Option<Mode>,
-}
-
-/// No layers: the engine's base, in the mode the page picks.
-impl Default for ThemeLayers {
-    fn default() -> Self {
-        Self {
-            builtin: BuiltIn::Default,
-            layers: Vec::new(),
-            fixed: None,
-        }
-    }
+    /// How many built-in layers lie under the page's first layer.
+    pub(crate) under: usize,
+    /// The mode fixed by the page's stack, if any.
+    pub(crate) fixed: Option<Mode>,
 }
 
 impl ThemeLayers {
@@ -101,81 +90,68 @@ impl ThemeLayers {
     /// [`ThemeError::File`] for the first layer that isn't a theme file, and
     /// [`ThemeError::Base`] for the first `base` that names neither.
     pub(crate) fn read(texts: &[ThemeText<'_>]) -> Result<Self, ThemeError> {
-        let mut files = Vec::with_capacity(texts.len());
+        let mut builtin = BuiltIn::Default;
+        let mut stack = Self::default();
+        let mut bad_base = None;
         for (layer, given) in texts.iter().enumerate() {
             let file = ThemeFile::parse(given.name, given.text)
                 .map_err(|error| ThemeError::File { layer, error })?;
-            files.push(file);
-        }
-        let bottom = files.first().and_then(|file| file.base.as_deref());
-        let builtin = match bottom {
-            None => BuiltIn::Default,
-            Some(name) => BuiltIn::from_name(name).ok_or_else(|| ThemeError::Base {
-                layer: 0,
-                base: name.to_owned(),
-            })?,
-        };
-        for (layer, file) in files.iter().enumerate().skip(1) {
-            let Some(base) = file.base.as_deref() else {
-                continue;
-            };
-            let below = texts.get(..layer).unwrap_or_default();
-            if base != builtin.name() && !below.iter().any(|given| given.name == base) {
-                return Err(ThemeError::Base {
-                    layer,
-                    base: base.to_owned(),
-                });
+            if layer == 0 {
+                if let Some(base) = file.base {
+                    if let Some(named) = BuiltIn::from_name(&base) {
+                        builtin = named;
+                    } else {
+                        bad_base = Some(ThemeError::Base { layer, base });
+                    }
+                }
+                stack.layers = builtin.layers();
+                stack.under = stack.layers.len();
+                stack.fixed = builtin.only_mode();
+            } else if bad_base.is_none()
+                && let Some(base) = file.base
+                && base != builtin.name()
+                && !stack
+                    .layers
+                    .iter()
+                    .skip(stack.under)
+                    .any(|lower| lower.name == base)
+            {
+                bad_base = Some(ThemeError::Base { layer, base });
             }
+            if let Some(modes) = file.modes {
+                stack.fixed = match modes {
+                    Modes::Light => Some(Mode::Light),
+                    Modes::Dark => Some(Mode::Dark),
+                    Modes::Both => None,
+                };
+            }
+            stack.layers.push(file.layer);
         }
-        let fixed = files.iter().rev().find_map(|file| file.modes).map_or_else(
-            || builtin.only_mode(),
-            |modes| match modes {
-                Modes::Light => Some(Mode::Light),
-                Modes::Dark => Some(Mode::Dark),
-                Modes::Both => None,
-            },
-        );
-        let mut layers = Vec::with_capacity(files.len());
-        for file in files {
-            layers.push(file.layer);
-        }
-        Ok(Self {
-            builtin,
-            layers,
-            fixed,
-        })
+        // File errors take precedence over a bad base, even in a later layer.
+        bad_base.map_or(Ok(stack), Err)
     }
 
-    /// The theme in `mode`, unless the layers fix another, with every duration 0 if
-    /// `reduced_motion`.
-    pub(crate) fn theme(&self, mode: Mode, reduced_motion: bool) -> Theme {
-        let mut layers = self.builtin.layers();
-        for layer in &self.layers {
-            layers.push(layer.clone());
-        }
+    /// The session owns the stack once, including any plugin overrides.
+    pub(crate) fn into_theme(mut self, mode: Mode, reduced_motion: bool) -> Theme {
         if reduced_motion {
-            layers.push(Layer::reduced_motion());
+            self.layers.push(Layer::reduced_motion());
         }
-        Theme::from_layers(self.fixed.unwrap_or(mode), layers)
+        Theme::from_layers(self.fixed.unwrap_or(mode), self.layers)
     }
+}
 
-    /// `theme`'s warnings, with each layer counted in the page's stack, as
-    /// [`theme`](Self::theme) built it.
-    pub(crate) fn warnings(&self, theme: &Theme) -> Vec<ThemeWarning> {
-        // The built-in theme's layers lie under the page's, and the reduced-motion layer, which
-        // sets only numbers, has nothing to warn about.
-        let under = self.builtin.layers().len();
-        let raw = theme.warnings();
-        let mut out = Vec::with_capacity(raw.len());
-        for warning in raw {
-            out.push(ThemeWarning {
-                layer: layer_of(warning).and_then(|index| index.checked_sub(under)),
-                token: token_of(warning),
-                message: message(warning),
-            });
-        }
-        out
+/// Number the page's layers from zero, skipping the built-in ones underneath.
+pub(crate) fn warnings(theme: &Theme, under: usize) -> Vec<ThemeWarning> {
+    let raw = theme.warnings();
+    let mut out = Vec::with_capacity(raw.len());
+    for warning in raw {
+        out.push(ThemeWarning {
+            layer: layer_of(warning).and_then(|index| index.checked_sub(under)),
+            token: token_of(warning),
+            message: message(warning),
+        });
     }
+    out
 }
 
 /// The layer of the theme `warning` is about, if one.

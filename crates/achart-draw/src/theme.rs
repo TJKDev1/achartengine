@@ -128,6 +128,14 @@ impl Theme {
         self.resolve();
     }
 
+    /// Removes the top layer and resolves the remaining layers again.
+    /// Returns `None` if only the base remains and there is no layer to remove.
+    pub fn pop(&mut self) -> Option<Layer> {
+        let layer = self.layers.pop()?;
+        self.resolve();
+        Some(layer)
+    }
+
     /// This theme with `layer` on top, such as the values a host keeps for one chart or panel.
     #[must_use]
     pub fn with(&self, layer: Layer) -> Self {

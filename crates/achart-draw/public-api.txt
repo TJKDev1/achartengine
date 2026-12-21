@@ -1550,6 +1550,7 @@ pub fn achart_draw::theme::Theme::motion(&self, achart_draw::theme::MotionToken)
 pub fn achart_draw::theme::Theme::new(achart_draw::theme::Mode) -> Self
 pub fn achart_draw::theme::Theme::paint(&self, achart_draw::Paint, u8) -> achart_draw::Color
 pub fn achart_draw::theme::Theme::pixels(&self, achart_draw::Length) -> f32
+pub fn achart_draw::theme::Theme::pop(&mut self) -> core::option::Option<achart_draw::theme::Layer>
 pub fn achart_draw::theme::Theme::push(&mut self, achart_draw::theme::Layer)
 pub fn achart_draw::theme::Theme::resolved(&self, achart_draw::theme::Token) -> achart_draw::theme::Resolved
 pub fn achart_draw::theme::Theme::set_mode(&mut self, achart_draw::theme::Mode)

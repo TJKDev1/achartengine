@@ -1217,6 +1217,9 @@ fn layers_go_on_top() {
     let mut pushed = base.clone();
     pushed.push(chart);
     assert_eq!(pushed, themed, "push and with agree");
+    assert_eq!(pushed.pop().as_ref(), themed.layers().last());
+    assert_eq!(pushed, base, "pop restores the base values");
+    assert_eq!(pushed.pop(), None);
     let mut empty = Layer::new("empty");
     assert!(empty.is_empty(), "nothing set");
     empty.set_for(Mode::Dark, UP, Value::from(hex(1)));
