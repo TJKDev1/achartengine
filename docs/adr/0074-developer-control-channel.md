@@ -245,7 +245,7 @@ for people:
 | `not-found` | The node, plugin, chart, window or command doesn't exist, or the plugin isn't linked |
 | `refused` | A rule below forbids it |
 | `licence` | The licence record forbids exporting the rows ([ADR 0016](0016-column-metadata.md)) |
-| `busy` | Another developer tool's permission prompt is still open, and its answer names that plugin |
+| `busy` | A permission prompt, recording or chart render already occupies the requested resource |
 | `failed` | The operation ran and failed, such as a module that doesn't validate |
 | `unsupported` | The operation is in the protocol, but this host doesn't offer it yet (amendment below) |
 
@@ -470,7 +470,7 @@ and joins the threads before it removes the socket and releases the lock.
   `getuid`, `getpeereid` and `SO_PEERCRED`; `windows-sys` 0.61 on Windows for the pipe, its access
   list and the peer's process and user; and `getrandom` 0.4 in `achart-desktop` for the token and
   the pipe name. All three are already in the lock file through other crates. The client needs no
-  random source. #264 needs a PNG encoder, which it chooses. The instance lock uses `std`.
+  random source. #264 uses `png` to encode the GPU's RGBA bytes. The instance lock uses `std`.
 - Each sibling issue (#261 to #264) adds its operations to the table above as it lands, without a
   protocol change.
 - The rules in "What the channel never does" bind every future operation. A new one is reviewed
@@ -733,11 +733,10 @@ cursor never reads as a new node's.
 it answers: the titles the app lists, and the charts and panels of an app built on `Windows`,
 which it returns from `MultiWindowApp::chart_windows`.
 
-**Not yet offered.** The recordings wait for #818 and `render.chart` for #264. A request for
-one gets the error kind `unsupported`, added to the table: the operation is in the protocol, but
-this host doesn't offer it yet, and the message names the issue. The hello's `ops` lists only
-what the host answers. A new error kind keeps the protocol version, since a client shows a kind it
-doesn't know by its message.
+**Optional operations.** The hello's `ops` lists the operations the host implements. A listed
+operation can return `unsupported` when the app lacks a feature it needs. For example,
+`render.chart` returns `unsupported` if the app exposes no chart windows. A new error kind
+keeps the protocol version, since a client shows a kind it doesn't know by its message.
 
 **The prompt for a channel install.** The event loop hands the permission prompt that
 `plugins.load` or `plugins.reload` opens to the app, since the host draws no screens: it gives

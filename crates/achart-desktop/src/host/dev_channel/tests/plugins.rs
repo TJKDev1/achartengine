@@ -69,7 +69,7 @@ fn a_plugin_that_asks_for_nothing_is_linked_and_loads_at_once() {
     assert_eq!(state_of(&mut host, LOGGER), Json::Str("loaded".to_owned()));
 
     let error = ask(&mut host, "render.chart", Some(request)).unwrap_err();
-    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert_eq!(error.kind, ErrorKind::BadRequest);
     assert!(!outside.exists(), "no output beside the developer's build");
     assert_eq!(
         std::fs::read_dir(path.parent().unwrap()).unwrap().count(),

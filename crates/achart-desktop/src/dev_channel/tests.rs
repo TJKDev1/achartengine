@@ -217,6 +217,7 @@ fn assert_reviewed_operations(ops: &[String]) {
             "record.list",
             "record.start",
             "record.stop",
+            "render.chart",
             "usage.read",
         ],
         "the hello lists only the reviewed operations"
@@ -468,4 +469,35 @@ fn a_peer_with_a_different_user_is_disconnected_even_with_the_right_token() {
         connect(&discovery),
         Err(ClientError::Closed | ClientError::Io(_) | ClientError::Line(_))
     ));
+}
+
+#[test]
+fn the_connection_finishes_its_own_answer() {
+    let wake = Wake::default();
+    let (rang, rings) = mpsc::channel();
+    wake.set(move || rang.send(()).unwrap());
+    let inbox = Arc::new(Inbox::new(wake));
+    let client = Arc::clone(&inbox);
+    let worker = thread::spawn(move || {
+        client
+            .ask(
+                achart_dev_channel::Request {
+                    id: 17,
+                    op: "render.chart".into(),
+                    args: None,
+                },
+                "test",
+            )
+            .unwrap()
+    });
+    rings.recv_timeout(PATIENCE).unwrap();
+    let waiting = inbox.take().unwrap().pop().unwrap();
+    let connection = worker.thread().id();
+    waiting.answer(Box::new(move || {
+        assert_eq!(thread::current().id(), connection);
+        Ok(achart_dev_channel::Json::Null)
+    }));
+    let answer = worker.join().unwrap();
+    assert_eq!(answer.id, 17);
+    assert_eq!(answer.result.unwrap(), achart_dev_channel::Json::Null);
 }

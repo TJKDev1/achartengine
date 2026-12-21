@@ -48,6 +48,13 @@ impl Host {
             Some(ids) => ids,
             None => self.graph.descriptions().map(|(id, _)| id).collect(),
         };
+        Ok(object([
+            ("step", step_json(dev)),
+            ("nodes", self.node_hashes(ids)?),
+        ]))
+    }
+
+    pub(super) fn node_hashes(&self, ids: Vec<NodeId>) -> Result<Json, ErrorAnswer> {
         let mut hashes = Vec::new();
         for id in ids {
             let ports = self
@@ -65,10 +72,7 @@ impl Host {
             .into_iter()
             .map(|(id, hash)| object([("id", node(id)), ("hash", text(&format!("{hash:016x}")))]))
             .collect();
-        Ok(object([
-            ("step", step_json(dev)),
-            ("nodes", Json::Array(nodes)),
-        ]))
+        Ok(Json::Array(nodes))
     }
 
     /// `plugins.list`: each loaded plugin's id, version, roles, whether the channel linked it,

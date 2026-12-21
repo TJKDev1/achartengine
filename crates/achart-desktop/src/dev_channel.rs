@@ -33,7 +33,7 @@ mod windows;
 #[cfg(windows)]
 use windows as platform;
 
-pub(crate) use inbox::Inbox;
+pub(crate) use inbox::{Finish, Inbox};
 
 /// The most connections the host serves at once. A fifth closes as soon as it connects.
 pub const MAX_CONNECTIONS: usize = 4;
@@ -60,6 +60,7 @@ pub(crate) const OPERATIONS: &[&str] = &[
     "record.list",
     "record.start",
     "record.stop",
+    "render.chart",
     "usage.read",
 ];
 
@@ -410,12 +411,20 @@ fn empty_out_folder(folder: &Path) -> io::Result<()> {
 
 /// Recheck both directories at export time: either may have changed since discovery.
 pub(crate) fn write_recording(folder: &Path, bytes: &[u8]) -> Result<PathBuf, DevChannelError> {
+    write_export(folder, "achrec", |file| io::Write::write_all(file, bytes))
+}
+
+pub(crate) fn write_export(
+    folder: &Path,
+    extension: &str,
+    write: impl FnOnce(&mut File) -> io::Result<()>,
+) -> Result<PathBuf, DevChannelError> {
     platform::prepare_folder(folder, Create::No)?;
     let out = folder.join(OUT_FOLDER);
     platform::prepare_folder(&out, Create::No)?;
-    let path = out.join(format!("{}.achrec", random_hex(16)?));
+    let path = out.join(format!("{}.{extension}", random_hex(16)?));
     let mut file = platform::create_private_file(&path)?;
-    if let Err(error) = io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all()) {
+    if let Err(error) = write(&mut file).and_then(|()| file.sync_all()) {
         drop(file);
         remove_leftover(&path);
         return Err(error.into());
