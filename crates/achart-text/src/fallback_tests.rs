@@ -65,7 +65,7 @@ fn fallback_keeps_kerning_ligatures_and_the_pen_across_fonts() {
     let fonts = selection(&first);
     let inter = Inter::new().unwrap();
     let origin = Point::new(2.25, 30.0);
-    let text = "HAV->H";
+    let text = concat!("H", "AV->", "H");
     for scale in [1.0_f32, 1.5, 2.0] {
         let placed = fonts.place(origin, text, 20.0 * scale);
         let id = inter.prepared().id();
@@ -163,19 +163,19 @@ fn missing_everywhere_and_limits_match_the_primary_face() {
 #[test]
 fn arabic_letters_join_across_a_change_of_font() {
     // HarfRust can use Unicode presentation forms in a font without Arabic GSUB.
-    // Beh starts the pair, teh ends it. Neither should take its isolated form.
-    let beh = mapped(&[('ب', 'B'), ('\u{fe91}', 'H')]);
-    let teh = mapped(&[('ت', 'T'), ('\u{fe96}', 'X')]);
+    // The pair بت needs the initial form of ب and the final form of ت.
+    let initial = mapped(&[('ب', 'B'), ('\u{fe91}', 'H')]);
+    let terminal = mapped(&[('ت', 'T'), ('\u{fe96}', 'X')]);
     let mut registry = FontRegistry::new().unwrap();
-    registry.register("Beh", 400, GenericFamily::Ui, beh.clone());
-    registry.register("Teh", 400, GenericFamily::Ui, teh.clone());
-    let fonts = registry.select(&["Beh".into(), "Teh".into()], 400);
+    registry.register("Initial", 400, GenericFamily::Ui, initial.clone());
+    registry.register("Terminal", 400, GenericFamily::Ui, terminal.clone());
+    let fonts = registry.select(&["Initial".into(), "Terminal".into()], 400);
     let origin = Point::new(0.0, 0.0);
     let placed = fonts.place(origin, "بت", 20.0);
     let expected = Inter::new().unwrap().place(origin, "XH", 20.0);
     assert_eq!(placed.len(), 2);
-    assert_eq!(placed[0].0.id(), teh.id());
-    assert_eq!(placed[1].0.id(), beh.id());
+    assert_eq!(placed[0].0.id(), terminal.id());
+    assert_eq!(placed[1].0.id(), initial.id());
     assert_eq!(placed[0].1.key.glyph, expected[0].key.glyph);
     assert_eq!(placed[1].1.key.glyph, expected[1].key.glyph);
 }
