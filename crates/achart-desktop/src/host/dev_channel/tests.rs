@@ -110,13 +110,18 @@ fn logger(test: &str) -> (Host, DevChannel, NodeId) {
     let (mut host, channel) = opened(test);
     let wasm = wasm("achart-test-plugin-logger");
     let id = host.load_plugin(&wasm, &[]).unwrap();
+    let node = add_logger(&mut host, &id);
+    (host, channel, node)
+}
+
+fn add_logger(host: &mut Host, id: &str) -> NodeId {
     let settings = Settings::new()
+        .with("url", "private")
         .with("start", 100.0)
         .with("volatility", 0.1)
         .encode()
         .unwrap();
-    let node = host.add_node(&id, settings, YourDefaults::none()).unwrap();
-    (host, channel, node)
+    host.add_node(id, settings, YourDefaults::none()).unwrap()
 }
 
 #[test]
@@ -133,6 +138,7 @@ fn graph_nodes_lists_each_node_with_its_settings_and_step() {
         matches!(get(get(first, "settings"), "start"), Json::Number(_)),
         "a number setting shows as it is: {first:?}"
     );
+    assert_eq!(get(get(first, "settings"), "url"), &args(r#"{"length":7}"#));
     assert_eq!(get(first, "owner"), &Json::Null, "no owner");
     assert_eq!(
         items(get(first, "inputs")).len(),
@@ -310,7 +316,7 @@ fn app_info_lists_the_windows_and_versions() {
 #[test]
 fn later_operations_are_unsupported_and_others_unknown() {
     let (mut host, _channel) = opened("dev-later");
-    for (op, issue) in [("record.start", "#262"), ("render.chart", "#264")] {
+    for (op, issue) in [("record.start", "#818"), ("render.chart", "#264")] {
         let error = ask(&mut host, op, None).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Unsupported, "{op}: {error}");
         assert!(error.message.contains(issue), "{op} names {issue}: {error}");

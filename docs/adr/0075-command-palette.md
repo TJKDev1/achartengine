@@ -280,6 +280,13 @@ and Recent, in a file beside the palette history that is never part of a workspa
 with it. ADR 0067 promises nothing about whether an empty query's pages are a source's whole
 list, so the index holds only what the user has already seen until #525 decides a listing.
 
+At palette open, the app calls `PaletteHistoryFile::palette_catalog` with the host and its
+`PaletteSources`. It rebuilds this snapshot when the index, available plugins, grants or install
+metadata change. On each query it passes `PaletteCatalog::entries` the history handle, scope
+and live results and lends the slice to `Sources::catalog_entries`. A live entry wins over the
+same plugin and entry id in the index. In `@` only the live results appear. The app looks up a
+pick in that slice and calls `Host::open_entry`, which checks the current schema (ADR 0067).
+
 ### The `palette.search` contract
 
 A plugin that adds rows to the palette provides `palette.search`, version `0.1.0`, in its

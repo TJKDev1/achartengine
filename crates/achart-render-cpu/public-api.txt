@@ -29,6 +29,7 @@ impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::RenderError
 pub struct achart_render_cpu::CpuMeasure
 impl achart_render_cpu::CpuMeasure
 pub fn achart_render_cpu::CpuMeasure::new(f64) -> core::result::Result<Self, achart_render_cpu::RenderError>
+pub fn achart_render_cpu::CpuMeasure::with_fonts(f64, &achart_draw::theme::Theme, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>) -> core::result::Result<Self, achart_render_cpu::RenderError>
 impl achart_draw::text::Measure for achart_render_cpu::CpuMeasure
 pub fn achart_render_cpu::CpuMeasure::measure(&self, &achart_draw::text::Run<'_>) -> achart_draw::text::Metrics
 impl core::clone::Clone for achart_render_cpu::CpuMeasure
@@ -91,3 +92,4 @@ impl core::panic::unwind_safe::RefUnwindSafe for achart_render_cpu::Size
 impl core::panic::unwind_safe::UnwindSafe for achart_render_cpu::Size
 pub const achart_render_cpu::MAX_PIXELS: u64
 pub fn achart_render_cpu::render(&[achart_draw::Command], &achart_draw::theme::Theme, achart_render_cpu::Size) -> core::result::Result<achart_render_cpu::Image, achart_render_cpu::RenderError>
+pub fn achart_render_cpu::render_with_fonts(&[achart_draw::Command], &achart_draw::theme::Theme, achart_render_cpu::Size, &achart_text::registry::FontRegistry) -> core::result::Result<achart_render_cpu::Image, achart_render_cpu::RenderError>

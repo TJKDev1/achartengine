@@ -22,7 +22,7 @@ its family name, weight and `achart_draw::theme::GenericFamily`. For the font an
 `registry.select(theme.families(&font), theme.weight(weight))`. The selection lists
 unavailable names in `missing_families()` and keeps the selected instances in `fonts()`,
 followed by the closest weight of each registered family in first registration order.
-Remaining faces come last in registration order. Both native renderers still use Inter.
+Remaining faces come last in registration order.
 
 Use the same selection for `selection.measure(&run, scale)` and
 `selection.place(origin, run.content, device_size)`. Placement returns pairs of
@@ -31,9 +31,20 @@ Use the same selection for `selection.measure(&run, scale)` and
 so a combining mark stays with its base. When no font covers the cluster, the first
 font draws it. The shaper takes one direction for the run.
 
-For installed fonts, pass a discovered catalog to `select_with_system` at setup.
-Generic names match registered fonts only. The catalog caches each selected face across
-requests. Registered families take precedence even when an installed weight is closer.
-Enabling the feature alone reads no files.
+On native targets with `system-fonts`, call `system::Catalog::discover()` at setup.
+Prepare the names and weights the theme uses before sharing the registry:
+
+```rust
+let fonts = registry.with_system_fonts(&catalog, [("Charter", 400), ("Charter", 600)]);
+let selection = fonts.select(&["Charter".into(), "serif".into()], 600);
+```
+
+Only the requested name and weight use the installed match. Generic names and fallback
+use registered fonts only. Registered families take precedence even when an installed
+weight is closer. Calling `with_system_fonts` again replaces all installed matches.
+Reuse the catalog to keep cached faces or discover a new one to pick up file changes.
+
+For a single selection at setup, `select_with_system` consults the supplied catalog
+directly. Both setup methods can read font files. `select` never reads files.
 
 Inter is under the SIL Open Font License 1.1; its license is in `fonts/`.

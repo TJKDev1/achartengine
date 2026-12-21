@@ -1,5 +1,8 @@
 //! The host batches catalog updates until the picker closes or the app shuts down.
 
+mod catalog;
+pub use catalog::PaletteCatalog;
+
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};

@@ -1,10 +1,12 @@
 #![expect(clippy::float_cmp, reason = "the styles compared are exact in f32")]
 
+use std::sync::LazyLock;
+
 use achart_draw::text::{Measure, Run};
 use achart_draw::theme::{FontToken, Kind, Layer, Theme, Value, WeightToken};
 use achart_draw::{Color, Command, Length, Point, Weight};
 use achart_frontend_canvas::{Canvas2d, LineCap, MeasureCache, Surface, draw};
-use achart_text::{Inter, PreparedFont};
+use achart_text::{FontRegistry, Inter, PreparedFont};
 use tiny_skia::Pixmap;
 
 use super::{SkiaCanvas, font_size};
@@ -13,8 +15,10 @@ use crate::tests::mask_pixels;
 const RED: &str = "#ff0000ff";
 
 /// A canvas 20 by 20 pixels, transparent, drawing in red.
-fn red_canvas(font: &Inter) -> SkiaCanvas<'_> {
-    let mut canvas = SkiaCanvas::new(Pixmap::new(20, 20).unwrap(), font);
+fn red_canvas() -> SkiaCanvas<'static> {
+    static THEME: LazyLock<Theme> = LazyLock::new(Theme::default);
+    static FONTS: LazyLock<FontRegistry> = LazyLock::new(|| FontRegistry::new().unwrap());
+    let mut canvas = SkiaCanvas::new(Pixmap::new(20, 20).unwrap(), &THEME, &FONTS);
     canvas.set_fill_style(RED);
     canvas.set_stroke_style(RED);
     canvas
@@ -54,7 +58,7 @@ fn glyphs_with_and_without_ink_are_cached_per_font() {
         panic!("one digit and a space")
     };
     assert_ne!(bundled.draw(zero.key), supplied.draw(zero.key));
-    let mut canvas = red_canvas(&inter);
+    let mut canvas = red_canvas();
     for font in [bundled, &supplied, bundled] {
         assert_eq!(canvas.mask(font, zero.key), font.draw(zero.key));
         assert_eq!(canvas.mask(font, space.key), None);
@@ -65,8 +69,7 @@ fn glyphs_with_and_without_ink_are_cached_per_font() {
 
 #[test]
 fn drawing_keeps_the_resolved_font_across_save_and_restore() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = red_canvas(&inter);
+    let mut canvas = red_canvas();
     let theme = Theme::default();
     let label = Command::Text {
         origin: Point::new(0.0, 8.0),
@@ -106,8 +109,7 @@ fn drawing_keeps_the_resolved_font_across_save_and_restore() {
 
 #[test]
 fn measuring_keeps_the_charts_families_and_skips_font_changes_on_cache_hits() {
-    let inter = Inter::new().unwrap();
-    let mut canvas = red_canvas(&inter);
+    let mut canvas = red_canvas();
     let theme = Theme::default();
     let mut layer = Layer::new("chart");
     layer.set(
@@ -150,8 +152,7 @@ fn a_font_size_is_its_first_number_of_pixels() {
 
 #[test]
 fn styles_a_browser_would_refuse_are_ignored() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_fill_style("red");
     canvas.set_stroke_style("not a colour");
     canvas.set_line_width(0.0);
@@ -171,8 +172,7 @@ fn styles_a_browser_would_refuse_are_ignored() {
 
 #[test]
 fn styles_a_browser_would_take_are_set() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_fill_style("#01020304");
     canvas.set_stroke_style("#05060708");
     canvas.set_line_width(2.5);
@@ -201,8 +201,7 @@ fn styles_a_browser_would_take_are_set() {
 
 #[test]
 fn restore_brings_back_what_save_kept() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.save();
     canvas.translate(10.0, 10.0);
     canvas.set_fill_style("#0000ffff");
@@ -223,8 +222,7 @@ fn restore_brings_back_what_save_kept() {
 
 #[test]
 fn transforms_scale_then_move() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_transform(2.0, 4.0, 0.0);
     canvas.translate(1.0, 1.0);
     canvas.begin_path();
@@ -239,8 +237,7 @@ fn transforms_scale_then_move() {
 
 #[test]
 fn clips_nest_and_an_empty_one_hides_everything() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.save();
     canvas.begin_path();
     canvas.rect(0.0, 0.0, 10.0, 20.0);
@@ -254,7 +251,7 @@ fn clips_nest_and_an_empty_one_hides_everything() {
     assert_eq!(alpha(&canvas, 2, 7), 0, "outside the second");
     assert_eq!(alpha(&canvas, 12, 7), 0, "outside the first");
 
-    let mut hidden = red_canvas(&font);
+    let mut hidden = red_canvas();
     hidden.begin_path();
     hidden.clip();
     fill_square(&mut hidden, 20.0);
@@ -263,8 +260,7 @@ fn clips_nest_and_an_empty_one_hides_everything() {
 
 #[test]
 fn closing_a_path_strokes_back_to_its_start() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_line_width(2.0);
     canvas.begin_path();
     canvas.move_to(2.0, 2.0);
@@ -282,8 +278,7 @@ fn closing_a_path_strokes_back_to_its_start() {
 
 #[test]
 fn paths_are_built_as_a_canvas_builds_them() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     // A line from an empty path starts it, so the triangle has its three corners.
     canvas.begin_path();
     canvas.line_to(0.0, 0.0);
@@ -300,7 +295,7 @@ fn paths_are_built_as_a_canvas_builds_them() {
     assert_eq!(alpha(&canvas, 18, 18), 255, "the corner square");
     assert_eq!(alpha(&canvas, 16, 18), 0, "left of it");
     // Filling or stroking an empty path draws nothing.
-    let mut empty = red_canvas(&font);
+    let mut empty = red_canvas();
     empty.begin_path();
     empty.fill();
     empty.stroke();
@@ -309,8 +304,7 @@ fn paths_are_built_as_a_canvas_builds_them() {
 
 #[test]
 fn fill_rect_leaves_the_path_alone() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.begin_path();
     canvas.move_to(0.0, 10.0);
     canvas.line_to(20.0, 10.0);
@@ -324,8 +318,7 @@ fn fill_rect_leaves_the_path_alone() {
 
 #[test]
 fn strokes_take_the_width_cap_and_dashes() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_line_width(4.0);
     canvas.set_line_cap(LineCap::Round);
     canvas.set_line_dash(&[0.0, 10.0]);
@@ -344,13 +337,13 @@ fn strokes_take_the_width_cap_and_dashes() {
 
 #[test]
 fn text_is_drawn_at_its_scaled_size_in_its_colour() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_fill_style("#00000080");
     canvas.set_font("400 7px serif");
     canvas.set_transform(2.0, 1.0, 0.0);
     canvas.fill_text("H", 0.5, 8.0);
     // At 2x the H is 14 pixels per em, from (2, 16) on the pixmap.
+    let font = Inter::new().unwrap();
     let [glyph] = font.place(Point::new(2.0, 16.0), "H", 14.0)[..] else {
         panic!("one glyph")
     };
@@ -367,8 +360,7 @@ fn text_is_drawn_at_its_scaled_size_in_its_colour() {
 
 #[test]
 fn text_outside_the_clip_isnt_drawn() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.begin_path();
     canvas.rect(0.0, 0.0, 0.0, 0.0);
     canvas.clip();
@@ -379,8 +371,7 @@ fn text_outside_the_clip_isnt_drawn() {
 
 #[test]
 fn text_is_measured_at_the_transforms_scale() {
-    let font = Inter::new().unwrap();
-    let mut canvas = red_canvas(&font);
+    let mut canvas = red_canvas();
     canvas.set_font("400 600px serif");
     let unscaled = canvas.measure_text("AVa");
     let run = Run {
@@ -389,11 +380,47 @@ fn text_is_measured_at_the_transforms_scale() {
         font: FontToken::Ui.into(),
         weight: WeightToken::Text.into(),
     };
-    let metrics = font.measure(&run, 1.0);
+    let metrics = Inter::new().unwrap().measure(&run, 1.0);
     assert_eq!(unscaled.width, f64::from(metrics.advance), "width");
     assert_eq!(unscaled.ascent, f64::from(metrics.ascent), "ascent");
     assert_eq!(unscaled.descent, f64::from(metrics.descent), "descent");
     // At 2x it shapes at 1200 pixels, past the largest size, so it measures nothing.
     canvas.set_transform(2.0, 0.0, 0.0);
     assert_eq!(canvas.measure_text("AVa").width, 0.0, "scaled");
+}
+
+#[test]
+fn canvas_measures_the_selected_faces_and_caches_both_zeros() {
+    // Digits 800 draws 'i' as zero. Only Inter covers '0', so the two glyphs
+    // have the same number but belong to different faces.
+    let (theme, fonts) = crate::tests::digit_fonts();
+    let mut canvas = SkiaCanvas::new(Pixmap::new(30, 20).unwrap(), &theme, &fonts);
+    let run = Run {
+        content: "i0",
+        size: 10.0,
+        font: FontToken::Ui.into(),
+        weight: WeightToken::Strong.into(),
+    };
+    let mut cache = MeasureCache::new();
+    let actual = cache.measurer(&mut canvas, &theme).measure(&run);
+    let inter = Inter::new().unwrap();
+    let expected = inter.measure(
+        &Run {
+            content: "00",
+            ..run
+        },
+        1.0,
+    );
+    assert_eq!(actual.advance, expected.advance);
+
+    canvas.fill_text("i0", 0.25, 16.0);
+    let selected = fonts.select(&["Digits".into()], 800);
+    let placed = selected.place(Point::new(0.25, 16.0), "i0", 10.0);
+    assert_eq!(canvas.masks.len(), 2, "one zero per face");
+    for (face, glyph) in placed {
+        assert_eq!(
+            canvas.masks.get(&(face.id(), glyph.key)),
+            Some(&face.draw(glyph.key))
+        );
+    }
 }
