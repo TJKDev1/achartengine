@@ -316,7 +316,7 @@ fn app_info_lists_the_windows_and_versions() {
 #[test]
 fn later_operations_are_unsupported_and_others_unknown() {
     let (mut host, _channel) = opened("dev-later");
-    for (op, issue) in [("record.start", "#262"), ("render.chart", "#264")] {
+    for (op, issue) in [("record.start", "#818"), ("render.chart", "#264")] {
         let error = ask(&mut host, op, None).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Unsupported, "{op}: {error}");
         assert!(error.message.contains(issue), "{op} names {issue}: {error}");

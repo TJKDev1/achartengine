@@ -314,12 +314,14 @@ ASCII other than `"`, with whitespace and control characters as one space and an
 `?`, and its first 40 characters, so it can't close the quotes, break a line, reorder or stack the
 text around it or push the buttons off the panel. The request answers `ok` with
 `state: "waiting-for-user"`, and the client follows the plugin's state in `plugins.list`. One such
-prompt is open at a time: while it waits, another load or reload fails with `busy`. Its buttons
+prompt is open at a time: while it waits, another load or reload fails with `busy`, as does an unload
+of the plugin awaiting approval. Its buttons
 ignore clicks for the first second it is open, so a click meant for the window behind it can't
 approve it, and Enter never approves, as in ADR 0059. A plugin that asks for nothing loads at once.
 
-**Unloading.** The host can't unload a plugin yet (ADR 0059 leaves it to the app); #518 adds
-`Host::unload_plugin`. `plugins.unload` removes the plugin's nodes as one undo step, then unloads it
+**Unloading.** A pending permission prompt for the plugin blocks unload with `busy`.
+Load, reload and unload refuse an install folder or plugin subfolder that is a link or a file.
+`plugins.unload` removes the plugin's nodes as one undo step, then unloads it
 and removes its install from `dev/plugins/`; its store stays, as after ADR 0059's removal. An undo
 of that step puts the nodes back as nodes of a plugin that isn't loaded, which the host keeps as it
 keeps them on open (DESIGN §4.7), until a `plugins.load` links the plugin again. A plugin whose
