@@ -42,6 +42,17 @@ fn logical_size_and_scale_default_independently() {
 }
 
 #[test]
+fn readback_limit_pads_each_device_row() {
+    let defaults = Args::of(None).unwrap();
+    for (width, bytes) in [(64, 768), (65, 1536)] {
+        let frame = Frame::new(&defaults, Some(Size::new(width, 3).area()), 1.0).unwrap();
+        assert_eq!(frame.readback_limit(), bytes);
+    }
+    let scaled = Frame::new(&defaults, Some(Size::new(4096, 4096).area()), 2.0).unwrap();
+    assert_eq!(scaled.readback_limit(), 268_435_456);
+}
+
+#[test]
 fn rejects_bad_sizes_before_allocating() {
     for case in [
         r#"{"width":0}"#,

@@ -4872,7 +4872,10 @@ fn snapshot_moves_the_pointer_to_the_last_nonempty_areas_origin() {
             area,
         )
         .unwrap();
-    shown.draw(&mut graph, Size::new(0, 0)).unwrap();
+    for size in [Size::new(0, 100), Size::new(100, 0), Size::new(0, 0)] {
+        shown.draw(&mut graph, size).unwrap();
+        assert_eq!(shown.view.snapshot().1, Some(area));
+    }
     let (mut copy, last) = shown.view.snapshot();
     assert_eq!(last, Some(area));
     assert_eq!(copy.pointer, Some(Point::new(70.0, 51.0)));

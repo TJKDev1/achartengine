@@ -66,9 +66,8 @@ impl Host {
         }
         .map_err(failed)?;
         renderer.draw(theme, &commands).map_err(failed)?;
-        // The staging buffer pads each row to a multiple of 256 bytes.
         let copy = renderer
-            .begin_readback(MAX_PIXELS * 4 + 255 * u64::from(frame.pixels.height))
+            .begin_readback(frame.readback_limit())
             .map_err(failed)?;
         let export = Export {
             permit,
@@ -149,6 +148,12 @@ struct Frame {
 }
 
 impl Frame {
+    /// Allow one RGBA staging buffer, including the GPU's 256-byte row alignment.
+    fn readback_limit(&self) -> u64 {
+        let row = u64::from(self.pixels.width) * 4;
+        row.next_multiple_of(256) * u64::from(self.pixels.height)
+    }
+
     fn renderer(&self, gpu: &Gpu) -> Result<TextureRenderer, ErrorAnswer> {
         let Size { width, height } = self.pixels;
         let mut renderer = TextureRenderer::with_gpu(gpu, width, height).map_err(|reason| {
