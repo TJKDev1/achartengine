@@ -134,7 +134,7 @@ fn implicit_values_migrate_without_creating_a_layer_or_overwriting_on_save_as() 
     let folder = empty_folder("open-implicit");
     fs::create_dir_all(&folder).unwrap();
     let path = folder.join(WORKSPACE_FILE);
-    let original = r#"{"version":7,"seed":0,"windows":[],"connections":[],"drawings":[],
+    let original = r#"{"version":6,"seed":0,"windows":[],"connections":[],"drawings":[],
         "charts":[],"series":[],"layers":[],"layouts":[],
         "nodes":[{"id":0,"kind":"achart.sma","settings_version":1,
             "settings":{"length":7,"extra":42,"column":"close"}}],

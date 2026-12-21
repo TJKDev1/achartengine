@@ -14,7 +14,7 @@ use super::{Host, LayerTarget, Subject, TargetScope, differences, layer_bytes, o
 use crate::LayerMigration;
 
 struct SavedLayers<'a> {
-    format: u64,
+    legacy: bool,
     layers: &'a BTreeMap<Vec<u8>, SettingsLayer>,
     shadowed: BTreeMap<NodeId, (Vec<u8>, SettingsLayer)>,
 }
@@ -83,7 +83,7 @@ impl Host {
     pub(crate) fn migrate_workspace(
         &self,
         graph: &mut SavedGraph,
-        format: u64,
+        legacy: bool,
     ) -> (Vec<LayerMigration>, Vec<NodeId>) {
         let mut changes = Vec::new();
         for (key, layer) in &mut graph.layers {
@@ -95,7 +95,7 @@ impl Host {
         }
         let mut saved = SavedLayers {
             shadowed: BTreeMap::new(),
-            format,
+            legacy,
             layers: &graph.layers,
         };
         let mut rewritten = Vec::new();
@@ -167,17 +167,20 @@ impl Host {
         let plugin = &description.kind;
         let schema = self.plugins.get(plugin)?.schema.as_ref()?;
         let from = description.settings_version;
-        if from > schema.version || (source.format < 6 && from == schema.version) {
+        if from > schema.version || (source.legacy && from == schema.version) {
             return None;
         }
         let original = Settings::decode(&description.settings).ok()?;
         let own = own_target(plugin.clone(), Subject::Node(node.id));
-        let missing = !source.layers.contains_key(&own.key());
-        if source.format < 6 && missing {
-            // A legacy description too large to seed is still the only copy.
-            layer_bytes(&differences(&original, &schema.defaults())).ok()?;
-        }
-        let implicit = source.format >= 6 && missing;
+        let implicit = match (source.legacy, source.layers.contains_key(&own.key())) {
+            (_, true) => false,
+            (false, false) => true,
+            (true, false) => {
+                // A legacy description too large to seed is still the only copy.
+                layer_bytes(&differences(&original, &schema.defaults())).ok()?;
+                false
+            }
+        };
         let (mut saved, own_index) = source.stack(node, stack, implicit.then_some(&own));
         let mut resolved = resolve_for(schema, &saved, Some(plugin));
         let mut hidden = None;

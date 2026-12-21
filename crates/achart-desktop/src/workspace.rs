@@ -357,14 +357,15 @@ impl Host {
             },
         ) = Workspace::from_json_with_version(&text).map_err(read_error)?;
         let source_layers = workspace.graph.layers.clone();
-        let seeded_layers = if version < 6 {
+        let legacy = version < 6;
+        let seeded_layers = if legacy {
             self.seed_node_layers(&mut workspace.graph)
         } else {
             Vec::new()
         };
         let layer_history = self.check_layer_history(&mut workspace.graph);
         let (migrated_layers, rewritten_nodes) =
-            self.migrate_workspace(&mut workspace.graph, version);
+            self.migrate_workspace(&mut workspace.graph, legacy);
         let MissingPanes {
             placements: mut unplaced,
             drawings: mut dropped_drawings,
