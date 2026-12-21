@@ -256,7 +256,12 @@ pub struct ImportPreview {
     pub added_nodes: Vec<PlannedNode>,
     /// Theme/overlay token overrides.
     pub theme_tokens: Vec<PlannedToken>,
-    /// Windows and charts described by a layout file.
+    /// Layout from the file being previewed, or `None` for other file kinds.
+    ///
+    /// Includes window direction, display order, size shares and chart links even for
+    /// [`ImportTarget::FolderOnly`]. Graph import does not apply those fields.
+    pub source_layout: Option<LayoutShare>,
+    /// Chart rows in selection order. For display order see [`Self::source_layout`].
     pub layout_charts: Vec<PlannedChart>,
     /// Missing or out-of-range plugins whose values wait.
     pub plugin_issues: Vec<PluginIssue>,
@@ -279,6 +284,7 @@ impl ImportPreview {
             changes: Vec::new(),
             added_nodes: Vec::new(),
             theme_tokens: Vec::new(),
+            source_layout: None,
             layout_charts: Vec::new(),
             plugin_issues: Vec::new(),
             migrations: Vec::new(),
@@ -623,7 +629,7 @@ impl PreviewBuilder<'_> {
             ShareBody::Preset(preset) => self.preview_preset(preset, target),
             ShareBody::Defaults(defaults) => self.preview_defaults(defaults, target),
             ShareBody::StudySet(set) => self.preview_study_set(set, target),
-            ShareBody::Layout(layout) => preview_layout(layout, &mut self.preview.layout_charts),
+            ShareBody::Layout(layout) => preview_layout(layout, &mut self.preview),
             ShareBody::Setup(_) => {}
         }
     }
@@ -894,10 +900,11 @@ fn preview_theme(theme: &ThemeFile, out: &mut Vec<PlannedToken>) {
     }
 }
 
-fn preview_layout(layout: &LayoutShare, out: &mut Vec<PlannedChart>) {
+fn preview_layout(layout: &LayoutShare, preview: &mut ImportPreview) {
+    preview.source_layout = Some(layout.clone());
     for (window_name, window) in &layout.windows {
         for (chart_name, chart) in &window.charts {
-            out.push(PlannedChart {
+            preview.layout_charts.push(PlannedChart {
                 window: window_name.clone(),
                 chart: chart_name.clone(),
                 symbol: chart.symbol.clone(),

@@ -7,9 +7,9 @@ use std::path::Path;
 use achart_abi::Setting;
 use achart_core::Owner;
 use achart_draw::theme::Mode;
-use achart_workspace::share::{DefaultsVariant, ShareBody, ShareFile, StudyInput};
+use achart_workspace::share::{DefaultsVariant, LayoutDirection, ShareBody, ShareFile, StudyInput};
 
-use super::super::keep::{kept_file, left_empty, line_needs_of};
+use super::super::keep::{kept_file, kept_setup, left_empty, line_needs_of};
 use super::super::preview::to_host_variant;
 use super::{add_btc_chart, cleanup, parse_share, write_file};
 use crate::YourDefaults;
@@ -326,6 +326,66 @@ fn layout_import_adds_only_kept_charts() {
 }
 
 #[test]
+fn layout_previews_keep_display_order_separate_from_chart_rows() {
+    let dir = empty_folder("share-layout-preview");
+    let host = host(&dir);
+    let text = concat!(
+        "about.kind = \"layout\"\n",
+        "[window.\"main\"]\ndirection = \"top-to-bottom\"\n",
+        "charts = [\"b\", \"a\"]\nshares = [3.0, 1.0]\n",
+        "[window.\"main\".chart.\"a\"]\nsymbol = \"A\"\ntimeframe = \"1h\"\n",
+        "[window.\"main\".chart.\"b\"]\nsymbol = \"B\"\ntimeframe = \"1h\"\nlink = \"g1\"\n",
+    );
+    let file = parse_share(text);
+    let preview = host.preview_share(&file, &ImportTarget::WorkspaceLayout);
+    let main = &preview.source_layout.as_ref().unwrap().windows["main"];
+    assert_eq!(main.direction, Some(LayoutDirection::TopToBottom));
+    assert_eq!(main.order, ["b", "a"]);
+    assert_eq!(main.shares, [3.0, 1.0]);
+    assert_eq!(main.charts["b"].link.as_deref(), Some("g1"));
+    assert_eq!(main.charts["a"].link, None);
+    assert_eq!(preview.layout_charts[0].chart, "a");
+    assert_eq!(preview.layout_charts[1].chart, "b");
+
+    let setup_dir = dir.join("setup");
+    write_starter_setup(&setup_dir);
+    write_file(&setup_dir.join("layout.toml"), text);
+    let setup = read_setup_folder(&setup_dir).unwrap();
+    let folder = host.preview_setup(&setup, &SetupImportTarget::default());
+    let layout = folder
+        .files
+        .iter()
+        .find(|(path, _)| path == "layout.toml")
+        .unwrap();
+    assert_eq!(layout.1.source_layout, preview.source_layout);
+    assert!(
+        folder
+            .files
+            .iter()
+            .all(|(path, file)| path == "layout.toml" || file.source_layout.is_none()),
+        "only the layout file carries window metadata"
+    );
+
+    let lines = BTreeSet::from([preview.layout_charts[1].line()]);
+    let selection = SetupKeep::Files(BTreeMap::from([("layout.toml".into(), lines)]));
+    let kept = kept_setup(&setup, &selection).unwrap();
+    let target = SetupImportTarget {
+        apply_layout: true,
+        ..SetupImportTarget::default()
+    };
+    let filtered = host.preview_setup(&kept, &target);
+    assert_eq!(filtered.files.len(), 1);
+    let chart_preview = &filtered.files[0].1;
+    assert_eq!(chart_preview.layout_charts, preview.layout_charts[1..]);
+    let main = &chart_preview.source_layout.as_ref().unwrap().windows["main"];
+    assert_eq!(main.order, ["b"]);
+    assert_eq!(main.shares, [3.0]);
+    assert_eq!(main.charts.len(), 1);
+    assert_eq!(main.charts["b"].link.as_deref(), Some("g1"));
+    cleanup(&dir);
+}
+
+#[test]
 fn kept_layout_drops_left_out_charts_from_order_and_matching_shares() {
     let text = concat!(
         "about.kind = \"layout\"\n",
@@ -343,9 +403,13 @@ fn kept_layout_drops_left_out_charts_from_order_and_matching_shares() {
         chart: chart.into(),
     };
     let kept = kept_file(&layout, &keep([chart("main", "b"), chart("loose", "b")])).unwrap();
+    let dir = empty_folder("share-kept-layout-preview");
+    let preview = host(&dir).preview_share(&kept, &ImportTarget::FolderOnly);
+    cleanup(&dir);
     let ShareBody::Layout(kept) = kept.body else {
         panic!("still a layout");
     };
+    assert_eq!(preview.source_layout.as_ref(), Some(&kept));
     let main = &kept.windows["main"];
     assert_eq!(main.order, vec!["b".to_owned()]);
     assert_eq!(main.shares, vec![2.0], "shares follow the order");
