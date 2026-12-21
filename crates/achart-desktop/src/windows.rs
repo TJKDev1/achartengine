@@ -92,6 +92,35 @@ pub struct SymbolChanged {
     pub old: String,
 }
 
+/// A plugin symbol waiting for the app to resolve sources for its linked charts.
+/// Drop it to cancel, or pass it to [`Windows::accept_symbol`] after the lookup.
+#[derive(Debug)]
+pub struct SymbolRequest {
+    group: LinkGroup,
+    symbol: String,
+    charts: Vec<(WindowKey, ChartId)>,
+}
+
+impl SymbolRequest {
+    /// The link group the plugin addressed.
+    #[must_use]
+    pub fn group(&self) -> LinkGroup {
+        self.group
+    }
+
+    /// The symbol the plugin requested.
+    #[must_use]
+    pub fn symbol(&self) -> &str {
+        &self.symbol
+    }
+
+    /// All charts in the group at delivery, in window and layout order.
+    #[must_use]
+    pub fn charts(&self) -> &[(WindowKey, ChartId)] {
+        &self.charts
+    }
+}
+
 /// Why a window couldn't be changed. The windows and the graph are left as they were.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WindowError {
@@ -1740,25 +1769,11 @@ impl Windows {
         before_edit: &mut dyn FnMut(&mut Self, &mut Host),
     ) -> (bool, Vec<SymbolChanged>) {
         let mut hook = Some(before_edit);
-        let mut changed = false;
-        for delivered in self.crosshairs.take() {
-            if let Ok(crosshair) = Crosshair::decode(&delivered.message) {
-                changed |= self.follow_crosshair(&crosshair);
-            }
-        }
+        let changed = self.receive_crosshairs();
         let mut symbols = Vec::new();
-        for delivered in self.symbols.take() {
-            let Ok(change) = SymbolChange::decode(&delivered.message) else {
-                continue;
-            };
-            let Some(group) = change.group.map(LinkGroup) else {
-                continue;
-            };
-            if change.source.starts_with(PUBLISHER_PREFIX) {
-                continue;
-            }
+        for (group, symbol) in self.plugin_symbols() {
             let mut charts = self.charts_in(group);
-            if !any_shows_another(host, &charts, &change.symbol) {
+            if !any_shows_another(host, &charts, &symbol) {
                 continue;
             }
             if let Some(hook) = hook.take() {
@@ -1766,11 +1781,89 @@ impl Windows {
                 // The hook may have changed the layouts.
                 charts = self.charts_in(group);
             }
-            if let Ok(set) = set_symbols(host, &charts, &change.symbol) {
+            if let Ok(set) = set_symbols(host, &charts, &symbol) {
                 symbols.extend(set);
             }
         }
         (changed || !symbols.is_empty(), symbols)
+    }
+
+    /// Applies crosshairs as [`receive`](Self::receive) does and leaves plugin symbols for the app.
+    ///
+    /// Call this instead of `receive` on each delivery, including while lookups run. The flag
+    /// reports a crosshair redraw. Requests are in bus order, each compared with the labels
+    /// shown now. A group already showing the symbol gets no request. The app decides which
+    /// outstanding requests to keep. Drop them when replacing the workspace.
+    #[must_use]
+    pub fn receive_deferred(&mut self, host: &Host) -> (bool, Vec<SymbolRequest>) {
+        let changed = self.receive_crosshairs();
+        let requests = self
+            .plugin_symbols()
+            .filter_map(|(group, symbol)| {
+                let charts = self.charts_in(group);
+                any_shows_another(host, &charts, &symbol).then_some(SymbolRequest {
+                    group,
+                    symbol,
+                    charts,
+                })
+            })
+            .collect();
+        (changed, requests)
+    }
+
+    /// Applies a deferred plugin symbol without publishing it again.
+    ///
+    /// Returns no changes if the group's charts differ from the request or already show the
+    /// symbol. Otherwise calls `before_edit` as [`receive`](Self::receive) does, then checks
+    /// membership again because cancelling a preview can change the layout.
+    ///
+    /// To include source edits, cancel the preview in the hook, then call [`Graph::begin_group`]
+    /// there. If the hook ran, make the source edits for the returned changes and close that
+    /// outer group with [`Graph::end_group`], even for an empty result. On failure abandon it
+    /// with [`Graph::abandon_group`]. Finish all lookups before calling this method.
+    ///
+    /// # Errors
+    ///
+    /// [`WindowError::Edit`] if the host refuses a label.
+    pub fn accept_symbol(
+        &mut self,
+        host: &mut Host,
+        request: SymbolRequest,
+        before_edit: impl FnOnce(&mut Self, &mut Host),
+    ) -> Result<Vec<SymbolChanged>, WindowError> {
+        let SymbolRequest {
+            group,
+            symbol,
+            charts,
+        } = request;
+        if self.charts_in(group) != charts || !any_shows_another(host, &charts, &symbol) {
+            return Ok(Vec::new());
+        }
+        before_edit(self, host);
+        if self.charts_in(group) != charts {
+            return Ok(Vec::new());
+        }
+        set_symbols(host, &charts, &symbol)
+    }
+
+    fn receive_crosshairs(&mut self) -> bool {
+        let mut changed = false;
+        for delivered in self.crosshairs.take() {
+            if let Ok(crosshair) = Crosshair::decode(&delivered.message) {
+                changed |= self.follow_crosshair(&crosshair);
+            }
+        }
+        changed
+    }
+
+    fn plugin_symbols(&self) -> impl Iterator<Item = (LinkGroup, String)> + use<> {
+        self.symbols.take().into_iter().filter_map(|delivered| {
+            let change = SymbolChange::decode(&delivered.message).ok()?;
+            if change.source.starts_with(PUBLISHER_PREFIX) {
+                return None;
+            }
+            Some((LinkGroup(change.group?), change.symbol))
+        })
     }
 
     /// Each chart of the link group `group`, with its window's key, in the order of the keys and

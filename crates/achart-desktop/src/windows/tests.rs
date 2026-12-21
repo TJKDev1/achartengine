@@ -1210,6 +1210,140 @@ fn publish_symbol(bus: &Bus, group: Option<u64>, symbol: &str) {
         .unwrap();
 }
 
+#[test]
+fn deferred_symbols_leave_crosshairs_live_and_can_be_dropped() {
+    let mut app = App::new("windows-deferred-drop", true);
+    let a = app.open(Some(4));
+    let chart = app.first(a);
+    app.windows
+        .set_symbol(&mut app.host, a, chart, "BTC")
+        .unwrap();
+    // Make the window's echo differ from the current label.
+    app.undo();
+    app.bus.publish(SymbolChange::TOPIC, vec![0xc1]).unwrap();
+    publish_symbol(&app.bus, None, "SOL");
+    publish_symbol(&app.bus, Some(5), "SOL");
+    publish_symbol(&app.bus, Some(4), "");
+    publish_symbol(&app.bus, Some(4), "ETH");
+    publish_symbol(&app.bus, Some(4), "SOL");
+    deliver_all(&app.bus);
+    let (redraw, requests) = app.windows.receive_deferred(&app.host);
+    assert!(!redraw);
+    assert_eq!(
+        requests
+            .iter()
+            .map(super::SymbolRequest::symbol)
+            .collect::<Vec<_>>(),
+        ["ETH", "SOL"]
+    );
+    let crosshair = Crosshair {
+        source: "example.panel".into(),
+        group: Some(4),
+        at: Some(CrosshairAt {
+            time: Timestamp(30),
+            price: None,
+        }),
+    };
+    app.bus
+        .publish(Crosshair::TOPIC, crosshair.encode().unwrap())
+        .unwrap();
+    deliver_all(&app.bus);
+    let (redraw, more) = app.windows.receive_deferred(&app.host);
+    assert!(redraw);
+    assert!(more.is_empty());
+    assert_eq!(crosshair_lines(&app.draw(a, ONE)), 1);
+    drop(requests);
+    assert_eq!(app.receive(), (false, vec![]));
+    assert_eq!(app.symbol(chart), "");
+    app.redo();
+    assert_eq!(app.symbol(chart), "BTC");
+}
+
+#[test]
+fn deferred_symbol_joins_the_apps_edits_after_the_preview() {
+    let mut app = App::new("windows-deferred-accept", false);
+    let a = app.open(Some(4));
+    let b = app.open(Some(4));
+    let charts = [app.first(a), app.first(b)];
+    let [first, second] = charts;
+    publish_symbol(&app.bus, Some(4), "SOL");
+    deliver_all(&app.bus);
+    let request = app.windows.receive_deferred(&app.host).1.pop().unwrap();
+    assert_eq!(request.group(), LinkGroup(4));
+    assert_eq!(request.charts(), [(a, first), (b, second)]);
+    app.host.set_chart_timeframe(first, "1h".into()).unwrap();
+    let listener = app.bus.listen(SymbolChange::TOPIC);
+    let changed = app
+        .windows
+        .accept_symbol(&mut app.host, request, |_, host| {
+            assert_eq!(host.graph().chart(first).unwrap().symbol, "");
+            host.graph_mut().begin_group();
+        })
+        .unwrap();
+    assert_eq!(changed.iter().map(|c| c.chart).collect::<Vec<_>>(), charts);
+    app.host.graph_mut().app_edit(AppEdit {
+        apply: vec![1],
+        take_back: vec![2],
+    });
+    app.host.graph_mut().end_group();
+    deliver_all(&app.bus);
+    assert!(listener.take().is_empty());
+    assert_eq!(charts.map(|chart| app.symbol(chart)), ["SOL", "SOL"]);
+    assert_eq!(app.undo(), [vec![2]]);
+    assert_eq!(charts.map(|chart| app.symbol(chart)), ["", ""]);
+    assert_eq!(app.host.graph().chart(first).unwrap().timeframe, "1h");
+    assert_eq!(app.redo(), [vec![1]]);
+    assert_eq!(charts.map(|chart| app.symbol(chart)), ["SOL", "SOL"]);
+}
+
+#[test]
+fn deferred_symbol_already_shown_leaves_the_preview_alone() {
+    let mut app = App::new("windows-deferred-shown", false);
+    let a = app.open(Some(4));
+    let chart = app.first(a);
+    publish_symbol(&app.bus, Some(4), "SOL");
+    deliver_all(&app.bus);
+    let request = app.windows.receive_deferred(&app.host).1.pop().unwrap();
+    app.windows
+        .set_symbol(&mut app.host, a, chart, "SOL")
+        .unwrap();
+    let changed = app
+        .windows
+        .accept_symbol(&mut app.host, request, |_, _| panic!("already shown"))
+        .unwrap();
+    assert!(changed.is_empty());
+    app.undo();
+    assert_eq!(app.symbol(chart), "");
+}
+
+#[test]
+fn deferred_symbol_checks_membership_before_and_after_the_hook() {
+    let mut app = App::new("windows-deferred-links", false);
+    let a = app.open(Some(4));
+    let first = app.first(a);
+    publish_symbol(&app.bus, Some(4), "SOL");
+    deliver_all(&app.bus);
+    let request = app.windows.receive_deferred(&app.host).1.pop().unwrap();
+    let b = app.open(Some(4));
+    let second = app.first(b);
+    let changed = app
+        .windows
+        .accept_symbol(&mut app.host, request, |_, _| panic!("stale"))
+        .unwrap();
+    assert!(changed.is_empty());
+    publish_symbol(&app.bus, Some(4), "SOL");
+    deliver_all(&app.bus);
+    let request = app.windows.receive_deferred(&app.host).1.pop().unwrap();
+    let changed = app
+        .windows
+        .accept_symbol(&mut app.host, request, |windows, host| {
+            windows.set_link_group(host, b, second, None).unwrap();
+        })
+        .unwrap();
+    assert!(changed.is_empty());
+    assert_eq!([app.symbol(first), app.symbol(second)], ["", ""]);
+}
+
 /// Delivers the bus and receives with a hook that records, at each call, the symbols of
 /// `charts`. Returns what `receive` returned and those records.
 fn receive_with_hook(

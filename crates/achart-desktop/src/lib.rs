@@ -162,8 +162,8 @@ pub use window::{
 };
 pub use windows::{
     ChartWindow, ContextPress, HiddenPanel, InspectedObject, InspectedSetting, InspectedToken,
-    Inspection, NewChart, PlacedPanel, Placement, Routed, ShellEffect, SymbolChanged, TimeZone,
-    WindowError, WindowKey, Windows, layout_edit_windows, place_palette,
+    Inspection, NewChart, PlacedPanel, Placement, Routed, ShellEffect, SymbolChanged,
+    SymbolRequest, TimeZone, WindowError, WindowKey, Windows, layout_edit_windows, place_palette,
 };
 /// The size of a window in logical pixels, which [`App`] and [`MultiWindowApp`] take.
 pub use winit::dpi::LogicalSize;

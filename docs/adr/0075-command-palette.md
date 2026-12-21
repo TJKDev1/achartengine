@@ -787,3 +787,21 @@ with `Preferences::set_keys`, and returns the new keymap for dispatch and rebuil
 Undo on this level restores the previous overrides in one write if the key changes still match
 the edit. Key preferences belong to the user across workspaces, so this undo stays out of
 chart history.
+
+## Amendment: defer a plugin symbol until its sources are known (#809)
+
+An app that looks up linked sources in catalogs needs the symbol and group before it can
+decide whether to edit. Holding a graph group open during lookup would put unrelated edits
+in the same undo step. Cancelling a preview at delivery would also lose it on a failed lookup.
+
+The app can call `Windows::receive_deferred` in place of `receive`. It keeps applying
+crosshairs and returns each eligible symbol in bus order as an owned `SymbolRequest`.
+The app keeps the requests it wants to resolve and drops the rest. It checks that its source
+mapping still fits when the lookup finishes. `Windows::accept_symbol` checks the window and
+chart list against the request before calling the preview hook and again after it. If they
+differ, the lookup may omit a source, so no chart gets a new label.
+
+To group the edits, the app calls `before_outside_edit` in the hook and starts an outer graph
+group there. When the hook ran, the app finishes the group after its source edits, or abandons
+it on failure. The labels' nested group joins that step (ADR 0065). Apps that can apply plugin
+symbols at once keep using `receive`.
