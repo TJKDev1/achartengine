@@ -141,6 +141,34 @@ fn explicit_settings_win_and_unversioned_caches_survive() {
 }
 
 #[test]
+fn price_defaults_make_the_upgraded_plugin_a_chart_type_without_live_series() {
+    use super::{StaticField, StaticGroup};
+    use achart_core::ColumnType;
+
+    // The old histogram reads volume. The replacement reads only closing prices.
+    const SCHEMA: StaticSettingsSchema = StaticSettingsSchema {
+        version: 2,
+        ..StaticSettingsSchema::new(&[StaticGroup::inputs(
+            "Inputs",
+            &[
+                StaticField::column("column", "Source", "close", &[ColumnType::F64]),
+                StaticField::text("colors", "Colours", "one"),
+                StaticField::colour("color", "Colour", "{color.neutral}"),
+                StaticField::f64("bar_fraction", "Bar width", 0.7, 0.0..=1.0, 0.05),
+                StaticField::f64("base", "Base", 0.0, -1.0..=1.0, 0.1),
+            ],
+        )])
+    };
+    let bytes = encode_static::<{ static_len(&SCHEMA) }>(&SCHEMA).unwrap();
+    let module = with_section(&next_build(), settings_schema::SECTION, &bytes).unwrap();
+    let (mut host, _, _) = histograms("series-upgrade-price-defaults");
+    assert!(!host.chart_types().contains(&PLUGIN));
+    let report = reload(&mut host, module).result.unwrap().unwrap();
+    assert!(report.series.is_empty());
+    assert!(host.chart_types().contains(&PLUGIN));
+}
+
+#[test]
 fn refusing_defaults_does_not_veto_a_live_bind() {
     // The advertised defaults omit fields required by Histogram.bind. The unversioned
     // series supplies them all and binds as saved.
@@ -291,6 +319,35 @@ fn a_busy_graph_keeps_the_old_instance_and_module() {
         draws_as(&mut host, &mut view, chart),
         "full-width bars after restart prove the old module is still installed"
     );
+}
+
+#[test]
+fn an_upgrade_checks_the_plugins_workspace_layer_in_redo() {
+    let (mut host, _, _) = histograms("series-upgrade-layer-redo");
+    let target = LayerTarget {
+        plugin: PLUGIN.into(),
+        scope: TargetScope::Workspace,
+        variant: Variant::All,
+    };
+    let layer = SettingsLayer {
+        scope: target.graph_scope(),
+        version: 1,
+        values: Settings::new().with("bar_fraction", 0.6).encode().unwrap(),
+    };
+    host.graph_mut().set_layer(target.key(), layer).unwrap();
+    let _walked = host.undo().unwrap();
+    assert!(host.graph().layer(&target.key()).is_none());
+    assert!(host.graph().can_redo());
+    let report = reload(&mut host, build()).result.unwrap().unwrap();
+    assert_eq!(
+        report.history_dropped,
+        Some(HistoryDropped::SettingsVersion {
+            kind: PLUGIN.into(),
+            saved: 1,
+            installed: 2,
+        })
+    );
+    assert!(!host.graph().can_redo());
 }
 
 #[test]
