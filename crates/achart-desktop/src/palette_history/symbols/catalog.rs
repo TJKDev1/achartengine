@@ -93,7 +93,6 @@ impl PaletteHistoryFile {
             generation: Some((Arc::clone(&symbols.current), symbols.loaded)),
             indexed: entries.len(),
             entries,
-            /// Original indexed entries to restore by slot before merging the next live page.
             replaced: Vec::new(),
         })
     }
