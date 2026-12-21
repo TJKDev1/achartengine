@@ -93,6 +93,80 @@ fn a_plugin_that_asks_for_nothing_is_linked_and_loads_at_once() {
 }
 
 #[test]
+fn graph_nodes_shows_free_text_for_a_linked_logger() {
+    let (mut host, _channel) = opened("dev-text");
+    let path = built("dev-text", "achart-test-plugin-logger");
+    load(&mut host, &path).unwrap();
+    finish(&mut host, LOGGER);
+    let node = super::add_logger(&mut host, LOGGER);
+    let graph = ask(&mut host, "graph.nodes", None).unwrap();
+    let first = items(get(&graph, "nodes")).first().unwrap();
+    assert_eq!(super::number(get(first, "id")), super::index(node));
+    assert_eq!(text(get(get(first, "settings"), "url")), "private");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_cannot_redirect_either_install_folder() {
+    use std::os::unix::fs::symlink;
+
+    for (case, relative) in [("root", "plugins"), ("leaf", "plugins/test.logger")] {
+        let (mut host, channel) = opened(case);
+        let path = built(case, "achart-test-plugin-logger");
+        let outside = path.parent().unwrap();
+        let link = channel.folder().join(relative);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(outside, link).unwrap();
+
+        let error = load(&mut host, &path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Refused, "{case}: {error}");
+        assert!(!host.is_compiling(LOGGER), "{case}");
+        assert_eq!(std::fs::read_dir(outside).unwrap().count(), 1, "{case}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_install_folder_is_checked_again_after_the_prompt_and_before_removal() {
+    let (mut host, channel) = opened("dev-swap");
+    let path = built("dev-swap", "achart-test-plugin-marker");
+    load(&mut host, &path).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+
+    let root = channel.folder().join("plugins");
+    std::fs::create_dir_all(&root).unwrap();
+    let outside = path.parent().unwrap();
+    let module = outside.join("plugin.wasm");
+    std::fs::write(&module, b"keep").unwrap();
+    std::os::unix::fs::symlink(outside, root.join(prompt.plugin())).unwrap();
+
+    host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(prompt.approval()));
+    assert!(!host.is_compiling(prompt.plugin()));
+    assert_eq!(std::fs::read(&module).unwrap(), b"keep");
+    let plugin = args(r#"{"plugin":"test.marker"}"#);
+    let error = ask(&mut host, "plugins.unload", Some(plugin)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Refused, "{error}");
+    assert_eq!(std::fs::read(module).unwrap(), b"keep");
+}
+
+#[test]
+fn a_leftover_partial_file_cannot_redirect_an_install() {
+    let (mut host, channel) = opened("dev-part");
+    let path = built("dev-part", "achart-test-plugin-logger");
+    let outside = path.with_extension("txt");
+    std::fs::write(&outside, b"keep").unwrap();
+    let folder = channel.folder().join("plugins").join(LOGGER);
+    std::fs::create_dir_all(&folder).unwrap();
+    for partial in ["plugin.wasm.partial", "grants.partial"] {
+        std::fs::hard_link(&outside, folder.join(partial)).unwrap();
+    }
+    load(&mut host, &path).unwrap();
+    finish(&mut host, LOGGER);
+    assert_eq!(std::fs::read(outside).unwrap(), b"keep");
+    assert_eq!(state_of(&mut host, LOGGER), Json::Str("loaded".to_owned()));
+}
+
+#[test]
 fn a_path_must_be_absolute_and_readable() {
     let (mut host, _channel) = opened("dev-paths");
     let relative = load(&mut host, std::path::Path::new("plugin.wasm")).unwrap_err();
@@ -203,6 +277,29 @@ fn a_refused_plugin_stays_unloaded_and_says_why() {
     assert!(
         items(get(&list, "plugins")).is_empty(),
         "forgotten: {list:?}"
+    );
+}
+
+#[test]
+fn unload_cannot_dismiss_a_prompt_for_a_linked_plugin() {
+    let (mut host, _channel) = opened("dev-busy");
+    let path = built("dev-busy", "achart-test-plugin-marker");
+    load(&mut host, &path).unwrap();
+    let prompt = host.take_dev_prompt().unwrap();
+    host.answer_dev_prompt(prompt.plugin(), &Decision::Refused);
+
+    // Refusal keeps the link so a developer can retry the same build.
+    let plugin = args(r#"{"plugin":"test.marker"}"#);
+    let reload = ask(&mut host, "plugins.reload", Some(plugin.clone())).unwrap();
+    assert_eq!(text(get(&reload, "state")), "waiting-for-user");
+    let error = ask(&mut host, "plugins.unload", Some(plugin)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Busy, "{error}");
+    let retry = host.take_dev_prompt().unwrap();
+    host.answer_dev_prompt(retry.plugin(), &Decision::Approved(retry.approval()));
+    finish(&mut host, retry.plugin());
+    assert_eq!(
+        state_of(&mut host, retry.plugin()),
+        Json::Str("loaded".to_owned())
     );
 }
 

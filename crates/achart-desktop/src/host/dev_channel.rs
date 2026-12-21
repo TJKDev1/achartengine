@@ -56,9 +56,9 @@ pub(crate) struct AppView<'a> {
 /// for one gets `unsupported` naming it, so a client knows the protocol has it and this host
 /// doesn't yet.
 const LATER: [(&str, &str); 4] = [
-    ("record.start", "#262"),
-    ("record.stop", "#262"),
-    ("record.list", "#262"),
+    ("record.start", "#818"),
+    ("record.stop", "#818"),
+    ("record.list", "#818"),
     ("render.chart", "#264"),
 ];
 

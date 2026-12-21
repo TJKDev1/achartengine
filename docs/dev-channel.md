@@ -164,6 +164,8 @@ for the outcome. Only the user can answer a prompt. A plugin asking for nothing 
 the prompt, as does a non-sensitive plugin with a previous approval and no new requests.
 
 Replacing an unlinked plugin the app has loaded or is compiling gets `refused`.
+Load, reload and unload also get `refused` if the install folder or its plugin subfolder
+is a link or a file.
 An open permission prompt gets `busy`. File, installation or startup errors get `failed`.
 
 ### `plugins.reload`
@@ -186,8 +188,8 @@ running while the new build compiles. An unlinked id gets `not-found`, an open p
 Pass the linked `plugin` id as a string. The host removes its nodes in one undo step,
 forgets the link and removes the dev install. Returns `plugin` and the count `removed_nodes`
 (zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
-asking for orders gets `refused`: remove it in the window. An unload or removal error gets
-`failed`.
+asking for orders gets `refused`: remove it in the window. A pending permission prompt for
+the plugin gets `busy` and stays open. An unload or removal error gets `failed`.
 
 ### `usage.read`
 
