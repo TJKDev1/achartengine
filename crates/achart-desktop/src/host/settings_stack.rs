@@ -219,6 +219,40 @@ impl From<StackError> for DesktopError {
 }
 
 impl LayerTarget {
+    pub(crate) fn migration_drops_values(
+        &self,
+        schema: &SettingsSchema,
+        layer: &SettingsLayer,
+    ) -> bool {
+        self.resolve_layer(schema, layer)
+            .warnings
+            .iter()
+            .any(|warning| matches!(warning.kind, achart_host::WarningKind::Dropped(_)))
+    }
+
+    /// Defaults copies and workspace settings share a graph scope.
+    pub(crate) fn from_key(key: &[u8], scope: LayerScope) -> Option<Self> {
+        reset::target_in(key, target_scope(scope)).or_else(|| {
+            if scope == LayerScope::Workspace {
+                reset::target_in(key, TargetScope::Defaults)
+            } else {
+                None
+            }
+        })
+    }
+
+    fn resolve_layer(&self, schema: &SettingsSchema, layer: &SettingsLayer) -> Resolved {
+        resolve_for(
+            schema,
+            &[Layer {
+                name: "",
+                version: layer.version,
+                values: &layer.values,
+            }],
+            Some(&self.plugin),
+        )
+    }
+
     /// The key the graph keeps the layer under, which a workspace saves. Each part is a
     /// netstring (`<length>:<bytes>,`), so no symbol or timeframe can make two targets share a
     /// key: the plugin, the scope's kind (`defaults`, `workspace`, `window`, `chart`, `node`
@@ -493,9 +527,32 @@ impl Host {
         target: &LayerTarget,
         values: &Settings,
     ) -> Result<(), StackError> {
+        self.write_layer(target, values, false)
+    }
+
+    fn write_layer(
+        &mut self,
+        target: &LayerTarget,
+        values: &Settings,
+        field_edit: bool,
+    ) -> Result<(), StackError> {
         let schema = self.schema_of(&target.plugin)?;
         self.check_target(target)?;
         let layer = match layer_bytes(values)? {
+            // A field reset can leave no values after migration. Keep the new version
+            // so a save can tell this from an explicit deletion of the whole layer.
+            None if field_edit
+                && self
+                    .workspace_file
+                    .saved_layer(&target.key())
+                    .is_some_and(|old| target.migration_drops_values(schema, old)) =>
+            {
+                Some(SettingsLayer {
+                    scope: target.graph_scope(),
+                    version: schema.version,
+                    values: encoded(values)?,
+                })
+            }
             None => None,
             Some(bytes) => {
                 if let Some(LayerValues::Newer(_) | LayerValues::Unreadable) =
@@ -554,7 +611,7 @@ impl Host {
                     values.with(name, value.clone())
                 }),
         };
-        self.set_settings_layer(target, &values)
+        self.write_layer(target, &values, true)
     }
 
     /// Shows `symbol` on `chart`, and replaces every node and sets every series the chart owns
@@ -1064,15 +1121,7 @@ impl Host {
     fn layer_values(&self, schema: &SettingsSchema, target: &LayerTarget) -> Option<LayerValues> {
         let pending = Pending::default();
         let layer = self.read_layer(target, &pending)?;
-        let resolved = resolve_for(
-            schema,
-            &[Layer {
-                name: "",
-                version: layer.version,
-                values: &layer.values,
-            }],
-            Some(&target.plugin),
-        );
+        let resolved = target.resolve_layer(schema, &layer);
         resolved.layer(0).map(|read| read.values.clone())
     }
 

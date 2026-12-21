@@ -246,7 +246,7 @@ fn is_rule_for(variant: &Variant, state: &ChartState) -> bool {
 
 /// The target of `scope` whose key is `key`, or `None` if `key` isn't the key of one, such as
 /// one of another scope or one edited by hand.
-fn target_in(key: &[u8], scope: TargetScope) -> Option<LayerTarget> {
+pub(super) fn target_in(key: &[u8], scope: TargetScope) -> Option<LayerTarget> {
     let mut rest = key;
     let plugin = std::str::from_utf8(next(&mut rest)?).ok()?.to_owned();
     let variant = variant_after(key, &plugin, scope)?;

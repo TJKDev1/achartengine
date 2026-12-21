@@ -932,7 +932,7 @@ fn without_defaults(settings: &Settings, schema: &SettingsSchema) -> Settings {
 }
 
 /// A retry after a failed save can reuse a complete copy. A different copy must survive too.
-fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
     match File::create_new(path) {
         Ok(file) => write_and_sync(file, bytes).inspect_err(|_| {
             let _ignored = fs::remove_file(path);
@@ -946,7 +946,7 @@ fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn reuse_backup(path: &Path, bytes: &[u8], error: io::Error) -> io::Result<()> {
     if error.kind() == io::ErrorKind::AlreadyExists
         && path.symlink_metadata()?.is_file()
-        && read_at_most(path, Preferences::MAX_BYTES)?.as_deref() == Some(bytes)
+        && read_at_most(path, bytes.len() as u64)?.as_deref() == Some(bytes)
     {
         Ok(())
     } else {
@@ -955,7 +955,7 @@ fn reuse_backup(path: &Path, bytes: &[u8], error: io::Error) -> io::Result<()> {
 }
 
 /// Inserts `suffix` before the extension, or at the end of a name without one.
-fn backup_path(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn backup_path(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_owned();
     name.push(".");
     name.push(suffix);

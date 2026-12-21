@@ -37,7 +37,7 @@ use crate::folder_dialog::FileDialogs;
 use crate::net::{Network, Tuning, Wake};
 use crate::storage::FileStorage;
 use crate::trust::TrustMark;
-use crate::workspace::LeftOut;
+use crate::workspace::{LeftOut, WorkspaceFile};
 use crate::{DesktopError, Preferences, PreferencesError};
 use factory::Linked;
 #[cfg(test)]
@@ -104,6 +104,7 @@ pub struct Host {
     links: BTreeMap<NodeId, Linked>,
     /// What the latest opened workspace couldn't load, which each save keeps.
     pub(crate) left_out: LeftOut,
+    pub(crate) workspace_file: WorkspaceFile,
     /// The plugins [`unload_plugin_keeping`](Self::unload_plugin_keeping) unloaded, by id, with
     /// their display names, until each loads again.
     removed: BTreeMap<String, String>,
@@ -266,6 +267,7 @@ impl Host {
             catalog_seeds: Rng::new(seed),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
+            workspace_file: WorkspaceFile::default(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),
@@ -629,6 +631,7 @@ impl Host {
             catalog_seeds: Rng::new(0),
             links: BTreeMap::new(),
             left_out: LeftOut::default(),
+            workspace_file: WorkspaceFile::default(),
             removed: BTreeMap::new(),
             unreached: Vec::new(),
             series_kinds: BTreeMap::new(),

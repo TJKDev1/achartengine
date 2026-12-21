@@ -1,0 +1,224 @@
+use std::fs;
+use std::path::Path;
+
+use achart_abi::{Setting, Settings};
+use achart_host::settings_schema::{
+    StaticField, StaticGroup, StaticSettingsSchema, StaticStep, ToSchema,
+};
+
+use super::{
+    PLUGINS, PLUGINS_FOLDER, WORKSPACE_FILE, WorkspaceError, empty_folder, reopening_host,
+};
+use crate::{Host, LayerTarget, TargetScope, Variant};
+
+const SMA: &str = "achart.sma";
+const BACKUP: &str = "workspace.achart.sma-v1.json";
+
+const SMA_2: StaticSettingsSchema = StaticSettingsSchema::new(&[StaticGroup::inputs(
+    "Inputs",
+    &[StaticField::int("period", "Period", 20, 1..=500, 1)],
+)])
+.with_version(2)
+.with_steps(&[StaticStep::to(2)]);
+
+fn rule(symbol: &str) -> LayerTarget {
+    LayerTarget {
+        plugin: SMA.into(),
+        scope: TargetScope::Defaults,
+        variant: Variant::Symbol(symbol.into()),
+    }
+}
+
+fn open_old(folder: &Path) -> Host {
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    for (symbol, period) in [("BTC", 501_i64), ("ETH", 502), ("SOL", 10)] {
+        host.set_settings_layer(&rule(symbol), &Settings::new().with("period", period))
+            .unwrap();
+    }
+    host.save_workspace(folder, &[]).unwrap();
+    let path = folder.join(WORKSPACE_FILE);
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("  {text}\n")).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    host.open_workspace(folder).unwrap();
+    host
+}
+
+fn edit(host: &mut Host, symbol: &str) {
+    host.set_layer_value(&rule(symbol), "period", Some(Setting::Int(30)))
+        .unwrap();
+}
+
+#[test]
+fn inactive_rules_keep_one_original_before_any_store_moves() {
+    let folder = empty_folder("workspace-backup-retry");
+    let mut host = open_old(&folder);
+    let path = folder.join(WORKSPACE_FILE);
+    let original = fs::read(&path).unwrap();
+    let backup = folder.join(BACKUP);
+    edit(&mut host, "BTC");
+    edit(&mut host, "ETH");
+    assert!(host.open_workspace(&folder.join("missing")).is_err());
+    let plugin = folder.join(PLUGINS_FOLDER).join(SMA);
+    fs::create_dir_all(&plugin).unwrap();
+    let store = plugin.join("store");
+    fs::write(&store, "original store").unwrap();
+    let witness = folder.join("before");
+    fs::hard_link(&store, &witness).unwrap();
+    fs::write(&backup, "earlier copy").unwrap();
+    assert!(matches!(host.save_workspace(&folder, &[]),
+        Err(WorkspaceError::Io { path, .. }) if path == backup));
+    fs::write(&witness, "still linked").unwrap();
+    assert_eq!(fs::read_to_string(store).unwrap(), "still linked");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), "earlier copy");
+    assert!(host.workspace_migration_backups().is_empty());
+    fs::remove_file(&backup).unwrap();
+    fs::create_dir(folder.join("workspace.json.partial")).unwrap();
+    assert!(host.save_workspace(&folder, &[]).is_err());
+    assert!(!backup.exists());
+    fs::remove_dir(folder.join("workspace.json.partial")).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(
+        host.workspace_migration_backups(),
+        std::slice::from_ref(&backup)
+    );
+    assert_eq!(fs::read(&backup).unwrap(), original);
+    assert_ne!(fs::read(path).unwrap(), original);
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(host.workspace_migration_backups().is_empty());
+    assert_eq!(fs::read(backup).unwrap(), original);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_second_rule_reuses_the_original_after_reopening_only_if_it_matches() {
+    let folder = empty_folder("workspace-backup-second-rule");
+    let mut host = open_old(&folder);
+    let path = folder.join(WORKSPACE_FILE);
+    let original = fs::read_to_string(&path).unwrap();
+    edit(&mut host, "BTC");
+    host.save_workspace(&folder, &[]).unwrap();
+    let first_save = fs::read(&path).unwrap();
+    let backup = folder.join(BACKUP);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    host.open_workspace(&folder).unwrap();
+    edit(&mut host, "ETH");
+
+    // A valid workspace with different values for ETH cannot protect this edit.
+    let mut other = achart_workspace::Workspace::from_json(&original)
+        .unwrap()
+        .workspace;
+    other.graph.layers.remove(&rule("ETH").key());
+    fs::write(&backup, other.to_json()).unwrap();
+    assert!(host.save_workspace(&folder, &[]).is_err());
+    assert_eq!(fs::read(&path).unwrap(), first_save);
+    fs::write(&backup, &original).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    assert_eq!(host.workspace_migration_backups(), &[backup]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn resetting_the_last_field_keeps_values_dropped_by_migration() {
+    let folder = empty_folder("workspace-backup-field-reset");
+    let mut host = reopening_host(&folder.join("stores"), &[PLUGINS[1]]);
+    let target = rule("BTC");
+    let old = Settings::new()
+        .with("period", 15_i64)
+        .with("obsolete", 42_i64);
+    host.set_settings_layer(&target, &old).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    let original = fs::read(folder.join(WORKSPACE_FILE)).unwrap();
+    host.set_schema_for_test(SMA, SMA_2.to_schema());
+    host.open_workspace(&folder).unwrap();
+    edit(&mut host, "BTC");
+    host.set_layer_value(&target, "period", None).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(fs::read(folder.join(BACKUP)).unwrap(), original);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn only_a_saved_version_change_that_loses_values_needs_a_copy() {
+    let folder = empty_folder("workspace-backup-undo");
+    let mut host = open_old(&folder);
+    edit(&mut host, "SOL");
+    host.set_settings_layer(&rule("ETH"), &Settings::new())
+        .unwrap();
+    edit(&mut host, "BTC");
+    assert!(matches!(
+        host.undo().unwrap(),
+        achart_core::Walked::Step { .. }
+    ));
+    host.save_workspace(&folder, &[]).unwrap();
+    let backup = folder.join(BACKUP);
+    assert!(!backup.exists());
+    let original = fs::read(folder.join(WORKSPACE_FILE)).unwrap();
+    assert!(matches!(
+        host.redo().unwrap(),
+        achart_core::Walked::Step { .. }
+    ));
+    fs::write(&backup, &original).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(host.workspace_migration_backups(), &[backup]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn save_as_leaves_the_original_in_place() {
+    let folder = empty_folder("workspace-backup-as");
+    let mut host = open_old(&folder);
+    let destination = folder.join("other");
+    edit(&mut host, "BTC");
+    host.save_workspace(&destination, &[]).unwrap();
+    assert!(host.workspace_migration_backups().is_empty());
+    assert!(!folder.join(BACKUP).exists());
+    assert!(!destination.join(BACKUP).exists());
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn retry_accepts_a_complete_workspace_larger_than_preferences() {
+    let folder = empty_folder("workspace-backup-large");
+    let mut host = open_old(&folder);
+    let path = folder.join(WORKSPACE_FILE);
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.extend(vec![b' '; 1 << 20]);
+    fs::write(&path, &bytes).unwrap();
+    host.open_workspace(&folder).unwrap();
+    edit(&mut host, "BTC");
+    let backup = folder.join(BACKUP);
+    fs::write(&backup, bytes).unwrap();
+    host.save_workspace(&folder, &[]).unwrap();
+    assert_eq!(host.workspace_migration_backups(), &[backup]);
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn unreadable_and_newer_rules_do_not_report_losses() {
+    let folder = empty_folder("workspace-backup-unreadable");
+    let mut host = open_old(&folder);
+    for (symbol, version) in [("BTC", 1), ("ETH", 3)] {
+        let key = rule(symbol).key();
+        let mut layer = host.graph().layer(&key).unwrap().clone();
+        layer.version = version;
+        if version == 1 {
+            layer.values = vec![0xc1];
+        }
+        host.graph_mut().set_layer(key, layer).unwrap();
+    }
+    host.save_workspace(&folder, &[]).unwrap();
+    host.open_workspace(&folder).unwrap();
+    for symbol in ["BTC", "ETH"] {
+        assert!(
+            host.set_layer_value(&rule(symbol), "period", Some(Setting::Int(30)))
+                .is_err()
+        );
+    }
+    host.save_workspace(&folder, &[]).unwrap();
+    assert!(host.workspace_migration_backups().is_empty());
+    assert!(!folder.join(BACKUP).exists());
+    fs::remove_dir_all(folder).unwrap();
+}

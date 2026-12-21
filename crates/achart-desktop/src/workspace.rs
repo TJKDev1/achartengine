@@ -1,6 +1,7 @@
 //! Opening and saving a workspace: a folder holding `workspace.json` and each plugin's store
 //! (ADR 0010, ADR 0035, ADR 0055).
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,16 +9,18 @@ use std::time::SystemTime;
 use std::{error, fmt};
 
 use achart_core::{
-    ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, Unbuilt, Unconnected, Unplaced,
+    ChartId, DroppedDrawing, HistoryDropped, LoadError, NodeId, SavedGraph, SettingsLayer, Unbuilt,
+    Unconnected, Unplaced,
 };
 use achart_workspace::{
     FORMAT_VERSION, MissingPanes, ReadError, ReadWarning, ReadWorkspace, SavedWindow, WindowsError,
     Workspace, check_workspace,
 };
 
-use crate::Host;
 use crate::host::factory::LoadReport;
+use crate::settings::{backup_path, keep_original};
 use crate::storage::{STORE_FILE, names_a_plugin, write_synced};
+use crate::{Host, LayerTarget};
 
 /// The file in a workspace's folder that holds the graph and the windows.
 pub const WORKSPACE_FILE: &str = "workspace.json";
@@ -159,7 +162,93 @@ impl LeftOut {
     }
 }
 
+/// The last file opened or saved. A plugin can load after the workspace, so we check
+/// for losses when saving, once we know which layers changed version.
+#[derive(Default)]
+pub(crate) struct WorkspaceFile {
+    folder: PathBuf,
+    bytes: Vec<u8>,
+    layers: BTreeMap<Vec<u8>, SettingsLayer>,
+    backups: Vec<PathBuf>,
+}
+
+impl WorkspaceFile {
+    pub(crate) fn saved_layer(&self, key: &[u8]) -> Option<&SettingsLayer> {
+        self.layers.get(key)
+    }
+}
+
+/// A previous save may already have protected other rules of this plugin. Reuse its
+/// original only if it also holds every layer this save would lose, byte for byte.
+fn covers_layers(path: &Path, layers: &[(&[u8], &SettingsLayer)]) -> bool {
+    let Ok(meta) = path.symlink_metadata() else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(read) = Workspace::from_json(&text) else {
+        return false;
+    };
+    layers
+        .iter()
+        .all(|&(key, old)| read.workspace.graph.layers.get(key) == Some(old))
+}
+
 impl Host {
+    /// Copies of the original workspace kept by the last save, in plugin and settings
+    /// version order. Opening a workspace or saving without a loss clears the list.
+    #[must_use]
+    pub fn workspace_migration_backups(&self) -> &[PathBuf] {
+        &self.workspace_file.backups
+    }
+
+    fn keep_workspace(
+        &self,
+        folder: &Path,
+        graph: &SavedGraph,
+    ) -> Result<Vec<PathBuf>, WorkspaceError> {
+        let source = &self.workspace_file;
+        let mut losses = BTreeMap::<_, Vec<_>>::new();
+        for (key, old) in &source.layers {
+            let Some(new) = graph.layers.get(key) else {
+                continue;
+            };
+            // Skip ordinary saves without decoding the layer. The resolver distinguishes
+            // migrations that drop values from layers waiting for a newer plugin.
+            if old.version == new.version {
+                continue;
+            }
+            if let Some(target) = LayerTarget::from_key(key, old.scope)
+                && let Ok(schema) = self.schema_of(&target.plugin)
+                && schema.version == new.version
+                && target.migration_drops_values(schema, old)
+            {
+                losses
+                    .entry((target.plugin, old.version))
+                    .or_default()
+                    .push((key.as_slice(), old));
+            }
+        }
+        let mut backups = Vec::new();
+        for ((plugin, version), layers) in losses {
+            let path = backup_path(
+                &folder.join(WORKSPACE_FILE),
+                &format!("{plugin}-v{version}"),
+            );
+            if let Err(error) = keep_original(&path, &source.bytes)
+                && (error.kind() != io::ErrorKind::AlreadyExists || !covers_layers(&path, &layers))
+            {
+                return Err(WorkspaceError::Io { path, error });
+            }
+            backups.push(path);
+        }
+        Ok(backups)
+    }
+
     /// Opens the workspace in `folder` in place of the graph the host runs, and returns its
     /// windows with what it couldn't load.
     ///
@@ -217,6 +306,7 @@ impl Host {
             drawings: mut dropped_drawings,
         } = workspace.drop_missing_panes();
         let unshown = workspace.unshown_charts();
+        let source = workspace_folder(folder)?;
         let stores = self.storage.borrow().folder().to_path_buf();
         self.storage
             .borrow_mut()
@@ -236,6 +326,12 @@ impl Host {
         self.left_out = LeftOut {
             unbuilt: unbuilt.clone(),
             unconnected: unconnected.clone(),
+        };
+        self.workspace_file = WorkspaceFile {
+            folder: source,
+            bytes: text.into_bytes(),
+            layers: workspace.graph.layers,
+            backups: Vec::new(),
         };
         self.set_shell_states(workspace.shells);
         let _restarted = self.restart_shell_in_place();
@@ -311,10 +407,15 @@ impl Host {
     /// now on, as a save-as does. Saving to the folder the stores are in writes each again in
     /// place.
     ///
+    /// When a layer moves to the installed schema's version and migration drops values,
+    /// saving over the source keeps the original beside it. This requires the plugin's
+    /// schema at save time. See [`Self::workspace_migration_backups`].
+    ///
     /// Every file is written beside the one it replaces and flushed to disk before any is renamed
     /// over its old file, `workspace.json` last. Only then are the stores in `plugins` of plugins
     /// that have none in the session deleted. So a save that fails while writing, such as on a full
-    /// disk, leaves the folder as it was, and a crash leaves at worst new stores beside the old
+    /// disk, leaves the workspace and stores unchanged but may leave completed backups.
+    /// A crash leaves at worst new stores beside the old
     /// `workspace.json`, never a missing store.
     ///
     /// # Errors
@@ -356,7 +457,21 @@ impl Host {
             folder.join(WORKSPACE_FILE),
             workspace.to_json().into_bytes(),
         ));
-        replace_files(&files)?;
+        let (destination, backups) = replace_files(&files, || {
+            let destination = workspace_folder(folder)?;
+            let backups = if destination == self.workspace_file.folder {
+                self.keep_workspace(folder, &workspace.graph)?
+            } else {
+                Vec::new()
+            };
+            Ok((destination, backups))
+        })?;
+        self.workspace_file = WorkspaceFile {
+            folder: destination,
+            bytes: files.pop().map_or_else(Vec::new, |(_, bytes)| bytes),
+            layers: workspace.graph.layers,
+            backups,
+        };
         self.storage.borrow_mut().switch_to(plugins.clone());
         for plugin in plugins_with_stores(&plugins)? {
             if !copied.contains(&plugin) {
@@ -426,32 +541,43 @@ fn plugins_with_stores(folder: &Path) -> Result<Vec<String>, WorkspaceError> {
     Ok(plugins)
 }
 
+/// Compare folders after resolving relative paths and directory symlinks.
+fn workspace_folder(folder: &Path) -> Result<PathBuf, WorkspaceError> {
+    fs::canonicalize(folder).map_err(|error| WorkspaceError::Io {
+        path: folder.to_path_buf(),
+        error,
+    })
+}
+
 /// Writes each of `files` to a file beside it, flushed to disk, and once all are written,
 /// renames each over its file in order. If one can't be written, the ones written are removed
 /// and no file is replaced.
 ///
 /// Without the flush, a power cut after a rename could leave the file empty, because the file
 /// system may write the rename before the data.
-fn replace_files(files: &[(PathBuf, Vec<u8>)]) -> Result<(), WorkspaceError> {
+fn replace_files<T>(
+    files: &[(PathBuf, Vec<u8>)],
+    before_rename: impl FnOnce() -> Result<T, WorkspaceError>,
+) -> Result<T, WorkspaceError> {
     let mut written = Vec::new();
-    for (path, bytes) in files {
+    let staged = files.iter().try_for_each(|(path, bytes)| {
         let partial = partial_of(path);
-        if let Err(error) = write_partial(&partial, bytes) {
-            for partial in &written {
-                // Left behind if this fails too, and overwritten by the next save.
-                let _kept = fs::remove_file(partial);
-            }
-            return Err(error);
-        }
+        write_partial(&partial, bytes)?;
         written.push(partial);
-    }
+        Ok(())
+    });
+    let kept = staged.and_then(|()| before_rename()).inspect_err(|_| {
+        for partial in &written {
+            let _ignored = fs::remove_file(partial);
+        }
+    })?;
     for ((path, _), partial) in files.iter().zip(&written) {
         fs::rename(partial, path).map_err(|error| WorkspaceError::Io {
             path: path.clone(),
             error,
         })?;
     }
-    Ok(())
+    Ok(kept)
 }
 
 /// `path` with `.partial` after its name, as [`FileStorage`](crate::FileStorage) names the file
