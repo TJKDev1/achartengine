@@ -10,21 +10,23 @@ use super::{Gpu, Painter};
 use crate::RendererError;
 use crate::frame::Device;
 
+mod readback;
+
+pub use readback::{ReadbackError, TextureReadback};
+
 /// The format the texture stores: sRGB bytes as they are, as a window's surface does.
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Draws draw lists into a texture on the GPU, with the same pipeline, tessellator and glyph
 /// atlas a [`WindowRenderer`](crate::WindowRenderer) draws a window with.
 ///
-/// It needs no window. A benchmark times a frame on the real GPU up to the point where the
-/// frame is handed to it (ADR 0070), and an app will render a chart to an image with it (#264).
-/// The texture isn't read back yet.
+/// Call [`draw`](Self::draw) to submit a frame and [`begin_readback`](Self::begin_readback)
+/// to copy its pixels before drawing the next one.
 #[derive(Debug)]
 pub struct TextureRenderer {
     painter: Painter,
     view: wgpu::TextureView,
-    width: u32,
-    height: u32,
+    texture: wgpu::Texture,
 }
 
 impl TextureRenderer {
@@ -43,9 +45,23 @@ impl TextureRenderer {
         }
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let gpu = pollster::block_on(Gpu::open(instance, None))?;
+        Self::with_gpu(&gpu, width, height)
+    }
+
+    /// Makes a texture in physical pixels on an existing [`Gpu`], such as a window's
+    /// [`gpu`](crate::WindowRenderer::gpu).
+    ///
+    /// # Errors
+    ///
+    /// Fails if the device was lost, either side is zero or exceeds the device limit,
+    /// or the built-in font fails to load.
+    pub fn with_gpu(gpu: &Gpu, width: u32, height: u32) -> Result<Self, RendererError> {
+        if gpu.device_state() == Device::Lost {
+            return Err(RendererError::DeviceLost);
+        }
         let largest = gpu.device.limits().max_texture_dimension_2d;
-        if width > largest || height > largest {
-            return Err(wrong_size);
+        if width == 0 || height == 0 || width > largest || height > largest {
+            return Err(RendererError::TextureSize { width, height });
         }
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some(super::LABEL),
@@ -58,16 +74,15 @@ impl TextureRenderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Ok(Self {
-            painter: Painter::new(gpu, FORMAT)?,
+            painter: Painter::new(gpu.clone(), FORMAT)?,
             view,
-            width,
-            height,
+            texture,
         })
     }
 
@@ -113,9 +128,9 @@ impl TextureRenderer {
         // Frees the buffers of frames the GPU has finished, without waiting for any. It doesn't
         // hold the next frame back while the GPU is behind, as a window's surface does.
         let _status = self.painter.gpu.device.poll(wgpu::PollType::Poll);
-        let triangles = self
-            .painter
-            .prepare(theme, commands, self.width, self.height)?;
+        let triangles =
+            self.painter
+                .prepare(theme, commands, self.texture.width(), self.texture.height())?;
         self.painter.submit(&self.view, theme, &triangles);
         Ok(())
     }

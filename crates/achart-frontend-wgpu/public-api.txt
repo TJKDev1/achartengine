@@ -1,4 +1,29 @@
 pub mod achart_frontend_wgpu
+pub enum achart_frontend_wgpu::ReadbackError
+pub achart_frontend_wgpu::ReadbackError::DeviceLost
+pub achart_frontend_wgpu::ReadbackError::TooLarge
+pub achart_frontend_wgpu::ReadbackError::Unavailable
+impl core::clone::Clone for achart_frontend_wgpu::ReadbackError
+pub fn achart_frontend_wgpu::ReadbackError::clone(&self) -> Self
+impl core::cmp::Eq for achart_frontend_wgpu::ReadbackError
+impl core::cmp::PartialEq for achart_frontend_wgpu::ReadbackError
+pub fn achart_frontend_wgpu::ReadbackError::eq(&self, &Self) -> bool
+impl core::error::Error for achart_frontend_wgpu::ReadbackError
+impl core::fmt::Debug for achart_frontend_wgpu::ReadbackError
+pub fn achart_frontend_wgpu::ReadbackError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::fmt::Display for achart_frontend_wgpu::ReadbackError
+pub fn achart_frontend_wgpu::ReadbackError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for achart_frontend_wgpu::ReadbackError
+impl core::marker::StructuralPartialEq for achart_frontend_wgpu::ReadbackError
+impl core::marker::Forget for achart_frontend_wgpu::ReadbackError
+impl core::marker::Freeze for achart_frontend_wgpu::ReadbackError
+impl core::marker::Move for achart_frontend_wgpu::ReadbackError
+impl core::marker::Send for achart_frontend_wgpu::ReadbackError
+impl core::marker::Sync for achart_frontend_wgpu::ReadbackError
+impl core::marker::Unpin for achart_frontend_wgpu::ReadbackError
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::ReadbackError
+impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::ReadbackError
+impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::ReadbackError
 pub enum achart_frontend_wgpu::RendererError
 pub achart_frontend_wgpu::RendererError::CreateSurface(wgpu::api::surface::CreateSurfaceError)
 pub achart_frontend_wgpu::RendererError::DeviceLost
@@ -107,7 +132,23 @@ impl core::marker::Unpin for achart_frontend_wgpu::TextMeasurer
 impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextMeasurer
 impl core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextMeasurer
 impl core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextMeasurer
+pub struct achart_frontend_wgpu::TextureReadback
+impl achart_frontend_wgpu::TextureReadback
+pub fn achart_frontend_wgpu::TextureReadback::finish(self, core::time::Duration) -> core::result::Result<alloc::vec::Vec<u8>, achart_frontend_wgpu::ReadbackError>
+impl core::fmt::Debug for achart_frontend_wgpu::TextureReadback
+pub fn achart_frontend_wgpu::TextureReadback::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Forget for achart_frontend_wgpu::TextureReadback
+impl core::marker::Freeze for achart_frontend_wgpu::TextureReadback
+impl core::marker::Move for achart_frontend_wgpu::TextureReadback
+impl core::marker::Send for achart_frontend_wgpu::TextureReadback
+impl core::marker::Sync for achart_frontend_wgpu::TextureReadback
+impl core::marker::Unpin for achart_frontend_wgpu::TextureReadback
+impl core::marker::UnsafeUnpin for achart_frontend_wgpu::TextureReadback
+impl !core::panic::unwind_safe::RefUnwindSafe for achart_frontend_wgpu::TextureReadback
+impl !core::panic::unwind_safe::UnwindSafe for achart_frontend_wgpu::TextureReadback
 pub struct achart_frontend_wgpu::TextureRenderer
+impl achart_frontend_wgpu::TextureRenderer
+pub fn achart_frontend_wgpu::TextureRenderer::begin_readback(&self, u64) -> core::result::Result<achart_frontend_wgpu::TextureReadback, achart_frontend_wgpu::ReadbackError>
 impl achart_frontend_wgpu::TextureRenderer
 pub fn achart_frontend_wgpu::TextureRenderer::draw(&mut self, &achart_draw::theme::Theme, &[achart_draw::Command]) -> core::result::Result<(), achart_frontend_wgpu::RendererError>
 pub fn achart_frontend_wgpu::TextureRenderer::missing_families(&self) -> &[alloc::string::String]
@@ -115,6 +156,7 @@ pub fn achart_frontend_wgpu::TextureRenderer::new(u32, u32) -> core::result::Res
 pub const fn achart_frontend_wgpu::TextureRenderer::scale_factor(&self) -> f64
 pub fn achart_frontend_wgpu::TextureRenderer::set_fonts(&mut self, alloc::rcs::arc::Arc<achart_text::registry::FontRegistry>)
 pub fn achart_frontend_wgpu::TextureRenderer::set_scale_factor(&mut self, f64)
+pub fn achart_frontend_wgpu::TextureRenderer::with_gpu(&achart_frontend_wgpu::Gpu, u32, u32) -> core::result::Result<Self, achart_frontend_wgpu::RendererError>
 impl core::fmt::Debug for achart_frontend_wgpu::TextureRenderer
 pub fn achart_frontend_wgpu::TextureRenderer::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Forget for achart_frontend_wgpu::TextureRenderer
