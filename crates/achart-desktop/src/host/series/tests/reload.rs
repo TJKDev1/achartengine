@@ -165,6 +165,34 @@ const MIXED: StaticManifest = StaticManifest {
 mod upgrade;
 
 #[test]
+fn a_loaded_tool_with_the_same_id_blocks_a_series_only_upgrade() {
+    const TOOL: StaticManifest = StaticManifest {
+        roles: &[Role::Tool],
+        ..COMPUTE
+    };
+    let (mut host, _, _) = histograms("series-upgrade-tool");
+    let tool = with_section(
+        &wasm("achart-plugin-trendline"),
+        manifest::SECTION,
+        &encoded!(TOOL),
+    )
+    .unwrap();
+    assert_eq!(host.load_tool_plugin(&tool).unwrap(), PLUGIN);
+    host.set_active_tool(Some(PLUGIN)).unwrap();
+
+    let result = host.begin_reload(PLUGIN, upgrade::build(), &Approval::default());
+    assert!(matches!(
+        result,
+        Err(DesktopError::Reload(ReloadRefused::SettingsVersion {
+            loaded: 1,
+            new: 2
+        }))
+    ));
+    assert!(!host.is_compiling(PLUGIN));
+    assert_eq!(host.active_tool(), Some(PLUGIN));
+}
+
+#[test]
 fn a_module_that_cannot_replace_the_series_kinds_is_refused() {
     let (mut host, chart, port) = histograms("series-reload-refused");
     let graph = host.graph_mut();
