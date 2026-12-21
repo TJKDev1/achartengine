@@ -68,10 +68,8 @@ fn a_plugin_that_asks_for_nothing_is_linked_and_loads_at_once() {
     finish(&mut host, LOGGER);
     assert_eq!(state_of(&mut host, LOGGER), Json::Str("loaded".to_owned()));
 
-    for op in ["record.start", "record.stop", "render.chart"] {
-        let error = ask(&mut host, op, Some(request.clone())).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{op}");
-    }
+    let error = ask(&mut host, "render.chart", Some(request)).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
     assert!(!outside.exists(), "no output beside the developer's build");
     assert_eq!(
         std::fs::read_dir(path.parent().unwrap()).unwrap().count(),
@@ -310,6 +308,9 @@ fn a_linked_plugin_reloads_from_its_path_and_unloads() {
     load(&mut host, &path).unwrap();
     finish(&mut host, LOGGER);
 
+    let node = logging_node(&mut host, LOGGER);
+    let query = args(&format!(r#"{{"node":{}}}"#, node.index()));
+    ask(&mut host, "record.start", Some(query.clone())).unwrap();
     let reload = ask(
         &mut host,
         "plugins.reload",
@@ -320,6 +321,15 @@ fn a_linked_plugin_reloads_from_its_path_and_unloads() {
     finish(&mut host, LOGGER);
     assert_eq!(state_of(&mut host, LOGGER), Json::Str("loaded".to_owned()));
 
+    let list = ask(&mut host, "record.list", None).unwrap();
+    assert!(items(get(&list, "nodes")).is_empty());
+    assert_eq!(
+        ask(&mut host, "record.stop", Some(query.clone()))
+            .unwrap_err()
+            .kind,
+        ErrorKind::NotFound
+    );
+    ask(&mut host, "record.start", Some(query)).unwrap();
     let unload = ask(
         &mut host,
         "plugins.unload",
@@ -641,7 +651,7 @@ fn an_order_request_hides_even_an_ordinary_command_before_any_grant() {
     assert!(host.take_unreached().is_empty());
 }
 
-fn trading_node(host: &mut Host) -> achart_core::NodeId {
+fn logging_node(host: &mut Host, plugin: &str) -> achart_core::NodeId {
     use achart_abi::{Settings, SettingsCodec};
     let settings = Settings::new()
         .with("start", 100.0)
@@ -649,7 +659,7 @@ fn trading_node(host: &mut Host) -> achart_core::NodeId {
         .encode()
         .unwrap();
     let node = host
-        .add_node("test.trader", settings, crate::YourDefaults::none())
+        .add_node(plugin, settings, crate::YourDefaults::none())
         .unwrap();
     super::wake_and_step(host, node, 10);
     node
@@ -660,13 +670,13 @@ fn an_unlinked_traders_settings_and_logs_stay_private_without_grants() {
     let (mut host, _channel) = opened("dev-hide");
     host.load_plugin(&trader("achart-test-plugin-logger"), &[])
         .unwrap();
-    let node = trading_node(&mut host);
+    let node = logging_node(&mut host, "test.trader");
     let graph = ask(&mut host, "graph.nodes", None).unwrap();
     let first = items(get(&graph, "nodes")).first().unwrap();
     assert_eq!(get(first, "settings"), &Json::Null);
     let filter = args(&format!(r#"{{"node":{}}}"#, node.index()));
     let record = ask(&mut host, "record.start", Some(filter.clone())).unwrap_err();
-    assert_eq!(record.kind, ErrorKind::Unsupported, "{record}");
+    assert_eq!(record.kind, ErrorKind::Refused, "{record}");
     for query in [None, Some(filter)] {
         let page = ask(&mut host, "logs.read", query).unwrap();
         assert!(
@@ -689,7 +699,11 @@ fn a_linked_trader_keeps_its_node_and_grants_when_the_tool_asks_to_unload() {
     approval.approved.clear();
     host.answer_dev_prompt(prompt.plugin(), &Decision::Approved(approval.clone()));
     finish(&mut host, prompt.plugin());
-    let node = trading_node(&mut host);
+    let node = logging_node(&mut host, "test.trader");
+    let query = args(&format!(r#"{{"node":{}}}"#, node.index()));
+    let record = ask(&mut host, "record.start", Some(query)).unwrap_err();
+    assert_eq!(record.kind, ErrorKind::Refused);
+    assert!(!host.node_link(node).unwrap().is_recording());
     let plugin = args(r#"{"plugin":"test.trader"}"#);
     let page = ask(&mut host, "logs.read", Some(plugin.clone())).unwrap();
     assert!(!items(get(&page, "lines")).is_empty(), "linked logs");

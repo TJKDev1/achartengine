@@ -276,7 +276,7 @@ impl Host {
 
     /// The loaded plugin a node's kind names: the plugin's id, or its id and a module number
     /// after a reload (`id#2`).
-    fn plugin_of_kind(&self, kind: &str) -> Option<&Loaded> {
+    pub(super) fn plugin_of_kind(&self, kind: &str) -> Option<&Loaded> {
         self.plugins
             .get(kind)
             .or_else(|| self.plugins.get(kind.split('#').next()?))
@@ -466,6 +466,17 @@ fn redacted(bytes: &[u8], schema: Option<&SettingsSchema>, text_settings: TextSe
     Json::Object(members)
 }
 
+/// A recording needs the original settings for replay. Refuse it if the file would reveal
+/// text that an unlinked plugin's graph entry hides.
+pub(super) fn settings_visible(bytes: &[u8], schema: Option<&SettingsSchema>) -> bool {
+    bytes.is_empty()
+        || Settings::decode(bytes).is_ok_and(|settings| {
+            settings.iter().all(|(name, value)| {
+                !matches!(value, Setting::Str(_)) || shows_as_is(field_kind(schema, name))
+            })
+        })
+}
+
 fn field_kind<'a>(schema: Option<&'a SettingsSchema>, name: &str) -> Option<&'a FieldKind> {
     Some(&schema?.field(name)?.kind)
 }
@@ -583,7 +594,7 @@ fn from_another_session(dev: &DevState, args: &Args<'_>) -> Result<bool, ErrorAn
 
 /// The latest step's time, as every answer that reads the graph names it, or `null` before the
 /// first step since the channel opened.
-fn step_json(dev: &DevState) -> Json {
+pub(super) fn step_json(dev: &DevState) -> Json {
     optional(dev.last_step.map(|step| number(step.0)))
 }
 

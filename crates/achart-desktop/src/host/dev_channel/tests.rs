@@ -316,11 +316,9 @@ fn app_info_lists_the_windows_and_versions() {
 #[test]
 fn later_operations_are_unsupported_and_others_unknown() {
     let (mut host, _channel) = opened("dev-later");
-    for (op, issue) in [("record.start", "#818"), ("render.chart", "#264")] {
-        let error = ask(&mut host, op, None).unwrap_err();
-        assert_eq!(error.kind, ErrorKind::Unsupported, "{op}: {error}");
-        assert!(error.message.contains(issue), "{op} names {issue}: {error}");
-    }
+    let error = ask(&mut host, "render.chart", None).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Unsupported);
+    assert!(error.message.contains("#264"));
     let unknown = ask(&mut host, "graph.edit", None).unwrap_err();
     assert_eq!(unknown.kind, ErrorKind::UnknownOp, "{unknown}");
     let bad = ask(&mut host, "graph.nodes", Some(args("[1]"))).unwrap_err();
@@ -568,3 +566,5 @@ fn graph_nodes_lists_the_wires_into_each_node_and_shows_its_columns() {
 }
 
 mod plugins;
+
+mod recordings;

@@ -195,7 +195,8 @@ impl NodeLink {
     /// [`RecordError::SettingsMismatch`] or [`RecordError::OutputPortCountMismatch`] if `config`
     /// disagrees with the initialized node, [`RecordError::ExportForbidden`] if the node's
     /// licence record or `initial_outputs` forbid export (ADR 0016), or
-    /// [`RecordError::UnknownLicence`] if a prior update ran without a read licence.
+    /// [`RecordError::UnknownLicence`] if a prior update ran without a read licence. A header
+    /// larger than [`RecordConfig::with_byte_limit`] permits returns [`RecordError::TooLarge`].
     pub fn start_recording(&self, config: RecordConfig) -> Result<(), RecordError> {
         if self.kind != InstanceKind::Node {
             return Err(RecordError::NotANode);

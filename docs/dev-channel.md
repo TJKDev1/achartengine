@@ -51,7 +51,7 @@ epoch, or `null` until the first step after opening. Node ids are nonnegative in
 Every operation accepts an optional `args` object. A non-object, missing required argument,
 wrong type or out-of-range count gets `bad-request`. A request the host can't parse gets
 `bad-request` with id 0. A second hello gets `bad-request`. An unknown name gets `unknown-op`;
-`record.start`, `record.stop`, `record.list` and `render.chart` get `unsupported` on this host.
+`render.chart` gets `unsupported` on this host.
 Show the error's `message` even for a `kind` you don't know. The entries list further errors.
 
 For `logs.read` and single-node `usage.read`, start without a cursor. On the next request
@@ -190,6 +190,43 @@ forgets the link and removes the dev install. Returns `plugin` and the count `re
 (zero for a plugin that never loaded). An unlinked id gets `not-found`. A loaded plugin
 asking for orders gets `refused`: remove it in the window. A pending permission prompt for
 the plugin gets `busy` and stays open. An unload or removal error gets `failed`.
+
+### `record.start`
+
+```json
+{"id":14,"op":"record.start","args":{"node":3}}
+```
+
+Pass a numeric `node`. Returns `step` and `node`. Only one recording can run at a time
+across clients. A second start gets `busy`. An absent plugin node gets `not-found`.
+Replacing a node, including on reload, or closing the channel discards its recording.
+
+A manifest asking for orders or secrets gets `refused`, even without grants. So do unlinked
+settings that would reveal hidden text. A licence that forbids export gets `licence`.
+Each opening allows 64 files and 64 MiB in total. Exceeding either limit gets `failed`.
+
+### `record.list`
+
+```json
+{"id":15,"op":"record.list"}
+```
+
+No arguments. Returns `step` and `nodes`, the active node ids. No further errors.
+
+### `record.stop`
+
+```json
+{"id":16,"op":"record.stop","args":{"node":3}}
+```
+
+Pass the numeric `node` used to start the recording. Returns `step`, `node` and `path`,
+a new file the host names in `out/`. Copy it before the next channel opening. Replay it
+with the version 1 node replay harness. Store reads carry their key and length instead
+of the value.
+
+An absent recording gets `not-found`. A licence that forbids export during capture gets
+`licence`. Exceeding the byte limit or failing to write the file gets `failed`. A failed
+capture leaves no file. Stop a failed recording before starting another to get its error.
 
 ### `usage.read`
 

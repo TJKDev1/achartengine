@@ -442,6 +442,7 @@ pub achart_host::RecordError::OutputPortCountMismatch
 pub achart_host::RecordError::OutputPortCountMismatch::expected: usize
 pub achart_host::RecordError::OutputPortCountMismatch::got: usize
 pub achart_host::RecordError::SettingsMismatch
+pub achart_host::RecordError::TooLarge
 pub achart_host::RecordError::TooManyInitHostCalls
 pub achart_host::RecordError::UnknownLicence
 impl core::clone::Clone for achart_host::RecordError
@@ -2016,6 +2017,7 @@ pub struct achart_host::RecordConfig
 impl achart_host::RecordConfig
 pub fn achart_host::RecordConfig::for_kind(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn achart_host::RecordConfig::new(achart_core::description::NodeDescription) -> Self
+pub fn achart_host::RecordConfig::with_byte_limit(self, usize) -> Self
 pub fn achart_host::RecordConfig::with_initial_outputs(self, alloc::vec::Vec<core::option::Option<achart_core::dataset::Dataset>>) -> Self
 pub fn achart_host::RecordConfig::with_read_licence(self, achart_core::meta::Licence) -> Self
 impl core::clone::Clone for achart_host::RecordConfig

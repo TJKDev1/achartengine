@@ -189,9 +189,20 @@ fn a_client_says_hello_and_the_loop_answers_its_requests() {
     assert_eq!(hello.app, APP, "the hello's app");
     assert_eq!(hello.engine, ENGINE_VERSION, "the hello's engine");
     assert_eq!(hello.protocol, PROTOCOL, "the hello's protocol");
+    assert_reviewed_operations(&hello.ops);
+    let error = answer.unwrap_err();
+    assert_eq!(
+        error.kind,
+        ErrorKind::UnknownOp,
+        "the loop answers an operation it doesn't have: {error}"
+    );
+    assert!(error.message.contains("no.such"), "{error}");
+}
+
+fn assert_reviewed_operations(ops: &[String]) {
     // Review each new operation against ADR 0074 before adding it here.
     assert_eq!(
-        hello.ops,
+        ops,
         [
             "app.info",
             "commands.list",
@@ -203,17 +214,13 @@ fn a_client_says_hello_and_the_loop_answers_its_requests() {
             "plugins.load",
             "plugins.reload",
             "plugins.unload",
+            "record.list",
+            "record.start",
+            "record.stop",
             "usage.read",
         ],
         "the hello lists only the reviewed operations"
     );
-    let error = answer.unwrap_err();
-    assert_eq!(
-        error.kind,
-        ErrorKind::UnknownOp,
-        "the loop answers an operation it doesn't have: {error}"
-    );
-    assert!(error.message.contains("no.such"), "{error}");
 }
 
 #[test]

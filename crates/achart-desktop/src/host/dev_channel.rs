@@ -16,6 +16,7 @@ use crate::windows::WindowKey;
 mod answers;
 mod json;
 mod plugins;
+mod recordings;
 mod usage;
 
 use answers::{is_sensitive, is_shell};
@@ -37,6 +38,7 @@ pub(super) struct DevState {
     /// client can tell its cursor is from an earlier opening.
     session: String,
     usage: UsageHistory,
+    recordings: recordings::Recordings,
     /// The plugins the channel linked, and the install waiting for the user.
     linked: Linked,
     /// The time of the latest step since the channel opened, which each answer that reads the
@@ -55,12 +57,7 @@ pub(crate) struct AppView<'a> {
 /// The operations of ADR 0074's table that a later issue adds, each with that issue. A request
 /// for one gets `unsupported` naming it, so a client knows the protocol has it and this host
 /// doesn't yet.
-const LATER: [(&str, &str); 4] = [
-    ("record.start", "#818"),
-    ("record.stop", "#818"),
-    ("record.list", "#818"),
-    ("render.chart", "#264"),
-];
+const LATER: [(&str, &str); 1] = [("render.chart", "#264")];
 
 /// The error for an operation this host doesn't answer: `unsupported` for one a later issue
 /// adds, naming the issue, and `unknown-op` for any other.
@@ -139,6 +136,7 @@ impl Host {
             app: options.app.to_owned(),
             session: dev_channel::random_hex(8)?,
             usage: UsageHistory::default(),
+            recordings: recordings::Recordings::default(),
             linked: Linked::new(options.folder),
             last_step: None,
         });
@@ -179,6 +177,7 @@ impl Host {
         let Some(dev) = self.dev.take() else {
             return;
         };
+        dev.recordings.discard(self);
         self.logs.drop_history();
         // Turning dev mode off unloads them all, broker plugins included: the app asks the user
         // first while a linked broker holds paper orders (ADR 0074). A plugin that's no longer
@@ -213,6 +212,9 @@ impl Host {
         let args = Args::of(request.args.as_ref())?;
         // These change the host, so they run before the channel's state is borrowed to read.
         match request.op.as_str() {
+            "record.start" | "record.stop" | "record.list" => {
+                return self.record_request(&request.op, &args);
+            }
             "commands.run" => return self.commands_run(&args),
             "plugins.load" => return self.plugins_load(&args, client),
             "plugins.reload" => return self.plugins_reload(&args, client),
