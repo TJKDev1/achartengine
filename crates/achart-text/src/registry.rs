@@ -180,3 +180,84 @@ pub(crate) fn weight_rank(requested: u16, available: u16) -> (u8, u16) {
     };
     (group, requested.abs_diff(available))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{FontId, INTER};
+
+    fn instance() -> PreparedFont {
+        PreparedFont::new(skrifa::Font::new(INTER, 0).unwrap())
+    }
+
+    fn ids(selection: &FontSelection) -> Vec<FontId> {
+        selection.fonts().iter().map(PreparedFont::id).collect()
+    }
+
+    #[test]
+    fn generic_matches_only_its_group_in_first_family_order() {
+        let mut registry = FontRegistry::new().unwrap();
+        let light = instance();
+        let other = instance();
+        let serif = instance();
+        let bold = instance();
+        let tied = instance();
+        registry.register("Zulu", 300, GenericFamily::Mono, light.clone());
+        registry.register("Alpha", 400, GenericFamily::Mono, other.clone());
+        registry.register("Zulu", 600, GenericFamily::Serif, serif.clone());
+        registry.register("ZULU", 700, GenericFamily::Mono, bold.clone());
+        registry.register("Zulu", 700, GenericFamily::Mono, tied.clone());
+
+        let selected = registry.select(&["mono".into()], 600);
+        assert!(selected.missing_families().is_empty());
+        assert_eq!(
+            ids(&selected),
+            [
+                bold.id(),
+                other.id(),
+                FontId::INTER,
+                light.id(),
+                serif.id(),
+                tied.id()
+            ]
+        );
+    }
+
+    #[test]
+    fn names_choose_the_first_css_match_before_remaining_registrations() {
+        let mut registry = FontRegistry::new().unwrap();
+        let regular = instance();
+        let bold = instance();
+        let tied = instance();
+        registry.register("École", 400, GenericFamily::Ui, regular.clone());
+        registry.register("École", 800, GenericFamily::Ui, bold.clone());
+        registry.register("École", 800, GenericFamily::Ui, tied.clone());
+        registry.register("Alias", 800, GenericFamily::Mono, bold.clone());
+        let selected = registry.select(
+            &["éCOLE".into(), "Alias".into(), "Inter".into(), "ui".into()],
+            600,
+        );
+        assert!(selected.missing_families().is_empty());
+        assert_eq!(
+            ids(&selected),
+            [bold.id(), FontId::INTER, regular.id(), tied.id()]
+        );
+    }
+
+    #[test]
+    fn missing_generics_and_names_warn_in_request_order() {
+        let registry = FontRegistry::new().unwrap();
+        let selected = registry.select(
+            &[
+                "Inter".into(),
+                "mono".into(),
+                "Unknown".into(),
+                "serif".into(),
+                "ui".into(),
+            ],
+            400,
+        );
+        assert_eq!(selected.missing_families(), ["mono", "Unknown", "serif"]);
+        assert_eq!(ids(&selected), [FontId::INTER]);
+    }
+}

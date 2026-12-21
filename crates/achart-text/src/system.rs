@@ -1,6 +1,6 @@
 //! Installed fonts on native hosts (feature `system-fonts`, ADR 0061).
 //!
-//! Call [`Catalog::discover`] at setup and [`crate::FontRegistry::select_with_system`] when choosing fonts for a theme.
+//! Call [`Catalog::discover`] at setup and [`crate::FontRegistry::select_with_system`] for a theme.
 //! Both read files. Keep the loaded fonts for measurement and drawing.
 
 use std::collections::BTreeMap;
@@ -328,6 +328,46 @@ mod tests {
     }
 
     #[test]
+    fn selections_reuse_installed_faces_until_an_app_family_overrides_them() {
+        use crate::{FontId, FontRegistry};
+        use achart_draw::theme::GenericFamily;
+
+        let mut db = Database::new();
+        db.load_font_file("fonts/Inter-Regular.ttf").unwrap();
+        let catalog = Catalog::from_database(&db);
+        let mut registry = FontRegistry::new().unwrap();
+        let names = ["Inter".into()];
+        let builtin = registry.select_with_system(&names, 400, &catalog);
+        assert_eq!(builtin.fonts().first().unwrap().id(), FontId::INTER);
+        assert!(catalog.prepared.lock().unwrap().is_empty());
+
+        let installed = catalog.prepared("Inter", 400).unwrap();
+        assert_ne!(installed.id(), FontId::INTER);
+        assert_eq!(catalog.prepared("INTER", 600).unwrap().id(), installed.id());
+        let mut renamed = INTER.to_vec();
+        rename_inter(&mut renamed);
+        let path =
+            std::env::temp_dir().join(format!("achart-selection-{}.ttf", std::process::id()));
+        fs::write(&path, renamed).unwrap();
+        db.load_font_file(&path).unwrap();
+        let catalog = Catalog::from_database(&db);
+        let names = ["Xnter".into()];
+        assert_eq!(registry.select(&names, 400).missing_families(), ["Xnter"]);
+        let selected = registry.select_with_system(&names, 400, &catalog);
+        fs::remove_file(path).unwrap();
+        assert!(selected.missing_families().is_empty());
+        let first = selected.fonts().first().unwrap().id();
+        assert_ne!(first, FontId::INTER);
+        let cached = registry.select_with_system(&names, 500, &catalog);
+        assert_eq!(cached.fonts().first().unwrap().id(), first);
+
+        registry.register("Xnter", 900, GenericFamily::Ui, installed.clone());
+        let overridden = registry.select_with_system(&names, 400, &catalog);
+        assert_eq!(overridden.fonts().first().unwrap().id(), installed.id());
+        assert_eq!(selected.fonts().first().unwrap().id(), first);
+    }
+
+    #[test]
     fn duplicate_faces_keep_their_own_files_and_indices() {
         let dir = std::env::temp_dir().join(format!("achart-text-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -362,12 +402,7 @@ mod tests {
 
         // Replace the family with a different UTF-16 name in a still readable font.
         let mut changed = INTER.to_vec();
-        let name = b"\0I\0n\0t\0e\0r";
-        for (start, window) in INTER.windows(name.len()).enumerate() {
-            if window == name {
-                *changed.get_mut(start + 1).unwrap() = b'X';
-            }
-        }
+        rename_inter(&mut changed);
         fs::write(&single, changed).unwrap();
         let mut updated = Database::new();
         updated.load_fonts_dir(&dir);
@@ -377,6 +412,15 @@ mod tests {
         assert!(replacement.load().is_some());
         assert!(a.load().is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn rename_inter(changed: &mut [u8]) {
+        let name = b"\0I\0n\0t\0e\0r";
+        for (start, window) in INTER.windows(name.len()).enumerate() {
+            if window == name {
+                *changed.get_mut(start + 1).unwrap() = b'X';
+            }
+        }
     }
 
     fn inter_collection() -> Vec<u8> {
