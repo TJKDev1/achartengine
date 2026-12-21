@@ -1,20 +1,12 @@
-//! Drawing `achart-ui` lacks, added over the widgets a row already drew (achart-app #74, #724):
-//! tags, bold words, a button filled with a colour, a dot before a list item, a link, bands
-//! behind groups of rows, and buttons in the pinned heading.
-//!
-//! Each `Panel` method here that edits a row edits the row added last.
+//! Bands behind groups of rows, the pinned heading and the toast above the footer.
 
 use achart_draw::text::Run;
-use achart_draw::theme::{ColorToken, LengthToken, WeightToken};
-use achart_draw::{Command, Dash, Length, Paint, Point, Rect, Stroke, Weight};
+use achart_draw::theme::{ColorToken, LengthToken};
+use achart_draw::{Command, Length, Paint, Point, Rect};
 use achart_ui::{Gap, TextStyle, Widget};
 use achart_view::ControlId;
 
-use super::{Laid, Panel, Tree, button_row, row, translated};
-
-/// How far below the baseline a link's underline sits, as a share of its font size: below the
-/// letters' feet and above most descenders.
-const UNDERLINE_DROP: f32 = 0.15;
+use super::{Laid, Panel, Tree, button_row, row};
 
 /// A group of rows drawn on a fill across the panel, with a bar at its left edge.
 #[derive(Clone, Copy, Debug)]
@@ -61,17 +53,15 @@ impl Panel<'_> {
     }
 
     /// Pins `tree`, whose controls are `ids`, above the footer as a toast, outside the column
-    /// that scrolls: its words in `ink`, `strong` among them in bold, on `fill` as wide as they
+    /// that scrolls: its words in `ink` on `fill` as wide as they
     /// are.
     pub(crate) fn toast(
         &mut self,
         tree: &Tree,
         ids: &[ControlId],
         (fill, ink): (ColorToken, ColorToken),
-        strong_word: &str,
     ) {
         let mut laid = self.lay(tree, self.width, ids);
-        strong(&mut laid, strong_word);
         for command in &mut laid.commands {
             if let Command::Text { color, .. } = command {
                 *color = Paint::Token(ink);
@@ -93,67 +83,6 @@ impl Panel<'_> {
             width,
             toast.laid.height + 2.0 * pad,
         )
-    }
-
-    /// Outlines the words `tags` as tags where they end the row's text, before its buttons.
-    ///
-    /// The words are matched from the end of the row's text outside its buttons, so a name or
-    /// a kind earlier in the row that reads like a tag isn't outlined.
-    pub(crate) fn tag_texts(&mut self, tags: &[&str]) {
-        let pad_x = self.theme.length(LengthToken::SmallSpace);
-        let pad_y = pad_x / 2.0;
-        let measure = self.measure;
-        let Some(row) = self.rows.last_mut() else {
-            return;
-        };
-        let controls = &row.laid.controls;
-        let words: Vec<(Point, Run<'_>)> = row
-            .laid
-            .commands
-            .iter()
-            .filter_map(text_run)
-            .filter(|(origin, _)| !controls.iter().any(|(_, rect)| contains(*rect, *origin)))
-            .collect();
-        let tail = words.len().saturating_sub(tags.len());
-        let Some(ending) = words.get(tail..) else {
-            return;
-        };
-        let matches = ending.len() == tags.len()
-            && ending
-                .iter()
-                .zip(tags)
-                .all(|((_, run), tag)| run.content == *tag);
-        if !matches || tags.is_empty() {
-            return;
-        }
-        let outlines = ending
-            .iter()
-            .map(|(origin, run)| {
-                let metrics = measure.measure(run);
-                Rect {
-                    x: origin.x - pad_x,
-                    y: origin.y - metrics.ascent - pad_y,
-                    width: metrics.advance + 2.0 * pad_x,
-                    height: metrics.height() + 2.0 * pad_y,
-                }
-            })
-            .collect();
-        row.laid.commands.push(Command::StrokeRects {
-            stroke: Stroke {
-                color: Paint::Token(ColorToken::Border),
-                width: Length::Token(LengthToken::ThinLineWidth),
-                dash: Dash::SOLID,
-            },
-            rects: outlines,
-        });
-    }
-
-    /// Draws the first word of the row that reads `text` in `weight.strong`, so a field or a
-    /// button later in the row that happens to read the same keeps its weight.
-    pub(crate) fn strong_text(&mut self, text: &str) {
-        if let Some(row) = self.rows.last_mut() {
-            strong(&mut row.laid, text);
-        }
     }
 
     /// Moves the row's first button left so its label starts at the column's left edge, as plain
@@ -193,81 +122,22 @@ impl Panel<'_> {
         label.x = start.x;
     }
 
-    /// Fills button `id` of the row with `fill` and draws its label over it in `ink`, for a
-    /// colour `achart-ui`'s buttons don't have. Does nothing while the button is disabled, so it
-    /// keeps `achart-ui`'s disabled look.
-    pub(crate) fn fill_button(&mut self, id: ControlId, fill: ColorToken, ink: ColorToken) {
-        let Some(row) = self.rows.last_mut() else {
-            return;
-        };
-        let Some(&(_, rect)) = row.laid.controls.iter().find(|(control, _)| *control == id) else {
-            return;
-        };
-        let labels: Vec<Command> = row
-            .laid
-            .commands
-            .iter()
-            .filter(|command| text_run(command).is_some_and(|(origin, _)| contains(rect, origin)))
-            .cloned()
-            .map(|mut label| {
-                if let Command::Text { color, .. } = &mut label {
-                    *color = Paint::Token(ink);
-                }
-                label
-            })
-            .collect();
-        row.laid.commands.push(Command::FillRects {
-            color: Paint::Token(fill),
-            rects: vec![rect],
-        });
-        row.laid.commands.extend(labels);
-    }
-
-    /// Adds a row of `text` with a dot in `dot` before it, as a list item.
-    pub(crate) fn bullet(&mut self, text: &str, dot: ColorToken) {
-        let font = self.theme.length(LengthToken::TextMd);
-        let size = (font * 0.4).round();
-        let gap = self.theme.length(LengthToken::SmallSpace) * 2.0;
-        let tree: Tree = Widget::styled(text.to_owned(), TextStyle::Body);
-        let width = (self.width - size - gap).max(0.0);
-        let mut laid = self.lay(&tree, width, &[]);
-        laid.commands = translated(laid.commands, size + gap, 0.0);
-        let baseline = laid
-            .commands
-            .iter()
-            .find_map(text_run)
-            .map_or(font, |(origin, _)| origin.y);
-        // The dot sits on the middle of the first line's small letters, about a third of the
-        // font size above the baseline.
-        let centre = baseline - font * 0.3;
-        laid.commands.insert(
-            0,
-            Command::FillRects {
-                color: Paint::Token(dot),
-                rects: vec![Rect {
-                    x: 0.0,
-                    y: centre - size / 2.0,
-                    width: size,
-                    height: size,
-                }],
-            },
-        );
-        self.push_row(laid);
-    }
-
     /// The pinned heading: `title` in bold, then `buttons` at the right, with the trust mark
     /// before the title when one is set.
     pub(crate) fn heading_with_buttons(&mut self, title: &str, buttons: &[super::ButtonSpec<'_>]) {
         let (actions, ids) = button_row(buttons, true);
         let tree = row(
             Gap::Medium,
-            vec![Widget::text(title.to_owned()), Widget::Fill, actions],
+            vec![
+                Widget::styled(title.to_owned(), TextStyle::Strong),
+                Widget::Fill,
+                actions,
+            ],
         );
-        let mut laid = match self.trust_mark {
+        let laid = match self.trust_mark {
             Some(mark) => self.tree_with_mark(mark, &tree, &ids),
             None => self.lay(&tree, self.width, &ids),
         };
-        strong(&mut laid, title);
         self.header = Some(laid);
     }
 
@@ -275,37 +145,6 @@ impl Panel<'_> {
     /// column scrolls.
     pub(crate) fn footer_label(&mut self, label: &str) {
         self.footer_label = Some(label.to_owned());
-    }
-
-    /// Underlines the label of each of `links`' buttons in `laid`.
-    pub(super) fn underline(&self, laid: &mut Laid, links: &[ControlId]) {
-        let buttons: Vec<Rect> = laid
-            .controls
-            .iter()
-            .filter(|(id, _)| links.contains(id))
-            .map(|(_, rect)| *rect)
-            .collect();
-        let segments: Vec<[Point; 2]> = laid
-            .commands
-            .iter()
-            .filter_map(text_run)
-            .filter(|(origin, _)| buttons.iter().any(|rect| contains(*rect, *origin)))
-            .map(|(origin, run)| {
-                let y = origin.y + run.size * UNDERLINE_DROP;
-                let end = origin.x + self.measure.measure(&run).advance;
-                [Point::new(origin.x, y), Point::new(end, y)]
-            })
-            .collect();
-        if !segments.is_empty() {
-            laid.commands.push(Command::Segments {
-                stroke: Stroke {
-                    color: Paint::Token(ColorToken::Text),
-                    width: Length::Token(LengthToken::ThinLineWidth),
-                    dash: Dash::SOLID,
-                },
-                segments,
-            });
-        }
     }
 
     /// The bands' fills and bars for rows that start `body_top` below the panel's top, scrolled
@@ -351,18 +190,6 @@ impl Panel<'_> {
         commands
     }
 
-    /// Draws every word of the row in `weight.strong`, however it wrapped.
-    pub(crate) fn strong_row(&mut self) {
-        let Some(row) = self.rows.last_mut() else {
-            return;
-        };
-        for command in &mut row.laid.commands {
-            if let Command::Text { weight, .. } = command {
-                *weight = Weight::Token(WeightToken::Strong);
-            }
-        }
-    }
-
     /// How far right `laid`'s controls and words reach.
     fn content_right(&self, laid: &Laid) -> f32 {
         let controls = laid
@@ -377,26 +204,6 @@ impl Panel<'_> {
             .map(|(origin, run)| origin.x + self.measure.measure(&run).advance)
             .fold(0.0, f32::max);
         controls.max(words)
-    }
-}
-
-/// Draws the first word of `laid` that reads `text` in `weight.strong`.
-fn strong(laid: &mut Laid, text: &str) {
-    let first = laid.commands.iter_mut().find_map(|command| match command {
-        Command::Text {
-            content, weight, ..
-        } if content == text => Some(weight),
-        Command::Text { .. }
-        | Command::FillRects { .. }
-        | Command::FillTriangles { .. }
-        | Command::Segments { .. }
-        | Command::Polyline { .. }
-        | Command::StrokeRects { .. }
-        | Command::Shadow { .. }
-        | Command::Clip { .. } => None,
-    });
-    if let Some(weight) = first {
-        *weight = Weight::Token(WeightToken::Strong);
     }
 }
 

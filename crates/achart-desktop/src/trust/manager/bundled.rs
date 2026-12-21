@@ -134,7 +134,6 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
                 let (tree, ids) = row_tree(row, index, None);
                 panel.custom_row(&tree, &ids);
                 panel.align_first_label();
-                panel.tag_texts(&tag_words(row));
                 highlight(panel, start);
                 draw_typed(panel, row, confirming);
             }
@@ -145,7 +144,6 @@ pub(super) fn draw_rows(panel: &mut Panel<'_>, rows: &[BundledRow], shown: Shown
                 let (tree, ids) = row_tree(row, index, Some(undo));
                 panel.custom_row(&tree, &ids);
                 panel.align_first_label();
-                panel.tag_texts(&tag_words(row));
             }
         }
         if shown.expanded == Some(row.id.as_str()) {
@@ -168,14 +166,9 @@ fn draw_toast(panel: &mut Panel<'_>, rows: &[BundledRow], toast: Option<&str>) {
     };
     let tree = line(vec![
         Widget::text(format!("Removed {}", row.name)),
-        button(1, UNDO, "Undo", ButtonKind::Quiet),
+        button(1, UNDO, "Undo", ButtonKind::StrongQuiet),
     ]);
-    panel.toast(
-        &tree,
-        &[UNDO],
-        (ColorToken::Text, ColorToken::Background),
-        "Undo",
-    );
+    panel.toast(&tree, &[UNDO], (ColorToken::Text, ColorToken::Background));
 }
 
 /// Draws the rows added since the column had `start` of them as the row being confirmed.
@@ -185,13 +178,12 @@ fn highlight(panel: &mut Panel<'_>, start: usize) {
 
 /// A section's title in bold, and `count` at the right if given, as "Installed  1".
 pub(super) fn section(panel: &mut Panel<'_>, title: &str, count: Option<usize>) {
-    let mut children = vec![Widget::text(title.to_owned())];
+    let mut children = vec![Widget::styled(title.to_owned(), TextStyle::Strong)];
     if let Some(count) = count {
         children.push(Widget::Fill);
         children.push(Widget::styled(count.to_string(), TextStyle::Muted));
     }
     panel.custom_row(&line(children), &[]);
-    panel.strong_text(title);
 }
 
 /// Feeds one event to `row`'s typed confirmation through `dispatch`, laying the field out as
@@ -236,7 +228,11 @@ fn row_tree(row: &BundledRow, index: usize, undo: Option<bool>) -> (Tree, Vec<Co
         Widget::styled(subtitle, TextStyle::Muted),
         Widget::Fill,
     ];
-    children.extend(tags(row));
+    children.extend(
+        tag_words(row)
+            .into_iter()
+            .map(|word| Widget::styled(word, TextStyle::Tag)),
+    );
     let mut ids = vec![name];
     if undo.is_some() {
         let control = row_control(index);
@@ -262,17 +258,6 @@ fn tag_words(row: &BundledRow) -> Vec<&'static str> {
         .collect()
 }
 
-/// The row's tags as widgets, with an empty group between two tags and after the last, which
-/// keeps their outlines apart.
-fn tags(row: &BundledRow) -> Vec<Tree> {
-    let mut tags = Vec::new();
-    for word in tag_words(row) {
-        tags.push(Widget::styled(word, TextStyle::Muted));
-        tags.push(line(Vec::new()));
-    }
-    tags
-}
-
 /// A row asking for confirmation: its name, its first effect line, Cancel and Remove.
 fn ask_tree(row: &BundledRow) -> (Tree, Vec<ControlId>) {
     let mut children = vec![
@@ -293,10 +278,12 @@ fn ask_tree(row: &BundledRow) -> (Tree, Vec<ControlId>) {
 fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) {
     let start = panel.row_count();
     let question = format!("Remove {}?", row.name);
-    panel.text(&question, super::Tone::Normal);
-    panel.strong_row();
+    panel.custom_row(&Widget::styled(question, TextStyle::Strong), &[]);
     for effect in &row.effects {
-        panel.bullet(effect, ColorToken::Danger);
+        panel.custom_row(
+            &Widget::styled(effect.clone(), TextStyle::Bullet(ColorToken::Danger)),
+            &[],
+        );
     }
     let messages = FieldMessages {
         edit: Box::new(|_| FIELD),
@@ -305,8 +292,6 @@ fn draw_typed(panel: &mut Panel<'_>, row: &BundledRow, confirming: &Confirming) 
     };
     let tree = typed_tree(row, &confirming.typed, messages);
     panel.focused_row(confirming.field.clone(), &tree, &[FIELD, CANCEL, CONFIRM]);
-    panel.strong_text(&row.name);
-    panel.fill_button(CONFIRM, ColorToken::Danger, ColorToken::OnAccent);
     panel.band(start, None, ColorToken::Danger);
 }
 
@@ -326,7 +311,7 @@ fn typed_tree<M: Clone + 'static>(
     let named = names(row, typed);
     line(vec![
         Widget::styled("Type", TextStyle::Muted),
-        Widget::text(row.name.clone()),
+        Widget::styled(row.name.clone(), TextStyle::Strong),
         Widget::TextField(TextField {
             key: key_of(FIELD_KEY),
             text: typed.to_owned().into(),
@@ -346,7 +331,7 @@ fn typed_tree<M: Clone + 'static>(
         Widget::Button(Button {
             key: key_of(3),
             label: "Remove".into(),
-            kind: ButtonKind::Destructive,
+            kind: ButtonKind::Danger,
             icon: ButtonIcon::None,
             on_press: named.then_some(submit),
         }),

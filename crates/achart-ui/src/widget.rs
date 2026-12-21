@@ -57,7 +57,7 @@ pub enum Widget<'a, M> {
     /// A button.
     Button(Button<'a, M>),
     /// A button with a shortcut after its label, such as `Remove ⌘⌫`. The shortcut is muted
-    /// on the usual surface and uses the label's colour on a primary or filled toggle button.
+    /// on the usual surface and uses the label's colour on a filled button.
     /// The panel handles the shortcut. Screen readers get it as the button's value
     /// even when the button is too narrow or shows only an icon. An empty hint adds no gap.
     #[cfg(feature = "button-shortcuts")]
@@ -119,6 +119,15 @@ pub struct KeyHint<'a> {
 pub enum TextStyle {
     /// Body text, in `color.text`.
     Body,
+    /// Body text in `weight.strong`, without a heading rule.
+    #[cfg(feature = "decorations")]
+    Strong,
+    /// Muted text with a thin border and padding.
+    #[cfg(feature = "decorations")]
+    Tag,
+    /// Body text with a square in the given colour beside its first line.
+    #[cfg(feature = "decorations")]
+    Bullet(achart_draw::theme::ColorToken),
     /// Secondary text, in `color.text-muted`.
     Muted,
     /// A section's heading, larger and in `weight.strong`, with the theme's heading rule under it.
@@ -180,6 +189,15 @@ pub enum ButtonKind {
     /// `color.down` and labelled in `color.down-text` rather than solid-filled, so it doesn't
     /// look like the main action.
     Destructive,
+    /// A destructive confirmation filled with `color.danger`, labelled in `color.on-accent`.
+    #[cfg(feature = "decorations")]
+    Danger,
+    /// A quiet button with its label underlined.
+    #[cfg(feature = "decorations")]
+    Link,
+    /// A quiet button with a bold label, such as Undo in a toast.
+    #[cfg(feature = "decorations")]
+    StrongQuiet,
     /// A toggle that is on, labelled in `color.selected-option-text`. By default it shares a
     /// selected option's fill and outline. A positive `width.selected-option-underline` replaces
     /// both with a line along the bottom edge in `color.selected-option-underline`.
@@ -188,6 +206,16 @@ pub enum ButtonKind {
     /// The same toggle when off: drawn as [`Quiet`](Self::Quiet). A screen reader hears it as a
     /// toggle that isn't pressed, so the user knows pressing it turns something on.
     Off,
+}
+
+impl ButtonKind {
+    pub(crate) fn label_style(self) -> TextStyle {
+        #[cfg(feature = "decorations")]
+        if self == Self::StrongQuiet {
+            return TextStyle::Strong;
+        }
+        TextStyle::Body
+    }
 }
 
 /// A box the user ticks and unticks, or a switch. Its label wraps at spaces to the width it

@@ -349,12 +349,43 @@ pub(crate) fn table_header_rect(
     })
 }
 
+impl Ctx<'_> {
+    #[cfg(feature = "decorations")]
+    pub(crate) fn dot_size(self) -> f32 {
+        // Round the square to whole pixels without std.
+        let side = self.length(LengthToken::TextMd) * 0.4 + 0.5;
+        side - side % 1.0
+    }
+
+    /// Space before, after and above the lines. The bottom padding matches the top.
+    pub(crate) fn text_padding(self, style: TextStyle) -> (f32, f32, f32) {
+        match style {
+            #[cfg(feature = "decorations")]
+            TextStyle::Tag => {
+                let pad = self.space(Gap::Small);
+                (pad, pad, pad / 2.0)
+            }
+            #[cfg(feature = "decorations")]
+            TextStyle::Bullet(_) => (self.dot_size() + 2.0 * self.space(Gap::Small), 0.0, 0.0),
+            #[cfg(feature = "decorations")]
+            TextStyle::Strong => (0.0, 0.0, 0.0),
+            TextStyle::Body | TextStyle::Heading | TextStyle::Muted | TextStyle::Warning => {
+                (0.0, 0.0, 0.0)
+            }
+        }
+    }
+}
+
 /// The size and weight of text in `style`.
 pub(crate) fn text_look(style: TextStyle) -> (LengthToken, WeightToken) {
     match style {
         TextStyle::Body | TextStyle::Muted | TextStyle::Warning => {
             (LengthToken::TextMd, WeightToken::Text)
         }
+        #[cfg(feature = "decorations")]
+        TextStyle::Strong => (LengthToken::TextMd, WeightToken::Strong),
+        #[cfg(feature = "decorations")]
+        TextStyle::Tag | TextStyle::Bullet(_) => (LengthToken::TextMd, WeightToken::Text),
         TextStyle::Heading => (LengthToken::TextLg, WeightToken::Strong),
     }
 }
@@ -458,7 +489,9 @@ fn button_layout<M>(ctx: Ctx<'_>, button: &crate::Button<'_, M>) -> (f32, f32) {
         ButtonIcon::Before(_) => ctx.icon_side() + ctx.space(Gap::Small),
         ButtonIcon::Only(_) => return (ctx.control_height(), 0.0),
     };
-    let label = ctx.measure(&button.label, TextStyle::Body).advance;
+    let label = ctx
+        .measure(&button.label, button.kind.label_style())
+        .advance;
     (before + label + 2.0 * ctx.pad_x(), label)
 }
 
@@ -481,7 +514,10 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
     let pad = ctx.pad_x();
     let label = |content: &str| ctx.measure(content, TextStyle::Body).advance;
     match widget {
-        Widget::Text(text) => ctx.measure(&text.content, text.style).advance,
+        Widget::Text(text) => {
+            let (left, right, _) = ctx.text_padding(text.style);
+            ctx.measure(&text.content, text.style).advance + left + right
+        }
         #[cfg(feature = "row-parts")]
         Widget::KeyHint(hint) => ctx.key_hint_width(hint),
         Widget::Icon(_) => ctx.icon_side(),
@@ -505,8 +541,11 @@ fn leaf_width<M>(ctx: Ctx<'_>, widget: &Widget<'_, M>) -> f32 {
             }
         }
         Widget::Menu(menu) => match &menu.trigger {
-            MenuTrigger::Button { label: text, .. } => {
-                label(text) + 2.0 * pad + ctx.space(Gap::Small) + ctx.chevron()
+            MenuTrigger::Button { label: text, kind } => {
+                ctx.measure(text, kind.label_style()).advance
+                    + 2.0 * pad
+                    + ctx.space(Gap::Small)
+                    + ctx.chevron()
             }
             MenuTrigger::Context(_) => 0.0,
         },
@@ -626,11 +665,14 @@ impl Placer<'_, '_> {
         match widget {
             Widget::Text(text) => self.text(widget, text, slot),
             Widget::Icon(_) => leaf(ctx.icon_side(), Part::None),
-            Widget::Button(button) => leaf(ctx.control_height(), label(&button.label)),
+            Widget::Button(button) => leaf(
+                ctx.control_height(),
+                Part::Label(button_layout(ctx, button).1),
+            ),
             #[cfg(feature = "button-shortcuts")]
             Widget::ButtonWithShortcut(button, shortcut) => {
                 let part = if natural.width < wants.width {
-                    label(&button.label)
+                    Part::Label(button_layout(ctx, button).1)
                 } else {
                     shortcut_layout(ctx, button, shortcut).1
                 };
@@ -673,8 +715,13 @@ impl Placer<'_, '_> {
 
     fn text<'w, M>(&self, widget: &'w Widget<'w, M>, text: &Text<'_>, slot: Slot) -> Laid<'w, M> {
         let metrics = self.ctx.measure(&text.content, text.style);
-        let lines = wrap(&text.content, &metrics, slot.width);
-        let mut height = float(lines.len()) * metrics.height();
+        let (left, right, top) = self.ctx.text_padding(text.style);
+        let lines = wrap(
+            &text.content,
+            &metrics,
+            (slot.width - left - right).max(0.0),
+        );
+        let mut height = float(lines.len()) * metrics.height() + 2.0 * top;
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
             height += self.ctx.space(Gap::Small) + rule;
@@ -839,7 +886,7 @@ impl Placer<'_, '_> {
         slot: Slot,
     ) -> Laid<'w, M> {
         match &menu.trigger {
-            MenuTrigger::Button { label, .. } => {
+            MenuTrigger::Button { label, kind } => {
                 let natural = Slot {
                     width: wants.width.min(slot.width),
                     ..slot
@@ -847,7 +894,7 @@ impl Placer<'_, '_> {
                 laid(
                     widget,
                     natural.rect(self.ctx.control_height()),
-                    Part::Label(self.ctx.measure(label, TextStyle::Body).advance),
+                    Part::Label(self.ctx.measure(label, kind.label_style()).advance),
                 )
             }
             MenuTrigger::Context(child) => {

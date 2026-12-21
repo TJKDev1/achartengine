@@ -12,8 +12,8 @@ polyline TextMuted (655.50 38.50) (648.50 45.50)
 text "Built in" (54.00 71.00) Text Token(Strong)
 text "Candles" (54.00 101.00) Text Token(Text)
 text "Series · 4 charts" (126.00 101.00) TextMuted Token(Text)
-text "Required" (608.00 101.00) TextMuted Token(Text)
-outline Border [602.00 89.00 60.00 18.00]
+text "Required" (612.00 101.00) TextMuted Token(Text)
+outline Border [606.00 89.00 60.00 18.00]
 text "Remove Candles?" (54.00 121.00) Text Token(Strong)
 fill Danger [54.00 126.90 5.00 5.00]
 text "Bars leave all 4 charts" (71.00 133.00) Text Token(Text)
@@ -27,16 +27,14 @@ clip [94.00 3.00 384.00 28.00] by (51.00 145.00)
   fill Text [141.00 11.00 1.00 12.00]
 outline Focus [137.00 145.00 400.00 34.00]
 text "Cancel" (554.00 165.00) Text Token(Text)
-outline Down [610.00 148.00 56.00 28.00]
-text "Remove" (620.00 165.00) DownText Token(Text)
 fill Danger [610.00 148.00 56.00 28.00]
 text "Remove" (620.00 165.00) OnAccent Token(Text)
 text "Kraken" (54.00 203.00) Text Token(Text)
 text "Series · 2 charts" (120.00 203.00) TextMuted Token(Text)
-text "Network" (548.00 203.00) TextMuted Token(Text)
+text "Network" (552.00 203.00) TextMuted Token(Text)
+outline Border [546.00 191.00 54.00 18.00]
 outline Border [610.00 186.00 56.00 28.00]
 text "Remove" (620.00 203.00) Text Token(Text)
-outline Border [542.00 191.00 54.00 18.00]
 text "Line" (54.00 241.00) Text Token(Text)
 text "Removed · was not used" (108.00 241.00) TextMuted Token(Text)
 outline Border [604.00 224.00 62.00 28.00]

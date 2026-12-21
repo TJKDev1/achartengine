@@ -7,16 +7,16 @@ polyline TextMuted (655.50 38.50) (648.50 45.50)
 text "Built in" (54.00 71.00) Text Token(Strong)
 text "Candles" (54.00 101.00) Text Token(Text)
 text "Series · 4 charts" (126.00 101.00) TextMuted Token(Text)
-text "Required" (542.00 101.00) TextMuted Token(Text)
+text "Required" (546.00 101.00) TextMuted Token(Text)
+outline Border [540.00 89.00 60.00 18.00]
 outline Border [610.00 84.00 56.00 28.00]
 text "Remove" (620.00 101.00) Text Token(Text)
-outline Border [536.00 89.00 60.00 18.00]
 text "Kraken" (54.00 139.00) Text Token(Text)
 text "Series · 2 charts" (120.00 139.00) TextMuted Token(Text)
-text "Network" (548.00 139.00) TextMuted Token(Text)
+text "Network" (552.00 139.00) TextMuted Token(Text)
+outline Border [546.00 127.00 54.00 18.00]
 outline Border [610.00 122.00 56.00 28.00]
 text "Remove" (620.00 139.00) Text Token(Text)
-outline Border [542.00 127.00 54.00 18.00]
 text "Connect to these servers, and no others" (72.00 159.00) TextMuted Token(Text)
 text "Keep its own data on this computer" (72.00 171.00) TextMuted Token(Text)
 text "Line" (54.00 201.00) Text Token(Text)

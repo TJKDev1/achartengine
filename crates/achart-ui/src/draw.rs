@@ -473,12 +473,40 @@ impl Painter<'_, '_> {
     ) {
         let color = self.style_color(text.style);
         let (size, weight) = text_look(text.style);
-        let mut top = rect.y;
+        let (left, _, padding) = self.ctx.text_padding(text.style);
+        let mut top = rect.y + padding;
+        #[cfg(feature = "decorations")]
+        if let TextStyle::Bullet(dot) = text.style {
+            let diameter = self.ctx.dot_size();
+            // Centre the square on the first line's lowercase letters.
+            let centre = top + ascent - self.ctx.length(size) * 0.3;
+            self.push(fill(
+                dot,
+                Rect {
+                    x: rect.x,
+                    y: centre - diameter / 2.0,
+                    width: diameter,
+                    height: diameter,
+                },
+            ));
+        }
         for (content, _) in lines {
-            let origin = Point::new(rect.x, top + ascent);
+            let origin = Point::new(rect.x + left, top + ascent);
             let size = self.ctx.length(size);
             self.push(text_command(content, origin, size, (color, weight)));
             top += line;
+        }
+        #[cfg(feature = "decorations")]
+        if text.style == TextStyle::Tag {
+            let width = lines.iter().map(|(_, width)| *width).fold(0.0, f32::max);
+            self.push(outline(
+                ColorToken::Border,
+                LengthToken::ThinLineWidth,
+                Rect {
+                    width: width + 2.0 * left,
+                    ..rect
+                },
+            ));
         }
         let rule = self.ctx.length(LengthToken::HeadingRuleWidth);
         if text.style == TextStyle::Heading && rule > 0.0 {
@@ -507,6 +535,10 @@ impl Painter<'_, '_> {
             // Only the label's colour is checked for contrast against a button's fill.
             let color = match (button.kind, button.on_press.is_some()) {
                 (_, false) | (ButtonKind::Primary, true) => label,
+                #[cfg(feature = "decorations")]
+                (ButtonKind::Danger, true) => label,
+                #[cfg(feature = "decorations")]
+                (ButtonKind::Link | ButtonKind::StrongQuiet, true) => ColorToken::TextMuted,
                 (ButtonKind::On, true) => {
                     if self.ctx.length(LengthToken::SelectedOptionUnderlineWidth) > 0.0 {
                         ColorToken::TextMuted
@@ -534,14 +566,14 @@ impl Painter<'_, '_> {
         match button.icon {
             ButtonIcon::None => {
                 let indent = ((rect.width - advance) / 2.0).max(0.0);
-                self.label(&button.label, rect, indent, (text, WeightToken::Text));
+                self.button_label(&button.label, rect, indent, (text, button.kind));
             }
             ButtonIcon::Before(icon) => {
                 let gap = self.ctx.space(Gap::Small);
                 let indent = ((rect.width - side - gap - advance) / 2.0).max(0.0);
                 self.icon(icon, rect, indent, text);
                 let after = indent + side + gap;
-                self.label(&button.label, rect, after, (text, WeightToken::Text));
+                self.button_label(&button.label, rect, after, (text, button.kind));
             }
             ButtonIcon::Only(icon) => {
                 // A toolbar's quiet icons, and toggles that are off, stay muted until the pointer
@@ -559,6 +591,29 @@ impl Painter<'_, '_> {
         text
     }
 
+    fn button_label(
+        &mut self,
+        label: &str,
+        rect: Rect,
+        indent: f32,
+        (color, kind): (ColorToken, ButtonKind),
+    ) {
+        let style = kind.label_style();
+        let (_, weight) = text_look(style);
+        self.label(label, rect, indent, (color, weight));
+        #[cfg(feature = "decorations")]
+        if kind == ButtonKind::Link {
+            let metrics = self.ctx.measure(label, style);
+            let x = rect.x + indent;
+            let baseline = rect.y + (rect.height - metrics.height()) / 2.0 + metrics.ascent;
+            let y = baseline + self.ctx.length(LengthToken::TextMd) * 0.15;
+            self.push(segments(
+                color,
+                vec![[Point::new(x, y), Point::new(x + metrics.advance, y)]],
+            ));
+        }
+    }
+
     fn button_chrome(
         &mut self,
         kind: ButtonKind,
@@ -566,16 +621,16 @@ impl Painter<'_, '_> {
         hovered: bool,
         rect: Rect,
     ) -> ColorToken {
-        let text = match (kind, enabled) {
-            (_, false) => ColorToken::TextFaint,
-            (ButtonKind::Primary, true) => ColorToken::OnAccent,
-            (ButtonKind::Secondary | ButtonKind::Quiet | ButtonKind::Off, true) => {
-                self.look.roles.text
-            }
-            (ButtonKind::Destructive, true) => ColorToken::DownText,
-            (ButtonKind::On, true) => ColorToken::SelectedOptionText,
-        };
         match (kind, enabled) {
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Danger, true) => {
+                self.push(fill(ColorToken::Danger, rect));
+                ColorToken::OnAccent
+            }
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Link | ButtonKind::StrongQuiet, enabled) => {
+                self.quiet_button(rect, enabled, hovered)
+            }
             (ButtonKind::Primary, true) => {
                 let color = if hovered {
                     ColorToken::AccentHover
@@ -583,19 +638,7 @@ impl Painter<'_, '_> {
                     ColorToken::Accent
                 };
                 self.push(fill(color, rect));
-            }
-            (
-                ButtonKind::Primary
-                | ButtonKind::Secondary
-                | ButtonKind::Destructive
-                | ButtonKind::On,
-                false,
-            ) => {
-                self.push(outline(
-                    ColorToken::TextFaint,
-                    LengthToken::ThinLineWidth,
-                    rect,
-                ));
+                ColorToken::OnAccent
             }
             (ButtonKind::Secondary, true) => {
                 self.hover_fill(hovered, rect);
@@ -604,17 +647,38 @@ impl Painter<'_, '_> {
                     LengthToken::ThinLineWidth,
                     rect,
                 ));
+                self.look.roles.text
             }
             (ButtonKind::Destructive, true) => {
                 self.hover_fill(hovered, rect);
                 self.push(outline(ColorToken::Down, LengthToken::ThinLineWidth, rect));
+                ColorToken::DownText
             }
-            (ButtonKind::On, true) => self.on_button(rect),
+            (ButtonKind::On, true) => {
+                self.on_button(rect);
+                ColorToken::SelectedOptionText
+            }
             (ButtonKind::Quiet | ButtonKind::Off, enabled) => {
-                self.hover_fill(hovered && enabled, rect);
+                self.quiet_button(rect, enabled, hovered)
+            }
+            (_, false) => {
+                self.push(outline(
+                    ColorToken::TextFaint,
+                    LengthToken::ThinLineWidth,
+                    rect,
+                ));
+                ColorToken::TextFaint
             }
         }
-        text
+    }
+
+    fn quiet_button(&mut self, rect: Rect, enabled: bool, hovered: bool) -> ColorToken {
+        self.hover_fill(hovered && enabled, rect);
+        if enabled {
+            self.look.roles.text
+        } else {
+            ColorToken::TextFaint
+        }
     }
 
     fn on_button(&mut self, rect: Rect) {
@@ -1331,13 +1395,17 @@ impl Painter<'_, '_> {
         let hovered = enabled && self.look.hovered(menu.key).is_some();
         let text = self.button_chrome(*kind, enabled, hovered, rect);
         let pad = self.ctx.pad_x();
-        self.label(label, rect, pad, (text, WeightToken::Text));
+        self.button_label(label, rect, pad, (text, *kind));
         let size = self.ctx.chevron();
         let right = rect.x + rect.width - pad;
         let middle = rect.y + rect.height / 2.0;
         let chevron_color = match (*kind, enabled) {
             (_, false) => ColorToken::TextFaint,
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Danger, true) => ColorToken::OnAccent,
             (ButtonKind::Primary, true) => ColorToken::OnAccent,
+            #[cfg(feature = "decorations")]
+            (ButtonKind::Link | ButtonKind::StrongQuiet, true) => ColorToken::TextMuted,
             (
                 ButtonKind::Secondary
                 | ButtonKind::Quiet
@@ -1552,6 +1620,10 @@ impl Painter<'_, '_> {
     fn style_color(&self, style: TextStyle) -> ColorToken {
         match style {
             TextStyle::Body | TextStyle::Heading => self.look.roles.text,
+            #[cfg(feature = "decorations")]
+            TextStyle::Strong | TextStyle::Bullet(_) => self.look.roles.text,
+            #[cfg(feature = "decorations")]
+            TextStyle::Tag => ColorToken::TextMuted,
             TextStyle::Muted => ColorToken::TextMuted,
             TextStyle::Warning => ColorToken::DownText,
         }

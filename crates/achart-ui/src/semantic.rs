@@ -217,6 +217,8 @@ fn button_node<M>(id: Key, rect: Rect, button: &crate::Button<'_, M>) -> Node {
 /// that isn't, and `None` for a button that isn't a toggle.
 const fn pressed(kind: ButtonKind) -> Option<bool> {
     match kind {
+        #[cfg(feature = "decorations")]
+        ButtonKind::Danger | ButtonKind::Link | ButtonKind::StrongQuiet => None,
         ButtonKind::On => Some(true),
         ButtonKind::Off => Some(false),
         ButtonKind::Primary
