@@ -1,5 +1,6 @@
 use std::fs;
 
+use achart_abi::SettingsCodec;
 use achart_abi::settings_schema::Preset;
 use achart_host::check_saved_descriptions;
 
@@ -60,6 +61,25 @@ fn two_fast_presets() -> (
     (host, chart, node, folders)
 }
 
+fn check_study_export(host: &crate::Host, chart: achart_core::ChartId, node: achart_core::NodeId) {
+    let study = host
+        .export_study_set(
+            chart,
+            &[("average".into(), node)],
+            None,
+            achart_draw::theme::About::default(),
+        )
+        .unwrap();
+    let achart_workspace::share::ShareBody::StudySet(set) = study.body else {
+        panic!("expected a study set");
+    };
+    assert_eq!(set.nodes["average"].preset.as_deref(), Some("fast"));
+    assert_eq!(
+        set.nodes["average"].values,
+        period(7).with("column", "open")
+    );
+}
+
 #[test]
 fn picking_a_preset_keeps_other_fields_and_variants_and_undo_restores_the_choice() {
     let (mut host, chart, node, folders) = two_fast_presets();
@@ -68,6 +88,14 @@ fn picking_a_preset_keeps_other_fields_and_variants_and_undo_restores_the_choice
     let user = PresetId::User("fast".into());
     host.pick_preset(node, &builtin, &folders).unwrap();
     assert_eq!(host.followed_preset(node), Some(builtin.clone()));
+    let copy = target(
+        TargetScope::Preset(node, Box::new(builtin.clone())),
+        Variant::All,
+    );
+    assert!(matches!(
+        host.settings_form(Subject::Node(node), &copy, super::View::Full, None),
+        Err(super::StackError::Unwritable(found)) if found == copy
+    ));
     assert_eq!(period_of(&host, node), Setting::Int(9));
     assert_eq!(
         host.settings_layer(&own).unwrap(),
@@ -86,6 +114,7 @@ fn picking_a_preset_keeps_other_fields_and_variants_and_undo_restores_the_choice
     walk(&host.redo());
     host.set_chart_symbol(chart, "ETH".into()).unwrap();
     assert_eq!(period_of(&host, node), Setting::Int(7));
+    check_study_export(&host, chart, node);
     assert!(host.save_preset(node, "fast", &folders, |_| true).is_err());
     host.pick_preset(node, &user, &folders).unwrap();
     fs::remove_file(folders.presets.join(SMA).join("fast.toml")).unwrap();
@@ -106,6 +135,32 @@ fn picking_a_preset_keeps_other_fields_and_variants_and_undo_restores_the_choice
     walk(&host.undo());
     assert_eq!(host.followed_preset(node), Some(builtin));
     assert_eq!(period_of(&host, node), Setting::Int(7));
+}
+
+#[test]
+fn picking_a_preset_keeps_a_copy_the_installed_plugin_cannot_read() {
+    let (mut host, _) = charted("preset-newer");
+    let folders = folders("preset-newer-files");
+    let node = host.add_resolved(SMA, None, YourDefaults::none()).unwrap();
+    host.save_preset(node, "fast", &folders, |field| field == "period")
+        .unwrap();
+    let old = PresetId::User("old".into());
+    let copy = achart_core::SettingsLayer {
+        scope: achart_core::LayerScope::Node(node),
+        version: u32::MAX,
+        values: period(3).encode().unwrap(),
+    };
+    host.graph_mut()
+        .set_layer(old.key(SMA, node), copy.clone())
+        .unwrap();
+    let before = host.graph().description(node).unwrap().clone();
+    assert!(matches!(
+        host.pick_preset(node, &PresetId::User("fast".into()), &folders),
+        Err(PresetError::Stack(super::StackError::Unwritable(_)))
+    ));
+    assert_eq!(host.graph().layer(&old.key(SMA, node)), Some(&copy));
+    assert_eq!(host.followed_preset(node), Some(old));
+    assert_eq!(host.graph().description(node), Some(&before));
 }
 
 #[test]

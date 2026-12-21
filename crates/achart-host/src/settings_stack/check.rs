@@ -147,8 +147,9 @@ impl fmt::Display for DescriptionMismatch {
 /// skipped.
 ///
 /// Layers are looked up in `saved.layers` under ADR 0062's netstring keys from the bottom:
-/// `defaults`, `workspace`, the owning `window`, the owning `chart`, and the `node`'s own
-/// layer. For a chart-owned node, each scope checks `all`, `timeframe`, `symbol`, and `both`
+/// `defaults`, `workspace`, the owning `window`, the owning `chart`, the preset copy and the
+/// `node`'s own layer. The preset has no variants. For a chart-owned node, the other scopes
+/// check `all`, `timeframe`, `symbol`, and `both`
 /// variants in that order for the chart's saved symbol and timeframe; window-owned and unowned
 /// nodes check only `all`.
 ///

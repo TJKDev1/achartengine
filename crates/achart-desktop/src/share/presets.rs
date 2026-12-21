@@ -160,6 +160,7 @@ impl Host {
     }
 
     /// Writes selected resolved fields to a new preset. Local fields stay on this machine.
+    /// `name` is a portable file stem following the plugin id rules, without the .toml suffix.
     ///
     /// # Errors
     ///

@@ -42,7 +42,7 @@ use super::factory::{Linked, keep_links, node_error};
 use super::{Host, SeriesKind};
 use crate::DesktopError;
 
-/// A layer of a settings stack that a form can edit: whose values it holds, for which plugin,
+/// A layer of a settings stack: whose values it holds, for which plugin,
 /// and for which of a chart's symbols and timeframes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerTarget {
@@ -196,7 +196,7 @@ impl fmt::Display for StackError {
             ),
             Self::Unencodable => write!(f, "the values are too large to encode"),
             Self::Unwritable(target) if matches!(target.scope, TargetScope::Preset(..)) => {
-                write!(f, "pick a preset to change the copy of {target}")
+                write!(f, "the saved copy of {target} is read-only")
             }
             Self::Unwritable(target) => write!(
                 f,
@@ -369,7 +369,8 @@ impl Host {
     /// # Errors
     ///
     /// As [`resolve_settings`](Self::resolve_settings), and [`StackError::NotInStack`] if
-    /// `target` isn't in the stack.
+    /// `target` isn't in the stack. A preset copy is read-only and returns
+    /// [`StackError::Unwritable`].
     pub fn settings_form<'a>(
         &'a self,
         subject: Subject,
@@ -384,6 +385,9 @@ impl Host {
             .iter()
             .position(|layer| layer == target)
             .ok_or_else(|| StackError::NotInStack(target.clone()))?;
+        if matches!(target.scope, TargetScope::Preset(..)) {
+            return Err(StackError::Unwritable(target.clone()));
+        }
         let resolved = self.resolve_stack(schema, &stack, &Pending::default(), true)?;
         Ok(SettingsForm::for_layer(
             schema, &resolved, index, view, input,

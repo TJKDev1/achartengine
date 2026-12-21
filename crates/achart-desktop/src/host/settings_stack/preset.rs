@@ -119,7 +119,18 @@ impl Host {
         };
         let mut pending = Pending::default();
         for old in self.preset_ids(&plugin, node) {
-            pending.layers.insert(old.key(&plugin, node), None);
+            let target = LayerTarget {
+                plugin: plugin.clone(),
+                scope: TargetScope::Preset(node, Box::new(old)),
+                variant: Variant::All,
+            };
+            if !matches!(
+                self.layer_values(schema, &target),
+                Some(LayerValues::Applied(_))
+            ) {
+                return Err(StackError::Unwritable(target));
+            }
+            pending.layers.insert(target.key(), None);
         }
         pending
             .layers
