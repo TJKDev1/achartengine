@@ -195,10 +195,14 @@ impl PreparedFont {
     /// The coverage mask of the glyph `key` names. `None` for a glyph with no ink, such as a
     /// space, or one the font can't draw. Use the same instance that placed the glyph.
     /// Only bundled Inter uses automatic hinting, at 10, 11 and 12 device pixels per em.
+    /// Invalid sizes and masks wider or taller than 4096 pixels return `None`.
     #[must_use]
     pub fn draw(&self, key: GlyphKey) -> Option<GlyphMask> {
         let shift = f32::from(key.step) / f32::from(SUBPIXEL_STEPS);
         let size = f32::from_bits(key.size);
+        if !(f32::MIN_POSITIVE..=MAX_SIZE).contains(&size) {
+            return None;
+        }
         glyph::draw(self, GlyphId::new(key.glyph), size, shift)
     }
 

@@ -24,7 +24,7 @@ pub struct GlyphMask {
 /// right of a whole pixel. `None` for a glyph with no ink, such as a space, or one the font
 /// can't draw.
 ///
-/// Inter's small labels are hinted at the device sizes chosen in ADR 0007.
+/// Only bundled Inter is hinted, at the device sizes chosen in ADR 0007.
 pub(crate) fn draw(
     instance: &PreparedFont,
     glyph: GlyphId,
@@ -55,9 +55,19 @@ fn draw_outline(scaler: &ScalerFont, glyph: GlyphId, shift: f32) -> Option<Glyph
 /// The coverage of the outline `commands`, filled. `None` when its bounds have no area, as for
 /// an empty outline or a flat line.
 fn fill(commands: &[PathCommand]) -> Option<GlyphMask> {
-    let (coverage, placement) = Mask::new(commands).render();
-    let has_ink = placement.width > 0 && placement.height > 0;
-    has_ink.then_some(GlyphMask {
+    // A font's outlines can extend far beyond the em. Limit each side to the largest
+    // native atlas before zeno multiplies the dimensions and allocates the mask.
+    const MAX_SIDE: u32 = 4096;
+    let mut mask = Mask::new(commands);
+    let mut fits = false;
+    mask.inspect(|_, width, height| {
+        fits = (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height);
+    });
+    if !fits {
+        return None;
+    }
+    let (coverage, placement) = mask.render();
+    Some(GlyphMask {
         left: placement.left,
         top: placement.top,
         width: placement.width,
