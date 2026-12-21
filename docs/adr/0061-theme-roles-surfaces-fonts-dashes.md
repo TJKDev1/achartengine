@@ -281,8 +281,10 @@ machines.
 
 The native `system-fonts` feature of `achart-text` provides discovery and explicit loading (#87).
 No frontend uses the catalog yet. It uses fontdb's `fs` feature to scan standard system and user
-directories on Windows, macOS and Linux. A directory scan can miss fonts available through OS
-services or custom Fontconfig paths. Unreadable files are skipped. We leave memory mapping off
+directories on Windows, macOS and Linux. On macOS, Core Text also supplies file URLs for registered
+fonts outside those directories, including PingFang. We compare device and inode numbers so
+fontdb reads each additional file once, including all faces of a collection. Fonts without a
+readable file and fonts in custom Fontconfig paths can be missed. We leave memory mapping off
 because another process can replace or truncate a font. Discovery keeps metadata, and the host
 loads selected faces before measuring or drawing.
 

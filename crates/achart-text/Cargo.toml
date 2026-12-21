@@ -16,7 +16,7 @@ authors.workspace = true
 workspace = true
 
 [features]
-system-fonts = ["dep:fontdb"]
+system-fonts = ["dep:core-text", "dep:fontdb"]
 
 [dependencies]
 achart-draw = { path = "../achart-draw", version = "0.0.0" }
@@ -32,3 +32,6 @@ zeno = "0.3.3"
 fontdb = { version = "0.24", optional = true, default-features = false, features = [
   "fs",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-text = { version = "22", optional = true }
